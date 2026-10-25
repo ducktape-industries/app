@@ -9,7 +9,7 @@ use objc2::{
 };
 use objc2_foundation::{
     NSData, NSDictionary, NSError, NSJSONSerialization, NSObject, NSObjectProtocol, NSRunLoop,
-    NSRunLoopCommonModes, NSSet, NSString,
+    NSRunLoopCommonModes, NSSet, NSString, NSUserActivity, NSUserActivityTypeBrowsingWeb,
 };
 use objc2_quartz_core::CADisplayLink;
 use objc2_ui_kit::{
@@ -176,6 +176,18 @@ impl IosApplicationState {
         self.app_lifecycle.with(|callback| callback(phase));
     }
 
+    fn continue_user_activity(&self, activity: &NSUserActivity) {
+        let browsing_web = *activity.activityType() == *unsafe { NSUserActivityTypeBrowsingWeb };
+        if !browsing_web {
+            return;
+        }
+        let Some(url) = activity.webpageURL().and_then(|url| url.absoluteString()) else {
+            return;
+        };
+        self.open_urls
+            .with(|callback| callback(vec![url.to_string()]));
+    }
+
     fn open_urls(&self, contexts: &NSSet<UIOpenURLContext>) {
         if contexts.is_empty() {
             return;
@@ -206,6 +218,10 @@ impl SceneConnectionOptions {
         #[unsafe(method(URLContexts))]
         #[unsafe(method_family = none)]
         fn url_contexts(&self) -> Option<Retained<NSSet<UIOpenURLContext>>>;
+
+        #[unsafe(method(userActivities))]
+        #[unsafe(method_family = none)]
+        fn user_activities(&self) -> Option<Retained<NSSet<NSUserActivity>>>;
     );
 }
 
@@ -406,6 +422,11 @@ define_class!(
             if let Some(contexts) = options.url_contexts() {
                 application.open_urls(&contexts);
             }
+            if let Some(activities) = options.user_activities() {
+                for activity in activities {
+                    application.continue_user_activity(&activity);
+                }
+            }
 
             application.stop_display_link();
             let display_link = unsafe {
@@ -461,6 +482,13 @@ define_class!(
                 platform.application.in_front.set(false);
                 platform.application.set_display_link_paused(true);
                 platform.application.notify_app_lifecycle(AppLifecyclePhase::Background);
+            }
+        }
+
+        #[unsafe(method(scene:continueUserActivity:))]
+        fn continue_user_activity(&self, scene: &UIScene, activity: &NSUserActivity) {
+            if let Some(platform) = self.platform_for_scene(scene) {
+                platform.application.continue_user_activity(activity);
             }
         }
 

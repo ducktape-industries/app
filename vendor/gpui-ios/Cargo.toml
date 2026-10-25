@@ -89,6 +89,7 @@ features = [
     "NSString",
     "NSThread",
     "NSURL",
+    "NSUserActivity",
     "NSValue",
     "block2",
     "objc2-core-foundation",

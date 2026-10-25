@@ -8,6 +8,26 @@ the head of `Makefile`.
 - **Kotlin:** `make -C phone android-check` (`compileDebugKotlin` alone, no Rust and no NDK) is the gate `android` of build.sh's lane, on a change that touches `android/`; the lane fills the JDK, SDK and gradle home it compiles with on the builds machine.
 - **Swift:** `make -C phone ios-check` type-checks `App.swift` and `DeviceKeyStore.swift` against `Phone.h`, and the driver, with `swiftc -typecheck` (seconds; no Rust, XcodeGen or simulator). `.forge/workflows/phone.toml` runs it on the mac relay for every change into `dev` and every push to `dev`. It is reported, never required: a Mac that sleeps holds no merge. It doesn't link, so an `@_cdecl` or `Phone.h` name Rust lacks shows only at `ios-sim` or the TestFlight archive.
 
+## HTTPS links
+
+The phone accepts `https://ducktape.industries/link/<chain>/<program>/<tail>`.
+The part after `/link/` is the canonical `duck://` authority and path, with its
+original percent encoding. It names the same network, program and target as the
+custom-scheme link. The phone validates that grammar, then uses its existing
+login, network selection and view routing. Unrelated web pages stay web pages.
+Malformed link targets are rejected rather than sent back to the browser.
+
+On iOS, `Ducktape.entitlements` declares `applinks:ducktape.industries`. The scene
+delegate forwards browsing-web activities both at launch and while running to
+the existing URL input callback. The signing App ID and provisioning profile must
+also enable Associated Domains. The domain must serve a matching
+`/.well-known/apple-app-site-association` over HTTPS without a redirect. Only
+`/link/*` belongs to app links; the site's root and other pages remain the website.
+Publishing that file and choosing the uninstalled-browser experience require the
+domain owner's authorization. Source configuration alone is not installed proof:
+verify an external tap on a signed installed build, cold and warm, including the
+intended root/reply and login/access outcomes.
+
 ## The app's log
 
 The phone writes the desktop's log format (`ducktape_host::backend::app_log`: tracing's lines at `info` plus what

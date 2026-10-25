@@ -1490,13 +1490,10 @@ impl Root {
         cx.notify();
     }
 
-    /// A link from the OS (`duck://`, or the Expo app's `ducktape://`):
-    /// opened once the network lists its programs (`Rail::opening` reads
-    /// the list, not any program's code).
     fn take_link(&mut self, link: String, cx: &mut Context<Self>) {
-        let link = match link.strip_prefix("ducktape://") {
-            Some(rest) => format!("duck://{rest}"),
-            None => link,
+        let Some(link) = crate::links::incoming(link) else {
+            self.notice("Invalid link".into(), cx);
+            return;
         };
         if self.shared.rail.read(cx).rows().is_empty() {
             self.waiting.push(link);
@@ -2331,6 +2328,8 @@ impl Render for Root {
 
 #[cfg(test)]
 mod tests {
+    #[path = "https.rs"]
+    mod https;
     use super::*;
     use ducktape_a11y_platform::headless::Harness;
     use ducktape_host::runtime::Roster;

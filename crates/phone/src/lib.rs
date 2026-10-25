@@ -23,6 +23,7 @@
 
 pub mod assets;
 pub mod key;
+mod links;
 pub mod os;
 pub mod push;
 pub mod shell;

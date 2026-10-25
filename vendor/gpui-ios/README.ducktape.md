@@ -45,6 +45,11 @@ was (its one symlink, `LICENSE-APACHE`, copied as the file it named); the commit
   features. The harness test asserts what the view answers before, during and after a menu, and
   that a pick reaches `pick` once.
 
+- `src/ios/application.rs`: scene connection user activities and subsequent browsing-web
+  activities deliver their webpage URL through the same `on_open_urls` callback as custom
+  URL contexts. The phone shell owns validation and navigation. `Cargo.toml` enables
+  Foundation's `NSUserActivity` bindings.
+
 The rest of `src/` and `tests/` is verbatim.
 
 ## `unsafe` in this crate

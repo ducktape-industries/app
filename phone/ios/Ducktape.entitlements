@@ -4,6 +4,10 @@
      the App Store turns `development` into `production`. -->
 <plist version="1.0">
 <dict>
+	<key>com.apple.developer.associated-domains</key>
+	<array>
+		<string>applinks:ducktape.industries</string>
+	</array>
 	<key>aps-environment</key>
 	<string>development</string>
 </dict>
