@@ -238,7 +238,7 @@ fn added(op: &Operator<'_>) -> u64 {
         }
         O::MemoryInit { .. } | O::TableInit { .. } => CHARGE + CHARGE_LEN + MAX_REINDEX_ADDED_BYTES,
         O::TableGrow { .. } => CHARGE + CHARGE_LEN + ASK_BUDGET,
-        O::MemoryGrow { .. } => LOCAL + ASK_BUDGET,
+        O::MemoryGrow { .. } => CHARGE + CHECK + LOCAL + ASK_BUDGET,
         O::Block { blockty } => CHARGE + typed(blockty),
         O::Loop { blockty } => CHARGE + CHECK + CHARGE + typed(blockty),
         O::If { blockty } => 3 * CHARGE + 1 + typed(blockty),

@@ -1772,5 +1772,75 @@ pub(super) fn tx(node: Node, ask: Vec<u8>) -> Answered {
     })
 }
 
+fn facts_of(facts: noded::Facts) -> methods::Facts {
+    methods::Facts {
+        height: facts.height,
+        id: facts.id,
+        parent: facts.parent,
+        time: facts.time,
+        epoch: facts.epoch,
+        proposer: facts.proposer,
+        txs: facts.txs,
+    }
+}
+
+fn summary_of(summary: noded::TxSummary) -> methods::TxSummary {
+    methods::TxSummary {
+        height: summary.height,
+        position: summary.position,
+        time: summary.time,
+        hash: summary.hash,
+        signer: summary.signer,
+        anchor: methods::Tip {
+            height: summary.anchor.height,
+            id: summary.anchor.id,
+        },
+        target: summary.target,
+        size: summary.size,
+        applied: summary.applied,
+    }
+}
+
+pub(super) fn facts(node: Node, ask: Vec<u8>) -> Answered {
+    Box::pin(async move {
+        let methods::FactsAsk { before, limit } =
+            methods::ChainFacts::decode_request(&ask).map_err(malformed)?;
+        let ask = noded::FactsAsk { before, limit };
+        let page = node.client.block_facts(&ask).await.map_err(refused)?;
+        Ok(methods::encode(&methods::FactsPage {
+            blocks: page.blocks.into_iter().map(facts_of).collect(),
+            listed_from: page.listed_from,
+        }))
+    })
+}
+
+pub(super) fn txs(node: Node, ask: Vec<u8>) -> Answered {
+    Box::pin(async move {
+        let methods::TxRange {
+            before,
+            oldest,
+            target,
+            limit,
+        } = methods::ChainTxs::decode_request(&ask).map_err(malformed)?;
+        let range = noded::TxRange {
+            before: before.map(|place| noded::TxPlace {
+                height: place.height,
+                position: place.position,
+            }),
+            oldest,
+            target,
+            limit,
+        };
+        let page = node.client.txs(&range).await.map_err(refused)?;
+        Ok(methods::encode(&methods::TxPage {
+            txs: page.txs.into_iter().map(summary_of).collect(),
+            next: page.next.map(|place| methods::TxPlace {
+                height: place.height,
+                position: place.position,
+            }),
+        }))
+    })
+}
+
 #[cfg(test)]
 mod tests;

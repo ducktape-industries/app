@@ -1,55 +1,5 @@
-//! Where wasmtime folds a size-charged operator's cost, found on a module
-//! [`crate::accepts`] took.
-//!
-//! wasmtime 46 charges `memory.copy`, `memory.fill`, `memory.init`,
-//! `table.copy`, `table.fill`, `table.init` and `table.grow` by their length
-//! (delta) and checks the budget after the charge, except when that length
-//! is a compile-time constant: then the cost joins the straight-line run and
-//! the check happens only past 128 (`wasmtime-cranelift` `func_environ.rs`,
-//! `pre_translate_bulk_op` and `value_as_const_int`). "Constant" means the
-//! Cranelift SSA value is an `iconst`, and a `local.get` reads its variable
-//! through Cranelift's SSA builder (`cranelift-frontend` `ssa.rs`, Braun et
-//! al.). That builder sees through `local.set` and `local.tee`, through
-//! blocks with one predecessor and through joins where every predecessor
-//! carries the same definition, and it leaves a phi it cannot yet prove
-//! redundant: whether a length read after a loop is a constant depends on
-//! whether the same variable was read inside the loop before the loop was
-//! closed, and on every join wasmtime's own code adds inside the loop. A
-//! pass that only looked at the instruction before the operator checks
-//! where wasmtime does not; one that reasoned per wasm block would too.
-//!
-//! So this module replays the translation: as the validator walks each
-//! original body, it builds the blocks wasmtime builds (`code_translator.rs`
-//! for the wasm control flow; `func_environ.rs` for its own: the two-way
-//! join of every fuel check, the lazy initialization of a funcref read, the
-//! loops of `table.fill`, `table.grow`, `table.init` and `table.copy`), with
-//! the same predecessor order and sealing order, the same reachability (no
-//! dead code; nothing after a load or store past the memory's maximum),
-//! and runs Cranelift's own variable lookup on them at each `local.get`,
-//! with values reduced to "this `iconst`" or "something else". The operand
-//! stack keeps each value's identity, as the translator's does.
-//!
-//! An `externref` table or global, whose garbage collector barriers would
-//! add control flow of their own, is refused before (`accepts`), so every
-//! table here holds `funcref`s.
-//!
-//! The blocks replayed are those of wasmtime-internal-cranelift 46.0.3 and
-//! cranelift-frontend 0.133.3 (a test pins both versions: re-audit this
-//! module before moving either), under the `Config` the view runners use:
-//! - `consume_fuel` on: the fuel checks and their joins exist;
-//! - `epoch_interruption` off: its check would add a join at every loop
-//!   header and function entry;
-//! - `table_lazy_init` on: `call_indirect` and a funcref `table.get` join
-//!   after the lazy initialization, `table.fill` and `table.copy` loop
-//!   per element (off, they are a plain read, a memset and a memcpy).
-//!
-//! The SSA builder keeps each variable's definitions in a dense array by
-//! block, as Cranelift's `SSABuilder` does, so the replay's memory follows
-//! Cranelift's on the same body.
-//!
-//! The result maps each size-charged operator wasmtime sees a constant
-//! length for (by its byte offset in the module, where the rewrite reads it
-//! again) to the cost wasmtime folds for it.
+//! Where wasmtime folds a size-charged operator's cost, found by replaying its translation
+//! (README.md, "Where wasmtime folds a length").
 use std::collections::{HashMap, HashSet};
 
 use wasmparser::{
@@ -340,6 +290,8 @@ struct Frame {
     header: u32,
     head: u32,
     params: Vec<ValueId>,
+    vars: Vec<u32>,
+    header_vars: Vec<u32>,
     else_lazy: bool,
     else_seen: bool,
     consequent_ends_reachable: bool,
@@ -356,6 +308,8 @@ impl Frame {
             header: ENTRY,
             head: ENTRY,
             params: Vec::new(),
+            vars: Vec::new(),
+            header_vars: Vec::new(),
             else_lazy: false,
             else_seen: false,
             consequent_ends_reachable: false,
@@ -506,6 +460,31 @@ impl<'m> Translation<'m> {
         self.current = join;
     }
 
+    fn declare(&mut self, types: &[ValType]) -> Vec<u32> {
+        let mut vars = Vec::with_capacity(types.len());
+        for &ty in types {
+            vars.push(u32::try_from(self.ssa.defs.len()).unwrap_or(u32::MAX));
+            self.ssa.defs.push(Vec::new());
+            self.ssa.int.push(integer(ty));
+        }
+        vars
+    }
+
+    fn set_vars(&mut self, vars: &[u32]) {
+        let at = self.stack.len().saturating_sub(vars.len());
+        for (index, &var) in vars.iter().enumerate() {
+            let value = self.stack.get(at + index).copied().unwrap_or(OPAQUE);
+            self.ssa.def_var(var, self.current, value);
+        }
+    }
+
+    fn push_vars(&mut self, vars: &[u32]) {
+        for &var in vars {
+            let value = self.ssa.use_var(var, self.current);
+            self.stack.push(value);
+        }
+    }
+
     fn fuel_check(&mut self) {
         self.rejoin();
     }
@@ -549,26 +528,29 @@ impl<'m> Translation<'m> {
 
     fn table_grow(&mut self) {
         let grow = self.current;
+        let failed = self.ssa.block();
         let fill = self.ssa.block();
         let done = self.ssa.block();
-        self.ssa.add_pred(done, grow);
+        self.ssa.add_pred(failed, grow);
         self.ssa.add_pred(fill, grow);
+        self.ssa.add_pred(done, failed);
         self.current = fill;
         self.fill_loop();
         self.ssa.add_pred(done, self.current);
         self.current = done;
+        self.ssa.seal(failed);
         self.ssa.seal(fill);
         self.ssa.seal(done);
     }
 
-    fn branch(&mut self, depth: u32) -> u32 {
+    fn branch(&mut self, depth: u32) -> (u32, Vec<u32>) {
         let at = self.frames.len().saturating_sub(1 + depth as usize);
         let frame = &mut self.frames[at];
         match frame.kind {
-            Kind::Loop => frame.header,
+            Kind::Loop => (frame.header, frame.header_vars.clone()),
             Kind::Block | Kind::If => {
                 frame.branched_to = true;
-                frame.next
+                (frame.next, frame.vars.clone())
             }
         }
     }
@@ -602,9 +584,13 @@ impl<'m> Translation<'m> {
     fn follow(&mut self, frame: &Frame, results: usize) {
         self.current = frame.next;
         self.ssa.seal(frame.next);
+        if frame.kind == Kind::Loop {
+            self.ssa.seal(frame.header);
+        }
         self.reachable = true;
         self.stack.truncate(frame.base);
-        self.push_opaque(results);
+        self.push_vars(&frame.vars);
+        self.push_opaque(results.saturating_sub(frame.vars.len()));
     }
 
     fn step(
@@ -616,28 +602,36 @@ impl<'m> Translation<'m> {
         constants: &mut Constants,
     ) -> Result<(), Refusal> {
         match *op {
-            Operator::Block { .. } => {
-                let (params, _) = validated_operator_arity(arity)?;
+            Operator::Block { blockty } => {
+                let (params, results) = block_types(func, blockty)?;
                 let next = self.ssa.block();
-                let base = self.stack.len().saturating_sub(params);
-                self.frames.push(Frame::new(Kind::Block, true, base, next));
+                let base = self.stack.len().saturating_sub(params.len());
+                let mut frame = Frame::new(Kind::Block, true, base, next);
+                frame.vars = self.declare(&results);
+                self.frames.push(frame);
             }
-            Operator::Loop { .. } => {
-                let (params, _) = validated_operator_arity(arity)?;
-                self.pop_n(params);
-                let base = self.stack.len();
-                self.push_opaque(params);
+            Operator::Loop { blockty } => {
+                let (params, results) = block_types(func, blockty)?;
                 let header = self.ssa.block();
+                let header_vars = self.declare(&params);
                 let next = self.ssa.block();
+                let vars = self.declare(&results);
+                self.set_vars(&header_vars);
+                self.pop_n(params.len());
+                let base = self.stack.len();
                 self.ssa.add_pred(header, self.current);
                 self.current = header;
+                self.push_vars(&header_vars);
                 let mut frame = Frame::new(Kind::Loop, true, base, next);
                 frame.header = header;
+                frame.header_vars = header_vars;
+                frame.vars = vars;
                 self.frames.push(frame);
                 self.fuel_check();
             }
             Operator::If { blockty } => {
                 let (inputs, _) = validated_operator_arity(arity)?;
+                let (_, results) = block_types(func, blockty)?;
                 self.pop();
                 let base = self.stack.len().saturating_sub(inputs.saturating_sub(1));
                 let head = self.current;
@@ -647,8 +641,10 @@ impl<'m> Translation<'m> {
                 frame.head = head;
                 frame.params = self.stack[base..].to_vec();
                 frame.else_lazy = params_equal_results(func, blockty)?;
+                frame.vars = self.declare(&results);
                 self.ssa.add_pred(consequent, head);
                 if frame.else_lazy {
+                    self.set_vars(&frame.vars);
                     self.ssa.add_pred(next, head);
                 }
                 self.frames.push(frame);
@@ -658,7 +654,8 @@ impl<'m> Translation<'m> {
             Operator::Else => {
                 if let Some(frame) = self.frames.last_mut() {
                     frame.consequent_ends_reachable = true;
-                    let next = frame.next;
+                    let (next, vars) = (frame.next, frame.vars.clone());
+                    self.set_vars(&vars);
                     self.ssa.add_pred(next, self.current);
                 }
                 self.enter_else();
@@ -666,21 +663,21 @@ impl<'m> Translation<'m> {
             Operator::End => {
                 let (_, results) = validated_operator_arity(arity)?;
                 if let Some(frame) = self.frames.pop() {
+                    self.set_vars(&frame.vars);
                     self.ssa.add_pred(frame.next, self.current);
                     self.follow(&frame, results);
-                    if frame.kind == Kind::Loop {
-                        self.ssa.seal(frame.header);
-                    }
                 }
             }
             Operator::Br { relative_depth } => {
-                let dest = self.branch(relative_depth);
+                let (dest, vars) = self.branch(relative_depth);
+                self.set_vars(&vars);
                 self.ssa.add_pred(dest, self.current);
                 self.reachable = false;
             }
             Operator::BrIf { relative_depth } => {
                 self.pop();
-                let dest = self.branch(relative_depth);
+                let (dest, vars) = self.branch(relative_depth);
+                self.set_vars(&vars);
                 self.ssa.add_pred(dest, self.current);
                 self.continue_alone();
             }
@@ -688,12 +685,13 @@ impl<'m> Translation<'m> {
                 self.pop();
                 let mut dests = Vec::new();
                 for depth in targets.targets().chain([Ok(targets.default())]) {
-                    let dest = self.branch(depth.map_err(refuse)?);
-                    if !dests.contains(&dest) {
-                        dests.push(dest);
+                    let (dest, vars) = self.branch(depth.map_err(refuse)?);
+                    if !dests.iter().any(|(known, _)| *known == dest) {
+                        dests.push((dest, vars));
                     }
                 }
-                for dest in dests {
+                for (dest, vars) in dests {
+                    self.set_vars(&vars);
                     self.ssa.add_pred(dest, self.current);
                 }
                 self.reachable = false;
@@ -774,6 +772,12 @@ impl<'m> Translation<'m> {
                 size_charged();
                 self.per_element_copy(true);
             }
+            Operator::MemoryGrow { .. } => match self.ssa.constant(length) {
+                Some(_) => {
+                    constants.insert(offset, 0);
+                }
+                None => self.fuel_check(),
+            },
             Operator::TableGet { .. } | Operator::CallIndirect { .. } => self.rejoin(),
             _ => {
                 if let Some((at, size)) = memory_offset_and_access_size(op) {
@@ -825,6 +829,21 @@ impl<'m> Translation<'m> {
         }
         Ok(())
     }
+}
+
+fn block_types(
+    func: &FuncValidator<ValidatorResources>,
+    blockty: BlockType,
+) -> Result<(Vec<ValType>, Vec<ValType>), Refusal> {
+    Ok(match blockty {
+        BlockType::Empty => (Vec::new(), Vec::new()),
+        BlockType::Type(ty) => (Vec::new(), vec![ty]),
+        BlockType::FuncType(ty) => {
+            let ty = function_type(func, ty)
+                .ok_or_else(|| Refusal::Unsupported("a block without a type".to_owned()))?;
+            (ty.params().to_vec(), ty.results().to_vec())
+        }
+    })
 }
 
 fn function_type(func: &FuncValidator<ValidatorResources>, ty: u32) -> Option<&FuncType> {

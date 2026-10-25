@@ -850,8 +850,8 @@ fn the_replay_is_of_the_locked_wasmtime() {
     let lock =
         std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.lock")).unwrap();
     for (name, version) in [
-        ("wasmtime-internal-cranelift", "46.0.3"),
-        ("cranelift-frontend", "0.133.3"),
+        ("wasmtime-internal-cranelift", "48.0.7"),
+        ("cranelift-frontend", "0.135.7"),
     ] {
         assert!(
             lock.contains(&format!("name = \"{name}\"\nversion = \"{version}\"\n")),
@@ -1369,6 +1369,24 @@ fn a_grow_costs_the_same_however_many_tables() {
         meter_accepted(&many, VIEW_BYTES).len(),
     );
     assert!(many - one < 4_096, "1 table {one} bytes, 100 tables {many}");
+}
+
+#[test]
+fn a_length_carried_through_a_block_or_a_loop_is_folded_where_wasmtime_folds_it() {
+    let mut both = Both::new(
+        r#"(module
+            (memory 1)
+            (func (export "block") (param $p i32)
+                i32.const 0 i32.const 0 (block (result i32) i32.const 100) memory.fill)
+            (func (export "loop") (param $p i32)
+                i32.const 0 i32.const 0 i32.const 100 (loop (param i32) (result i32)) memory.fill)
+            (func (export "grow") (param $p i32) (result i32)
+                (block (result i32) i32.const 1) memory.grow))"#,
+        VIEW_BYTES,
+    );
+    for name in ["block", "loop", "grow"] {
+        both.every_budget(name, &[0]);
+    }
 }
 
 #[test]

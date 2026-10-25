@@ -36,6 +36,8 @@ pub mod route {
     pub const BLOCKS: &str = "/v1/blocks";
     pub const BLOCK: &str = "/v1/block";
     pub const TX: &str = "/v1/tx";
+    pub const BLOCK_FACTS: &str = "/v1/blocks/facts";
+    pub const TXS: &str = "/v1/txs";
     pub const NETWORK: &str = "/v1/network";
     /// The UDP port the node takes live sessions on (`live_wire::PORT_ROUTE`).
     pub const LIVE_PORT: &str = "/v1/live/port";
@@ -450,6 +452,69 @@ pub struct Located {
     pub tx: Tx,
 }
 
+/// `wire::FactsAsk`: a page of block facts, newest first, below `before` when it is given.
+#[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+pub struct FactsAsk {
+    pub before: Option<u64>,
+    pub limit: u32,
+}
+
+/// `wire::Facts`: one finalized block without its transactions; `txs` counts them.
+#[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+pub struct Facts {
+    pub height: u64,
+    pub id: [u8; 32],
+    pub parent: [u8; 32],
+    pub time: u64,
+    pub epoch: u64,
+    pub proposer: Option<Vec<u8>>,
+    pub txs: u32,
+}
+
+/// `wire::FactsPage`: the facts a `FactsAsk` reaches, and the lowest height the node lists.
+#[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+pub struct FactsPage {
+    pub blocks: Vec<Facts>,
+    pub listed_from: Option<u64>,
+}
+
+/// `wire::TxPlace`: a transaction's block height and its position in that block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+pub struct TxPlace {
+    pub height: u64,
+    pub position: u32,
+}
+
+/// `wire::TxRange`: the transactions older than `before` down to block `oldest`, newest first, sent to `target` when it is given.
+#[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+pub struct TxRange {
+    pub before: Option<TxPlace>,
+    pub oldest: u64,
+    pub target: Option<String>,
+    pub limit: u32,
+}
+
+/// `wire::TxSummary`: a transaction as a list shows it, with no payload and of its receipt only whether it applied.
+#[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+pub struct TxSummary {
+    pub height: u64,
+    pub position: u32,
+    pub time: u64,
+    pub hash: [u8; 32],
+    pub signer: Vec<u8>,
+    pub anchor: Tip,
+    pub target: String,
+    pub size: u32,
+    pub applied: Option<bool>,
+}
+
+/// `wire::TxPage`: the rows a `TxRange` page answers, and the `before` that reads on while the range holds more.
+#[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+pub struct TxPage {
+    pub txs: Vec<TxSummary>,
+    pub next: Option<TxPlace>,
+}
+
 /// Unframes a blob the node handed over: `kind len\0body` → body.
 pub fn unframe(framed: &[u8]) -> Option<&[u8]> {
     let nul = framed.iter().position(|byte| *byte == 0)?;
@@ -649,6 +714,91 @@ mod tests {
         let mut listed = vec![0, 0, 0, 0, 1];
         listed.extend(3u64.to_le_bytes());
         assert_eq!(abi::decode::<Page>(&listed).unwrap(), page);
+    }
+
+    #[test]
+    fn the_range_reads_follow_the_nodes_field_order() {
+        let mut ask = vec![1];
+        ask.extend(10u64.to_le_bytes());
+        ask.extend(2u32.to_le_bytes());
+        let facts_ask = FactsAsk {
+            before: Some(10),
+            limit: 2,
+        };
+        assert_eq!(abi::encode(&facts_ask), ask);
+        let mut listed = vec![1, 0, 0, 0];
+        listed.extend(9u64.to_le_bytes());
+        listed.extend([1; 32]);
+        listed.extend([2; 32]);
+        listed.extend(8u64.to_le_bytes());
+        listed.extend(0u64.to_le_bytes());
+        listed.push(0);
+        listed.extend(7u32.to_le_bytes());
+        listed.push(0);
+        let facts = FactsPage {
+            blocks: vec![Facts {
+                height: 9,
+                id: [1; 32],
+                parent: [2; 32],
+                time: 8,
+                epoch: 0,
+                proposer: None,
+                txs: 7,
+            }],
+            listed_from: None,
+        };
+        assert_eq!(abi::decode::<FactsPage>(&listed).unwrap(), facts);
+        let mut range = vec![1];
+        range.extend(9u64.to_le_bytes());
+        range.extend(3u32.to_le_bytes());
+        range.extend(4u64.to_le_bytes());
+        range.extend([1, 1, 0, 0, 0, b't']);
+        range.extend(5u32.to_le_bytes());
+        let asked = TxRange {
+            before: Some(TxPlace {
+                height: 9,
+                position: 3,
+            }),
+            oldest: 4,
+            target: Some("t".into()),
+            limit: 5,
+        };
+        assert_eq!(abi::encode(&asked), range);
+        let mut page = vec![1, 0, 0, 0];
+        page.extend(9u64.to_le_bytes());
+        page.extend(2u32.to_le_bytes());
+        page.extend(8u64.to_le_bytes());
+        page.extend([4; 32]);
+        page.extend([1, 0, 0, 0, 1]);
+        page.extend(3u64.to_le_bytes());
+        page.extend([5; 32]);
+        page.extend([1, 0, 0, 0, b't']);
+        page.extend(6u32.to_le_bytes());
+        page.extend([1, 1]);
+        page.push(1);
+        page.extend(9u64.to_le_bytes());
+        page.extend(1u32.to_le_bytes());
+        let rows = TxPage {
+            txs: vec![TxSummary {
+                height: 9,
+                position: 2,
+                time: 8,
+                hash: [4; 32],
+                signer: vec![1],
+                anchor: Tip {
+                    height: 3,
+                    id: [5; 32],
+                },
+                target: "t".into(),
+                size: 6,
+                applied: Some(true),
+            }],
+            next: Some(TxPlace {
+                height: 9,
+                position: 1,
+            }),
+        };
+        assert_eq!(abi::decode::<TxPage>(&page).unwrap(), rows);
     }
 
     /// A contract-4 node (three roles) is refused as the contract it speaks, not as bytes that ran out.

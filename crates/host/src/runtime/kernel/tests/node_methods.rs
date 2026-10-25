@@ -416,6 +416,129 @@ async fn block_methods_carry_the_archive_s_blocks_as_method_types() {
 }
 
 #[tokio::test]
+async fn range_methods_carry_facts_and_summaries_as_method_types() {
+    let listed = noded_client::wire::FactsPage {
+        blocks: vec![noded_client::wire::Facts {
+            height: 9,
+            id: [1; 32],
+            parent: [2; 32],
+            time: 1_000,
+            epoch: 0,
+            proposer: Some(vec![3; 32]),
+            txs: 40_000,
+        }],
+        listed_from: Some(4),
+    };
+    let (node, server) = node_server(
+        "POST /v1/blocks/facts HTTP/1.1",
+        vec![("200 OK", abi::encode(&listed))],
+    );
+    let ask = methods::encode(&methods::FactsAsk {
+        before: Some(10),
+        limit: 1,
+    });
+    let answer = facts(node.clone(), ask).await.unwrap();
+    assert_eq!(
+        methods::decode::<methods::FactsPage>(&answer).unwrap(),
+        methods::FactsPage {
+            blocks: vec![methods::Facts {
+                height: 9,
+                id: [1; 32],
+                parent: [2; 32],
+                time: 1_000,
+                epoch: 0,
+                proposer: Some(vec![3; 32]),
+                txs: 40_000,
+            }],
+            listed_from: Some(4),
+        }
+    );
+    let asked = server.join().unwrap();
+    let facts_ask = noded_client::wire::FactsAsk {
+        before: Some(10),
+        limit: 1,
+    };
+    assert_eq!(asked, [abi::encode(&facts_ask)]);
+    assert_eq!(
+        facts(node, b"x".to_vec()).await.unwrap_err().code,
+        refusal::MALFORMED_REQUEST
+    );
+
+    let page = noded_client::wire::TxPage {
+        txs: vec![noded_client::wire::TxSummary {
+            height: 9,
+            position: 39_998,
+            time: 1_000,
+            hash: [4; 32],
+            signer: vec![5; 32],
+            anchor: noded_client::wire::Tip {
+                height: 6,
+                id: [6; 32],
+            },
+            target: "chat".into(),
+            size: 5_000,
+            applied: Some(false),
+        }],
+        next: Some(noded_client::wire::TxPlace {
+            height: 9,
+            position: 39_998,
+        }),
+    };
+    let (node, server) = node_server(
+        "POST /v1/txs HTTP/1.1",
+        vec![("200 OK", abi::encode(&page))],
+    );
+    let range = methods::encode(&methods::TxRange {
+        before: Some(methods::TxPlace {
+            height: 9,
+            position: 39_999,
+        }),
+        oldest: 9,
+        target: Some("chat".into()),
+        limit: 1,
+    });
+    let answer = txs(node.clone(), range).await.unwrap();
+    assert_eq!(
+        methods::decode::<methods::TxPage>(&answer).unwrap(),
+        methods::TxPage {
+            txs: vec![methods::TxSummary {
+                height: 9,
+                position: 39_998,
+                time: 1_000,
+                hash: [4; 32],
+                signer: vec![5; 32],
+                anchor: methods::Tip {
+                    height: 6,
+                    id: [6; 32],
+                },
+                target: "chat".into(),
+                size: 5_000,
+                applied: Some(false),
+            }],
+            next: Some(methods::TxPlace {
+                height: 9,
+                position: 39_998,
+            }),
+        }
+    );
+    let asked = server.join().unwrap();
+    let range_asked = noded_client::wire::TxRange {
+        before: Some(noded_client::wire::TxPlace {
+            height: 9,
+            position: 39_999,
+        }),
+        oldest: 9,
+        target: Some("chat".into()),
+        limit: 1,
+    };
+    assert_eq!(asked, [abi::encode(&range_asked)]);
+    assert_eq!(
+        txs(node, b"x".to_vec()).await.unwrap_err().code,
+        refusal::MALFORMED_REQUEST
+    );
+}
+
+#[tokio::test]
 async fn blob_get_answers_the_blob_or_none() {
     let mut framed = b"sha256\0".to_vec();
     framed.extend_from_slice(b"blob body bytes");

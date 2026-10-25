@@ -30,8 +30,9 @@ use futures::{Stream, StreamExt as _};
 use std::time::Duration;
 
 use wire::{
-    Ask, BlockAsk, Blocks, Change, Finalized, Frame, Head, Layer, Located, Network, Page,
-    Preconfirm, Pushed, Query, Receipt, Status, Submit, Submitted, Tip, TxAsk, Watch, route,
+    Ask, BlockAsk, Blocks, Change, FactsAsk, FactsPage, Finalized, Frame, Head, Layer, Located,
+    Network, Page, Preconfirm, Pushed, Query, Receipt, Status, Submit, Submitted, Tip, TxAsk,
+    TxPage, TxRange, Watch, route,
 };
 
 /// What signs a frame or a consent: an ed25519 key, wherever it is kept.
@@ -398,6 +399,14 @@ impl Client {
 
     pub async fn tx(&self, ask: &TxAsk) -> Result<Option<Located>> {
         self.post(route::TX, ask).await
+    }
+
+    pub async fn block_facts(&self, ask: &FactsAsk) -> Result<FactsPage> {
+        self.post(route::BLOCK_FACTS, ask).await
+    }
+
+    pub async fn txs(&self, range: &TxRange) -> Result<TxPage> {
+        self.post(route::TXS, range).await
     }
 
     /// Each block's writes to `program`, values and all.

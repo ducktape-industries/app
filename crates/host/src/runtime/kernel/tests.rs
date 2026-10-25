@@ -242,7 +242,7 @@ fn a_method_is_reached_only_through_its_declared_capability() {
             );
             continue;
         }
-        if *kind == methods::NotifyNeeds::KIND {
+        if NOT_HOSTED_YET.contains(kind) {
             assert_eq!(
                 refused_with(&[family], kind).as_deref(),
                 Some(refusal::UNKNOWN_REQUEST),

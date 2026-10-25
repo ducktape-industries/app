@@ -860,10 +860,13 @@ fn programs_swapping(program: &str, at: u64) -> (::program::MockHost, abi::BlobI
         .borrow_mut()
         .siblings
         .insert(MockHost::role(abi::role::BLOBS), held);
-    let swap = Op::Schedule(Scheduled {
-        height: at,
-        change: Change::Set(entry(scheduled)),
-    });
+    let swap = Op::ScheduleOver {
+        scheduled: Scheduled {
+            height: at,
+            change: Change::Set(entry(scheduled)),
+        },
+        expected: Some(running),
+    };
     let validators = Origin::Program(MockHost::role(abi::role::VALIDATORS));
     Programs::execute(&store.exec(programs_env(1, validators)), swap).unwrap();
     (store, running, scheduled)

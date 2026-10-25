@@ -20,10 +20,10 @@ publish = false
 # each body operator by operator, so the pass holds the input, the output
 # and one body (walrus's IR of a whole view took 80 times its size, the
 # iPhone's peak)
-wasm-encoder = { version = "0.251", default-features = false, features = ["std", "wasmparser"] }
-# the validator wasmtime 46 itself runs: `FEATURES` is the very type its
+wasm-encoder = { version = "0.254", default-features = false, features = ["std", "wasmparser"] }
+# the validator wasmtime 48 itself runs: `FEATURES` is the very type its
 # `Config::wasm_features` takes
-wasmparser = "0.251"
+wasmparser = "0.254"
 
 [dev-dependencies]
 # the reference the gate compares against (dev only: the pass runs where

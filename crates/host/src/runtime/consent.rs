@@ -450,6 +450,7 @@ pub fn needed(
             | identity::Op::SetProfile { .. }
             | identity::Op::Resume { .. }
             | identity::Op::SetOwnership { .. }
+            | identity::Op::SetManager { .. }
             | identity::Op::SetScript {
                 script: Some(_), ..
             } => None,

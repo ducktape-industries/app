@@ -351,6 +351,7 @@ pub fn allows(capability: Capability) -> &'static str {
             "connects from this device to the hosts it names, once you said yes: nothing passes through the network"
         }
         Capability::Artifact => "shows pages kept on the network, which the app draws",
+        Capability::Key => "signs messages with your key for its program",
     }
 }
 

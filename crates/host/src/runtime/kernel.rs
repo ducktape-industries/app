@@ -25,6 +25,8 @@ pub(super) type Answer = Result<Vec<u8>, wire::Error>;
 // The kinds this host answers (`host.methods`): every method but those its
 // build or its platform has none of, the ones `answer` hands back as
 // unknown (`return false`) where they are.
+const NOT_HOSTED_YET: [&str; 2] = [methods::NotifyNeeds::KIND, methods::KeySign::KIND];
+
 fn hosted(floats: bool) -> Vec<String> {
     let floating = ["host.float", "host.unfloat", "host.placement"];
     let captures = ["camera.devices", "microphone.devices", "microphone.chime"];
@@ -34,7 +36,7 @@ fn hosted(floats: bool) -> Vec<String> {
         .filter(|kind| floats || !floating.contains(kind))
         .filter(|kind| cfg!(feature = "av") || !captures.contains(kind))
         .filter(|kind| cfg!(feature = "sockets") || !sockets.contains(kind))
-        .filter(|kind| **kind != methods::NotifyNeeds::KIND)
+        .filter(|kind| !NOT_HOSTED_YET.contains(*kind))
         .map(|kind| (*kind).to_owned())
         .collect()
 }
@@ -55,8 +57,8 @@ pub(super) mod screen;
 pub(super) use node::hold_for_test;
 pub(super) use node::{Joints, NodeTask, reconnected, spawn_host_subscription, spawn_reply};
 use node::{
-    blob_get, blob_manifest, block, blocks, changes, heads, invite, network, query, spawn_asked,
-    spawn_put, spawn_submit, status, tx, watch,
+    blob_get, blob_manifest, block, blocks, changes, facts, heads, invite, network, query,
+    spawn_asked, spawn_put, spawn_submit, status, tx, txs, watch,
 };
 #[cfg(feature = "ui")]
 pub(super) use node::{reaches_node, spawn_event, spawn_keep, spawn_save};
@@ -204,6 +206,7 @@ pub(super) fn answer(
             view.stream_item(id, methods::encode(&on));
         }
         (Capability::Notify, "needs") => return false,
+        (Capability::Key, "sign") => return false,
         (Capability::Host, "methods") => {
             let hosted = methods::Hosted {
                 level: wire::WIRE_LEVEL,
@@ -311,6 +314,10 @@ pub(super) fn answer(
             spawn_asked(view, id, payload, block, "host_call.chain.block")
         }
         (Capability::Chain, "tx") => spawn_asked(view, id, payload, tx, "host_call.chain.tx"),
+        (Capability::Chain, "facts") => {
+            spawn_asked(view, id, payload, facts, "host_call.chain.facts")
+        }
+        (Capability::Chain, "txs") => spawn_asked(view, id, payload, txs, "host_call.chain.txs"),
         // the node's key signs an invite: only a role's own view asks
         // for one (a view no vote reviewed could hand it to its program)
         (Capability::Invite, "create") => {
