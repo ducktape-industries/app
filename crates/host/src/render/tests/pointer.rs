@@ -296,3 +296,51 @@ fn a_drag_in_a_deferred_popover_selects_its_words(cx: &mut gpui_kit::TestAppCont
         "{copied:?}"
     );
 }
+
+#[gpui_kit::test]
+fn a_retained_selection_resolves_changed_korean_text_at_character_boundaries(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let root = |text| {
+        column(
+            "room",
+            vec![paragraph("changing", text), paragraph("tail", "tail")],
+        )
+    };
+    for (from, to, before, after) in [
+        ((1., 10.), (140., 10.), "가a", "한"),
+        ((140., 10.), (1., 10.), "가a", "한"),
+        ((140., 10.), (140., 30.), "tail", "스\ntail"),
+        ((140., 30.), (140., 10.), "tail", "스\ntail"),
+    ] {
+        for release_before_update in [false, true] {
+            let window = cx.open_window(size(px(300.), px(100.)), |_, cx| {
+                super::selection::Window2 {
+                    tree: cx.new(|_| ViewTree::new(root("가a"))),
+                }
+            });
+            let tree = window
+                .root(cx)
+                .unwrap()
+                .read_with(cx, |window, _| window.tree.clone());
+            let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+            frame(&mut native);
+            let from = point(px(from.0), px(from.1));
+            let to = point(px(to.0), px(to.1));
+            press(&mut native, from);
+            drag_to(&mut native, to);
+            frame(&mut native);
+            assert_eq!(native.update(crate::render::pointer::selected_text), before);
+            if release_before_update {
+                assert_eq!(release(&mut native, to), before);
+            }
+            tree.update(&mut native, |tree, cx| tree.replace(root("한스"), &[], cx));
+            frame(&mut native);
+            assert_eq!(native.update(crate::render::pointer::selected_text), after);
+            if !release_before_update {
+                assert_eq!(release(&mut native, to), after);
+            }
+        }
+    }
+}

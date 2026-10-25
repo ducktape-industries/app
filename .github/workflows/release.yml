@@ -166,13 +166,25 @@ jobs:
       - run: ops/bundle-app-macos.sh
         env:
           DUCKTAPE_CARGO_PROFILE: dist
+          CARGO_PROFILE_DIST_DEBUG: "1"
+          CARGO_PROFILE_DIST_SPLIT_DEBUGINFO: packed
       - run: |
+          for binary in ducktape-app ducktape-web-helper; do
+            binary_uuid=$(xcrun dwarfdump --uuid "$CARGO_TARGET_DIR/dist/$binary" | awk '{print $2, $3}')
+            symbols_uuid=$(xcrun dwarfdump --uuid "$CARGO_TARGET_DIR/dist/$binary.dSYM" | awk '{print $2, $3}')
+            test -n "$binary_uuid"
+            test "$binary_uuid" = "$symbols_uuid"
+          done
           COPYFILE_DISABLE=1 tar --no-mac-metadata --no-xattrs -czf ducktape-app-unsigned.app.tar.gz \
             -C target/app-bundle Ducktape.app
+          COPYFILE_DISABLE=1 tar --no-mac-metadata --no-xattrs --dereference -czf ducktape-app-aarch64-apple-darwin.dSYM.tar.gz \
+            -C "$CARGO_TARGET_DIR/dist" ducktape-app.dSYM ducktape-web-helper.dSYM
       - uses: actions/upload-artifact@v4
         with:
           name: macos-unsigned
-          path: ducktape-app-unsigned.app.tar.gz
+          path: |
+            ducktape-app-unsigned.app.tar.gz
+            ducktape-app-aarch64-apple-darwin.dSYM.tar.gz
           retention-days: 1
           overwrite: true
 
@@ -193,6 +205,7 @@ jobs:
       # the update archive: Ducktape.app whole, no AppleDouble files and no
       # extended attributes (its signature lives in its files)
       APP_ASSET: ducktape-app-aarch64-apple-darwin.app.tar.gz
+      SYMBOLS_ASSET: ducktape-app-aarch64-apple-darwin.dSYM.tar.gz
     steps:
       # the built commit's script and entitlements, nothing built here: main
       # may not have the script yet, nor the camera and microphone
@@ -280,7 +293,7 @@ jobs:
             --prerelease --latest=false --target "$SHA" --title "$TAG" \
             --notes "The ducktape app built at $SHA." \
             || gh release view "$TAG" >/dev/null
-          gh release upload "$TAG" "$ASSET" "$APP_ASSET" --clobber
+          gh release upload "$TAG" "$ASSET" "$APP_ASSET" "unsigned/$SYMBOLS_ASSET" --clobber
       - uses: actions/upload-artifact@v4
         with:
           name: macos-archive

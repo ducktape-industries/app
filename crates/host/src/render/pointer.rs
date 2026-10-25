@@ -790,7 +790,7 @@ fn ends(selection: &Selection, rows: &Rows) -> Option<((u64, usize), (u64, usize
 fn resolve(spot: Spot, other: u64, rows: &Rows) -> Option<(u64, usize)> {
     if let Some(row) = rows.iter().find(|row| row.borrow().id == spot.id) {
         let row = row.borrow();
-        return Some((row.order, spot.index.min(row.text.len())));
+        return Some((row.order, row.text.floor_char_boundary(spot.index)));
     }
     match spot.order <= other {
         true => rows.first().map(|row| (row.borrow().order, 0)),
