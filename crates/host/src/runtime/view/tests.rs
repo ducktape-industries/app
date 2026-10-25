@@ -61,6 +61,29 @@ fn scripted_view() -> View {
     View::instantiate("scripted", crate::contract::runner(), module, "scripted").unwrap()
 }
 
+#[test]
+fn a_vm_dump_keeps_the_trap_stack_without_guest_memory() {
+    let mut view = wat_view("unreachable", "unreachable", None);
+    let secret = b"private-session-value";
+    view.memory_mut_for_test()[1024..1024 + secret.len()].copy_from_slice(secret);
+    view.init("wat").unwrap();
+    view.tick();
+    let fault = view.fault.clone().expect("tick traps");
+    let failure = view.failure(fault);
+    let Failure::Trapped(stopped) = failure else {
+        panic!("a trap reports its VM diagnostics");
+    };
+    assert!(stopped.vm_dump.contains("Runner: Wasmtime"));
+    assert!(stopped.vm_dump.contains("View SHA256:"));
+    assert!(stopped.vm_dump.contains("wasm function"));
+    assert!(stopped.vm_dump.contains("module offset Some("));
+    assert!(
+        !stopped
+            .vm_dump
+            .contains(std::str::from_utf8(secret).unwrap())
+    );
+}
+
 /// One tick of `view`, answering with a frame whose tree is `children`.
 fn draw(view: &mut View, children: Vec<wire::Node>) {
     answer(
@@ -526,7 +549,9 @@ fn a_view_on_another_wire_runs_and_its_failure_names_the_node_and_both_wires() {
         )
     );
     view.wire = wire::WIRE_LEVEL.to_string();
-    assert_eq!(view.failure(fault.clone()), Failure::Trapped(fault));
+    assert!(
+        matches!(view.failure(fault.clone()), Failure::Trapped(stopped) if stopped.reason == fault)
+    );
 }
 
 fn growing_past_memory(in_init: bool) -> View {
@@ -579,7 +604,7 @@ fn a_view_past_its_memory_stops_as_that_whatever_wire_it_was_built_at() {
     assert_eq!(fault, Fault::Memory.to_string());
     let failure = view.failure(fault.clone());
     assert_eq!(failure.title(), "This view stopped");
-    assert_eq!(failure, Failure::Trapped(fault));
+    assert!(matches!(failure, Failure::Trapped(stopped) if stopped.reason == fault));
 }
 
 // The host reads a manifest's line 6 as `Manifest::level` does: a level

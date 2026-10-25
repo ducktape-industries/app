@@ -136,6 +136,7 @@ impl ViewRunner for WebRunner {
                         hash,
                         land: land.clone(),
                         fuel: 0,
+                        stack: String::new(),
                         memory,
                         _code: code,
                     }))
@@ -383,15 +384,21 @@ fn enter(id: u64, run: impl FnOnce(&Exports) -> Result<Option<Vec<u8>>, JsValue>
     let outcome = match ran {
         Ok(Some(bytes)) => Ok(bytes),
         Ok(None) => Err(Fault::Trap("the view answered outside its memory".into())),
-        Err(error) => match panic.borrow_mut().take() {
-            Some(words) => Err(Fault::Panicked(words)),
-            None => match view_meter::stop(gas) {
-                view_meter::Stop::Memory => Err(Fault::Memory),
-                view_meter::Stop::OutOfFuel | view_meter::Stop::Trap => {
-                    Err(Fault::Trap(said(&error)))
-                }
-            },
-        },
+        Err(error) => {
+            let stack = Reflect::get(&error, &"stack".into())
+                .ok()
+                .and_then(|stack| stack.as_string())
+                .unwrap_or_default();
+            match panic.borrow_mut().take() {
+                Some(words) => Err(Fault::Panicked(format!("{words}\n{stack}"))),
+                None => match view_meter::stop(gas) {
+                    view_meter::Stop::Memory => Err(Fault::Memory),
+                    view_meter::Stop::OutOfFuel | view_meter::Stop::Trap => {
+                        Err(Fault::Trap(format!("{}\n{stack}", said(&error))))
+                    }
+                },
+            }
+        }
     };
     let fuel = match outcome {
         Ok(_) => (VIEW_FUEL - gas.max(0)).unsigned_abs(),
@@ -422,6 +429,7 @@ struct WebInstance {
     land: Landing,
     fuel: u64,
     memory: usize,
+    stack: String,
     _code: Arc<Prepare>,
 }
 
@@ -434,6 +442,9 @@ impl WebInstance {
         let ran = enter(self.id, run);
         self.fuel = ran.fuel;
         self.memory = ran.memory;
+        if let Err(Fault::Trap(words) | Fault::Panicked(words)) = &ran.outcome {
+            self.stack = words.clone();
+        }
         self.land.send(landed(ran.outcome));
     }
 }
@@ -446,6 +457,15 @@ fn fault_or(outcome: Result<Vec<u8>, Fault>, landed: impl FnOnce(Vec<u8>) -> Lan
 }
 
 impl ViewInstance for WebInstance {
+    fn debug_dump(&self) -> String {
+        format!(
+            "Runner: WebAssembly\nMemory bytes: {}\nFuel used: {}\nStack:\n{}",
+            self.memory_bytes(),
+            self.fuel_used(),
+            self.stack,
+        )
+    }
+
     fn code_hash(&self) -> [u8; 32] {
         self.hash
     }

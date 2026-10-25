@@ -431,6 +431,7 @@ impl PaneView {
     fn body(&self, cx: &mut Context<Self>) -> AnyElement {
         match &self.body {
             Body::Seat(seat) => {
+                let entity = seat.entity().clone();
                 let seat = seat.read(cx);
                 crate::perf::count(
                     crate::perf::Key::View {
@@ -441,12 +442,7 @@ impl PaneView {
                     1,
                 );
                 match (seat.standin(), seat.tree()) {
-                    (Some(standin), _) => standin.element(
-                        seat.network(),
-                        seat.program(),
-                        seat.instance(),
-                        seat.ax_mark(),
-                    ),
+                    (Some(standin), _) => standin.element(entity, cx),
                     (None, Some(tree)) => {
                         let view = ducktape_host::a11y::cached(
                             AnyView::from(tree),

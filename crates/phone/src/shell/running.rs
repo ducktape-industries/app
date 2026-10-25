@@ -32,16 +32,12 @@ pub fn body(
     palette: Palette,
     cx: &App,
 ) -> AnyElement {
-    let Some(seat) = seat.map(|seat| seat.read(cx)) else {
+    let Some(entity) = seat else {
         return opening(row, palette);
     };
+    let seat = entity.read(cx);
     match (seat.standin(), seat.tree()) {
-        (Some(standin), _) => standin.element(
-            seat.network(),
-            seat.program(),
-            seat.instance(),
-            seat.ax_mark(),
-        ),
+        (Some(standin), _) => standin.element(entity.clone(), cx),
         (None, Some(tree)) => {
             let view = ducktape_host::a11y::cached(
                 AnyView::from(tree),

@@ -789,6 +789,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "attribution"
+version = "0.1.0"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=899ae1fe908540ac08f7a5327d43984887a9e2bc#899ae1fe908540ac08f7a5327d43984887a9e2bc"
+dependencies = [
+ "abi",
+ "borsh",
+ "describe",
+ "program",
+ "store",
+]
+
+[[package]]
 name = "autocfg"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1402,6 +1414,26 @@ dependencies = [
  "chacha20 0.10.2",
  "cipher 0.5.2",
  "poly1305 0.9.1",
+]
+
+[[package]]
+name = "chat"
+version = "0.1.0"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=899ae1fe908540ac08f7a5327d43984887a9e2bc#899ae1fe908540ac08f7a5327d43984887a9e2bc"
+dependencies = [
+ "abi",
+ "attribution",
+ "borsh",
+ "describe",
+ "design",
+ "ducklink",
+ "identity",
+ "ownership",
+ "program",
+ "programs",
+ "serde",
+ "store",
+ "unicode-normalization",
 ]
 
 [[package]]
@@ -2925,6 +2957,7 @@ dependencies = [
  "blob",
  "blobs",
  "borsh",
+ "chat",
  "commonware-codec",
  "commonware-cryptography",
  "describe",
@@ -8132,6 +8165,7 @@ dependencies = [
  "borsh",
  "error",
  "program-derive",
+ "serde",
  "sha2 0.10.9",
 ]
 

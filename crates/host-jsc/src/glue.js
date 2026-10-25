@@ -95,8 +95,9 @@ const dt = (() => {
         } catch (error) {
             const words = seat.panic;
             seat.panic = null;
-            if (words) return `P ${e.memory.buffer.byteLength} ${words}`;
-            return `T ${e.gas_left.value} ${e.memory.buffer.byteLength} ${error && error.message || String(error)}`;
+            const stack = error && error.stack || "";
+            if (words) return `P ${e.memory.buffer.byteLength} ${words}\n${stack}`;
+            return `T ${e.gas_left.value} ${e.memory.buffer.byteLength} ${error && error.message || String(error)}\n${stack}`;
         }
         if (bytes === null) return "F the view answered outside its memory";
         return returned(e, bytes);

@@ -2022,6 +2022,10 @@ fn a_trapped_view_shows_its_standin(cx: &mut TestAppContext) {
         after.contains(&format!("console:{PROGRAM}/view-retry")),
         "{after:?}"
     );
+    assert!(
+        after.contains(&format!("console:{PROGRAM}/view-report")),
+        "{after:?}"
+    );
 }
 
 /// A popped-out pane's seat is placed in the new window as soon as that

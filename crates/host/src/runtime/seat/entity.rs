@@ -166,6 +166,7 @@ pub struct Seat {
     /// `MIN_WINDOW_WIDTH` of the seated view; the pane lays out from it.
     min_width: f32,
     standin: Option<Standin>,
+    ticket: Option<super::report::Ticket>,
     _replies: Option<gpui_kit::Task<()>>,
     /// The seat's load wake (`Mounted.wake`): install, a stage shown, a retry.
     _wake: gpui_kit::Task<()>,
@@ -272,6 +273,7 @@ impl Seat {
             keys_free: false,
             min_width: 0.,
             standin: None,
+            ticket: None,
             _replies: None,
             _wake: wake,
             clock: None,
@@ -316,6 +318,78 @@ impl Seat {
 
     pub fn standin(&self) -> Option<&Standin> {
         self.standin.as_ref()
+    }
+
+    pub(super) fn ticket_progress(&self) -> Option<&super::report::Progress> {
+        self.ticket.as_ref().map(|ticket| &ticket.progress)
+    }
+
+    pub(super) fn submit_ticket(&mut self, cx: &mut Context<Self>) {
+        use super::report::{self, Progress};
+        let Some(standin) = &self.standin else {
+            return;
+        };
+        let Some(ticket) = &mut self.ticket else {
+            return;
+        };
+        if !ticket.progress.can_send() {
+            return;
+        }
+        let connection = lock(&self.network.connection).clone();
+        if connection.network != ticket.network {
+            ticket.progress =
+                Progress::Failed("Return to the network where this view stopped.".into());
+            cx.notify();
+            return;
+        }
+        let signer = match crate::backend::seated_signer(&connection.network) {
+            Ok(signer) => Arc::new(signer),
+            Err(error) => {
+                ticket.progress = Progress::Failed(error.to_string());
+                cx.notify();
+                return;
+            }
+        };
+        let Some(client) = connection.client else {
+            ticket.progress = Progress::Failed("The node is not connected.".into());
+            cx.notify();
+            return;
+        };
+        let Some(dump) = &standin.report else {
+            return;
+        };
+        let app = noded_client::wire::client().unwrap_or_else(|| "unknown build".into());
+        let text = format!(
+            "View crash: {}\nApp: {app}\nNetwork: {}\nError: {}\n\nVM diagnostics:\n{dump}",
+            self.program, connection.chain, standin.words,
+        );
+        let id = ticket.id.clone();
+        ticket.progress = Progress::Sending;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = rt::task::entered(report::send(
+                client,
+                signer,
+                connection.network,
+                id.clone(),
+                text,
+            ))
+            .await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(ticket) = &mut this.ticket else {
+                    return;
+                };
+                if ticket.id != id {
+                    return;
+                }
+                ticket.progress = match result {
+                    Ok(()) => Progress::Reported,
+                    Err(error) => Progress::Failed(error),
+                };
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub fn window(&self) -> Option<AnyWindowHandle> {
@@ -588,6 +662,7 @@ impl Seat {
                         words: stage_words(&Slot::Loading),
                         loading: true,
                         retry: false,
+                        report: None,
                     },
                     cx,
                 );
@@ -599,6 +674,7 @@ impl Seat {
                     words: stage_words(loading),
                     loading: true,
                     retry: false,
+                    report: None,
                 };
                 drop(locked);
                 return self.show_standin(standin, cx);
@@ -893,6 +969,7 @@ impl Seat {
         // and nothing redraws for a tick that gave the tree nothing new
         self.holding = fresh.is_some() && self.window.is_some();
         if self.standin.take().is_some() {
+            self.ticket = None;
             cx.notify();
         }
         if self.min_width != min_width {
@@ -979,6 +1056,9 @@ impl Seat {
             });
         }
         if self.standin.as_ref() != Some(&standin) {
+            self.ticket = standin.report.as_ref().map(|_| {
+                super::report::Ticket::new(lock(&self.network.connection).network.clone())
+            });
             self.standin = Some(standin);
             cx.notify();
         }

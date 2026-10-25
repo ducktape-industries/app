@@ -11,6 +11,7 @@ pub struct Standin {
     pub words: String,
     pub loading: bool,
     pub retry: bool,
+    pub report: Option<String>,
 }
 
 impl From<String> for Standin {
@@ -20,6 +21,7 @@ impl From<String> for Standin {
             words,
             loading: false,
             retry: false,
+            report: None,
         }
     }
 }
@@ -31,6 +33,10 @@ impl From<&Failure> for Standin {
             words: failure.to_string(),
             loading: false,
             retry: true,
+            report: match failure {
+                Failure::Trapped(stopped) | Failure::Wire(stopped) => Some(stopped.vm_dump.clone()),
+                _ => None,
+            },
         }
     }
 }
@@ -66,11 +72,10 @@ impl Standin {
     /// turns the seat.
     pub fn element(
         &self,
-        network: std::sync::Arc<crate::runtime::Network>,
-        program: &'static str,
-        instance: u64,
-        mark: gpui_kit::ElementId,
+        entity: gpui_kit::Entity<Seat>,
+        cx: &gpui_kit::App,
     ) -> gpui_kit::AnyElement {
+        use gpui_kit::component::Disableable as _;
         use gpui_kit::component::button::Button;
         use gpui_kit::{
             FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _, Role,
@@ -81,7 +86,14 @@ impl Standin {
             words,
             loading,
             retry: offers_retry,
+            report,
         } = self.clone();
+        let seat = entity.read(cx);
+        let network = seat.network();
+        let program = seat.program();
+        let instance = seat.instance();
+        let mark = seat.ax_mark();
+        let progress = seat.ticket_progress().cloned();
         let (id, words_id) = match loading {
             true => ("view-loading", "view-loading-stage"),
             false => ("view-unavailable", "view-unavailable-reason"),
@@ -118,6 +130,32 @@ impl Standin {
                         cx.stop_propagation();
                         retry(&network, program, instance);
                     })
+            }))
+            .children(report.map(|_| {
+                let progress = progress.unwrap_or(super::report::Progress::Ready);
+                let error = match &progress {
+                    super::report::Progress::Failed(error) => Some(error.clone()),
+                    _ => None,
+                };
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(crate::a11y::words(
+                        "view-report-disclosure",
+                        "Sends the app version, view error and VM diagnostics to #qa on this network.",
+                    ).in_view(program))
+                    .child(Button::new("view-report")
+                        .accessibility_id(crate::render::in_view(program, "view-report".into()))
+                        .label(progress.label())
+                        .disabled(!progress.can_send())
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            entity.update(cx, |seat, cx| seat.submit_ticket(cx));
+                        }))
+                    .children(error.map(|error| {
+                        crate::a11y::words("view-report-error", error).in_view(program)
+                    }))
             }));
         #[cfg(test)]
         let reason = {

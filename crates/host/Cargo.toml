@@ -90,6 +90,7 @@ blob.workspace = true
 # a notifier's answers and turn (`view_wire::notifier`); the tests' borsh too
 borsh.workspace = true
 programs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "899ae1fe908540ac08f7a5327d43984887a9e2bc", package = "programs" }
+chat = { git = "duck://duckpond-725bcad1/forge/programs", rev = "899ae1fe908540ac08f7a5327d43984887a9e2bc", package = "chat" }
 rand.workspace = true
 serde.workspace = true
 serde_json.workspace = true

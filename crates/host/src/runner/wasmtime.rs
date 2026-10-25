@@ -344,6 +344,7 @@ impl WasmtimeRunner {
             exports,
             land: land.clone(),
             _module: module,
+            stack: String::new(),
         })
     }
 }
@@ -461,12 +462,31 @@ pub struct WasmtimeInstance {
     land: Landing,
     /// The code, held while an instance of it runs.
     _module: Arc<Module>,
+    stack: String,
 }
 
 impl WasmtimeInstance {
     /// Why a call failed: the view's own panic words when its hook handed
     /// some over, else the trap.
     fn fault(&mut self, error: &wasmtime::Error) -> Fault {
+        self.stack = error
+            .downcast_ref::<wasmtime::WasmBacktrace>()
+            .map(|backtrace| {
+                backtrace
+                    .frames()
+                    .iter()
+                    .map(|frame| {
+                        format!(
+                            "wasm function {} ({}) at module offset {:?}",
+                            frame.func_index(),
+                            frame.func_name().unwrap_or("unnamed"),
+                            frame.module_offset(),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            })
+            .unwrap_or_default();
         if let Some(words) = panic_message(&mut self.store) {
             return Fault::Panicked(words);
         }
@@ -481,6 +501,15 @@ impl WasmtimeInstance {
 }
 
 impl ViewInstance for WasmtimeInstance {
+    fn debug_dump(&self) -> String {
+        format!(
+            "Runner: Wasmtime\nMemory bytes: {}\nFuel used: {}\nStack:\n{}",
+            self.memory_bytes(),
+            self.fuel_used(),
+            self.stack,
+        )
+    }
+
     fn code_hash(&self) -> [u8; 32] {
         self.hash
     }

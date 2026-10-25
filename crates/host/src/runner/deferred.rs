@@ -207,6 +207,10 @@ impl DeferredInstance {
 }
 
 impl ViewInstance for DeferredInstance {
+    fn debug_dump(&self) -> String {
+        self.inner.debug_dump()
+    }
+
     fn code_hash(&self) -> [u8; 32] {
         self.inner.code_hash()
     }

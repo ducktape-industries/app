@@ -318,13 +318,19 @@ pub enum Failure {
     /// This network's programs role does not list the view.
     NotListed(String),
     /// The view trapped.
-    Trapped(String),
+    Trapped(Stopped),
     /// Bytes this build does not run as a view, a load overtaken, or a
     /// loader that stopped.
     Refused(String),
     /// A view built against another wire than this app's stopped: the
     /// reason says what failed, where, and both wires.
-    Wire(String),
+    Wire(Stopped),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Stopped {
+    pub reason: String,
+    pub vm_dump: String,
 }
 
 /// What a view and the screen hear when the node did not answer — a load that
@@ -359,12 +365,13 @@ impl Failure {
 
 impl fmt::Display for Failure {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let (Failure::Unreachable(reason)
-        | Failure::HashMismatch(reason)
-        | Failure::NotListed(reason)
-        | Failure::Trapped(reason)
-        | Failure::Refused(reason)
-        | Failure::Wire(reason)) = self;
+        let reason = match self {
+            Failure::Unreachable(reason)
+            | Failure::HashMismatch(reason)
+            | Failure::NotListed(reason)
+            | Failure::Refused(reason) => reason,
+            Failure::Trapped(stopped) | Failure::Wire(stopped) => &stopped.reason,
+        };
         formatter.write_str(reason)
     }
 }
@@ -1297,6 +1304,8 @@ pub(super) fn view_override(program: &str) -> Option<PathBuf> {
 
 #[cfg(feature = "ui")]
 mod entity;
+#[cfg(feature = "ui")]
+mod report;
 #[cfg(feature = "ui")]
 mod standin;
 

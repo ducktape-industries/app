@@ -409,6 +409,7 @@ impl ViewRunner for JscRunner {
                                 stats: Arc::new(Stats {
                                     fuel: AtomicU64::new(0),
                                     memory: AtomicUsize::new(answer.memory.unwrap_or(0)),
+                                    stack: Mutex::new(String::new()),
                                 }),
                                 _code: code,
                             })),
@@ -494,6 +495,7 @@ async fn ask(code: &Arc<Code>, arg: &str) -> Option<Answered> {
 struct Stats {
     fuel: AtomicU64,
     memory: AtomicUsize,
+    stack: Mutex<String>,
 }
 
 struct JscInstance {
@@ -525,6 +527,11 @@ impl JscInstance {
                             if let Some(memory) = answer.memory {
                                 stats.memory.store(memory, Ordering::Relaxed);
                             }
+                            if let Err(Fault::Trap(words) | Fault::Panicked(words)) =
+                                &answer.outcome
+                            {
+                                *lock(&stats.stack) = words.clone();
+                            }
                             export.landed(answer.outcome)
                         }
                         Err(why) => {
@@ -540,6 +547,15 @@ impl JscInstance {
 }
 
 impl ViewInstance for JscInstance {
+    fn debug_dump(&self) -> String {
+        format!(
+            "Runner: JavaScriptCore\nMemory bytes: {}\nFuel used: {}\nStack:\n{}",
+            self.memory_bytes(),
+            self.fuel_used(),
+            lock(&self.stats.stack),
+        )
+    }
+
     fn code_hash(&self) -> [u8; 32] {
         self.hash
     }

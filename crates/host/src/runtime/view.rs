@@ -276,6 +276,16 @@ pub(super) struct View {
 }
 
 impl View {
+    pub(super) fn debug_dump(&self) -> String {
+        let hash = noded_client::hex::hex_encode(&self.running.code_hash());
+        format!(
+            "View SHA256: {hash}\nView wire: {}\nCompleted ticks: {}\n{}",
+            self.wire,
+            self.ticks,
+            self.running.debug_dump(),
+        )
+    }
+
     pub fn perf_key(&self) -> crate::perf::Key {
         crate::perf::Key::View {
             program: self.program,

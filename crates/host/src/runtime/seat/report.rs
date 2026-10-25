@@ -1,0 +1,384 @@
+use crate::backend::{self, Layer, RpcClient};
+use futures::StreamExt as _;
+use noded_client::Signer;
+use noded_client::wire::{ANCHOR_WINDOW, Frame, salt};
+use std::sync::Arc;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Progress {
+    Ready,
+    Sending,
+    Reported,
+    Failed(String),
+}
+
+impl Progress {
+    pub(super) fn can_send(&self) -> bool {
+        matches!(self, Self::Ready | Self::Failed(_))
+    }
+
+    pub(super) fn label(&self) -> &'static str {
+        match self {
+            Self::Ready => "Submit ticket",
+            Self::Sending => "Sending…",
+            Self::Reported => "Reported to #qa",
+            Self::Failed(_) => "Retry ticket",
+        }
+    }
+}
+
+pub(super) struct Ticket {
+    pub(super) id: String,
+    pub(super) progress: Progress,
+    pub(super) network: String,
+}
+
+impl Ticket {
+    pub(super) fn new(network: String) -> Self {
+        Self {
+            id: format!("view-crash-{:032x}", rand::random::<u128>()),
+            progress: Progress::Ready,
+            network,
+        }
+    }
+}
+
+async fn query(
+    client: &RpcClient,
+    signer: &dyn Signer,
+    network: &str,
+    query: chat::Query,
+) -> Result<chat::Reply, String> {
+    let bytes = backend::signed_query(
+        client,
+        Layer::Confirmed,
+        signer,
+        network,
+        "chat",
+        abi::encode(&query),
+    )
+    .await
+    .map_err(|error| error.to_string())?;
+    abi::decode(&bytes).map_err(|error| error.to_string())
+}
+
+async fn reported(
+    client: &RpcClient,
+    signer: &dyn Signer,
+    network: &str,
+    id: &str,
+) -> Result<bool, String> {
+    match query(
+        client,
+        signer,
+        network,
+        chat::Query::MessageById {
+            message_id: id.to_owned(),
+        },
+    )
+    .await?
+    {
+        chat::Reply::Message(message) => Ok(message.is_some()),
+        _ => Err("Chat did not answer the ticket lookup.".into()),
+    }
+}
+
+fn qa_channel(channels: impl IntoIterator<Item = chat::ChannelInfo>) -> Result<String, String> {
+    let mut matches = channels
+        .into_iter()
+        .map(|info| info.channel)
+        .filter(|channel| channel.name == "qa" && !channel.archived);
+    let first = matches
+        .next()
+        .ok_or("This network has no open #qa channel.")?;
+    match matches.next() {
+        None => Ok(first.id),
+        Some(_) => Err("This network has more than one open #qa channel.".into()),
+    }
+}
+
+pub(super) async fn send(
+    client: RpcClient,
+    signer: Arc<dyn Signer>,
+    network: String,
+    id: String,
+    text: String,
+) -> Result<(), String> {
+    if reported(&client, &*signer, &network, &id).await? {
+        return Ok(());
+    }
+    let mut cursor = None;
+    let mut channels = Vec::new();
+    loop {
+        let reply = query(
+            &client,
+            &*signer,
+            &network,
+            chat::Query::Channels {
+                page: chat::PageRequest {
+                    after: cursor,
+                    limit: Some(200),
+                },
+            },
+        )
+        .await?;
+        let chat::Reply::Channels(page) = reply else {
+            return Err("Chat did not answer the channel lookup.".into());
+        };
+        channels.extend(page.items);
+        match page.next {
+            Some(next) => cursor = Some(next),
+            None => break,
+        }
+    }
+    let channel_id = qa_channel(channels)?;
+    let status = client.status().await.map_err(|error| error.to_string())?;
+    let mut heads = client
+        .heads_kept(Some(status.block_time_ms))
+        .await
+        .map_err(|error| error.to_string())?;
+    let frame = Frame::sign(
+        &*signer,
+        network.as_bytes(),
+        status.anchor(),
+        Some(salt()),
+        "chat",
+        abi::encode(&chat::Op::PostMessage {
+            channel_id,
+            message_id: id.clone(),
+            blocks: vec![chat::Block::paragraph(text)],
+            thread: None,
+        }),
+    )
+    .await
+    .map_err(|error| error.to_string())?;
+    let submitted = client.preconfirm(abi::encode(&frame)).await;
+    let failure = match submitted {
+        Ok(receipt) => match receipt.outcome {
+            abi::Outcome::Applied { .. } => None,
+            abi::Outcome::Rejected(error) => Some(error.to_string()),
+        },
+        Err(error) => Some(error.to_string()),
+    };
+    if reported(&client, &*signer, &network, &id).await? {
+        return Ok(());
+    }
+    if let Some(error) = failure {
+        return Err(error);
+    }
+    while let Some(head) = heads.next().await {
+        let head = head.map_err(|error| error.to_string())?;
+        if reported(&client, &*signer, &network, &id).await? {
+            return Ok(());
+        }
+        if head.height > status.height.saturating_add(ANCHOR_WINDOW) {
+            return Err("The ticket was not confirmed before its transaction expired.".into());
+        }
+    }
+    Err("The connection closed before the ticket was confirmed. Retry to check it.".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::runtime::kernel::tests::{read_request, respond};
+    use commonware_cryptography::Signer as _;
+    use noded_client::wire as rpc;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    fn channel(id: &str, name: &str, archived: bool) -> chat::ChannelInfo {
+        chat::ChannelInfo {
+            channel: chat::ChannelRow {
+                id: id.into(),
+                name: name.into(),
+                created_at: 0,
+                post_policy: chat::PostPolicy::Open,
+                owner: chat::Principal::Account(18),
+                archived,
+            },
+            head_seq: 0,
+            meta: Default::default(),
+        }
+    }
+
+    #[test]
+    fn reports_find_the_open_qa_name_and_refuse_an_ambiguous_destination() {
+        assert_eq!(
+            qa_channel([
+                channel("old", "qa", true),
+                channel("renamed", "qa", false),
+                channel("qa", "another-room", false),
+            ]),
+            Ok("renamed".into()),
+        );
+        assert!(qa_channel([channel("old", "qa", true)]).is_err());
+        assert!(
+            qa_channel([
+                channel("first", "qa", false),
+                channel("second", "qa", false),
+            ])
+            .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_ticket_waits_for_confirmation_and_a_retry_never_posts_it_twice() {
+        for lose_submit_answer in [false, true] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let client = RpcClient::new(format!("http://{}", listener.local_addr().unwrap()));
+            client.heard(rpc::Tip {
+                height: 7,
+                id: [0; 32],
+            });
+            let committed = Arc::new(AtomicBool::new(false));
+            let submissions = Arc::new(AtomicUsize::new(0));
+            let (commit, committing) = std::sync::mpsc::channel();
+            let (predicted, prediction) = tokio::sync::oneshot::channel();
+            let (landed, counted) = (committed.clone(), submissions.clone());
+            let serving = std::thread::spawn(move || {
+                let mut committing = Some(committing);
+                let mut predicted = Some(predicted);
+                let mut report_reads = 0;
+                let mut websocket = None;
+                for mut stream in listener.incoming().flatten() {
+                    let mut first = [0; 64];
+                    let n = stream.peek(&mut first).unwrap();
+                    if first[..n].starts_with(b"GET /v1/heads") {
+                        let mut socket = tokio_tungstenite::tungstenite::accept(stream).unwrap();
+                        let committing = committing.take().unwrap();
+                        let landed = landed.clone();
+                        websocket = Some(std::thread::spawn(move || {
+                            committing.recv().unwrap();
+                            landed.store(true, Ordering::SeqCst);
+                            socket
+                                .send(tokio_tungstenite::tungstenite::Message::Binary(
+                                    abi::encode(&rpc::Head {
+                                        height: 8,
+                                        id: [1; 32],
+                                        time: 0,
+                                    }),
+                                ))
+                                .unwrap();
+                        }));
+                        continue;
+                    }
+                    let (line, bytes) = read_request(&mut stream);
+                    let route = line.split_whitespace().nth(1).unwrap();
+                    let body = match route {
+                        rpc::route::STATUS => abi::encode(&crate::session::tests::status(7)),
+                        rpc::route::QUERY => {
+                            let asked: rpc::Query = abi::decode(&bytes).unwrap();
+                            assert_eq!(asked.layer, Layer::Confirmed);
+                            let rpc::Ask::Signed(bytes) = asked.ask else {
+                                panic!("unsigned ticket query")
+                            };
+                            let frame: rpc::Frame = abi::decode(&bytes).unwrap();
+                            let query: chat::Query = abi::decode(&frame.body.payload).unwrap();
+                            let reply = match query {
+                                chat::Query::Channels { page } => match page.after {
+                                    None => chat::Reply::Channels(chat::PageResponse {
+                                        height: 7,
+                                        items: vec![channel("qa", "not-qa", false)],
+                                        next: Some(vec![1]),
+                                    }),
+                                    Some(after) => {
+                                        assert_eq!(after, vec![1]);
+                                        chat::Reply::Channels(chat::PageResponse {
+                                            height: 7,
+                                            items: vec![channel("actual-qa", "qa", false)],
+                                            next: None,
+                                        })
+                                    }
+                                },
+                                chat::Query::MessageById { message_id } => {
+                                    assert_eq!(message_id, "one-ticket");
+                                    match landed.load(Ordering::SeqCst) {
+                                        true => {
+                                            report_reads += 1;
+                                            let mut message =
+                                                chat::MsgRow::by(chat::Principal::Account(39));
+                                            message.message_id = message_id;
+                                            message.channel_id = "actual-qa".into();
+                                            chat::Reply::Message(Some(message))
+                                        }
+                                        false => {
+                                            if counted.load(Ordering::SeqCst) == 1 {
+                                                predicted.take().unwrap().send(()).unwrap();
+                                            }
+                                            chat::Reply::Message(None)
+                                        }
+                                    }
+                                }
+                                _ => panic!("unexpected ticket query"),
+                            };
+                            abi::encode(&abi::encode(&reply))
+                        }
+                        rpc::route::SUBMIT => {
+                            let submit: rpc::Submit = abi::decode(&bytes).unwrap();
+                            let frame: rpc::Frame = abi::decode(&submit.frame).unwrap();
+                            let op: chat::Op = abi::decode(&frame.body.payload).unwrap();
+                            assert_eq!(
+                                op,
+                                chat::Op::PostMessage {
+                                    channel_id: "actual-qa".into(),
+                                    message_id: "one-ticket".into(),
+                                    blocks: vec![chat::Block::paragraph("diagnostics")],
+                                    thread: None,
+                                }
+                            );
+                            assert_eq!(counted.fetch_add(1, Ordering::SeqCst), 0);
+                            if lose_submit_answer {
+                                landed.store(true, Ordering::SeqCst);
+                                respond(&mut stream, "502 Bad Gateway", b"the reply was lost");
+                                continue;
+                            }
+                            abi::encode(&rpc::Submitted::Preconfirmed(rpc::Receipt {
+                                program: "chat".into(),
+                                outcome: abi::Outcome::Applied { output: vec![] },
+                                events: vec![],
+                                nested: vec![],
+                            }))
+                        }
+                        _ => panic!("unexpected route {route}"),
+                    };
+                    respond(&mut stream, "200 OK", &body);
+                    if report_reads == 2 {
+                        break;
+                    }
+                }
+                if let Some(websocket) = websocket {
+                    websocket.join().unwrap();
+                }
+            });
+            let signer: Arc<dyn Signer> =
+                Arc::new(commonware_cryptography::ed25519::PrivateKey::from_seed(91));
+            let reporting = tokio::spawn(send(
+                client.clone(),
+                signer.clone(),
+                "testkit".into(),
+                "one-ticket".into(),
+                "diagnostics".into(),
+            ));
+            if !lose_submit_answer {
+                prediction.await.unwrap();
+                assert!(
+                    !reporting.is_finished(),
+                    "a prediction is not a confirmed ticket"
+                );
+            }
+            commit.send(()).unwrap();
+            reporting.await.unwrap().unwrap();
+            send(
+                client,
+                signer,
+                "testkit".into(),
+                "one-ticket".into(),
+                "diagnostics".into(),
+            )
+            .await
+            .unwrap();
+            assert_eq!(submissions.load(Ordering::SeqCst), 1);
+            serving.join().unwrap();
+        }
+    }
+}

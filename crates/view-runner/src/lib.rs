@@ -66,6 +66,7 @@ pub trait ViewInstance: Send {
     fn begin_restore(&mut self, snapshot: Vec<u8>);
     fn fuel_used(&self) -> u64;
     fn memory_bytes(&self) -> usize;
+    fn debug_dump(&self) -> String;
     fn memory_resident(&self) -> Option<u64> {
         None
     }
@@ -134,7 +135,9 @@ pub enum Fault {
 impl std::fmt::Display for Fault {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Trap(words) | Self::Panicked(words) | Self::Runner(words) => f.write_str(words),
+            Self::Trap(words) | Self::Panicked(words) | Self::Runner(words) => {
+                f.write_str(words.lines().next().unwrap_or(words))
+            }
             Self::Memory => f.write_str("the view is past the device's view memory setting"),
         }
     }

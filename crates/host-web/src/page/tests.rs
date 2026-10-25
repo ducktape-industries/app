@@ -102,9 +102,10 @@ async fn a_panic_hook_hands_its_first_line_over() {
     instance.begin_init();
     let landed = now(&landing);
     assert!(
-        matches!(&landed, Landed::Fault(Fault::Panicked(words)) if words == "boom"),
+        matches!(&landed, Landed::Fault(fault @ Fault::Panicked(_)) if fault.to_string() == "boom"),
         "{landed:?}"
     );
+    assert!(instance.debug_dump().contains("Stack:\nboom\n"));
     instance.begin_tick(Vec::new());
     let landed = now(&landing);
     assert!(
@@ -138,13 +139,13 @@ async fn a_module_without_snapshot_and_restore_seats_and_traps_when_asked() {
     instance.begin_snapshot();
     let landed = now(&landing);
     assert!(
-        matches!(&landed, Landed::Fault(Fault::Trap(words)) if words == "the view exports no snapshot"),
+        matches!(&landed, Landed::Fault(fault @ Fault::Trap(_)) if fault.to_string() == "the view exports no snapshot"),
         "{landed:?}"
     );
     instance.begin_restore(b"state".to_vec());
     let landed = now(&landing);
     assert!(
-        matches!(&landed, Landed::Fault(Fault::Trap(words)) if words == "the view exports no restore"),
+        matches!(&landed, Landed::Fault(fault @ Fault::Trap(_)) if fault.to_string() == "the view exports no restore"),
         "{landed:?}"
     );
 }
