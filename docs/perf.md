@@ -13,6 +13,33 @@ claim comes from another session's measurement it says so.
 
 ---
 
+## Visible rerender inspection
+
+Debug mode instruments the shared wire-view host, not all shell chrome or the
+optional deep GPUI profiler. Each hosted view shows tree changes/arrivals and
+host render calls separately. A tree change compares the root and existing style
+definitions; merely extending the style table does not count as changed data.
+Observed activations include the host's real press, key and typing activation
+route, not an inferred cause or every background state transition.
+
+Node outlines alternate on host construction. On each observed paint, the smallest
+painted bounds under the pointer disclose its authored path and
+Builds/Layout req/Paints counts. Pointer motion alone does not request a frame.
+Idless nodes use their position within the authored scope. Layout req counts the
+wrapper's layout callback; Paints counts that callback inside the current clip.
+GPUI may reuse cached paint commands without calling it. Neither count measures
+solver work, GPU presentation or unnecessary work. The annotation uses the current
+font and theme, is clipped to its view, and leaves hit testing unchanged.
+
+The host records no event history or node-content snapshots. Paths are authored
+identifiers and may themselves contain user data. The view owns current-pass node
+counters; after child prepaint it drops unseen counters unless retained elements
+still own them. Structured paths and optional anonymous positions are the keys,
+not the formatted labels. Disabling the mode retires existing annotations and
+clears the view's counters. Drawing the diagnostic does not
+notify entities, defer work or request another frame. This mode adds measurement
+and drawing overhead, so use normal mode for unbiased performance comparisons.
+
 ## Memory ownership inspection
 
 On desktop, enable **Settings → About → Debug mode**, then open **Account → Memory**. The pane reads ownership on each draw; **Read regions again** refreshes both ownership and OS regions. `ducktape-app ax inspect memory --regions` provides the same host reading on builds with the AX door.

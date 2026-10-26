@@ -21,6 +21,22 @@ The view host applies that scale to typography, line-height, absolute spacing
 and control dimensions together. Relative dimensions and auto layout keep their
 meaning. Changing zoom also remeasures retained variable-height list rows.
 
+## See what rerendered
+
+Enable **Settings → About → Debug mode**. Hosted wire views outline their
+nodes, alternating theme accent and neutral when the host reconstructs a node.
+A clipped annotation identifies the view, changed-tree versus total tree arrivals,
+host renders, and observed input activations. On each observed paint, the node under the pointer discloses its authored path
+and build, layout-request and visible-paint counts. Pointer motion alone does not
+force a diagnostic frame.
+
+These are distinct stages, not a claim that every paint rebuilt a view or that
+an observed activation caused a render. Layout requests are not measured layout
+solver work; paints are not hardware presentation. Unchanged incoming trees are
+counted separately from changed data. The annotations never request a redraw or
+write a per-frame log. Counts start when this mode is enabled for a view and reset
+when disabled. Details and limitations are in [docs/perf.md](docs/perf.md).
+
 ## Capture view send timing
 
 Fully quit the app, then launch it with both the capture switch and its debug

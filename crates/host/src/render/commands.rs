@@ -120,6 +120,7 @@ impl ViewTree {
     /// view sends, no timer, no answer, no hover or scroll comes here.
     pub fn activate(&self) {
         self.activation.set(Some(rt::time::Instant::now()));
+        self.rerenders.activated();
     }
 
     /// The activation, taken: the seat moves it to the view.
