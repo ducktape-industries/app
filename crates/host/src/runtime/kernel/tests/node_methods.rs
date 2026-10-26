@@ -790,3 +790,75 @@ fn a_manifest_lists_the_hosts_its_sockets_reach() {
         ["venus.web.telegram.org", "flora.web.telegram.org"]
     );
 }
+
+#[tokio::test]
+async fn slow_blocks_read_the_existing_json_endpoint_and_preserve_observation_metadata() {
+    let block = noded_client::health::SlowBlock {
+        height: 9,
+        total_ms: 150,
+        behind_ms: 10,
+        commands: 2,
+        commands_ms: 20,
+        executing_ms: 30,
+        committing_ms: 40,
+        verifying_ms: 5,
+        publishing_ms: 6,
+        recording_ms: 7,
+        proposer_ms: 3,
+        history_ms: 4,
+        receipting_ms: 8,
+        seating_ms: 9,
+        snapshot_ms: 10,
+        slowest: Some(noded_client::health::SlowestTransaction {
+            ms: 25,
+            program: "chat".into(),
+            position: 2,
+            tx: "abcdef".into(),
+        }),
+        commit_step: Some(noded_client::health::SlowestCommitStep {
+            step: "merkleize".into(),
+            program: Some("chat".into()),
+            ms: 35,
+        }),
+    };
+    let expected: methods::SlowBlock =
+        serde_json::from_value(serde_json::to_value(&block).unwrap()).unwrap();
+    let body = serde_json::to_vec(&serde_json::json!({
+        "now_ms": 2000, "block_time_ms": 100,
+        "build": {"started_ms": 1000, "started_at": 3},
+        "tip": {"height": 12}, "remembered": {"from": 4}, "slow": [block],
+    }))
+    .unwrap();
+    let (node, server) = node_server(
+        "GET /v1/health?since=4 HTTP/1.1",
+        vec![
+            ("200 OK", body),
+            (
+                "400 Bad Request",
+                br#"{"error":"the node keeps no block at 4"}"#.to_vec(),
+            ),
+        ],
+    );
+    let ask = methods::encode(&methods::SlowBlocksAsk {
+        since: 4,
+        before: Some(10),
+        limit: 1,
+    });
+    let answer = node::slow_blocks(node.clone(), ask.clone()).await.unwrap();
+    let page: methods::SlowBlocksPage = methods::decode(&answer).unwrap();
+    assert_eq!(page.blocks, [expected]);
+    assert_eq!(page.observed_at_ms, 2000);
+    assert_eq!(page.node_started_at_ms, 1000);
+    assert_eq!(page.node_started_at_height, 3);
+    assert_eq!(page.tip_height, 12);
+    assert_eq!(page.block_time_ms, 100);
+    assert_eq!(page.oldest_remembered, Some(4));
+    assert_eq!(page.next_before, None);
+    let refused = node::slow_blocks(node.clone(), ask).await.unwrap_err();
+    assert!(refused.message.contains("the node keeps no block at 4"));
+    assert_eq!(
+        node::slow_blocks(node, vec![1]).await.unwrap_err().code,
+        refusal::MALFORMED_REQUEST
+    );
+    assert_eq!(server.join().unwrap(), [Vec::<u8>::new(), Vec::new()]);
+}

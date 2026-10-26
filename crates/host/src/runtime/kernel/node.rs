@@ -12,6 +12,8 @@ use noded_client::wire as noded;
 use view_wire::methods::Method as _;
 
 pub mod artifact;
+mod processing;
+pub(super) use processing::slow_blocks;
 mod standing;
 
 pub type Answered = rt::Fut<'static, Answer>;

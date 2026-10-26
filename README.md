@@ -286,7 +286,7 @@ continues to stream framed full blobs.
 
 ## Dependency line
 
-`duck://duckpond-725bcad1/forge/programs` (rev `2abf17466319bfbf232c2a0284bf09d618e0be27`): `view-wire`, `program`, `ducklink`, `design`, `describe`, `identity`, `valset`, `programs`, `blobs`, `files`.
+`duck://duckpond-725bcad1/forge/programs` (rev `2f27bba4caf3a583edae6d6fd88058a4fc467628`): `view-wire`, `program`, `ducklink`, `design`, `describe`, `identity`, `valset`, `programs`, `blobs`, `files`.
 `duck://duckpond-725bcad1/forge/core` (rev `fb89bfdcf86ebdd4bd780f84b1272fc272c1beb8`, the rev that programs rev pins): `abi`, `blob`, `keyscheme`, `ducktape-home`, `keystore`, `live-wire`.
 `duck://duckpond-725bcad1/forge/gpui-pre` (rev `01774a9f8ea7564b7703fdc4c980673069e1ad9b`: the rev that programs rev pins, eef11e96, plus the Android host's `wrap_platform`, which the AX door wraps the phone's platform through): `gpui-pre` and the crates it patches.
 
@@ -335,3 +335,19 @@ README) sign the Mac app, sign the channel file, publish the release record as
 the forge tag `release/<channel>/<sequence>` with the archives under
 `/shared/releases/app/<sha256>/` in files, and only then mirror to R2. Nothing
 is signed there until the signer serves the `sign:dev.ducktape.app` label.
+
+## Slow-block observations
+
+The optional `chain.slow_blocks` method in the existing Chain capability reads
+`/v1/health?since=<height>` from the configured node. `noded-client::health`
+decodes the existing JSON response; the host adapts it to view-wire's typed
+Borsh page. The view supplies an inclusive lower height, exclusive `before`
+cursor and explicit limit. Pages are newest first and retain the observation
+time, node start time/height and oldest remembered slow height. Each request
+is a fresh local observation, not a consistent snapshot across pages.
+
+Only slow blocks are remembered. Absence does not prove a fast block or zero
+processing, and no all-block percentiles can be inferred. Node refusals for a
+pruned/future lower height, transport failures and malformed JSON remain errors.
+The method is advertised by `host.methods` and uses the ordinary node-task
+lifecycle/cancellation path; no new role, scheduler or node roll is involved.

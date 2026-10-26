@@ -13,6 +13,7 @@
 
 pub mod endpoint;
 pub mod fs;
+pub mod health;
 pub mod hex;
 pub mod identity;
 pub mod ids;
