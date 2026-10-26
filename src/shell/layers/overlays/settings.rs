@@ -105,43 +105,54 @@ impl OverlayLayer {
             ("settings/updates", "Updates", SettingsPage::Updates),
             ("settings/about", "About", SettingsPage::About),
         ];
+        #[cfg(target_arch = "wasm32")]
+        let pages: Vec<_> = pages
+            .into_iter()
+            .filter(|(_, _, page)| *page != SettingsPage::Updates)
+            .collect();
         let at = pages
             .iter()
             .position(|(_, _, page)| *page == shown)
             .unwrap_or_default();
         let stop = self.stop("settings-nav", cx);
-        let nav = pages.map(|(id, label, page)| {
-            let overlays = self.overlays.entity().clone();
-            let on = shown == page;
-            crate::a11y::roving_item(
-                sans(400, 14.)
-                    .id(id)
-                    .control(Role::Tab, label)
-                    .aria_selected(on)
-                    .px(px(14.))
-                    .py(px(8.))
-                    .cursor_pointer()
-                    .text_color(match on {
-                        true => ink.ink,
-                        false => ink.muted,
-                    })
-                    .when(on, |row| row.bg(ink.surface))
-                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                    .on_click(move |_, _, cx| {
-                        overlays.update(cx, |overlays, cx| {
-                            overlays.open(Overlay::Settings(page), cx)
+        let nav = pages
+            .iter()
+            .map(|&(id, label, page)| {
+                let overlays = self.overlays.entity().clone();
+                let on = shown == page;
+                crate::a11y::roving_item(
+                    sans(400, 14.)
+                        .id(id)
+                        .control(Role::Tab, label)
+                        .aria_selected(on)
+                        .px(px(14.))
+                        .py(px(8.))
+                        .cursor_pointer()
+                        .text_color(match on {
+                            true => ink.ink,
+                            false => ink.muted,
                         })
-                    })
-                    .child(label),
-                on.then_some(&stop),
-                ink.ink,
-            )
-        });
+                        .when(on, |row| row.bg(ink.surface))
+                        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                        .on_click(move |_, _, cx| {
+                            overlays.update(cx, |overlays, cx| {
+                                overlays.open(Overlay::Settings(page), cx)
+                            })
+                        })
+                        .child(label),
+                    on.then_some(&stop),
+                    ink.ink,
+                )
+            })
+            .collect::<Vec<_>>();
         let rows = match shown {
             SettingsPage::Appearance => self.appearance_page(&ink, cx),
             SettingsPage::Notifications => self.notifications_page(&ink, cx),
             SettingsPage::Networks => self.networks_page(&ink, cx),
+            #[cfg(not(target_arch = "wasm32"))]
             SettingsPage::Updates => self.updates_page(&ink, cx),
+            #[cfg(target_arch = "wasm32")]
+            SettingsPage::Updates => Vec::new(),
             SettingsPage::About => self.about_page(&ink, cx),
         };
         let page = &mut self.settings_rows;
@@ -658,6 +669,7 @@ impl OverlayLayer {
         }))
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn updates_page(&mut self, ink: &Ink, cx: &gpui_kit::App) -> Vec<gpui_kit::Div> {
         use crate::update::{Channel, Updates};
         use gpui_kit::*;
@@ -931,15 +943,18 @@ impl OverlayLayer {
     /// that fetches and uses it, with Cisco's line (its licence's terms).
     fn about_page(&self, ink: &Ink, cx: &gpui_kit::App) -> Vec<gpui_kit::Div> {
         use gpui_kit::*;
+        #[cfg(not(target_arch = "wasm32"))]
         let log = crate::backend::app_log_path()
             .map(|path| path.display().to_string())
             .unwrap_or_default();
+        #[cfg(target_arch = "wasm32")]
+        let log = String::from("the browser's console");
         let rows = vec![
             heading("About", ink),
             sans(400, 22.)
                 .pb(px(12.))
                 .child(words("product", "Ducktape")),
-            line("Version", crate::update::version(), ink),
+            line("Version", crate::version(), ink),
             line(
                 "Node contract",
                 format!("v{}", noded_client::wire::NODE_CONTRACT),

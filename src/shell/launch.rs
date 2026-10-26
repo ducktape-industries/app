@@ -10,7 +10,7 @@ use super::*;
 use crate::profile::Start;
 use ducktape_host::contract::OsServices;
 use futures::StreamExt as _;
-use gpui_kit::{AppContext as _, AsyncApp};
+use gpui_kit::AsyncApp;
 use std::sync::Arc;
 
 /// What the first window is: the console (the launcher, then the desk),
@@ -93,7 +93,7 @@ fn booted(
 ) {
     keys::bind(cx);
     keys::menus(false, cx);
-    let mut posted = entities::posted();
+    let posted = entities::posted();
     // the host's stores and the shared entities; what the OS feeds in
     // after this goes through `inbound` (the desktop: banner clicks)
     let (host, inbound) = ducktape_host::start::start(
@@ -119,15 +119,10 @@ fn booted(
         cx,
     );
     crate::os::install_inbound(inbound);
-    let mut consent = host.consent;
-    let entities = entities::Entities::new(host.shared, cx);
+    let consent = host.consent;
+    let entities = super::boot::entities(host.shared, cx);
     let (tray, mut tray_events) = crate::tray::init(&entities, cx);
     let windows = entities.windows.clone();
-    windows.update(cx, |windows, cx| windows.sync_appearance(cx));
-    let quitting = windows.downgrade();
-    cx.on_action(move |_: &keys::Quit, cx| {
-        let _ = quitting.update(cx, |windows, cx| windows.quit(cx));
-    });
     let url_windows = windows.downgrade();
     cx.spawn(async move |cx: &mut AsyncApp| {
         while let Some(urls) = urls.next().await {
@@ -162,31 +157,7 @@ fn booted(
         }
     })
     .detach();
-    // an ask's request gone: the card follows it off the console
-    let consent_windows = windows.downgrade();
-    cx.spawn(async move |cx: &mut AsyncApp| {
-        while consent.next().await.is_some() {
-            if consent_windows
-                .update(cx, |windows, cx| windows.sync_consent(cx))
-                .is_err()
-            {
-                break;
-            }
-        }
-    })
-    .detach();
-    let posted_windows = windows.downgrade();
-    cx.spawn(async move |cx: &mut AsyncApp| {
-        while let Some(posted) = posted.next().await {
-            if posted_windows
-                .update(cx, |windows, cx| windows.posted(posted, cx))
-                .is_err()
-            {
-                break;
-            }
-        }
-    })
-    .detach();
+    super::boot::hear(&entities, consent, posted, cx);
     let (tray_windows, tray_prefs) = (windows.downgrade(), entities.prefs.downgrade());
     cx.spawn(async move |cx: &mut AsyncApp| {
         while let Some(row) = tray_events.next().await {
@@ -211,26 +182,7 @@ fn booted(
     entities::Windows::forget_closed(&windows, cx);
     match boot {
         Boot::Console => {
-            // the first window is the console; it draws the connect
-            // screen until a node answers
-            windows.update(cx, |windows, cx| {
-                windows.open(WindowKind::Console, None, None, cx);
-            });
-            // the first thing to do: reach the node last used, if there
-            // was one
-            if let Some(target) = entities::Session::boot_target() {
-                entities
-                    .session
-                    .update(cx, |session, cx| session.connect(target, cx));
-            }
-            // the other listed networks' notices, from the start: after
-            // the boot connect is out, so its node is not followed
-            let follower =
-                cx.new(|cx| super::follow::Follower::new(&entities.session, &entities.account, cx));
-            windows.update(cx, |windows, cx| {
-                windows.notified_by(follower, cx);
-                windows.started(launch, cx);
-            });
+            super::boot::console(&entities, entities::Session::boot_target(), launch, cx)
         }
         #[cfg(debug_assertions)]
         Boot::Live(live) => super::live::boot(live, &entities, cx),

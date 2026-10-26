@@ -148,8 +148,14 @@ pub(in crate::shell) fn compositor_sizes(cx: &gpui_kit::App) -> bool {
 /// it back among them. gpui sets a window's level only as it opens it
 /// (`WindowKind`), and nothing it does later (raising, activation, full
 /// screen) sets it again, so this holds until it is told otherwise.
+#[cfg_attr(
+    not(any(target_os = "macos", target_os = "linux")),
+    allow(unused_variables)
+)]
 pub(in crate::shell) fn keep_above(window: &gpui_kit::Window, above: bool) -> Result<(), String> {
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use raw_window_handle::HasWindowHandle;
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    use raw_window_handle::RawWindowHandle;
     let raw = match HasWindowHandle::window_handle(window) {
         Ok(handle) => handle.as_raw(),
         // the test platform's windows have no native handle: what it was
@@ -209,12 +215,18 @@ pub(in crate::shell) fn traffic_lights(kind: super::WindowKind) -> Point<Pixels>
     point(px(11.), px((bar - 14.) / 2.))
 }
 
+#[cfg_attr(
+    not(any(target_os = "macos", target_os = "linux")),
+    allow(unused_variables)
+)]
 pub(in crate::shell) fn set_resizable(
     window: &gpui_kit::Window,
     resizable: bool,
     lights: Option<Point<Pixels>>,
 ) -> Result<(), String> {
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use raw_window_handle::HasWindowHandle;
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    use raw_window_handle::RawWindowHandle;
     let raw = match HasWindowHandle::window_handle(window) {
         Ok(handle) => handle.as_raw(),
         #[cfg(test)]
@@ -248,7 +260,9 @@ pub(in crate::shell) fn set_bounds(
     bounds: Bounds<Pixels>,
     cx: &gpui_kit::App,
 ) -> Result<(), String> {
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use raw_window_handle::HasWindowHandle;
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    use raw_window_handle::RawWindowHandle;
     let raw = match HasWindowHandle::window_handle(window) {
         Ok(handle) => handle.as_raw(),
         #[cfg(test)]

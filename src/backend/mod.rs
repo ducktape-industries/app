@@ -9,19 +9,31 @@
 //! Cisco's OpenH264 binary fetched onto this machine ([`openh264`]);
 //! `ducktape-app send`, one transaction from the terminal ([`send`]).
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod app_dirs;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod auth_page;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod device_key;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod invite;
+#[cfg(not(target_arch = "wasm32"))]
 mod key_dir;
+#[cfg(not(target_arch = "wasm32"))]
 mod loopback;
 #[cfg(all(feature = "call", target_os = "linux"))]
 pub(crate) mod openh264;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod passkey;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod recovery;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod secrets;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod send;
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use app_dirs::{app_log_path, cache_dir, config_dir, config_is_default, data_dir};
 pub(crate) use ducktape_host::backend::*;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use key_dir::{key_exists, keystore_root, open_password_locked};

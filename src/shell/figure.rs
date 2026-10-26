@@ -295,7 +295,7 @@ mod tests {
     #[ignore]
     fn show_frames() {
         for figure in ALL {
-            let clock = std::time::Instant::now();
+            let clock = rt::time::Instant::now();
             let cells = figure.frame(start(), 2.);
             println!("== {figure:?} {:?}", clock.elapsed());
             for row in cells.chunks(COLS) {

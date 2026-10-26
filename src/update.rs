@@ -89,12 +89,7 @@ const RELEASES: &str = match cfg!(target_os = "macos") {
     false => "releases",
 };
 
-pub(crate) fn version() -> String {
-    match option_env!("DUCKTAPE_APP_BUILD") {
-        Some(build) => format!("{} ({build})", env!("CARGO_PKG_VERSION")),
-        None => env!("CARGO_PKG_VERSION").into(),
-    }
-}
+pub(crate) use crate::version;
 
 fn own_sequence() -> u64 {
     option_env!("DUCKTAPE_APP_COMMIT_TIME")

@@ -113,20 +113,15 @@ default = ["av", "call", "web"]
 
 [dependencies]
 # the blind host core, shared with the phone
-ducktape-host = { path = "crates/host" }
 rt = { package = "ducktape-rt", path = "crates/rt" }
 # feature `call`: where Cisco's OpenH264 binary is (`codec::cisco`)
 ducktape-av = { path = "crates/av", optional = true }
-gpui-kit = "=0.7.3"
 gpui-base = "=0.7.3"
 futures.workspace = true
 design.workspace = true
 sha2.workspace = true
-ducktape-home.workspace = true
-keystore.workspace = true
 # This device's key, kept by the OS (`backend/device_key.rs`): Keychain,
 # Credential Manager, Secret Service (over zbus, no libdbus to link).
-keyring = { package = "keyring-core", version = "1" }
 # The passkey lane (`backend/passkey.rs`): the verifier the node runs (to
 # pick which passkey signed and to frame its assertion), and the identity
 # program's own types, so a Create/AddKey/Consent is the program's bytes.
@@ -140,30 +135,42 @@ rand.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
-reqwest.workspace = true
-tokio = { version = "1", features = ["fs", "macros", "net", "rt", "sync", "time"] }
 tracing.workspace = true
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 zeroize.workspace = true
-rpassword.workspace = true
 view-wire = { workspace = true, features = ["manifest"] }
 program.workspace = true
 borsh-json.workspace = true
 abi.workspace = true
 borsh.workspace = true
 ducklink.workspace = true
-libc.workspace = true
 # the node's client, shared with the phone; `commonware`: the device key
 # (commonware's ed25519) signs through it
 noded-client = { path = "crates/noded-client", features = ["commonware"] }
 # self-update: the state machine, the manifest and its signature
-ducktape-updater = { path = "crates/updater" }
 # the release archive a self-update downloads (`.tar.gz`)
-tar = { version = "0.4", default-features = false }
 flate2 = "1"
 # an OS window's native handle, for what gpui does not do itself (Keep on
 # Top: `shell/windows.rs`); gpui's own, already in the graph
 raw-window-handle = "0.6"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+ducktape-host = { path = "crates/host" }
+gpui-kit = "=0.7.3"
+ducktape-home.workspace = true
+keystore.workspace = true
+keyring = { package = "keyring-core", version = "1" }
+reqwest.workspace = true
+tokio = { version = "1", features = ["fs", "macros", "net", "rt", "sync", "time"] }
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+rpassword.workspace = true
+libc.workspace = true
+ducktape-updater = { path = "crates/updater" }
+tar = { version = "0.4", default-features = false }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+ducktape-host = { path = "crates/host", default-features = false, features = ["ui"] }
+ducktape-host-web = { path = "crates/host-web" }
+gpui-kit = { version = "=0.7.3", default-features = false, features = ["component", "assets"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 tray-icon = { version = "0.24", default-features = false }
@@ -184,7 +191,7 @@ gpui-pre-macos = { version = "=0.3.9", features = ["font-kit", "runtime_shaders"
 # Everywhere else the notifier is the freedesktop notifications service, one
 # `Notify` call on the session bus. zbus is already in this binary's graph
 # under the accessibility stack; this only names it.
-[target.'cfg(not(target_os = "macos"))'.dependencies]
+[target.'cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))'.dependencies]
 zbus = "5"
 
 [target.'cfg(windows)'.dependencies]

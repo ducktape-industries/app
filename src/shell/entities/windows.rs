@@ -320,6 +320,7 @@ impl Windows {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn home(&self) -> &Net {
         &self.home
     }
@@ -431,7 +432,7 @@ impl Windows {
 
     /// `--live`: `program` in a window of its own, the only window, and so
     /// the one dialogs (a consent card) open in.
-    #[cfg(debug_assertions)]
+    #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
     pub(crate) fn open_live(&mut self, program: &'static str, cx: &mut Context<Self>) {
         let key = self.open(WindowKind::View { program }, None, None, cx);
         self.console = Some(key);
@@ -594,6 +595,7 @@ impl Windows {
                 });
                 // the self-update's healthy signal: the window drew, and the
                 // platform's frame loop came round for it
+                #[cfg(not(target_arch = "wasm32"))]
                 window.on_next_frame(|_, _| crate::update::rendered());
                 if launcher
                     && let Err(error) =
@@ -1318,7 +1320,7 @@ impl Windows {
         self.open_link_into(link, opens, cx);
     }
 
-    pub(crate) fn started(&mut self, launch: crate::profile::Launch, cx: &mut Context<Self>) {
+    pub(crate) fn started(&mut self, launch: crate::shell::Launch, cx: &mut Context<Self>) {
         self.starting = launch.activation;
         self.activate_starting(cx);
         self.hold_links(launch.args, cx);
@@ -1362,7 +1364,8 @@ impl Windows {
         }
     }
 
-    pub(crate) fn launched(&mut self, launch: crate::profile::Launch, cx: &mut Context<Self>) {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn launched(&mut self, launch: crate::shell::Launch, cx: &mut Context<Self>) {
         self.come_forward(launch.activation, cx);
         for link in launch.args {
             self.open_link(&link, None, cx);
@@ -1406,7 +1409,7 @@ impl Windows {
                     cx,
                 );
             }
-            Opening::Browser(url) => cx.open_url(&url),
+            Opening::Browser(url) => crate::shell::open_web_page(&url, cx),
             Opening::Nothing(said) => self.notice(said, cx),
         }
     }
@@ -1576,7 +1579,9 @@ impl Windows {
                     Opened::Updates => self.open_settings(Some(SettingsPage::Updates), cx),
                 }
             }
+            #[cfg(not(target_arch = "wasm32"))]
             Posted::Url(url) => cx.open_url(&url),
+            #[cfg(not(target_arch = "wasm32"))]
             Posted::UpdatesMoved => {
                 // its notices' rows too: the bell's count and list
                 self.home
@@ -2109,9 +2114,11 @@ async fn left_full_size(
 pub(crate) enum Posted {
     Banner(crate::runtime::notify::Opened, Option<String>),
     /// A web page, for the system browser.
+    #[cfg(not(target_arch = "wasm32"))]
     Url(String),
     /// The updater's reading moved, or its notices' rows: whatever shows
     /// them draws again.
+    #[cfg(not(target_arch = "wasm32"))]
     UpdatesMoved,
 }
 
@@ -2129,7 +2136,9 @@ pub(crate) fn posted() -> UnboundedReceiver<Posted> {
     // backend::auth_page and update cannot depend on shell: they call these
     // hooks instead (the host's banner opener is `Boot::open`,
     // `open_banner`)
+    #[cfg(not(target_arch = "wasm32"))]
     crate::backend::auth_page::on_open_url(|url| post(Posted::Url(url)));
+    #[cfg(not(target_arch = "wasm32"))]
     crate::update::on_moved(|| post(Posted::UpdatesMoved));
     *current = Some(send);
     receive

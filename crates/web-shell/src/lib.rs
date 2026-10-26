@@ -1,9 +1,8 @@
-//! ducktape in a browser: the host on gpui's web platform and the page's own WebAssembly, one program's view on the page.
+//! ducktape in a browser: the desk on gpui's web platform, as the desktop starts it, in the page's own WebAssembly.
 //! The browser's own services keep its files in IndexedDB and its device key in WebCrypto, so the page signs in and posts.
 
 #[cfg(target_family = "wasm")]
 mod idb;
-mod link;
 #[cfg(target_family = "wasm")]
 mod node;
 #[cfg(target_family = "wasm")]

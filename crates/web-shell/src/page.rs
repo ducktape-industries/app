@@ -1,27 +1,17 @@
-//! The page: gpui on the web platform, the host started on the browser's services and view runner, connected to the
-//! node, and the opened program's seat drawn under a banner that says what sign-in waits on.
+//! The page: gpui on the web platform and the desk started on the browser's services and view runner, connected to
+//! the node; a page that holds no account starts signing in by a code another device approves.
 
-use crate::link::Opened;
 use ducktape_host::contract::{Boot, Inbound, Signal};
-use ducktape_host::runtime::Placed;
-use ducktape_host::session::{AccountStep, Place, Screen, SeatsEvent, Shared};
-use futures::StreamExt as _;
-use gpui_kit::component::ActiveTheme as _;
-use gpui_kit::{
-    App, AppContext as _, AppLifecyclePhase, Application, ApplicationHandle, AsyncApp, Context,
-    IntoElement, ParentElement as _, Render, Styled as _, Subscription, Window, WindowOptions, div,
-    px,
-};
+use ducktape_host::session::{AccountStep, Screen, Shared};
+use gpui_kit::{App, AppLifecyclePhase, Application, ApplicationHandle};
 use std::borrow::Cow;
 use std::cell::RefCell;
-use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use wasm_bindgen::JsCast as _;
 use wasm_bindgen::prelude::*;
 
-const INSTANCE: u64 = 1;
-const BANNER_HEIGHT: f32 = 28.;
+const WEB_SYSTEM_UI_FACE: &[u8] = include_bytes!("../../../assets/fonts/IBMPlexSans-Regular.ttf");
 
 thread_local! {
     static APP: RefCell<Option<ApplicationHandle>> = const { RefCell::new(None) };
@@ -80,7 +70,6 @@ async fn boot() {
         .location()
         .pathname()
         .unwrap_or_default();
-    let opened = crate::link::from_path(&path);
     gpui_kit::platform::web_init();
     let platform = Rc::new(
         gpui_kit::web::WebPlatform::new_with_backend_and_font_fallback(
@@ -90,9 +79,12 @@ async fn boot() {
         ),
     );
     let http = Arc::new(platform.fetch_http_client());
+    let origin = crate::node::page().location().origin().unwrap_or_default();
+    let icons = gpui_kit::assets::AllAssets::new(format!("{origin}/ducktape_web_shell"));
     let handle = Application::with_platform(platform)
+        .with_assets(icons)
         .with_http_client(http)
-        .run_embedded(move |cx: &mut App| launch(node, opened, disk, cx));
+        .run_embedded(move |cx: &mut App| launch(node, path, disk, cx));
     APP.with(|app| *app.borrow_mut() = Some(handle));
 }
 
@@ -105,12 +97,6 @@ async fn kept_files() -> crate::os::disk::WebDisk {
         web_sys::console::error_2(&"this browser's kept files did not load".into(), &error);
         crate::os::disk::WebDisk::default()
     })
-}
-
-fn open_clicked(opened: ducktape_host::runtime::notify::Opened, _activation: Option<String>) {
-    if let ducktape_host::runtime::notify::Opened::Link(link) = opened {
-        crate::link::open(&link);
-    }
 }
 
 fn follow_visibility(inbound: Inbound) {
@@ -133,11 +119,12 @@ fn follow_visibility(inbound: Inbound) {
     changed.forget();
 }
 
-fn launch(node: String, opened: Opened, disk: crate::os::disk::WebDisk, cx: &mut App) {
+fn launch(node: String, path: String, disk: crate::os::disk::WebDisk, cx: &mut App) {
     gpui_kit::init(cx);
     let faces = ducktape_host::fonts::BUNDLED_FACES
         .iter()
         .copied()
+        .chain([WEB_SYSTEM_UI_FACE])
         .map(Cow::Borrowed)
         .collect();
     if let Err(error) = cx.text_system().add_fonts(faces) {
@@ -149,178 +136,57 @@ fn launch(node: String, opened: Opened, disk: crate::os::disk::WebDisk, cx: &mut
     let boot = Boot {
         os: Arc::new(crate::os::WebOs::new(disk)),
         runner: Arc::new(ducktape_host_web::WebRunner::new()),
-        open: open_clicked,
+        open: |_, _| {},
     };
-    let (host, inbound) = ducktape_host::start::start(boot, cx);
+    let (shared, inbound) =
+        ducktape_app::desk(boot, node, opened_by(&path), open_in_a_tab_of_its_own, cx);
     crate::os::hear(inbound.clone());
     follow_visibility(inbound);
-    host.shared
-        .session
-        .update(cx, |session, cx| session.connect(node, cx));
-    let program: &'static str = Box::leak(opened.program.into_boxed_str());
-    if let Some(route) = opened.route {
-        ducktape_host::runtime::route_to(&host.shared.net.network, program, INSTANCE, route);
-    }
-    let (signals, mut asks) = (host.signals, host.consent);
-    cx.spawn(async move |_: &mut AsyncApp| while signals.recv().await.is_ok() {})
-        .detach();
-    cx.spawn(async move |_: &mut AsyncApp| {
-        while asks.next().await.is_some() {
-            ducktape_host::runtime::consent::refuse_all();
-        }
+    let (by_account, by_screen) = (shared.clone(), shared.clone());
+    cx.observe(&shared.account, move |_, cx| {
+        sign_in_by_code(&by_account, cx)
     })
     .detach();
-    let shared = host.shared;
-    let opened = gpui_kit::open_window(WindowOptions::default(), cx, move |window, cx| {
-        cx.new(|cx| Root::new(shared, program, window, cx))
-    });
-    if let Err(error) = opened {
-        web_sys::console::error_1(&format!("the page's window did not open: {error}").into());
-    }
+    cx.observe(&shared.screen, move |_, cx| sign_in_by_code(&by_screen, cx))
+        .detach();
     cx.activate(true);
 }
 
-struct Root {
-    shared: Shared,
-    program: &'static str,
-    placed: Option<((f32, f32), bool)>,
-    seat_observed: Option<Subscription>,
-    _subscriptions: Vec<Subscription>,
+fn open_in_a_tab_of_its_own(url: &str) {
+    let opened =
+        crate::node::page().open_with_url_and_target_and_features(url, "_blank", "noopener");
+    if let Err(error) = opened {
+        web_sys::console::error_2(&format!("{url} did not open").into(), &error);
+    }
 }
 
-impl Root {
-    fn new(
-        shared: Shared,
-        program: &'static str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let subscriptions = vec![
-            cx.observe(&shared.session, |_, _, cx| cx.notify()),
-            cx.observe(&shared.account, |this, _, cx| this.sign_in(cx)),
-            cx.observe(&shared.screen, |this, _, cx| this.sign_in(cx)),
-            cx.observe(&shared.seats, |this, _, cx| this.observe_seat(cx)),
-            cx.subscribe(&shared.seats, |_, _, event: &SeatsEvent, _| match event {
-                SeatsEvent::OpenLink(_, _, link) | SeatsEvent::OpenWindow(_, _, link) => {
-                    crate::link::open(link)
-                }
-                _ => {}
-            }),
-            cx.observe_window_activation(window, |_, _, cx| cx.notify()),
-        ];
-        Self {
-            shared,
-            program,
-            placed: None,
-            seat_observed: None,
-            _subscriptions: subscriptions,
-        }
+fn opened_by(path: &str) -> Vec<String> {
+    match path.trim_matches('/') {
+        "" => Vec::new(),
+        path => vec![format!("duck://{path}")],
     }
+}
 
-    fn observe_seat(&mut self, cx: &mut Context<Self>) {
-        let seat = self.shared.seats.read(cx).seat(INSTANCE);
-        self.seat_observed = seat.map(|seat| cx.observe(&seat, |_, _, cx| cx.notify()));
-        cx.notify();
-    }
-
-    fn place(&mut self, window: &Window, body: (f32, f32), cx: &mut Context<Self>) {
-        let in_front = window.is_window_active();
-        if self.placed == Some((body, in_front)) {
-            return;
-        }
-        self.placed = Some((body, in_front));
-        let place = (window.window_handle(), Some(body), in_front);
-        let wanted: BTreeMap<u64, Place> =
-            BTreeMap::from([(INSTANCE, (self.program, Some(place), Placed::default()))]);
-        let seats = self.shared.seats.clone();
-        cx.defer(move |cx| {
-            seats.update(cx, |seats, cx| seats.place(wanted, cx));
-            if let Some(seat) = seats.read(cx).seat(INSTANCE) {
-                seat.update(cx, |seat, cx| seat.set_keys_free(true, cx));
-            }
+fn sign_in_by_code(shared: &Shared, cx: &mut App) {
+    let account = shared.account.read(cx).get();
+    let holds_no_account = account.account == Some(None);
+    let nothing_under_way =
+        account.link_code.is_empty() && !account.busy && account.error.is_empty();
+    let on_the_account_step = *shared.screen.read(cx).get()
+        == (Screen::Account {
+            step: AccountStep::Name,
         });
-    }
-
-    fn sign_in(&mut self, cx: &mut Context<Self>) {
-        cx.notify();
-        let account = self.shared.account.read(cx).get();
-        let holds_no_account = account.account == Some(None);
-        let nothing_under_way =
-            account.link_code.is_empty() && !account.busy && account.error.is_empty();
-        let on_the_account_step = *self.shared.screen.read(cx).get()
-            == (Screen::Account {
-                step: AccountStep::Name,
-            });
-        let starts_the_link = holds_no_account && nothing_under_way && on_the_account_step;
-        if starts_the_link {
-            let account = self.shared.account.clone();
-            cx.defer(move |cx| account.update(cx, |account, cx| account.link_start(cx)));
-        }
-    }
-
-    fn banner(&self, cx: &App) -> Option<String> {
-        let session = self.shared.session.read(cx).get();
-        if !session.error.is_empty() {
-            return Some(format!("{}: {}", session.reaching, session.error));
-        }
-        let account = self.shared.account.read(cx).get();
-        if !account.error.is_empty() {
-            return Some(account.error.clone());
-        }
-        match account.link_code.is_empty() {
-            true => None,
-            false => Some(format!(
-                "Sign in: approve code {} on a device that's signed in",
-                account.link_code
-            )),
-        }
-    }
-}
-
-impl Render for Root {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let viewport = window.viewport_size();
-        let banner = self.banner(cx);
-        let banner_height = match banner {
-            Some(_) => BANNER_HEIGHT,
-            None => 0.,
-        };
-        let body = (
-            f32::from(viewport.width),
-            f32::from(viewport.height) - banner_height,
-        );
-        self.place(window, body, cx);
-        let tree = self
-            .shared
-            .seats
-            .read(cx)
-            .seat(INSTANCE)
-            .and_then(|seat| seat.read(cx).tree());
-        let theme = cx.theme();
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .font_family(ducktape_host::fonts::FAMILY_UI)
-            .children(banner.map(|banner| {
-                div()
-                    .flex_none()
-                    .h(px(BANNER_HEIGHT))
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_sm()
-                    .bg(theme.muted)
-                    .text_color(theme.muted_foreground)
-                    .child(banner)
-            }))
-            .child(div().w_full().flex_1().min_h_0().children(tree))
+    let starts_the_link = holds_no_account && nothing_under_way && on_the_account_step;
+    if starts_the_link {
+        let account = shared.account.clone();
+        cx.defer(move |cx| account.update(cx, |account, cx| account.link_start(cx)));
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use wasm_bindgen::JsCast as _;
+    use wasm_bindgen::prelude::Closure;
     use wasm_bindgen_test::wasm_bindgen_test;
 
     #[wasm_bindgen_test]
@@ -337,6 +203,37 @@ mod tests {
         );
         assert!(said.ends_with("Reload to start again."), "{said}");
         note.remove();
+    }
+
+    #[wasm_bindgen_test]
+    async fn a_page_opened_from_the_app_gets_no_hold_on_it() {
+        let channel = web_sys::BroadcastChannel::new("a-page-opened-from-the-app").unwrap();
+        let (told, heard) = futures::channel::oneshot::channel::<Option<bool>>();
+        let told = std::cell::Cell::new(Some(told));
+        let hear =
+            Closure::<dyn Fn(web_sys::MessageEvent)>::new(move |said: web_sys::MessageEvent| {
+                if let Some(told) = told.take() {
+                    let _ = told.send(said.data().as_bool());
+                }
+            });
+        channel.set_onmessage(Some(hear.as_ref().unchecked_ref()));
+        let page = "<script>new BroadcastChannel('a-page-opened-from-the-app').postMessage(window.opener === null)</script>";
+        let kind = web_sys::BlobPropertyBag::new();
+        kind.set_type("text/html");
+        let blob = web_sys::Blob::new_with_str_sequence_and_options(
+            &js_sys::Array::of1(&page.into()),
+            &kind,
+        )
+        .unwrap();
+        let url = web_sys::Url::create_object_url_with_blob(&blob).unwrap();
+        super::open_in_a_tab_of_its_own(&url);
+        let without_an_opener = heard.await.unwrap();
+        channel.close();
+        assert_eq!(
+            without_an_opener,
+            Some(true),
+            "the opened page could reach the app's tab"
+        );
     }
 
     #[wasm_bindgen_test]

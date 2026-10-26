@@ -6,7 +6,8 @@
 //! (`App::reduce_motion`, which the kit reads from the OS), it only turns
 //! by hand.
 
-use std::time::{Duration, Instant};
+use rt::time::Instant;
+use std::time::Duration;
 
 use gpui_kit::*;
 
@@ -42,7 +43,7 @@ pub(super) struct Spin {
     /// Where the pointer held it last, and when.
     drag: Option<(Point<Pixels>, Instant)>,
     /// When the pointer last let go: its own tumble waits a moment.
-    touched: Instant,
+    touched: Option<Instant>,
     /// Frames drawn since it began.
     ticks: u64,
     /// How long it has moved on its own: the moon's clock.
@@ -83,7 +84,7 @@ impl Spin {
             turn: figure::start(),
             fling: [0., 0.],
             drag: None,
-            touched: Instant::now() - std::time::Duration::from_secs(10),
+            touched: None,
             ticks: 0,
             clock: Duration::ZERO,
             last_tick: None,
@@ -145,7 +146,9 @@ impl Spin {
             return;
         }
         let own = match self.moving {
-            true => smoothstep(RESUME, self.touched.elapsed().as_secs_f32()),
+            true => self.touched.map_or(1., |touched| {
+                smoothstep(RESUME, touched.elapsed().as_secs_f32())
+            }),
             false => 0.,
         };
         let [x, y, z] = figure::TUMBLE.map(|rate| rate * own * dt);
@@ -194,7 +197,7 @@ impl Spin {
                 self.fling = [0., 0.];
             }
             self.fling = self.fling.map(|v| v.clamp(-FLING_MAX, FLING_MAX));
-            self.touched = now;
+            self.touched = Some(now);
         }
     }
 
@@ -486,7 +489,7 @@ mod tests {
     fn a_drag_turns_it_and_a_release_flings_it(cx: &mut gpui_kit::TestAppContext) {
         cx.update(|cx| {
             let mut spin = Spin::new(Figure::Roll, false, Hsla::default(), cx);
-            let (before, now) = (spin.turn, std::time::Instant::now());
+            let (before, now) = (spin.turn, rt::time::Instant::now());
             let ms = |n| now + std::time::Duration::from_millis(n);
             spin.press(at(0.), ms(0));
             spin.pull(at(40.), ms(40));
@@ -513,7 +516,7 @@ mod tests {
     fn a_release_after_holding_still_does_not_fling(cx: &mut gpui_kit::TestAppContext) {
         cx.update(|cx| {
             let mut spin = Spin::new(Figure::Roll, false, Hsla::default(), cx);
-            let now = std::time::Instant::now();
+            let now = rt::time::Instant::now();
             let ms = |n| now + std::time::Duration::from_millis(n);
             spin.press(at(0.), ms(0));
             spin.pull(at(30.), ms(20));
@@ -611,7 +614,7 @@ mod tests {
         }
         cx.update(|cx| {
             let mut spin = Spin::new(Figure::Roll, true, Hsla::default(), cx);
-            let now = std::time::Instant::now();
+            let now = rt::time::Instant::now();
             for wake in 1..=40 {
                 spin.wake(now + Duration::from_millis(50 * wake), cx);
             }
@@ -630,7 +633,7 @@ mod tests {
     fn a_late_wake_picks_up_where_it_was(cx: &mut gpui_kit::TestAppContext) {
         cx.update(|cx| {
             let mut spin = Spin::new(Figure::Roll, true, Hsla::default(), cx);
-            let now = std::time::Instant::now();
+            let now = rt::time::Instant::now();
             for wake in 1..=30 {
                 spin.wake(now + FRAME * wake, cx);
             }

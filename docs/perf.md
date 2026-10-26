@@ -60,7 +60,7 @@ Prepared WASM buffers are counted once per shared `host-jsc::Code`, follow its l
 - One registry in the process, keyed by `(view, stage)` and `(window,
   stage)`, holding counters, gauges and small histograms.
 - One tracing target, `ducktape::perf`, for the per-event stream. It goes
-  through the app's one `fmt` file layer (`src/main.rs` `install_log`), so
+  through the app's one `fmt` file layer (`src/lib.rs` `install_log`), so
   there is no second log format. The former `ducktape::fuel` target was
   renamed into it, with no alias.
 - One door endpoint, `GET /perf`, on the AX door (`crates/host/src/ax/http.rs`), same
@@ -178,7 +178,7 @@ there.
 
 | Stage | Measured today | Hook point | Metric | Held |
 |---|---|---|---|---|
-| Startup milestones | nothing | t0 at the top of `main` (`src/main.rs`); `log` after `install_log`; `gpui` at the top of the `application.run` closure in `shell::launch::run`; `fonts` after `initialize_rendering`; `boot` once the app's notification centre (its log read off disk) and roster are in hand, before the entities are made; `window` at `Ok(handle)` in `Windows::open_window` (`shell/entities/windows.rs`); `connected` in `Session::connect_answered` (`crates/host/src/session/node.rs`); `desk` where `Windows` sees `Screen` cross from the launcher to the desk (`shell/entities/windows.rs`); `first_seated.<program>` in `Seat::mount`. No first-present mark without the gpui profiler | G `startup.<mark>` ms since t0 (W) | free, except `frame` (70) |
+| Startup milestones | nothing | t0 at the top of `main` (`src/lib.rs`); `log` after `install_log`; `gpui` at the top of the `application.run` closure in `shell::launch::run`; `fonts` after `initialize_rendering`; `boot` once the app's notification centre (its log read off disk) and roster are in hand, before the entities are made; `window` at `Ok(handle)` in `Windows::open_window` (`shell/entities/windows.rs`); `connected` in `Session::connect_answered` (`crates/host/src/session/node.rs`); `desk` where `Windows` sees `Screen` cross from the launcher to the desk (`shell/entities/windows.rs`); `first_seated.<program>` in `Seat::mount`. No first-present mark without the gpui profiler | G `startup.<mark>` ms since t0 (W) | free, except `frame` (70) |
 | Frame time per window | nothing (`ZED_MEASUREMENTS=1` — `gpui_util::measure` in the fork's frame callback — prints `frame duration` to stderr for callback-driven frames only, no rebuild) | `WindowRoot::render` (`shell/layers/root.rs`) for the app's render phase; end-to-end draw+present needs the fork's `WindowProfiler` (§1, §7) | H `frame.render` per `WindowKey` (W) | free |
 | Long frames > 16 ms with a cause | nothing | with only the app's spans: a ring of the last N spans over 1 ms, timestamped; a `frame.render` over budget is written to the ring with the spans that overlapped it (reducer domain, view program and stage, `turn`/`hide`/close). Draw/present/input causes need `HangDetector` over `cx.foreground_journal()` (fork, `profiler` feature) | C `long_frames`, ring `slow` (W) | free |
 | Entity method per call | nothing | every entity method (`crates/host/src/session/`, `shell/entities/`) keyed by the domain the reducer's arms had (the reducer is gone, with its `dispatch` timer; the names stay, since qa's hang rule reads them, §4.2 rule 5): `Desk` as `reducer.pane`, `Windows`, `Toast` and `Prefs` as `reducer.desk`, `Notifications` as `reducer.notify`, `Overlays` as `reducer.overlay`, `Session` as `reducer.connect`, `Account` as `reducer.sign_in`. **Never key by the argument**: the entities' methods take passwords, codes and phrases. Calls arrive three ways — synchronously from input listeners (`pane_message`, keys, screens), from a frame's callback (`PaneLayer::shown`: the desk's size and its seed, measured in the pane layer's prepaint and called from `window.on_next_frame`, never from the draw), and from the entities' own tasks, observers and subscriptions | H `reducer.<domain>` (W) | free |
@@ -795,7 +795,7 @@ Phase 0, as listed:
 - `GET /perf`, `POST /perf/reset`, `Request::Perf`, `Request::PerfReset`,
   `ax perf [--by instance]` (`crates/host/src/ax.rs`, `crates/host/src/ax/http.rs`), answered
   without a draw.
-- Shell hooks: startup marks (`main.rs`, `shell/launch.rs`,
+- Shell hooks: startup marks (`lib.rs`, `shell/launch.rs`,
   `shell/windows.rs`, `crates/host/src/session/node.rs`, `first_seated` in
   `seat/entity.rs`); the entities' `reducer.<domain>` timers (the
   reducer's own `dispatch` timer went with it); `WindowRoot::render` `frame.render` and `renders` per window

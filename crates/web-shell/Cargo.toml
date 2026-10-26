@@ -14,8 +14,9 @@ crate-type = ["cdylib", "rlib"]
 [target.'cfg(target_family = "wasm")'.dependencies]
 ducktape-host = { path = "../host", default-features = false, features = ["ui"] }
 ducktape-host-web = { path = "../host-web" }
+ducktape-app = { path = "../..", default-features = false }
 noded-client = { path = "../noded-client", features = ["commonware"] }
-gpui-kit = { version = "=0.7.3", default-features = false, features = ["component"] }
+gpui-kit = { version = "=0.7.3", default-features = false, features = ["component", "assets"] }
 rt = { package = "ducktape-rt", path = "../rt" }
 abi.workspace = true
 commonware-cryptography.workspace = true
@@ -27,7 +28,7 @@ serde_json.workspace = true
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
-web-sys = { version = "0.3", features = ["Blob", "console", "Crypto", "CryptoKey", "DataTransfer", "DataTransferItemList", "CryptoKeyPair", "Document", "DomException", "DomStringList", "Element", "Event", "EventTarget", "File", "FileList", "HtmlAnchorElement", "HtmlElement", "HtmlInputElement", "IdbDatabase", "IdbFactory", "IdbObjectStore", "IdbOpenDbRequest", "IdbRequest", "IdbTransaction", "IdbTransactionMode", "Location", "MediaQueryList", "Navigator", "Node", "Notification", "NotificationOptions", "NotificationPermission", "ReadableStream", "ReadableStreamDefaultReader", "Response", "SubtleCrypto", "Url", "UrlSearchParams", "VisibilityState", "Window"] }
+web-sys = { version = "0.3", features = ["Blob", "BlobPropertyBag", "BroadcastChannel", "console", "Crypto", "CryptoKey", "DataTransfer", "DataTransferItemList", "CryptoKeyPair", "Document", "DomException", "DomStringList", "Element", "Event", "EventTarget", "File", "FileList", "HtmlAnchorElement", "HtmlElement", "HtmlInputElement", "IdbDatabase", "IdbFactory", "IdbObjectStore", "IdbOpenDbRequest", "IdbRequest", "IdbTransaction", "IdbTransactionMode", "Location", "MediaQueryList", "MessageEvent", "Navigator", "Node", "Notification", "NotificationOptions", "NotificationPermission", "ReadableStream", "ReadableStreamDefaultReader", "Response", "SubtleCrypto", "Url", "UrlSearchParams", "VisibilityState", "Window"] }
 console_error_panic_hook = "0.1"
 
 [target.'cfg(target_family = "wasm")'.dev-dependencies]

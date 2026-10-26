@@ -75,8 +75,10 @@ view's tree lowers onto GPUI elements one to one.
 The host core (`render`, `runtime`, the shared half of `backend`, `a11y`,
 `ax`, `fonts`, `perf`, `theme`) is the crate `crates/host`, shared with the
 phone shell; the rows below name its modules by their path inside
-`crates/host/src/`. The desktop shell (`main.rs`, `shell/`, `ui/`, `tray.rs`,
-`update/`, `os.rs`, the desktop-only `backend/`) stays in `src/`, and reaches
+`crates/host/src/`. The desktop shell (`lib.rs`, `shell/`, `ui/`, `tray.rs`,
+`update/`, `os.rs`, the desktop-only `backend/`) stays in `src/`, a library
+(`ducktape_app`) that the binary (`main.rs`) calls and the web page
+(`crates/web-shell`) starts the desk from without its native parts, and reaches
 the core's modules as `crate::render`, `crate::runtime`, … through `use`s at
 its root. What a shell gives the core is ONE file,
 `crates/host/src/contract.rs` (`OsServices`: directories, the reader key,
@@ -86,8 +88,8 @@ the core free of every shell, OS and key crate.
 
 | Module | Owns | Runs on |
 |---|---|---|
-| `main.rs` | CLI flags (`--version`, `ax`, debug `--render-tree`), the desktop's `OsServices` installed (`DUCKTAPE_VIEWS_DIR` is one of its directories), `app.log` through the host's `backend::app_log` (one format and panic hook, the phone's too), the profile claimed before the update boot step (`profile.rs`: one running copy per config directory holds `<config>/lock`; a later launch hands its arguments over `ducktape-<hash of the config dir>.sock` in `$XDG_RUNTIME_DIR`, else in a 0700 `ducktape-<uid>` under the temp dir, and exits; one nothing takes shows a window saying another copy uses the profile, with Quit, waits for the lock, and goes on as the app once it frees (`shell/busy.rs`)), fd limit, then `shell::run` | process start |
-| `shell.rs`, `shell/` | the native chrome. `shell.rs` is the module root (`run`, `WindowKind`, `chord_label`); `shell/launch.rs` starts the app and wires what arrives from outside to the entity it moves. The desktop's entities (`shell/entities/`: `Windows` and each window's `Desk`, `Overlays`, `Spotlight`, `Front`, `DotSlot`; `DeskSeats`) over the host's shared ones (`crates/host/src/session/`: `Session`, `Account`, `Chain`, `Screen`, `Toast`, `Prefs`, `Notifications`, `Rail`, `Seats`), `layers::WindowRoot` (one per OS window, laying its layers out: `LauncherLayer`, `Chrome`, `PaneLayer`, `OverlayLayer`, `StatusDot`, `ToastView`), launcher, desk, menu bar, panes, overlays, keys, theme, fonts glue | window thread |
+| `lib.rs`, `main.rs` | the binary calls `lib.rs`'s `main`: CLI flags (`--version`, `ax`, debug `--render-tree`), the desktop's `OsServices` installed (`DUCKTAPE_VIEWS_DIR` is one of its directories), `app.log` through the host's `backend::app_log` (one format and panic hook, the phone's too), the profile claimed before the update boot step (`profile.rs`: one running copy per config directory holds `<config>/lock`; a later launch hands its arguments over `ducktape-<hash of the config dir>.sock` in `$XDG_RUNTIME_DIR`, else in a 0700 `ducktape-<uid>` under the temp dir, and exits; one nothing takes shows a window saying another copy uses the profile, with Quit, waits for the lock, and goes on as the app once it frees (`shell/busy.rs`)), fd limit, then `shell::run` | process start |
+| `shell.rs`, `shell/` | the native chrome. `shell.rs` is the module root (`run`, `WindowKind`, `chord_label`); `shell/launch.rs` starts the desktop app and wires what arrives from outside to the entity it moves; `shell/boot.rs` is the part after the host is up that the desktop and the web page share (the entities, what they hear, the console window and its first connect). The desktop's entities (`shell/entities/`: `Windows` and each window's `Desk`, `Overlays`, `Spotlight`, `Front`, `DotSlot`; `DeskSeats`) over the host's shared ones (`crates/host/src/session/`: `Session`, `Account`, `Chain`, `Screen`, `Toast`, `Prefs`, `Notifications`, `Rail`, `Seats`), `layers::WindowRoot` (one per OS window, laying its layers out: `LauncherLayer`, `Chrome`, `PaneLayer`, `OverlayLayer`, `StatusDot`, `ToastView`), launcher, desk, menu bar, panes, overlays, keys, theme, fonts glue | window thread |
 | `ui.rs`, `ui/` | the pure pane geometry (`ui/layout.rs`: `Layout`, `Pane`, `PaneMessage`), which each window's `Desk` holds | window thread |
 | `runtime.rs`, `runtime/` | seats, views (wasmtime), the kernel relay, replies, notify, store, clipboard, roster, `Seat` | ticks on the window thread, off the draw path; loads on loader threads; node calls on `views-kernel` |
 | `render.rs`, `render/` | `ViewTree`: one wire tree drawn as GPUI elements, retained native state keyed by `AuthoredPath`, `wire::Event` out, accessibility mapping | window thread |

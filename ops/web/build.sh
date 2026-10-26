@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds the web page from this tree into $1 (default target/web/page): the shell with the `web` profile for wasm32,
-# wasm-bindgen's page glue, wasm-opt -Oz, the page, and a brotli and a gzip copy beside each file for the server to send.
+# wasm-bindgen's page glue, wasm-opt -Oz, the page, gpui-kit's icons, and a brotli and a gzip copy beside each file.
 set -eu
 root=$(cd "$(dirname "$0")/../.." && pwd)
 out=${1:-$root/target/web/page}
@@ -23,6 +23,9 @@ mv "$out/ducktape_web_shell.js" "$out/$script"
 sed "s#/ducktape_web_shell\.js#/$script#" crates/web-shell/www/index.html > "$out/index.html"
 grep -q "/$script" "$out/index.html"
 grep -q "$wasm" "$out/$script"
+icons=$(cargo metadata --locked --format-version 1 | grep -o '"manifest_path":"[^"]*/gpui-kit-assets-[^"/]*/Cargo.toml"' | head -n 1 | sed 's#^"manifest_path":"##; s#/Cargo.toml"$##')
+mkdir -p "$out/ducktape_web_shell/assets"
+cp -R "$icons/assets/icons" "$out/ducktape_web_shell/assets/icons"
 find "$out" -type f ! -name '*.br' ! -name '*.gz' | while read -r file; do
   brotli --best --keep "$file"
   gzip --best --keep "$file"

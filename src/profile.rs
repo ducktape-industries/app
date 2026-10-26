@@ -57,11 +57,7 @@ pub(crate) struct Profile {
     listener: Result<UnixListener, String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct Launch {
-    pub(crate) args: Vec<String>,
-    pub(crate) activation: Option<String>,
-}
+pub(crate) use crate::shell::Launch;
 
 const ACTIVATION: [&str; 2] = ["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"];
 

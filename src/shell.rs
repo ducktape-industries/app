@@ -16,13 +16,13 @@
 
 use crate::ui::layout::{self, PaneMessage};
 
-#[cfg(debug_assertions)]
+#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
 mod fixtures;
-#[cfg(debug_assertions)]
+#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
 pub(crate) use fixtures::render_tree_fixture;
-#[cfg(debug_assertions)]
+#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
 mod live;
-#[cfg(debug_assertions)]
+#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
 pub(crate) use live::Live;
 pub(crate) mod entities;
 mod figure;
@@ -38,11 +38,15 @@ pub(crate) fn kept_restore(
     layers::Kept::of(window, cx)
         .map(|kept| Box::new(move |cx: &mut gpui_kit::App| kept.restore(cx)) as crate::ax::Restore)
 }
+pub(crate) mod boot;
+#[cfg(not(target_arch = "wasm32"))]
 mod busy;
 mod ink;
 mod keys;
+#[cfg(not(target_arch = "wasm32"))]
 mod launch;
 mod layers;
+#[cfg_attr(target_arch = "wasm32", path = "shell/sign_in_web.rs")]
 mod sign_in;
 pub(in crate::shell) use layers::WindowRoot;
 #[cfg(test)]
@@ -60,16 +64,25 @@ mod screens_tests;
 mod status_bar;
 mod windows;
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Launch {
+    pub(crate) args: Vec<String>,
+    pub(crate) activation: Option<String>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use launch::run;
-#[cfg(debug_assertions)]
+#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
 pub(crate) use launch::run_live;
 mod spin;
 mod theme;
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::fonts::BUNDLED_FACES;
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
 const EMOJI_FACE: &[u8] = include_bytes!("../assets/fonts/NotoColorEmoji.ttf");
+#[cfg(not(target_arch = "wasm32"))]
 use theme::configure_native_theme;
 
 pub(crate) use crate::runtime::WindowKey;
@@ -92,4 +105,18 @@ pub(crate) fn chord_label(key: &str) -> String {
         (false, false) => format!("Ctrl {key}"),
         (false, true) => format!("Ctrl Shift {}", key.replace('↩', "Enter")),
     }
+}
+
+static OPENS_A_WEB_PAGE: std::sync::OnceLock<fn(&str)> = std::sync::OnceLock::new();
+
+pub(crate) fn open_web_page(url: &str, cx: &gpui_kit::App) {
+    match OPENS_A_WEB_PAGE.get() {
+        Some(open) => open(url),
+        None => cx.open_url(url),
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn open_web_pages_with(open: fn(&str)) {
+    let _ = OPENS_A_WEB_PAGE.set(open);
 }
