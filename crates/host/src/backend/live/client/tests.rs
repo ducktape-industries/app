@@ -1384,9 +1384,10 @@ fn a_full_datagram_queue_drops_the_oldest_and_a_closed_one_refuses() {
         body: Vec::new(),
         end: false,
     };
-    for i in 0..=OUTBOX as u32 {
+    for i in 0..OUTBOX as u32 {
         assert_eq!(outbox.push(object(i)), Pushed::Queued);
     }
+    assert_eq!(outbox.push(object(OUTBOX as u32)), Pushed::Replaced);
     let first = futures::executor::block_on(outbox.take());
     assert_eq!(first, Some(Out::Object(object(1))), "object 0 went");
     outbox.close();

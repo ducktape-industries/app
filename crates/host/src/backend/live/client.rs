@@ -1608,7 +1608,14 @@ async fn write(conn: Arc<Conn>, alias: oneshot::Receiver<Alias>, objects: Arc<Ou
                     object,
                 });
                 datagram.extend(body);
-                let _ = connection.send_datagram(datagram.into());
+                let sent = tokio::select! {
+                    biased;
+                    _ = conn.closing() => return,
+                    sent = connection.send_datagram_wait(datagram.into()) => sent,
+                };
+                if sent.is_err() {
+                    return;
+                }
             }
             (Path::Ws(frames), Mode::Datagram) => {
                 let header = DatagramHeader {

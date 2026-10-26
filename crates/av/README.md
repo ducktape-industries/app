@@ -9,3 +9,14 @@ The call feature shares one voice I/O pair so mixed remote playback is available
 The host records new publisher, unmute and changed-output selections while processing current media pieces. Ordinary redraws do not reapply an older piece’s selection. Background publisher startup cannot overwrite a newer selection. The device worker observes one selection snapshot, closes a changed stream and its release guards, then opens the replacement. A changed selection resets that device's existing retry state, including a previously denied device.
 
 Capture holders keep the microphone open; playback consumers keep the speaker open. Muting drops capture without ending remote playback. The last holder releases the I/O. Selection alone neither opens a device nor keeps a device alive. Device-open failures continue through the existing status feeds.
+
+## Call send pressure
+
+The native QUIC publication writer waits for transport datagram buffer space.
+The publication queue still keeps the newest audio when full, but reports an
+old datagram's replacement to the native publisher. That event halves Opus's
+current bitrate through its own control interface. Libopus enforces its own
+valid rate range; the host adds no floor or recovery timer. A new publication
+starts at the ordinary voice rate. Stream-mode video retains its group-cut
+feedback and existing quality ladder. This describes local send pressure,
+not receiver-loss feedback or WebSocket congestion control.

@@ -660,7 +660,7 @@ mod inner {
             );
             for object in objects {
                 match publication.push(object) {
-                    Pushed::Queued | Pushed::Dropped => {}
+                    Pushed::Queued | Pushed::Replaced | Pushed::Dropped => {}
                     Pushed::Cut(_) => {
                         tap(&mut sent, format_args!("cut"));
                         chunker.cut();
@@ -746,14 +746,22 @@ mod inner {
                 }
             };
             let (group, object) = numbering.next();
-            if publication.push(Object {
+            match publication.push(Object {
                 group,
                 object,
                 body,
                 end: false,
-            }) == Pushed::Closed
-            {
-                break;
+            }) {
+                Pushed::Queued | Pushed::Dropped => {}
+                Pushed::Replaced | Pushed::Cut(_) => match encoder.lower_bitrate() {
+                    Ok(bitrate) => {
+                        tracing::debug!(target: "ducktape::call", bitrate, "voice bitrate lowered after send pressure");
+                    }
+                    Err(error) => {
+                        tracing::warn!(target: "ducktape::call", %error, "voice bitrate did not change");
+                    }
+                },
+                Pushed::Closed => break,
             }
         }
     }

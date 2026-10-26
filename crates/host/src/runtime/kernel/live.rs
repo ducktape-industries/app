@@ -326,7 +326,9 @@ pub(super) fn send(view: &mut View, id: u64, payload: &[u8]) {
         end: send.end,
     };
     match publication.outbox.push(object) {
-        Pushed::Queued => crate::perf::count(view.perf_key(), "live.objects_out", 1),
+        Pushed::Queued | Pushed::Replaced => {
+            crate::perf::count(view.perf_key(), "live.objects_out", 1)
+        }
         Pushed::Cut(group) => {
             let cut = methods::encode(&Publishing::Cut { group });
             view.replies.item(publication_id, Ok(cut), false);

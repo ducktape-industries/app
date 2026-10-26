@@ -90,6 +90,7 @@ mod opus {
     pub const OPUS_OK: c_int = 0;
     pub const OPUS_APPLICATION_VOIP: c_int = 2048;
     pub const OPUS_SET_BITRATE_REQUEST: c_int = 4002;
+    pub const OPUS_GET_BITRATE_REQUEST: c_int = 4003;
     pub const OPUS_SET_INBAND_FEC_REQUEST: c_int = 4012;
     pub const OPUS_SET_PACKET_LOSS_PERC_REQUEST: c_int = 4014;
 
@@ -173,6 +174,20 @@ impl AudioEncoder {
             opus::OPUS_SET_BITRATE_REQUEST,
             i32::try_from(bitrate).unwrap_or(i32::MAX),
         )
+    }
+
+    pub fn lower_bitrate(&mut self) -> Result<u32, String> {
+        let bitrate = self.bitrate()?;
+        self.set_bitrate(bitrate.div_ceil(2))?;
+        self.bitrate()
+    }
+
+    fn bitrate(&self) -> Result<u32, String> {
+        let mut bitrate: i32 = 0;
+        let result =
+            unsafe { opus::opus_encoder_ctl(self.0, opus::OPUS_GET_BITRATE_REQUEST, &mut bitrate) };
+        counted(result)?;
+        Ok(bitrate as u32)
     }
 
     /// The packet loss, in percent (0 to 100), the FEC is coded for: the
@@ -504,6 +519,8 @@ pub(crate) const NAL_PPS: u8 = 8;
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    mod congestion;
 
     /// `frames` 20 ms frames of a `hz` tone at half scale, from sample
     /// `start` on.

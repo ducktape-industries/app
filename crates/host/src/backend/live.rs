@@ -102,15 +102,6 @@ pub(crate) struct Object {
     pub(crate) end: bool,
 }
 
-/// A publication's one queue to the node, the kernel's: the view's sends
-/// go in on its thread, the session's writer takes them out, and it
-/// outlives a session (a new session's writer takes over where the last
-/// left). At [`OUTBOX`] the mode's rule holds, as the node's does for a
-/// group it cannot take: in stream mode the group is abandoned, never a
-/// single object (the queued rest of it goes, the writer resets its
-/// stream, the view hears [`Pushed::Cut`] once and its later sends of the
-/// group are dropped; a newer group starts clean); in datagram mode the
-/// oldest queued datagram goes (the newest wins), nothing told.
 pub(crate) struct Outbox {
     mode: Mode,
     state: Mutex<Queued>,
@@ -137,6 +128,7 @@ pub(crate) enum Out {
 #[derive(Debug, PartialEq)]
 pub(crate) enum Pushed {
     Queued,
+    Replaced,
     /// The queue was full: the object's stream group is abandoned, this
     /// once.
     Cut(u64),
@@ -182,11 +174,14 @@ impl Outbox {
                 Pushed::Queued
             }
             Mode::Datagram => {
-                if queued >= OUTBOX {
+                let pushed = if queued >= OUTBOX {
                     state.out.pop_front();
-                }
+                    Pushed::Replaced
+                } else {
+                    Pushed::Queued
+                };
                 state.out.push_back(Out::Object(object));
-                Pushed::Queued
+                pushed
             }
         };
         self.ready.notify_one();
