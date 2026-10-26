@@ -79,10 +79,8 @@ async fn boot() {
         ),
     );
     let http = Arc::new(platform.fetch_http_client());
-    let origin = crate::node::page().location().origin().unwrap_or_default();
-    let icons = gpui_kit::assets::AllAssets::new(format!("{origin}/ducktape_web_shell"));
     let handle = Application::with_platform(platform)
-        .with_assets(icons)
+        .with_assets(crate::icons::PageIcons)
         .with_http_client(http)
         .run_embedded(move |cx: &mut App| launch(node, path, disk, cx));
     APP.with(|app| *app.borrow_mut() = Some(handle));

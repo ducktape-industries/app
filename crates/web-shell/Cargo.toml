@@ -16,7 +16,8 @@ ducktape-host = { path = "../host", default-features = false, features = ["ui"] 
 ducktape-host-web = { path = "../host-web" }
 ducktape-app = { path = "../..", default-features = false }
 noded-client = { path = "../noded-client", features = ["commonware"] }
-gpui-kit = { version = "=0.7.3", default-features = false, features = ["component", "assets"] }
+gpui-kit = { version = "=0.7.3", default-features = false, features = ["component"] }
+gpui-kit-assets = "=0.7.3"
 rt = { package = "ducktape-rt", path = "../rt" }
 abi.workspace = true
 commonware-cryptography.workspace = true

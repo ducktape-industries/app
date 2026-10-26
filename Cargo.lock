@@ -3152,6 +3152,7 @@ dependencies = [
  "ducktape-rt",
  "futures",
  "gpui-kit",
+ "gpui-kit-assets",
  "js-sys",
  "noded-client",
  "rand 0.8.8",
