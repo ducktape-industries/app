@@ -25,7 +25,7 @@ pub(super) type Answer = Result<Vec<u8>, wire::Error>;
 // The kinds this host answers (`host.methods`): every method but those its
 // build or its platform has none of, the ones `answer` hands back as
 // unknown (`return false`) where they are.
-const NOT_HOSTED_YET: [&str; 2] = [methods::NotifyNeeds::KIND, methods::KeySign::KIND];
+const NOT_HOSTED_YET: [&str; 1] = [methods::NotifyNeeds::KIND];
 
 fn hosted(floats: bool) -> Vec<String> {
     let floating = ["host.float", "host.unfloat", "host.placement"];
@@ -206,7 +206,7 @@ pub(super) fn answer(
             view.stream_item(id, methods::encode(&on));
         }
         (Capability::Notify, "needs") => return false,
-        (Capability::Key, "sign") => return false,
+        (Capability::Key, "sign") => key_sign(view, id, payload),
         (Capability::Host, "methods") => {
             let hosted = methods::Hosted {
                 level: wire::WIRE_LEVEL,
@@ -515,6 +515,36 @@ pub(super) fn answer(
         _ => return false,
     }
     true
+}
+
+fn key_sign(view: &mut View, id: u64, payload: &[u8]) {
+    let signing = match methods::decode::<methods::Signing>(payload) {
+        Ok(signing) => signing,
+        Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
+    };
+    if !view.take_activation() {
+        return view.refuse(
+            id,
+            refusal::NEEDS_GESTURE,
+            "`key.sign` needs a press or key",
+        );
+    }
+    let network = view.connection.network.clone();
+    if !backend::seated(&network) {
+        return view.refuse(
+            id,
+            refusal::SESSION_LOCKED,
+            "this device's key is locked; unlock it first",
+        );
+    }
+    let statement =
+        ::program::view_sign::statement(view.program, &signing.purpose, &signing.message);
+    node::spawn_reply(view, id, async move {
+        let key = backend::seated_key(&network).await?;
+        let namespace = ::program::view_sign::VIEW_SIGN.as_bytes();
+        let proof = backend::seated_sign(&key, namespace, &statement).await?;
+        Ok(methods::KeySign::encode_reply(&proof))
+    });
 }
 
 /// A `host.title` as the window shows it, one line of the view's own text

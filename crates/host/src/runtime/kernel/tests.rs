@@ -1760,3 +1760,79 @@ fn notify_needs_is_refused_as_unknown_and_not_listed_as_hosted() {
             .any(|kind| kind == methods::NotifyNeeds::KIND)
     );
 }
+
+#[test]
+fn key_sign_signs_the_views_own_statement_under_view_sign_only_at_a_press_with_a_key_seated() {
+    use commonware_codec::DecodeExt as _;
+    let _seat = backend::seat_serial();
+    let signing = methods::Signing {
+        purpose: "seal-device/v1".into(),
+        message: vec![1, 2, 3],
+    };
+    let request = |id| wire::Request {
+        id,
+        kind: methods::KeySign::KIND.into(),
+        payload: methods::encode(&signing),
+    };
+    let mut view = view();
+    view.connection.network = "test-network".into();
+    handle().block_on(backend::lock_signer());
+    view.answer(request(1), &None);
+    assert_eq!(
+        refusal_code(&mut view).as_deref(),
+        Some(refusal::NEEDS_GESTURE)
+    );
+    view.activation = Some(Instant::now());
+    view.answer(request(2), &None);
+    assert_eq!(
+        refusal_code(&mut view).as_deref(),
+        Some(refusal::SESSION_LOCKED)
+    );
+    let seed = [9u8; 32];
+    let key = commonware_cryptography::ed25519::PrivateKey::decode(seed.as_slice()).unwrap();
+    handle().block_on(backend::seat_key("test-network", std::sync::Arc::new(key)));
+    view.answer(request(3), &None);
+    assert_eq!(
+        refusal_code(&mut view).as_deref(),
+        Some(refusal::NEEDS_GESTURE)
+    );
+    view.activation = Some(Instant::now());
+    view.answer(request(4), &None);
+    let proof = match awaited(&mut view) {
+        Some(wire::Event::Response {
+            id: 4,
+            result: Ok(bytes),
+            ..
+        }) => methods::KeySign::decode_reply(&bytes).unwrap(),
+        other => panic!("{other:?}"),
+    };
+    let statement = ::program::view_sign::statement("request-test", "seal-device/v1", &[1, 2, 3]);
+    let key = commonware_cryptography::ed25519::PrivateKey::decode(seed.as_slice()).unwrap();
+    let want = handle()
+        .block_on(noded_client::Signer::sign(
+            &key,
+            ::program::view_sign::VIEW_SIGN.as_bytes(),
+            &statement,
+        ))
+        .unwrap();
+    assert_eq!(proof, want.to_vec());
+    handle().block_on(backend::lock_signer());
+}
+
+#[test]
+fn no_namespace_a_persons_key_signs_under_is_prefix_related_to_view_sign() {
+    for namespace in [
+        noded_client::wire::FRAME_NAMESPACE,
+        noded_client::wire::QUERY_NAMESPACE,
+        identity::CONSENT_NAMESPACE,
+        live_wire::NAMESPACE,
+        crate::push::NAMESPACE,
+        abi::role::validators::INVITE_NAMESPACE,
+    ] {
+        assert!(
+            !::program::view_sign::prefix_related(namespace),
+            "{}",
+            String::from_utf8_lossy(namespace)
+        );
+    }
+}
