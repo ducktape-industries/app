@@ -14,6 +14,7 @@ use ducktape_host::a11y::Control as _;
 use ducktape_host::runtime::notify::{Entry, wall};
 use ducktape_host::runtime::{Prep, RailRow};
 use ducktape_host::session::Shared;
+use gpui_kit::component::RoleOverride;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::{
     AnyElement, App, Context, Div, Entity, FontWeight, InteractiveElement as _, IntoElement,
@@ -186,7 +187,9 @@ fn answers(row: &RailRow, query: &str) -> bool {
     query.is_empty() || name_of(row).to_lowercase().contains(query) || row.program.contains(query)
 }
 
-fn search(field: &Entity<InputState>, focused: bool, palette: Palette) -> Div {
+pub(super) const FILTER: &str = "Filter by name";
+
+fn search(field: &Entity<InputState>, focused: bool, palette: Palette, cx: &gpui_kit::App) -> Div {
     let (edge, thick) = if focused {
         (palette.foreground(), 2.)
     } else {
@@ -209,16 +212,26 @@ fn search(field: &Entity<InputState>, focused: bool, palette: Palette) -> Div {
                     .flex_none()
                     .text_color(palette.muted()),
             )
-            .child(
-                div().flex_1().min_w_0().child(
-                    Input::new(field)
-                        .appearance(false)
-                        .text_size(px(look::BODY.size()))
-                        .py_0()
-                        .px_0(),
-                ),
-            ),
+            .child(div().flex_1().min_w_0().child(search_field(field, cx))),
     )
+}
+
+fn search_field(field: &Entity<InputState>, cx: &gpui_kit::App) -> Stateful<Div> {
+    let input = Input::new(field)
+        .appearance(false)
+        .text_size(px(look::BODY.size()))
+        .py_0()
+        .px_0()
+        .role(RoleOverride::Presentational);
+    let set = field.clone();
+    let set_value = move |value: String, window: &mut gpui_kit::Window, cx: &mut gpui_kit::App| {
+        set.update(cx, |state, cx| state.replace_all(value, window, cx));
+    };
+    let focus = gpui_kit::Focusable::focus_handle(field.read(cx), cx);
+    ducktape_host::a11y::text_field("home/search", &focus, set_value, input)
+        .control(Role::TextInput, FILTER)
+        .aria_placeholder(FILTER)
+        .aria_value(field.read(cx).value().to_string())
 }
 
 /// The programs Home's caption counts while they are on their way: the
@@ -473,7 +486,7 @@ pub fn home(
     let (new, every) = sections(&rows, &badges);
     let mut body = div().id("home").flex_1().min_h_0().overflow_y_scroll();
     if filtering {
-        body = body.child(search(field, searching, palette));
+        body = body.child(search(field, searching, palette, cx));
     }
     if !new.is_empty() {
         body = body

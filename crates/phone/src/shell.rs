@@ -683,7 +683,7 @@ impl Root {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Filter by name"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(home::FILTER));
         let search_keys = TextInput::new(&search, Default::default(), cx);
         let focus = search.read(cx).focus_handle(cx);
         let mut subscriptions = vec![
@@ -4692,6 +4692,31 @@ mod tests {
         let held = root.read_with(cx, |root, cx| root.held_at(root.along().unwrap(), cx).0);
         assert!((held - at).abs() < 1e-4, "caught at {held}, drawn at {at}");
         run_out(cx);
+    }
+
+    #[test]
+    fn homes_filter_field_is_its_own_node_and_says_when_it_has_the_keys() {
+        let (root, harness) = harnessed();
+        let cx = &harness;
+        cx.update(|window, _| cx.activate_in(window));
+        cx.update(|window, cx| root.update(cx, |root, cx| root.filter(true, window, cx)));
+        run_out_harnessed(cx);
+        let nodes = cx.update(|window, _| {
+            ducktape_host::ax::snapshot(WINDOW, cx.a11y.tree().as_ref(), window, false)
+        });
+        let fields: Vec<_> = nodes
+            .iter()
+            .filter(|node| node.role == "TextInput")
+            .map(|node| serde_json::to_value(node).unwrap())
+            .collect();
+        assert_eq!(
+            fields,
+            [serde_json::json!({
+                "id": "phone:home/search", "role": "TextInput", "name": "Filter by name",
+                "value": "", "state": ["focused"], "actions": ["focus", "set_value", "type"],
+                "placeholder": "Filter by name", "in": "phone",
+            })]
+        );
     }
 
     /// A swipe from Home landing on Open lets the keys go from Home's
