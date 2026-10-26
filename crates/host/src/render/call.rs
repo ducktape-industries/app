@@ -141,6 +141,7 @@ mod inner {
     pub(in crate::render) struct Publisher {
         track: LiveTrack,
         entity: EntityId,
+        output: Option<String>,
         standing: Arc<Mutex<Standing>>,
         told: Standing,
         muted: Arc<AtomicBool>,
@@ -168,6 +169,7 @@ mod inner {
 
     pub(in crate::render) struct Remote {
         track: LiveTrack,
+        output: Option<String>,
         plays: Plays,
         standing: Arc<Mutex<Standing>>,
         speaking: Speaking,
@@ -249,16 +251,26 @@ mod inner {
             };
             if let Some(held) = self
                 .publishers
-                .get(path)
+                .get_mut(path)
                 .filter(|held| held.track == *track && held.entity == meter.entity_id())
             {
+                let unmuted = held.muted.load(Ordering::Relaxed) && !muted;
+                let output_changed = held.output != output;
+                if unmuted {
+                    voice::select_devices(device, output.clone());
+                } else if output_changed {
+                    voice::select_output(output.clone());
+                }
+                held.output = output;
                 held.muted.store(muted, Ordering::Relaxed);
                 return;
             }
             self.publishers.remove(path);
             let feed = meter.read(cx).feed().clone();
             let publication = live.publish(track, Mode::Datagram, VOICE_PRIORITY);
-            let publisher = Publisher::new(track.clone(), meter.entity_id());
+            voice::select_devices(device, output.clone());
+            let mut publisher = Publisher::new(track.clone(), meter.entity_id());
+            publisher.output = output;
             publisher.muted.store(muted, Ordering::Relaxed);
             let (standing, stop, mute) = (
                 publisher.standing.clone(),
@@ -266,7 +278,7 @@ mod inner {
                 publisher.muted.clone(),
             );
             spawn("call-microphone", move || {
-                let io = voice::hold(device, output);
+                let io = voice::hold();
                 publish_microphone(io, feed, publication, standing, stop, mute);
             });
             self.publishers.insert(path.clone(), publisher);
@@ -296,6 +308,7 @@ mod inner {
             Self {
                 track,
                 entity,
+                output: None,
                 standing: Arc::default(),
                 told: Standing::default(),
                 muted: Arc::new(AtomicBool::new(false)),
@@ -353,7 +366,17 @@ mod inner {
                     }
                     Some(camera)
                 }
-                Plays::Audio(_) | Plays::Refused => None,
+                Plays::Audio(_) => {
+                    match media {
+                        wire::RemoteMedia::Audio { output } if remote.output != *output => {
+                            remote.output = output.clone();
+                            voice::select_output(output.clone());
+                        }
+                        _ => {}
+                    }
+                    None
+                }
+                Plays::Refused => None,
             }
         }
 
@@ -420,6 +443,7 @@ mod inner {
         fn refused(track: LiveTrack) -> Self {
             Self {
                 track,
+                output: None,
                 plays: Plays::Refused,
                 standing: Arc::default(),
                 speaking: Speaking::default(),
@@ -460,10 +484,11 @@ mod inner {
                 Plays::Video(camera)
             }
             wire::RemoteMedia::Audio { output } => {
+                voice::select_output(output.clone());
                 let played: Played = Arc::default();
-                let (word, heard, output) = (standing.clone(), played.clone(), output.clone());
+                let (word, heard) = (standing.clone(), played.clone());
                 spawn("call-audio", move || {
-                    let io = voice::hold(None, output);
+                    let io = voice::hold();
                     let voice = match io.voice() {
                         Ok(voice) => Some((io, Arc::new(voice))),
                         Err(_) => {
@@ -479,6 +504,10 @@ mod inner {
         };
         Remote {
             track: track.clone(),
+            output: match media {
+                wire::RemoteMedia::Audio { output } => output.clone(),
+                _ => None,
+            },
             plays,
             standing,
             speaking: Speaking::default(),

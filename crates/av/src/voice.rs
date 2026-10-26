@@ -1,20 +1,5 @@
-//! The one voice I/O of the app in a call: the microphone and the speaker
-//! as a pair at 48 kHz mono, so what the speaker plays (the remote
-//! voices, [`crate::mixer`]) is known to the echo canceller that cleans
-//! what the microphone hears (sonora: WebRTC's AEC3, noise suppression and
-//! AGC2, pure Rust, the one path on every OS; the phones' own voice modes
-//! are set as hints beside it, `platform::call`). cpal's streams
-//! underneath, on a thread of their own ([`run`]), as a microphone piece's
-//! are.
-//!
-//! Holders: a [`Capture`] (a publishing microphone piece: the microphone is
-//! open while any lives, so a muted piece that drops its capture releases
-//! the device and the system's mark goes off) and a [`Voice`] (a remote
-//! audio piece: the speaker plays while any lives). The I/O itself lives
-//! from the first holder to the last ([`hold`]).
-//!
-//! With `DUCKTAPE_AV_FAKE=1` no device opens: the microphone is a 440 Hz
-//! tone and the speaker's frames go to the tap file ([`crate::fake`]).
+//! Shared call voice I/O: selected devices, echo cancellation and mixed playback.
+//! Capture and playback holders control stream lifetime; a changed selection closes the old stream.
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak, mpsc};
 use std::time::{Duration, Instant};
@@ -65,13 +50,22 @@ pub struct Io {
     captures: Mutex<Vec<mpsc::SyncSender<[f32; FRAME]>>>,
     capturing: AtomicUsize,
     level: AtomicU32,
-    device: Option<String>,
-    output: Option<String>,
     delay_ms: i32,
     stop: AtomicBool,
 }
 
+#[derive(Clone)]
+struct Devices {
+    input: Option<String>,
+    output: Option<String>,
+}
+
 static IO: Mutex<Weak<Io>> = Mutex::new(Weak::new());
+
+static DEVICES: Mutex<Devices> = Mutex::new(Devices {
+    input: None,
+    output: None,
+});
 
 static LIFE: std::sync::OnceLock<fn(bool)> = std::sync::OnceLock::new();
 
@@ -82,10 +76,15 @@ pub fn on_life(told: fn(bool)) {
     }
 }
 
-/// The app's voice I/O, made on the first hold (its thread started, the
-/// microphone and speaker on `device` and `output`) and gone with the last
-/// holder.
-pub fn hold(device: Option<String>, output: Option<String>) -> Arc<Io> {
+pub fn select_devices(input: Option<String>, output: Option<String>) {
+    *lock(&DEVICES) = Devices { input, output };
+}
+
+pub fn select_output(output: Option<String>) {
+    lock(&DEVICES).output = output;
+}
+
+pub fn hold() -> Arc<Io> {
     let mut held = lock(&IO);
     if let Some(io) = held.upgrade() {
         return io;
@@ -103,8 +102,6 @@ pub fn hold(device: Option<String>, output: Option<String>) -> Arc<Io> {
         captures: Mutex::new(Vec::new()),
         capturing: AtomicUsize::new(0),
         level: AtomicU32::new(0),
-        device,
-        output,
         delay_ms,
         stop: AtomicBool::new(false),
     });
@@ -273,11 +270,19 @@ fn run(io: Weak<Io>) {
     let mut input: Option<Opened> = None;
     let mut output: Option<(cpal::Stream, platform::Active)> = None;
     let (mut retry_in, mut retry_out) = (Retry::default(), Retry::default());
+    let (mut input_device, mut output_device) = (None, None);
     platform::call(true);
     loop {
         let Some(io) = io.upgrade() else { break };
         if io.stopped() {
             break;
+        }
+        let devices = lock(&DEVICES).clone();
+        if select_device(&mut input, &mut input_device, &devices.input) {
+            retry_in.reset();
+        }
+        if select_device(&mut output, &mut output_device, &devices.output) {
+            retry_out.reset();
         }
         let now = Instant::now();
         if input.is_some()
@@ -288,13 +293,15 @@ fn run(io: Weak<Io>) {
             io.set_status(why, String::new());
         }
         match (io.capturing(), input.is_some()) {
-            (true, false) if retry_in.may(now) => match open_input(&host, &io) {
-                Ok(opened) => input = Some(opened),
-                Err(status) => {
-                    retry_in.failed(now, &status);
-                    io.set_status(status, String::new());
+            (true, false) if retry_in.may(now) => {
+                match open_input(&host, &io, devices.input.as_deref()) {
+                    Ok(opened) => input = Some(opened),
+                    Err(status) => {
+                        retry_in.failed(now, &status);
+                        io.set_status(status, String::new());
+                    }
                 }
-            },
+            }
             (false, true) => {
                 input = None;
                 io.set_status(Status::Starting, String::new());
@@ -303,16 +310,18 @@ fn run(io: Weak<Io>) {
             _ => {}
         }
         match (io.mixer.any(), output.is_some()) {
-            (true, false) if retry_out.may(now) => match open_output(&host, &io) {
-                Ok(opened) => {
-                    output = Some(opened);
-                    io.set_speaker(Status::Live);
+            (true, false) if retry_out.may(now) => {
+                match open_output(&host, &io, devices.output.as_deref()) {
+                    Ok(opened) => {
+                        output = Some(opened);
+                        io.set_speaker(Status::Live);
+                    }
+                    Err(status) => {
+                        retry_out.failed(now, &status);
+                        io.set_speaker(status);
+                    }
                 }
-                Err(status) => {
-                    retry_out.failed(now, &status);
-                    io.set_speaker(status);
-                }
-            },
+            }
             (false, true) => {
                 output = None;
                 io.set_speaker(Status::Starting);
@@ -327,15 +336,28 @@ fn run(io: Weak<Io>) {
     platform::call(false);
 }
 
-fn open_input(host: &cpal::Host, io: &Arc<Io>) -> Result<Opened, Status> {
+fn select_device<T>(
+    stream: &mut Option<T>,
+    selected: &mut Option<String>,
+    requested: &Option<String>,
+) -> bool {
+    if selected == requested {
+        return false;
+    }
+    *stream = None;
+    selected.clone_from(requested);
+    true
+}
+
+fn open_input(host: &cpal::Host, io: &Arc<Io>, selected: Option<&str>) -> Result<Opened, Status> {
     let holding = backend::hold_microphone(io.clone());
-    let prepared = platform::prepare(io.device.as_deref())?;
-    let named = prepared.device().or(io.device.as_deref());
+    let prepared = platform::prepare(selected)?;
+    let named = prepared.device().or(selected);
     let device = platform::find(host, named, true).ok_or(Status::NoDevice)?;
     if !platform::microphone_allowed() {
         return Err(Status::Denied);
     }
-    let session = platform::activate(Some((&io.feed, io.device.as_deref())))?;
+    let session = platform::activate(Some((&io.feed, selected)))?;
     let config = device
         .default_input_config()
         .map_err(|error| backend::audio_fault(&error, false))?;
@@ -434,8 +456,9 @@ type Opened = (
 fn open_output(
     host: &cpal::Host,
     io: &Arc<Io>,
+    selected: Option<&str>,
 ) -> Result<(cpal::Stream, platform::Active), Status> {
-    let device = platform::find(host, io.output.as_deref(), false).ok_or(Status::NoDevice)?;
+    let device = platform::find(host, selected, false).ok_or(Status::NoDevice)?;
     let session = platform::activate(None)?;
     let config = device
         .default_output_config()
@@ -530,24 +553,64 @@ mod tests {
     }
 
     #[test]
-    fn the_voice_io_s_life_is_told_at_its_first_hold_and_its_last_let_go() {
-        use std::sync::atomic::AtomicU8;
-        static TOLD: AtomicU8 = AtomicU8::new(0);
+    fn a_changed_device_closes_its_old_stream_before_replacement() {
+        struct Stream(Arc<Mutex<Vec<&'static str>>>);
+        impl Drop for Stream {
+            fn drop(&mut self) {
+                lock(&self.0).push("closed");
+            }
+        }
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let mut stream = Some(Stream(events.clone()));
+        let mut selected = Some("first".into());
+        assert!(!select_device(
+            &mut stream,
+            &mut selected,
+            &Some("first".into())
+        ));
+        assert!(stream.is_some());
+        assert!(lock(&events).is_empty());
+        assert!(select_device(
+            &mut stream,
+            &mut selected,
+            &Some("second".into())
+        ));
+        assert!(stream.is_none());
+        assert_eq!(*lock(&events), ["closed"]);
+        stream = Some(Stream(events.clone()));
+        assert!(select_device(&mut stream, &mut selected, &None));
+        assert!(stream.is_none());
+        assert_eq!(*lock(&events), ["closed", "closed"]);
+        assert_eq!(selected, None);
+    }
+
+    #[test]
+    fn voice_io_honors_new_device_choices_until_its_last_hold() {
+        static TOLD: Mutex<Option<mpsc::Sender<bool>>> = Mutex::new(None);
         fn told(alive: bool) {
-            TOLD.fetch_add(if alive { 1 } else { 0x10 }, Ordering::Relaxed);
+            if let Some(sender) = lock(&TOLD).as_ref() {
+                let _ = sender.send(alive);
+            }
         }
+        let (sender, receiver) = mpsc::channel();
+        *lock(&TOLD) = Some(sender);
         on_life(told);
-        let first = hold(None, None);
-        let second = hold(None, None);
+        select_devices(Some("first-input".into()), Some("first-output".into()));
+        let first = hold();
+        select_devices(Some("second-input".into()), Some("second-output".into()));
+        let second = hold();
         assert!(Arc::ptr_eq(&first, &second));
-        assert_eq!(TOLD.load(Ordering::Relaxed), 0x01);
+        assert!(receiver.recv().unwrap());
+        assert_eq!(lock(&DEVICES).input.as_deref(), Some("second-input"));
+        assert_eq!(lock(&DEVICES).output.as_deref(), Some("second-output"));
+        select_output(Some("playback-output".into()));
+        assert_eq!(lock(&DEVICES).input.as_deref(), Some("second-input"));
+        assert_eq!(lock(&DEVICES).output.as_deref(), Some("playback-output"));
+        select_devices(None, None);
+        assert!(lock(&DEVICES).input.is_none());
         drop(first);
-        assert_eq!(TOLD.load(Ordering::Relaxed), 0x01);
+        assert_eq!(receiver.try_recv(), Err(mpsc::TryRecvError::Empty));
         drop(second);
-        let until = Instant::now() + Duration::from_secs(2);
-        while TOLD.load(Ordering::Relaxed) != 0x11 && Instant::now() < until {
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert_eq!(TOLD.load(Ordering::Relaxed), 0x11);
+        assert!(!receiver.recv().unwrap());
     }
 }
