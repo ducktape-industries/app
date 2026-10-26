@@ -29,9 +29,37 @@ thread_local! {
 
 #[cfg_attr(not(test), wasm_bindgen(start))]
 pub fn run() {
-    console_error_panic_hook::set_once();
+    draw_panics_on_the_page();
     wasm_bindgen_futures::spawn_local(boot());
 }
+
+fn draw_panics_on_the_page() {
+    console_error_panic_hook::set_once();
+    let logged = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |said| {
+        logged(said);
+        show_stopped(&said.to_string());
+    }));
+}
+
+fn show_stopped(said: &str) {
+    let Some(document) = crate::node::page().document() else {
+        return;
+    };
+    let Ok(note) = document.create_element("pre") else {
+        return;
+    };
+    note.set_id("stopped");
+    note.set_text_content(Some(&format!(
+        "The page stopped: {said}\nReload to start again."
+    )));
+    let _ = note.set_attribute("style", STOPPED_STYLE);
+    if let Some(body) = document.body() {
+        let _ = body.append_child(&note);
+    }
+}
+
+const STOPPED_STYLE: &str = "position: fixed; left: 0; right: 0; bottom: 0; margin: 0; padding: 12px; max-height: 50vh; overflow: auto; white-space: pre-wrap; background: #fff3f3; color: #7a0000; font: 12px ui-monospace, monospace; z-index: 1;";
 
 fn renderer() -> gpui_kit::web::WebBackendPreference {
     let search = crate::node::page().location().search().unwrap_or_default();
@@ -288,5 +316,43 @@ impl Render for Root {
                     .child(banner)
             }))
             .child(div().w_full().flex_1().min_h_0().children(tree))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use wasm_bindgen_test::wasm_bindgen_test;
+
+    #[wasm_bindgen_test]
+    fn a_stopped_page_says_why_on_screen() {
+        super::show_stopped("panicked at crates/x.rs:1:1:\nboom");
+        let document = crate::node::page().document().expect("a document");
+        let note = document
+            .get_element_by_id("stopped")
+            .expect("the note is drawn");
+        let said = note.text_content().unwrap_or_default();
+        assert!(
+            said.starts_with("The page stopped: panicked at crates/x.rs:1:1:"),
+            "{said}"
+        );
+        assert!(said.ends_with("Reload to start again."), "{said}");
+        note.remove();
+    }
+
+    #[wasm_bindgen_test]
+    fn the_platforms_own_panic_hook_never_replaces_the_one_that_draws_a_stop() {
+        let runners = std::panic::take_hook();
+        super::draw_panics_on_the_page();
+        let ours = std::panic::take_hook();
+        let installed = std::ptr::from_ref(&*ours);
+        std::panic::set_hook(ours);
+        gpui_kit::platform::web_init();
+        let after = std::panic::take_hook();
+        let kept = std::ptr::eq(installed, std::ptr::from_ref(&*after));
+        std::panic::set_hook(runners);
+        assert!(
+            kept,
+            "the platform's start replaced the hook that draws a stop"
+        );
     }
 }
