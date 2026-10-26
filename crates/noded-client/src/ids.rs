@@ -6,8 +6,8 @@ pub fn fresh_id(prefix: &str) -> String {
 }
 
 fn epoch_nanos() -> u128 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    rt::time::SystemTime::now()
+        .duration_since(rt::time::UNIX_EPOCH)
         .map(|since| since.as_nanos())
         .unwrap_or_default()
 }

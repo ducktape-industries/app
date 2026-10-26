@@ -123,8 +123,8 @@ pub async fn admission(
 /// names only its genesis time, so this reads this device's clock; the TTL
 /// absorbs ordinary skew.
 pub fn expires_at() -> u64 {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    let now = rt::time::SystemTime::now()
+        .duration_since(rt::time::UNIX_EPOCH)
         .map(|since| since.as_millis() as u64)
         .unwrap_or_default();
     now + CONSENT_TTL_MS

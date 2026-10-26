@@ -160,3 +160,17 @@ async fn a_socket_hands_on_each_message_and_ends_when_the_node_closes_it() {
         .await;
     assert!(matches!(refused, Err(Error::Transport(_))));
 }
+
+#[wasm_bindgen_test]
+fn a_fresh_id_and_a_consents_deadline_read_the_browsers_clock() {
+    let first = crate::ids::fresh_id("post");
+    let second = crate::ids::fresh_id("post");
+    assert!(first.starts_with("post-"), "{first}");
+    assert_ne!(first, second);
+    let now_ms = js_sys::Date::now() as u64;
+    let deadline = crate::identity::expires_at();
+    assert!(
+        deadline >= now_ms + crate::identity::CONSENT_TTL_MS,
+        "{deadline} against {now_ms}"
+    );
+}
