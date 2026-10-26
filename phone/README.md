@@ -3,6 +3,13 @@
 `crates/phone` (the shell) in the iOS launcher (`ios/`, XcodeGen) and the Android one (`android/`). How to build each:
 the head of `Makefile`.
 
+## Sheet handles
+
+A shared view's sheet handle follows a finger drag between its detents. Releasing
+near the bottom asks the view to dismiss it; cancelling the gesture returns to
+the current detent. Only the handle claims this drag, leaving the sheet's content
+scrolling to its own controls.
+
 ## The checks a change gets
 
 - **Kotlin:** `make -C phone android-check` (`compileDebugKotlin` alone, no Rust and no NDK) is the gate `android` of build.sh's lane, on a change that touches `android/`; the lane fills the JDK, SDK and gradle home it compiles with on the builds machine.

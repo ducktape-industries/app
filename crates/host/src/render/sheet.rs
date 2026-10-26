@@ -20,6 +20,7 @@
 use super::*;
 use crate::motion::{self, Tween};
 use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{TouchDragEvent, TouchPhase};
 
 #[derive(Default)]
 pub(super) struct SheetState {
@@ -71,10 +72,77 @@ impl SheetState {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum DragInput {
+    Mouse,
+    Touch,
+}
+
 struct Drag {
+    touch: DragInput,
     from: Pixels,
     start: Pixels,
     now: Pixels,
+}
+
+impl SheetState {
+    fn begin_drag(&mut self, touch: DragInput, from: Pixels, start: Pixels) {
+        self.settle = None;
+        self.drag = Some(Drag {
+            touch,
+            from,
+            start,
+            now: start,
+        });
+    }
+
+    fn drag_to(&mut self, touch: DragInput, y: Pixels, highest: Pixels, fitted: bool) -> bool {
+        let highest = if fitted {
+            self.fit.unwrap_or(highest)
+        } else {
+            highest
+        };
+        let Some(drag) = self.drag.as_mut().filter(|drag| drag.touch == touch) else {
+            return false;
+        };
+        let now = (drag.start - (y - drag.from)).clamp(px(0.), highest);
+        let moved = now != drag.now;
+        drag.now = now;
+        moved
+    }
+
+    fn finish_drag(
+        &mut self,
+        touch: DragInput,
+        heights: &[Pixels],
+        moves: bool,
+        cancelled: bool,
+        cx: &App,
+    ) -> Option<bool> {
+        self.drag.as_ref().filter(|drag| drag.touch == touch)?;
+        let drag = self.drag.take()?;
+        let fitted = [self.fit.unwrap_or(drag.start)];
+        let heights = if heights.is_empty() { &fitted } else { heights };
+        let rest = if cancelled {
+            Some(self.rest)
+        } else {
+            snap(drag.now, heights)
+        };
+        match rest {
+            Some(rest) => {
+                self.rest = rest;
+                let settles = moves && !motion::reduced(cx);
+                if settles {
+                    self.settle = Some((drag.now, Tween::start(motion::idiom().sheet, cx)));
+                }
+                Some(false)
+            }
+            None => {
+                self.rest = 0;
+                Some(true)
+            }
+        }
+    }
 }
 
 const WIDEST: f32 = design::width::COMPACT_BELOW as f32;
@@ -168,8 +236,70 @@ impl ViewTree {
             let (pressed, moved, released) = (path.clone(), path.clone(), path.clone());
             let heights: Vec<Pixels> = detents.iter().map(|d| body.height * *d).collect();
             let highest = heights.last().copied().unwrap_or(body.height);
+            let finish =
+                move |this: &mut ViewTree, touch, cancelled, cx: &mut Context<ViewTree>| {
+                    let Some(state) = this.sheets.get_mut(&released) else {
+                        return;
+                    };
+                    let Some(closed) = state.finish_drag(touch, &heights, moves, cancelled, cx)
+                    else {
+                        return;
+                    };
+                    if let (true, Some(message)) = (closed, dismiss) {
+                        this.activate();
+                        cx.emit(wire::Event::Message(message));
+                    }
+                    cx.notify();
+                };
+            let (touched, dragging, ended) = (path.clone(), view.clone(), finish.clone());
+            let touch_capture = canvas(
+                |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+                move |_, hitbox, window, _| {
+                    let (touched, dragging, ended) =
+                        (touched.clone(), dragging.clone(), ended.clone());
+                    window.on_mouse_event(move |event: &TouchDragEvent, phase, window, cx| {
+                        if !phase.bubble() {
+                            return;
+                        }
+                        if event.phase == TouchPhase::Started {
+                            let begins = hitbox.is_hovered(window) && !window.default_prevented();
+                            if !begins {
+                                return;
+                            }
+                            window.prevent_default();
+                            cx.stop_propagation();
+                        }
+                        let _ = dragging.update(cx, |this, cx| {
+                            let Some(state) = this.sheets.get_mut(&touched) else {
+                                return;
+                            };
+                            let touch = DragInput::Touch;
+                            match event.phase {
+                                TouchPhase::Started => {
+                                    let start = height.or(state.fit).unwrap_or(highest);
+                                    state.begin_drag(touch, event.position.y, start);
+                                }
+                                TouchPhase::Moved => {
+                                    if state.drag_to(touch, event.position.y, highest, fitted) {
+                                        cx.notify();
+                                    }
+                                }
+                                TouchPhase::Ended => {
+                                    state.drag_to(touch, event.position.y, highest, fitted);
+                                    ended(this, touch, false, cx);
+                                }
+                                TouchPhase::Cancelled => ended(this, touch, true, cx),
+                            }
+                        });
+                    });
+                },
+            )
+            .absolute()
+            .inset_0();
             let grab = div()
                 .id(host_id("sheet-handle"))
+                .relative()
+                .child(touch_capture)
                 .flex_none()
                 .h(px(HANDLE_BAND))
                 .w_full()
@@ -189,13 +319,8 @@ impl ViewTree {
                     cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                         cx.stop_propagation();
                         if let Some(state) = this.sheets.get_mut(&pressed) {
-                            state.settle = None;
                             let start = height.or(state.fit).unwrap_or(highest);
-                            state.drag = Some(Drag {
-                                from: event.position.y,
-                                start,
-                                now: start,
-                            });
+                            state.begin_drag(DragInput::Mouse, event.position.y, start);
                         }
                     }),
                 );
@@ -212,24 +337,13 @@ impl ViewTree {
                             let Some(state) = this.sheets.get_mut(&moved) else {
                                 return;
                             };
-                            let highest = match fitted {
-                                true => state.fit.unwrap_or(highest),
-                                false => highest,
-                            };
-                            let Some(drag) = state.drag.as_mut() else {
-                                return;
-                            };
-                            let now = (drag.start - (event.position.y - drag.from))
-                                .clamp(px(0.), highest);
-                            if now != drag.now {
-                                drag.now = now;
+                            if state.drag_to(DragInput::Mouse, event.position.y, highest, fitted) {
                                 cx.notify();
                             }
                         });
                     });
                     let releasing = view.clone();
-                    let released = released.clone();
-                    let heights = heights.clone();
+                    let finish = finish.clone();
                     window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
                         if phase != gpui_kit::DispatchPhase::Capture
                             || event.button != MouseButton::Left
@@ -237,33 +351,7 @@ impl ViewTree {
                             return;
                         }
                         let _ = releasing.update(cx, |this, cx| {
-                            let Some(state) = this.sheets.get_mut(&released) else {
-                                return;
-                            };
-                            let Some(drag) = state.drag.take() else {
-                                return;
-                            };
-                            let heights = match fitted {
-                                true => vec![state.fit.unwrap_or(drag.start)],
-                                false => heights.clone(),
-                            };
-                            match snap(drag.now, &heights) {
-                                Some(rest) => {
-                                    state.rest = rest;
-                                    if moves && !motion::reduced(cx) {
-                                        let settle = Tween::start(motion::idiom().sheet, cx);
-                                        state.settle = Some((drag.now, settle));
-                                    }
-                                }
-                                None => {
-                                    state.rest = 0;
-                                    if let Some(message) = dismiss {
-                                        this.activate();
-                                        cx.emit(wire::Event::Message(message));
-                                    }
-                                }
-                            }
-                            cx.notify();
+                            finish(this, DragInput::Mouse, false, cx);
                         });
                     });
                 },
