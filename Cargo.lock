@@ -3142,6 +3142,7 @@ dependencies = [
  "abi",
  "commonware-codec",
  "commonware-cryptography",
+ "commonware-utils",
  "console_error_panic_hook",
  "ducktape-host",
  "ducktape-host-web",
@@ -3154,6 +3155,7 @@ dependencies = [
  "serde_json",
  "wasm-bindgen",
  "wasm-bindgen-futures",
+ "wasm-bindgen-test",
  "web-sys",
 ]
 

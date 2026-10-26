@@ -23,6 +23,7 @@ steps = [
     "cd /work/app && cargo clippy --locked --target wasm32-unknown-unknown -p ducktape-host-web --tests -- -D warnings",
     "cd /work/app && cargo clippy --locked --target wasm32-unknown-unknown -p ducktape-host --no-default-features --features ui -- -D warnings",
     "cd /work/app && cargo clippy --locked --target wasm32-unknown-unknown -p ducktape-web-shell -- -D warnings",
+    "cd /work/app && cargo clippy --locked --target wasm32-unknown-unknown -p ducktape-web-shell --tests -- -D warnings",
     "cd /work/app && cargo test --locked -p ducktape-host --no-default-features --features wasmtime,ui --lib -- runtime::kernel::tests backend::live::tests",
     "cd /work/app && cargo clippy --locked -p ducktape-host --no-default-features --lib -- -D warnings",
 ]

@@ -82,6 +82,25 @@ pub fn bind(
     }
 }
 
+/// The chain the keyring directory `dir` ([`bind`]'s answer) holds keys for, as `<name>+<founded>`.
+pub fn chain(disk: &dyn crate::fs::Disk, remotes: &Path, dir: &str) -> Result<String, String> {
+    if dir.contains('+') {
+        return Ok(dir.to_owned());
+    }
+    let mark = remotes.join(dir).join(CHAIN_FOUNDING_TIME_FILE);
+    let unread = |error: &dyn std::fmt::Display| format!("{}: {error}", mark.display());
+    let bytes = disk
+        .read(&mark)
+        .map_err(|error| unread(&error))?
+        .ok_or_else(|| format!("{} is not there", mark.display()))?;
+    let founded = std::str::from_utf8(&bytes)
+        .map_err(|error| unread(&error))?
+        .trim()
+        .parse::<u64>()
+        .map_err(|error| unread(&error))?;
+    Ok(format!("{dir}+{founded}"))
+}
+
 #[cfg(all(test, not(target_family = "wasm")))]
 mod tests {
     use super::*;
@@ -109,6 +128,23 @@ mod tests {
         );
         assert!(bind(&crate::fs::Native, remotes.path(), "", 1).is_err());
         assert!(bind(&crate::fs::Native, remotes.path(), "..", 1).is_err());
+    }
+
+    #[test]
+    fn a_keyrings_chain_is_its_name_and_founding_time() {
+        let remotes = tempfile::tempdir().unwrap();
+        let disk = &crate::fs::Native;
+        let first = bind(disk, remotes.path(), "testkit", 100).unwrap();
+        assert_eq!(
+            chain(disk, remotes.path(), &first.dir).unwrap(),
+            "testkit+100"
+        );
+        let other = bind(disk, remotes.path(), "testkit", 200).unwrap();
+        assert_eq!(
+            chain(disk, remotes.path(), &other.dir).unwrap(),
+            "testkit+200"
+        );
+        assert!(chain(disk, remotes.path(), "unbound").is_err());
     }
 
     #[test]

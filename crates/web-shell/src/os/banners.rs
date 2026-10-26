@@ -1,0 +1,118 @@
+//! The browser's banners: a `Notification` per notice, raised only once the person allowed them and closed on withdraw;
+//! a click goes to the host as `Signal::BannerClick`.
+
+use ducktape_host::contract::{Banners, Inbound, Signal};
+use ducktape_host::runtime::notify::{Click, Notice};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::OnceLock;
+use wasm_bindgen::JsCast as _;
+use wasm_bindgen::closure::Closure;
+use wasm_bindgen_futures::JsFuture;
+use web_sys::{Notification, NotificationOptions, NotificationPermission};
+
+static INBOUND: OnceLock<Inbound> = OnceLock::new();
+
+struct Standing {
+    chain: String,
+    tag: String,
+    banner: Notification,
+    _clicked: Closure<dyn FnMut()>,
+}
+
+thread_local! {
+    static STANDING: RefCell<HashMap<String, Standing>> = RefCell::new(HashMap::new());
+}
+
+pub fn hear(inbound: Inbound) {
+    let _ = INBOUND.set(inbound);
+}
+
+pub async fn ask_for_banners() -> bool {
+    let Ok(asking) = Notification::request_permission() else {
+        return false;
+    };
+    JsFuture::from(asking)
+        .await
+        .ok()
+        .and_then(|answer| answer.as_string())
+        .is_some_and(|answer| answer == "granted")
+}
+
+pub struct WebBanners;
+
+impl Banners for WebBanners {
+    fn post(&self, notice: &Notice, click: Option<Click>) -> bool {
+        let allowed = Notification::permission() == NotificationPermission::Granted;
+        if !allowed {
+            return false;
+        }
+        let tag = format!("{}/{}", notice.chain, notice.os_id());
+        let replaced = STANDING.with(|standing| standing.borrow_mut().remove(&tag));
+        if let Some(replaced) = replaced {
+            replaced.banner.close();
+        }
+        let options = NotificationOptions::new();
+        options.set_body(&notice.body);
+        options.set_tag(&tag);
+        let Ok(banner) = Notification::new_with_options(&notice.title, &options) else {
+            return false;
+        };
+        let clicked = Closure::<dyn FnMut()>::new(move || {
+            let (Some(inbound), Some(click)) = (INBOUND.get(), click.clone()) else {
+                return;
+            };
+            inbound.send(Signal::BannerClick(click, None));
+        });
+        banner.set_onclick(Some(clicked.as_ref().unchecked_ref()));
+        let standing = Standing {
+            chain: notice.chain.clone(),
+            tag: notice.tag.clone(),
+            banner,
+            _clicked: clicked,
+        };
+        STANDING.with(|kept| kept.borrow_mut().insert(tag, standing));
+        true
+    }
+
+    fn withdraw(&self, chain: &str, tag: &str) {
+        STANDING.with(|standing| {
+            standing.borrow_mut().retain(|_, kept| {
+                let withdrawn = kept.chain == chain && kept.tag == tag;
+                if withdrawn {
+                    kept.banner.close();
+                }
+                !withdrawn
+            })
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{STANDING, WebBanners};
+    use ducktape_host::contract::Banners as _;
+    use ducktape_host::runtime::notify::Notice;
+    use wasm_bindgen_test::wasm_bindgen_test;
+    use web_sys::{Notification, NotificationPermission};
+
+    #[wasm_bindgen_test]
+    fn a_banner_stands_until_withdrawn_once_the_person_allowed_them() {
+        let notice = Notice {
+            title: "A post".into(),
+            body: "in chat".into(),
+            tag: "post".into(),
+            chain: "duckpond#tests".into(),
+            ..Notice::default()
+        };
+        let allowed = Notification::permission() == NotificationPermission::Granted;
+        web_sys::console::log_1(&format!("banners allowed in this browser: {allowed}").into());
+        let standing = || STANDING.with(|standing| standing.borrow().len());
+        assert_eq!(WebBanners.post(&notice, None), allowed);
+        assert_eq!(standing(), usize::from(allowed));
+        WebBanners.withdraw("duckpond#other", "post");
+        assert_eq!(standing(), usize::from(allowed));
+        WebBanners.withdraw("duckpond#tests", "post");
+        assert_eq!(standing(), 0);
+    }
+}

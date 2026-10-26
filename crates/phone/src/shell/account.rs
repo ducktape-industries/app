@@ -432,6 +432,7 @@ fn words(storage: &KeyStorage) -> String {
         KeyLevel::KeystoreSoftware => android("software-backed"),
         KeyLevel::OsKeyring => "The system keyring".to_owned(),
         KeyLevel::File => "A key file".to_owned(),
+        KeyLevel::Browser => "This browser, not extractable".to_owned(),
     }
 }
 

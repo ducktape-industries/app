@@ -20,11 +20,15 @@ rt = { package = "ducktape-rt", path = "../rt" }
 abi.workspace = true
 commonware-cryptography.workspace = true
 commonware-codec.workspace = true
+commonware-utils = "2026.9.0"
 futures.workspace = true
 rand.workspace = true
 serde_json.workspace = true
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
-web-sys = { version = "0.3", features = ["console", "Location", "Navigator", "Response", "UrlSearchParams", "Window"] }
+web-sys = { version = "0.3", features = ["console", "Crypto", "CryptoKey", "CryptoKeyPair", "Document", "DomException", "DomStringList", "Event", "EventTarget", "IdbDatabase", "IdbFactory", "IdbObjectStore", "IdbOpenDbRequest", "IdbRequest", "IdbTransaction", "IdbTransactionMode", "Location", "Navigator", "Notification", "NotificationOptions", "NotificationPermission", "Response", "SubtleCrypto", "UrlSearchParams", "VisibilityState", "Window"] }
 console_error_panic_hook = "0.1"
+
+[target.'cfg(target_family = "wasm")'.dev-dependencies]
+wasm-bindgen-test = "=0.3.78"

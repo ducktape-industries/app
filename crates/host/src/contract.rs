@@ -215,6 +215,8 @@ pub enum KeyLevel {
     OsKeyring,
     /// A file, where no keyring is reachable.
     File,
+    /// A browser's WebCrypto key, kept in its IndexedDB and not extractable.
+    Browser,
 }
 
 /// Why a device key was not opened. Each carries the sentence the key
