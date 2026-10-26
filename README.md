@@ -14,6 +14,13 @@ DUCKTAPE_RPC=http://127.0.0.1:8844 cargo run -p ducktape-app   # skip the connec
 DUCKTAPE_VIEWS_DIR=/path/to/views cargo run -p ducktape-app     # a view developer's override
 ```
 
+## App zoom
+
+The existing larger, smaller and reset actions retain the saved zoom preference.
+The view host applies that scale to typography, line-height, absolute spacing
+and control dimensions together. Relative dimensions and auto layout keep their
+meaning. Changing zoom also remeasures retained variable-height list rows.
+
 ## Capture view send timing
 
 Fully quit the app, then launch it with both the capture switch and its debug

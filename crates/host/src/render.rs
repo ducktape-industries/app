@@ -222,21 +222,86 @@ fn scaled(
     style: Arc<gpui_kit::StyleRefinement>,
     scale: Option<f32>,
 ) -> Arc<gpui_kit::StyleRefinement> {
-    use gpui_kit::{AbsoluteLength, DefiniteLength};
+    use gpui_kit::{AbsoluteLength, DefiniteLength, Length};
     let times = |length: AbsoluteLength, by: f32| match length {
         AbsoluteLength::Pixels(pixels) => AbsoluteLength::Pixels(pixels * by),
         AbsoluteLength::Rems(rems) => AbsoluteLength::Rems(gpui_kit::rems(rems.0 * by)),
     };
-    let set_line = matches!(style.text.line_height, Some(DefiniteLength::Absolute(_)));
-    let Some(by) = scale.filter(|_| style.text.font_size.is_some() || set_line) else {
+    let Some(by) = scale else {
         return style;
     };
-    let mut style = Arc::unwrap_or_clone(style);
-    style.text.font_size = style.text.font_size.map(|size| times(size, by));
-    if let Some(DefiniteLength::Absolute(length)) = style.text.line_height {
-        style.text.line_height = Some(DefiniteLength::Absolute(times(length, by)));
+    let definite = |length| match length {
+        DefiniteLength::Absolute(value) => DefiniteLength::Absolute(times(value, by)),
+        other => other,
+    };
+    let length = |value| match value {
+        Length::Definite(value) => Length::Definite(definite(value)),
+        other => other,
+    };
+    let mut drawn = (*style).clone();
+    for value in [
+        &mut drawn.flex_basis,
+        &mut drawn.inset.top,
+        &mut drawn.inset.right,
+        &mut drawn.inset.bottom,
+        &mut drawn.inset.left,
+        &mut drawn.margin.top,
+        &mut drawn.margin.right,
+        &mut drawn.margin.bottom,
+        &mut drawn.margin.left,
+        &mut drawn.size.width,
+        &mut drawn.size.height,
+        &mut drawn.min_size.width,
+        &mut drawn.min_size.height,
+        &mut drawn.max_size.width,
+        &mut drawn.max_size.height,
+    ] {
+        *value = value.map(length);
     }
-    Arc::new(style)
+    for value in [
+        &mut drawn.text.line_height,
+        &mut drawn.gap.width,
+        &mut drawn.gap.height,
+        &mut drawn.padding.top,
+        &mut drawn.padding.right,
+        &mut drawn.padding.bottom,
+        &mut drawn.padding.left,
+    ] {
+        *value = value.map(definite);
+    }
+    for value in [
+        &mut drawn.text.font_size,
+        &mut drawn.scrollbar_width,
+        &mut drawn.border_widths.top,
+        &mut drawn.border_widths.right,
+        &mut drawn.border_widths.bottom,
+        &mut drawn.border_widths.left,
+        &mut drawn.corner_radii.top_left,
+        &mut drawn.corner_radii.top_right,
+        &mut drawn.corner_radii.bottom_right,
+        &mut drawn.corner_radii.bottom_left,
+    ] {
+        *value = value.map(|value| times(value, by));
+    }
+    if let Some(shadows) = &mut drawn.box_shadow {
+        for shadow in shadows {
+            shadow.offset.x *= by;
+            shadow.offset.y *= by;
+            shadow.blur_radius *= by;
+            shadow.spread_radius *= by;
+        }
+    }
+    if let Some(underline) = &mut drawn.text.underline {
+        underline.thickness *= by;
+    }
+    if let Some(strikethrough) = &mut drawn.text.strikethrough {
+        strikethrough.thickness *= by;
+    }
+    if drawn == *style {
+        style
+    } else {
+        Arc::new(drawn)
+    }
 }
 
 /// The gpui entity that draws one view's wire tree and keeps the
@@ -714,6 +779,7 @@ impl Element for Scope {
 
 impl Render for ViewTree {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use gpui_kit::prelude::FluentBuilder as _;
         #[cfg(test)]
         {
             self.renders += 1;
@@ -774,6 +840,9 @@ impl Render for ViewTree {
         // reaches it): the pane's mask, which the view's layer (its
         // tooltips and deferred draws) is fitted and clipped to.
         div()
+            .when_some(self.text_scale, |node, by| {
+                node.text_size(gpui_kit::rems(by))
+            })
             .relative()
             .size_full()
             .min_w_0()

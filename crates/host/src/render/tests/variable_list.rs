@@ -867,3 +867,74 @@ fn a_list_that_scrolls_draws_its_bar_in_a_gutter_beside_its_rows(
         assert_ne!(scrolled, bar, "the thumb moved with the list");
     }
 }
+
+#[gpui_kit::test]
+fn zoom_remeasures_cached_rows_without_a_new_wire_revision(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    let root = variable_list_node(
+        3,
+        wire::ListAlignment::Top,
+        0,
+        vec![
+            fixed_row(10, 20., 0xff0000),
+            fixed_row(11, 60., 0x00ff00),
+            fixed_row(12, 100., 0x0000ff),
+        ],
+    );
+    let window = cx.open_window(size(px(300.), px(500.)), |_, _| ViewTree::new(root));
+    let tree = window.root(cx).unwrap();
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    native.update(crate::render::draw_frame);
+    let dpi = native.update(|window, _| window.scale_factor());
+    for points in [19, 23, 17] {
+        native.update(|_, cx| {
+            cx.set_global(crate::session::TextSize::of_points(Some(points)));
+            cx.refresh_windows();
+        });
+        native.update(crate::render::draw_frame);
+        tree.read_with(&native, |tree, _| {
+            let list = tree.variable_lists.values().next().unwrap();
+            for (index, height) in [20., 60., 100.].into_iter().enumerate() {
+                let actual = f32::from(list.state.bounds_for_item(index).unwrap().size.height);
+                let expected = (height * points as f32 / 17. * dpi).round() / dpi;
+                assert_eq!(actual, expected, "points={points}, row={index}");
+            }
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn zoom_discards_offscreen_measured_row_heights(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    let rows = (0..20).map(|id| fixed_row(id, 20., 0xff0000)).collect();
+    let root = variable_list_node(20, wire::ListAlignment::Top, 0, rows);
+    let window = cx.open_window(size(px(300.), px(100.)), |_, _| ViewTree::new(root));
+    let tree = window.root(cx).unwrap();
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    native.update(crate::render::draw_frame);
+    let state = tree.read_with(&native, |tree, _| {
+        tree.variable_lists.values().next().unwrap().state.clone()
+    });
+    for item_ix in [19, 0] {
+        native.update(|_, cx| {
+            tree.update(cx, |_, cx| {
+                state.scroll_to(gpui_kit::ListOffset {
+                    item_ix,
+                    offset_in_item: px(0.),
+                });
+                cx.notify();
+            })
+        });
+        native.update(crate::render::draw_frame);
+    }
+    assert_eq!(state.bounds_for_item(19).unwrap().size.height, px(20.));
+    native.update(|_, cx| {
+        cx.set_global(crate::session::TextSize::of_points(Some(19)));
+        cx.refresh_windows();
+    });
+    native.update(crate::render::draw_frame);
+    assert!(
+        state.bounds_for_item(19).is_none(),
+        "zoom invalidates heights retained outside the rendered range"
+    );
+}

@@ -17,6 +17,7 @@ pub(super) struct VariableList {
     pub(super) rows: HashMap<usize, wire::Node>,
     item_count: usize,
     revision: u64,
+    zoom: Option<f32>,
     requested: Option<std::ops::Range<usize>>,
     request_scheduled: bool,
     alignment: ListAlignment,
@@ -59,6 +60,7 @@ impl ViewTree {
             wire::ListAlignment::Top => ListAlignment::Top,
             wire::ListAlignment::Bottom => ListAlignment::Bottom,
         };
+        let zoom = self.text_scale;
         let mut created = false;
         let list = self.variable_lists.entry(key.clone()).or_insert_with(|| {
             created = true;
@@ -73,6 +75,7 @@ impl ViewTree {
                 rows: HashMap::new(),
                 item_count: *item_count,
                 revision: *revision,
+                zoom,
                 requested: None,
                 request_scheduled: false,
                 alignment: native_alignment,
@@ -89,6 +92,10 @@ impl ViewTree {
         } else if list.revision != *revision {
             apply_commands(list, commands);
             list.revision = *revision;
+        }
+        if list.zoom != zoom {
+            list.state.remeasure();
+            list.zoom = zoom;
         }
         if list.item_count != *item_count {
             list.state.reset(*item_count);
