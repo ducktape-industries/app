@@ -56,6 +56,14 @@ fn said(error: &JsValue) -> String {
         .unwrap_or_else(|| format!("{error:?}"))
 }
 
+fn touch_is_the_primary_pointer() -> bool {
+    crate::node::page()
+        .match_media("(pointer: coarse)")
+        .ok()
+        .flatten()
+        .is_some_and(|query| query.matches())
+}
+
 fn runs_on_a_mac() -> bool {
     crate::node::page()
         .navigator()
@@ -113,7 +121,7 @@ impl OsServices for WebOs {
         OsFacts {
             mac_modifiers: runs_on_a_mac(),
             rss_unit: 1,
-            touch_first: false,
+            touch_first: touch_is_the_primary_pointer(),
             device_label: "Browser",
             device_noun: "browser",
             one_layout: false,
