@@ -60,7 +60,7 @@ av = ["ui", "dep:ducktape-av", "ducktape-av/capture"]
 # calls: a camera or microphone piece that publishes into a live track,
 # and a remote piece that plays one (`render/call.rs`, `crates/av`'s
 # `call`: codecs, the echo-cancelled voice I/O, the mixer)
-call = ["av", "ducktape-av/call"]
+call = ["av", "ducktape-av/call", "dep:ducktape-voice-call"]
 # the test helpers the desktop shell's tests reach (`*_for_test`,
 # `test_style`, ...): on for every test build, never for a shipped one;
 # `wat` turns the test views' text into the wasm a runner takes
@@ -89,8 +89,8 @@ identity.workspace = true
 blob.workspace = true
 # a notifier's answers and turn (`view_wire::notifier`); the tests' borsh too
 borsh.workspace = true
-programs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b5b5cd1c1a0186930ac6859de4070917b826a9e2", package = "programs" }
-chat = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b5b5cd1c1a0186930ac6859de4070917b826a9e2", package = "chat" }
+programs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "904cb4398a916dbcc5587ec6fc3b94ff7931eef7", package = "programs" }
+chat = { git = "duck://duckpond-725bcad1/forge/programs", rev = "904cb4398a916dbcc5587ec6fc3b94ff7931eef7", package = "chat" }
 rand.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -137,12 +137,14 @@ noded-client = { path = "../noded-client" }
 rt = { package = "ducktape-rt", path = "../rt" }
 view-runner = { path = "../view-runner" }
 # an artifact's file read and followed (`runtime/kernel/node/artifact.rs`): the files program's own query and reply
-files = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b5b5cd1c1a0186930ac6859de4070917b826a9e2", package = "files" }
+files = { git = "duck://duckpond-725bcad1/forge/programs", rev = "904cb4398a916dbcc5587ec6fc3b94ff7931eef7", package = "files" }
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 # feature `web` only: CEF and everything that names it
 ducktape-web = { path = "../web", optional = true }
 # feature `av` only: V4L2, AVFoundation, cpal and everything that names them
 ducktape-av = { path = "../av", optional = true }
+# a view's voice call (`runtime/kernel/voice.rs`): WebRTC on a thread of its own
+ducktape-voice-call = { path = "../voice-call", optional = true }
 
 [dev-dependencies]
 flate2 = "1"
@@ -155,9 +157,9 @@ tokio = { version = "1", features = ["net", "test-util"] }
 # `backend/live/client.rs`'s test node: a self-signed certificate of an ed25519 key, as halo makes its own
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
 # the live tests' node: its key's verifier, as the handshake pins it
-keyscheme = { git = "duck://duckpond-725bcad1/forge/core", rev = "29ae1a776542a25140efa470a6df2295ecde0331", package = "keyscheme", features = ["testkit"] }
+keyscheme = { git = "duck://duckpond-725bcad1/forge/core", rev = "bf98205310cf91a1c2e11bb38879c8a9d65650f9", package = "keyscheme", features = ["testkit"] }
 # the consent card's words for a validators' vote
-valset = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b5b5cd1c1a0186930ac6859de4070917b826a9e2", package = "valset" }
+valset = { git = "duck://duckpond-725bcad1/forge/programs", rev = "904cb4398a916dbcc5587ec6fc3b94ff7931eef7", package = "valset" }
 # the tests' keys: commonware's ed25519, through noded-client's impl
 commonware-cryptography.workspace = true
 commonware-codec.workspace = true
@@ -168,7 +170,7 @@ gpui-kit = { version = "=0.7.3", features = ["test-support"] }
 ducktape-a11y-platform = { path = "../a11y-platform", features = ["test-support"] }
 # a fake node's changes socket (`runtime/kernel/node/tests.rs`)
 tokio-tungstenite.workspace = true
-blobs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b5b5cd1c1a0186930ac6859de4070917b826a9e2", package = "blobs" }
+blobs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "904cb4398a916dbcc5587ec6fc3b94ff7931eef7", package = "blobs" }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 # test-support: its headless renderer, which `render/tests/picture_pixels.rs`

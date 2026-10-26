@@ -31,11 +31,13 @@ fn hosted(floats: bool) -> Vec<String> {
     let floating = ["host.float", "host.unfloat", "host.placement"];
     let captures = ["camera.devices", "microphone.devices", "microphone.chime"];
     let sockets = ["socket.open", "socket.send"];
+    let voices = ["voice.open", "voice.answer", "voice.send", "voice.mute"];
     methods::ALL
         .iter()
         .filter(|kind| floats || !floating.contains(kind))
         .filter(|kind| cfg!(feature = "av") || !captures.contains(kind))
         .filter(|kind| cfg!(feature = "sockets") || !sockets.contains(kind))
+        .filter(|kind| cfg!(feature = "call") || !voices.contains(kind))
         .filter(|kind| !NOT_HOSTED_YET.contains(*kind))
         .map(|kind| (*kind).to_owned())
         .collect()
@@ -47,6 +49,8 @@ mod node;
 mod random;
 #[cfg(feature = "sockets")]
 pub(super) mod socket;
+#[cfg(feature = "call")]
+pub(super) mod voice;
 pub use node::{Answered, artifact};
 #[cfg(feature = "ui")]
 pub(crate) use node::{Writes, writes};
@@ -505,6 +509,14 @@ pub(super) fn answer(
         (Capability::Socket, "open") => socket::open(view, id, payload),
         #[cfg(feature = "sockets")]
         (Capability::Socket, "send") => socket::send(view, id, payload),
+        #[cfg(feature = "call")]
+        (Capability::Voice, "open") => voice::open(view, id, payload),
+        #[cfg(feature = "call")]
+        (Capability::Voice, "answer") => voice::answer(view, id, payload),
+        #[cfg(feature = "call")]
+        (Capability::Voice, "send") => voice::send(view, id, payload),
+        #[cfg(feature = "call")]
+        (Capability::Voice, "mute") => voice::mute(view, id, payload),
         (Capability::Host, "random") => random::random(view, id, payload),
         (Capability::Host, "id") => {
             let prefix = methods::decode::<String>(payload).unwrap_or_default();

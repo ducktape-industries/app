@@ -236,6 +236,8 @@ pub(super) struct View {
     pub tracks: kernel::live::Tracks,
     #[cfg(feature = "sockets")]
     pub sockets: kernel::socket::Sockets,
+    #[cfg(feature = "call")]
+    pub voice_calls: kernel::voice::Calls,
     pub hosts: Vec<String>,
     /// Pending host requests and subscriptions, each owned by this view
     /// the kernel opened for it: retired with the cancel, and with the view.

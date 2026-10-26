@@ -1,0 +1,307 @@
+//! `voice.open`, `voice.answer`, `voice.send` and `voice.mute`: a view's call
+//! (`ducktape_voice_call`, on a thread of its own) on the app's one voice I/O: the microphone encoded
+//! as Opus into the call, the call's audio on the speaker. Dropping `voice.open` hangs up.
+use std::collections::HashMap;
+use std::sync::mpsc::{self as sync_mpsc, TryRecvError};
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+
+use ducktape_av::codec::AudioEncoder;
+use ducktape_av::{Status, voice};
+use ducktape_voice_call::{Call, Heard, Played, Refused};
+use tokio::sync::mpsc;
+
+use super::node::{spawn_host_subscription, spawn_reply};
+use super::*;
+
+const VOICE_BITRATE: u32 = 24_000;
+const MIC_WAIT: Duration = Duration::from_millis(100);
+
+enum Mic {
+    Connected,
+    Muted(bool),
+    Ended,
+}
+
+struct Held {
+    call: Call,
+    mic: sync_mpsc::Sender<Mic>,
+}
+
+struct Ending(sync_mpsc::Sender<Mic>);
+
+impl Drop for Ending {
+    fn drop(&mut self) {
+        let _ = self.0.send(Mic::Ended);
+    }
+}
+
+#[derive(Default)]
+pub(in crate::runtime) struct Calls(HashMap<u64, Held>);
+
+impl Calls {
+    fn live(&mut self, call: u64) -> Option<&Held> {
+        self.0.retain(|_, held| !held.call.ended());
+        self.0.get(&call)
+    }
+}
+
+pub(super) fn open(view: &mut View, id: u64, payload: &[u8]) {
+    let ask = match methods::decode::<methods::VoiceOpen>(payload) {
+        Ok(ask) => ask,
+        Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
+    };
+    if view.voice_calls.live(ask.call).is_some() {
+        let open = format!("this view has call {} open already", ask.call);
+        return view.refuse(id, refusal::MALFORMED_REQUEST, open);
+    }
+    let speaker: Arc<OnceLock<voice::Voice>> = Arc::default();
+    let playing = speaker.clone();
+    let played: Played = Box::new(move |seq, packet| {
+        if let Some(voice) = playing.get() {
+            voice.push(seq, packet);
+        }
+    });
+    let (offer, call, mut told) = match ducktape_voice_call::start(ask.channel, played) {
+        Ok(started) => started,
+        Err(error) => return view.refuse(id, refusal::HOST_FAULT, error),
+    };
+    let (mic, changes) = sync_mpsc::channel();
+    let (queued, mut queue) = mpsc::unbounded_channel();
+    let trouble = queued.clone();
+    let devices = (ask.input, ask.output);
+    let speaking = call.clone();
+    let spawned = std::thread::Builder::new()
+        .name("voice-mic".into())
+        .spawn(move || microphone(devices, speaking, speaker, changes, trouble));
+    if let Err(error) = spawned {
+        return view.refuse(id, refusal::HOST_FAULT, error.to_string());
+    }
+    let ending = Ending(mic.clone());
+    view.voice_calls.0.insert(
+        ask.call,
+        Held {
+            call,
+            mic: mic.clone(),
+        },
+    );
+    spawn_host_subscription(view, id, move |mut items| async move {
+        let _ending = ending;
+        let forwarding = async move {
+            while let Some(heard) = told.recv().await {
+                let item = match heard {
+                    Heard::Connected => {
+                        let _ = mic.send(Mic::Connected);
+                        methods::VoiceItem::Connected
+                    }
+                    Heard::Event(event) => methods::VoiceItem::Event(event),
+                    Heard::Closed(reason) => methods::VoiceItem::Closed { reason },
+                };
+                if queued.send(item).is_err() {
+                    break;
+                }
+            }
+            std::future::pending::<()>().await
+        };
+        let delivering = async move {
+            let offered = methods::VoiceItem::Offer { sdp: offer };
+            if !items.send(Ok(methods::encode(&offered))).await {
+                return;
+            }
+            while let Some(item) = queue.recv().await {
+                let closed = matches!(item, methods::VoiceItem::Closed { .. });
+                let bytes = Ok(methods::encode(&item));
+                if closed {
+                    return items.end(bytes);
+                }
+                if !items.send(bytes).await {
+                    return;
+                }
+            }
+        };
+        tokio::select! {
+            () = delivering => {}
+            () = forwarding => {}
+        }
+    });
+}
+
+pub(super) fn answer(view: &mut View, id: u64, payload: &[u8]) {
+    let ask = match methods::decode::<methods::VoiceAnswer>(payload) {
+        Ok(ask) => ask,
+        Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
+    };
+    let Some(call) = view
+        .voice_calls
+        .live(ask.call)
+        .map(|held| held.call.clone())
+    else {
+        return no_call(view, id, ask.call);
+    };
+    spawn_reply(view, id, async move { replied(call.answer(ask.sdp).await) });
+}
+
+pub(super) fn send(view: &mut View, id: u64, payload: &[u8]) {
+    let ask = match methods::decode::<methods::VoiceSend>(payload) {
+        Ok(ask) => ask,
+        Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
+    };
+    let Some(call) = view
+        .voice_calls
+        .live(ask.call)
+        .map(|held| held.call.clone())
+    else {
+        return no_call(view, id, ask.call);
+    };
+    spawn_reply(view, id, async move { replied(call.send(ask.event).await) });
+}
+
+pub(super) fn mute(view: &mut View, id: u64, payload: &[u8]) {
+    let ask = match methods::decode::<methods::VoiceMute>(payload) {
+        Ok(ask) => ask,
+        Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
+    };
+    let handed = view
+        .voice_calls
+        .live(ask.call)
+        .is_some_and(|held| held.mic.send(Mic::Muted(ask.muted)).is_ok());
+    match handed {
+        true => view.reply(id, Ok(Vec::new())),
+        false => no_call(view, id, ask.call),
+    }
+}
+
+fn replied(result: Result<(), Refused>) -> Answer {
+    match result {
+        Ok(()) => Ok(Vec::new()),
+        Err(Refused::Malformed(why)) => Err(malformed(why)),
+        Err(Refused::Fault(why)) => Err(host_fault(why)),
+    }
+}
+
+fn no_call(view: &mut View, id: u64, call: u64) {
+    let closed = format!("this view has no call {call} open");
+    view.refuse(id, refusal::MALFORMED_REQUEST, closed);
+}
+
+fn microphone(
+    (input, output): (Option<String>, Option<String>),
+    call: Call,
+    speaker: Arc<OnceLock<voice::Voice>>,
+    changes: sync_mpsc::Receiver<Mic>,
+    trouble: mpsc::UnboundedSender<methods::VoiceItem>,
+) {
+    voice::select_devices(input, output);
+    let io = voice::hold();
+    if let Ok(voice) = io.voice() {
+        let _ = speaker.set(voice);
+    }
+    let mut encoder = AudioEncoder::new(VOICE_BITRATE).ok();
+    let (mut connected, mut muted, mut told) = (false, false, false);
+    let mut capture: Option<voice::Capture> = None;
+    loop {
+        let change = match capture {
+            None => changes.recv().map(Some).map_err(|_| ()),
+            Some(_) => match changes.try_recv() {
+                Ok(change) => Ok(Some(change)),
+                Err(TryRecvError::Empty) => Ok(None),
+                Err(TryRecvError::Disconnected) => Err(()),
+            },
+        };
+        match change {
+            Err(()) | Ok(Some(Mic::Ended)) => return,
+            Ok(Some(Mic::Connected)) => connected = true,
+            Ok(Some(Mic::Muted(now))) => muted = now,
+            Ok(None) => {}
+        }
+        let wanted = connected && !muted;
+        match (wanted, capture.is_some()) {
+            (true, false) => capture = Some(io.capture()),
+            (false, true) => capture = None,
+            _ => {}
+        }
+        let Some(held) = &capture else {
+            continue;
+        };
+        match held.recv_timeout(MIC_WAIT) {
+            Some(frame) => {
+                let packet = encoder
+                    .as_mut()
+                    .and_then(|encoder| encoder.encode(&frame).ok());
+                let spoken = packet.is_none_or(|packet| call.speak(packet));
+                if !spoken {
+                    return;
+                }
+            }
+            None => {
+                if call.ended() {
+                    return;
+                }
+                let problem = microphone_trouble(io.status().0);
+                if let (Some(problem), false) = (problem, told) {
+                    told = true;
+                    let _ = trouble.send(methods::VoiceItem::Microphone { problem });
+                }
+            }
+        }
+    }
+}
+
+fn microphone_trouble(status: Status) -> Option<String> {
+    let said = |why: &str| -> String {
+        why.chars()
+            .filter(crate::runtime::plain)
+            .take(200)
+            .collect()
+    };
+    Some(match status {
+        Status::Starting | Status::Live => return None,
+        Status::Denied => "The system refused the microphone.".into(),
+        Status::Busy => "Another app is using the microphone.".into(),
+        Status::NoDevice => "No microphone found.".into(),
+        Status::Gone(why) => said(&why),
+        Status::Failed(why) => said(&why),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mute_reaches_the_microphone_at_once_whatever_the_view_has_not_taken_yet() {
+        let mut view = crate::runtime::kernel::tests::view();
+        let (_offer, call, _told) =
+            ducktape_voice_call::start("oai-events".into(), Box::new(|_, _| {})).unwrap();
+        let (mic, changes) = sync_mpsc::channel();
+        view.voice_calls.0.insert(1, Held { call, mic });
+        let muting = methods::VoiceMute {
+            call: 1,
+            muted: true,
+        };
+        mute(&mut view, 7, &methods::encode(&muting));
+        assert!(matches!(changes.try_recv(), Ok(Mic::Muted(true))));
+        let unknown = methods::VoiceMute {
+            call: 2,
+            muted: true,
+        };
+        mute(&mut view, 8, &methods::encode(&unknown));
+        assert!(changes.try_recv().is_err());
+    }
+
+    #[test]
+    fn the_microphone_hears_the_call_end_when_its_subscription_goes() {
+        let (mic, changes) = sync_mpsc::channel();
+        drop(Ending(mic));
+        assert!(matches!(changes.try_recv(), Ok(Mic::Ended)));
+    }
+
+    #[test]
+    fn a_microphone_the_system_refused_is_told_and_a_live_one_is_not() {
+        assert_eq!(microphone_trouble(Status::Live), None);
+        assert_eq!(
+            microphone_trouble(Status::Denied).as_deref(),
+            Some("The system refused the microphone.")
+        );
+    }
+}

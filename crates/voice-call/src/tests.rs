@@ -1,0 +1,221 @@
+// voice-call against a str0m peer: an offer's shape, the answer's route, a negotiation in memory,
+// and a whole call over UDP on this machine through `start`'s thread.
+use str0m::change::SdpOffer;
+
+use super::*;
+
+const ANSWER: &str = "v=0\r\na=candidate:1 1 TCP 2130706431 203.0.113.9 443 typ host tcptype passive\r\na=candidate:2 1 UDP 2130706431 203.0.113.9 3478 typ host\r\n";
+const PACKET: [u8; 3] = [0xfc, 0xff, 0xfe];
+
+fn peer() -> Rtc {
+    RtcConfig::new()
+        .clear_codecs()
+        .enable_opus(true, false)
+        .build(Instant::now())
+}
+
+fn opus(writer: &str0m::media::Writer<'_>) -> Pt {
+    writer
+        .payload_params()
+        .find(|params| params.spec().codec == Codec::Opus)
+        .map(|params| params.pt())
+        .expect("the peer speaks opus")
+}
+
+#[test]
+fn the_first_udp_candidate_of_an_answer_is_the_route_it_takes() {
+    assert_eq!(
+        remote_udp(ANSWER),
+        Some("203.0.113.9:3478".parse().unwrap())
+    );
+    assert_eq!(remote_udp("v=0\r\n"), None);
+}
+
+#[test]
+fn an_offer_names_opus_audio_and_the_data_channel() {
+    let offer = offered("oai-events".into()).unwrap();
+    assert!(offer.sdp.contains("m=audio"));
+    assert!(offer.sdp.contains("opus/48000"));
+    assert!(offer.sdp.contains("m=application"));
+}
+
+#[test]
+fn an_answer_with_no_udp_candidate_or_a_second_answer_is_malformed() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (offer, call, _told) = start("oai-events".into(), Box::new(|_, _| {})).unwrap();
+    let mut theirs = peer();
+    let offer = SdpOffer::from_sdp_string(&offer).unwrap();
+    let answer = theirs
+        .sdp_api()
+        .accept_offer(offer)
+        .unwrap()
+        .to_sdp_string();
+    let refused = runtime.block_on(call.answer(answer)).unwrap_err();
+    assert!(matches!(refused, Refused::Malformed(why) if why.contains("no UDP candidate")));
+    let early = runtime.block_on(call.send("{}".into())).unwrap_err();
+    assert!(matches!(early, Refused::Malformed(why) if why.contains("not connected")));
+}
+
+#[tokio::test]
+async fn a_call_answered_by_a_peer_on_this_machine_carries_text_and_audio_both_ways() {
+    let (played_to, played) = std::sync::mpsc::channel();
+    let sink: Played = Box::new(move |_, packet| {
+        let _ = played_to.send(packet);
+    });
+    let (offer, call, mut told) = start("oai-events".into(), sink).unwrap();
+    let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let local = socket.local_addr().unwrap();
+    let mut theirs = peer();
+    theirs.add_local_candidate(Candidate::host(local, "udp").unwrap());
+    let offer = SdpOffer::from_sdp_string(&offer).unwrap();
+    let answer = theirs.sdp_api().accept_offer(offer).unwrap();
+    call.answer(answer.to_sdp_string()).await.unwrap();
+    let mut connected = false;
+    let mut mid = None;
+    let mut app_heard = Vec::new();
+    let mut peer_heard = Vec::new();
+    let mut peer_audio = Vec::new();
+    let mut app_audio = Vec::new();
+    let mut spoken = 0u64;
+    let mut buffer = vec![0; DATAGRAM_BYTES];
+    for _ in 0..50_000 {
+        let deadline = loop {
+            match theirs.poll_output().unwrap() {
+                Output::Timeout(at) => break at,
+                Output::Transmit(out) => {
+                    socket
+                        .send_to(&out.contents, out.destination)
+                        .await
+                        .unwrap();
+                }
+                Output::Event(Event::ChannelOpen(id, _)) => {
+                    let mut channel = theirs.channel(id).unwrap();
+                    channel.write(false, b"hello from the peer").unwrap();
+                }
+                Output::Event(Event::ChannelData(data)) => peer_heard.push(data.data.to_vec()),
+                Output::Event(Event::MediaAdded(added)) => mid = Some(added.mid),
+                Output::Event(Event::MediaData(data)) => peer_audio.push(data.data.to_vec()),
+                Output::Event(_) => {}
+            }
+        };
+        app_audio.extend(played.try_iter());
+        let crossed = [
+            &app_heard.len(),
+            &peer_heard.len(),
+            &app_audio.len(),
+            &peer_audio.len(),
+        ];
+        let crossed_both_ways = crossed.iter().all(|&&count| count > 0);
+        if crossed_both_ways {
+            break;
+        }
+        let speaking = connected && peer_audio.is_empty();
+        if speaking {
+            call.speak(PACKET.to_vec());
+        }
+        let peer_speaks = connected && app_audio.is_empty();
+        let writer = mid
+            .filter(|_| peer_speaks)
+            .and_then(|mid| theirs.writer(mid));
+        if let Some(writer) = writer {
+            let pt = opus(&writer);
+            let at = MediaTime::new(spoken, Frequency::FORTY_EIGHT_KHZ);
+            spoken += PACKET_SAMPLES;
+            writer
+                .write(pt, Instant::now(), at, PACKET.to_vec())
+                .unwrap();
+        }
+        tokio::select! {
+            heard = told.recv() => match heard.unwrap() {
+                Heard::Connected => {
+                    connected = true;
+                    call.send("hello from the app".into()).await.unwrap();
+                }
+                Heard::Event(text) => app_heard.push(text),
+                Heard::Closed(reason) => panic!("the call closed: {reason}"),
+            },
+            received = socket.recv_from(&mut buffer) => {
+                let (length, source) = received.unwrap();
+                let receive = Receive {
+                    proto: Protocol::Udp,
+                    source,
+                    destination: local,
+                    contents: buffer[..length].try_into().unwrap(),
+                };
+                theirs.handle_input(Input::Receive(Instant::now(), receive)).unwrap();
+            }
+            () = tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)) => {
+                theirs.handle_input(Input::Timeout(Instant::now())).unwrap();
+            }
+        }
+    }
+    assert_eq!(app_heard, vec!["hello from the peer".to_owned()]);
+    assert_eq!(peer_heard, vec![b"hello from the app".to_vec()]);
+    assert_eq!(peer_audio.first(), Some(&PACKET.to_vec()));
+    assert_eq!(app_audio.first(), Some(&PACKET.to_vec()));
+    drop(told);
+    call.0.closed().await;
+    assert!(call.ended());
+    assert!(!call.speak(PACKET.to_vec()));
+}
+
+#[test]
+fn an_answer_refused_as_malformed_leaves_the_offer_open_for_the_right_one() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (offer, call, _told) = start("oai-events".into(), Box::new(|_, _| {})).unwrap();
+    let garbled = runtime.block_on(call.answer("not sdp".into())).unwrap_err();
+    assert!(matches!(garbled, Refused::Malformed(_)));
+    let mut theirs = peer();
+    let local = std::net::UdpSocket::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    theirs.add_local_candidate(Candidate::host(local, "udp").unwrap());
+    let offer = SdpOffer::from_sdp_string(&offer).unwrap();
+    let answer = theirs
+        .sdp_api()
+        .accept_offer(offer)
+        .unwrap()
+        .to_sdp_string();
+    runtime.block_on(call.answer(answer.clone())).unwrap();
+    let again = runtime.block_on(call.answer(answer)).unwrap_err();
+    assert!(matches!(again, Refused::Malformed(why) if why.contains("answer already")));
+}
+
+#[test]
+fn an_answer_str0m_refuses_while_applying_it_ends_the_call() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (offer, call, mut told) = start("oai-events".into(), Box::new(|_, _| {})).unwrap();
+    let mut theirs = peer();
+    let local = std::net::UdpSocket::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    theirs.add_local_candidate(Candidate::host(local, "udp").unwrap());
+    let offer = SdpOffer::from_sdp_string(&offer).unwrap();
+    let answer = theirs
+        .sdp_api()
+        .accept_offer(offer)
+        .unwrap()
+        .to_sdp_string();
+    let unsigned: String = answer
+        .lines()
+        .filter(|line| !line.starts_with("a=fingerprint"))
+        .map(|line| format!("{line}\r\n"))
+        .collect();
+    let refused = runtime.block_on(call.answer(unsigned)).unwrap_err();
+    assert!(matches!(refused, Refused::Malformed(why) if why.contains("fingerprint")));
+    let closed = runtime.block_on(told.recv());
+    assert!(matches!(closed, Some(Heard::Closed(reason)) if reason.contains("fingerprint")));
+    let again = runtime.block_on(call.answer(answer)).unwrap_err();
+    assert_eq!(again, ended());
+}

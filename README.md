@@ -201,7 +201,10 @@ mkdir -p /tmp/ducktape && tar xzf /tmp/ducktape.tar.gz -C /tmp/ducktape
   `socket.open`/`socket.send` (a WebSocket from this device to a `wss://`
   host the view's manifest lists, once the person allowed exactly those
   hosts on a card, asked again whenever an update changes the list;
-  `src/runtime/kernel/socket.rs`) with `host.random`, and
+  `src/runtime/kernel/socket.rs`) with `host.random`, `voice.open`/`voice.answer`/
+  `voice.send`/`voice.mute` (with feature `call`: a WebRTC voice call on the app's one voice
+  I/O, Opus both ways and one text data channel, its offer and answer relayed by the view's
+  program; `src/runtime/kernel/voice.rs` over `crates/voice-call`), and
   `store.secret_get`/`store.secret_set` (a view's secrets in the OS key
   store, one item each under its network, key, program and name, never in
   its store file: `src/runtime/secret.rs` over each shell's
@@ -278,6 +281,7 @@ tracking are [docs/ax.md](docs/ax.md) and [docs/perf.md](docs/perf.md).
 | `crates/host/src/backend/views.rs` | roster → connection-owned view/notifier components and verified blobs |
 | `crates/host/src/backend/session.rs` | the seated key (any `noded_client::Signer`), its frames, preferences |
 | `crates/host/src/backend/live.rs`, `crates/host/src/runtime/kernel/live.rs` | the live session with the node's relay (core's `live-wire`: QUIC, or the websocket) and the `live.*` methods over it |
+| `crates/voice-call`, `crates/host/src/runtime/kernel/voice.rs` | a view's voice call (`voice.*`, feature `call`): `crates/voice-call` runs one WebRTC call (str0m: ICE, DTLS on the app's aws-lc-rs, SRTP, one SCTP text channel) on a thread of its own, the offer made there and the answer handed in; `kernel/voice.rs` answers the methods and bridges the app's one voice I/O (`ducktape_av::voice`), the microphone encoded as Opus into the call and its audio onto the speaker, the microphone released while muted or not yet connected; dropping `voice.open` hangs up |
 | `crates/host/src/runtime.rs`, `runtime/` | the wasm view runtime: seats, loads, swaps, the kernel relay |
 | `crates/host/src/render.rs`, `render/` | the wire tree presenter, its text fields the kit's engine holds (IME, caret, clipboard, undo) |
 | `src/os.rs`, `src/backend/` | the desktop's `OsServices` impl (its directories, the freedesktop / macOS banners, invites with the node this machine runs) and what only the desktop runs: the device key, passkeys, recovery keys, `ducktape-app send` (`src/backend/send.rs`) |

@@ -427,7 +427,8 @@ its meaning; the host and the views name the const, never the string.
    same terms), `live.publish`/`live.subscribe`/
    `live.tracks` (`kernel/live.rs`: a request on the connection's live
    session, opened again on a lost session or a reconnect, its items the
-   node's objects and announces), `clock.ticks`, `host.session`,
+   node's objects and announces), `voice.open` (`kernel/voice.rs`: the offer, then the call's
+   state and data-channel text from its own thread, `crates/voice-call`), `clock.ticks`, `host.session`,
    `host.route`, `host.offset`, `host.visible` answer many times with
    `done: false`. After each item a node subscription parks on the
    `drained` watch until a redraw takes the queue

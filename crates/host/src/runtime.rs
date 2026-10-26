@@ -352,6 +352,9 @@ pub fn allows(capability: Capability) -> &'static str {
         }
         Capability::Artifact => "shows pages kept on the network, which the app draws",
         Capability::Key => "signs messages with your key for its program",
+        Capability::Voice => {
+            "makes voice calls with your microphone and speakers: the app records and plays, the view never hears it"
+        }
     }
 }
 

@@ -1,0 +1,14 @@
+# ducktape-voice-call: one WebRTC voice call (str0m, sans-IO) driven on a thread of its own: Opus
+# audio both ways and one text data channel, the offer made here and the answer handed in. The
+# caller brings the sound; the host's `voice.*` methods are its one caller.
+
+[package]
+name = "ducktape-voice-call"
+edition.workspace = true
+version.workspace = true
+publish = false
+
+[dependencies]
+# its DTLS on the aws-lc-rs the app already builds, on every target
+str0m = { version = "0.24.1", default-features = false, features = ["aws-lc-rs"] }
+tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
