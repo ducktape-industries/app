@@ -104,9 +104,9 @@ impl View {
         };
         // compiled for this pane's seat out of this very blob: started as it
         // is. A seat no pane holds is never started, however often it loads
-        let startable = instance != 0 && lock(mounted).slot.startable(code);
+        let startable = instance != 0 && lock(mounted).slot.startable(code, &asked_of.components);
         if startable {
-            return Self::start(program, code, mounted, timing);
+            return Self::start(program, code, mounted, asked_of, timing);
         }
         timing.started = Some(Instant::now());
         timing.path = "first";
@@ -122,7 +122,14 @@ impl View {
                     received: 0,
                     total: None,
                 });
-                crate::backend::views::view_of(client, &blob, bare).await
+                match &asked_of.components {
+                    Some(components) => {
+                        components
+                            .one(blob, bare, crate::backend::views::Component::View)
+                            .await
+                    }
+                    None => crate::backend::views::view_of(client, &blob, bare).await,
+                }
             }
         };
         timing.fetch = fetched.elapsed();
@@ -194,13 +201,14 @@ impl View {
                 },
                 1,
             );
-            let view = view_code(
+            let mut view = view_code(
                 program,
                 runner,
                 Some(blob),
                 (hash, prepared.hold),
                 &view_bytes,
             );
+            view.components = asked_of.components.clone();
             // a seat no pane holds stops here where the host preloads by
             // compiling (`Preload::Compile`, the desktop): the rail reads its
             // name and its icon off the manifest, and the pane that claims
@@ -255,12 +263,15 @@ impl View {
         program: &'static str,
         code: Option<(::abi::BlobId, bool)>,
         mounted: &Arc<Mutex<Mounted>>,
+        asked_of: &Connection,
         timing: &mut LoadTiming,
     ) -> Result<Loaded, Unloaded> {
         let view = {
             let locked = lock(mounted);
             match &locked.slot {
-                Slot::Compiled(view) if locked.slot.startable(code) => view.clone(),
+                Slot::Compiled(view) if locked.slot.startable(code, &asked_of.components) => {
+                    view.clone()
+                }
                 _ => {
                     return Err(Unloaded {
                         hash: None,
@@ -1223,6 +1234,7 @@ fn view_code(
     ViewCode {
         runner: runner.clone(),
         blob,
+        components: None,
         hash,
         _hold: hold,
         name: listing.name,

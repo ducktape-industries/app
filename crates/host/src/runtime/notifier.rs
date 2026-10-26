@@ -291,6 +291,16 @@ fn start(
     let found = async move {
         #[cfg(any(test, feature = "test-support"))]
         crate::backend::edit_prefs(|kept| *kept = prefs.clone());
+        if let Some(components) = &asked_of.components {
+            let codes = programs
+                .iter()
+                .filter(|(_, _, stopped)| !*stopped.borrow())
+                .map(|(_, code, _)| (*code, false))
+                .collect::<Vec<_>>();
+            components
+                .prefetch(&codes, crate::backend::views::Component::Notifier)
+                .await;
+        }
         for (program, code, stopped) in programs {
             if *stopped.borrow() {
                 continue;
@@ -354,7 +364,13 @@ async fn load(program: &'static str, code: &abi::BlobId, asked_of: &Connection) 
     let client = asked_of.client.as_ref()?;
     let gate = loading(code);
     let _loading = gate.lock().await;
-    let blob = crate::backend::views::notifier_of(client, code).await;
+    let blob = match &asked_of.components {
+        Some(components) => components
+            .one(*code, false, crate::backend::views::Component::Notifier)
+            .await
+            .map(|read| read.map(|(blob, _)| blob)),
+        None => crate::backend::views::notifier_of(client, code).await,
+    };
     let refused = |reason: String| {
         tracing::warn!(target: "ducktape::app", program, reason = %reason, "notifier not started");
     };

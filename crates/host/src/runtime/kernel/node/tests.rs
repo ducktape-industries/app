@@ -799,6 +799,7 @@ fn a_reconnect_opens_a_views_subscriptions_again_on_the_new_node() {
     let new = changes_node(&[7]);
     let rev = view.connection.rev + 1;
     view.reconnect(&crate::runtime::Connection {
+        components: None,
         client: Some(new.client),
         network: new.network,
         chain: String::new(),
@@ -863,6 +864,7 @@ fn drained(view: &View, count: usize) -> Vec<wire::Event> {
 /// The connection to `node`, one rev on from the view's.
 fn connection_to(view: &View, node: Node) -> crate::runtime::Connection {
     crate::runtime::Connection {
+        components: None,
         client: Some(node.client),
         network: node.network,
         chain: String::new(),
@@ -1973,6 +1975,7 @@ fn a_followed_request_is_stale_only_once_its_set_left() {
     let rev = view.connection.rev;
     let apart = super::super::super::roster::Network::new(true);
     view.connection = crate::runtime::Connection {
+        components: None,
         client: Some(RpcClient::new("http://127.0.0.1:1")),
         network: "other-network".into(),
         chain: "other-network#1".into(),
@@ -2205,6 +2208,7 @@ async fn serve_watch(
 
 fn on(view: &mut View, fake: &WatchNode) {
     view.connection = crate::runtime::Connection {
+        components: None,
         client: Some(fake.node.client.clone()),
         network: fake.node.network.clone(),
         chain: String::new(),

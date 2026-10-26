@@ -71,8 +71,8 @@ pub use seat::{Backgrounded, Placed, Seat, serve_starts};
 pub(crate) use owners::owners as memory_owners;
 use roster::{Connection, code_digest, connection, networks, rail_moved};
 use seat::{
-    Load, LoadTiming, Loaded, Mounted, Registry, Slot, Unloaded, ViewCode, log_source, queue,
-    registry, view_override,
+    Load, LoadTiming, Loaded, Mounted, Registry, Slot, Unloaded, ViewCode, log_source, registry,
+    view_override,
 };
 use view::{Redraw, View};
 

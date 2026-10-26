@@ -865,12 +865,25 @@ impl OverlayLayer {
                         ink.ink,
                     ))
             });
+        let verification = session.connected.then(|| {
+            let entity = self.session.entity().clone();
+            let on = session.verify_everything;
+            setting(
+                "Verify everything",
+                "For this network and node. On: download and check full programs. Off: trust this node and load views only.",
+                self.switch("settings/verification", "Verify everything", on, Rc::new(move |cx| {
+                    entity.update(cx, |session, cx| session.set_verification(!on, cx));
+                }), &ink),
+                &ink,
+            )
+        });
         [
             heading("Networks", &ink),
             ink::note("networks-intro", "Nodes this device reached. Forgetting one takes it off the list; its key stays on this device.", muted)
                 .pb(px(12.)),
         ]
         .into_iter()
+        .chain(verification)
         .chain(rows)
         .collect()
     }

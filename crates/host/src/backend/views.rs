@@ -15,6 +15,9 @@
 //! name, then view-only entries by name, as the programs role answers them) is the
 //! rail's order, the manifest inside the view names the tab.
 
+mod components;
+pub use components::{Component, Components};
+
 use std::path::{Path, PathBuf};
 
 use abi::BlobId;
@@ -438,8 +441,9 @@ async fn arrived(blobs: &mut noded_client::BlobsStream, code: &BlobId) -> Result
 /// (mmap's to the block's size, trim's to twice that) for the whole
 /// process, for good. A map is the file's own pages, given back whole when
 /// it goes.
+#[derive(Clone)]
 pub struct Blob {
-    held: Held,
+    held: std::sync::Arc<Held>,
     range: std::ops::Range<usize>,
 }
 
@@ -460,7 +464,7 @@ impl Blob {
         let map = unsafe { memmap2::Mmap::map(&file) }?;
         Ok(Self {
             range: 0..map.len(),
-            held: Held::Mapped(map, path.to_owned()),
+            held: std::sync::Arc::new(Held::Mapped(map, path.to_owned())),
         })
     }
 
@@ -470,7 +474,7 @@ impl Blob {
         let map = unsafe { memmap2::Mmap::map(file) }?;
         Ok(Self {
             range: 0..map.len(),
-            held: Held::Unnamed(map),
+            held: std::sync::Arc::new(Held::Unnamed(map)),
         })
     }
 
@@ -496,7 +500,7 @@ impl Blob {
     pub fn code(&self) -> Code<'_> {
         Code {
             bytes: self,
-            file: match &self.held {
+            file: match &*self.held {
                 Held::Mapped(_, path) => Some((path, self.range.start as u64)),
                 Held::Unnamed(_) | Held::Read(_) => None,
             },
@@ -508,7 +512,7 @@ impl From<Vec<u8>> for Blob {
     fn from(bytes: Vec<u8>) -> Self {
         Self {
             range: 0..bytes.len(),
-            held: Held::Read(bytes),
+            held: std::sync::Arc::new(Held::Read(bytes)),
         }
     }
 }
@@ -517,7 +521,7 @@ impl std::ops::Deref for Blob {
     type Target = [u8];
 
     fn deref(&self) -> &[u8] {
-        match &self.held {
+        match &*self.held {
             Held::Mapped(map, _) | Held::Unnamed(map) => &map[self.range.clone()],
             Held::Read(bytes) => &bytes[self.range.clone()],
         }
@@ -946,18 +950,19 @@ mod tests {
         assert_eq!(node.requests.load(Ordering::SeqCst), 1);
     }
 
-    struct Served {
+    pub(super) struct Served {
         blobs: Vec<(BlobId, Vec<u8>)>,
         hold: (&'static str, BlobId),
         cut: bool,
         holding: tokio::sync::Notify,
         streamed: tokio::sync::Notify,
         release: tokio::sync::Semaphore,
-        asked: std::sync::Mutex<Vec<(&'static str, Vec<BlobId>)>>,
+        pub(super) asked: std::sync::Mutex<Vec<(&'static str, Vec<BlobId>)>>,
+        pub(super) ranges: std::sync::Mutex<Vec<Vec<(BlobId, u64, u64)>>>,
     }
 
     impl Served {
-        async fn serving(
+        pub(super) async fn serving(
             blobs: &[(BlobId, Vec<u8>)],
             hold: (&'static str, BlobId),
             cut: bool,
@@ -970,6 +975,7 @@ mod tests {
                 streamed: tokio::sync::Notify::new(),
                 release: tokio::sync::Semaphore::new(0),
                 asked: std::sync::Mutex::new(Vec::new()),
+                ranges: std::sync::Mutex::new(Vec::new()),
             });
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let client = RpcClient::new(format!("http://{}", listener.local_addr().unwrap()));
@@ -1002,6 +1008,30 @@ mod tests {
                     }
                 }
                 reader.read_exact(&mut body).await.unwrap();
+            }
+            if line.split(' ').nth(1) == Some("/v1/blobs/ranges") {
+                let ranges: Vec<(BlobId, u64, u64)> = abi::decode(&body).unwrap();
+                self.ranges.lock().unwrap().push(ranges.clone());
+                let mut reply = (ranges.len() as u32).to_le_bytes().to_vec();
+                for (code, offset, len) in ranges {
+                    let Some((_, framed)) = self.blobs.iter().find(|(id, _)| *id == code) else {
+                        reply.push(0);
+                        continue;
+                    };
+                    let start = framed.iter().position(|byte| *byte == 0).unwrap() + 1;
+                    let bytes = &framed[start..];
+                    reply.push(1);
+                    reply.extend_from_slice(&bytes[offset as usize..(offset + len) as usize]);
+                }
+                stream
+                    .write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n")
+                    .await
+                    .unwrap();
+                if let (true, 1) = (self.cut, self.ranges.lock().unwrap().len()) {
+                    reply.truncate(reply.len().saturating_sub(2));
+                }
+                stream.write_all(&reply).await.unwrap();
+                return;
             }
             let streams = line.split(' ').nth(1) == Some(route::BLOBS);
             let (route, ids): (&'static str, Vec<BlobId>) = match streams {
@@ -1046,7 +1076,7 @@ mod tests {
         }
     }
 
-    fn framed(body: &str) -> (BlobId, Vec<u8>) {
+    pub(super) fn framed(body: &str) -> (BlobId, Vec<u8>) {
         let framed = format!("blob {}\0{body}", body.len()).into_bytes();
         (blob::id_of(abi::HashKind::Sha256, &framed).unwrap(), framed)
     }

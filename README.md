@@ -175,11 +175,19 @@ mkdir -p /tmp/ducktape && tar xzf /tmp/ducktape.tar.gz -C /tmp/ducktape
 
 - **Connect.** A node URL. `/v1/status` answers the network the node serves
   and the contract it speaks; the app refuses a contract it does not know.
-- **Roster → views.** `/v1/programs` lists every program and its code blob.
-  A program that ships a view carries it inside that blob as the
-  `ducktape.view` custom section; the app reads it out, compiles it and
-  seats it. The roster's order is the rail's order; a view's manifest names
-  its tab. A program without the section is left off the rail.
+- **Roster → views.** The programs role supplies the roster and `Sections`
+  metadata. By default the app trusts the selected node and requests only
+  `ducktape.view` and needed `ducktape.notify` body ranges in one streaming
+  request, resuming a cut at its received offset. The raw section cache is
+  isolated by chain and node; compiled views are keyed by actual view bytes.
+  Phone join and Account, and desktop Settings → Networks, offer **Verify
+  everything**. It is saved per chain and node, off for a new node. When on,
+  full framed blobs are hash-checked before sections are extracted; raw
+  trusted sections never satisfy that read. Bare view blobs are always
+  hash-checked in full. Changing the setting reloads the connection's views
+  and notifiers. A program without a view stays off the rail. Section/range
+  support must be active on the node; unavailable metadata is an error,
+  not a silent full-program download in trust mode.
 - **Relay.** A view asks through the kernel contract (`crates/host/src/runtime/kernel.rs`),
   every method a borsh type in `view_wire::methods`, named `<capability>.<op>`:
   `program.query`/`op.submit`/`program.watch` `Call{target, body}` (`program.watch`: a standing
@@ -267,7 +275,7 @@ tracking are [docs/ax.md](docs/ax.md) and [docs/perf.md](docs/perf.md).
 | `crates/host` | the blind host core the desktop shell and the phone shell share; `src/contract.rs` is the one interface a shell implements (directories, the reader key, banners, OS facts, invite minting) |
 | `crates/view-runner` | the contract between the host and what runs a view's code (`ViewRunner`, `ViewInstance`, `Landing`, `Fault`), with no runtime or window in it, so a runner depends on it and not on the host; its README holds the rules every runner keeps, and `ducktape_host::contract` re-exports it |
 | `crates/host-web` | the browser's view runner: that contract over the page's own `WebAssembly` through js-sys, each view metered by `crates/view-meter`, tested in headless Chrome (`src/page/tests.rs`) |
-| `crates/host/src/backend/views.rs` | roster → blob → `ducktape.view` section |
+| `crates/host/src/backend/views.rs` | roster → connection-owned view/notifier components and verified blobs |
 | `crates/host/src/backend/session.rs` | the seated key (any `noded_client::Signer`), its frames, preferences |
 | `crates/host/src/backend/live.rs`, `crates/host/src/runtime/kernel/live.rs` | the live session with the node's relay (core's `live-wire`: QUIC, or the websocket) and the `live.*` methods over it |
 | `crates/host/src/runtime.rs`, `runtime/` | the wasm view runtime: seats, loads, swaps, the kernel relay |
@@ -286,7 +294,7 @@ continues to stream framed full blobs.
 
 ## Dependency line
 
-`duck://duckpond-725bcad1/forge/programs` (rev `2f27bba4caf3a583edae6d6fd88058a4fc467628`): `view-wire`, `program`, `ducklink`, `design`, `describe`, `identity`, `valset`, `programs`, `blobs`, `files`.
+`duck://duckpond-725bcad1/forge/programs` (rev `70943737eb0cbcd7e7be016d2f2bdaf884cb2141`): `view-wire`, `program`, `ducklink`, `design`, `describe`, `identity`, `valset`, `programs`, `blobs`, `files`.
 `duck://duckpond-725bcad1/forge/core` (rev `fb89bfdcf86ebdd4bd780f84b1272fc272c1beb8`, the rev that programs rev pins): `abi`, `blob`, `keyscheme`, `ducktape-home`, `keystore`, `live-wire`.
 `duck://duckpond-725bcad1/forge/gpui-pre` (rev `01774a9f8ea7564b7703fdc4c980673069e1ad9b`: the rev that programs rev pins, eef11e96, plus the Android host's `wrap_platform`, which the AX door wraps the phone's platform through): `gpui-pre` and the crates it patches.
 
