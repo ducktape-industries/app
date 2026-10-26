@@ -1,14 +1,15 @@
-//! The browser's services: kept files in IndexedDB, a WebCrypto device key, the page's banners, and a throwaway key that
-//! signs queries.
+//! The browser's services: kept files in IndexedDB, a WebCrypto device key, the page's banners, its file dialogs, and
+//! a throwaway key that signs queries.
 
 mod banners;
 pub mod disk;
+mod files;
 mod key;
 
 pub use banners::{ask_for_banners, hear};
 use ducktape_host::contract::{
-    Banners, Dirs, KeyLevel, KeyRefusal, KeyStorage, Limits, MintInvite, OsFacts, OsServices,
-    Preload, Secrets,
+    Banners, Dirs, Files, KeyLevel, KeyRefusal, KeyStorage, Limits, MintInvite, OsFacts,
+    OsServices, Preload, Secrets,
 };
 use ducktape_host::runtime::Answered;
 use std::path::PathBuf;
@@ -103,6 +104,9 @@ impl OsServices for WebOs {
 
     fn banners(&self) -> &dyn Banners {
         &banners::WebBanners
+    }
+    fn files(&self) -> Option<&dyn Files> {
+        Some(&files::WebFiles)
     }
 
     fn facts(&self) -> OsFacts {
