@@ -67,6 +67,24 @@ async fn a_blobs_answer_reads_each_blob_in_order() {
 }
 
 #[wasm_bindgen_test]
+async fn raw_ranges_stream_without_blob_frames() {
+    let answer = [3u32.to_le_bytes().to_vec(), vec![1, b'a', b'b', 0, 1]].concat();
+    let mut ranges = answering(&answer)
+        .blob_ranges_stream(&[(ID, 7, 2), (ID, 0, 9), (ID, 11, 0)])
+        .await
+        .unwrap();
+    let mut read = Vec::new();
+    while let Some(held) = ranges.next_blob().await.unwrap() {
+        let mut bytes = Vec::new();
+        while let Some(piece) = ranges.piece().await.unwrap() {
+            bytes.extend_from_slice(&piece);
+        }
+        read.push(held.then_some(bytes));
+    }
+    assert_eq!(read, [Some(b"ab".to_vec()), None, Some(Vec::new())]);
+}
+
+#[wasm_bindgen_test]
 async fn a_read_gives_up_on_a_node_that_says_nothing() {
     let deadlines = |connect, idle| Net::new(Some((connect, idle)));
     let silent = Client {

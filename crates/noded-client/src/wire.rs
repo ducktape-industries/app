@@ -42,6 +42,7 @@ pub mod route {
     /// The UDP port the node takes live sessions on (`live_wire::PORT_ROUTE`).
     pub const LIVE_PORT: &str = "/v1/live/port";
     pub const BLOBS: &str = "/v1/blobs";
+    pub const BLOBS_RANGES: &str = "/v1/blobs/ranges";
     pub const WATCH: &str = "/v1/watch";
 }
 

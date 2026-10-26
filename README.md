@@ -276,6 +276,14 @@ tracking are [docs/ax.md](docs/ax.md) and [docs/perf.md](docs/perf.md).
 | `src/shell.rs`, `shell/` | the native chrome: the app's state as entities (`shell/entities/`, each written by its own methods) and each window's root with its layers (`shell/layers/`: launcher, menu bar, panes, dialogs, footer) |
 | `src/ui/layout.rs`, `src/shell/entities/{desk,windows}.rs` | panes floating on the desk, popped out into their own windows and back |
 
+The shared client exposes `blob_ranges_stream(&[(BlobId, offset, length)])` for
+`POST /v1/blobs/ranges`. It streams raw blob-body slices in request order,
+including missing and empty records. Lengths come from the request rather
+than frame headers; these slices are not hash-verified full blobs. Completed
+records and received pieces remain available when a later read cuts. Callers
+own cache/trust policy and any resumption offset. Existing `blobs_stream`
+continues to stream framed full blobs.
+
 ## Dependency line
 
 `duck://duckpond-725bcad1/forge/programs` (rev `2abf17466319bfbf232c2a0284bf09d618e0be27`): `view-wire`, `program`, `ducklink`, `design`, `describe`, `identity`, `valset`, `programs`, `blobs`, `files`.

@@ -373,6 +373,13 @@ impl Client {
         BlobsStream::of(accepted(asked.await?).await?.pieces()).await
     }
 
+    pub async fn blob_ranges_stream(&self, ranges: &[(BlobId, u64, u64)]) -> Result<BlobsStream> {
+        let url = self.url(route::BLOBS_RANGES);
+        let asked = self.reads.post(&url, abi::encode(&ranges.to_vec()));
+        let lengths = ranges.iter().map(|(_, _, length)| *length).collect();
+        BlobsStream::with_lengths(accepted(asked.await?).await?.pieces(), Some(lengths)).await
+    }
+
     /// A blob upload: `frame`, a signed blobs-role `Put` naming each blob's
     /// id, length and kind, then each blob it names, framed
     /// (`kind len\0body`), in its order, sent as `blobs` yields them, so
@@ -562,17 +569,33 @@ pub struct BlobsStream {
     buffered: Bytes,
     blobs: usize,
     left: usize,
+    lengths: Option<std::collections::VecDeque<u64>>,
 }
 
 impl BlobsStream {
     async fn of(chunks: rt::BoxStream<'static, Result<Bytes>>) -> Result<Self> {
+        Self::with_lengths(chunks, None).await
+    }
+
+    async fn with_lengths(
+        chunks: rt::BoxStream<'static, Result<Bytes>>,
+        lengths: Option<std::collections::VecDeque<u64>>,
+    ) -> Result<Self> {
         let mut blobs = BlobsStream {
             chunks,
             buffered: Bytes::new(),
             blobs: 0,
             left: 0,
+            lengths,
         };
         blobs.blobs = u32::from_le_bytes(blobs.head::<4>().await?) as usize;
+        let wrong_count = blobs
+            .lengths
+            .as_ref()
+            .is_some_and(|lengths| lengths.len() != blobs.blobs);
+        if wrong_count {
+            return Err(undecoded("range answer count differs from the request"));
+        }
         Ok(blobs)
     }
 
@@ -585,10 +608,19 @@ impl BlobsStream {
             };
         }
         self.blobs -= 1;
+        let length = self
+            .lengths
+            .as_mut()
+            .and_then(|lengths| lengths.pop_front());
         match self.head::<1>().await? {
             [0] => Ok(Some(false)),
             [1] => {
-                self.left = u32::from_le_bytes(self.head::<4>().await?) as usize;
+                self.left = match length {
+                    Some(length) => usize::try_from(length).map_err(|_| {
+                        undecoded("range length exceeds this platform's address space")
+                    })?,
+                    None => u32::from_le_bytes(self.head::<4>().await?) as usize,
+                };
                 Ok(Some(true))
             }
             _ => Err(undecoded("the blobs answer did not decode")),
@@ -1019,3 +1051,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(all(test, not(target_family = "wasm")))]
+mod range_tests;
