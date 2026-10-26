@@ -1494,7 +1494,6 @@ fn an_identity_key_op_waits_for_the_person_and_cancel_refuses_it() {
         Mode::Answer(b"not a status".to_vec()),
     )]);
     view.connection = super::super::Connection {
-        components: None,
         client: Some(node.node.client.clone()),
         network: node.node.network.clone(),
         chain: "test-network#1".into(),
@@ -1613,7 +1612,6 @@ fn a_views_op_to_a_role_waits_for_the_targets_own_words() {
         Mode::Answer(b"not a status".to_vec()),
     )]);
     view.connection = super::super::Connection {
-        components: None,
         client: Some(node.node.client.clone()),
         network: node.node.network.clone(),
         chain: "test-network#1".into(),

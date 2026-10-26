@@ -29,7 +29,6 @@ pub(super) struct Connection {
     pub(super) chain: String,
     pub(super) rev: u64,
     pub(super) live: Option<Arc<dyn crate::backend::live::Session>>,
-    pub(super) components: Option<Arc<crate::backend::views::Components>>,
     pub(super) on: On,
 }
 
@@ -84,7 +83,6 @@ impl Network {
                 chain: String::new(),
                 rev: 0,
                 live: None,
-                components: None,
                 on: On(std::sync::Weak::new()),
             }),
             roster: Roster::default(),
@@ -114,11 +112,6 @@ impl Network {
         connection.network = network.to_owned();
         connection.chain = chain.to_owned();
         connection.live = Some(crate::backend::live::session(client));
-        connection.components = Some(Arc::new(crate::backend::views::Components::new(
-            client.clone(),
-            chain,
-            crate::backend::load_verification(chain, client.endpoint()),
-        )));
         connection.clone()
     }
 
@@ -688,19 +681,6 @@ pub(super) async fn read_roster(
             return None;
         }
     };
-    if let Some(components) = &asked_of.components {
-        let refreshed = components
-            .refresh(
-                &asked_of.network,
-                &*crate::backend::query_signer(&asked_of.network),
-            )
-            .await;
-        if let Err(error) = refreshed {
-            tracing::warn!(target: "ducktape::app", %error, "the node's component index was not read");
-            roster.bound().due = Due::Unknown;
-            return None;
-        }
-    }
     let scheduled = crate::backend::views::next_scheduled(
         client,
         &asked_of.network,
@@ -852,7 +832,13 @@ pub(super) async fn read_roster(
         loads.sort_by_key(|load| names.iter().position(|name| *name == load.program));
         loads
     };
-    super::seat::read_ahead(loads);
+    let (claimed, preloads): (Vec<Load>, Vec<Load>) = loads
+        .into_iter()
+        .partition(|load| lock(&load.seat).instance != 0);
+    for load in claimed {
+        queue(load);
+    }
+    super::seat::read_ahead(preloads);
     Some(programs)
 }
 

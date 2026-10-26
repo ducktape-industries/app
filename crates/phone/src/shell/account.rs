@@ -210,28 +210,6 @@ pub fn tab(
     );
     let switch = opens(switch, "Switch network…")
         .on_click(cx.listener(|root, _, window, cx| root.show_switch(window, cx)));
-    let verified = session.verify_everything;
-    let verification = session.connected.then(|| {
-        row(
-            "account/verification",
-            "icons/server.svg",
-            "Verify everything",
-            Some(caption(
-                "On: download and check full programs. Off: trust this node and load views only.",
-                palette,
-            )),
-            palette,
-        )
-        .control(Role::Switch, "Verify everything")
-        .aria_toggled(verified.into())
-        .active(|style| style.opacity(look::PRESSED))
-        .child(toggle(verified, palette))
-        .on_click(cx.listener(move |root, _, _, cx| {
-            root.shared
-                .session
-                .update(cx, |session, cx| session.set_verification(!verified, cx));
-        }))
-    });
     let on = shared.prefs.read(cx).get().debug;
     let debug = row(
         "account/debug",
@@ -281,7 +259,6 @@ pub fn tab(
                 .child(share_log)
                 .child(about::section("Network", None, palette))
                 .child(network)
-                .children(verification)
                 .child(switch)
                 .child(about::section("Appearance", None, palette))
                 .child(appearance(shared, palette, cx))
@@ -353,7 +330,7 @@ fn appearance(shared: &Shared, palette: Palette, cx: &mut Context<Root>) -> Div 
         )
 }
 
-pub(super) fn toggle(on: bool, palette: Palette) -> Div {
+fn toggle(on: bool, palette: Palette) -> Div {
     let ground = match on {
         true => palette.primary(),
         false => palette.border_strong(),

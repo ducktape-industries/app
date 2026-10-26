@@ -195,30 +195,9 @@ pub fn memory_bounds() -> MemoryBounds {
     *BOUNDS.get_or_init(load_memory_bounds)
 }
 
-pub fn load_verification(chain: &str, node: &str) -> bool {
-    read_prefs().unwrap_or_default()["verification"][chain][node]
-        .as_bool()
-        .unwrap_or(false)
-}
-
-pub fn save_verification(chain: &str, node: &str, verified: bool) -> bool {
-    edit_prefs(|prefs| prefs["verification"][chain][node] = verified.into())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn verification_defaults_to_trust_and_is_scoped_to_chain_and_node() {
-        assert!(!load_verification("trust-a#one", "https://a"));
-        assert!(save_verification("trust-a#one", "https://a", true));
-        assert!(load_verification("trust-a#one", "https://a"));
-        assert!(!load_verification("trust-a#one", "https://b"));
-        assert!(!load_verification("trust-a#two", "https://a"));
-        assert!(save_verification("trust-a#one", "https://a", false));
-        assert!(!load_verification("trust-a#one", "https://a"));
-    }
 
     #[test]
     fn memory_bounds_read_each_key_and_keep_the_default_for_a_missing_one() {

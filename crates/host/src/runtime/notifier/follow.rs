@@ -175,28 +175,21 @@ impl Set {
     }
 
     async fn read(&self) {
-        let connection = lock(&self.network.connection).clone();
-        let Some(client) = connection.client else {
+        let (client, network) = {
+            let connection = lock(&self.network.connection);
+            (connection.client.clone(), connection.network.clone())
+        };
+        let Some(client) = client else {
             return;
         };
-        let network = connection.network;
         let reader = crate::contract::os().reader();
-        let programs = match crate::backend::views::programs(&client, &network, &*reader).await {
-            Ok(programs) => programs,
+        match crate::backend::views::programs(&client, &network, &*reader).await {
+            Ok(programs) => *self.network.roster.lock() = programs,
             Err(error) => {
                 tracing::debug!(target: "ducktape::app", %error, network, "a followed network's programs were not listed");
                 return;
             }
-        };
-        let indexed = match connection.components {
-            Some(components) => components.refresh(&network, &*reader).await,
-            None => Ok(()),
-        };
-        if let Err(error) = indexed {
-            tracing::debug!(target: "ducktape::app", %error, network, "a followed network's components were not indexed");
-            return;
         }
-        *self.network.roster.lock() = programs;
         self.reconcile();
         let unknown = lock(&self.account).is_none();
         if unknown && let Some(account) = account_of(&client, &network, &self.key).await {
@@ -349,15 +342,11 @@ impl Set {
         account: Option<u64>,
     ) -> Arc<Self> {
         let own = Network::new(true);
-        match client {
-            Some(client) => {
-                own.take(&client, &network, &chain);
-            }
-            None => {
-                let mut connection = lock(&own.connection);
-                connection.network = network;
-                connection.chain = chain;
-            }
+        {
+            let mut connection = lock(&own.connection);
+            connection.client = client;
+            connection.network = network;
+            connection.chain = chain;
         }
         let recipient = Recipient {
             session: tokio::sync::watch::channel(None).0,

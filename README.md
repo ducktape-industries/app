@@ -175,19 +175,11 @@ mkdir -p /tmp/ducktape && tar xzf /tmp/ducktape.tar.gz -C /tmp/ducktape
 
 - **Connect.** A node URL. `/v1/status` answers the network the node serves
   and the contract it speaks; the app refuses a contract it does not know.
-- **Roster → views.** The programs role supplies the roster and `Sections`
-  metadata. By default the app trusts the selected node and requests only
-  `ducktape.view` and needed `ducktape.notify` body ranges in one streaming
-  request, resuming a cut at its received offset. The raw section cache is
-  isolated by chain and node; compiled views are keyed by actual view bytes.
-  Phone join and Account, and desktop Settings → Networks, offer **Verify
-  everything**. It is saved per chain and node, off for a new node. When on,
-  full framed blobs are hash-checked before sections are extracted; raw
-  trusted sections never satisfy that read. Bare view blobs are always
-  hash-checked in full. Changing the setting reloads the connection's views
-  and notifiers. A program without a view stays off the rail. Section/range
-  support must be active on the node; unavailable metadata is an error,
-  not a silent full-program download in trust mode.
+- **Roster → views.** `/v1/programs` lists every program and its code blob.
+  A program that ships a view carries it inside that blob as the
+  `ducktape.view` custom section; the app reads it out, compiles it and
+  seats it. The roster's order is the rail's order; a view's manifest names
+  its tab. A program without the section is left off the rail.
 - **Relay.** A view asks through the kernel contract (`crates/host/src/runtime/kernel.rs`),
   every method a borsh type in `view_wire::methods`, named `<capability>.<op>`:
   `program.query`/`op.submit`/`program.watch` `Call{target, body}` (`program.watch`: a standing
@@ -278,7 +270,7 @@ tracking are [docs/ax.md](docs/ax.md) and [docs/perf.md](docs/perf.md).
 | `crates/host` | the blind host core the desktop shell and the phone shell share; `src/contract.rs` is the one interface a shell implements (directories, the reader key, banners, OS facts, invite minting) |
 | `crates/view-runner` | the contract between the host and what runs a view's code (`ViewRunner`, `ViewInstance`, `Landing`, `Fault`), with no runtime or window in it, so a runner depends on it and not on the host; its README holds the rules every runner keeps, and `ducktape_host::contract` re-exports it |
 | `crates/host-web` | the browser's view runner: that contract over the page's own `WebAssembly` through js-sys, each view metered by `crates/view-meter`, tested in headless Chrome (`src/page/tests.rs`) |
-| `crates/host/src/backend/views.rs` | roster → connection-owned view/notifier components and verified blobs |
+| `crates/host/src/backend/views.rs` | roster → blob → `ducktape.view` section |
 | `crates/host/src/backend/session.rs` | the seated key (any `noded_client::Signer`), its frames, preferences |
 | `crates/host/src/backend/live.rs`, `crates/host/src/runtime/kernel/live.rs` | the live session with the node's relay (core's `live-wire`: QUIC, or the websocket) and the `live.*` methods over it |
 | `crates/voice-call`, `crates/host/src/runtime/kernel/voice.rs` | a view's voice call (`voice.*`, feature `call`): `crates/voice-call` runs one WebRTC call (str0m: ICE, DTLS on the app's aws-lc-rs, SRTP, one SCTP text channel) on a thread of its own, the offer made there and the answer handed in; `kernel/voice.rs` answers the methods and bridges the app's one voice I/O (`ducktape_av::voice`), the microphone encoded as Opus into the call and its audio onto the speaker, the microphone released while muted or not yet connected; dropping `voice.open` hangs up |

@@ -24,7 +24,6 @@ use ducktape_host::text_input::TextInput;
 use gpui_kit::base::input::InputMode;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Sizable as _, spinner::Spinner};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Autocapitalize, ClipboardItem, Context, Div, Entity,
     EventEmitter, Focusable as _, FontWeight, HighlightStyle, InteractiveElement as _, IntoElement,
@@ -393,39 +392,7 @@ impl Join {
         if !busy {
             connect = connect.on_click(cx.listener(|this, _, _, cx| this.go(cx)));
         }
-        let verified = session.join_verify;
-        let verification = div()
-            .id("join/verification")
-            .control(Role::Switch, "Verify everything")
-            .aria_toggled(verified.into())
-            .aria_disabled(busy)
-            .flex()
-            .items_center()
-            .gap(px(look::gap::SM))
-            .child(
-                div()
-                    .flex_1()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        look::text(look::SECONDARY, FontWeight::MEDIUM, palette.foreground())
-                            .child("Verify everything"),
-                    )
-                    .child(
-                        look::text(look::CAPTION, FontWeight::NORMAL, palette.muted()).child(
-                            "On: check full programs. Off: trust this node and load views only.",
-                        ),
-                    ),
-            )
-            .child(super::account::toggle(verified, palette))
-            .when(!busy, |row| {
-                row.on_click(cx.listener(move |this, _, _, cx| {
-                    this.shared.session.update(cx, |session, cx| {
-                        session.set_join_verification(!verified, cx)
-                    });
-                }))
-            });
-        top = top.child(verification).child(connect.w_full());
+        top = top.child(connect.w_full());
         if busy && !switching {
             top = top.child(
                 div().flex().justify_center().child(
