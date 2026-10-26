@@ -784,6 +784,9 @@ impl OverlayLayer {
             automatic,
             ink,
         ));
+        if let Some(size) = shown.download_size {
+            rows.push(line("Download size", size, ink));
+        }
         let said = match shown.checked {
             Some(checked) => format!("{} · {checked}", shown.status),
             None => shown.status,

@@ -189,6 +189,7 @@ fn settings_updates_reads_the_channel_the_status_and_the_restart(cx: &mut TestAp
         channel: crate::update::Channel::Nightly,
         automatic: true,
         status: "0.1.0+abc1234 is ready: it takes over at the next start".into(),
+        download_size: None,
         restart: true,
         update_now: false,
         checked: Some("checked at 14:05".into()),
@@ -240,6 +241,7 @@ fn settings_updates_off_names_what_is_newer_and_offers_update_now(cx: &mut TestA
         channel: crate::update::Channel::Stable,
         automatic: false,
         status: "0.1.0+abc1234 is available: it is not installed".into(),
+        download_size: Some("123.4 MB".into()),
         restart: false,
         update_now: true,
         checked: None,
@@ -253,6 +255,8 @@ fn settings_updates_off_names_what_is_newer_and_offers_update_now(cx: &mut TestA
         &[
             "Update automatically",
             "0.1.0+abc1234 is available: it is not installed",
+            "Download size",
+            "123.4 MB",
         ],
     );
     let controls: Vec<(String, String)> = nodes
@@ -284,6 +288,7 @@ fn settings_updates_says_a_check_runs(cx: &mut TestAppContext) {
         channel: crate::update::Channel::Stable,
         automatic: true,
         status: "Up to date".into(),
+        download_size: None,
         restart: false,
         update_now: false,
         checked: None,

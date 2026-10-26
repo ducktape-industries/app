@@ -59,6 +59,9 @@ keeps itself up to date from there; Settings › Updates picks the channel.
 Its "Update automatically" switch (on unless turned off) stops that: off,
 the app still checks and says what is newer, but downloads and installs
 nothing until you press Update now there.
+Updates shows the compressed archive's total download size for your platform
+beside an available update and while downloading. This is not the installed
+app's disk footprint or the bytes remaining on a resumed download.
 For nightly, read `nightly.json` instead of `stable.json` below.
 
 Releases carry the web view (CEF), which draws web pages and artifacts in

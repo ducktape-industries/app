@@ -1,0 +1,87 @@
+use super::*;
+use ducktape_updater::{Downloading, Idle};
+
+fn reading() -> Reading {
+    Reading {
+        phase: Phase::Idle(Idle {
+            current: Sha::ZERO,
+            previous: None,
+            pinned_sequence: 1,
+        }),
+        channel: Channel::Stable,
+        banner: None,
+        rolled_back: None,
+        checked: None,
+    }
+}
+
+#[test]
+fn offered_size_is_visible_only_for_the_accepted_channel() {
+    let mut reading = reading();
+    assert_eq!(
+        Shown::of(Channel::Stable, false, &reading).download_size,
+        None
+    );
+    reading.banner = Some(UpdateBanner::Available {
+        offered: Sha::digest(b"archive"),
+        display: "next".into(),
+        size: 123_400_000,
+    });
+    let shown = Shown::of(Channel::Stable, false, &reading);
+    assert_eq!(shown.download_size.as_deref(), Some("123.4 MB"));
+    assert!(shown.update_now);
+    assert_eq!(
+        Shown::of(Channel::Nightly, false, &reading).download_size,
+        None
+    );
+    reading.banner = Some(UpdateBanner::Refused(ManifestRefusal::SequenceNotNewer));
+    assert_eq!(
+        Shown::of(Channel::Stable, false, &reading).download_size,
+        None
+    );
+}
+
+#[test]
+fn downloading_shows_the_archive_total_for_manual_and_automatic_updates() {
+    let mut reading = reading();
+    reading.phase = Phase::Downloading(Downloading {
+        current: Sha::ZERO,
+        previous: None,
+        pinned_sequence: 1,
+        target: Sha::digest(b"archive"),
+        size: 1_250_000_000,
+        sequence: 2,
+        display: "next".into(),
+        channel: "stable".into(),
+        successor_key: None,
+        asked: false,
+    });
+    for automatic in [false, true] {
+        let shown = Shown::of(Channel::Stable, automatic, &reading);
+        assert_eq!(shown.download_size.as_deref(), Some("1.2 GB"));
+        assert_eq!(shown.status, "Downloading next");
+        assert!(!shown.update_now);
+    }
+}
+
+#[test]
+fn download_sizes_use_decimal_units_and_preserve_known_zero() {
+    let mut reading = reading();
+    for (size, expected) in [
+        (0, "0 bytes"),
+        (999, "999 bytes"),
+        (1_000, "1.0 kB"),
+        (1_000_000, "1.0 MB"),
+        (1_000_000_000, "1.0 GB"),
+    ] {
+        reading.banner = Some(UpdateBanner::Available {
+            offered: Sha::digest(b"archive"),
+            display: "next".into(),
+            size,
+        });
+        assert_eq!(
+            download_size(Channel::Stable, &reading).as_deref(),
+            Some(expected)
+        );
+    }
+}

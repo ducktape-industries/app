@@ -311,6 +311,7 @@ pub enum UpdateBanner {
     Available {
         offered: Sha,
         display: String,
+        size: u64,
     },
     /// The manifest named nothing newer than what runs.
     UpToDate,

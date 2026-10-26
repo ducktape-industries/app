@@ -767,6 +767,7 @@ pub(super) fn note_banner(banner: &UpdateBanner) {
         UpdateBanner::Available {
             offered,
             display: release,
+            ..
         } => info!(target: TARGET, event = "app_update_available", %offered, %release),
         UpdateBanner::UpToDate => debug!(target: TARGET, event = "app_update_up_to_date"),
         UpdateBanner::Refused(ManifestRefusal::SequenceNotNewer) => {
@@ -799,6 +800,7 @@ pub(crate) struct Shown {
     pub(crate) channel: Channel,
     pub(crate) automatic: bool,
     pub(crate) status: String,
+    pub(crate) download_size: Option<String>,
     pub(crate) restart: bool,
     pub(crate) update_now: bool,
     pub(crate) checked: Option<String>,
@@ -855,12 +857,31 @@ impl Shown {
             channel: chosen,
             automatic,
             status: status(chosen, reading),
+            download_size: download_size(chosen, reading),
             restart,
             update_now,
             checked: last_check(chosen, reading),
             checking: CHECKING.load(Ordering::SeqCst),
         }
     }
+}
+
+fn download_size(chosen: Channel, reading: &Reading) -> Option<String> {
+    let size = match &reading.phase {
+        Phase::Downloading(downloading) => downloading.size,
+        Phase::Idle(_) if chosen == reading.channel => match &reading.banner {
+            Some(UpdateBanner::Available { size, .. }) => *size,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let units = [(1_000_000_000, "GB"), (1_000_000, "MB"), (1_000, "kB")];
+    for (bytes, unit) in units {
+        if size >= bytes {
+            return Some(format!("{:.1} {unit}", size as f64 / bytes as f64));
+        }
+    }
+    Some(format!("{size} bytes"))
 }
 
 fn title(channel: Channel) -> &'static str {
@@ -935,3 +956,7 @@ pub(super) fn clock(wall: i64) -> String {
     let local = (wall + crate::runtime::local_offset(wall)).rem_euclid(86_400);
     format!("{:02}:{:02}", local / 3_600, local / 60 % 60)
 }
+
+#[cfg(test)]
+#[path = "channel_tests.rs"]
+mod tests;

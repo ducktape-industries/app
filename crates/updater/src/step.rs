@@ -242,6 +242,7 @@ fn offer_newer(idle: Idle, verified: VerifiedManifest, take: Take) -> (Phase, Ve
         let available = UpdateBanner::Available {
             offered: artifact.sha256,
             display: manifest.release.display.clone(),
+            size: artifact.size,
         };
         return banner_only(Phase::Idle(idle), available);
     }
@@ -1245,6 +1246,7 @@ mod tests {
                     vec![Command::Banner(UpdateBanner::Available {
                         offered: sha("b"),
                         display: accepted.display.clone(),
+                        size: accepted.size,
                     })],
                 ),
             },
