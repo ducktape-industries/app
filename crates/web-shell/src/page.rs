@@ -276,6 +276,7 @@ impl Render for Root {
             .font_family(ducktape_host::fonts::FAMILY_UI)
             .children(banner.map(|banner| {
                 div()
+                    .flex_none()
                     .h(px(BANNER_HEIGHT))
                     .w_full()
                     .flex()
@@ -286,6 +287,6 @@ impl Render for Root {
                     .text_color(theme.muted_foreground)
                     .child(banner)
             }))
-            .child(div().w_full().flex_1().children(tree))
+            .child(div().w_full().flex_1().min_h_0().children(tree))
     }
 }

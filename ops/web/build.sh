@@ -15,7 +15,14 @@ wasm-opt -Oz \
   --enable-bulk-memory --enable-mutable-globals --enable-nontrapping-float-to-int \
   --enable-sign-ext --enable-multivalue --enable-reference-types \
   "$out/ducktape_web_shell_bg.wasm" -o "$out/ducktape_web_shell_bg.wasm"
-cp crates/web-shell/www/index.html "$out/"
+wasm=ducktape_web_shell_bg.$(sha256sum "$out/ducktape_web_shell_bg.wasm" | cut -c1-16).wasm
+mv "$out/ducktape_web_shell_bg.wasm" "$out/$wasm"
+sed -i "s#ducktape_web_shell_bg\.wasm#$wasm#g" "$out/ducktape_web_shell.js"
+script=ducktape_web_shell.$(sha256sum "$out/ducktape_web_shell.js" | cut -c1-16).js
+mv "$out/ducktape_web_shell.js" "$out/$script"
+sed "s#/ducktape_web_shell\.js#/$script#" crates/web-shell/www/index.html > "$out/index.html"
+grep -q "/$script" "$out/index.html"
+grep -q "$wasm" "$out/$script"
 find "$out" -type f ! -name '*.br' ! -name '*.gz' | while read -r file; do
   brotli --best --keep "$file"
   gzip --best --keep "$file"
