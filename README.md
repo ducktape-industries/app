@@ -64,8 +64,11 @@ beside an available update and while downloading. This is not the installed
 app's disk footprint or the bytes remaining on a resumed download.
 For nightly, read `nightly.json` instead of `stable.json` below.
 
-Releases carry the web view (CEF), which draws web pages and artifacts in
-place. An artifact is a page from `duck://`: a file, a blob, or a file inside a
+Default desktop builds and releases carry the web view (CEF), which draws web
+pages and artifacts in place. Chromium’s normal GPU selection is enabled; the
+embedded page still reaches GPUI through an off-screen pixel buffer.
+
+An artifact is a page from `duck://`: a file, a blob, or a file inside a
 zip a file holds, read where it lies (`duck://<chain>/files/<path>/site.zip/index.html`,
 and a link ending in a folder, `site.zip/`, reads that folder's `index.html`), so a
 site exported as a zip runs as posted. Where an artifact's own page answers
@@ -265,7 +268,7 @@ The toolchain is pinned in `rust-toolchain.toml`. A fresh Linux machine needs
 git, a C toolchain and the packages CI installs (Ubuntu names):
 
 ```bash
-sudo apt-get install -y pkg-config libclang-dev libasound2-dev \
+sudo apt-get install -y pkg-config cmake ninja-build libclang-dev libasound2-dev \
   libx11-xcb-dev libxkbcommon-dev libxkbcommon-x11-dev \
   libfontconfig1-dev libfreetype6-dev \
   mesa-vulkan-drivers libvulkan1
@@ -273,8 +276,13 @@ sudo apt-get install -y pkg-config libclang-dev libasound2-dev \
 
 The last two are the Vulkan driver a machine with no GPU draws with (a
 container, a CI runner): with no driver the app opens no window and says so
-only in `~/.local/state/ducktape/app.log`. On macOS, Xcode is all the build
-needs.
+only in `~/.local/state/ducktape/app.log`. On macOS, the build needs Xcode, CMake and Ninja.
+`ops/cef-tools-macos.sh <dir>` fetches the pinned CMake and Ninja used by the
+release build and prints their binary directories for `PATH`.
+
+CEF is included without extra feature flags. To build the desktop without CEF
+while retaining calls, use `--no-default-features --features av,call`; web and
+artifact pieces then show links and HTTPS opens in the system browser.
 
 `cargo fmt --all -- --check`,
 `cargo clippy --locked --workspace --tests --no-deps -- -D warnings` (and again

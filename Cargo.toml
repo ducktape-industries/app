@@ -93,11 +93,6 @@ perf-deep = ["gpui-kit/profiler", "ducktape-host/perf-deep"]
 # (crates/host/src/ax) and its `ducktape-app ax` client. A default build
 # compiles none of it: DUCKTAPE_AX_DOOR does nothing there.
 ax-door = ["ducktape-host/ax-door"]
-# The web view: a view whose manifest declares `web` draws pages through CEF
-# off-screen rendering (`crates/host/src/render/web.rs`, `crates/web`), and
-# https links open in it. A default build compiles none of CEF and links no
-# libcef: a web or artifact piece is its address as a link, and https links go
-# to the system browser.
 web = ["ducktape-host/web"]
 # The camera and the microphone: a view whose manifest declares `camera`
 # or `microphone` draws its pieces with a real device
@@ -114,7 +109,7 @@ av = ["ducktape-host/av", "dep:ducktape-av", "ducktape-av/capture"]
 # fetched onto this machine by `src/backend/openh264.rs` and switched in
 # Settings › About. libopus is built from its vendored source.
 call = ["av", "ducktape-host/call", "dep:ducktape-av", "dep:bzip2", "ducktape-av/call"]
-default = ["av", "call"]
+default = ["av", "call", "web"]
 
 [dependencies]
 # the blind host core, shared with the phone

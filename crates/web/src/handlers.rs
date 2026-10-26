@@ -210,10 +210,7 @@ wrap_app! {
             command_line: Option<&mut CommandLine>,
         ) {
             let Some(line) = command_line else { return };
-            // off-screen pages paint in software: no GPU process
-            for switch in ["disable-gpu", "disable-gpu-compositing", "noerrdialogs"] {
-                line.append_switch(Some(&switch.into()));
-            }
+            line.append_switch(Some(&"noerrdialogs".into()));
         }
 
         fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
@@ -697,3 +694,6 @@ wrap_client! {
         }
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests;
