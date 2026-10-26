@@ -45,9 +45,18 @@ pub(crate) fn owners() -> Vec<Owned> {
             _ => {}
         }
     }
-    for (owned, code) in crate::memory::tracked() {
+    for (mut owned, code) in crate::memory::tracked() {
         if let Some(hash) = code {
-            named.entry(hash).or_insert_with(|| owned.name.clone());
+            match owned.group {
+                Group::PreparedCode => {
+                    if let Some(program) = named.get(&hash) {
+                        owned.name = format!("{program} · {}", owned.name);
+                    }
+                }
+                _ => {
+                    named.entry(hash).or_insert_with(|| owned.name.clone());
+                }
+            }
         }
         owners.push(owned);
     }
@@ -73,6 +82,35 @@ pub(crate) fn owners() -> Vec<Owned> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prepared_buffers_use_the_program_name_without_becoming_clean_code() {
+        let network = Network::new(false);
+        let seat = Mounted::seat();
+        let mut view = crate::runtime::kernel::tests::view();
+        let hash = [83; 32];
+        view.hash = Some(hash);
+        lock(&seat).slot = Slot::Ready(Box::new(view));
+        lock(&network.seats).insert(("owners-tests-prepared", 8), seat);
+        let buffer = crate::memory::track(
+            Group::PreparedCode,
+            "prepared-buffer".to_owned(),
+            Some(hash),
+        );
+        buffer.set(1234, None);
+        let reading = owners();
+        lock(&network.seats).clear();
+        let owned = reading
+            .iter()
+            .find(|owned| {
+                owned.group == Group::PreparedCode
+                    && owned.name == "owners-tests-prepared · prepared-buffer"
+            })
+            .unwrap();
+        assert_eq!(owned.bytes, 1234);
+        assert_eq!(owned.resident, None);
+        assert!(!owned.clean);
+    }
 
     #[test]
     fn every_networks_views_are_owners() {

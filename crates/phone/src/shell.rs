@@ -3583,16 +3583,17 @@ mod tests {
             (
                 cx.debug_bounds("open/phone-root-test/cost").is_some(),
                 cx.debug_bounds("open/app").is_some(),
+                cx.debug_bounds("open/native").is_some(),
                 ducktape_host::perf::on(),
             )
         };
-        assert_eq!(shown(cx), (false, false, false), "off");
+        assert_eq!(shown(cx), (false, false, false, false), "off");
         prefs.update(cx, |prefs, cx| prefs.set_debug(true, cx));
         run_out(cx);
-        assert_eq!(shown(cx), (true, true, true), "on");
+        assert_eq!(shown(cx), (true, true, true, true), "on");
         prefs.update(cx, |prefs, cx| prefs.set_debug(false, cx));
         run_out(cx);
-        assert_eq!(shown(cx), (false, false, false), "off again");
+        assert_eq!(shown(cx), (false, false, false, false), "off again");
     }
 
     /// Back on Switch network closes an alert over it first, then the

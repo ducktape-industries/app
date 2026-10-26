@@ -17,15 +17,23 @@ pub(crate) struct Code {
     view_bytes: u64,
     bytes: Mutex<Arc<[u8]>>,
     unloaded: AtomicBool,
+    memory: Arc<ducktape_host::memory::Gauge>,
 }
 
 impl Code {
-    pub(crate) fn new(name: String, view_bytes: u64, bytes: Vec<u8>) -> Arc<Self> {
+    pub(crate) fn new(name: String, hash: [u8; 32], view_bytes: u64, bytes: Vec<u8>) -> Arc<Self> {
+        let memory = ducktape_host::memory::track(
+            ducktape_host::memory::Group::PreparedCode,
+            name.clone(),
+            Some(hash),
+        );
+        memory.set(bytes.len() as u64, None);
         Arc::new(Self {
             name,
             view_bytes,
             bytes: Mutex::new(Arc::from(bytes)),
             unloaded: AtomicBool::new(false),
+            memory,
         })
     }
 
@@ -77,12 +85,13 @@ impl Codes {
         let codes = kept.entry(*hash).or_default();
         if let Some(held) = held_code_for_view_byte_budget(codes, view_bytes) {
             if held.unloaded.load(Ordering::Acquire) {
+                held.memory.set(bytes.len() as u64, None);
                 *lock(&held.bytes) = Arc::from(bytes);
                 held.unloaded.store(false, Ordering::Release);
             }
             return Ok((held, source));
         }
-        let prepared = Code::new(crate::file_name(hash, view_bytes), view_bytes, bytes);
+        let prepared = Code::new(crate::file_name(hash, view_bytes), *hash, view_bytes, bytes);
         codes.push(Arc::downgrade(&prepared));
         Ok((prepared, source))
     }
@@ -107,6 +116,7 @@ impl Codes {
 #[cfg(test)]
 mod tests {
     use super::*;
+    mod memory;
 
     const VIEW: &str = r#"(module
         (memory (export "memory") 1)
@@ -129,6 +139,7 @@ mod tests {
 
         let (failing, source) = codes.prepare(Some(&dir), &hash, &code, budget).unwrap();
         assert_eq!(source, CodeSource::Disk);
+        assert_eq!(memory::bytes(&failing.name), b"not wasm".len() as u64);
         let (other, source) = codes.prepare(Some(&dir), &hash, &code, budget).unwrap();
         assert_eq!(source, CodeSource::Memory);
         assert!(Arc::ptr_eq(&failing, &other));
@@ -151,6 +162,7 @@ mod tests {
         );
         assert!(Arc::ptr_eq(&again, &other), "two codes for one hash");
         let metered = view_meter::meter(&code, budget).unwrap();
+        assert_eq!(memory::bytes(&other.name), metered.len() as u64);
         assert_eq!(&*other.bytes(), &metered[..]);
         assert_eq!(
             std::fs::read(&file).unwrap(),

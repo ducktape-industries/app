@@ -80,7 +80,11 @@ impl Readout {
             Some(_) => ("footprint", FOOTPRINT, FOOTPRINT_PEAK),
             None => ("resident", "rss.current", "rss.peak"),
         };
-        format!("app {} {word} · peak {}", mib(shell(now)), mib(shell(peak)))
+        format!(
+            "app process {} {word} · peak {}",
+            mib(shell(now)),
+            mib(shell(peak))
+        )
     }
 
     /// What `program`'s seat `instance` costs over the readings, its
@@ -137,10 +141,30 @@ impl Cost {
             _ => format!("{:.1}M", fuel as f64 / 1e6),
         }));
         [
-            format!("mem {memory} · cpu {busy} ms/s"),
+            format!("WASM {memory} · cpu {busy} ms/s"),
             format!("{ticks} ticks/s · last tick {fuel} fuel"),
         ]
     }
+}
+
+pub(super) fn native(owners: &[ducktape_host::memory::Owned]) -> [String; 3] {
+    use ducktape_host::memory::Group;
+    let bytes = |group| {
+        owners
+            .iter()
+            .filter(|owner| owner.group == group)
+            .map(|owner| owner.bytes)
+            .sum()
+    };
+    [
+        "Tracked native buffers (not total footprint)".to_owned(),
+        format!("WASM code {}", mib(Some(bytes(Group::PreparedCode)))),
+        format!(
+            "Images {} source · {} decoded",
+            mib(Some(bytes(Group::Pictures))),
+            mib(Some(bytes(Group::Rasters)))
+        ),
+    ]
 }
 
 fn mib(bytes: Option<u64>) -> String {
@@ -155,9 +179,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn native_subsets_do_not_count_view_memory_or_clean_code() {
+        use ducktape_host::memory::{Group, Owned};
+        let owners: Vec<_> = [
+            (Group::PreparedCode, 2),
+            (Group::PreparedCode, 3),
+            (Group::Pictures, 4),
+            (Group::Rasters, 6),
+            (Group::View, 50),
+            (Group::Code, 60),
+        ]
+        .into_iter()
+        .map(|(group, mib)| Owned {
+            group,
+            name: "owner".to_owned(),
+            bytes: mib << 20,
+            resident: None,
+            clean: group == Group::Code,
+        })
+        .collect();
+        assert_eq!(
+            native(&owners),
+            [
+                "Tracked native buffers (not total footprint)",
+                "WASM code 5.0 MiB",
+                "Images 4.0 MiB source · 6.0 MiB decoded",
+            ]
+        );
+    }
+
+    #[test]
     fn a_number_not_had_reads_n_a_and_each_says_its_unit() {
         let none = Readout::default();
-        assert_eq!(none.app(), "app n/a resident · peak n/a");
+        assert_eq!(none.app(), "app process n/a resident · peak n/a");
         let read = |shell: Value| Readout {
             readings: [(Instant::now(), serde_json::json!({ "shell": shell }))].into(),
             reading: None,
@@ -168,23 +222,23 @@ mod tests {
         });
         assert_eq!(
             read(resident.clone()).app(),
-            "app 3.0 MiB resident · peak 8.0 MiB"
+            "app process 3.0 MiB resident · peak 8.0 MiB"
         );
         let mut footprint = resident;
         footprint["footprint"] = serde_json::json!({ "last": 2 << 20 });
         assert_eq!(
             read(footprint.clone()).app(),
-            "app 2.0 MiB footprint · peak n/a"
+            "app process 2.0 MiB footprint · peak n/a"
         );
         footprint["footprint.peak"] = serde_json::json!({ "last": 5 << 20 });
         assert_eq!(
             read(footprint).app(),
-            "app 2.0 MiB footprint · peak 5.0 MiB"
+            "app process 2.0 MiB footprint · peak 5.0 MiB"
         );
         assert_eq!(
             none.cost("chat", 1, None).lines(),
             [
-                "mem n/a · cpu n/a ms/s".to_owned(),
+                "WASM n/a · cpu n/a ms/s".to_owned(),
                 "n/a ticks/s · last tick n/a fuel".to_owned()
             ]
         );
@@ -197,7 +251,7 @@ mod tests {
         assert_eq!(
             cost.lines(),
             [
-                "mem 3.0 MiB · cpu 1.5 ms/s".to_owned(),
+                "WASM 3.0 MiB · cpu 1.5 ms/s".to_owned(),
                 "2.0 ticks/s · last tick 1.3M fuel".to_owned()
             ]
         );

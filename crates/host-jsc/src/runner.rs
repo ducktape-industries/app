@@ -462,7 +462,12 @@ fn described(shared: &'static Shared, hash: [u8; 32], module: &[u8]) -> Option<A
             let metered = crate::metered(None, &hash, module, crate::DESCRIBE_MEMORY).ok();
             let code = metered.map(|(bytes, _)| {
                 let name = crate::file_name(&hash, crate::DESCRIBE_MEMORY);
-                Code::new(format!("describe-{name}"), crate::DESCRIBE_MEMORY, bytes)
+                Code::new(
+                    format!("describe-{name}"),
+                    hash,
+                    crate::DESCRIBE_MEMORY,
+                    bytes,
+                )
             });
             lock(&shared.described).entry(hash).or_insert(code).clone()
         }

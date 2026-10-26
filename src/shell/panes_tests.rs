@@ -2230,6 +2230,12 @@ fn an_overlay_moving_draws_the_panes_by_its_slice_alone(cx: &mut TestAppContext)
 
 #[gpui_kit::test]
 fn the_memory_window_comes_with_debug_mode_and_asks_for_no_frame(cx: &mut TestAppContext) {
+    let prepared = ducktape_host::memory::track(
+        ducktape_host::memory::Group::PreparedCode,
+        "memory-pane-prepared".to_owned(),
+        None,
+    );
+    prepared.set(1024, None);
     let _on = crate::perf::on_for_test();
     let mut seed = super::layers::tests::Seed::boot();
     seed.roster = Default::default();
@@ -2257,7 +2263,12 @@ fn the_memory_window_comes_with_debug_mode_and_asks_for_no_frame(cx: &mut TestAp
     assert!(offers(&shown), "no Memory with debug mode in {shown:?}");
     native.update(|window, cx| press("account-memory", window, cx));
     let shown = ids(&native.update(draw));
-    for want in ["memory/heading", "memory/regions", "memory/os"] {
+    for want in [
+        "memory/heading",
+        "memory/regions",
+        "memory/os",
+        "memory/prepared",
+    ] {
         assert!(
             shown.iter().any(|id| id.ends_with(want)),
             "{want} in {shown:?}"

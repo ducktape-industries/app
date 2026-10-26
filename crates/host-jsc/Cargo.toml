@@ -62,7 +62,7 @@ wat = "1"
 # desktop's runner) and `program.describe`'s own bounds: never on iOS, where
 # the gate app is built (examples take the dev-dependencies)
 [target.'cfg(not(target_os = "ios"))'.dev-dependencies]
-ducktape-host = { path = "../host", features = ["wasmtime"] }
+ducktape-host = { path = "../host", features = ["wasmtime", "test-support"] }
 describe = { workspace = true, features = ["host"] }
 
 [[example]]

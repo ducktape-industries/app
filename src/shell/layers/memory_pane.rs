@@ -9,7 +9,7 @@ use crate::a11y::Named as _;
 use ducktape_host::memory::{self, Figure, Group, OsMemory, Owned, Region};
 use gpui_kit::*;
 
-const GROUPS: [(Group, &str, &str); 7] = [
+const GROUPS: &[(Group, &str, &str)] = &[
     (Group::View, "views", "VIEWS · WASM MEMORY"),
     (Group::Notifier, "notifiers", "NOTIFIERS · WASM MEMORY"),
     (Group::Pictures, "pictures", "PICTURES THE VIEWS SENT"),
@@ -19,6 +19,11 @@ const GROUPS: [(Group, &str, &str); 7] = [
         Group::Code,
         "code",
         "COMPILED VIEW CODE · NOT IN THE FOOTPRINT",
+    ),
+    (
+        Group::PreparedCode,
+        "prepared",
+        "PREPARED WASM · NATIVE HEAP",
     ),
     (
         Group::Fonts,
@@ -177,7 +182,7 @@ fn page(
             ))
         }
     }
-    for (group, id, title) in GROUPS {
+    for &(group, id, title) in GROUPS {
         let mut held: Vec<&Owned> = owners.iter().filter(|owned| owned.group == group).collect();
         if held.is_empty() {
             continue;

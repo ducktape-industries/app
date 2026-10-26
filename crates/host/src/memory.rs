@@ -50,6 +50,7 @@ pub enum Group {
     Pictures,
     Notifier,
     Code,
+    PreparedCode,
     Rasters,
     SvgRasters,
     Fonts,

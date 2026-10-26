@@ -13,6 +13,14 @@ claim comes from another session's measurement it says so.
 
 ---
 
+## Memory ownership inspection
+
+On desktop, enable **Settings → About → Debug mode**, then open **Account → Memory**. The pane reads ownership on each draw; **Read regions again** refreshes both ownership and OS regions. `ducktape-app ax inspect memory --regions` provides the same host reading on builds with the AX door.
+
+On mobile, Debug mode adds memory and cost readings to **Open**. The app-process footprint is not the sum of view WASM memory: on iOS the latter runs in WebKit's separate content process. Tracked native buffers show prepared WASM byte buffers and source/decoded view images separately. They are logical payload sizes, not measured resident pages, and do not exhaust the app footprint or account for every GPU allocation. Decoded images exclude the shell's SVG cache.
+
+Prepared WASM buffers are counted once per shared `host-jsc::Code`, follow its last holder, and update if invalid cached bytes are metered again. They are distinct from clean compiled-code mappings. A high process reading alone does not identify excess retention; compare its owner rows in the affected session before choosing a cache or lifetime correction.
+
 ## 1. Goals and non-goals
 
 **Goals**

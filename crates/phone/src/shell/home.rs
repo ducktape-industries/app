@@ -598,7 +598,6 @@ pub fn open(
     let mono = |text: String| {
         look::text(look::CAPTION, FontWeight::NORMAL, palette.muted())
             .font_family(ducktape_host::fonts::FAMILY_MONO)
-            .truncate()
             .child(text)
     };
     let on = {
@@ -610,6 +609,9 @@ pub fn open(
     };
     let header = root_header("Open".into(), caption(shared, on, cx), palette);
     let app = readout.map(|readout| {
+        let seated = shared.seats.read(cx).drawn(cx);
+        let mut reading = ducktape_host::memory::read(false);
+        ducktape_host::memory::drawn(&mut reading, &seated, &[], cx);
         div()
             .id("open/app")
             .debug_selector(|| "open/app".to_owned())
@@ -618,6 +620,16 @@ pub fn open(
             .border_b_1()
             .border_color(palette.border())
             .child(mono(readout.app()))
+            .children(
+                cfg!(target_os = "ios")
+                    .then(|| mono("View WASM is in WebKit's separate process".to_owned())),
+            )
+            .child(
+                div()
+                    .id("open/native")
+                    .debug_selector(|| "open/native".to_owned())
+                    .children(super::debug::native(&reading.owners).map(mono)),
+            )
     });
     if opened.is_empty() {
         return div()
