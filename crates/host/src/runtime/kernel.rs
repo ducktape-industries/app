@@ -61,7 +61,7 @@ use node::{
     spawn_asked, spawn_put, spawn_submit, status, tx, txs, watch,
 };
 #[cfg(feature = "ui")]
-pub(super) use node::{reaches_node, spawn_event, spawn_keep, spawn_save};
+pub(super) use node::{reaches_node, spawn_event, spawn_keep, spawn_preview, spawn_save};
 pub(super) use replies::Replies;
 use replies::{Claim, InFlight};
 

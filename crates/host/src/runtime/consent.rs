@@ -448,6 +448,7 @@ pub fn needed(
             | identity::Op::AddKey { .. }
             | identity::Op::SetName { .. }
             | identity::Op::SetProfile { .. }
+            | identity::Op::SetStatus { .. }
             | identity::Op::Resume { .. }
             | identity::Op::SetOwnership { .. }
             | identity::Op::SetManager { .. }

@@ -546,6 +546,35 @@ pub fn pick_files(multiple: bool) -> Result<Option<Vec<PathBuf>>, String> {
     })
 }
 
+/// Present cached files at selected through the Activity, waiting off the UI thread for dismissal.
+pub fn preview_files(
+    paths: &[std::path::PathBuf],
+    selected: u32,
+    ticket: u64,
+) -> Result<bool, String> {
+    let text = serde_json::to_string(paths).map_err(|error| error.to_string())?;
+    let selected = i32::try_from(selected).map_err(|error| error.to_string())?;
+    gpui_mobile::android::jni::with_env(|env| {
+        let activity = gpui_mobile::android::jni::activity(env)?;
+        let paths = env.new_string(&text).map_err(|error| error.to_string())?;
+        env.call_method(
+            &activity,
+            jni::jni_str!("previewFiles"),
+            jni::jni_sig!("(Ljava/lang/String;IJ)Z"),
+            &[
+                JValue::Object(&paths),
+                JValue::Int(selected),
+                JValue::Long(ticket as jlong),
+            ],
+        )
+        .and_then(|shown| shown.z())
+        .map_err(|error| {
+            env.exception_clear();
+            error.to_string()
+        })
+    })
+}
+
 /// `path` to the system's create-document dialog, through the Activity
 /// (`MainActivity.keepFile`), which copies it where the person chose:
 /// whether they did, `false` when they cancelled. Blocks the calling

@@ -12,7 +12,7 @@ scrolling to its own controls.
 
 ## The checks a change gets
 
-- **Kotlin:** `make -C phone android-check` (`compileDebugKotlin` alone, no Rust and no NDK) is the gate `android` of build.sh's lane, on a change that touches `android/`; the lane fills the JDK, SDK and gradle home it compiles with on the builds machine.
+- **Kotlin:** run `make -C phone android-check` (`compileDebugKotlin` alone, no Rust and no NDK) directly in an ordinary build Pod for changes to `android/`, with its JDK, SDK and Gradle home supplied by the build environment.
 - **Swift:** `make -C phone ios-check` type-checks `App.swift`, `Artifact.swift` and `DeviceKeyStore.swift` against `Phone.h`, and the driver, with `swiftc -typecheck` (seconds; no Rust, XcodeGen or simulator). `.forge/workflows/phone.toml` runs it on the mac relay for every change into `dev` and every push to `dev`. It is reported, never required: a Mac that sleeps holds no merge. It doesn't link, so an `@_cdecl` or `Phone.h` name Rust lacks shows only at `ios-sim` or the TestFlight archive.
 
 ## HTTPS links
@@ -123,3 +123,24 @@ It copies the host's `/Applications/Xcode.app` into the VM (no Apple ID), select
 Xcode's first launch, downloads the Metal Toolchain, adds Rust's iOS targets and installs XcodeGen at a pinned
 version and digest. It can be rerun; Xcode is copied again only when the host's build differs. App Store Connect
 takes builds only from a current Xcode: when the host's Xcode moves to a new major version, rerun it.
+
+
+## Native image galleries
+
+The shared host's `file.preview` accepts ordered network-held file chunks and a
+selected index under the existing File capability and user-activation boundary.
+It uses the verified bulk blob cache, writes unique temporary files through the
+existing cancellable file lifecycle, and removes them after native completion.
+iOS presents a fullscreen multi-item Quick Look controller at the selected item.
+Its file presentations are serialized: a later request waits for native dismissal,
+retaining the active viewer's files and data source; cancelled queued requests are skipped.
+Android presents a fullscreen native dialog: platform gesture detectors provide
+pinch/pan, horizontal paging at fit scale, and native Previous/Next/Close controls.
+Android decoding and file writes/cleanup stay off the UI thread; decode completion
+updates only the selected item. Unreadable images keep their named position.
+Android Open with retains the existing OS image-opening/share/save path; temporary
+files remain held while that viewer is open and until this gallery closes.
+Back/Close returns to the chat message; this does not itself save a device file. Desktop
+viewers and the existing single-file save/open path are unchanged, apart from iOS
+single-image Quick Look also using fullscreen presentation. Distribute a client
+with wire-level-8 `file.preview` support before deploying a view that uses it.

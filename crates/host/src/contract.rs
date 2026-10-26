@@ -169,6 +169,12 @@ pub trait Files: Send + Sync {
     fn pick(&self, multiple: bool, done: PickDone);
     /// A file named `name` made of `parts`, handed to the OS for the person to keep where they choose.
     fn keep(&self, name: &str, parts: Parts, done: KeepDone) -> Unkeep;
+    /// Open an ordered native preview at selected; answer and release files after dismissal.
+    fn preview(&self, files: Vec<(String, Parts)>, selected: u32, done: KeepDone) -> Unkeep {
+        let _ = (files, selected);
+        done(Err("This device has no native file viewer.".into()));
+        Box::new(|| {})
+    }
 }
 
 /// A shell's own sheet for an artifact page ([`OsServices::artifacts`]):

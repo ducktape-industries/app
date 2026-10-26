@@ -507,6 +507,46 @@ impl ducktape_host::contract::Files for PhoneFiles {
         let cache = &ducktape_host::contract::os().dirs().cache;
         ducktape_host::files::keep_in_cache(cache, name, parts, done, keep_with_the_os)
     }
+    fn preview(
+        &self,
+        files: Vec<(String, ducktape_host::contract::Parts)>,
+        selected: u32,
+        done: ducktape_host::contract::KeepDone,
+    ) -> ducktape_host::contract::Unkeep {
+        let cache = &ducktape_host::contract::os().dirs().cache;
+        ducktape_host::files::keep_many_in_cache(cache, files, done, move |paths, done| {
+            preview_with_the_os(paths, selected, done)
+        })
+    }
+}
+
+fn preview_with_the_os(
+    paths: &[PathBuf],
+    selected: u32,
+    done: ducktape_host::contract::KeepDone,
+) -> ducktape_host::contract::Unkeep {
+    #[cfg(target_os = "ios")]
+    {
+        ios::ffi::preview(paths, selected, done)
+    }
+    #[cfg(target_os = "android")]
+    {
+        let paths = paths.to_vec();
+        let ticket = keeps::KEEPS.hand(done);
+        std::thread::spawn(move || {
+            keeps::KEEPS.answer(
+                ticket,
+                android::jni::preview_files(&paths, selected, ticket),
+            );
+        });
+        Box::new(move || keeps::KEEPS.unkeep(ticket))
+    }
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    {
+        let _ = (paths, selected);
+        done(Err(NO_DIALOGS.into()));
+        Box::new(|| {})
+    }
 }
 
 #[cfg(target_os = "ios")]

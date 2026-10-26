@@ -69,6 +69,7 @@ unsafe extern "C" {
 }
 
 unsafe extern "C" {
+    fn ducktape_phone_preview(paths: *const c_char, selected: u32, ticket: u64);
     fn ducktape_phone_pick(multiple: u8, ticket: u64);
     fn ducktape_phone_keep(path: *const c_char, ticket: u64);
 }
@@ -85,6 +86,19 @@ pub(crate) fn pick(multiple: bool, done: CopiesDone) {
     // SAFETY: a Swift `@_cdecl` entry taking a byte and a number, any
     // thread (it hands on to the main queue).
     unsafe { ducktape_phone_pick(u8::from(multiple), ticket) }
+}
+
+pub(crate) fn preview(paths: &[PathBuf], selected: u32, done: KeepDone) -> Unkeep {
+    let paths = serde_json::to_string(paths)
+        .ok()
+        .and_then(|json| CString::new(json).ok());
+    let Some(paths) = paths else {
+        done(Err("The preview paths are not text.".into()));
+        return Box::new(|| {});
+    };
+    let ticket = KEEPS.hand(done);
+    unsafe { ducktape_phone_preview(paths.as_ptr(), selected, ticket) }
+    Box::new(move || KEEPS.unkeep(ticket))
 }
 
 pub(crate) fn keep(path: &Path, done: KeepDone) -> Unkeep {

@@ -1191,6 +1191,61 @@ pub(in crate::runtime) fn spawn_keep(
 }
 
 #[cfg(feature = "ui")]
+pub(in crate::runtime) fn spawn_preview(
+    view: &mut View,
+    id: u64,
+    ask: methods::PreviewFiles,
+    files: &'static dyn crate::contract::Files,
+) {
+    let show = move |node: Node, _, _| -> Answered { Box::pin(previewed(node, ask, files)) };
+    spawn_method(view, id, &[], show, "host_call.file.preview", None);
+}
+
+#[cfg(feature = "ui")]
+async fn previewed(
+    node: Node,
+    ask: methods::PreviewFiles,
+    files: &'static dyn crate::contract::Files,
+) -> Answer {
+    let ids: std::collections::BTreeSet<_> = ask
+        .files
+        .iter()
+        .flat_map(|file| file.blobs.iter().copied().map(abi::BlobId::Sha256))
+        .collect();
+    let ids: Vec<_> = ids.into_iter().collect();
+    let mut loaded = std::collections::BTreeMap::new();
+    crate::backend::views::programs_bytes(&node.client, &ids, |id, result| {
+        loaded.insert(id, result.map(|(body, _)| std::sync::Arc::new(body)));
+    })
+    .await;
+    let items = ask
+        .files
+        .into_iter()
+        .map(|file| {
+            let chunks = file
+                .blobs
+                .into_iter()
+                .map(|digest| {
+                    let id = abi::BlobId::Sha256(digest);
+                    match loaded.get(&id) {
+                        Some(Ok(body)) => Ok(body.clone()),
+                        Some(Err(error)) => {
+                            Err(wire::Error::new(refusal::NODE_FAILED, error.to_string()))
+                        }
+                        None => Err(host_fault("a preview blob was not answered")),
+                    }
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let parts: crate::contract::Parts = Box::pin(futures::stream::iter(
+                chunks.into_iter().map(|chunk| Ok(chunk.to_vec())),
+            ));
+            Ok((file.name, parts))
+        })
+        .collect::<Result<Vec<_>, wire::Error>>()?;
+    crate::runtime::picker::preview(files, items, ask.selected).await
+}
+
+#[cfg(feature = "ui")]
 async fn kept(
     node: Node,
     save: methods::SaveFile,

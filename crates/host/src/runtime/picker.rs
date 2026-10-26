@@ -34,6 +34,7 @@ use std::sync::{Arc, Mutex};
 pub(super) struct Picker {
     pending: Vec<(u64, methods::Pick)>,
     saves: Vec<(u64, methods::SaveFile)>,
+    previews: Vec<(u64, methods::PreviewFiles)>,
     held: Held,
 }
 
@@ -82,6 +83,7 @@ impl Picker {
     pub(super) fn cancel(&mut self, id: u64) {
         self.pending.retain(|(pending, _)| *pending != id);
         self.saves.retain(|(pending, _)| *pending != id);
+        self.previews.retain(|(pending, _)| *pending != id);
     }
 
     pub(super) fn picked(&self, handle: u64) -> Option<Arc<dyn Picked>> {
@@ -108,6 +110,7 @@ pub(super) fn answer(
 ) -> bool {
     match (capability, operation) {
         (Capability::File, "pick") => pick(view, id, payload),
+        (Capability::File, "preview") => preview_request(view, id, payload),
         (Capability::File, "read") => read_file(view, id, payload),
         (Capability::File, "release") => release(view, id, payload),
         (Capability::File, "save") => save(view, id, payload),
@@ -174,6 +177,28 @@ fn release(view: &mut View, id: u64, payload: &[u8]) {
     }
 }
 
+fn preview_request(view: &mut View, id: u64, payload: &[u8]) {
+    let ask = match methods::decode::<methods::PreviewFiles>(payload) {
+        Ok(ask) => ask,
+        Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
+    };
+    if ask.selected as usize >= ask.files.len() {
+        return view.refuse(
+            id,
+            refusal::MALFORMED_REQUEST,
+            "The selected preview file is absent.",
+        );
+    }
+    if !view.take_activation() {
+        return view.refuse(
+            id,
+            refusal::NEEDS_GESTURE,
+            "`file.preview` needs a press or key",
+        );
+    }
+    view.picker.previews.push((id, ask));
+}
+
 fn save(view: &mut View, id: u64, payload: &[u8]) {
     match methods::decode::<methods::SaveFile>(payload) {
         Ok(_) if !view.take_activation() => view.refuse(
@@ -188,6 +213,20 @@ fn save(view: &mut View, id: u64, payload: &[u8]) {
 
 #[cfg(feature = "ui")]
 pub(super) fn mount(view: &mut View, cx: &mut Context<Seat>) {
+    for (id, ask) in std::mem::take(&mut view.picker.previews) {
+        if !kernel::reaches_node(view, id) {
+            continue;
+        }
+        match crate::contract::os().files() {
+            Some(files) => kernel::spawn_preview(view, id, ask, files),
+            None => view.refuse(
+                id,
+                refusal::UNKNOWN_REQUEST,
+                "This device has no native file viewer.",
+            ),
+        }
+    }
+
     for (id, pick) in std::mem::take(&mut view.picker.pending) {
         if let Some(files) = crate::contract::os().files() {
             let picked = shell_pick(files, pick.multiple);
@@ -304,6 +343,28 @@ impl Drop for UnkeptOnDrop {
         if let Some(unkeep) = self.0.take() {
             unkeep();
         }
+    }
+}
+
+#[cfg(any(feature = "ui", test))]
+pub(in crate::runtime) async fn preview(
+    files: &dyn Files,
+    items: Vec<(String, crate::contract::Parts)>,
+    selected: u32,
+) -> Result<Vec<u8>, wire::Error> {
+    let (kept, answer) = tokio::sync::oneshot::channel();
+    let unkeep = files.preview(
+        items,
+        selected,
+        Box::new(move |done| {
+            let _ = kept.send(done);
+        }),
+    );
+    let _unkept_on_drop = UnkeptOnDrop(Some(unkeep));
+    match answer.await {
+        Err(_) => Ok(methods::encode(&false)),
+        Ok(Ok(done)) => Ok(methods::encode(&done)),
+        Ok(Err(error)) => Err(fault(error)),
     }
 }
 
@@ -525,6 +586,23 @@ mod tests {
     impl Files for ShowsLater {
         fn pick(&self, _: bool, _: crate::contract::PickDone) {}
 
+        fn preview(
+            &self,
+            files: Vec<(String, Parts)>,
+            selected: u32,
+            done: crate::contract::KeepDone,
+        ) -> crate::contract::Unkeep {
+            assert_eq!(selected, 1);
+            assert_eq!(
+                files
+                    .iter()
+                    .map(|(name, _)| name.as_str())
+                    .collect::<Vec<_>>(),
+                ["first.png", "next.png"]
+            );
+            self.keep("", parts_of(Vec::new()), done)
+        }
+
         fn keep(
             &self,
             _: &str,
@@ -559,5 +637,75 @@ mod tests {
             shell.done.lock().unwrap().is_some(),
             "the shell still holds the keep"
         );
+    }
+    fn preview_items() -> Vec<(String, Parts)> {
+        vec![
+            ("first.png".into(), parts_of(Vec::new())),
+            ("next.png".into(), parts_of(Vec::new())),
+        ]
+    }
+
+    #[test]
+    fn a_native_preview_waits_for_completion_and_passes_its_answer() {
+        for answer in [Ok(true), Ok(false), Err("native viewer failed".into())] {
+            let shell = ShowsLater {
+                done: Mutex::new(None),
+                unkept: Default::default(),
+            };
+            let mut shown = Box::pin(preview(&shell, preview_items(), 1));
+            let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+            assert!(shown.as_mut().poll(&mut cx).is_pending());
+            shell.done.lock().unwrap().take().unwrap()(answer.clone());
+            let result = run(shown);
+            match answer {
+                Ok(done) => assert_eq!(result.unwrap(), methods::encode(&done)),
+                Err(error) => assert_eq!(result.unwrap_err().message, error),
+            }
+        }
+    }
+
+    #[test]
+    fn a_native_preview_cancelled_by_the_view_releases_its_native_request() {
+        let shell = ShowsLater {
+            done: Mutex::new(None),
+            unkept: Default::default(),
+        };
+        let mut shown = Box::pin(preview(&shell, preview_items(), 1));
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(shown.as_mut().poll(&mut cx).is_pending());
+        drop(shown);
+        assert!(shell.unkept.load(std::sync::atomic::Ordering::SeqCst));
+        shell.done.lock().unwrap().take().unwrap()(Ok(true));
+    }
+
+    #[cfg(feature = "ui")]
+    #[test]
+    fn native_preview_validation_precedes_activation_and_consumes_one_press() {
+        let mut view = crate::runtime::kernel::tests::view();
+        let request = methods::PreviewFiles::new(
+            vec![methods::SaveFile {
+                name: "photo.png".into(),
+                blobs: Vec::new(),
+            }],
+            0,
+        );
+        let refusal_code = |view: &mut View| match view.pending.pop().unwrap() {
+            wire::Event::Response {
+                result: Err(error), ..
+            } => error.code,
+            other => panic!("{other:?}"),
+        };
+        preview_request(&mut view, 1, &methods::encode(&request));
+        assert_eq!(refusal_code(&mut view), refusal::NEEDS_GESTURE);
+        view.activation = Some(rt::time::Instant::now());
+        let invalid = methods::PreviewFiles::new(Vec::new(), 0);
+        preview_request(&mut view, 2, &methods::encode(&invalid));
+        assert_eq!(refusal_code(&mut view), refusal::MALFORMED_REQUEST);
+        preview_request(&mut view, 3, &methods::encode(&request));
+        assert_eq!(view.picker.previews, [(3, request.clone())]);
+        preview_request(&mut view, 4, &methods::encode(&request));
+        assert_eq!(refusal_code(&mut view), refusal::NEEDS_GESTURE);
+        view.picker.cancel(3);
+        assert!(view.picker.previews.is_empty());
     }
 }

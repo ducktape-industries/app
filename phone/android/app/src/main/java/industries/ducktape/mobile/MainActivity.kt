@@ -198,6 +198,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     }
 
     override fun onDestroy() {
+        imageGallery?.dismiss()
+        imageGallery = null
         if (isFinishing) {
             Native.destroyed(host)
             // an ask still out is refused: no instance is left to hear the answer
@@ -252,6 +254,32 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                 startActivityForResult(open, PICK)
             }
             return answer.take().also { picked = null }.takeIf { it.isNotEmpty() }
+        }
+    }
+
+    private var imageGallery: ImageGallery? = null
+
+    fun previewFiles(paths: String, selected: Int, ticket: Long): Boolean {
+        val listed = org.json.JSONArray(paths)
+        val files = (0 until listed.length()).map { File(listed.getString(it)) }
+        if (selected !in files.indices) return false
+        synchronized(keeping) {
+            val unavailable = isFinishing || isDestroyed
+            if (unavailable) return false
+            val answer = ArrayBlockingQueue<Boolean>(1)
+            kept = answer
+            runOnUiThread {
+                val available = !isFinishing && !isDestroyed && Native.keepShows(ticket)
+                if (!available) {
+                    answer.offer(false)
+                    return@runOnUiThread
+                }
+                imageGallery = ImageGallery(this, files, selected) {
+                    imageGallery = null
+                    answer.offer(true)
+                }.also { it.show() }
+            }
+            return try { answer.take() } finally { kept = null }
         }
     }
 

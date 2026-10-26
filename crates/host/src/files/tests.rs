@@ -181,12 +181,15 @@ fn a_keep_let_go_after_the_hand_off_is_the_oss_to_unkeep() {
     let dir = tempfile::tempdir().unwrap();
     let unkept = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let (show, shown) = showing(unkept.clone());
+    let (answer, answered) = tokio::sync::oneshot::channel();
     run(async {
         let unkeep = keep_in_cache(
             dir.path(),
             "tape.txt",
             parts_of(&[b"tape"]),
-            Box::new(|_| {}),
+            Box::new(move |kept| {
+                let _ = answer.send(kept);
+            }),
             show,
         );
         let (path, _, done) = shown.await.unwrap();
@@ -200,6 +203,7 @@ fn a_keep_let_go_after_the_hand_off_is_the_oss_to_unkeep() {
             "a viewer the OS already shows still reads it"
         );
         done(Ok(false));
+        assert_eq!(answered.await.unwrap(), Ok(false));
     });
     assert_eq!(
         kept_folders(dir.path()),
@@ -342,4 +346,93 @@ fn an_unkeep_made_while_a_part_fails_answers_false() {
     });
     assert_eq!(kept_folders(dir.path()), 0);
     assert!(run(shown).is_err());
+}
+
+#[test]
+fn a_gallery_keeps_order_and_duplicate_names_until_the_native_viewer_answers() {
+    let dir = tempfile::tempdir().unwrap();
+    let (told, shown) = tokio::sync::oneshot::channel();
+    let (answer, answered) = mpsc::channel();
+    run(async {
+        let _unkeep = keep_many_in_cache(
+            dir.path(),
+            vec![
+                ("same.png".into(), parts_of(&[b"first"])),
+                ("same.png".into(), parts_of(&[b"second"])),
+            ],
+            Box::new(move |result| answer.send(result).unwrap()),
+            move |paths, done| {
+                let bytes: Vec<_> = paths
+                    .iter()
+                    .map(|path| std::fs::read(path).unwrap())
+                    .collect();
+                told.send((paths.to_vec(), bytes, done)).ok().unwrap();
+                Box::new(|| {})
+            },
+        );
+        let (paths, bytes, done) = shown.await.unwrap();
+        assert_eq!(bytes, [b"first".to_vec(), b"second".to_vec()]);
+        assert_ne!(paths[0], paths[1]);
+        assert!(
+            paths
+                .iter()
+                .all(|path| path.file_name() == Some("same.png".as_ref()))
+        );
+        assert_eq!(kept_folders(dir.path()), 2);
+        assert!(answered.try_recv().is_err());
+        done(Ok(true));
+    });
+    assert_eq!(answered.recv().unwrap(), Ok(true));
+    assert_eq!(kept_folders(dir.path()), 0);
+}
+
+#[test]
+fn a_gallery_part_failure_cleans_preceding_files_and_never_opens_the_viewer() {
+    let dir = tempfile::tempdir().unwrap();
+    let (answer, answered) = mpsc::channel();
+    let _unkeep = keep_many_in_cache(
+        dir.path(),
+        vec![
+            ("first.png".into(), parts_of(&[b"first"])),
+            (
+                "second.png".into(),
+                Box::pin(futures::stream::iter([Err("unavailable".into())])),
+            ),
+        ],
+        Box::new(move |result| answer.send(result).unwrap()),
+        |_, _| panic!("a partially written gallery was shown"),
+    );
+    assert_eq!(answered.recv().unwrap(), Err("unavailable".into()));
+    assert_eq!(kept_folders(dir.path()), 0);
+}
+
+#[test]
+fn cancelling_a_gallery_while_its_next_file_is_pending_cleans_every_written_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let (began, started) = tokio::sync::oneshot::channel();
+    let (answer, answered) = tokio::sync::oneshot::channel();
+    let waiting = futures::stream::once(async move {
+        began.send(()).unwrap();
+        std::future::pending::<Result<Vec<u8>, String>>().await
+    });
+    let unkeep = keep_many_in_cache(
+        dir.path(),
+        vec![
+            ("first.png".into(), parts_of(&[b"first"])),
+            ("waiting.png".into(), Box::pin(waiting)),
+            ("last.png".into(), parts_of(&[b"last"])),
+        ],
+        Box::new(move |result| {
+            answer.send(result).ok().unwrap();
+        }),
+        |_, _| panic!("a cancelled gallery was shown"),
+    );
+    let result = run(async {
+        started.await.unwrap();
+        assert_eq!(kept_folders(dir.path()), 2);
+        unkeep();
+        answered.await.unwrap()
+    });
+    assert_eq!(result, Ok(false));
+    assert_eq!(kept_folders(dir.path()), 0);
 }

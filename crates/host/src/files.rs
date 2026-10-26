@@ -1,7 +1,7 @@
 //! The native side of the host's file contract: files opened by path and read a slice at a time, the phones'
 //! picked copies opened and then removed, and a keep written into the cache before the OS shows it.
 use crate::contract::{KeepDone, Parts, PickDone, Picked, Unkeep};
-use futures::StreamExt as _;
+use futures::{FutureExt as _, StreamExt as _};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -177,37 +177,64 @@ pub fn keep_in_cache(
     done: KeepDone,
     show: impl FnOnce(&Path, KeepDone) -> Unkeep + Send + 'static,
 ) -> Unkeep {
-    let path = keeping_path(cache, name);
+    keep_many_in_cache(
+        cache,
+        vec![(name.to_owned(), parts)],
+        done,
+        move |paths, done| show(&paths[0], done),
+    )
+}
+
+pub fn keep_many_in_cache(
+    cache: &Path,
+    files: Vec<(String, Parts)>,
+    done: KeepDone,
+    show: impl FnOnce(&[PathBuf], KeepDone) -> Unkeep + Send + 'static,
+) -> Unkeep {
+    let paths: Vec<_> = files
+        .iter()
+        .map(|(name, _)| keeping_path(cache, name))
+        .collect();
+    let folders: Vec<_> = paths
+        .iter()
+        .filter_map(|path| path.parent().map(Path::to_path_buf))
+        .collect();
     let (unkept, heard) = tokio::sync::oneshot::channel();
     let keeping = Arc::new(Mutex::new(Keeping::Writing(unkept)));
     let writing = keeping.clone();
     rt::task::spawn(async move {
-        let folder = path.parent().map(Path::to_path_buf).unwrap_or_default();
-        let unkeep_heard = Box::pin(async move {
+        let unkeep_heard = async move {
             if heard.await.is_err() {
                 std::future::pending::<()>().await;
             }
-        });
-        let written = write_parts(&path, parts, unkeep_heard).await;
+        }
+        .shared();
+        let written = async {
+            for (path, (_, parts)) in paths.iter().zip(files) {
+                match write_parts(path, parts, Box::pin(unkeep_heard.clone())).await? {
+                    Written::Whole => {}
+                    Written::Unkept => return Ok(Written::Unkept),
+                }
+            }
+            Ok::<_, String>(Written::Whole)
+        }
+        .await;
         let mut state = writing.lock().expect("a keep");
         let is_unkept = matches!(*state, Keeping::Unkept);
         match (written, is_unkept) {
             (_, true) | (Ok(Written::Unkept), false) => {
                 drop(state);
-                removed(&folder);
-                done(Ok(false))
+                finish_keep(folders, done, Ok(false));
             }
             (Err(error), false) => {
                 drop(state);
-                removed(&folder);
-                done(Err(error))
+                finish_keep(folders, done, Err(error));
             }
             (Ok(Written::Whole), false) => {
                 let shown = show(
-                    &path,
+                    &paths,
                     Box::new(move |answer| {
-                        removed(&folder);
-                        done(answer);
+                        finish_keep(folders, done, answer);
                     }),
                 );
                 *state = Keeping::Shown(shown);
@@ -258,6 +285,18 @@ async fn write_parts(
             .map_err(|error| error.to_string())?
             .map_err(named)?;
     }
+}
+
+fn finish_keep(folders: Vec<PathBuf>, done: KeepDone, answer: Result<bool, String>) {
+    rt::task::spawn(async move {
+        let _ = rt::task::blocking(move || {
+            for folder in folders {
+                removed(&folder);
+            }
+        })
+        .await;
+        done(answer);
+    });
 }
 
 fn removed(folder: &Path) {

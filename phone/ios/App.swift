@@ -499,12 +499,7 @@ public func ducktapeDeviceKeyStorage(
 }
 
 
-/// The file dialogs Rust asks for (`crates/phone/src/os/ios/ffi.rs` `pick`, `keep`): gpui_ios has none. A pick offers
-/// a sheet of Photo Library (`PHPickerViewController`, which needs no photo permission) and Files (the document
-/// picker); each file picked is copied into a folder of its own under Caches/picked for Rust to open, and Rust removes
-/// the copy once it holds it open (`ducktape_phone_picked`). A keep shows a picture in Quick Look, whose share button
-/// saves it to Photos or Files, and hands any other file to the share sheet (`ducktape_phone_kept`); Rust removes the
-/// file once it hears the answer. One pick and one keep at a time: a second answers the first as cancelled.
+/// Native file selection, sharing and serialized preview presentation.
 final class Files: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerDelegate, QLPreviewControllerDataSource,
   QLPreviewControllerDelegate, UIAdaptivePresentationControllerDelegate
 {
@@ -520,7 +515,8 @@ final class Files: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerDel
 
   static let shared = Files()
   private var picking: UInt64?
-  private var keeping: (ticket: UInt64, url: URL)?
+  private var keeping: (ticket: UInt64, urls: [URL])?
+  private var pendingKeeps: [() -> Void] = []
 
   /// The controller on top of the key window: where a dialog is presented.
   static func top() -> UIViewController? {
@@ -647,20 +643,47 @@ final class Files: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerDel
   /// A picker swiped down: as cancelled. A pick already answered is answered no more (`answer` reads `picking`).
   func presentationControllerDidDismiss(_ presentationController: UIPresentationController) { answer(nil) }
 
-  func keep(path: String, ticket: UInt64) {
+  func preview(paths: [String], selected: Int, ticket: UInt64) {
+    guard paths.indices.contains(selected) else {
+      "The selected preview file is absent.".withCString { ducktape_phone_kept(ticket, 0, $0) }
+      return
+    }
+    guard let top = Files.top() else {
+      "There is no window to show the files in.".withCString { ducktape_phone_kept(ticket, 0, $0) }
+      return
+    }
+    if keeping != nil {
+      pendingKeeps.append { self.preview(paths: paths, selected: selected, ticket: ticket) }
+      return
+    }
     guard ducktape_phone_keep_shows(ticket) != 0 else { return }
-    if keeping != nil { kept(false, nil) }
+    keeping = (ticket, paths.map { URL(fileURLWithPath: $0) })
+    showPreview(over: top, selected: selected)
+  }
+
+  private func showPreview(over top: UIViewController, selected: Int) {
+    let preview = QLPreviewController()
+    preview.dataSource = self
+    preview.delegate = self
+    preview.currentPreviewItemIndex = selected
+    preview.modalPresentationStyle = .fullScreen
+    top.present(preview, animated: true)
+  }
+
+  func keep(path: String, ticket: UInt64) {
+    if keeping != nil {
+      pendingKeeps.append { self.keep(path: path, ticket: ticket) }
+      return
+    }
     let url = URL(fileURLWithPath: path)
     guard let top = Files.top() else {
       "There is no window to show the file in.".withCString { ducktape_phone_kept(ticket, 0, $0) }
       return
     }
-    keeping = (ticket, url)
+    guard ducktape_phone_keep_shows(ticket) != 0 else { return }
+    keeping = (ticket, [url])
     if UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) == true {
-      let preview = QLPreviewController()
-      preview.dataSource = self
-      preview.delegate = self
-      top.present(preview, animated: true)
+      showPreview(over: top, selected: 0)
       return
     }
     let share = UIActivityViewController(activityItems: [url], applicationActivities: nil)
@@ -673,14 +696,20 @@ final class Files: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerDel
   private func kept(_ done: Bool, _ error: Error?) {
     guard let ticket = keeping?.ticket else { return }
     keeping = nil
+    defer {
+      while keeping == nil {
+        guard !pendingKeeps.isEmpty else { break }
+        pendingKeeps.removeFirst()()
+      }
+    }
     guard let error else { return ducktape_phone_kept(ticket, done ? 1 : 0, nil) }
     error.localizedDescription.withCString { ducktape_phone_kept(ticket, 0, $0) }
   }
 
-  func numberOfPreviewItems(in controller: QLPreviewController) -> Int { keeping == nil ? 0 : 1 }
+  func numberOfPreviewItems(in controller: QLPreviewController) -> Int { keeping?.urls.count ?? 0 }
 
   func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem {
-    (keeping?.url ?? URL(fileURLWithPath: "/")) as NSURL
+    (keeping?.urls[index] ?? URL(fileURLWithPath: "/")) as NSURL
   }
 
   /// Quick Look says nothing of what its share button did: shown is kept.
@@ -698,4 +727,16 @@ public func ducktapePhonePick(_ multiple: UInt8, _ ticket: UInt64) {
 public func ducktapePhoneKeep(_ path: UnsafePointer<CChar>, _ ticket: UInt64) {
   let path = String(cString: path)
   DispatchQueue.main.async { Files.shared.keep(path: path, ticket: ticket) }
+}
+
+@_cdecl("ducktape_phone_preview")
+public func ducktapePhonePreview(_ paths: UnsafePointer<CChar>, _ selected: UInt32, _ ticket: UInt64) {
+  let json = String(cString: paths)
+  DispatchQueue.main.async {
+    guard let data = json.data(using: .utf8), let paths = try? JSONDecoder().decode([String].self, from: data) else {
+      "The preview paths are not text.".withCString { ducktape_phone_kept(ticket, 0, $0) }
+      return
+    }
+    Files.shared.preview(paths: paths, selected: Int(selected), ticket: ticket)
+  }
 }
