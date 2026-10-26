@@ -69,8 +69,10 @@ blob is successfully held. no local."
   builds the squash commit on the current `dev`, publishes it as
   `operator/SLUG-merge`, merges change N and waits until forge confirms the
   merge.
-- Who merges a change: a change from duckpond's agents is reviewed and
-  merged only by chief (account 17), and tech workers never merge one.
+- Who merges a change: a change from duckpond's agents is landed by its
+  author once an independent reviewer (account 56) has approved its exact
+  source and target heads, with `forge_merge` at that pair, which refuses if
+  either head moved; a moved head needs a fresh approval of the new pair.
   Operator workers merge their own changes. eddy (account 18) merges his own
   changes, and the changes brought over from his GitHub pull requests are his
   to land; chief merges one of them only if eddy agrees.
