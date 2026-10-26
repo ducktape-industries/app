@@ -10,9 +10,9 @@
 //! made again finds the stack and the seats as they were (SPEC §7.5).
 
 use ducktape_host::runtime::intern;
+use rt::time::Instant;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::time::Instant;
 
 /// A tab root.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

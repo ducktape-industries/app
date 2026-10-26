@@ -36,12 +36,10 @@ call = ["ducktape-host/call", "ducktape-av/call"]
 ducktape-artifact-fence.workspace = true
 # the host's runner is the phone's own pick (`os::runner`): wasmtime below,
 # JavaScriptCore on iOS, where no wasmtime is linked
-ducktape-host = { path = "../host", default-features = false, features = ["live-client", "sockets"] }
 noded-client = { path = "../noded-client" }
 rt = { package = "ducktape-rt", path = "../rt" }
 # `abi::BlobId`, which `OsServices::bundled_view` names
 abi.workspace = true
-gpui-kit = "=0.7.3"
 design.workspace = true
 tracing.workspace = true
 # the namespaced message a frame proof signs (`union_unique`), as the Expo
@@ -91,8 +89,16 @@ objc2-ui-kit = { version = "0.3.2", default-features = false, features = [
 # Mach's `task_info`, which the OS-blind host does not call
 mach2 = "0.6"
 
-[target.'cfg(not(target_os = "ios"))'.dependencies]
+[target.'cfg(not(any(target_os = "ios", target_arch = "wasm32")))'.dependencies]
 ducktape-host = { path = "../host", features = ["wasmtime"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+gpui-kit = "=0.7.3"
+ducktape-host = { path = "../host", default-features = false, features = ["live-client", "sockets"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+gpui-kit = { version = "=0.7.3", default-features = false, features = ["component"] }
+ducktape-host = { path = "../host", default-features = false, features = ["ui"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 # `device_info`: the model and the system's version App settings names

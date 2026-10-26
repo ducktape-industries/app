@@ -94,6 +94,13 @@ pub trait OsServices: Send + Sync + 'static {
     /// Desktop: nothing.
     #[cfg(feature = "ui")]
     fn edit_menu(&self, _window: &Window, _menu: EditMenu) {}
+    /// Open `url` outside the app with no hold on the app, where the
+    /// platform's own opener would give the page one; `false` leaves `url`
+    /// to the platform ([`open_web_page`]).
+    #[cfg(feature = "ui")]
+    fn open_web_page(&self, _url: &str) -> bool {
+        false
+    }
     /// Facts that are constants per OS, read once.
     fn facts(&self) -> OsFacts;
     /// Values that differ by device and have a measured owner (SPEC §4.5).
@@ -571,6 +578,16 @@ pub fn install(os: Arc<dyn OsServices>) {
         Arc::ptr_eq(installed, &os),
         "the shell's OsServices are installed once"
     );
+}
+
+/// Opens a web page outside the app: by the installed services where they
+/// open it, else by the platform.
+#[cfg(feature = "ui")]
+pub fn open_web_page(url: &str, cx: &gpui_kit::App) {
+    let opened_by_the_services = os().open_web_page(url);
+    if !opened_by_the_services {
+        cx.open_url(url);
+    }
 }
 
 /// The installed services. A test build with none installed runs on

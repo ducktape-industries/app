@@ -7,9 +7,10 @@
 
 use super::Root;
 use gpui_kit::{Context, Task, Window};
+use rt::time::Instant;
 use serde_json::Value;
 use std::collections::VecDeque;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const EVERY: Duration = Duration::from_secs(1);
 const WINDOW: usize = 4;

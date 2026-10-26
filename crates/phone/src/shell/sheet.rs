@@ -24,9 +24,10 @@ use gpui_kit::{
     ParentElement as _, Pixels, Role, ScrollWheelEvent, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, TouchPhase, canvas, div, px, svg,
 };
+use rt::time::Instant;
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// A sheet the shell has open over the screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

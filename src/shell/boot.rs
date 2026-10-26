@@ -78,13 +78,11 @@ pub(crate) fn web(
     boot: ducktape_host::contract::Boot,
     node: String,
     args: Vec<String>,
-    opens_a_web_page: fn(&str),
     cx: &mut gpui_kit::App,
 ) -> (
     ducktape_host::session::Shared,
     ducktape_host::contract::Inbound,
 ) {
-    super::open_web_pages_with(opens_a_web_page);
     keys::bind(cx);
     keys::menus(false, cx);
     let posted = entities::posted();

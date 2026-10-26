@@ -21,8 +21,9 @@ use gpui_kit::{
     ParentElement as _, Pixels, Role, SharedString, Stateful, StatefulInteractiveElement as _,
     Styled as _, div, px, relative, svg,
 };
+use rt::time::Instant;
 use std::collections::BTreeMap;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// The label over Home's grid of every program: the store's shape, never
 /// the store's word (SPEC §7.2, App Store 4.7), on screen whenever Home is.

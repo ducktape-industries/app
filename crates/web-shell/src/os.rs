@@ -56,7 +56,7 @@ fn said(error: &JsValue) -> String {
         .unwrap_or_else(|| format!("{error:?}"))
 }
 
-fn touch_is_the_primary_pointer() -> bool {
+pub(crate) fn touch_is_the_primary_pointer() -> bool {
     crate::node::page()
         .match_media("(pointer: coarse)")
         .ok()
@@ -110,6 +110,11 @@ impl OsServices for WebOs {
         self.reader.clone()
     }
 
+    fn open_web_page(&self, url: &str) -> bool {
+        open_in_a_tab_of_its_own(url);
+        true
+    }
+
     fn banners(&self) -> &dyn Banners {
         &banners::WebBanners
     }
@@ -147,6 +152,14 @@ impl OsServices for WebOs {
 
     fn mint_invite(&self, _: MintInvite) -> Option<Answered> {
         None
+    }
+}
+
+pub(crate) fn open_in_a_tab_of_its_own(url: &str) {
+    let opened =
+        crate::node::page().open_with_url_and_target_and_features(url, "_blank", "noopener");
+    if let Err(error) = opened {
+        web_sys::console::error_2(&format!("{url} did not open").into(), &error);
     }
 }
 

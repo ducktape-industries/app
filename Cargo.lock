@@ -3149,6 +3149,7 @@ dependencies = [
  "ducktape-app",
  "ducktape-host",
  "ducktape-host-web",
+ "ducktape-phone",
  "ducktape-rt",
  "futures",
  "gpui-kit",

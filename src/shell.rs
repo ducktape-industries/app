@@ -106,17 +106,3 @@ pub(crate) fn chord_label(key: &str) -> String {
         (false, true) => format!("Ctrl Shift {}", key.replace('↩', "Enter")),
     }
 }
-
-static OPENS_A_WEB_PAGE: std::sync::OnceLock<fn(&str)> = std::sync::OnceLock::new();
-
-pub(crate) fn open_web_page(url: &str, cx: &gpui_kit::App) {
-    match OPENS_A_WEB_PAGE.get() {
-        Some(open) => open(url),
-        None => cx.open_url(url),
-    }
-}
-
-#[cfg(target_arch = "wasm32")]
-pub(crate) fn open_web_pages_with(open: fn(&str)) {
-    let _ = OPENS_A_WEB_PAGE.set(open);
-}

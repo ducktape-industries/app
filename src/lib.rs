@@ -211,11 +211,10 @@ pub fn desk(
     boot: ducktape_host::contract::Boot,
     node: String,
     args: Vec<String>,
-    opens_a_web_page: fn(&str),
     cx: &mut gpui_kit::App,
 ) -> (
     ducktape_host::session::Shared,
     ducktape_host::contract::Inbound,
 ) {
-    shell::boot::web(boot, node, args, opens_a_web_page, cx)
+    shell::boot::web(boot, node, args, cx)
 }

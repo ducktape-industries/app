@@ -103,17 +103,29 @@ pub mod ios {
 
 use ducktape_host::backend::Appearance;
 use ducktape_host::backend::app_log::{self, Launches};
+#[cfg(not(target_arch = "wasm32"))]
 use ducktape_host::contract::{
-    Banners, Dirs, EditMenu, Inbound, KeyRefusal, KeyStorage, Limits, MintInvite, OsFacts,
-    OsServices, Preload, RunnerConfig, Secrets, Signal, SoftKeyboard, ViewRunner,
+    Banners, EditMenu, KeyRefusal, KeyStorage, Limits, MintInvite, OsFacts, OsServices, Preload,
+    RunnerConfig, Secrets, SoftKeyboard, ViewRunner,
 };
+use ducktape_host::contract::{Dirs, Inbound, Signal};
+#[cfg(not(target_arch = "wasm32"))]
 use ducktape_host::motion;
+#[cfg(not(target_arch = "wasm32"))]
 use ducktape_host::runtime::Answered;
-use ducktape_host::runtime::notify::{Click, Notice, NoticeKind};
-use gpui_kit::{App, AppLifecyclePhase, Context, Subscription, Window, WindowInsets};
-use std::path::{Path, PathBuf};
+use ducktape_host::runtime::notify::Notice;
+#[cfg(not(target_arch = "wasm32"))]
+use ducktape_host::runtime::notify::{Click, NoticeKind};
+#[cfg(not(target_arch = "wasm32"))]
+use gpui_kit::WindowInsets;
+use gpui_kit::{App, AppLifecyclePhase, Context, Subscription, Window};
+use std::path::Path;
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::PathBuf;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 static INBOUND: OnceLock<Inbound> = OnceLock::new();
 
@@ -419,6 +431,7 @@ pub(crate) fn app_log() -> Option<&'static Launches> {
     APP_LOG.get().and_then(Option::as_ref)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn made(dirs: &Dirs) -> std::io::Result<()> {
     use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
     for dir in [&dirs.config, &dirs.data, &dirs.remotes, &dirs.cache] {
@@ -432,11 +445,13 @@ fn made(dirs: &Dirs) -> std::io::Result<()> {
 }
 
 /// The phone's `OsServices`.
+#[cfg(not(target_arch = "wasm32"))]
 pub struct PhoneOs {
     dirs: Dirs,
     reader: Arc<dyn noded_client::Signer>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl PhoneOs {
     fn facts_of() -> OsFacts {
         OsFacts {
@@ -469,8 +484,10 @@ impl PhoneOs {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 struct PhoneArtifacts;
 
+#[cfg(not(target_arch = "wasm32"))]
 impl ducktape_host::contract::Artifacts for PhoneArtifacts {
     fn show(&self, address: &str) {
         #[cfg(target_os = "ios")]
@@ -480,10 +497,13 @@ impl ducktape_host::contract::Artifacts for PhoneArtifacts {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 struct PhoneBanners;
 
+#[cfg(not(target_arch = "wasm32"))]
 struct PhoneFiles;
 
+#[cfg(not(target_arch = "wasm32"))]
 impl ducktape_host::contract::Files for PhoneFiles {
     fn pick(&self, multiple: bool, done: ducktape_host::contract::PickDone) {
         let done = ducktape_host::files::opening_copies(done);
@@ -520,6 +540,7 @@ impl ducktape_host::contract::Files for PhoneFiles {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn preview_with_the_os(
     paths: &[PathBuf],
     selected: u32,
@@ -583,6 +604,7 @@ pub(crate) fn keep_with_the_os(
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 const NO_DIALOGS: &str = "this build of the phone has no launcher to open a file dialog";
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Banners for PhoneBanners {
     fn post(&self, notice: &Notice, click: Option<Click>) -> bool {
         let row = match click {
@@ -601,12 +623,14 @@ impl Banners for PhoneBanners {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn row_at(id: u64) -> i64 {
     let center = ducktape_host::runtime::notify::center().lock();
     let row = center.entries().find(|entry| entry.id == id);
     row.map_or_else(ducktape_host::runtime::notify::wall, |entry| entry.at)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn banner_payload(
     notice: &Notice,
     row: Option<i64>,
@@ -634,6 +658,7 @@ fn banner_payload(
     Some(payload)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn show_banner(payload: &str) -> bool {
     #[cfg(target_os = "ios")]
     {
@@ -650,6 +675,7 @@ fn show_banner(payload: &str) -> bool {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl OsServices for PhoneOs {
     fn dirs(&self) -> &Dirs {
         &self.dirs
@@ -809,6 +835,7 @@ impl OsServices for PhoneOs {
 /// Either keeps its code under the cache ([`code_cache`]). A runner iOS
 /// cannot make (not on the main thread, which the launch is) stops the
 /// phone with the reason logged.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn runner(dirs: &Dirs) -> Arc<dyn ViewRunner> {
     let config = RunnerConfig {
         signals_based_traps: !cfg!(target_os = "android"),
@@ -831,6 +858,7 @@ pub fn runner(dirs: &Dirs) -> Arc<dyn ViewRunner> {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn code_cache(cache: &Path) -> Option<PathBuf> {
     let dir = cache.join("view-code");
     match cfg!(target_os = "ios") {
@@ -840,6 +868,7 @@ fn code_cache(cache: &Path) -> Option<PathBuf> {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn retain_only_current_build_cache(dir: &Path, build: &str) -> PathBuf {
     for old in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         if old.file_name() != build {
@@ -889,9 +918,10 @@ mod edit_items {
     }
 }
 
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(not(any(target_os = "ios", target_os = "android", target_arch = "wasm32")))]
 const NO_STORE: &str = "This build runs on no phone, so it has no key store.";
 
+#[cfg(not(target_arch = "wasm32"))]
 #[cfg_attr(
     not(any(target_os = "ios", target_os = "android")),
     expect(dead_code, reason = "only a phone's launcher enters")
@@ -907,10 +937,12 @@ pub(crate) fn start(documents: PathBuf, caches: PathBuf, cx: &mut App) {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn name_client() {
     noded_client::wire::name_client(client());
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn client() -> String {
     let build = option_env!("DUCKTAPE_APP_BUILD").unwrap_or("unknown");
     let version = env!("CARGO_PKG_VERSION");
@@ -1095,7 +1127,7 @@ pub fn open_settings(page: &str, cx: &App) {
         android::jni::open_settings(page);
     }
     #[cfg(not(target_os = "android"))]
-    cx.open_url(page);
+    ducktape_host::contract::open_web_page(page, cx);
 }
 
 /// What BACK does when the stack has nothing left to pop: Android puts the
@@ -1342,7 +1374,7 @@ mod tests {
         };
         let handle = CenterHandle::default();
         let mut center = handle.lock();
-        let now = std::time::Instant::now();
+        let now = rt::time::Instant::now();
         let post = |title: &str| view_wire::methods::Notification {
             title: title.into(),
             body: "said".into(),

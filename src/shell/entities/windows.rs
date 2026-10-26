@@ -1409,7 +1409,7 @@ impl Windows {
                     cx,
                 );
             }
-            Opening::Browser(url) => crate::shell::open_web_page(&url, cx),
+            Opening::Browser(url) => ducktape_host::contract::open_web_page(&url, cx),
             Opening::Nothing(said) => self.notice(said, cx),
         }
     }

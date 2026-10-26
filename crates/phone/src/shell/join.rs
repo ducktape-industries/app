@@ -32,7 +32,8 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, StyledText, Subscription, Task,
     TextInputConfiguration, Window, div, px, svg,
 };
-use std::time::{Duration, SystemTime};
+use rt::time::SystemTime;
+use std::time::Duration;
 
 /// What the join shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

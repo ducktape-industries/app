@@ -174,7 +174,7 @@ impl DeskSeats {
                 | view_wire::methods::Place::MicrophoneSettings),
             ) => {
                 if let Some(page) = crate::render::av::settings_page(*place) {
-                    crate::shell::open_web_page(page, cx);
+                    ducktape_host::contract::open_web_page(page, cx);
                 }
             }
             SeatsEvent::Float(instance, float) => {

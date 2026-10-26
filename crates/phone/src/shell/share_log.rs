@@ -5,9 +5,9 @@ use super::Root;
 use ducktape_host::backend::app_log::Launches;
 use ducktape_host::contract::{KeepDone, Unkeep};
 use gpui_kit::Context;
+use rt::time::{SystemTime, UNIX_EPOCH};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 static SHARES: AtomicU64 = AtomicU64::new(0);
 

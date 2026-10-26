@@ -6,25 +6,43 @@
 
 use std::borrow::Cow;
 
+#[cfg(not(target_family = "wasm"))]
 use gpui_kit::assets::AllAssets;
 use gpui_kit::{AssetSource, SharedString};
 
 /// What the launchers register (`os/ios/ffi.rs`, `os/android/jni.rs`).
+#[cfg(not(target_family = "wasm"))]
 pub struct PhoneAssets;
+
+/// What the web page registers: the page's icon catalog, drawn as the phone draws it.
+#[cfg(target_family = "wasm")]
+pub struct PhoneAssets(pub Box<dyn AssetSource>);
+
+impl PhoneAssets {
+    #[cfg(not(target_family = "wasm"))]
+    fn catalog(&self) -> &dyn AssetSource {
+        &AllAssets
+    }
+
+    #[cfg(target_family = "wasm")]
+    fn catalog(&self) -> &dyn AssetSource {
+        &*self.0
+    }
+}
 
 const LUCIDE: &str = r#"stroke-width="2""#;
 const PHONE: &str = r#"stroke-width="1.75""#;
 
 impl AssetSource for PhoneAssets {
     fn load(&self, path: &str) -> gpui_kit::Result<Option<Cow<'static, [u8]>>> {
-        Ok(AllAssets.load(path)?.map(|svg| match thinner(&svg) {
+        Ok(self.catalog().load(path)?.map(|svg| match thinner(&svg) {
             Some(thinner) => Cow::Owned(thinner),
             None => svg,
         }))
     }
 
     fn list(&self, path: &str) -> gpui_kit::Result<Vec<SharedString>> {
-        AllAssets.list(path)
+        self.catalog().list(path)
     }
 }
 

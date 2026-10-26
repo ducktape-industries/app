@@ -106,6 +106,7 @@ impl Global for Phone {}
 /// the host's stores and entities over the wasmtime runner, a connect to
 /// the node this phone used last, and the loops that hand the shell what
 /// the host and the OS send.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn launch(os: Arc<dyn OsServices>, cx: &mut App) {
     // first, as the desktop's `main` has it: `DUCKTAPE_PERF=1` in the
     // launch's environment turns the counters on (iOS:
@@ -126,19 +127,36 @@ pub fn launch(os: Arc<dyn OsServices>, cx: &mut App) {
     }
     ducktape_host::theme::configure_native_theme(cx);
     let runner = crate::os::runner(os.dirs());
+    started(os, runner, Session::boot_target(), cx);
+}
+
+/// The host started on `os` and `runner`, the phone's stack over it, and
+/// the loops that hand the shell what the host and the OS send; connected
+/// to `connect` when there is one. Answers the host's entities and what
+/// feeds it.
+pub fn started(
+    os: Arc<dyn OsServices>,
+    runner: Arc<dyn ducktape_host::contract::ViewRunner>,
+    connect: Option<String>,
+    cx: &mut App,
+) -> (
+    ducktape_host::session::Shared,
+    ducktape_host::contract::Inbound,
+) {
     let boot = Boot {
         os,
         runner,
         open: banner_opened,
     };
     let (host, inbound) = ducktape_host::start::start(boot, cx);
-    crate::os::install_inbound(inbound);
+    crate::os::install_inbound(inbound.clone());
+    let shared = host.shared.clone();
     // debug mode left on: the counters on from the start (never turned off
     // here, where `DUCKTAPE_PERF=1` may have turned them on)
     if host.shared.prefs.read(cx).get().debug {
         ducktape_host::perf::switch(true);
     }
-    if let Some(target) = Session::boot_target() {
+    if let Some(target) = connect {
         host.shared
             .session
             .update(cx, |session, cx| session.connect(target, cx));
@@ -186,6 +204,7 @@ pub fn launch(os: Arc<dyn OsServices>, cx: &mut App) {
         }
     })
     .detach();
+    (shared, inbound)
 }
 
 /// A program's notice the OS showed, as the push server carried it: into
@@ -802,7 +821,7 @@ impl Root {
         }
     }
 
-    fn now(cx: &App) -> std::time::Instant {
+    fn now(cx: &App) -> rt::time::Instant {
         cx.background_executor().now()
     }
 
@@ -1576,7 +1595,7 @@ impl Root {
                 }
             }
             Opening::Elsewhere { chain, .. } => self.said_elsewhere(&chain, cx),
-            Opening::Browser(url) => cx.open_url(&url),
+            Opening::Browser(url) => ducktape_host::contract::open_web_page(&url, cx),
             Opening::Nothing(said) => self.notice(said, cx),
         }
     }
@@ -3147,7 +3166,7 @@ mod tests {
                 body: "said".into(),
                 ..Default::default()
             };
-            let now = std::time::Instant::now();
+            let now = rt::time::Instant::now();
             let _ = center
                 .lock()
                 .post(&settings, PROGRAM, "Test", post, now, at);

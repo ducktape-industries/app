@@ -79,10 +79,14 @@ async fn boot() {
         ),
     );
     let http = Arc::new(platform.fetch_http_client());
-    let handle = Application::with_platform(platform)
-        .with_assets(crate::icons::PageIcons)
-        .with_http_client(http)
-        .run_embedded(move |cx: &mut App| launch(node, path, disk, cx));
+    let application = Application::with_platform(platform).with_http_client(http);
+    let application = match crate::os::touch_is_the_primary_pointer() {
+        true => application.with_assets(ducktape_phone::assets::PhoneAssets(Box::new(
+            crate::icons::PageIcons,
+        ))),
+        false => application.with_assets(crate::icons::PageIcons),
+    };
+    let handle = application.run_embedded(move |cx: &mut App| launch(node, path, disk, cx));
     APP.with(|app| *app.borrow_mut() = Some(handle));
 }
 
@@ -136,8 +140,17 @@ fn launch(node: String, path: String, disk: crate::os::disk::WebDisk, cx: &mut A
         runner: Arc::new(ducktape_host_web::WebRunner::new()),
         open: |_, _| {},
     };
-    let (shared, inbound) =
-        ducktape_app::desk(boot, node, opened_by(&path), open_in_a_tab_of_its_own, cx);
+    let (shared, inbound) = match crate::os::touch_is_the_primary_pointer() {
+        true => {
+            let started = ducktape_phone::shell::started(boot.os, boot.runner, Some(node), cx);
+            ducktape_phone::shell::open_window(cx);
+            opened_by(&path)
+                .into_iter()
+                .for_each(ducktape_phone::os::link);
+            started
+        }
+        false => ducktape_app::desk(boot, node, opened_by(&path), cx),
+    };
     crate::os::hear(inbound.clone());
     follow_visibility(inbound);
     let (by_account, by_screen) = (shared.clone(), shared.clone());
@@ -148,14 +161,6 @@ fn launch(node: String, path: String, disk: crate::os::disk::WebDisk, cx: &mut A
     cx.observe(&shared.screen, move |_, cx| sign_in_by_code(&by_screen, cx))
         .detach();
     cx.activate(true);
-}
-
-fn open_in_a_tab_of_its_own(url: &str) {
-    let opened =
-        crate::node::page().open_with_url_and_target_and_features(url, "_blank", "noopener");
-    if let Err(error) = opened {
-        web_sys::console::error_2(&format!("{url} did not open").into(), &error);
-    }
 }
 
 fn opened_by(path: &str) -> Vec<String> {
@@ -224,7 +229,7 @@ mod tests {
         )
         .unwrap();
         let url = web_sys::Url::create_object_url_with_blob(&blob).unwrap();
-        super::open_in_a_tab_of_its_own(&url);
+        crate::os::open_in_a_tab_of_its_own(&url);
         let without_an_opener = heard.await.unwrap();
         channel.close();
         assert_eq!(

@@ -577,8 +577,8 @@ async fn send(http: &reqwest::Client, server: &str, want: &Wanted) -> Result<(),
         kind: want.kind.clone(),
         token: want.token.clone(),
         env: want.env.clone(),
-        at: std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
+        at: rt::time::SystemTime::now()
+            .duration_since(rt::time::UNIX_EPOCH)
             .map_or(0, |since| since.as_millis() as u64),
         sig: String::new(),
     };

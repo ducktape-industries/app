@@ -145,8 +145,10 @@ impl ducktape_host::contract::Secrets for PhoneSecrets {
 /// The key a query is signed with while no key is seated
 /// (`OsServices::reader`): a throwaway made per process, as the desktop's,
 /// so a read is never linkable to this device.
+#[cfg(not(target_arch = "wasm32"))]
 pub struct Reader(ring::signature::Ed25519KeyPair);
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Reader {
     /// A fresh key; `None` when the OS gives no randomness.
     pub fn new() -> Option<Self> {
@@ -158,6 +160,7 @@ impl Reader {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl noded_client::Signer for Reader {
     fn public_key(&self) -> [u8; 32] {
         use ring::signature::KeyPair as _;
