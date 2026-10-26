@@ -48,6 +48,7 @@ pub mod a11y;
 pub mod ax;
 pub mod backend;
 pub mod contract;
+pub mod files;
 #[cfg(feature = "ui")]
 pub mod fonts;
 #[cfg(feature = "ui")]

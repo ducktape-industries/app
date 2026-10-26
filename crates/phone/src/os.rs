@@ -472,6 +472,7 @@ struct PhoneFiles;
 
 impl ducktape_host::contract::Files for PhoneFiles {
     fn pick(&self, multiple: bool, done: ducktape_host::contract::PickDone) {
+        let done = ducktape_host::files::opening_copies(done);
         #[cfg(target_os = "ios")]
         ios::ffi::pick(multiple, done);
         #[cfg(target_os = "android")]
@@ -485,15 +486,17 @@ impl ducktape_host::contract::Files for PhoneFiles {
 
     fn keep(
         &self,
-        path: &Path,
+        name: &str,
+        parts: ducktape_host::contract::Parts,
         done: ducktape_host::contract::KeepDone,
     ) -> ducktape_host::contract::Unkeep {
-        keep_with_the_os(path, done)
+        let cache = &ducktape_host::contract::os().dirs().cache;
+        ducktape_host::files::keep_in_cache(cache, name, parts, done, keep_with_the_os)
     }
 }
 
 #[cfg(target_os = "ios")]
-fn keep_with_the_os(
+pub(crate) fn keep_with_the_os(
     path: &Path,
     done: ducktape_host::contract::KeepDone,
 ) -> ducktape_host::contract::Unkeep {
@@ -501,7 +504,7 @@ fn keep_with_the_os(
 }
 
 #[cfg(target_os = "android")]
-fn keep_with_the_os(
+pub(crate) fn keep_with_the_os(
     path: &Path,
     done: ducktape_host::contract::KeepDone,
 ) -> ducktape_host::contract::Unkeep {
@@ -514,7 +517,7 @@ fn keep_with_the_os(
 }
 
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
-fn keep_with_the_os(
+pub(crate) fn keep_with_the_os(
     path: &Path,
     done: ducktape_host::contract::KeepDone,
 ) -> ducktape_host::contract::Unkeep {

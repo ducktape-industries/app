@@ -1,0 +1,268 @@
+//! The native side of the host's file contract: files opened by path and read a slice at a time, the phones'
+//! picked copies opened and then removed, and a keep written into the cache before the OS shows it.
+use crate::contract::{KeepDone, Parts, PickDone, Picked, Unkeep};
+use futures::StreamExt as _;
+use std::fs::File;
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+/// A file opened where it lies, read in place.
+#[derive(Clone)]
+pub struct Opened {
+    name: String,
+    size: u64,
+    file: Arc<Mutex<File>>,
+}
+
+/// What a phone's picker answers before its copies are opened: their paths, `None` when cancelled.
+pub type CopiesDone = Box<dyn FnOnce(Result<Option<Vec<PathBuf>>, String>) + Send>;
+
+impl Opened {
+    pub fn bytes(name: String, bytes: &[u8]) -> Result<Self, String> {
+        let named = |error: std::io::Error| format!("{name}: {error}");
+        let mut file = tempfile::tempfile().map_err(named)?;
+        file.write_all(bytes).map_err(named)?;
+        Ok(Self {
+            size: bytes.len() as u64,
+            file: Arc::new(Mutex::new(file)),
+            name,
+        })
+    }
+
+    pub fn read_parts(
+        &self,
+        offset: u64,
+        len: u64,
+        mut part: impl FnMut(&[u8]) -> bool,
+    ) -> Result<(), String> {
+        let named = |error: std::io::Error| format!("{}: {error}", self.name);
+        let file = &mut *self.file.lock().expect("an opened file");
+        if file.metadata().map_err(named)?.len() != self.size {
+            return Err(format!("{} changed since it was picked", self.name));
+        }
+        file.seek(SeekFrom::Start(offset)).map_err(named)?;
+        let mut reader = BufReader::new(file.take(len));
+        let mut left = len;
+        while left > 0 {
+            let bytes = reader.fill_buf().map_err(named)?;
+            if bytes.is_empty() {
+                return Err(named(std::io::ErrorKind::UnexpectedEof.into()));
+            }
+            let taken = bytes.len();
+            if !part(bytes) {
+                return Ok(());
+            }
+            reader.consume(taken);
+            left -= taken as u64;
+        }
+        Ok(())
+    }
+}
+
+impl Picked for Opened {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn len(&self) -> u64 {
+        self.size
+    }
+
+    fn read(&self, offset: u64, len: u64) -> Parts {
+        let opened = self.clone();
+        let (parts, taken) = tokio::sync::mpsc::channel(1);
+        rt::task::spawn(async move {
+            let _ = rt::task::blocking(move || {
+                let read = opened.read_parts(offset, len, |part| {
+                    parts.blocking_send(Ok(part.to_vec())).is_ok()
+                });
+                if let Err(error) = read {
+                    let _ = parts.blocking_send(Err(error));
+                }
+            })
+            .await;
+        });
+        Box::pin(futures::stream::unfold(taken, |mut taken| async move {
+            taken.recv().await.map(|part| (part, taken))
+        }))
+    }
+}
+
+pub fn open_paths(paths: Vec<PathBuf>) -> Result<Vec<Opened>, String> {
+    let mut files = Vec::with_capacity(paths.len());
+    for path in paths {
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let named = |error: std::io::Error| format!("{name}: {error}");
+        let not_a_file = || format!("{name} is not a file");
+        if !std::fs::metadata(&path).map_err(named)?.is_file() {
+            return Err(not_a_file());
+        }
+        let file = File::open(&path).map_err(named)?;
+        let metadata = file.metadata().map_err(named)?;
+        if !metadata.is_file() {
+            return Err(not_a_file());
+        }
+        files.push(Opened {
+            name,
+            size: metadata.len(),
+            file: Arc::new(Mutex::new(file)),
+        });
+    }
+    Ok(files)
+}
+
+pub fn handles(opened: Vec<Opened>) -> Vec<Box<dyn Picked>> {
+    opened
+        .into_iter()
+        .map(|opened| Box::new(opened) as Box<dyn Picked>)
+        .collect()
+}
+
+pub fn opening_copies(done: PickDone) -> CopiesDone {
+    Box::new(move |copies| match copies {
+        Ok(Some(paths)) => {
+            std::thread::spawn(move || {
+                done(open_copies(paths).map(|opened| Some(handles(opened))))
+            });
+        }
+        Ok(None) => done(Ok(None)),
+        Err(error) => done(Err(error)),
+    })
+}
+
+fn open_copies(paths: Vec<PathBuf>) -> Result<Vec<Opened>, String> {
+    let opened = open_paths(paths.clone());
+    for path in &paths {
+        let _ = std::fs::remove_file(path);
+        if let Some(folder) = path.parent() {
+            let _ = std::fs::remove_dir(folder);
+        }
+    }
+    opened
+}
+
+pub fn keeping_path(cache: &Path, name: &str) -> PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let name = Path::new(name)
+        .file_name()
+        .map_or_else(|| "file".into(), |name| name.to_string_lossy().into_owned());
+    let folder = format!(
+        "{}-{}",
+        rt::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    );
+    cache.join("kept").join(folder).join(name)
+}
+
+enum Keeping {
+    Writing(tokio::sync::oneshot::Sender<()>),
+    Unkept,
+    Shown(Unkeep),
+}
+
+enum Written {
+    Whole,
+    Unkept,
+}
+
+pub fn keep_in_cache(
+    cache: &Path,
+    name: &str,
+    parts: Parts,
+    done: KeepDone,
+    show: impl FnOnce(&Path, KeepDone) -> Unkeep + Send + 'static,
+) -> Unkeep {
+    let path = keeping_path(cache, name);
+    let (unkept, heard) = tokio::sync::oneshot::channel();
+    let keeping = Arc::new(Mutex::new(Keeping::Writing(unkept)));
+    let writing = keeping.clone();
+    rt::task::spawn(async move {
+        let folder = path.parent().map(Path::to_path_buf).unwrap_or_default();
+        let unkeep_heard = Box::pin(async move {
+            if heard.await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        });
+        let written = write_parts(&path, parts, unkeep_heard).await;
+        let mut state = writing.lock().expect("a keep");
+        let is_unkept = matches!(*state, Keeping::Unkept);
+        match (written, is_unkept) {
+            (_, true) | (Ok(Written::Unkept), false) => {
+                drop(state);
+                removed(&folder);
+                done(Ok(false))
+            }
+            (Err(error), false) => {
+                drop(state);
+                removed(&folder);
+                done(Err(error))
+            }
+            (Ok(Written::Whole), false) => {
+                let shown = show(
+                    &path,
+                    Box::new(move |answer| {
+                        removed(&folder);
+                        done(answer);
+                    }),
+                );
+                *state = Keeping::Shown(shown);
+            }
+        }
+    });
+    Box::new(move || {
+        let was = std::mem::replace(&mut *keeping.lock().expect("a keep"), Keeping::Unkept);
+        match was {
+            Keeping::Writing(unkept) => {
+                let _ = unkept.send(());
+            }
+            Keeping::Shown(unkeep) => unkeep(),
+            Keeping::Unkept => {}
+        }
+    })
+}
+
+async fn write_parts(
+    path: &Path,
+    mut parts: Parts,
+    mut unkeep_heard: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>,
+) -> Result<Written, String> {
+    use futures::future::Either;
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let named = |error: std::io::Error| format!("{name}: {error}");
+    let made = path.to_path_buf();
+    let mut file = rt::task::blocking(move || {
+        if let Some(folder) = made.parent() {
+            std::fs::create_dir_all(folder)?;
+        }
+        File::create(&made)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+    .map_err(named)?;
+    loop {
+        let part = match futures::future::select(&mut unkeep_heard, parts.next()).await {
+            Either::Left(_) => return Ok(Written::Unkept),
+            Either::Right((Some(part), _)) => part?,
+            Either::Right((None, _)) => return Ok(Written::Whole),
+        };
+        file = rt::task::blocking(move || file.write_all(&part).map(|()| file))
+            .await
+            .map_err(|error| error.to_string())?
+            .map_err(named)?;
+    }
+}
+
+fn removed(folder: &Path) {
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+#[cfg(test)]
+mod tests;

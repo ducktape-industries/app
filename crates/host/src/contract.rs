@@ -126,10 +126,25 @@ pub trait OsServices: Send + Sync + 'static {
     }
 }
 
-/// What a pick answers ([`Files::pick`]): the paths of the shell's copies
-/// of the files picked, `None` when the person cancelled, or what went
-/// wrong. Called once, from any thread.
-pub type PickDone = Box<dyn FnOnce(Result<Option<Vec<PathBuf>>, String>) + Send>;
+/// A file's bytes in parts, as what reads them makes them.
+pub type Parts = rt::BoxStream<'static, Result<Vec<u8>, String>>;
+
+/// A file the person picked: its own name, its size, and a slice of it read in parts.
+pub trait Picked: Send + Sync {
+    /// The file's own name, never its path.
+    fn name(&self) -> &str;
+    /// Its size in bytes, as picked.
+    fn len(&self) -> u64;
+    /// Whether it holds no bytes.
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    /// `len` bytes from `offset`, in parts; a file that changed since its pick is refused.
+    fn read(&self, offset: u64, len: u64) -> Parts;
+}
+
+/// What a pick answers: the files picked, `None` when the person cancelled, or what went wrong.
+pub type PickDone = Box<dyn FnOnce(Result<Option<Vec<Box<dyn Picked>>>, String>) + Send>;
 
 /// What a keep answers ([`Files::keep`]): whether the person kept the
 /// file, `false` when they cancelled, or what went wrong. Called once,
@@ -144,18 +159,10 @@ pub type Unkeep = Box<dyn FnOnce() + Send>;
 /// the window thread or the kernel's and only hands on: the dialog opens on
 /// the OS's own thread, and `done` answers when the person is through.
 pub trait Files: Send + Sync {
-    /// The system's picker of files (on a phone, its photos too). The shell
-    /// copies each file picked to a path of its own, in a folder of its own
-    /// under its cache; the host opens each and then removes it and its
-    /// folder (`runtime::picker`), so a copy outlives no pick.
+    /// The system's picker of files (on a phone, its photos too), answering a handle for each file picked.
     fn pick(&self, multiple: bool, done: PickDone);
-    /// `path`, a file the host has just written in a folder of its own
-    /// under `Dirs::cache`, handed to the OS for the person to keep where
-    /// they choose (iOS: a picture in Quick Look, any other file in the
-    /// share sheet; Android: a picture in the system's viewer, any other
-    /// file through the create-document dialog). The host
-    /// removes the folder once `done` answers.
-    fn keep(&self, path: &std::path::Path, done: KeepDone) -> Unkeep;
+    /// A file named `name` made of `parts`, handed to the OS for the person to keep where they choose.
+    fn keep(&self, name: &str, parts: Parts, done: KeepDone) -> Unkeep;
 }
 
 /// Where the host keeps files. `cache` the OS may purge; `config` and

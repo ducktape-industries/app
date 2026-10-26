@@ -1,5 +1,5 @@
 use super::*;
-use ducktape_host::contract::{PickDone, Unkeep};
+use ducktape_host::contract::Unkeep;
 use std::io::Write as _;
 use std::sync::Mutex;
 
@@ -9,11 +9,7 @@ struct Handed {
     answers: Mutex<Vec<KeepDone>>,
 }
 
-impl Files for Handed {
-    fn pick(&self, _multiple: bool, done: PickDone) {
-        done(Ok(None));
-    }
-
+impl Handed {
     fn keep(&self, path: &Path, done: KeepDone) -> Unkeep {
         let text = std::fs::read_to_string(path).unwrap_or_default();
         self.kept.lock().unwrap().push((path.to_path_buf(), text));
@@ -33,7 +29,7 @@ fn a_shared_log_hands_the_os_both_launches_and_its_copy_is_gone_once_answered() 
     let done: KeepDone = Box::new(move |answer| told.send(answer).unwrap());
     hand(
         prepare(&log, &cache, "ducktape-test.log").unwrap(),
-        &files,
+        |path, done| files.keep(path, done),
         done,
     );
 

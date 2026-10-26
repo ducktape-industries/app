@@ -55,7 +55,8 @@
 #![allow(unsafe_code, reason = "the C ABI entry the Swift launcher calls")]
 
 use crate::os::keeps::KEEPS;
-use ducktape_host::contract::{KeepDone, PickDone, Unkeep};
+use ducktape_host::contract::{KeepDone, Unkeep};
+use ducktape_host::files::CopiesDone;
 use std::collections::BTreeMap;
 use std::ffi::{CStr, CString, c_char};
 use std::path::{Path, PathBuf};
@@ -72,10 +73,10 @@ unsafe extern "C" {
     fn ducktape_phone_keep(path: *const c_char, ticket: u64);
 }
 
-static PICKS: Mutex<BTreeMap<u64, PickDone>> = Mutex::new(BTreeMap::new());
+static PICKS: Mutex<BTreeMap<u64, CopiesDone>> = Mutex::new(BTreeMap::new());
 static TICKETS: AtomicU64 = AtomicU64::new(0);
 
-pub(crate) fn pick(multiple: bool, done: PickDone) {
+pub(crate) fn pick(multiple: bool, done: CopiesDone) {
     let ticket = TICKETS.fetch_add(1, Ordering::Relaxed);
     PICKS
         .lock()

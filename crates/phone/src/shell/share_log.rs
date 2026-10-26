@@ -3,7 +3,7 @@
 
 use super::Root;
 use ducktape_host::backend::app_log::Launches;
-use ducktape_host::contract::{Files, KeepDone};
+use ducktape_host::contract::{KeepDone, Unkeep};
 use gpui_kit::Context;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -14,7 +14,7 @@ static SHARES: AtomicU64 = AtomicU64::new(0);
 impl Root {
     pub(super) fn share_log(&mut self, cx: &mut Context<Self>) {
         let os = ducktape_host::contract::os();
-        let (Some(log), Some(files)) = (crate::os::app_log(), os.files()) else {
+        let (Some(log), true) = (crate::os::app_log(), os.files().is_some()) else {
             self.notice("This build keeps no log to share.".to_owned(), cx);
             return;
         };
@@ -37,7 +37,7 @@ impl Root {
                             tracing::debug!(target: "ducktape::phone", "the log's share was answered after the shell went");
                         }
                     });
-                    hand(prepared, files, done);
+                    hand(prepared, crate::os::keep_with_the_os, done);
                     heard.await.unwrap_or(Ok(false))
                 }
                 Err(error) => Err(error.to_string()),
@@ -70,9 +70,13 @@ fn prepare(log: &Launches, cache: &Path, name: &str) -> std::io::Result<Prepared
     }
 }
 
-fn hand(prepared: Prepared, files: &dyn Files, done: KeepDone) {
+fn hand(
+    prepared: Prepared,
+    keep_with_the_os: impl FnOnce(&Path, KeepDone) -> Unkeep,
+    done: KeepDone,
+) {
     let Prepared { folder, path } = prepared;
-    let unkeep = files.keep(
+    let unkeep = keep_with_the_os(
         &path,
         Box::new(move |answer| {
             removed(&folder);

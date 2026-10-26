@@ -1061,7 +1061,7 @@ enum Body {
     Bytes(Vec<u8>),
     /// a slice of a file the view holds, within its size as held
     Picked {
-        file: std::sync::Arc<picker::Picked>,
+        file: std::sync::Arc<dyn crate::contract::Picked>,
         offset: u64,
         len: u64,
     },
@@ -1076,37 +1076,20 @@ impl Blob {
         }
     }
 
-    /// The blob framed (`kind len\0body`), in parts: its header, then its
-    /// body, a picked slice read on a blocking thread one part ahead of
-    /// the parts taken (`picker::read`), so no blob is held whole. A file
-    /// whose size changed since the pick is refused `host_fault`.
-    fn framed(&self) -> futures::stream::BoxStream<'static, Result<Vec<u8>, wire::Error>> {
+    fn framed(&self) -> rt::BoxStream<'static, Result<Vec<u8>, wire::Error>> {
         use futures::StreamExt as _;
         let header =
             futures::stream::once(std::future::ready(Ok(blob::header(&self.kind, self.len()))));
         match &self.body {
             Body::Bytes(bytes) => {
                 let body = futures::stream::once(std::future::ready(Ok(bytes.clone())));
-                header.chain(body).boxed()
+                Box::pin(header.chain(body))
             }
             Body::Picked { file, offset, len } => {
-                let (file, offset, len) = (file.clone(), *offset, *len);
-                let (parts, taken) = tokio::sync::mpsc::channel(1);
-                rt::task::spawn(async move {
-                    let _ = rt::task::blocking(move || {
-                        let read = picker::read(&file, offset, len, |part| {
-                            parts.blocking_send(Ok(part.to_vec())).is_ok()
-                        });
-                        if let Err(refusal) = read {
-                            let _ = parts.blocking_send(Err(refusal));
-                        }
-                    })
-                    .await;
-                });
-                let body = futures::stream::unfold(taken, |mut taken| async move {
-                    taken.recv().await.map(|part| (part, taken))
-                });
-                header.chain(body).boxed()
+                let body = file
+                    .read(*offset, *len)
+                    .map(|part| part.map_err(picker::fault));
+                Box::pin(header.chain(body))
             }
         }
     }
@@ -1133,10 +1116,10 @@ fn blobs_of(view: &View, payload: &[u8]) -> Result<Vec<Blob>, wire::Error> {
                     .picker
                     .picked(file)
                     .ok_or_else(|| malformed(format!("file {file} is not one the view holds")))?;
-                if offset.checked_add(len).is_none_or(|end| end > picked.size) {
+                if offset.checked_add(len).is_none_or(|end| end > picked.len()) {
                     return Err(malformed(format!(
                         "{len} bytes from {offset} run past file {file}'s {} bytes",
-                        picked.size
+                        picked.len()
                     )));
                 }
                 Body::Picked {
@@ -1196,46 +1179,67 @@ pub(in crate::runtime) fn spawn_save(
     spawn_method(view, id, &[], save, "host_call.file.save", None);
 }
 
-/// `file.save` on a shell that keeps files its own way
-/// (`contract::Files::keep`): the blobs written to `path`, in a folder of
-/// its own, as [`saved`] writes them, then the file handed to the shell;
-/// `true` once the person kept it, `false` when they cancelled. The folder
-/// goes once the shell answers, whatever it answered.
 #[cfg(feature = "ui")]
 pub(in crate::runtime) fn spawn_keep(
     view: &mut View,
     id: u64,
     save: methods::SaveFile,
-    path: std::path::PathBuf,
     files: &'static dyn crate::contract::Files,
 ) {
-    let keep = move |node, _, _| -> Answered { Box::pin(kept(node, save, path, files)) };
+    let keep = move |node, _, _| -> Answered { Box::pin(kept(node, save, files)) };
     spawn_method(view, id, &[], keep, "host_call.file.save", None);
 }
 
-/// [`spawn_keep`]'s task.
 #[cfg(feature = "ui")]
 async fn kept(
     node: Node,
     save: methods::SaveFile,
-    path: std::path::PathBuf,
     files: &'static dyn crate::contract::Files,
 ) -> Answer {
-    let folder = path
-        .parent()
-        .map(std::path::Path::to_path_buf)
-        .unwrap_or_default();
-    let made = folder.clone();
-    rt::task::blocking(move || std::fs::create_dir_all(made))
+    let methods::SaveFile { name, blobs } = save;
+    let failed = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let parts = blob_bodies(node, blobs, failed.clone());
+    crate::runtime::picker::keep(files, &name, parts, failed).await
+}
+
+#[cfg(feature = "ui")]
+fn blob_bodies(
+    node: Node,
+    blobs: Vec<[u8; 32]>,
+    failed: std::sync::Arc<std::sync::Mutex<Option<wire::Error>>>,
+) -> crate::contract::Parts {
+    let state = (node, blobs.into_iter(), failed);
+    Box::pin(futures::stream::unfold(
+        state,
+        |(node, mut blobs, failed)| async move {
+            let digest = blobs.next()?;
+            match blob_body(&node, digest).await {
+                Ok(body) => Some((Ok(body), (node, blobs, failed))),
+                Err(refusal) => {
+                    let message = refusal.message.clone();
+                    *failed.lock().expect("a keep's refusal") = Some(refusal);
+                    Some((Err(message), (node, Vec::new().into_iter(), failed)))
+                }
+            }
+        },
+    ))
+}
+
+#[cfg(feature = "ui")]
+async fn blob_body(node: &Node, digest: [u8; 32]) -> Result<Vec<u8>, wire::Error> {
+    let Some(framed) = node
+        .client
+        .blob(abi::BlobId::Sha256(digest))
         .await
-        .map_err(host_fault)?
-        .map_err(host_fault)?;
-    let folder = crate::runtime::picker::KeptFolder(folder);
-    let written = path.clone();
-    match saved(node, save, async move { Ok(Some(written)) }).await {
-        Ok(_) => crate::runtime::picker::keep(files, &path, folder).await,
-        Err(refusal) => Err(refusal),
-    }
+        .map_err(refused)?
+    else {
+        let hex = noded_client::hex::hex_encode(&digest);
+        let missing = format!("the node holds no blob sha256:{hex}");
+        return Err(wire::Error::new(refusal::NODE_FAILED, missing));
+    };
+    let body =
+        noded_client::wire::unframe(&framed).ok_or_else(|| host_fault("blob has no header"))?;
+    Ok(body.to_vec())
 }
 
 /// `file.save`'s task: the file the person chose (none: cancelled, `false`),
@@ -1266,19 +1270,7 @@ async fn saved(
         .map_err(host_fault)?
         .map_err(named.clone())?;
     for digest in blobs {
-        let Some(framed) = node
-            .client
-            .blob(abi::BlobId::Sha256(digest))
-            .await
-            .map_err(refused)?
-        else {
-            let hex = noded_client::hex::hex_encode(&digest);
-            let missing = format!("the node holds no blob sha256:{hex}");
-            return Err(wire::Error::new(refusal::NODE_FAILED, missing));
-        };
-        let body = noded_client::wire::unframe(&framed)
-            .ok_or_else(|| host_fault("blob has no header"))?
-            .to_vec();
+        let body = blob_body(&node, digest).await?;
         file = rt::task::blocking(move || {
             use std::io::Write as _;
             file.write_all(&body).map(|()| file)

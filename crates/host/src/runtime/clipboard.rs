@@ -98,8 +98,10 @@ fn files(view: &mut View, id: u64, cx: &mut Context<Seat>) {
         let opened = rt::task::blocking(move || {
             let mut files = pictures
                 .into_iter()
-                .map(|(name, bytes)| picker::Picked::bytes(name, &bytes))
-                .collect::<Result<Vec<_>, _>>()?;
+                .map(|(name, bytes)| crate::files::Opened::bytes(name, &bytes))
+                .collect::<Result<Vec<_>, _>>()
+                .map(crate::files::handles)
+                .map_err(picker::fault)?;
             files.extend(picker::open_paths(paths)?);
             Ok(files)
         });
