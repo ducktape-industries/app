@@ -9,6 +9,7 @@ async fn ranges(lengths: &[u64], bytes: Vec<u8>) -> Result<BlobsStream> {
 async fn split_range_records_include_missing_and_zero_length_items() {
     let mut wire = 3u32.to_le_bytes().to_vec();
     wire.extend_from_slice(&[1, b'a', b'b', 0, 1]);
+    let body_len = wire.len() as u64;
     let mut stream = ranges(&[2, 9, 0], wire).await.unwrap();
     assert_eq!(stream.next_blob().await.unwrap(), Some(true));
     assert_eq!(stream.piece().await.unwrap().unwrap(), "a");
@@ -18,18 +19,21 @@ async fn split_range_records_include_missing_and_zero_length_items() {
     assert_eq!(stream.next_blob().await.unwrap(), Some(true));
     assert!(stream.piece().await.unwrap().is_none());
     assert_eq!(stream.next_blob().await.unwrap(), None);
+    assert_eq!(stream.received, body_len);
 }
 
 #[tokio::test]
 async fn a_cut_preserves_completed_records_and_exposes_received_partial_bytes() {
     let mut wire = 2u32.to_le_bytes().to_vec();
     wire.extend_from_slice(&[1, b'a', 1, b'b']);
+    let body_len = wire.len() as u64;
     let mut stream = ranges(&[1, 2], wire).await.unwrap();
     assert_eq!(stream.next_blob().await.unwrap(), Some(true));
     assert_eq!(stream.piece().await.unwrap().unwrap(), "a");
     assert_eq!(stream.next_blob().await.unwrap(), Some(true));
     assert_eq!(stream.piece().await.unwrap().unwrap(), "b");
     assert!(stream.piece().await.is_err());
+    assert_eq!(stream.received, body_len);
 }
 
 #[tokio::test]

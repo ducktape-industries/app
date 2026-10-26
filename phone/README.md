@@ -37,6 +37,11 @@ intended root/reply and login/access outcomes.
 
 ## The app's log
 
+`ducktape::perf` `blob_download` records count HTTP response-body bytes actually received by each
+whole-blob or range stream, including framing and partial/cancelled responses. Sum `bytes_received` for a
+cold join; disk-cache hits produce no download record. These counts exclude other RPC bodies, HTTP
+headers and TLS overhead, and are not first-drawn-Home timing.
+
 The phone writes the desktop's log format (`ducktape_host::backend::app_log`: tracing's lines at `info` plus what
 `RUST_LOG` adds, a panic's backtrace as `app_panic`) to `app.log` in the app container's caches (`<Caches>/ducktape/`
 on iOS, `cacheDir/ducktape/` on Android). Each launch begins it afresh and keeps the one before as `app.previous.log`.

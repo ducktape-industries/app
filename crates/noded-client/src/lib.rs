@@ -568,6 +568,7 @@ impl BlobStream {
 pub struct BlobsStream {
     chunks: rt::BoxStream<'static, Result<Bytes>>,
     buffered: Bytes,
+    received: u64,
     blobs: usize,
     left: usize,
     lengths: Option<std::collections::VecDeque<u64>>,
@@ -585,6 +586,7 @@ impl BlobsStream {
         let mut blobs = BlobsStream {
             chunks,
             buffered: Bytes::new(),
+            received: 0,
             blobs: 0,
             left: 0,
             lengths,
@@ -657,11 +659,25 @@ impl BlobsStream {
     async fn filled(&mut self) -> Result<bool> {
         while self.buffered.is_empty() {
             match self.chunks.next().await {
-                Some(chunk) => self.buffered = chunk?,
+                Some(chunk) => {
+                    self.buffered = chunk?;
+                    self.received += self.buffered.len() as u64;
+                }
                 None => return Ok(false),
             }
         }
         Ok(true)
+    }
+}
+
+impl Drop for BlobsStream {
+    fn drop(&mut self) {
+        tracing::info!(
+            target: "ducktape::perf",
+            ranges = self.lengths.is_some(),
+            bytes_received = self.received,
+            "blob_download"
+        );
     }
 }
 
@@ -936,6 +952,7 @@ mod tests {
                 }
                 read.push(held.then_some(bytes));
             }
+            assert_eq!(blobs.received, answer.len() as u64);
             assert_eq!(
                 read,
                 [Some(first.clone()), None, Some(second.clone())],
