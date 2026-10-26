@@ -1,11 +1,17 @@
 #!/bin/sh
-# Builds the web page from this tree into $1 (default target/web/page): the shell with the `web` profile for wasm32,
-# wasm-bindgen's page glue, wasm-opt -Oz, the page, and a brotli and a gzip copy beside each file for the server to send.
+# Builds the web page from this tree into $1 (default target/web/page), and $1.sha256 listing every file it holds: the
+# shell with the `web` profile for wasm32, wasm-bindgen's page glue (the lock's version, installed when missing), wasm-opt
+# -Oz, the page, and a brotli and a gzip copy beside each file. It compiles on a build node; ops/web/image.sh packages it.
 set -eu
 root=$(cd "$(dirname "$0")/../.." && pwd)
 out=${1:-$root/target/web/page}
 target=${CARGO_TARGET_DIR:-$root/target}
 cd "$root"
+bindgen=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)
+if [ "$(wasm-bindgen --version 2>/dev/null)" != "wasm-bindgen $bindgen" ]; then
+  cargo install --locked wasm-bindgen-cli --version "$bindgen"
+fi
+command -v brotli > /dev/null || { apt-get update && apt-get install -y --no-install-recommends brotli; } > /dev/null
 cargo build --locked --profile web --target wasm32-unknown-unknown -p ducktape-web-shell
 rm -rf "$out"
 mkdir -p "$out"
@@ -27,3 +33,4 @@ find "$out" -type f ! -name '*.br' ! -name '*.gz' | while read -r file; do
   brotli --best --keep "$file"
   gzip --best --keep "$file"
 done
+(cd "$out" && find . -type f | sort | xargs sha256sum) > "$out.sha256"
