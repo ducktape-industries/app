@@ -523,7 +523,7 @@ final class Files: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerDel
   private var keeping: (ticket: UInt64, url: URL)?
 
   /// The controller on top of the key window: where a dialog is presented.
-  private static func top() -> UIViewController? {
+  static func top() -> UIViewController? {
     let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap { $0.windows }
     var top = (windows.first { $0.isKeyWindow } ?? windows.first)?.rootViewController
     while let shown = top?.presentedViewController { top = shown }

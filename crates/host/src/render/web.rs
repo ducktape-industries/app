@@ -133,7 +133,7 @@ impl ViewTree {
             }
         }
         let _ = (window, style, revision, commands, on_state);
-        link_line(id, url, self.author_of(&native_id(id)), cx)
+        link_line(id, url, self.author_of(&native_id(id)), false, cx)
     }
 
     pub(super) fn artifact(
@@ -168,7 +168,7 @@ impl ViewTree {
             }
         }
         let _ = (window, style);
-        link_line(id, link, self.author_of(&native_id(id)), cx)
+        link_line(id, link, self.author_of(&native_id(id)), true, cx)
     }
 
     #[cfg(feature = "web")]
@@ -295,6 +295,7 @@ fn link_line(
     id: &wire::ElementIdWire,
     link: &str,
     author: Option<String>,
+    artifact: bool,
     cx: &mut Context<ViewTree>,
 ) -> AnyElement {
     let opened = link.to_owned();
@@ -312,12 +313,33 @@ fn link_line(
             .cursor_pointer()
             .text_color(crate::theme::hsla(crate::theme::palette(cx).link))
             .on_click(cx.listener(move |_, _: &gpui_kit::ClickEvent, _, cx| {
-                cx.emit(Opened(opened.clone()))
+                let sheet = artifact
+                    .then(|| crate::contract::os().artifacts())
+                    .flatten();
+                let shown = shown_in_its_sheet(&opened, sheet, crate::runtime::artifact::serves);
+                if !shown {
+                    cx.emit(Opened(opened.clone()))
+                }
             }))
             .child(link.to_owned()),
         crate::a11y::ink(cx),
     )
     .into_any_element()
+}
+
+fn shown_in_its_sheet(
+    link: &str,
+    sheet: Option<&dyn crate::contract::Artifacts>,
+    serves: fn(&str) -> bool,
+) -> bool {
+    let Some(sheet) = sheet else {
+        return false;
+    };
+    let served = serves(link);
+    if served {
+        sheet.show(link);
+    }
+    served
 }
 
 /// What a view hears of its page. The page writes its address and title
@@ -435,6 +457,33 @@ mod tests {
     }
 
     const PLAN: &str = "duck://duckpond-725bcad1/files/shared/plan.html";
+    const NOTES: &str = "duck://duckpond-725bcad1/files/shared/notes.html";
+
+    #[test]
+    fn an_artifact_link_opens_in_the_shells_sheet_only_where_one_serves_it() {
+        #[derive(Default)]
+        struct Sheet(std::sync::Mutex<Vec<String>>);
+        impl crate::contract::Artifacts for Sheet {
+            fn show(&self, address: &str) {
+                self.0.lock().unwrap().push(address.to_owned());
+            }
+        }
+        let sheet = Sheet::default();
+        assert!(
+            !shown_in_its_sheet(PLAN, None, |_| true),
+            "with no sheet the link opens as any link"
+        );
+        assert!(
+            !shown_in_its_sheet(PLAN, Some(&sheet), |link| link == NOTES),
+            "an address no read serves opens as a link"
+        );
+        assert!(
+            sheet.0.lock().unwrap().is_empty(),
+            "an address no read serves opens no sheet"
+        );
+        assert!(shown_in_its_sheet(NOTES, Some(&sheet), |link| link == NOTES));
+        assert_eq!(*sheet.0.lock().unwrap(), [NOTES]);
+    }
 
     #[cfg(not(feature = "web"))]
     fn artifact() -> wire::Node {

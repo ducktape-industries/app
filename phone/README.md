@@ -13,7 +13,7 @@ scrolling to its own controls.
 ## The checks a change gets
 
 - **Kotlin:** `make -C phone android-check` (`compileDebugKotlin` alone, no Rust and no NDK) is the gate `android` of build.sh's lane, on a change that touches `android/`; the lane fills the JDK, SDK and gradle home it compiles with on the builds machine.
-- **Swift:** `make -C phone ios-check` type-checks `App.swift` and `DeviceKeyStore.swift` against `Phone.h`, and the driver, with `swiftc -typecheck` (seconds; no Rust, XcodeGen or simulator). `.forge/workflows/phone.toml` runs it on the mac relay for every change into `dev` and every push to `dev`. It is reported, never required: a Mac that sleeps holds no merge. It doesn't link, so an `@_cdecl` or `Phone.h` name Rust lacks shows only at `ios-sim` or the TestFlight archive.
+- **Swift:** `make -C phone ios-check` type-checks `App.swift`, `Artifact.swift` and `DeviceKeyStore.swift` against `Phone.h`, and the driver, with `swiftc -typecheck` (seconds; no Rust, XcodeGen or simulator). `.forge/workflows/phone.toml` runs it on the mac relay for every change into `dev` and every push to `dev`. It is reported, never required: a Mac that sleeps holds no merge. It doesn't link, so an `@_cdecl` or `Phone.h` name Rust lacks shows only at `ios-sim` or the TestFlight archive.
 
 ## HTTPS links
 
@@ -43,6 +43,20 @@ on iOS, `cacheDir/ducktape/` on Android). Each launch begins it afresh and keeps
 iOS writes it to stderr too (Xcode's console), and Android to logcat. Account › This phone › **Share the app's log**
 copies both, the launch before first, to `ducktape-<phone>-<day>-<hhmm>Z.log` and hands the copy to the OS (iOS's share
 sheet, Android's create-document dialog). The shell removes the copy once the person is through.
+
+## The artifact sheet
+
+On iOS an artifact piece (a page attachment, drawn as its link line where the host has no web view) opens full screen
+in WebKit: `ios/Artifact.swift`, its Rust side `crates/phone/src/os/ios/artifact.rs`, the host's `contract::Artifacts`.
+- Every `duck://` request is the host's read (`runtime::artifact`), answered with `crates/artifact-fence`'s policy and
+  `no-store`; `duck` is the only scheme registered, and the data store is the sheet's own and not kept.
+- The fence's content rule list, compiled once a launch, is on the web view before its first load; a list that does
+  not compile shows why and loads nothing.
+- The main frame stays on an address the host serves. A link the person taps (a trusted click, heard in an isolated
+  world the page can't reach) opens in place when the host serves it, else closes the sheet and opens in the app. A
+  script's popup or departure is refused.
+- A script at document start, in every frame, deletes WebRTC's constructors.
+- Back or Escape closes it; a change to the followed file reloads it. Android keeps the link line.
 
 ## The mac service's driver
 

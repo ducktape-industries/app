@@ -119,6 +119,12 @@ pub trait OsServices: Send + Sync + 'static {
     fn files(&self) -> Option<&dyn Files> {
         None
     }
+    /// The shell's own sheet for artifact pages, where the host draws no
+    /// page itself (iOS: WebKit). `None`, the default: an artifact's link
+    /// line opens as any link does.
+    fn artifacts(&self) -> Option<&dyn Artifacts> {
+        None
+    }
     /// The process's memory as the OS counts it, and with `regions` its
     /// breakdown by region; `None` where the shell reads none.
     fn memory(&self, _regions: bool) -> Option<crate::memory::OsMemory> {
@@ -163,6 +169,15 @@ pub trait Files: Send + Sync {
     fn pick(&self, multiple: bool, done: PickDone);
     /// A file named `name` made of `parts`, handed to the OS for the person to keep where they choose.
     fn keep(&self, name: &str, parts: Parts, done: KeepDone) -> Unkeep;
+}
+
+/// A shell's own sheet for an artifact page ([`OsServices::artifacts`]):
+/// the page at a `duck://` address `runtime::artifact` serves, full screen
+/// in the OS's web view behind the artifact fence. Called on the window
+/// thread; it only hands on.
+pub trait Artifacts: Send + Sync {
+    /// Shows the page at `address` until the person goes back.
+    fn show(&self, address: &str);
 }
 
 /// Where the host keeps files. `cache` the OS may purge; `config` and

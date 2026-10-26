@@ -13,9 +13,12 @@
 pub mod android;
 #[cfg(any(target_os = "ios", target_os = "android", test))]
 mod keeps;
+#[cfg(any(target_os = "ios", test))]
+mod sheets;
 /// iOS: the launcher's C entry ([`ios::ffi`]); gpui_ios answers the rest.
 #[cfg(target_os = "ios")]
 pub mod ios {
+    pub(crate) mod artifact;
     pub mod ffi;
 
     /// Tells gpui_ios the keyboard a field asks for, which its text view
@@ -466,6 +469,17 @@ impl PhoneOs {
     }
 }
 
+struct PhoneArtifacts;
+
+impl ducktape_host::contract::Artifacts for PhoneArtifacts {
+    fn show(&self, address: &str) {
+        #[cfg(target_os = "ios")]
+        ios::artifact::show(address);
+        #[cfg(not(target_os = "ios"))]
+        let _ = address;
+    }
+}
+
 struct PhoneBanners;
 
 struct PhoneFiles;
@@ -674,6 +688,11 @@ impl OsServices for PhoneOs {
     /// ([`PhoneFiles`]).
     fn files(&self) -> Option<&dyn ducktape_host::contract::Files> {
         Some(&PhoneFiles)
+    }
+
+    fn artifacts(&self) -> Option<&dyn ducktape_host::contract::Artifacts> {
+        cfg!(target_os = "ios")
+            .then_some(&PhoneArtifacts as &dyn ducktape_host::contract::Artifacts)
     }
 
     /// gpui_ios answers the safe area and the keyboard itself; gm's host

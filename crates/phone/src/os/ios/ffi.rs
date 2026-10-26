@@ -370,7 +370,9 @@ pub extern "C" fn ducktape_phone_call_audio(active: u8) {
     tracing::info!(target: "ducktape::phone", active = active != 0, "CallKit's audio session");
 }
 
-unsafe fn text_from_optional_nul_terminated_pointer(raw: *const c_char) -> Option<String> {
+pub(super) unsafe fn text_from_optional_nul_terminated_pointer(
+    raw: *const c_char,
+) -> Option<String> {
     if raw.is_null() {
         return None;
     }

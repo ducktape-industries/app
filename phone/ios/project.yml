@@ -1,4 +1,4 @@
-# The phone's iOS launcher (XcodeGen): `App.swift`, the Expo build's
+# The phone's iOS launcher (XcodeGen): `App.swift` and `Artifact.swift`, the Expo build's
 # `DeviceKeyStore.swift` as it is, and the Rust library `phone/Makefile`
 # builds into `build/rust/<platform>` with the link flags rustc prints
 # (`build/rust/<platform>/link.xcconfig`). Simulator builds sign ad hoc; the
@@ -20,6 +20,7 @@ targets:
         - DucktapeDriver
     sources:
       - App.swift
+      - Artifact.swift
       - DeviceKeyStore.swift
       - Phone.h
       - Assets.xcassets
