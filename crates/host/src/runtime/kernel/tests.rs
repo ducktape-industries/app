@@ -242,6 +242,15 @@ fn a_method_is_reached_only_through_its_declared_capability() {
             );
             continue;
         }
+        let unbuilt_voice = family == Capability::Voice && !cfg!(feature = "call");
+        if unbuilt_voice {
+            assert_eq!(
+                refused_with(&[family], kind).as_deref(),
+                Some(refusal::UNKNOWN_REQUEST),
+                "{kind} without call"
+            );
+            continue;
+        }
         if NOT_HOSTED_YET.contains(kind) {
             assert_eq!(
                 refused_with(&[family], kind).as_deref(),
