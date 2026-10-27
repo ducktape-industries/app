@@ -719,6 +719,7 @@ pub fn open(
                         .lines()
                         .map(mono),
                 )
+                .children(readout.activity(program, opened.instance).map(mono))
         });
         let mut line = div()
             .id(SharedString::from(format!("open/{at}")))

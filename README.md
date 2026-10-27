@@ -21,21 +21,19 @@ The view host applies that scale to typography, line-height, absolute spacing
 and control dimensions together. Relative dimensions and auto layout keep their
 meaning. Changing zoom also remeasures retained variable-height list rows.
 
-## See what rerendered
+## Debug information
 
-Enable **Settings → About → Debug mode**. Hosted wire views outline their
-nodes, alternating theme accent and neutral when the host reconstructs a node.
-A clipped annotation identifies the view, changed-tree versus total tree arrivals,
-host renders, and observed input activations. On each observed paint, the node under the pointer discloses its authored path
-and build, layout-request and visible-paint counts. Pointer motion alone does not
-force a diagnostic frame.
+Enable **Debug mode** in Account/settings. On the phone, **Open** shows each
+view's WASM memory, CPU/tick cost, received and changed trees, host renders and
+observed inputs. Agent chat messages show their recorded token usage separately.
+Debug mode does not draw element borders or a HUD over hosted views.
 
-These are distinct stages, not a claim that every paint rebuilt a view or that
-an observed activation caused a render. Layout requests are not measured layout
-solver work; paints are not hardware presentation. Unchanged incoming trees are
-counted separately from changed data. The annotations never request a redraw or
-write a per-frame log. Counts start when this mode is enabled for a view and reset
-when disabled. Details and limitations are in [docs/perf.md](docs/perf.md).
+Open reads the existing host performance registry when the tab draws; it does not
+schedule diagnostic redraws. Tree arrivals, changed data, host renders and input
+activations are distinct observations, not proof that an input caused a render
+or that a render was unnecessary. Counters accumulate while performance recording
+is enabled, and survive toggling it off and on. Memory figures retain their own
+ownership and units. Details are in [docs/perf.md](docs/perf.md).
 
 ## Capture view send timing
 

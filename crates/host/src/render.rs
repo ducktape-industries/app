@@ -434,7 +434,6 @@ pub struct ViewTree {
     /// are counted there (docs/perf.md).
     perf_key: Option<crate::perf::Key>,
     send_trace: bool,
-    rerenders: rerenders::Rerenders,
     trace_revision: u64,
     portal: Option<deferred::Portal>,
     tip: Option<tips::Tip>,
@@ -527,7 +526,6 @@ impl ViewTree {
             text_scale: None,
             perf_key: None,
             send_trace: crate::send_trace::enabled(),
-            rerenders: Default::default(),
             trace_revision: 0,
             portal: Some(Default::default()),
             tip: None,
@@ -680,9 +678,6 @@ impl ViewTree {
             None => element,
         };
         let element = self.marked(node, entered_scope, place, element, cx);
-        let element = self
-            .rerenders
-            .node(element, &self.authored_path, place, entered_scope);
         let capture = self.send_trace && entered_scope;
         let element = match self.perf_key.filter(|_| capture) {
             Some(key) => send_trace::recorded(
@@ -795,8 +790,6 @@ impl Render for ViewTree {
             crate::perf::count(key, "renders", 1);
             crate::perf::time(key, "render")
         });
-        self.rerenders.sync(crate::session::debugging(cx));
-        self.rerenders.rendered();
         self.authored_path.clear();
         self.render_index = 0;
         self.text_scale = crate::session::text_scale(cx);
@@ -847,7 +840,7 @@ impl Render for ViewTree {
         // Host-owned clip box around the view root (view style never
         // reaches it): the pane's mask, which the view's layer (its
         // tooltips and deferred draws) is fitted and clipped to.
-        let element = div()
+        div()
             .when_some(self.text_scale, |node, by| {
                 node.text_size(gpui_kit::rems(by))
             })
@@ -867,8 +860,7 @@ impl Render for ViewTree {
                     .clone()
                     .map(|portal| deferred::Portaled(portal, tip)),
             )
-            .into_any_element();
-        self.rerenders.summary(element, self.perf_key)
+            .into_any_element()
     }
 }
 

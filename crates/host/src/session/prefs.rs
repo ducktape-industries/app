@@ -26,18 +26,6 @@ pub struct Prefs {
     pub text_size: TextSize,
 }
 
-struct DebugMode(bool);
-
-impl gpui_kit::Global for DebugMode {}
-
-pub(crate) fn sync_debug(on: bool, cx: &mut gpui_kit::App) {
-    cx.set_global(DebugMode(on));
-}
-
-pub(crate) fn debugging(cx: &gpui_kit::App) -> bool {
-    cx.try_global::<DebugMode>().is_some_and(|mode| mode.0)
-}
-
 pub const DYNAMIC_TYPE_BODY: [u64; 12] = [14, 15, 16, 17, 19, 21, 23, 28, 33, 40, 47, 53];
 
 const DYNAMIC_TYPE_DEFAULT: usize = 3;
@@ -145,7 +133,6 @@ impl Slice<Prefs> {
         let _timed = timed();
         backend::save_debug(on);
         crate::perf::switch(on);
-        sync_debug(on, cx);
         crate::runtime::set_debug(on);
         cx.refresh_windows();
         self.edit(|prefs| prefs.debug = on, cx);

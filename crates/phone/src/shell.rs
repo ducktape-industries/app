@@ -2206,7 +2206,7 @@ impl Render for Root {
         let open = join::step(*self.shared.screen.read(cx).get()).is_none()
             && self.page(cx) == Page::Root(Tab::Open);
         let shown = open && self.shared.prefs.read(cx).get().debug && window.is_window_active();
-        self.readout.follow(shown, window, cx);
+        self.readout.refresh(shown, cx);
         let mut root = self.held.on(div()
             .size_full()
             .relative()

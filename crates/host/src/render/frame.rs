@@ -65,11 +65,8 @@ impl ViewTree {
         cx: &mut Context<Self>,
     ) {
         let Tree { mut root, styles } = tree.into();
-        let debugging = crate::session::debugging(cx);
         let styles_compatible = styles.extends(&self.styles);
-        self.rerenders.sync(debugging);
-        self.rerenders
-            .arrived(&root, &styles, &self.root, &self.styles);
+        super::rerenders::arrived(self.perf_key, &root, &styles, &self.root, &self.styles);
         if !styles_compatible {
             for list in self.variable_lists.values_mut() {
                 list.rows.clear();

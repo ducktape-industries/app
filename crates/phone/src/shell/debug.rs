@@ -1,56 +1,51 @@
-//! Debug mode (the Account tab): what each open program costs, under its name
-//! on the Open tab, and the whole app's memory over the list. Read once a
-//! second while the tab is shown in front, never else; the numbers are the
-//! host's own (`ducktape_host::perf`, the registry `GET /perf` reads, which
-//! the switch turns on) and each view's memory as its runner reports it
-//! (`Seat::memory_bytes`). No counter of the phone's own.
+//! Debug memory, cost and view activity read when the Open tab draws.
 
 use super::Root;
-use gpui_kit::{Context, Task, Window};
+use gpui_kit::Context;
 use rt::time::Instant;
 use serde_json::Value;
 use std::collections::VecDeque;
-use std::time::Duration;
 
-const EVERY: Duration = Duration::from_secs(1);
 const WINDOW: usize = 4;
 const FOOTPRINT: &str = "footprint";
 const FOOTPRINT_PEAK: &str = "footprint.peak";
 
-/// The perf registry as read over the last few seconds, oldest first, and
-/// the loop reading it while the Open tab is shown.
 #[derive(Default)]
 pub struct Readout {
     readings: VecDeque<(Instant, Value)>,
-    reading: Option<Task<()>>,
 }
 
 impl Readout {
-    /// Reads now and once a second while `shown` (debug mode on, the Open
-    /// tab on screen); stopped, and its readings dropped, once not. A
-    /// second the window is not in front reads nothing.
-    pub fn follow(&mut self, shown: bool, window: &mut Window, cx: &mut Context<Root>) {
-        match (shown, self.reading.is_some()) {
-            (true, false) => {
-                self.read(cx.background_executor().now());
-                self.reading = Some(cx.spawn_in(window, async move |root, cx| {
-                    loop {
-                        cx.background_executor().timer(EVERY).await;
-                        let read = root.update_in(cx, |root, window, cx| {
-                            if window.is_window_active() {
-                                root.readout.read(cx.background_executor().now());
-                                cx.notify();
-                            }
-                        });
-                        if read.is_err() {
-                            break;
-                        }
-                    }
-                }));
-            }
-            (false, true) => *self = Self::default(),
-            _ => {}
+    pub fn refresh(&mut self, shown: bool, cx: &mut Context<Root>) {
+        if !shown {
+            *self = Self::default();
+            return;
         }
+        self.read(cx.background_executor().now());
+    }
+
+    pub fn activity(&self, program: &str, instance: u64) -> [String; 2] {
+        let name = format!("{program}/{instance}");
+        let view = self
+            .readings
+            .back()
+            .and_then(|(_, last)| last["views"].get(&name));
+        let count = |stage: &str| {
+            view.map(|view| view[stage].as_u64().unwrap_or(0))
+                .map_or_else(|| "n/a".to_owned(), |count| count.to_string())
+        };
+        [
+            format!(
+                "Trees {} changed / {} received",
+                count("tree.changes"),
+                count("tree.arrivals")
+            ),
+            format!(
+                "Host {} renders · {} inputs",
+                count("renders"),
+                count("activations")
+            ),
+        ]
     }
 
     fn read(&mut self, now: Instant) {
@@ -210,12 +205,50 @@ mod tests {
     }
 
     #[test]
+    fn activity_reads_only_the_requested_view_and_preserves_stage_meanings() {
+        let readout = Readout {
+            readings: [(
+                Instant::now(),
+                serde_json::json!({
+                    "views": {
+                        "chat/7": {
+                            "tree.arrivals": 12,
+                            "tree.changes": 3,
+                            "renders": 17,
+                            "activations": 2
+                        },
+                        "chat/8": { "renders": 99 }
+                    }
+                }),
+            )]
+            .into(),
+        };
+        assert_eq!(
+            readout.activity("chat", 7),
+            [
+                "Trees 3 changed / 12 received",
+                "Host 17 renders · 2 inputs"
+            ]
+        );
+        assert_eq!(
+            readout.activity("chat", 8),
+            ["Trees 0 changed / 0 received", "Host 99 renders · 0 inputs"]
+        );
+        assert_eq!(
+            Readout::default().activity("chat", 7),
+            [
+                "Trees n/a changed / n/a received",
+                "Host n/a renders · n/a inputs"
+            ]
+        );
+    }
+
+    #[test]
     fn a_number_not_had_reads_n_a_and_each_says_its_unit() {
         let none = Readout::default();
         assert_eq!(none.app(), "app process n/a resident · peak n/a");
         let read = |shell: Value| Readout {
             readings: [(Instant::now(), serde_json::json!({ "shell": shell }))].into(),
-            reading: None,
         };
         let resident = serde_json::json!({
             "rss.current": { "last": 3 << 20 },

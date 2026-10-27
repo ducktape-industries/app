@@ -28,7 +28,6 @@ pub use node::{HeadsSource, StatusSource};
 pub use node::{Session, SessionEvent, SessionState};
 pub use notifications::{Notifications, permission};
 pub use prefs::{DYNAMIC_TYPE_BODY, Prefs, TextSize, text_scale};
-pub(crate) use prefs::{debugging, sync_debug};
 pub use rail::{Opening, Rail};
 pub use screen::{AccountStep, Screen};
 pub use seats::{Place, Seats, SeatsEvent};
@@ -58,8 +57,6 @@ pub struct Common {
 impl Common {
     pub fn new(center: CenterHandle, changes: mpsc::UnboundedReceiver<()>, cx: &mut App) -> Self {
         let prefs = cx.new(|_| Slice::new(Prefs::load()));
-        let debug = prefs.read(cx).get().debug;
-        sync_debug(debug, cx);
         let text_size = prefs.read(cx).get().text_size;
         cx.set_global(text_size);
         let toast = cx.new(|_| Toast::new());

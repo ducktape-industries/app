@@ -120,7 +120,9 @@ impl ViewTree {
     /// view sends, no timer, no answer, no hover or scroll comes here.
     pub fn activate(&self) {
         self.activation.set(Some(rt::time::Instant::now()));
-        self.rerenders.activated();
+        if let Some(key) = self.perf_key {
+            crate::perf::count(key, "activations", 1);
+        }
     }
 
     /// The activation, taken: the seat moves it to the view.

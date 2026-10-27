@@ -13,32 +13,29 @@ claim comes from another session's measurement it says so.
 
 ---
 
-## Visible rerender inspection
+## Debug information separation
 
-Debug mode instruments the shared wire-view host, not all shell chrome or the
-optional deep GPUI profiler. Each hosted view shows tree changes/arrivals and
-host render calls separately. A tree change compares the root and existing style
-definitions; merely extending the style table does not count as changed data.
-Observed activations include the host's real press, key and typing activation
-route, not an inferred cause or every background state transition.
+Debug mode keeps information in its owning UI rather than painting over views.
+The phone's Open tab shows each view's WASM memory and CPU/tick costs, followed by
+received/changed trees, native host renders and observed inputs. Agent chat
+messages independently show recorded token usage through the existing HostDebug
+subscription. Turning Debug off hides the information and stops performance
+recording; it does not disable normal view rendering or input.
 
-Node outlines alternate on host construction. On each observed paint, the smallest
-painted bounds under the pointer disclose its authored path and
-Builds/Layout req/Paints counts. Pointer motion alone does not request a frame.
-Idless nodes use their position within the authored scope. Layout req counts the
-wrapper's layout callback; Paints counts that callback inside the current clip.
-GPUI may reuse cached paint commands without calling it. Neither count measures
-solver work, GPU presentation or unnecessary work. The annotation uses the current
-font and theme, is clipped to its view, and leaves hit testing unchanged.
+Tree changes compare the root and existing style definitions. Reparsed equal
+styles and a style-table extension are not changed data. Inputs count the host's
+actual press, key and typing activation route, not background transitions or
+inferred causes. A render is not a GPU presentation or evidence of unnecessary
+work. The counters belong to the existing per-view performance registry: they
+accumulate only while recording is enabled and persist across off/on toggles.
+No per-node map, authored-path history, border or HUD is retained.
 
-The host records no event history or node-content snapshots. Paths are authored
-identifiers and may themselves contain user data. The view owns current-pass node
-counters; after child prepaint it drops unseen counters unless retained elements
-still own them. Structured paths and optional anonymous positions are the keys,
-not the formatted labels. Disabling the mode retires existing annotations and
-clears the view's counters. Drawing the diagnostic does not
-notify entities, defer work or request another frame. This mode adds measurement
-and drawing overhead, so use normal mode for unbiased performance comparisons.
+Open reads memory and performance snapshots on actual draws, without a timer or
+self-requested diagnostic redraw. Rates use the available observations; a single
+observation has no elapsed interval and therefore shows n/a for rates. Unknown
+view measurements show n/a rather than fabricated numbers. The existing memory
+ownership distinctions below still apply. Instrumentation adds measurement cost,
+so use normal mode for unbiased performance comparisons.
 
 ## Memory ownership inspection
 
