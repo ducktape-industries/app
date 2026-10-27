@@ -2,7 +2,9 @@
 //! later frames name it by the view's content hash, and the tree draws
 //! that hash from the seat's [`PictureBytes`]. Rasters decoded from them
 //! are cached in [`Rasters`].
-use super::picture_resources::{cache_fits, decode_fitted, decode_image};
+use super::picture_resources::{
+    RasterFit, cache_fits, decode_fitted, decode_image, raster_fit, raster_key,
+};
 use super::*;
 use crate::render::native_id;
 use std::{cell::RefCell, rc::Rc};
@@ -300,6 +302,16 @@ impl ViewTree {
         self.images.borrow().get(hash)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn held_rasters_for_test(&self) -> Vec<Arc<RenderImage>> {
+        let images = self.images.borrow();
+        images
+            .held
+            .values()
+            .map(|(image, _)| image.clone())
+            .collect()
+    }
+
     /// The seat is dropping this tree: its rasters leave every window's
     /// atlas (never on a hot swap, whose next tree carries them), and its
     /// cameras and microphones close now, not when gpui gets round to it.
@@ -346,7 +358,9 @@ impl ViewTree {
                 element = element.child("Host image resource unavailable")
             }
             Some(wire::ImageData::Blobs(ids)) => {
-                let state = match self.read_picture(*hash, ids, window, cx) {
+                let fit = raster_fit(element.style(), image_style.object_fit, window);
+                let key = raster_key(*hash, fit);
+                let state = match self.read_picture(key, ids, fit, cx) {
                     Shown::Drawn(image) => {
                         element = with_raster(element, image, image_style);
                         None
@@ -386,7 +400,7 @@ impl ViewTree {
         &mut self,
         hash: u64,
         ids: &[String],
-        window: &Window,
+        fit: RasterFit,
         cx: &mut Context<Self>,
     ) -> Shown {
         let mut images = self.images.borrow_mut();
@@ -407,16 +421,10 @@ impl ViewTree {
             images.reading.insert(hash, Reading::Failed);
             return Shown::Failed;
         };
-        let viewport = window.viewport_size();
-        let scale = window.scale_factor();
-        let most = (
-            (f32::from(viewport.width) * scale) as u32,
-            (f32::from(viewport.height) * scale) as u32,
-        );
         let read = reader.read(named);
         let decoded = cx.background_executor().spawn(async move {
             let bytes = read.await?;
-            decode_fitted(&bytes, most).ok_or_else(|| {
+            decode_fitted(&bytes, fit).ok_or_else(|| {
                 "the picture does not decode within the device's picture memory setting".to_owned()
             })
         });

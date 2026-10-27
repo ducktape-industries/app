@@ -64,13 +64,80 @@ fn rendered(mut pixels: image::RgbaImage) -> RenderImage {
     RenderImage::new(vec![image::Frame::new(pixels)])
 }
 
-pub(super) fn decode_fitted(bytes: &[u8], most: (u32, u32)) -> Option<RenderImage> {
+/// How a blob picture is decoded, by its object fit, and the device-pixel bound it is decoded within.
+#[derive(Clone, Copy)]
+pub(super) enum RasterFit {
+    /// Contain and ScaleDown: fitted inside the drawn box, each side rounded up to a power of two.
+    Inside((u32, u32)),
+    /// Cover and Fill: covering the drawn box, each side rounded up to a power of two.
+    Covering((u32, u32)),
+    /// None, drawn at the raster's own size: fitted inside the window, read once per picture.
+    Window((u32, u32)),
+}
+
+pub(super) fn raster_fit(
+    style: &gpui_kit::StyleRefinement,
+    fit: wire::ImageObjectFit,
+    window: &Window,
+) -> RasterFit {
+    let viewport = window.viewport_size();
+    let scale = window.scale_factor();
+    let drawn = |length: Option<gpui_kit::Length>, whole: Pixels| match length {
+        Some(gpui_kit::Length::Definite(gpui_kit::DefiniteLength::Absolute(absolute))) => {
+            absolute.to_pixels(window.rem_size()).min(whole)
+        }
+        _ => whole,
+    };
+    let device_bucket = |length: Pixels| {
+        let device = (f32::from(length) * scale).ceil().max(1.) as u32;
+        device.checked_next_power_of_two().unwrap_or(u32::MAX)
+    };
+    let drawn_box = (
+        device_bucket(drawn(style.size.width, viewport.width)),
+        device_bucket(drawn(style.size.height, viewport.height)),
+    );
+    match fit {
+        wire::ImageObjectFit::Contain | wire::ImageObjectFit::ScaleDown => {
+            RasterFit::Inside(drawn_box)
+        }
+        wire::ImageObjectFit::Cover | wire::ImageObjectFit::Fill => RasterFit::Covering(drawn_box),
+        wire::ImageObjectFit::None => RasterFit::Window((
+            (f32::from(viewport.width) * scale) as u32,
+            (f32::from(viewport.height) * scale) as u32,
+        )),
+    }
+}
+
+pub(super) fn raster_key(hash: u64, fit: RasterFit) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::hash::DefaultHasher::new();
+    match fit {
+        RasterFit::Inside(within) => (hash, 0u8, within).hash(&mut hasher),
+        RasterFit::Covering(within) => (hash, 1u8, within).hash(&mut hasher),
+        RasterFit::Window(_) => return hash,
+    }
+    hasher.finish()
+}
+
+pub(super) fn decode_fitted(bytes: &[u8], fit: RasterFit) -> Option<RenderImage> {
     let pixels = encoded(bytes)?;
     let (width, height) = pixels.dimensions();
-    let scale = f64::min(
-        f64::from(most.0) / f64::from(width),
-        f64::from(most.1) / f64::from(height),
-    );
+    let ratios = |within: (u32, u32)| {
+        (
+            f64::from(within.0) / f64::from(width),
+            f64::from(within.1) / f64::from(height),
+        )
+    };
+    let scale = match fit {
+        RasterFit::Inside(within) | RasterFit::Window(within) => {
+            let (width_ratio, height_ratio) = ratios(within);
+            f64::min(width_ratio, height_ratio)
+        }
+        RasterFit::Covering(within) => {
+            let (width_ratio, height_ratio) = ratios(within);
+            f64::max(width_ratio, height_ratio)
+        }
+    };
     if scale >= 1. {
         return Some(rendered(pixels));
     }

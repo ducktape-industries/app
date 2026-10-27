@@ -292,9 +292,10 @@ fn a_picture_named_by_its_blobs_is_read_once_and_drawn_no_larger_than_the_window
     let id = crate::runtime::pictures::blob_id(&blob_named()).expect("a blob id");
     assert_eq!(*asked.lock().unwrap(), [vec![id]], "one read, of its blob");
     let tree = host.read_with(&native, |host, _| host.tree.clone());
-    let image = tree
-        .read_with(&native, |tree, _| tree.image_for_test(5))
-        .expect("the read picture is held");
+    let held = tree.read_with(&native, |tree, _| tree.held_rasters_for_test());
+    let [image] = held.as_slice() else {
+        panic!("one raster held for the read picture, held {}", held.len());
+    };
     let (most_w, most_h) = native.update(|window, _| {
         let viewport = window.viewport_size();
         let scale = window.scale_factor();
@@ -309,6 +310,101 @@ fn a_picture_named_by_its_blobs_is_read_once_and_drawn_no_larger_than_the_window
         "a 400x200 picture held at {drawn_at:?} in a {most_w}x{most_h} window"
     );
     assert!(!drew(&mut native, "loading") && !drew(&mut native, "fallback"));
+}
+
+fn blob_picture_sized(hash: u64, width: Pixels, height: Pixels) -> wire::Node {
+    let mut node = blob_picture(hash);
+    if let wire::Node::Image { style, .. } = &mut node {
+        *style = crate::render::test_style(div().w(width).h(height).style().clone());
+    }
+    node
+}
+
+#[gpui_kit::test]
+fn a_picture_named_by_its_blobs_is_decoded_at_each_size_it_is_drawn_at(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let (reader, asked) = reading(Ok(png(400, 200)));
+    let thumbnail_and_whole = wire::Node::Container(view_wire::ContainerNode {
+        id: Some(wire::ElementIdWire::Name("both".into())),
+        style: crate::render::test_style(div().flex().flex_row().size_full().style().clone()),
+        interactivity: Default::default(),
+        children: vec![
+            blob_picture_sized(7, px(20.), px(10.)),
+            blob_picture_sized(7, px(70.), px(35.)),
+        ],
+    });
+    let tree = ViewTree::new(thumbnail_and_whole).with_reader(reader);
+    let (host, mut native) = drawn(tree, cx);
+    native.update(crate::render::draw_frame);
+    assert_eq!(asked.lock().unwrap().len(), 2, "one read for each size");
+    let tree = host.read_with(&native, |host, _| host.tree.clone());
+    let held = tree.read_with(&native, |tree, _| tree.held_rasters_for_test());
+    let mut held_sizes: Vec<(i32, i32)> = (held.iter())
+        .map(|image| (image.size(0).width.0, image.size(0).height.0))
+        .collect();
+    held_sizes.sort();
+    let scale = native.update(|window, _| window.scale_factor());
+    let device_bucket = |logical: f32| ((logical * scale).ceil() as u32).next_power_of_two() as i32;
+    assert_eq!(
+        held_sizes,
+        [
+            (device_bucket(20.), device_bucket(10.)),
+            (device_bucket(70.), device_bucket(35.)),
+        ],
+        "each raster is decoded within its own drawn box, not the window's"
+    );
+}
+
+fn blob_picture_fitted(hash: u64, side: Pixels, fit: wire::ImageObjectFit) -> wire::Node {
+    let mut node = blob_picture_sized(hash, side, side);
+    if let wire::Node::Image { image_style, .. } = &mut node {
+        image_style.object_fit = fit;
+    }
+    node
+}
+
+#[gpui_kit::test]
+fn a_picture_named_by_its_blobs_is_decoded_to_cover_its_box_or_at_the_window_by_its_fit(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let (reader, asked) = reading(Ok(png(400, 200)));
+    let three_fits = wire::Node::Container(view_wire::ContainerNode {
+        id: Some(wire::ElementIdWire::Name("fits".into())),
+        style: crate::render::test_style(div().flex().flex_row().size_full().style().clone()),
+        interactivity: Default::default(),
+        children: vec![
+            blob_picture_fitted(8, px(20.), wire::ImageObjectFit::Contain),
+            blob_picture_fitted(8, px(20.), wire::ImageObjectFit::Cover),
+            blob_picture_fitted(8, px(20.), wire::ImageObjectFit::None),
+        ],
+    });
+    let tree = ViewTree::new(three_fits).with_reader(reader);
+    let (host, mut native) = drawn(tree, cx);
+    native.update(crate::render::draw_frame);
+    assert_eq!(asked.lock().unwrap().len(), 3, "one read for each fit");
+    let tree = host.read_with(&native, |host, _| host.tree.clone());
+    let held = tree.read_with(&native, |tree, _| tree.held_rasters_for_test());
+    let mut held_sizes: Vec<(i32, i32)> = (held.iter())
+        .map(|image| (image.size(0).width.0, image.size(0).height.0))
+        .collect();
+    held_sizes.sort();
+    let scale = native.update(|window, _| window.scale_factor());
+    let device_bucket = |logical: f32| ((logical * scale).ceil() as u32).next_power_of_two() as i32;
+    let side = device_bucket(20.);
+    let device = |logical: f32| (logical * scale) as i32;
+    let mut expected = vec![
+        (side, side / 2),
+        (side * 2, side),
+        (device(80.), device(40.)),
+    ];
+    expected.sort();
+    assert_eq!(
+        held_sizes, expected,
+        "a 2:1 picture in a square box: Contain fits inside it, Cover covers it, None fits the window exactly"
+    );
 }
 
 #[gpui_kit::test]
