@@ -514,6 +514,19 @@ wrap_request_handler! {
     }
 
     impl RequestHandler {
+        fn on_render_process_terminated(
+            &self,
+            _browser: Option<&mut Browser>,
+            _status: TerminationStatus,
+            _error_code: c_int,
+            _error_string: Option<&CefString>,
+        ) {
+            let mut state = self.shared.state.borrow_mut();
+            state.loading = false;
+            state.loaded = Some(crate::page::Loaded::Failed);
+            self.shared.dirty.set(true);
+        }
+
         // every navigation of the page itself (a link, a script, a
         // redirect) is held to the rule; frames inside it are the page's
         fn on_before_browse(

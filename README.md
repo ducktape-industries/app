@@ -324,6 +324,15 @@ artifact pieces then show links and HTTPS opens in the system browser.
 with `--features ax-door`) and `cargo test --locked --workspace --no-fail-fast`
 are what CI runs.
 
+The live artifact-row check can run alone with
+`cargo test --locked -p ducktape-host --test artifact_row --features web,test-support`.
+It waits on page state, paint and link-open events, not synthetic clock advancement.
+Before clicking, both the document's resized viewport and CEF's painted image must
+match the row's height. Load or renderer failure is a test fault. A child exit of
+zero is not enough: the parent also requires the complete success verdict, so an
+interrupted or incomplete run cannot pass. Its outcome guard is covered by
+`cargo test --locked -p ducktape-host --test artifact_row_outcome`.
+
 Each commit on `main` and `dev` also has a built app: the prerelease
 `bin-<commit>` carries `ducktape-app-x86_64-unknown-linux-gnu.tar.gz` and a
 Developer ID signed, notarized `ducktape-app-aarch64-apple-darwin.dmg`

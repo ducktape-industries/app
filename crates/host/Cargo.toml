@@ -71,6 +71,10 @@ name = "artifact_row"
 harness = false
 required-features = ["web", "test-support"]
 
+[[test]]
+name = "artifact_row_outcome"
+path = "tests/artifact_row/finished.rs"
+
 [dependencies]
 # without gpui-kit's `multithreaded`, which a browser build cannot take on stable; the app and
 # the phone name gpui-kit with it

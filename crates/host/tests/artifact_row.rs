@@ -4,12 +4,16 @@
 
 use std::cell::RefCell;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
+
+#[path = "artifact_row/finished.rs"]
+mod finished;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ducktape_host::render::{Tree, ViewTree, pointer, web::Opened};
 use ducktape_web::{Network, Page, PageState, Served};
+use futures::StreamExt as _;
 use gpui_kit::accesskit::{Rect, Role};
 use gpui_kit::{
     AppContext as _, Context, Entity, IntoElement, Modifiers, ParentElement as _, Render,
@@ -25,7 +29,7 @@ const PAGE: &str = "duck://testnet-0a1b2c3d/files/shared/artifacts/plan.html";
 const SITE: &str = "duck://testnet-0a1b2c3d/files/";
 const ROOM: &str = "duck://testnet-0a1b2c3d/chat/general";
 const SHORT: &str = "<!doctype html><meta charset=utf-8><title>loading</title><body style=\"margin: 0\"><div style=\"height: 300px\"></div></body></html>";
-const LINKED: &str = "<a href=\"ROOM\" style=\"position: fixed; inset: 0\">the room</a><script>const size = () => { document.title = 'size:' + innerHeight + ':' + Math.ceil(document.documentElement.getBoundingClientRect().height); }; addEventListener('resize', size); new ResizeObserver(size).observe(document.documentElement); addEventListener('mousedown', (event) => { document.title = 'down:' + (event.target.closest('a') ? 'link' : event.target.tagName) + ':' + event.clientX + ',' + event.clientY; }, true);</script></html>";
+const LINKED: &str = "<a href=\"ROOM\" style=\"position: fixed; inset: 0\">the room</a><script>const size = () => { document.title = 'size:' + innerHeight + ':' + Math.ceil(document.documentElement.getBoundingClientRect().height); }; addEventListener('resize', size); new ResizeObserver(size).observe(document.documentElement); size(); addEventListener('mousedown', (event) => { document.title = 'down:' + (event.target.closest('a') ? 'link' : event.target.tagName) + ':' + event.clientX + ',' + event.clientY; }, true);</script></html>";
 
 const CASES: &[(&str, &str)] = &[("short", SHORT), ("outline", OUTLINE)];
 
@@ -53,13 +57,22 @@ fn outer() -> i32 {
     if std::fs::hard_link(&exe, &runner).is_err() {
         std::fs::copy(&exe, &runner).expect("this test's binary beside CEF's runtime files");
     }
-    let code = Command::new(&runner)
+    let mut child = Command::new(&runner)
         .arg("--ozone-platform=headless")
         .env(INNER, "1")
-        .status()
-        .expect("the run beside CEF's runtime files")
-        .code()
-        .unwrap_or(1);
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("the run beside CEF's runtime files");
+    let output = child.stdout.take().expect("the test's output");
+    let report = std::thread::spawn(move || {
+        finished::read(std::io::BufReader::new(output), std::io::stdout())
+    });
+    let status = child.wait().expect("the test's exit");
+    let reported = report
+        .join()
+        .expect("the output reader")
+        .expect("the output");
+    let code = finished::exit(status.success(), reported);
     let _ = std::fs::remove_file(&runner);
     code
 }
@@ -146,7 +159,6 @@ struct Room {
     view: Option<Entity<ViewTree>>,
     opened: Rc<RefCell<Vec<String>>>,
     heard: Rc<RefCell<Vec<String>>>,
-    told: String,
 }
 
 impl Room {
@@ -209,27 +221,48 @@ impl Room {
         page.read_with(&self.cx, |page, _| page.state().clone())
     }
 
-    fn until(&mut self, mut done: impl FnMut(&Self, &Seen) -> bool) -> Seen {
-        loop {
-            let seen = self.look();
-            let state = self.pages().first().map(|page| self.state(page));
-            let told = format!(
-                "page {:?} focused {} rows {:?} state {:?}",
-                seen.page,
-                seen.page_focused,
-                seen.rows,
-                state.map(|state| (state.url, state.title, state.loading, state.height))
-            );
-            if told != self.told {
-                println!("artifact-row: {told}");
-                self.told = told;
+    fn until(
+        &mut self,
+        page: &Entity<Page>,
+        mut done: impl FnMut(&Self, &Seen) -> bool,
+    ) -> Result<Seen, String> {
+        let (send, mut events) = futures::channel::mpsc::unbounded();
+        let state_send = send.clone();
+        let state = self.cx.update(|cx| {
+            cx.subscribe(page, move |_, _: &PageState, _| {
+                let _ = state_send.unbounded_send(());
+            })
+        });
+        let paint_send = send.clone();
+        let painted = self.cx.update(|cx| {
+            cx.observe(page, move |_, _| {
+                let _ = paint_send.unbounded_send(());
+            })
+        });
+        let view = self.view.as_ref().expect("a room drawn");
+        let opened = self.cx.update(|cx| {
+            cx.subscribe(view, move |_, _: &Opened, _| {
+                let _ = send.unbounded_send(());
+            })
+        });
+        let executor = self.cx.foreground_executor().clone();
+        let outcome = executor.block_test(async {
+            loop {
+                let seen = self.look();
+                let state = self.state(page);
+                if state.failed() {
+                    return Err(format!("the page failed: {state:?}"));
+                }
+                if done(self, &seen) {
+                    return Ok(seen);
+                }
+                if events.next().await.is_none() {
+                    return Err("the page ended without the expected state".to_owned());
+                }
             }
-            if done(self, &seen) {
-                return seen;
-            }
-            self.cx.dispatcher.run_until_parked();
-            self.cx.dispatcher.advance_clock_to_next_timer();
-        }
+        });
+        drop((state, painted, opened));
+        outcome
     }
 
     fn open(&mut self) -> WindowHandle<Mount> {
@@ -277,13 +310,25 @@ impl Room {
     fn case(&mut self, name: &str) -> Vec<String> {
         println!("artifact-row {name}: opens");
         let window = self.open();
-        self.until(|room, _| !room.pages().is_empty());
-        let page = self.pages().remove(0);
+        self.look();
+        let Some(page) = self.pages().into_iter().next() else {
+            self.close(window);
+            return vec![format!("{name}: no page was drawn")];
+        };
         assert!(
             !page.read_with(&self.cx, |page, _| page.unavailable()),
             "the web view did not start"
         );
-        let seen = self.until(|room, seen| settled(&room.state(&page), seen));
+        let seen = match self.until(&page, |room, seen| {
+            let painted = page.read_with(&room.cx, |page, _| page.painted_size());
+            settled(&room.state(&page), seen, painted)
+        }) {
+            Ok(seen) => seen,
+            Err(fault) => {
+                self.close(window);
+                return vec![format!("{name}: {fault}")];
+            }
+        };
         let told = self.state(&page).height.expect("a told height");
         let drawn = seen.page.expect("the page in the tree");
         let mut faults = Vec::new();
@@ -329,13 +374,16 @@ impl Room {
                 &self.heard.borrow()[heard..]
             )),
             true => {
-                self.until(|room, _| {
+                let pressed = self.until(&page, |room, _| {
                     let state = room.state(&page);
                     let elsewhere =
                         state.title.starts_with("down:") && !state.title.starts_with("down:link");
                     let moved = !state.url.is_empty() && state.url != PAGE;
                     !room.opened.borrow().is_empty() || elsewhere || moved
                 });
+                if let Err(fault) = pressed {
+                    faults.push(fault);
+                }
                 let opened = self.opened.borrow().clone();
                 if opened != [ROOM] {
                     let state = self.state(&page);
@@ -354,11 +402,19 @@ impl Room {
     }
 }
 
-fn settled(state: &PageState, seen: &Seen) -> bool {
+fn settled(
+    state: &PageState,
+    seen: &Seen,
+    painted: Option<gpui_kit::Size<gpui_kit::Pixels>>,
+) -> bool {
     let (Some(told), Some(page)) = (state.height, seen.page) else {
         return false;
     };
-    state.title == format!("size:{}:{told}", page.height().round() as i64)
+    let Some(painted) = painted else {
+        return false;
+    };
+    let sized = painted.height == px(told as f32);
+    sized && state.title == format!("size:{}:{told}", page.height().round() as i64)
 }
 
 fn inner() -> i32 {
@@ -375,7 +431,6 @@ fn inner() -> i32 {
         view: None,
         opened: Rc::default(),
         heard: Rc::default(),
-        told: String::new(),
     };
     let mut faults = Vec::new();
     for (at, (name, _)) in CASES.iter().enumerate() {
@@ -385,9 +440,9 @@ fn inner() -> i32 {
     for fault in &faults {
         println!("artifact-row: FAULT: {fault}");
     }
+    ducktape_web::shutdown();
     if faults.is_empty() {
         println!("artifact-row: as it should");
     }
-    ducktape_web::shutdown();
     i32::from(!faults.is_empty())
 }
