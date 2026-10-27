@@ -17,17 +17,6 @@
 name: testflight
 
 on:
-  push:
-    branches: [dev]
-    paths:
-      - "crates/**"
-      - "phone/**"
-      # the fonts the host embeds
-      - "assets/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/testflight.yml"
   workflow_dispatch:
     inputs:
       upload:

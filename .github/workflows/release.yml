@@ -30,9 +30,7 @@ name: release
 
 on:
   push:
-    branches: [main, dev]
-  schedule:
-    - cron: "17 3 * * *"
+    branches: [main]
   workflow_dispatch:
 
 permissions:
