@@ -89,12 +89,15 @@ Default desktop builds and releases carry the web view (CEF), which draws web
 pages and artifacts in place. Chromium’s normal GPU selection is enabled; the
 embedded page still reaches GPUI through an off-screen pixel buffer.
 
-An artifact is a page from `duck://`: a file, a blob, or a file inside a
+Artifacts start as one keyboard-accessible card with a document icon,
+filename and the source program. Opening a desktop card reveals its fenced
+page in place; iOS opens the existing full-screen sheet. Ordinary web nodes
+remain inline. An artifact is a page from `duck://`: a file, a blob, or a file inside a
 zip a file holds, read where it lies (`duck://<chain>/files/<path>/site.zip/index.html`,
 and a link ending in a folder, `site.zip/`, reads that folder's `index.html`), so a
 site exported as a zip runs as posted. Where an artifact's own page answers
-anything but 200 (its file removed, a zip with no such member), the room shows
-its link in its place, and the page comes back when its file does.
+anything but 200 (its file removed, a zip with no such member), the room keeps
+its launcher card in place, and the page comes back when its file does.
 
 **macOS (Apple silicon).** Needs `jq`. The archive is `Ducktape.app`, with
 CEF's framework and its helper apps in `Contents/Frameworks/`, all

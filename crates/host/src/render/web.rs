@@ -44,6 +44,8 @@ impl EventEmitter<Opened> for ViewTree {}
 pub(super) struct Pages {
     #[cfg(feature = "web")]
     pages: HashMap<Key, Piece>,
+    #[cfg(feature = "web")]
+    opened: std::collections::HashSet<Key>,
 }
 
 #[cfg(feature = "web")]
@@ -75,12 +77,16 @@ impl Pages {
     /// Keeps the pages whose piece `root` still has; the others close.
     pub(super) fn retain(&mut self, root: &wire::Node) {
         #[cfg(feature = "web")]
-        if !self.pages.is_empty() {
-            let mut kept = std::collections::HashSet::new();
-            commands::walk_authored_paths(root, None, &mut Vec::new(), &mut |node, path| {
-                kept.extend(key(path, node));
-            });
-            self.pages.retain(|key, _| kept.contains(key));
+        {
+            let has_pages = !self.pages.is_empty() || !self.opened.is_empty();
+            if has_pages {
+                let mut kept = std::collections::HashSet::new();
+                commands::walk_authored_paths(root, None, &mut Vec::new(), &mut |node, path| {
+                    kept.extend(key(path, node));
+                });
+                self.pages.retain(|key, _| kept.contains(key));
+                self.opened.retain(|key| kept.contains(key));
+            }
         }
         let _ = root;
     }
@@ -133,7 +139,7 @@ impl ViewTree {
             }
         }
         let _ = (window, style, revision, commands, on_state);
-        link_line(id, url, self.author_of(&native_id(id)), false, cx)
+        link_line(id, url, self.author_of(&native_id(id)), cx)
     }
 
     pub(super) fn artifact(
@@ -145,30 +151,41 @@ impl ViewTree {
         let wire::Node::Artifact { id, link, style } = node else {
             unreachable!()
         };
+        let path = self.authored_path.clone();
+        let card = artifact_card(id, link, self.author_of(&native_id(id)), path.clone(), cx);
+        let content = div()
+            .refine_style(&self.style(*style))
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .child(card);
         #[cfg(feature = "web")]
-        if crate::runtime::artifact::serves(link) {
-            let piece = self.page(node, link, None, true, window, cx);
-            let (page, height) = (piece.page.clone(), piece.height.get());
-            let shown = page.read(cx);
-            let shows = shows_its_page(shown.unavailable(), shown.state());
-            if shows {
-                let height =
-                    height.map_or(window.viewport_size().height, |height| px(height as f32));
-                let palette = crate::theme::palette(cx);
-                return div()
-                    .refine_style(&self.style(*style))
-                    .id(native_id(id))
-                    .overflow_hidden()
-                    .border_1()
-                    .border_color(crate::theme::hsla(palette.border))
-                    .rounded(px(design::radius::CARD as f32))
-                    .bg(crate::theme::hsla(palette.surface))
-                    .child(div().w_full().h(height).child(page))
-                    .into_any_element();
+        {
+            let opened = self.webs.opened.contains(&(path, Some(link.clone())));
+            let served = crate::runtime::artifact::serves(link);
+            let showing = opened && served;
+            if showing {
+                let piece = self.page(node, link, None, true, window, cx);
+                let (page, height) = (piece.page.clone(), piece.height.get());
+                let shown = page.read(cx);
+                if shows_its_page(shown.unavailable(), shown.state()) {
+                    let height =
+                        height.map_or(window.viewport_size().height, |height| px(height as f32));
+                    let palette = crate::theme::palette(cx);
+                    let frame = div()
+                        .w_full()
+                        .overflow_hidden()
+                        .border_1()
+                        .border_color(crate::theme::hsla(palette.border))
+                        .rounded(px(design::radius::CARD as f32))
+                        .bg(crate::theme::hsla(palette.surface))
+                        .child(div().w_full().h(height).child(page));
+                    return content.child(frame).into_any_element();
+                }
             }
         }
-        let _ = (window, style);
-        link_line(id, link, self.author_of(&native_id(id)), true, cx)
+        let _ = window;
+        content.into_any_element()
     }
 
     #[cfg(feature = "web")]
@@ -291,11 +308,13 @@ fn ground(cx: &App) -> gpui_kit::Hsla {
     crate::theme::hsla(crate::theme::palette(cx).surface)
 }
 
+mod card;
+use card::artifact_card;
+
 fn link_line(
     id: &wire::ElementIdWire,
     link: &str,
     author: Option<String>,
-    artifact: bool,
     cx: &mut Context<ViewTree>,
 ) -> AnyElement {
     let opened = link.to_owned();
@@ -313,13 +332,7 @@ fn link_line(
             .cursor_pointer()
             .text_color(crate::theme::hsla(crate::theme::palette(cx).link))
             .on_click(cx.listener(move |_, _: &gpui_kit::ClickEvent, _, cx| {
-                let sheet = artifact
-                    .then(|| crate::contract::os().artifacts())
-                    .flatten();
-                let shown = shown_in_its_sheet(&opened, sheet, crate::runtime::artifact::serves);
-                if !shown {
-                    cx.emit(Opened(opened.clone()))
-                }
+                cx.emit(Opened(opened.clone()))
             }))
             .child(link.to_owned()),
         crate::a11y::ink(cx),
@@ -496,7 +509,7 @@ mod tests {
 
     #[cfg(not(feature = "web"))]
     #[test]
-    fn without_the_web_view_a_piece_is_its_link_which_a_key_opens() {
+    fn without_the_web_view_the_card_and_web_link_are_keyboard_launchers() {
         use gpui_kit::px;
         for (node, link) in [(artifact(), PLAN), (web(), "https://example.com")] {
             let native = ducktape_a11y_platform::headless::Harness::open_with(
@@ -525,7 +538,14 @@ mod tests {
             });
             assert_eq!(
                 focused,
-                Some((gpui_kit::accesskit::Role::Link, Some(link.to_owned())))
+                Some(if link == PLAN {
+                    (
+                        gpui_kit::accesskit::Role::Button,
+                        Some("Open plan.html, Artifact · files".into()),
+                    )
+                } else {
+                    (gpui_kit::accesskit::Role::Link, Some(link.to_owned()))
+                })
             );
             let keystroke = gpui_kit::Keystroke::parse("enter").unwrap();
             native.simulate_event(gpui_kit::KeyDownEvent {

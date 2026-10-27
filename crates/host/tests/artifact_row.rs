@@ -139,6 +139,7 @@ impl Place {
 struct Seen {
     rows: Vec<(usize, Place)>,
     page: Option<Place>,
+    card: Option<Place>,
     page_focused: bool,
     under: Option<Place>,
     height: f64,
@@ -185,6 +186,11 @@ impl Room {
                     seen.rows.push((position, at));
                 }
                 let words = node.value().or(node.label());
+                let card = node.role() == Role::Button
+                    && words == Some("Open plan.html, Artifact · files");
+                if card {
+                    seen.card = Some(at);
+                }
                 let the_words = words == Some("said under the page") && node.role() != Role::Row;
                 if the_words {
                     seen.under = Some(at);
@@ -310,6 +316,19 @@ impl Room {
     fn case(&mut self, name: &str) -> Vec<String> {
         println!("artifact-row {name}: opens");
         let window = self.open();
+        let seen = self.look();
+        assert!(
+            self.pages().is_empty(),
+            "an unopened card must not start a page"
+        );
+        let card = seen.card.expect("the artifact launcher is drawn");
+        self.visual.as_mut().expect("a room drawn").simulate_click(
+            point(
+                px(((card.left + card.right) / 2.) as f32),
+                px(((card.top + card.bottom) / 2.) as f32),
+            ),
+            Modifiers::none(),
+        );
         self.look();
         let Some(page) = self.pages().into_iter().next() else {
             self.close(window);
