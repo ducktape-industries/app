@@ -45,6 +45,7 @@ blob is successfully held. no local."
   The workflow invokes Cargo fmt, clippy and tests directly, including its named feature and platform checks.
   It does not clone tools or invoke a shared execution wrapper.
   Failed or errored checks are posted to #ci.
+  A gates check that runs past the job's `timeout-minutes` is ended by actions-pods and reported failed.
 - Nobody pushes to forge's `dev` or `main`. Every piece of work, from anyone,
   lands through a forge change: push the work as a branch, open a change from
   that branch into `dev`, and merge the change. The merge's result is ONE
