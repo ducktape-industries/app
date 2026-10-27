@@ -161,10 +161,6 @@ impl Answer {
         Ok(self.0.bytes().await?)
     }
 
-    pub(crate) async fn chunk(&mut self) -> Result<Option<Bytes>> {
-        Ok(self.0.chunk().await?)
-    }
-
     pub(crate) fn pieces(self) -> rt::BoxStream<'static, Result<Bytes>> {
         Box::pin(
             self.0

@@ -38,9 +38,9 @@ intended root/reply and login/access outcomes.
 ## The app's log
 
 `ducktape::perf` `blob_download` records count HTTP response-body bytes actually received by each
-batched whole-blob or range stream, including framing and partial/cancelled responses. Sum
-`bytes_received` for a cold join; disk-cache hits produce no download record. Whole-batch streams can
-also carry images: these are not uniquely component-identified counts. Singular-blob reads, other RPC
+single-blob, batched whole-blob or range stream, including framing and partial/cancelled responses. Sum
+`bytes_received` for a cold join; disk-cache hits produce no download record. Whole-blob streams can
+also carry images: these are not uniquely component-identified counts. Other RPC
 bodies, HTTP headers and TLS overhead are outside this decoder metric.
 
 `join_start` and `home_drawn` use `since_start_ms` from the same monotonic startup clock, independently

@@ -328,11 +328,14 @@ impl Client {
     /// The framed bytes (`kind len\0body`) of a blob the node holds, read
     /// under the reads' deadlines ([`READ_CONNECT`], [`READ_IDLE`]).
     pub async fn blob(&self, id: BlobId) -> Result<Option<Vec<u8>>> {
-        answered(
-            self.reads
-                .post(&self.url(route::BLOB_GET), abi::encode(&id)),
-        )
-        .await
+        let Some(mut blob) = self.blob_stream(id).await? else {
+            return Ok(None);
+        };
+        let mut bytes = Vec::new();
+        while let Some(piece) = blob.next().await? {
+            bytes.extend_from_slice(&piece);
+        }
+        Ok(Some(bytes))
     }
 
     /// [`Client::blob`]'s framed bytes in the pieces they come in
@@ -341,31 +344,8 @@ impl Client {
     pub async fn blob_stream(&self, id: BlobId) -> Result<Option<BlobStream>> {
         let url = self.url(route::BLOB_GET);
         let asked = self.reads.post(&url, abi::encode(&id));
-        let mut response = accepted(asked.await?).await?;
-        // borsh's `Option<Vec<u8>>`: a tag, the length (u32 LE), the bytes;
-        // the head is cut off the first pieces, what follows it kept as it came
-        let mut head = Vec::new();
-        let mut first = Bytes::new();
-        while head.len() < 5 && head.first() != Some(&0) {
-            let Some(mut chunk) = response.chunk().await? else {
-                break;
-            };
-            let took = chunk.len().min(5 - head.len());
-            head.extend_from_slice(&chunk.split_to(took));
-            first = chunk;
-        }
-        match head[..] {
-            [0] => match response.chunk().await? {
-                None => Ok(None),
-                Some(_) => Err(undecoded("the blob answer runs past its end")),
-            },
-            [1, a, b, c, d, ..] => Ok(Some(BlobStream {
-                left: u32::from_le_bytes([a, b, c, d]) as usize,
-                first,
-                response,
-            })),
-            _ => Err(undecoded("the blob answer did not decode")),
-        }
+        let answer = accepted(asked.await?).await?;
+        BlobStream::of(answer.pieces()).await
     }
 
     pub async fn blobs_stream(&self, ids: &[BlobId]) -> Result<BlobsStream> {
@@ -535,33 +515,32 @@ impl Watching {
 
 /// A blob read in pieces ([`Client::blob_stream`]).
 pub struct BlobStream {
-    response: net::Answer,
-    /// The bytes still to come, as the answer said.
-    left: usize,
-    /// What came with the answer's head.
-    first: Bytes,
+    blob: BlobsStream,
 }
 
 impl BlobStream {
-    /// The next piece of the framed bytes, as the connection read it (a
-    /// piece is up to the connection's read buffer, ~400 KB, and a copy
-    /// would be a second one on the reader's thread); `None` once all of
-    /// them came. Fewer than the answer said, or more, fail as an answer
-    /// that does not decode.
-    pub async fn next(&mut self) -> Result<Option<Bytes>> {
-        let piece = match std::mem::take(&mut self.first) {
-            first if !first.is_empty() => first,
-            _ => match self.response.chunk().await? {
-                Some(chunk) => chunk,
-                None if self.left == 0 => return Ok(None),
-                None => return Err(undecoded("the blob ended before its length")),
+    async fn of(chunks: rt::BoxStream<'static, Result<Bytes>>) -> Result<Option<Self>> {
+        let mut blob = BlobsStream::initial(chunks, None);
+        blob.blobs = 1;
+        match blob.next_blob().await? {
+            Some(true) => Ok(Some(Self { blob })),
+            Some(false) => match blob.next_blob().await? {
+                None => Ok(None),
+                Some(_) => Err(undecoded("the blob answer runs past its end")),
             },
-        };
-        self.left = self
-            .left
-            .checked_sub(piece.len())
-            .ok_or_else(|| undecoded("the blob runs past its length"))?;
-        Ok(Some(piece))
+            None => Err(undecoded("the blob answer did not decode")),
+        }
+    }
+
+    pub async fn next(&mut self) -> Result<Option<Bytes>> {
+        match self.blob.piece().await? {
+            Some(piece) if self.blob.buffered.is_empty() => Ok(Some(piece)),
+            Some(_) => Err(undecoded("the blob runs past its length")),
+            None => match self.blob.next_blob().await? {
+                None => Ok(None),
+                Some(_) => Err(undecoded("the blob answer runs past its end")),
+            },
+        }
     }
 }
 
@@ -575,6 +554,20 @@ pub struct BlobsStream {
 }
 
 impl BlobsStream {
+    fn initial(
+        chunks: rt::BoxStream<'static, Result<Bytes>>,
+        lengths: Option<std::collections::VecDeque<u64>>,
+    ) -> Self {
+        Self {
+            chunks,
+            buffered: Bytes::new(),
+            received: 0,
+            blobs: 0,
+            left: 0,
+            lengths,
+        }
+    }
+
     async fn of(chunks: rt::BoxStream<'static, Result<Bytes>>) -> Result<Self> {
         Self::with_lengths(chunks, None).await
     }
@@ -583,14 +576,7 @@ impl BlobsStream {
         chunks: rt::BoxStream<'static, Result<Bytes>>,
         lengths: Option<std::collections::VecDeque<u64>>,
     ) -> Result<Self> {
-        let mut blobs = BlobsStream {
-            chunks,
-            buffered: Bytes::new(),
-            received: 0,
-            blobs: 0,
-            left: 0,
-            lengths,
-        };
+        let mut blobs = Self::initial(chunks, lengths);
         blobs.blobs = u32::from_le_bytes(blobs.head::<4>().await?) as usize;
         let wrong_count = blobs
             .lengths
@@ -923,6 +909,84 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[tokio::test]
+    async fn a_whole_blob_read_preserves_the_single_response_contract() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let id = BlobId::Sha256([0; 32]);
+        for held in [Some(b"program 3\0abc".to_vec()), Some(Vec::new()), None] {
+            let sent = abi::encode(&held);
+            let request_len = abi::encode(&id).len();
+            let client = reading(READ_IDLE, move |mut stream| async move {
+                let mut request = Vec::new();
+                loop {
+                    assert_ne!(stream.read_buf(&mut request).await.unwrap(), 0);
+                    let head = request.windows(4).position(|part| part == b"\r\n\r\n");
+                    if head.is_some_and(|head| request.len() >= head + 4 + request_len) {
+                        break;
+                    }
+                }
+                let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", sent.len());
+                stream.write_all(head.as_bytes()).await.unwrap();
+                stream.write_all(&sent).await.unwrap();
+            })
+            .await;
+            assert_eq!(client.blob(id).await.unwrap(), held);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_single_blob_counts_its_real_header_and_body_once() {
+        let body = b"program 3\0abc".to_vec();
+        let wire = abi::encode(&Some(body.clone()));
+        for size in 1..=wire.len() {
+            let mut chunks = vec![Ok(Bytes::new())];
+            chunks.extend(
+                wire.chunks(size)
+                    .map(|part| Ok(Bytes::copy_from_slice(part))),
+            );
+            chunks.push(Ok(Bytes::new()));
+            let mut blob = BlobStream::of(futures::stream::iter(chunks).boxed())
+                .await
+                .unwrap()
+                .unwrap();
+            let mut read = Vec::new();
+            while let Some(piece) = blob.next().await.unwrap() {
+                read.extend_from_slice(&piece);
+            }
+            assert_eq!(read, body);
+            assert_eq!(blob.blob.received, wire.len() as u64);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_single_blob_rejects_short_and_excess_bodies() {
+        let wire = abi::encode(&Some(b"abc".to_vec()));
+        let mut excess = wire.clone();
+        excess.push(0);
+        let mut blob = BlobStream::of(futures::stream::iter([Ok(Bytes::from(excess))]).boxed())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(blob.next().await.is_err());
+        let cut = wire[..wire.len() - 1].to_vec();
+        let mut blob =
+            BlobStream::of(futures::stream::iter([Ok(Bytes::from(cut.clone()))]).boxed())
+                .await
+                .unwrap()
+                .unwrap();
+        assert_eq!(blob.next().await.unwrap().unwrap().as_ref(), b"ab");
+        assert!(blob.next().await.is_err());
+        assert_eq!(blob.blob.received, cut.len() as u64);
+        for bad in [vec![], vec![1], vec![2], vec![0, 1]] {
+            assert!(abi::decode::<Option<Vec<u8>>>(&bad).is_err());
+            assert!(
+                BlobStream::of(futures::stream::iter([Ok(Bytes::from(bad))]).boxed())
+                    .await
+                    .is_err()
+            );
+        }
     }
 
     #[tokio::test]
