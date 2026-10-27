@@ -648,6 +648,7 @@ pub struct Root {
     appearance: Appearance,
     /// Debug mode's numbers, read while the Open tab is on screen.
     readout: debug::Readout,
+    home_drawn: home::Drawn,
     held: ducktape_host::a11y::HeldKeys,
     /// The programs Home's caption counts while they are being prepared.
     run: home::Run,
@@ -793,6 +794,7 @@ impl Root {
             switching: None,
             appearance,
             readout: debug::Readout::default(),
+            home_drawn: home::Drawn::default(),
             held: Default::default(),
             run: home::Run::default(),
             search,
@@ -2357,6 +2359,28 @@ mod tests {
     use gpui_kit::{TestAppContext, VisualTestContext, point};
 
     const PROGRAM: &str = "phone-root-test";
+
+    #[gpui_kit::test]
+    fn first_network_home_is_measured_by_paint_not_offline_render(cx: &mut TestAppContext) {
+        let (root, _, cx) = phone(cx);
+        assert!(root.read_with(cx, |root, _| matches!(root.home_drawn, home::Drawn::Unseen)));
+        let shared = root.read_with(cx, |root, _| root.shared.clone());
+        shared.session.update(cx, |session, cx| {
+            session.seed(
+                ducktape_host::session::SessionState {
+                    connected: true,
+                    ..Default::default()
+                },
+                cx,
+            );
+        });
+        root.update(cx, |_, cx| cx.notify());
+        frames(cx);
+        assert!(root.read_with(cx, |root, _| matches!(
+            root.home_drawn,
+            home::Drawn::Loading
+        )));
+    }
 
     /// The program on top of the stack.
     fn top(stack: &Entity<Stack>, cx: &mut VisualTestContext) -> Option<&'static str> {

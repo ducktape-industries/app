@@ -381,6 +381,9 @@ impl Session {
         cx: &mut Context<Self>,
     ) {
         let _timed = timed();
+        if let Some(elapsed) = crate::perf::startup_elapsed() {
+            tracing::info!(target: "ducktape::perf", since_start_ms = elapsed.as_secs_f64() * 1000.0, "join_start");
+        }
         self.edit(
             |state| {
                 state.endpoint = origin.clone();

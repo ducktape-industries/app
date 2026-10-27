@@ -38,9 +38,18 @@ intended root/reply and login/access outcomes.
 ## The app's log
 
 `ducktape::perf` `blob_download` records count HTTP response-body bytes actually received by each
-whole-blob or range stream, including framing and partial/cancelled responses. Sum `bytes_received` for a
-cold join; disk-cache hits produce no download record. These counts exclude other RPC bodies, HTTP
-headers and TLS overhead, and are not first-drawn-Home timing.
+batched whole-blob or range stream, including framing and partial/cancelled responses. Sum
+`bytes_received` for a cold join; disk-cache hits produce no download record. Whole-batch streams can
+also carry images: these are not uniquely component-identified counts. Singular-blob reads, other RPC
+bodies, HTTP headers and TLS overhead are outside this decoder metric.
+
+`join_start` and `home_drawn` use `since_start_ms` from the same monotonic startup clock, independently
+of the debug counters. For one cold connection attempt, subtract its `join_start` value from the first
+`home_drawn` value. `first=true` is the first painted network Home in that shell, not the offline browser
+Home. `ready=false` means its grid still says Loading; the first subsequent ready paint records
+`first=false ready=true`. If the first paint is already ready, one record has both flags true. This makes
+first paint and loading completion distinguishable without an AX poll or a render-function timestamp.
+The marker runs in GPUI paint after Home's children; it does not measure the compositor's scanout.
 
 The phone writes the desktop's log format (`ducktape_host::backend::app_log`: tracing's lines at `info` plus what
 `RUST_LOG` adds, a panic's backtrace as `app_panic`) to `app.log` in the app container's caches (`<Caches>/ducktape/`

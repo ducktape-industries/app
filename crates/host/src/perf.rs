@@ -22,6 +22,10 @@ const PERCENTILE_SAMPLE_WINDOW: usize = 256;
 const SUMMARY_EVERY: Duration = Duration::from_secs(600);
 const RSS_EVERY: Duration = Duration::from_secs(1);
 
+pub fn startup_elapsed() -> Option<Duration> {
+    T0.get().map(Instant::elapsed)
+}
+
 pub fn on() -> bool {
     ON.load(Ordering::Relaxed)
 }

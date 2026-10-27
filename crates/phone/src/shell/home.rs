@@ -29,6 +29,27 @@ use std::time::Duration;
 /// the store's word (SPEC §7.2, App Store 4.7), on screen whenever Home is.
 pub const ON_THIS_NETWORK: &str = "Programs on this network";
 
+#[derive(Default)]
+pub(super) enum Drawn {
+    #[default]
+    Unseen,
+    Loading,
+    Ready,
+}
+
+impl Drawn {
+    fn frame(&mut self, ready: bool) -> Option<bool> {
+        let (next, first) = match (&*self, ready) {
+            (Self::Unseen, false) => (Self::Loading, true),
+            (Self::Unseen, true) => (Self::Ready, true),
+            (Self::Loading, true) => (Self::Ready, false),
+            _ => return None,
+        };
+        *self = next;
+        Some(first)
+    }
+}
+
 /// A program's name before its view's manifest names it: its id with a
 /// capital ("chat" -> "Chat"), as the desktop's bar shows it.
 pub fn name_of(row: &RailRow) -> String {
@@ -544,6 +565,30 @@ pub fn home(
         .flex_col()
         .child(root_header(title, caption(shared, on, cx), palette).child(filter))
         .child(body)
+        .child({
+            let root = cx.weak_entity();
+            gpui_kit::canvas(
+                |_, _, _| (),
+                move |_, _, _, cx| {
+                    if let Some(root) = root.upgrade() {
+                        root.update(cx, |root, cx| {
+                        if root.page(cx) != super::Page::Root(Tab::Home) {
+                            return;
+                        }
+                        if !root.shared.session.read(cx).get().connected {
+                            return;
+                        }
+                        if let (Some(first), Some(elapsed)) = (
+                            root.home_drawn.frame(!loading),
+                            ducktape_host::perf::startup_elapsed(),
+                        ) {
+                            tracing::info!(target: "ducktape::perf", first, ready = !loading, since_start_ms = elapsed.as_secs_f64() * 1000.0, "home_drawn");
+                        }
+                        });
+                    }
+                },
+            ).absolute().size_0()
+        })
 }
 
 fn dot(palette: Palette) -> Div {
@@ -1092,6 +1137,19 @@ pub fn tab_bar(
 mod tests {
     use super::*;
     use view_wire::manifest::Tint;
+
+    #[test]
+    fn home_paint_reports_first_draw_and_readiness_once() {
+        let mut drawn = Drawn::default();
+        assert_eq!(drawn.frame(false), Some(true));
+        assert_eq!(drawn.frame(false), None);
+        assert_eq!(drawn.frame(true), Some(false));
+        assert_eq!(drawn.frame(true), None);
+        assert_eq!(drawn.frame(false), None);
+        let mut ready = Drawn::default();
+        assert_eq!(ready.frame(true), Some(true));
+        assert_eq!(ready.frame(true), None);
+    }
 
     fn row(label: &str, note: Option<&'static str>) -> RailRow {
         RailRow {
