@@ -238,12 +238,14 @@ fn door_ids(native: &mut VisualTestContext) -> Vec<String> {
 }
 
 #[gpui_kit::test]
-fn under_a11y_every_layer_draws_uncached_and_keeps_its_nodes(cx: &mut TestAppContext) {
+fn under_a11y_an_unchanged_pane_replays_from_its_cache_and_keeps_its_nodes(
+    cx: &mut TestAppContext,
+) {
     use gpui_kit::accesskit::{Action, ActionRequest, TreeId};
     const PROGRAM: &str = "root-a11y-view";
     const TAB: &str = "rail/root-a11y-view";
     let _on = crate::perf::on_for_test();
-    let (app, key, view, mut native) = console(cx);
+    let (app, _, view, mut native) = console(cx);
     crate::runtime::seat_drawing_for_test(PROGRAM, 400, line("a line"));
     app.rail.update(&mut native, |rail, cx| {
         rail.read_off(crate::runtime::Roster::listing(&[PROGRAM]), cx)
@@ -270,18 +272,8 @@ fn under_a11y_every_layer_draws_uncached_and_keeps_its_nodes(cx: &mut TestAppCon
         door_ids(&mut native),
         native.update(|window, _| placed(window, &names)),
     );
-    let draws = || {
-        crate::perf::snapshot(false)["views"][PROGRAM]["draws"]
-            .as_u64()
-            .expect("the pane counts its draws")
-    };
-    let (chrome, strip, tree, drawn) = (
-        window_count(key, "renders.chrome"),
-        window_count(key, "renders.strip.0"),
-        tree_renders(PROGRAM),
-        draws(),
-    );
-    assert!(chrome > 0 && strip > 0 && tree > 0, "every layer drew");
+    let tree = tree_renders(PROGRAM);
+    assert!(tree > 0, "the pane's tree drew");
     let pulse_and_read = |native: &mut VisualTestContext| {
         ducktape_host::frames::deliver(native, std::time::Duration::from_secs(1) / 30);
         native.update(|window, cx| window.draw(cx).clear(cx));
@@ -295,20 +287,10 @@ fn under_a11y_every_layer_draws_uncached_and_keeps_its_nodes(cx: &mut TestAppCon
             "after pulse {pulse} a node moved"
         );
     }
-    let rose = |now: u64, before: u64| now.saturating_sub(before);
-    let (chrome, strip, tree) = (
-        rose(window_count(key, "renders.chrome"), chrome),
-        rose(window_count(key, "renders.strip.0"), strip),
-        rose(tree_renders(PROGRAM), tree),
-    );
-    assert!(
-        chrome >= 10 && strip >= 10 && tree >= 10,
-        "under AT every drawn frame renders each layer: bar {chrome}, strip {strip}, tree {tree} in ten pulses and ten reads"
-    );
-    assert!(
-        draws() >= drawn + 20,
-        "the pane view drew {} times in ten pulses and ten reads",
-        draws() - drawn
+    assert_eq!(
+        tree_renders(PROGRAM),
+        tree,
+        "under AT ten pulses and ten reads rendered the pane's unchanged tree"
     );
     native.update(|window, cx| {
         let target_node = node_of(window, TAB);
@@ -335,7 +317,7 @@ fn under_a11y_every_layer_draws_uncached_and_keeps_its_nodes(cx: &mut TestAppCon
     for _ in 0..4 {
         frame(&mut native);
     }
-    let (ids, chrome) = (door_ids(&mut native), window_count(key, "renders.chrome"));
+    let ids = door_ids(&mut native);
     let first = native.update(|window, _| placed(window, &["network-menu"]));
     for pulse in 0..5 {
         pulse_and_read(&mut native);
@@ -345,10 +327,6 @@ fn under_a11y_every_layer_draws_uncached_and_keeps_its_nodes(cx: &mut TestAppCon
             first
         );
     }
-    assert!(
-        window_count(key, "renders.chrome") >= chrome + 5,
-        "under AT a pulse renders the bar under its menu"
-    );
 }
 
 #[gpui_kit::test]
@@ -395,7 +373,7 @@ fn typing_in_spotlight_renders_the_overlay_layer_only(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn under_a11y_a_focus_move_re_renders_every_layer(cx: &mut TestAppContext) {
+fn under_a11y_a_focus_move_leaves_the_layers_holding_neither_focus_cached(cx: &mut TestAppContext) {
     use gpui_kit::accesskit::{Action, ActionRequest, TreeId};
     const PROGRAM: &str = "root-focus-view";
     let _on = crate::perf::on_for_test();
@@ -464,16 +442,11 @@ fn under_a11y_a_focus_move_re_renders_every_layer(cx: &mut TestAppContext) {
         .zip(before)
         .map(|(after, before)| after - before)
         .collect();
-    let root = drawn[0];
-    assert!(root > 0, "the focus move drew no frame");
+    assert!(drawn[0] > 0, "the focus move drew no frame");
     assert_eq!(
-        drawn, [root; 6],
-        "under AT each layer draws with the root: [root, pane view, bar, strip, dialogs, footer]"
-    );
-    assert_eq!(
-        tree_renders(PROGRAM) - tree,
-        root,
-        "under AT the focus move drew the tree with the root"
+        drawn[4..],
+        [0, 0],
+        "under AT the focus move drew the dialogs or the footer: [root, pane view, bar, strip, dialogs, footer] {drawn:?}"
     );
 }
 

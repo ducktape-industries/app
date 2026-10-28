@@ -147,7 +147,7 @@ Each wasm call and its frame's decode run on the view's own thread
 | ViewTree render | `ViewTree.renders`, `#[cfg(test)]` only (`crates/host/src/render.rs`) | `ViewTree::render` (`Render` impl); promote the counter out of `cfg(test)` | C `renders` (D), H `render` (W) | 70 |
 | Cache hit / miss per view | nothing | On the cached path (`layers::PaneView` draws the seat's tree as a cached `AnyView`, with or without a11y) gpui reuses the last prepaint when bounds, content mask and text style match, the entity is not dirty and the window is not refreshing (`gpui:src/view.rs`, the `AnyView` `prepaint` reuse branch); otherwise it calls `ViewTree::render` again. So `draws` = `PaneView` draws of the seat, `misses` = `ViewTree` renders, `hits = draws − misses`. Before #347 every draw was a miss | C `draws` (D); `misses`, `hits` derived | 70 |
 | Full redraws per interaction | nothing (#347 measured it with temporary spans: 57–67 per window switch before, 11–14 after) | the `misses` delta between two door reads around the interaction | derived (D) | 70 |
-| Refresh causes | nothing | every `window.refresh()` caller in `src` is a cache-buster for all cached views in that window (`gpui:src/view.rs`, `!window.refreshing`). Today there are two, both in `crates/host/src/render/text.rs`, and both only in a window whose pointer router leaves the selection to gpui-base (the phone's `pointer::TipLayer`: its touch selection is still gpui-base's): the selection path (`refresh_on_change`, only when the shown selection changes) and the drag mouse-up handler (`MouseUpEvent` while `DRAG_CLIP` is set). On the desktop the router (`render/pointer.rs`) owns the selection and notifies only the views whose selection changed. `Window::activate_a11y` also refreshes, and so does gpui when the input turns from the pointer to the keys or back (the focus ring follows it). A focus move does not: the pinned fork (gpui-pre#9) draws the view that drew the old focus and the one that draws the new, with their ancestors, so a view that reads at its render a focus handle drawn outside its own subtree (neither by it nor by a view under it) stays stale unless it observes focus (`on_focus`/`on_blur`); no view in `src` draws from such a read (audited 2026-10-01). Under a11y every layer draws uncached anyway (`ducktape_host::a11y::cached`), so a focus move there draws each layer with the root (`shell::layers::root_tests::under_a11y_a_focus_move_re_renders_every_layer`); upstream gpui refreshes the window on a focus move, so the fork's two-view draw goes with the bump. Count per site | C `refresh.<site>` (D) | free (`text.rs`) |
+| Refresh causes | nothing | every `window.refresh()` caller in `src` is a cache-buster for all cached views in that window (`gpui:src/view.rs`, `!window.refreshing`). Today there are two, both in `crates/host/src/render/text.rs`, and both only in a window whose pointer router leaves the selection to gpui-base (the phone's `pointer::TipLayer`: its touch selection is still gpui-base's): the selection path (`refresh_on_change`, only when the shown selection changes) and the drag mouse-up handler (`MouseUpEvent` while `DRAG_CLIP` is set). On the desktop the router (`render/pointer.rs`) owns the selection and notifies only the views whose selection changed. `Window::activate_a11y` also refreshes, and so does gpui when the input turns from the pointer to the keys or back (the focus ring follows it). A focus move does not: the pinned fork (gpui-pre#9) draws the view that drew the old focus and the one that draws the new, with their ancestors, so a view that reads at its render a focus handle drawn outside its own subtree (neither by it nor by a view under it) stays stale unless it observes focus (`on_focus`/`on_blur`); no view in `src` draws from such a read (audited 2026-10-01). Under a11y the layers stay cached too (gpui-pre replays a reused view's accessibility nodes), so a focus move there draws only the views it crosses (`shell::layers::root_tests::under_a11y_a_focus_move_leaves_the_layers_holding_neither_focus_cached`); upstream gpui refreshes the window on a focus move, so the fork's two-view draw goes with the bump. Count per site | C `refresh.<site>` (D) | free (`text.rs`) |
 | gpui layout / paint per view | nothing. gpui's own histograms are behind the fork's `profiler` feature (§1) | `render::deferred::Layer`, the element `ViewTree::render` puts every element of the tree under, timed under the seat's key. A pane draws the tree as a cached view, so on a miss gpui runs, in a row, `ViewTree::render`, `layout_as_root` and `prepaint_at` (`gpui:src/view.rs`, `prepaint_view`), and the paint later in the frame; `render` holds the first alone. `layout.request`: `request_layout` of every element (its style resolved, its element state read, one taffy node made; nothing solved). `layout.solve`: from that call's return to the tree's prepaint, which is gpui's `compute_layout` (the taffy solve of the view's own tree with its text measures), and with it one taffy node and the prepaint entry of the host's clip box. `prepaint`: bounds from the solved layout, element state again, hitboxes, the closure of the canvas over a node that claims (`ViewTree::reveals`), and the rows of a list, which gpui builds and lays out as the list prepaints. `paint`: element state a third time, quads, text, the frame's listeners, a canvas's commands. A view `Deferred`'s content and a tooltip are prepainted and painted later in the frame, in neither sample, but for a `Deferred` inside a dialog drawn in place, which the dialog's own portal draws inside the tree's passes. One timer a pass for the whole tree, nothing for a node; a draw the cache answers runs no pass and leaves no sample | H `layout.request`, H `layout.solve`, H `prepaint`, H `paint` (W) | a3 |
 | Pictures | nothing | `Pictures::adopt` (`crates/host/src/runtime/pictures.rs`) keeps a running byte total, held under the device's `memory.picture_bytes` (64 MiB unless set) by eviction | G `picture_bytes` (D) | free |
 | Linear memory | nothing (the trap past `memory.view_bytes`, `ViewLimits`) | `Exports.memory.data_size(&store)` after `View::tick` | G `memory` max (D) | a3 |
@@ -293,7 +293,7 @@ only when on and only when the tree changed.
   POST). `POST /perf/reset` clears the
   counters and samples (the startup marks stay); `GET` never mutates.
 - `POST /key` with `"delta": false` is the one press that reads no tree
-  (§4.3), so it leaves `cache_on` as it found it.
+  (§4.3), so it leaves `a11y_on` as it found it.
 - **It must not draw.** `ax::actions::current` turns a11y on at the first
   read and calls `window.draw(cx)` on every read; each such draw renders
   the root and the pane views once (`door_draws`), while every cached
@@ -308,7 +308,7 @@ only when on and only when the tree changed.
   beside it; `startup` the marks in ms since `t0`:
 
 ```json
-{ "on": true, "since_ms": 123456, "cache_on": true,
+{ "on": true, "since_ms": 123456, "a11y_on": false,
   "startup": { "log": 3, "gpui": 41, "fonts": 60, "boot": 70, "window": 190, "connected": 800, "desk": 1500, "first_seated.chat": 1700 },
   "views": { "chat": { "program": "chat",
       "ticks": 412, "busy_ticks": 3, "draws": 900, "renders": 415, "faults": 0,
@@ -329,12 +329,10 @@ only when on and only when the tree changed.
              "door_draws": 0, "rss.peak": { "max": 400000000 }, "rss.current": { "last": 350000000 } } }
 ```
 
-- `"cache_on"`: true when no served window has a11y active (`Window::is_a11y_active`),
-  so no door read has drawn in any. With a11y on, every layer and view tree
-  draws uncached (`a11y::cached`, §4.3), so a window's cache counts mean
-  something only with `cache_on: true`.
-  A gate refuses to judge cache metrics (`misses`, `hits`, full redraws per
-  switch, idle drawing) from a reply with `cache_on: false` (§4.3).
+- `"a11y_on"`: true when a served window has a11y active (`Window::is_a11y_active`),
+  as a door read or an assistive client leaves it: such a window builds its
+  accessibility tree on every draw, and its cached layers and trees replay
+  their nodes (§4.3).
 - `"gpui"` per window only with `perf-deep` (§3.5), µs from nanosecond
   histograms kept since the window opened, not since the last reset;
   `door_draws` counts the door's own draws for the process,
@@ -549,7 +547,7 @@ Rules, in `qa`'s `perf-budgets.json`, keyed by program and by window:
      something to draw notifies the ViewTree in `Seat::turn`; an unchanged
      tick does not. Renders far above ticks is a
      notify loop: the #347 class of bug, and this is its regression gate
-     (only meaningful with `cache_on: true`, §4.3);
+     (§4.3);
    - per window, its layers (§5 names the view each counts):
      `renders.chrome` ≤ seconds / 2 + 2 (at most a new height per 2 s
      status poll; the dot is the bar's sibling, so a pulse leaves the bar
@@ -666,26 +664,24 @@ Rules, in `qa`'s `perf-budgets.json`, keyed by program and by window:
 
 **Caveat on every qa number.** The door turns a11y on at its first read and
 draws on every read (`ax::actions::current`), and a `wait` polls every
-50 ms (`ax::answer`, `POLL`). With a11y on every layer and view tree draws
-uncached (§4.3), so a read's draw renders the root, the bar, the dialogs,
-the footer, the strips and every view's tree. So qa's cache metrics
-(`misses`, `hits`) are judged only from a run with `cache_on: true` (the
-`/inspect/*` routes read the wire tree and turn no a11y on), and a
-door-driven run's render counts carry one render of every layer per read. The idle window must still contain no
+50 ms (`ax::answer`, `POLL`). A read's draw renders the root and what moved, and
+every cached layer and tree replays with its nodes (§4.3), so a
+door-driven run's render counts carry the root's render per read. The idle window must still contain no
 door reads, and `door_draws` is reported so a reviewer can see how much of
 a window's render count is the door's. `perf-switch` keeps its no-read
 press: it measures what a person sees.
 
-### 4.3 The a11y trap, and measuring with the cache on
+### 4.3 The a11y cache
 
-gpui replays no accessibility node from a reused cache (spike r13 on
-published gpui-pre 0.3.9: a cached card's nodes are gone on every frame
-that reuses it), so while a11y is active every layer and view tree draws
-uncached (`ducktape_host::a11y::cached`, held by
-`under_a11y_every_layer_draws_uncached_and_keeps_its_nodes`): every draw of a
-view is a full `ViewTree::render`, `misses == draws` by construction, and a
-#347 regression (a cached tree that never stays cached) is invisible to a
-gate driven through `/tree`, `/act` or `/wait`. Its price, measured on the
+Published gpui-pre 0.3.9 replayed no accessibility node from a reused cache
+(spike r13), so the host once drew every layer and view tree uncached while
+a11y was active. The pinned fork replays them (`Window::reuse_prepaint` →
+`a11y.reuse_range`), so layers and trees stay cached under a11y as without
+it (`under_a11y_an_unchanged_pane_replays_from_its_cache_and_keeps_its_nodes`):
+an unchanged pane neither renders nor lays out again, and its nodes keep
+their ids and places. A window with a11y on still builds its accessibility
+tree on every draw; `/perf` reports it as `a11y_on`. What the uncached draw
+used to cost follows, as measured then. Its price, measured on the
 desktop runner for two panes (`root_tests::a11y_frame_cost`, a release
 build): a drawn frame costs p50 1.25 ms for 120 rich-text rows on screen
 against 0.23 ms cached, and 3.9 ms for 480 rows against 0.47 ms; idle still
@@ -695,16 +691,16 @@ about 12% of a core for 480 rows (30 × 3.9 ms). What a read costs is one render
 idle window and the switch budget must not count; there is no app-callable way to turn a11y
 back off (`gpui:src/window.rs` has `activate_a11y`, and deactivation
 belongs to the platform adapter), so those two keep a door-free window:
-the no-read press below and `cache_on`.
+the no-read press below and `a11y_on`.
 
 Design:
 
 - `/perf` never draws and never activates a11y (§3.3), and reports
-  `cache_on`.
+  `a11y_on`.
 - Cache-independent D metrics — fuel, bytes, nodes, requests, ticks,
   truncations, memory, faults — gate in the same launch as any scenario.
 - Cache-dependent metrics — `misses`, `hits`, full redraws per switch, idle
-  drawing — gate only from a reply with `cache_on: true`. They get their own
+  drawing — gate from any reply; a door read adds the root's render. They get their own
   keys-only scenario, `perf-switch`: launch, connect, open three heavy views
   (chat on a busy channel, forge, members) by keyboard alone, switch windows
   twice by keyboard, idle 5 s, `GET /perf`. Its budgets are rule 4 and the
@@ -730,12 +726,10 @@ Design:
   window served (no focused node to look for); `window` is not made
   required, since the first window is what a rig with one console wants.
   `ducktape-app ax key <keys> --no-read` sends it. Tests:
-  `ax::tests::a_press_without_a_read_keeps_the_cache_on` (the key reaches
-  the window, a11y off after the press, `/perf` `cache_on: true`; a tree
+  `ax::tests::a_press_without_a_read_keeps_a11y_off` (the key reaches
+  the window, a11y off after the press, `/perf` `a11y_on: false`; a tree
   read flips both), `ax::http::tests::key_route_parses_the_no_delta_flag`
   and `key_cli_words`. `/keys` and `/drag` still read.
-- The gate refuses to judge a cache metric from a `cache_on: false` reply
-  and says so, instead of passing.
 - Recommended default for the owner (§7): the extra scenario plus the
   no-read key, not a door launch mode.
 

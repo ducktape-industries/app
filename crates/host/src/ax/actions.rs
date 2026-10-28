@@ -198,6 +198,7 @@ pub(super) fn current(
 ) -> Vec<AxNode> {
     if !window.is_a11y_active() {
         a11y.activate();
+        window.refresh();
     }
     crate::perf::count(crate::perf::Key::Shell, "door_draws", 1);
     window.draw(cx).clear(cx);

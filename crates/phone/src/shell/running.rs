@@ -39,10 +39,7 @@ pub fn body(
     match (seat.standin(), seat.tree()) {
         (Some(standin), _) => standin.element(entity.clone(), cx),
         (None, Some(tree)) => {
-            let view = ducktape_host::a11y::cached(
-                AnyView::from(tree),
-                StyleRefinement::default().size_full(),
-            );
+            let view = AnyView::from(tree).cached(StyleRefinement::default().size_full());
             let mut context = KeyContext::default();
             context.set("ducktape_view", format!("view{}", seat.instance()));
             div()

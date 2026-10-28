@@ -626,7 +626,7 @@ fn perf_reply(by_instance: bool, windows: &[ServedPerf]) -> Reply {
         return perf_off();
     }
     let mut snapshot = crate::perf::snapshot(by_instance);
-    snapshot["cache_on"] = json!(windows.iter().all(|window| !window.a11y));
+    snapshot["a11y_on"] = json!(windows.iter().any(|window| window.a11y));
     for window in windows {
         let entry = &mut snapshot["windows"][window.key.0.to_string()];
         if entry.is_null() {
@@ -797,13 +797,13 @@ mod tests {
         assert_eq!(reply.status, 200);
         let body: serde_json::Value = serde_json::from_str(&reply.body).unwrap();
         assert_eq!(body["on"], true);
-        assert_eq!(body["cache_on"], false, "one served window has a11y on");
+        assert_eq!(body["a11y_on"], true, "one served window has a11y on");
         assert_eq!(body["windows"][&first]["name"], "console");
         assert_eq!(body["windows"][&first]["renders"], 3);
         assert_eq!(body["windows"][&second]["name"], "console2");
         let cached = perf_reply(false, &[served("console", false)]);
         let body: serde_json::Value = serde_json::from_str(&cached.body).unwrap();
-        assert_eq!(body["cache_on"], true);
+        assert_eq!(body["a11y_on"], false);
     }
 
     #[test]
@@ -850,7 +850,7 @@ mod tests {
     }
 
     #[test]
-    fn a_press_without_a_read_keeps_the_cache_on() {
+    fn a_press_without_a_read_keeps_a11y_off() {
         let _on = crate::perf::on_for_test();
         let harness = opened();
         let heard = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
@@ -875,7 +875,7 @@ mod tests {
             "a press that reads nothing does not switch a11y on"
         );
         let perf: serde_json::Value = serde_json::from_str(&perf.body).unwrap();
-        assert_eq!(perf["cache_on"], true);
+        assert_eq!(perf["a11y_on"], false);
 
         let read = Request::Tree {
             filter: Filter::default(),
@@ -885,7 +885,7 @@ mod tests {
         let (_, perf, active) = served_answer(&opened(), read);
         assert!(active, "a tree read switches a11y on");
         let perf: serde_json::Value = serde_json::from_str(&perf.body).unwrap();
-        assert_eq!(perf["cache_on"], false);
+        assert_eq!(perf["a11y_on"], true);
     }
 
     #[test]
@@ -986,5 +986,45 @@ mod tests {
                 if settles { "turned" } else { "left" }
             );
         }
+    }
+
+    #[test]
+    fn the_first_door_read_holds_a_cached_views_nodes() {
+        use crate::a11y::Named as _;
+        use gpui_kit::{
+            AnyView, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+            ParentElement as _, Render, Role, StatefulInteractiveElement as _, StyleRefinement,
+            Styled as _, Window, div, px,
+        };
+        struct Inner;
+        impl Render for Inner {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .id("inner-button")
+                    .size(px(20.))
+                    .role_named_by_id(Role::Button)
+                    .aria_label("Inner")
+            }
+        }
+        struct Outer {
+            inner: Entity<Inner>,
+        }
+        impl Render for Outer {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().size_full().child(
+                    AnyView::from(self.inner.clone())
+                        .cached(StyleRefinement::default().size_full()),
+                )
+            }
+        }
+        let harness = Harness::open(|_, cx| Outer {
+            inner: cx.new(|_| Inner),
+        });
+        harness.draw();
+        let first = super::tree::look(&harness, "w", false);
+        assert!(
+            first.iter().any(|node| node.name == "Inner"),
+            "the door's first read lacks the cached view's button"
+        );
     }
 }
