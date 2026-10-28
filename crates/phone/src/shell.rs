@@ -4166,6 +4166,7 @@ mod tests {
             shown: None,
             described: false,
             card: Default::default(),
+            removal: None,
         };
         let mut told = consent::queue(PROGRAM, 0, words).expect("queued");
         root.update(cx, |root, cx| root.consent_moved(cx));

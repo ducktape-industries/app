@@ -488,6 +488,7 @@ fn ask(
         shown: None,
         described: false,
         card: Default::default(),
+        removal: None,
     };
     let told = consent::queue(program, 0, words).expect("queued");
     sync(view, native);
@@ -618,6 +619,7 @@ fn approve_takes_no_click_that_carries_on_a_count_or_enter_on_the_card(cx: &mut 
             shown: None,
             described: true,
             card: Default::default(),
+            removal: None,
         },
     )
     .expect("queued");
@@ -654,6 +656,7 @@ fn approve_stays_on_screen_under_a_long_description(cx: &mut TestAppContext) {
             shown: Some(format!("Add key\n{}", fields.join(" · "))),
             described: true,
             card: Default::default(),
+            removal: None,
         },
     )
     .expect("queued");
@@ -679,6 +682,7 @@ fn a_card_for_the_network_says_so_and_shows_the_description(cx: &mut TestAppCont
             shown: Some(shown.into()),
             described: true,
             card: Default::default(),
+            removal: None,
         },
     )
     .expect("queued");

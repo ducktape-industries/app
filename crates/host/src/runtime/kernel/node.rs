@@ -163,6 +163,10 @@ impl Asking {
             mut words,
             call,
         } = self;
+        if let Some(removal) = words.removal.clone() {
+            let keys = held_keys(node, &call.target, removal.account).await;
+            words.removing(&keys, &node.signer().public_key());
+        }
         if words.described {
             let len = call.body.len();
             let described = super::describe::described(node, &call.target, call.body)
@@ -182,6 +186,26 @@ impl Asking {
             Some(true) => Ok(()),
             _ => Err(refused("the person did not confirm")),
         }
+    }
+}
+
+async fn held_keys(node: &Node, target: &str, account: u64) -> Vec<identity::Key> {
+    let ask = abi::encode(&identity::Query::Get { number: account });
+    let answer = backend::signed_query(
+        &node.client,
+        backend::Layer::Confirmed,
+        &*node.signer(),
+        &node.network,
+        target,
+        ask,
+    )
+    .await;
+    match answer
+        .ok()
+        .and_then(|bytes| abi::decode::<identity::Reply>(&bytes).ok())
+    {
+        Some(identity::Reply::Account(Some(account))) => account.keys().to_vec(),
+        _ => Vec::new(),
     }
 }
 

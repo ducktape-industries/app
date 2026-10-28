@@ -55,7 +55,17 @@ pub struct Words {
     pub described: bool,
     /// The same ask as a touch-first device draws it.
     pub card: Card,
+    pub removal: Option<KeyRemoval>,
 }
+
+/// A key of the person's own account an op removes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeyRemoval {
+    pub account: u64,
+    pub key: Vec<u8>,
+}
+
+const MOST_KEYS_AGREEING_TO_REMOVE_A_SENIOR_KEY: usize = 2;
 
 /// The ask as the phone's confirm sheet words it (mobile
 /// `src/kit/Confirm.tsx`, its `Ask`, and `src/network/consent.ts`): under
@@ -122,6 +132,39 @@ impl Words {
         let at = self.card.facts.len().min(1);
         let rows = std::iter::once(Fact::new("Operation", operation, false)).chain(fields);
         self.card.facts.splice(at..at, rows);
+    }
+
+    pub fn removing(&mut self, keys: &[identity::Key], signer: &[u8]) {
+        let Some(removal) = &self.removal else {
+            return;
+        };
+        let held = |wanted: &[u8]| keys.iter().find(|held| held.key == wanted);
+        let (Some(removed), Some(remover)) = (held(&removal.key), held(signer)) else {
+            return;
+        };
+        let needed = keys
+            .len()
+            .saturating_sub(1)
+            .min(MOST_KEYS_AGREEING_TO_REMOVE_A_SENIOR_KEY);
+        let removes_a_senior_key = removed.added_at < remover.added_at;
+        let waits_for_another_device = needed > 1;
+        let records_an_agreement = removes_a_senior_key && waits_for_another_device;
+        if !records_an_agreement {
+            return;
+        }
+        self.said = self.said.replacen(
+            "asks to remove a key",
+            "asks this device to agree to remove a key",
+            1,
+        );
+        self.card.title = self
+            .card
+            .title
+            .replacen("Remove key", "Agree to remove key", 1);
+        self.card.verb = "Agree";
+        self.card.warning = format!(
+            "This records this device's agreement. The key stops signing for your account once {needed} of your devices have agreed: now, if another already has."
+        );
     }
 }
 
@@ -323,6 +366,7 @@ pub fn needed(
         shown,
         described: false,
         card,
+        removal: None,
     };
     let target_row = Fact::new("Program", target, true);
     let agent = |verb: &'static str, account: u64, warning: String, named: Vec<Fact>| Card {
@@ -362,23 +406,26 @@ pub fn needed(
         let asked = match op {
             identity::Op::RemoveKey { account, key } if own == Some(account) => {
                 let fingerprint = noded_client::join::fingerprint(&key);
-                Some(words(
-                    format!(
-                        "{by} asks to remove a key from your account. Approve only if you meant to."
-                    ),
-                    Some(fingerprint.clone()),
-                    Card {
-                        title: format!("Remove key: {fingerprint}"),
-                        facts: vec![
-                            target_row.clone(),
-                            Fact::new("Key", fingerprint, true),
-                            signs(own),
-                        ],
-                        warning: "This key stops signing for your account.".into(),
-                        verb: "Remove",
-                        danger: true,
-                    },
-                ))
+                Some(Words {
+                    removal: Some(KeyRemoval { account, key }),
+                    ..words(
+                        format!(
+                            "{by} asks to remove a key from your account. Approve only if you meant to."
+                        ),
+                        Some(fingerprint.clone()),
+                        Card {
+                            title: format!("Remove key: {fingerprint}"),
+                            facts: vec![
+                                target_row.clone(),
+                                Fact::new("Key", fingerprint, true),
+                                signs(own),
+                            ],
+                            warning: "This key stops signing for your account.".into(),
+                            verb: "Remove",
+                            danger: true,
+                        },
+                    )
+                })
             }
             identity::Op::RemoveKey { account, key } => {
                 let fingerprint = noded_client::join::fingerprint(&key);
@@ -488,6 +535,7 @@ pub fn needed(
         card: described(format!(
             "This phone's key {phone}. Approve only if you meant to."
         )),
+        removal: None,
     })
 }
 
@@ -619,6 +667,7 @@ pub(super) fn connect(program: &str, hosts: &[String]) -> Words {
             verb: "Allow",
             danger: false,
         },
+        removal: None,
     }
 }
 
@@ -853,6 +902,7 @@ mod tests {
                         verb: APPROVE,
                         danger: false,
                     },
+                    removal: None,
                 },
                 "{target}"
             );
@@ -1029,6 +1079,59 @@ mod tests {
     }
 
     #[test]
+    fn removing_a_senior_key_that_needs_another_device_asks_this_one_to_agree() {
+        let key = |key: &[u8], added_at: u64| identity::Key {
+            scheme: abi::Scheme::Ed25519,
+            key: key.to_vec(),
+            label: None,
+            added_at,
+        };
+        let asked = |removed: &[u8]| {
+            let remove = identity::Op::RemoveKey {
+                account: 7,
+                key: removed.to_vec(),
+            };
+            needed(
+                "chat",
+                None,
+                identity::PROGRAM,
+                &abi::encode(&remove),
+                Some(7),
+            )
+            .unwrap()
+        };
+        let three = [key(&[1], 1), key(&[2], 2), key(&[3], 3)];
+
+        let mut senior = asked(&[1]);
+        senior.removing(&three, &[3]);
+        assert_eq!(senior.card.verb, "Agree");
+        assert!(senior.card.title.starts_with("Agree to remove key: "));
+        assert!(
+            senior
+                .card
+                .warning
+                .contains("once 2 of your devices have agreed")
+        );
+        assert!(
+            senior
+                .said
+                .contains("asks this device to agree to remove a key")
+        );
+
+        for (keys, removed) in [(&three[..], &[3u8][..]), (&three[1..], &[2u8][..])] {
+            let mut removes = asked(removed);
+            let before = removes.clone();
+            removes.removing(keys, &[3]);
+            assert_eq!(removes, before);
+        }
+        let mut unread = asked(&[1]);
+        let before = unread.clone();
+        unread.removing(&[], &[3]);
+        assert_eq!(unread, before);
+        assert_eq!(before.card.verb, "Remove");
+    }
+
+    #[test]
     fn an_ask_lives_only_as_long_as_its_request() {
         let mut woken = changes_channel();
         let words = Words {
@@ -1038,6 +1141,7 @@ mod tests {
             shown: None,
             described: false,
             card: Card::default(),
+            removal: None,
         };
         let told = queue("t", 1, words.clone()).expect("queued");
         let (id, _) = front().expect("waits");
