@@ -74,7 +74,7 @@ fn a_views_first_tick_carries_the_body_its_pane_lays_it_out_in(cx: &mut TestAppC
     );
     let ticks = crate::runtime::ticks_for_test(PROGRAM);
     let viewport = ticks[0].iter().find_map(|event| match event {
-        wire::Event::Viewport { width, height } => Some((*width, *height)),
+        wire::Event::Viewport { width, height, .. } => Some((*width, *height)),
         _ => None,
     });
     assert_eq!(

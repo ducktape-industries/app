@@ -318,6 +318,12 @@ pub(super) fn answer(
             spawn_asked(view, id, payload, block, "host_call.chain.block")
         }
         (Capability::Chain, "tx") => spawn_asked(view, id, payload, tx, "host_call.chain.tx"),
+        (Capability::Chain, "traffic") => {
+            spawn_asked(view, id, payload, node::traffic, "host_call.chain.traffic")
+        }
+        (Capability::Chain, "storage") => {
+            spawn_asked(view, id, payload, node::storage, "host_call.chain.storage")
+        }
         (Capability::Chain, "slow_blocks") => spawn_asked(
             view,
             id,

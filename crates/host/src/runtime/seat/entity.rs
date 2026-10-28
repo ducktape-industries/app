@@ -754,7 +754,8 @@ impl Seat {
         } else {
             width.max(self.layout_min(view))
         };
-        view.sync_viewport(width, height);
+        let root = f32::from(gpui_kit::component::Theme::global(cx).font_size);
+        view.sync_viewport(width, height, root);
         let again = match view.begin_redraw(props) {
             Redraw::Quiet => false,
             Redraw::Ready => view.finish_redraw(props),

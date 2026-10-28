@@ -155,6 +155,7 @@ fn input_metadata_names_only_the_route() {
         input_route(&Event::Viewport {
             width: 1.,
             height: 1.,
+            rem: 16.,
         }),
         None
     );

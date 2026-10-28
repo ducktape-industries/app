@@ -165,6 +165,7 @@ pub(super) struct View {
     pub theme_dark: Option<bool>,
     pub touch_sent: Option<bool>,
     pub viewport_sent: Option<(f32, f32)>,
+    pub rem_sent: Option<f32>,
     pub offset_sent: Option<i32>,
     /// The events every tick carried, in order, for tests of what a view
     /// knew when it drew.

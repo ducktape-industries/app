@@ -3,6 +3,8 @@ use ducktape_a11y_platform::headless::Harness;
 use std::time::{Duration, Instant};
 
 mod node_methods;
+mod storage;
+mod traffic;
 
 /// A view holding every capability, its code doing nothing.
 pub(in crate::runtime) fn view() -> View {
@@ -1292,23 +1294,24 @@ fn the_hosts_facts_cross_once_and_again_when_they_move() {
     let minutes = super::offset_minutes();
     assert!((-14 * 60..=14 * 60).contains(&minutes));
     view.sync_offset(minutes);
-    view.sync_viewport(766., 501.);
+    view.sync_viewport(766., 501., 16.);
     view.sync_pointer(false);
     let told = vec![
         wire::Event::Offset { minutes },
         wire::Event::Viewport {
             width: 766.,
             height: 501.,
+            rem: 16.,
         },
         wire::Event::Pointer { touch: false },
     ];
     assert_eq!(view.pending, told);
     view.sync_offset(minutes);
-    view.sync_viewport(766., 501.);
+    view.sync_viewport(766., 501., 16.);
     view.sync_pointer(false);
     assert_eq!(view.pending, told, "the same facts are not sent twice");
     view.sync_offset(minutes + 60);
-    view.sync_viewport(800., 501.);
+    view.sync_viewport(800., 501., 16.);
     view.sync_pointer(true);
     assert_eq!(
         view.pending,
@@ -1319,6 +1322,7 @@ fn the_hosts_facts_cross_once_and_again_when_they_move() {
             wire::Event::Viewport {
                 width: 800.,
                 height: 501.,
+                rem: 16.,
             },
             wire::Event::Pointer { touch: true },
         ],

@@ -13,7 +13,11 @@ use view_wire::methods::Method as _;
 
 pub mod artifact;
 mod processing;
+mod storage;
+mod traffic;
 pub(super) use processing::slow_blocks;
+pub(super) use storage::storage;
+pub(super) use traffic::traffic;
 mod standing;
 
 pub type Answered = rt::Fut<'static, Answer>;

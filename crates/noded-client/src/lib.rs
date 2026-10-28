@@ -250,6 +250,14 @@ impl Client {
         self.fetch(route::NETWORK).await
     }
 
+    pub async fn traffic(&self, ask: &wire::traffic::Ask) -> Result<wire::traffic::Page> {
+        self.post(route::TRAFFIC, ask).await
+    }
+
+    pub async fn storage(&self, ask: &wire::storage::Ask) -> Result<wire::storage::Page> {
+        self.post(route::STORAGE, ask).await
+    }
+
     pub async fn live_port(&self) -> Result<Option<u16>> {
         self.fetch(route::LIVE_PORT).await
     }
@@ -726,6 +734,9 @@ impl Signer for FixedSigner {
 
 #[cfg(all(test, not(target_family = "wasm")))]
 mod tests {
+    mod storage;
+    mod traffic;
+
     use super::*;
 
     /// One request off a socket, its body read whole whether sent by

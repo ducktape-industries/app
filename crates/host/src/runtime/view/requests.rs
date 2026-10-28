@@ -52,12 +52,15 @@ impl View {
     /// The body the view is laid out in, as the pane has it before the
     /// draw: the view's `Window::viewport_size()`. Sent when it moved;
     /// the latest size wins the tick.
-    pub fn sync_viewport(&mut self, width: f32, height: f32) {
-        if self.viewport_sent != Some((width, height)) {
+    pub fn sync_viewport(&mut self, width: f32, height: f32, rem: f32) {
+        let moved = self.viewport_sent != Some((width, height)) || self.rem_sent != Some(rem);
+        if moved {
             self.viewport_sent = Some((width, height));
+            self.rem_sent = Some(rem);
             self.pending
                 .retain(|event| !matches!(event, wire::Event::Viewport { .. }));
-            self.pending.push(wire::Event::Viewport { width, height });
+            self.pending
+                .push(wire::Event::Viewport { width, height, rem });
         }
     }
 

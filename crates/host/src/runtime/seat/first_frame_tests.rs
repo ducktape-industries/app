@@ -115,7 +115,7 @@ fn facts(events: &[wire::Event]) -> Facts {
     for event in events {
         match event {
             wire::Event::Theme { dark } => facts.0 = Some(*dark),
-            wire::Event::Viewport { width, height } => facts.1 = Some((*width, *height)),
+            wire::Event::Viewport { width, height, .. } => facts.1 = Some((*width, *height)),
             wire::Event::Offset { minutes } => facts.2 = Some(*minutes),
             wire::Event::Pointer { touch } => facts.3 = Some(*touch),
             _ => {}
@@ -172,6 +172,7 @@ fn a_views_first_tick_carries_the_hosts_facts(cx: &mut TestAppContext) {
         [wire::Event::Viewport {
             width: 420.,
             height: WINDOW.1,
+            rem: 16.,
         }],
         "the new body, and nothing that did not move"
     );

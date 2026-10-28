@@ -10,7 +10,7 @@ const REVIVE_TRIES: u32 = 3;
 pub struct Ambient {
     pub theme_dark: Option<bool>,
     pub touch: Option<bool>,
-    pub viewport: Option<(f32, f32)>,
+    pub viewport: Option<(f32, f32, f32)>,
 }
 
 impl View {
@@ -499,7 +499,10 @@ impl View {
         Ambient {
             theme_dark: self.theme_dark,
             touch: self.touch_sent,
-            viewport: self.viewport_sent,
+            viewport: self
+                .viewport_sent
+                .zip(self.rem_sent)
+                .map(|((width, height), rem)| (width, height, rem)),
         }
     }
 
@@ -513,8 +516,8 @@ impl View {
         if let Some(touch) = ambient.touch {
             self.sync_pointer(touch);
         }
-        if let Some((width, height)) = ambient.viewport {
-            self.sync_viewport(width, height);
+        if let Some((width, height, rem)) = ambient.viewport {
+            self.sync_viewport(width, height, rem);
         }
         self.sync_offset(kernel::offset_minutes());
     }
@@ -685,6 +688,7 @@ impl View {
             theme_dark: _,
             touch_sent: _,
             viewport_sent: _,
+            rem_sent: _,
             offset_sent: _,
             #[cfg(any(test, feature = "test-support"))]
                 ticked_with: _,
@@ -1051,6 +1055,7 @@ impl View {
             theme_dark: None,
             touch_sent: None,
             viewport_sent: None,
+            rem_sent: None,
             offset_sent: None,
             #[cfg(any(test, feature = "test-support"))]
             ticked_with: Vec::new(),

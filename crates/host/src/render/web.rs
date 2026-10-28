@@ -106,6 +106,7 @@ impl ViewTree {
             revision,
             commands,
             on_state,
+            ..
         } = node
         else {
             unreachable!()
@@ -123,6 +124,9 @@ impl ViewTree {
                             wire::WebCommand::Forward => page.forward(),
                             wire::WebCommand::Reload => page.reload(),
                             wire::WebCommand::Stop => page.stop(),
+                            wire::WebCommand::SocketAccept(_)
+                            | wire::WebCommand::SocketSend { .. }
+                            | wire::WebCommand::SocketClose(_) => {}
                         }
                     }
                 });
@@ -403,6 +407,8 @@ mod tests {
             revision: 0,
             commands: Vec::new(),
             on_state: None,
+            serves: Vec::new(),
+            on_socket: None,
         }
     }
 
@@ -574,6 +580,8 @@ mod tests {
             revision: 0,
             commands: Vec::new(),
             on_state: None,
+            serves: Vec::new(),
+            on_socket: None,
         };
         let other = "duck://duckpond-725bcad1/files/shared/other.html";
         assert_eq!(key(&path, &artifact(PLAN)), key(&path, &artifact(PLAN)));

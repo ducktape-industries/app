@@ -16,6 +16,9 @@ use borsh::{BorshDeserialize, BorshSerialize};
 
 use crate::{SignError, Signer};
 
+pub mod storage;
+pub mod traffic;
+
 pub const NODE_CONTRACT: u32 = 10;
 pub const FRAME_NAMESPACE: &[u8] = b"ducktape:frame";
 pub const QUERY_NAMESPACE: &[u8] = b"ducktape:query";
@@ -39,6 +42,8 @@ pub mod route {
     pub const BLOCK_FACTS: &str = "/v1/blocks/facts";
     pub const TXS: &str = "/v1/txs";
     pub const NETWORK: &str = "/v1/network";
+    pub const TRAFFIC: &str = "/v1/traffic";
+    pub const STORAGE: &str = "/v1/storage";
     /// The UDP port the node takes live sessions on (`live_wire::PORT_ROUTE`).
     pub const LIVE_PORT: &str = "/v1/live/port";
     pub const BLOBS: &str = "/v1/blobs";
