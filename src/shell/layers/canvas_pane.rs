@@ -2,11 +2,13 @@
 //! (`Pane::showing`), filling it (`render::web::CanvasPage`).
 
 use super::super::WindowKey;
-use super::super::entities::{Desk, Entities, Windows};
+use super::super::entities::{Desk, Entities};
 use gpui_kit::{
-    AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
-    Subscription, Window, div,
+    Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, Subscription, Window,
+    div,
 };
+#[cfg(feature = "web")]
+use {super::super::entities::Windows, gpui_kit::AppContext as _};
 
 pub(in crate::shell) struct CanvasPane {
     key: WindowKey,
