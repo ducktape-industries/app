@@ -86,7 +86,7 @@ ios-driver:
 		-configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath build/derived -jobs 4 -quiet build-for-testing
 	@ls -t $(ROOT)/phone/ios/build/derived/Build/Products/*.xctestrun | head -1
 
-# What ships to TestFlight (.github/workflows/testflight.yml): the phone's
+# What ships to TestFlight (.forge/workflows/testflight.toml): the phone's
 # library without the AX door, whatever FEATURES says, archived without a
 # signing identity; the workflow signs it on export.
 ios-archive:

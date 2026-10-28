@@ -35,12 +35,10 @@ blob is successfully held. no local."
 ## Delivery
 
 - This repository lives on duckpond's forge as `app`, and forge's `dev`
-  and `main` are its branches of record. GitHub's
-  `ducktape-industries/app` is a read-only release mirror: forge-mirror
-  fast-forwards its `dev` and `main` to forge's, its Actions run CI and build
-  releases from those commits, and a ruleset refuses every other write to its
-  `dev` and `main`. Nobody opens or merges a pull request there. Issues stay
-  on GitHub.
+  and `main` are its branches of record. Its CI, desktop releases and
+  TestFlight builds run on forge (`.forge/workflows/`); nothing is mirrored to
+  GitHub, and nobody opens or merges a pull request there. Issues stay on
+  GitHub.
 - Forge runs `.forge/workflows/gates.toml` on changes and pushes to `dev` and `main`.
   The workflow invokes Cargo fmt, clippy and tests directly, including its named feature and platform checks.
   It does not clone tools or invoke a shared execution wrapper.

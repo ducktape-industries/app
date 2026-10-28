@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Tests for the signer's app tools (developer-id.sh, release-manifest.sh): each runs in a copy of its repo over stubs of security, the signing scripts, cargo, curl and aws, which log what they saw.
+# Tests for the signer's app tools (developer-id.sh, release-manifest.sh, r2-mirror.sh, testflight.sh): each runs in a copy of its repo over stubs of security, the signing scripts, cargo, curl, aws and xcodebuild, which log what they saw.
 # Run it with `python3 ops/signer/signer-tools-test.py`; it needs only python3, bash and tar.
 import base64
 import json
@@ -71,7 +71,13 @@ print("serial=0A1B2C")
 """,
     "plutil": """
 log("plutil")
-print("dev.ducktape.app")
+print(os.environ["STUB_BUILD"] if "ApplicationProperties.CFBundleVersion" in sys.argv else "dev.ducktape.app")
+""",
+    "xcodebuild": """
+args = sys.argv[1:]
+log("xcodebuild", key=Path(args[args.index("-authenticationKeyPath") + 1]).read_text(),
+    options=Path(args[args.index("-exportOptionsPlist") + 1]).read_text(),
+    unpacked=(Path(args[args.index("-archivePath") + 1]) / "Info.plist").exists())
 """,
     "swift": """
 args = sys.argv[1:]
@@ -145,7 +151,7 @@ class Rig:
         root = self.root
         self.repo = root / "repo"
         (self.repo / "ops" / "signer").mkdir(parents=True)
-        for tool in ("developer-id.sh", "release-manifest.sh", "r2-mirror.sh"):
+        for tool in ("developer-id.sh", "release-manifest.sh", "r2-mirror.sh", "testflight.sh"):
             shutil.copy(HERE / tool, self.repo / "ops" / "signer" / tool)
             (self.repo / "ops" / "signer" / tool).chmod(0o755)
         sign = self.repo / "ops" / "sign-app-macos.sh"
@@ -177,6 +183,7 @@ class Rig:
             "STUB_SECRETS": json.dumps(SECRETS),
             "STUB_REAL_TAR": shutil.which("tar"),
             "STUB_PUBLISH_RELEASE": str(self.publish_release),
+            "STUB_BUILD": "1792500000",
             "SIGNER_REPO": "app",
             "SIGNER_COMMIT": "c0ffee" * 6 + "c0ff",
             "SIGNER_CHECK": "1900",
@@ -205,6 +212,15 @@ class Rig:
             archive.add(app.parent, arcname="Ducktape.app")
         (macos / "entitlements.plist").write_text("built commit's entitlements")
         (macos / "helper-entitlements.plist").write_text("built commit's helper entitlements")
+
+    def xcarchive(self):
+        archive = self.inputs / "archive"
+        archive.mkdir(parents=True)
+        built = self.root / "phone" / "Ducktape.xcarchive"
+        built.mkdir(parents=True)
+        (built / "Info.plist").write_text("<plist/>")
+        with tarfile.open(archive / "Ducktape.xcarchive.tar.gz", "w:gz") as packed:
+            packed.add(built, arcname="Ducktape.xcarchive")
 
     def release_inputs(self, sequence=1792500000):
         linux = self.inputs / "linux"
@@ -387,6 +403,49 @@ class Mirror(unittest.TestCase):
         self.assertNotEqual(ran.returncode, 0)
         self.assertIn("CHANNEL", ran.stderr)
         self.assertEqual(self.rig.entries(), [])
+
+
+class TestFlight(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.rig = Rig(Path(self.temp.name))
+        self.rig.xcarchive()
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_it_uploads_the_archive_with_the_app_store_connect_key_and_asks_for_its_builds_tag(self):
+        ran = self.rig.run("testflight.sh")
+        self.assertEqual(ran.returncode, 0, said(ran))
+        [export] = self.rig.entries("xcodebuild")
+        argv = export["argv"]
+        self.assertEqual(argv[0], "-exportArchive")
+        self.assertTrue(export["unpacked"], "the archive is unpacked before the export")
+        self.assertIn("-allowProvisioningUpdates", argv)
+        self.assertEqual(argv[argv.index("-authenticationKeyID") + 1], SECRETS["notary-key-id"])
+        self.assertEqual(argv[argv.index("-authenticationKeyIssuerID") + 1], SECRETS["notary-issuer"])
+        self.assertEqual(export["key"], NOTARY_KEY, "the .p8 as it was before base64")
+        self.assertIn("<key>destination</key><string>upload</string>", export["options"])
+        self.assertFalse(Path(argv[argv.index("-authenticationKeyPath") + 1]).exists(), "the key's file is gone after")
+        publish = json.loads((self.rig.out / "publish.json").read_text())
+        commit = "c0ffee" * 6 + "c0ff"
+        self.assertEqual(publish, {"tag": {"name": "testflight/1792500000",
+                                           "message": f"TestFlight build 1792500000 of {commit}", "time": 1792500000}})
+
+    def test_an_archive_without_a_whole_build_number_is_not_uploaded(self):
+        ran = self.rig.run("testflight.sh", STUB_BUILD="1.0")
+        self.assertNotEqual(ran.returncode, 0)
+        self.assertIn("not a whole number", ran.stderr)
+        self.assertEqual(self.rig.entries("security"), [])
+        self.assertEqual(self.rig.entries("xcodebuild"), [])
+
+    def test_without_an_archive_no_key_is_read(self):
+        (self.rig.inputs / "archive" / "Ducktape.xcarchive.tar.gz").unlink()
+        ran = self.rig.run("testflight.sh")
+        self.assertNotEqual(ran.returncode, 0)
+        self.assertEqual(self.rig.entries("security"), [])
+        self.assertEqual(self.rig.entries("xcodebuild"), [])
+        self.assertFalse((self.rig.out / "publish.json").exists())
 
 
 if __name__ == "__main__":

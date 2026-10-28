@@ -12,13 +12,16 @@ are done: a release goes out only while duckpond's `/v1/status` answers the comm
 after it (`python3 ops/contract-gate-test.py` tests the gate). The gate's line is that job's
 output, `contract.txt`: the signer takes a need only with the outputs its builder recorded, so a
 job that kept nothing would refuse `publish`. The three signing jobs name `signer-eddy`
-(account 63) as their only runner, so no other account can claim or report them.
+(account 63) as their only runner, so no other account can claim or report them. The fourth tool,
+`testflight.sh`, signs and uploads the phone's TestFlight builds for `testflight.toml`'s `upload`
+job (a `testflight` dispatch), which names signer-eddy too.
 
 | Tool | Reads | Writes in `out` |
 |---|---|---|
 | `developer-id.sh` | `inputs/macos/`: `ducktape-app-unsigned.app.tar.gz`, `entitlements.plist`, `helper-entitlements.plist` | `ducktape-app-aarch64-apple-darwin.dmg` (signed, notarized, stapled) and `ducktape-app-aarch64-apple-darwin.app.tar.gz` (the update archive) |
 | `release-manifest.sh` | `inputs/linux/plan.json` and `ducktape-app-x86_64-unknown-linux-gnu.tar.gz`, `inputs/macos-sign/ducktape-app-aarch64-apple-darwin.app.tar.gz`, `SIGNER_ENV_CHANNEL` | `<channel>.json`, `record.json`, `publish.json` and `upload-order` |
 | `r2-mirror.sh` | `inputs/publish/<channel>.json` and `upload-order`, the same two archives, `SIGNER_ENV_CHANNEL` | nothing; it uploads to R2 |
+| `testflight.sh` | `inputs/archive/Ducktape.xcarchive.tar.gz` | `publish.json`, asking for the tag `testflight/<build>`; it uploads to TestFlight |
 
 - **developer-id** finds the Developer ID Application identity in the keychain, makes or reuses its
   provisioning profile (`ops/apple-profile.swift`, with the notary key) for the bundle's own
@@ -41,6 +44,13 @@ job that kept nothing would refuse `publish`. The three signing jobs name `signe
   matched to the one handed-over archive whose sha256 it carries: archives first (immutable cache)
   and the channel file last, and only when the mirror's `<channel>.json` publishes an older
   sequence.
+- **testflight** unpacks the archive the `archive` job packed (`ops/testflight-archive.sh` on the
+  mac relay), takes its build number (`CFBundleVersion`, the commit's committer time) and runs
+  `xcodebuild -exportArchive` with destination `upload`, team `8464KRUNQG` and the notary key, which
+  signs with a cloud-managed distribution certificate (`-allowProvisioningUpdates`; the key's role
+  must be Admin, or App Manager with access to those certificates). Then it asks the signer for the
+  tag `testflight/<build>` on the commit, which watch's TestFlight changelog reads. TestFlight refuses
+  a build number it already has, so a second run of one commit fails at the upload.
 
 ## Installing
 
@@ -49,12 +59,15 @@ signer's `config.json`, with `cargo`, `python3`, `swift`, `aws` and Xcode's tool
 LaunchAgent's `PATH`. `r2-mirror` takes the channels' branches as `release-manifest` does:
 
 ```json
-"repos": {"app": {"developer-id": ["main", "dev"],
+"repos": {"app": {"developer-id": ["main", "dev"], "testflight": ["main", "dev"],
                   "release-manifest": {"stable": ["main"], "nightly": ["main", "dev"]},
                   "r2-mirror": {"stable": ["main"], "nightly": ["main", "dev"]}}},
 "tools": {"developer-id": ["<app checkout>/ops/signer/developer-id.sh"],
           "release-manifest": ["<app checkout>/ops/signer/release-manifest.sh"],
-          "r2-mirror": ["<app checkout>/ops/signer/r2-mirror.sh"]}
+          "r2-mirror": ["<app checkout>/ops/signer/r2-mirror.sh"],
+          "testflight": ["<app checkout>/ops/signer/testflight.sh"]},
+"publish": {"app": {"release-manifest": {"files": "/shared/releases/app/", "tags": "release/"},
+                    "testflight": {"tags": "testflight/"}}}
 ```
 
 Every key is read from the keychain at use, never from a file the signer keeps: the Developer ID
@@ -63,7 +76,7 @@ Application identity (its private key allowing `codesign`), and generic password
 
 | Account | Holds |
 |---|---|
-| `notary-key` | the App Store Connect API key's `.p8`, base64 on one line (`base64 -i AuthKey_<id>.p8`), since `security -w` prints a value with line breaks as hex; for notarization and the profile |
+| `notary-key` | the App Store Connect API key's `.p8`, base64 on one line (`base64 -i AuthKey_<id>.p8`), since `security -w` prints a value with line breaks as hex; for notarization, the profile and TestFlight |
 | `notary-key-id`, `notary-issuer` | that key's id and issuer |
 | `release-signing-key` | the self-update seed, 64 hex (`RELEASE_SIGNING_KEY`) |
 | `r2-access-key-id`, `r2-secret-access-key`, `r2-account-id`, `r2-bucket` | the R2 mirror's credentials and bucket |
@@ -71,5 +84,5 @@ Application identity (its private key allowing `codesign`), and generic password
 `SIGNER_KEYCHAIN` names the keychain that holds them, when it isn't the default search list.
 Nothing a tool prints names a key; what it prints stays in the signer's own log.
 
-`signer-tools-test.py` runs the three tools over stubs of `security`, the signing scripts,
-`cargo`, `curl` and `aws` (`python3 ops/signer/signer-tools-test.py`, on Linux too).
+`signer-tools-test.py` runs the four tools over stubs of `security`, the signing scripts,
+`cargo`, `curl`, `aws` and `xcodebuild` (`python3 ops/signer/signer-tools-test.py`, on Linux too).

@@ -1,7 +1,7 @@
 // Find or make the Developer ID provisioning profile (MAC_APP_DIRECT) that
 // lets one Developer ID Application certificate sign one macOS bundle ID,
-// through the App Store Connect API, and write it out. release.yml's
-// macos-sign embeds it as Contents/embedded.provisionprofile: macOS lets an
+// through the App Store Connect API, and write it out. the release
+// workflows' macos-sign embeds it as Contents/embedded.provisionprofile: macOS lets an
 // app use the data protection keychain, where a Touch ID-locked key lives,
 // only with an application identifier and a keychain access group that an
 // embedded profile authorizes (TN3137).

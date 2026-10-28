@@ -82,62 +82,41 @@ commands from the Mac at `TEST_RUNNER_DUCKTAPE_DRIVER`, tapping the first elemen
 
 ## How a build reaches TestFlight
 
-`.github/workflows/testflight.yml`, on each push to `dev` that changes what the phone is built from (`crates/`,
-`phone/`, `assets/`, `Cargo.*`, `rust-toolchain.toml`, the workflow), and on demand:
+`.forge/workflows/testflight.toml`, on a forge `Dispatch` of `testflight` on `dev` (or `main`), which runs at that
+branch's head:
 
-1. **plan** (GitHub's Ubuntu): the build number is the commit's committer time (`git show -s --format=%ct`), as the
-   desktop release's sequence. One commit is always one number, a later `dev` commit a higher one, all far above the
-   Expo builds' 2 and 3. If the tag `testflight-<build>` exists, TestFlight has it: the run stops here.
-2. **archive** (the self-hosted runner `mac-byeongsu`): `make -C phone ios-archive BUILD=<build>` builds the phone's
-   library for `aarch64-apple-ios` without the AX door and archives the app unsigned; `ios/privacy-scan.sh` fails the
-   run if the binary reaches a required-reason API that `ios/PrivacyInfo.xcprivacy` does not declare. The only job
-   that runs the commit's code; it sees no secret.
-3. **upload** (the same runner, environment `release`, which admits `dev` and `main` only): no checkout; `xcodebuild
-   -exportArchive` signs the archive with a cloud-managed distribution certificate through the App Store Connect API
-   key (`-allowProvisioningUpdates`) and uploads it, then tags the commit `testflight-<build>`. App Store Connect
-   processes the build (minutes) and offers it to the internal testers.
-
-An upload waits on **contract** (GitHub's Ubuntu, after archive): `ops/contract-gate.py` on the commit, which stops
-the run unless duckpond's `/v1/status` answers the contract its `NODE_CONTRACT` speaks. An upload is the release to
-the testers, so no phone is offered an app on another contract. A build for the next contract is signed and exported
-before the roll with `upload` off, which skips the check, and is uploaded by a run after the roll.
+1. **archive** (the mac relay, account 44): `ops/testflight-archive.sh` takes the commit's committer time
+   (`git show -s --format=%ct`) as the build number, as the desktop release's sequence. One commit is always one
+   number, a later `dev` commit a higher one, all far above the Expo builds' 2 and 3. It runs `tools/dep-gate.sh`, then
+   `make -C phone ios-archive BUILD=<build>`, which builds the phone's library for `aarch64-apple-ios` without the AX
+   door and archives the app unsigned; the app must link WebKit, and `ios/privacy-scan.sh` fails the run if the binary
+   reaches a required-reason API that `ios/PrivacyInfo.xcprivacy` does not declare. The only job that runs the
+   commit's code; it holds no key.
+2. **contract** (pods, after archive): `ops/contract-gate.py` on the commit, which stops the run unless duckpond's
+   `/v1/status` answers the contract its `NODE_CONTRACT` speaks. An upload is the release to the testers, so no phone
+   is offered an app on another contract: a build for the next contract is uploaded by a run after the roll.
+3. **upload** (the signer, account 63, `sign:dev.ducktape.app`): its `testflight` tool (`ops/signer/README.md`) runs
+   nothing of the built commit. `xcodebuild -exportArchive` signs the archive with a cloud-managed distribution
+   certificate through the App Store Connect API key (`-allowProvisioningUpdates`) and uploads it, and the signer tags
+   the commit `testflight/<build>` on forge. App Store Connect processes the build (minutes) and offers it to the
+   internal testers. TestFlight refuses a build number it already has, so a second run of one commit fails there.
 
 Version `0.1.0` (`ios/Info.plist`), bundle id `industries.ducktape.mobile`, team `8464KRUNQG`: the Expo app's App Store
 Connect record, so this build replaces it for testers.
 
-### The secrets
+### The key
 
-Organization secrets, the team's App Store Connect API key (the one the desktop DMG's notarization uses):
-
-| secret | what |
-|---|---|
-| `APPLE_NOTARY_KEY` | the key's `.p8` file, as text |
-| `APPLE_NOTARY_KEY_ID` | its key id |
-| `APPLE_NOTARY_ISSUER` | the team's issuer id |
-
-Cloud-managed signing and the upload need the key's role to be **Admin** (or App Manager with access to cloud-managed
+The signer's keychain holds the team's App Store Connect API key, the one the desktop DMG's notarization uses
+(`notary-key`, `notary-key-id` and `notary-issuer`, `ops/signer/README.md`). Cloud-managed signing and the upload need the key's role to be **Admin** (or App Manager with access to cloud-managed
 distribution certificates); notarization alone works with less.
 
 ### Running it by hand
 
-- From GitHub: Actions > testflight > Run workflow on `dev`. `upload` off signs and exports without uploading: the
-  check that the key can sign.
-- `gh workflow run testflight.yml --ref dev -f upload=false`.
+- Forge `Dispatch` of `testflight` on `app`'s `dev`.
 - On a Mac with Xcode, XcodeGen and the Rust targets: `make -C phone ios-archive BUILD=1` gives
   `phone/ios/build/Ducktape.xcarchive`; Xcode's Organizer (or `xcodebuild -exportArchive`) signs and uploads it.
 
-## The runner
-
-`mac-byeongsu` is a tart VM (`gh-runner`, macOS 26) on the Mac `mac-byeongsu`, kept up by a LaunchAgent there. To give
-a rebuilt VM what the phone needs, run on that Mac, as the VM's owner:
-
-    ops/runner-ios-setup.sh
-
-It copies the host's `/Applications/Xcode.app` into the VM (no Apple ID), selects it, accepts the license, runs
-Xcode's first launch, downloads the Metal Toolchain, adds Rust's iOS targets and installs XcodeGen at a pinned
-version and digest. It can be rerun; Xcode is copied again only when the host's build differs. App Store Connect
-takes builds only from a current Xcode: when the host's Xcode moves to a new major version, rerun it.
-
+App Store Connect takes builds only from a current Xcode: the mac relay's Mac keeps Xcode at a current major version.
 
 ## Native image galleries
 

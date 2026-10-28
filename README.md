@@ -116,7 +116,7 @@ tar xzf /tmp/ducktape.tar.gz -C /Applications
 open /Applications/Ducktape.app
 ```
 
-The DMG on a commit's GitHub prerelease (`bin-<commit>`) works too, but a
+The signed DMG, an output of the release run's `macos-sign` check, works too, but a
 browser download is quarantined: after dragging it to `/Applications`, run
 `xattr -dr com.apple.quarantine /Applications/Ducktape.app` once.
 
@@ -296,7 +296,6 @@ continues to stream framed full blobs.
 `duck://duckpond-725bcad1/forge/gpui-pre` (rev `01774a9f8ea7564b7703fdc4c980673069e1ad9b`: the rev that programs rev pins, eef11e96, plus the Android host's `wrap_platform`, which the AX door wraps the phone's platform through): `gpui-pre` and the crates it patches.
 
 The pins are forge's, so a build fetches them with git-remote-duck on `PATH`. `Cargo.toml`'s two `[patch."https://github.com/…"]` tables align core and gpui-pre dependencies arriving through GitHub URLs with those same forge revs, so each crate has one source.
-A machine without git-remote-duck (GitHub's runners) fetches the same commits from GitHub's mirrors with three `url.<github>.insteadOf <duck>` rewrites, which `.github/workflows/` set as `GIT_CONFIG_*` env; Cargo.lock keeps its duck:// sources there. That holds only for a commit GitHub has: forge-mirror pushes forge's `dev` and `main` of programs and core, and gpui-pre's forge copy mirrors GitHub's.
 
 ## Building
 
@@ -334,13 +333,8 @@ zero is not enough: the parent also requires the complete success verdict, so an
 interrupted or incomplete run cannot pass. Its outcome guard is covered by
 `cargo test --locked -p ducktape-host --test artifact_row_outcome`.
 
-Each commit on `main` and `dev` also has a built app: the prerelease
-`bin-<commit>` carries `ducktape-app-x86_64-unknown-linux-gnu.tar.gz` and a
-Developer ID signed, notarized `ducktape-app-aarch64-apple-darwin.dmg`
-(`.github/workflows/release.yml`); the same build is what the stable (`main`)
-or nightly (`dev`) channel publishes (see [Install](#install)).
-
-On forge the same releases are built by `.forge/workflows/release-stable.toml`
+The stable (`main`) and nightly (`dev`) channels (see [Install](#install)) are
+built on forge by `.forge/workflows/release-stable.toml`
 (each push to `main`) and `release-nightly.toml` (a `nightly` dispatch, once a
 day at `dev`'s head): Linux in a pods check (`ops/release-linux.sh`), macOS on
 the mac relay (`ops/release-macos.sh`, keyless), then the signer's
@@ -349,6 +343,8 @@ README) sign the Mac app, sign the channel file, publish the release record as
 the forge tag `release/<channel>/<sequence>` with the archives under
 `/shared/releases/app/<sha256>/` in files, and only then mirror to R2. Nothing
 is signed there until the signer serves the `sign:dev.ducktape.app` label.
+The phone's TestFlight builds take the same mac relay and signer
+(`.forge/workflows/testflight.toml`, `phone/README.md`).
 
 ## Slow-block observations
 

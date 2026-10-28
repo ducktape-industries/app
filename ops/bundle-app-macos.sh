@@ -44,7 +44,7 @@ case "$sign_via" in
 esac
 [[ "$(uname -s)" == Darwin ]] || { echo "macOS bundling requires macOS" >&2; exit 1; }
 cd "$repo"
-# release.yml ships the `dist` profile; a local bundle stays on `release`.
+# The release workflows ship the `dist` profile; a local bundle stays on `release`.
 profile=${DUCKTAPE_CARGO_PROFILE:-release}
 "${CARGO:-cargo}" build --locked --profile "$profile" -p ducktape-app --features web
 "${CARGO:-cargo}" build --locked --profile "$profile" -p ducktape-web --features cef --bin ducktape-web-helper
