@@ -10,7 +10,8 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use view_runner::{
-    Code, CodeSource, Failure, Fault, Landed, Landing, Prepared, SeatId, ViewInstance, ViewRunner,
+    Code, CodeSource, Failure, Fault, FrameBytes, Landed, Landing, Prepared, SeatId, ViewInstance,
+    ViewRunner,
 };
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
@@ -484,7 +485,7 @@ impl ViewInstance for WebInstance {
                 let packed = e.tick.call2(&JsValue::NULL, &ptr.into(), &len.into())?;
                 answer(&e.memory, packed)
             },
-            |outcome| fault_or(outcome, Landed::Frame),
+            |outcome| fault_or(outcome, |bytes| Landed::Frame(FrameBytes::of(bytes))),
         );
     }
 

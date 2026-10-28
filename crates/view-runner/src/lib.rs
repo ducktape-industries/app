@@ -85,23 +85,64 @@ pub trait ViewInstance: Send {
 pub struct SeatId(pub &'static str, pub u64);
 
 #[derive(Clone, Debug)]
-pub struct Landing(async_channel::Sender<Landed>);
+pub struct Landing {
+    sender: async_channel::Sender<Landed>,
+    reads_frames: bool,
+}
 
 impl Landing {
     pub fn channel() -> (Self, async_channel::Receiver<Landed>) {
+        Self::made(false)
+    }
+
+    pub fn reading_frames() -> (Self, async_channel::Receiver<Landed>) {
+        Self::made(true)
+    }
+
+    fn made(reads_frames: bool) -> (Self, async_channel::Receiver<Landed>) {
         let (sender, receiver) = async_channel::unbounded();
-        (Self(sender), receiver)
+        let landing = Self {
+            sender,
+            reads_frames,
+        };
+        (landing, receiver)
     }
 
     pub fn send(&self, landed: Landed) {
-        let _ = self.0.try_send(landed);
+        let landed = match landed {
+            Landed::Frame(frame) if self.reads_frames => Landed::Frame(frame.read()),
+            landed => landed,
+        };
+        let _ = self.sender.try_send(landed);
+    }
+}
+
+pub struct FrameBytes {
+    pub bytes: Vec<u8>,
+    pub read: Option<Result<Box<view_wire::Frame>, String>>,
+}
+
+impl FrameBytes {
+    pub fn of(bytes: Vec<u8>) -> Self {
+        Self { bytes, read: None }
+    }
+
+    fn read(self) -> Self {
+        let read = match self.read {
+            Some(read) => read,
+            None => view_wire::decode::<view_wire::Frame>(&self.bytes).map(Box::new),
+        };
+        Self {
+            bytes: self.bytes,
+            read: Some(read),
+        }
     }
 }
 
 pub enum Landed {
     Seated(Box<dyn ViewInstance>),
     Inited,
-    Frame(Vec<u8>),
+    Frame(FrameBytes),
     Snapshot(Vec<u8>),
     SnapshotRefused(String),
     Restored,
@@ -114,7 +155,7 @@ impl std::fmt::Debug for Landed {
         match self {
             Self::Seated(instance) => write!(f, "Seated({:02x?})", &instance.code_hash()[..4]),
             Self::Inited => f.write_str("Inited"),
-            Self::Frame(bytes) => write!(f, "Frame({} bytes)", bytes.len()),
+            Self::Frame(frame) => write!(f, "Frame({} bytes)", frame.bytes.len()),
             Self::Snapshot(bytes) => write!(f, "Snapshot({} bytes)", bytes.len()),
             Self::SnapshotRefused(why) => write!(f, "SnapshotRefused({why})"),
             Self::Restored => f.write_str("Restored"),
@@ -163,4 +204,41 @@ pub struct HeldCode {
     pub mapped: u64,
     pub resident: Option<u64>,
     pub describe: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_landing_reading_frames_lands_each_frame_read_and_a_plain_one_its_bytes() {
+        let sent = view_wire::Frame {
+            unchanged: true,
+            ..Default::default()
+        };
+        let bytes = view_wire::encode(&sent);
+        let (reading, read) = Landing::reading_frames();
+        reading.send(Landed::Frame(FrameBytes::of(bytes.clone())));
+        let Ok(Landed::Frame(landed)) = read.try_recv() else {
+            panic!("no frame landed");
+        };
+        assert_eq!(landed.bytes, bytes);
+        assert!(matches!(landed.read, Some(Ok(frame)) if frame.unchanged));
+        let (reading, read) = Landing::reading_frames();
+        reading.send(Landed::Frame(FrameBytes::of(b"not a frame".to_vec())));
+        let Ok(Landed::Frame(landed)) = read.try_recv() else {
+            panic!("no frame landed");
+        };
+        assert!(
+            matches!(landed.read, Some(Err(_))),
+            "a refused read lands as refused"
+        );
+        let (plain, unread) = Landing::channel();
+        plain.send(Landed::Frame(FrameBytes::of(bytes.clone())));
+        let Ok(Landed::Frame(landed)) = unread.try_recv() else {
+            panic!("no frame landed");
+        };
+        assert_eq!(landed.bytes, bytes);
+        assert!(landed.read.is_none());
+    }
 }

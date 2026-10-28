@@ -301,6 +301,7 @@ impl View {
             view.hash,
             shown,
             connection.clone(),
+            false,
         )
         .await
         .map_err(Failure::Refused)?;
@@ -407,7 +408,7 @@ impl View {
         let mut tries = 0;
         let (running, landing) = loop {
             tries += 1;
-            let (land, landing) = Landing::channel();
+            let (land, landing) = Landing::reading_frames();
             runner.instantiate(hash, seat, land);
             let running = match next(&landing).await {
                 Landed::Seated(running) => running,
@@ -748,8 +749,10 @@ impl View {
         let (min_width, width, wire) = (*min_width, *width, wire.clone());
         let (code, hash, notifier, recipient) = (code.clone(), *hash, *notifier, recipient.clone());
         async move {
-            let mut sibling =
-                Self::seated(program, instance, &runner, code_hash, shown, connection).await?;
+            let mut sibling = Self::seated(
+                program, instance, &runner, code_hash, shown, connection, notifier,
+            )
+            .await?;
             sibling.name = name;
             sibling.icon = icon;
             sibling.tint = tint;
@@ -761,7 +764,6 @@ impl View {
             sibling.wire = wire;
             sibling.code = code;
             sibling.hash = hash;
-            sibling.notifier = notifier;
             sibling.recipient = recipient;
             Ok(sibling)
         }
@@ -1001,7 +1003,9 @@ impl View {
         shown: &str,
     ) -> Result<Self, String> {
         let connection = connection().lock().expect("views rpc").clone();
-        now(Self::seated(program, 0, runner, code, shown, connection))
+        now(Self::seated(
+            program, 0, runner, code, shown, connection, false,
+        ))
     }
 
     /// An instance of the prepared `code` seated by `runner`, its exports
@@ -1014,8 +1018,12 @@ impl View {
         code: [u8; 32],
         shown: &str,
         connection: Connection,
+        notifier: bool,
     ) -> Result<Self, String> {
-        let (land, landing) = Landing::channel();
+        let (land, landing) = match notifier {
+            true => Landing::channel(),
+            false => Landing::reading_frames(),
+        };
         runner.instantiate(code, SeatId(program, instance), land);
         let running = match landing.recv().await {
             Ok(Landed::Seated(running)) => running,
@@ -1104,7 +1112,7 @@ impl View {
             hash: None,
             alive: Arc::new(()),
             staged: false,
-            notifier: false,
+            notifier,
             showing: None,
             recipient: None,
         })

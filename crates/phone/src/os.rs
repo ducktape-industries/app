@@ -854,7 +854,9 @@ pub fn runner(dirs: &Dirs) -> Arc<dyn ViewRunner> {
     }
     #[cfg(not(target_os = "ios"))]
     {
-        Arc::new(ducktape_host::runner::WasmtimeRunner::new(config))
+        Arc::new(ducktape_host::runner::WasmtimeRunner::with_view_threads(
+            config,
+        ))
     }
 }
 

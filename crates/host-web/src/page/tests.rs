@@ -63,7 +63,7 @@ async fn a_tick_hands_its_events_over_and_lands_the_frame() {
     instance.begin_tick(b"events".to_vec());
     let frame = now(&landing);
     assert!(
-        matches!(&frame, Landed::Frame(bytes) if bytes == b"events"),
+        matches!(&frame, Landed::Frame(landed) if landed.bytes == b"events"),
         "{frame:?}"
     );
     assert!(instance.fuel_used() > 0);

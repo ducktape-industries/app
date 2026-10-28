@@ -11375,6 +11375,7 @@ dependencies = [
  "async-channel",
  "describe",
  "ducktape-rt",
+ "view-wire",
 ]
 
 [[package]]

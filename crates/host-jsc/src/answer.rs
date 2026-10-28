@@ -5,7 +5,7 @@
 
 use crate::VIEW_FUEL;
 use base64::Engine as _;
-use ducktape_host::contract::{Fault, Landed};
+use ducktape_host::contract::{Fault, FrameBytes, Landed};
 use view_meter::Stop;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -99,7 +99,7 @@ impl Export {
         };
         match self {
             Self::Init => Landed::Inited,
-            Self::Tick => Landed::Frame(bytes),
+            Self::Tick => Landed::Frame(FrameBytes::of(bytes)),
             Self::Snapshot => match result() {
                 Ok(Ok(state)) => Landed::Snapshot(state),
                 Ok(Err(refusal)) => Landed::SnapshotRefused(refusal),
@@ -193,7 +193,7 @@ mod tests {
         ));
         assert!(matches!(
             Export::Tick.landed(Ok(b"frame".to_vec())),
-            Landed::Frame(frame) if frame == b"frame"
+            Landed::Frame(frame) if frame.bytes == b"frame"
         ));
         assert!(matches!(
             Export::Init.landed(Err(Fault::Memory)),

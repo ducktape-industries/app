@@ -14,3 +14,4 @@ test-support = []
 async-channel = "2"
 describe.workspace = true
 rt = { package = "ducktape-rt", path = "../rt" }
+view-wire.workspace = true

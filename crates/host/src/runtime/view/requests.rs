@@ -453,11 +453,11 @@ impl View {
             used = self.fuel_used());
         let headless = self.notifier;
         let outcome = answer.and_then(|frame| {
-            perf::record(key, "frame_bytes", frame.len() as u64);
+            perf::record(key, "frame_bytes", frame.bytes.len() as u64);
             let _decoded = perf::time(key, "tick.decode");
             match headless {
-                true => notifier::turn(&frame),
-                false => shape(&frame, &mut self.styles),
+                true => notifier::turn(&frame.bytes),
+                false => shape(frame, &mut self.styles),
             }
         });
         let outcome = outcome.and_then(|shaped| match shaped.0.undeclared(&self.capabilities) {

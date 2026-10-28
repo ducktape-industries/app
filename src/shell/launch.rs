@@ -102,7 +102,7 @@ fn booted(
             // Cranelift, signal-based traps, compiled code kept across
             // launches under the cache and compiled in a child of this
             // binary
-            runner: Arc::new(ducktape_host::runner::WasmtimeRunner::new(
+            runner: Arc::new(ducktape_host::runner::WasmtimeRunner::with_view_threads(
                 ducktape_host::contract::RunnerConfig {
                     signals_based_traps: true,
                     cache_dir: Some(os.dirs().cache.join("view-code")),

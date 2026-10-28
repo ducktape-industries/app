@@ -117,8 +117,11 @@ and is reported only under Xvfb.
 ### 2.1 One view's life
 
 Threads: a load runs on one of the loader threads (`seat::queue`); the tick
-loop runs on the window thread inside `Seat::turn`
+loop is driven from the window thread by `Seat::turn`
 (`crates/host/src/runtime/seat/entity.rs`), off the draw path, which holds the seat mutex while it runs.
+Each wasm call and its frame's decode run on the view's own thread
+(`WasmtimeRunner::with_view_threads`): `tick.call` is a tick from its start to its landing,
+`tick.decode` what the window thread does with the frame (its sanitize).
 
 | Stage | Measured today | Hook point | Metric | Held |
 |---|---|---|---|---|
@@ -131,7 +134,7 @@ loop runs on the window thread inside `Seat::turn`
 | Init | `init_ms` = instantiate + snapshot + restore + init together | `View::init` → `Exports::init` | H `init` (W), H `fuel.init` (D) | a3 |
 | First frame of a swap | `first_frame_ms` | `View::first_frame` | H `first_frame` (W) | a3 |
 | Install | nothing: `LoadTiming::log` runs before the loader takes the seat lock in `Load::land` | `seat::Load::land`, after `View::load` returns: lock wait, then the match on `Loaded` through `locked.wake.send_replace(())`; a swap also drops the old `View` (its `Store`, up to the device's `memory.view_bytes` of memory) under the lock | H `install.lock_wait`, H `install` (W) | free |
-| First tree of a fresh view | nothing. A fresh load only calls `init`; the first `tick` runs on the window thread at the first redraw, after `view_load` was logged. A preloaded seat (`roster::read_roster`) is only compiled: the pane that claims it starts its code (`View::start`, `view_load` with `blob=seat code=seat`), so a first open pays only instantiate and `init`; "from load start" is still not what a user feels | end of the first `View::tick` (`View.ticks == 0` in `View::redraw`), measured from the start of the `Seat::turn` that ticks it | H `first_tree` (W, ms) | a3 / 70 |
+| First tree of a fresh view | nothing. A fresh load only calls `init`; the first `tick` is begun at the first redraw, after `view_load` was logged. A preloaded seat (`roster::read_roster`) is only compiled: the pane that claims it starts its code (`View::start`, `view_load` with `blob=seat code=seat`), so a first open pays only instantiate and `init`; "from load start" is still not what a user feels | end of the first `View::tick` (`View.ticks == 0` in `View::redraw`), measured from the start of the `Seat::turn` that ticks it | H `first_tree` (W, ms) | a3 / 70 |
 | Tick: fuel | `tracing::debug!(target: "ducktape::perf", used)` in `View::tick` (`view/requests.rs`) | same site | H `fuel.tick` (D) | a3 |
 | Tick: wall | nothing | `View::tick`: the `arm` → `Exports::tick` → `shape` chain is one expression today and has to be split to time the call and the decode apart | H `tick.call`, H `tick.decode` (W) | a3 |
 | Requests per tick | nothing | `View::redraw`, the loop over `frame.requests` and `frame.cancels` | H `requests`, H `cancels` (D) | a3 |

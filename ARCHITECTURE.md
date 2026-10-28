@@ -128,9 +128,10 @@ quit) are `Windows`' methods.
 
 | Thread | What runs there | Where it is made |
 |---|---|---|
-| **window / main** (GPUI foreground) | every entity method and the timers the entities and layers own (`Session`'s status poll, `Toast`'s dismiss, an open menu's ages in `layers::Chrome`, a `Seat`'s clocks); every `WindowRoot` render and its layers'; `Seat::turn`, so every wasm **tick**; `ViewTree` layout and paint; AX door answers (`ax::serve`); the entities' own `Task` futures (connect, status poll, sign-in) — polled on the GPUI foreground inside `runtime.enter()` (`spawn_on_runtime`), so their HTTP bodies are decoded here | `shell/launch.rs` |
+| **window / main** (GPUI foreground) | every entity method and the timers the entities and layers own (`Session`'s status poll, `Toast`'s dismiss, an open menu's ages in `layers::Chrome`, a `Seat`'s clocks); every `WindowRoot` render and its layers'; `Seat::turn`, which begins each wasm call and takes its answer in (a frame's sanitize, `merge`, `ViewTree::replace`); `ViewTree` layout and paint; AX door answers (`ax::serve`); the entities' own `Task` futures (connect, status poll, sign-in) — polled on the GPUI foreground inside `runtime.enter()` (`spawn_on_runtime`), so their HTTP bodies are decoded here | `shell/launch.rs` |
 | **`views-kernel`** (one tokio current-thread runtime) | the I/O driver for every `reqwest`/WebSocket; view-originated node calls (`kernel/node.rs` `spawn_asked`/`spawn_consented`, `changes`, `heads`); the banner queue (`notify::in_order`); its blocking pool runs `program.describe`, OS banners and device-key opening | `rt::task::handle` |
-| **`view-loader` threads** (at most `loaders()`, the parallelism the OS reports) | each takes the next queued load: fetch, verify, compile, instantiate, snapshot/restore (`View::load`), then the install; a pane's load goes ahead of the preloads | `seat::queue` |
+| **view threads** (`view <program>`, one per seated instance on the desktop and Android) | that instance's `init`, `tick`, `snapshot` and `restore`, and the decode of each frame it answers (`Landing::reading_frames`), landed on the seat's `Landing`; a view stuck in a call holds only its own | `runner/wasmtime.rs` (`WasmtimeRunner::with_view_threads`) |
+| **`view-loader` threads** (at most `loaders()`, the parallelism the OS reports) | each takes the next queued load: fetch, verify, compile, instantiate, snapshot/restore (`View::load`, the calls themselves on the view's thread), then the install; a pane's load goes ahead of the preloads | `seat::queue` |
 | **`roster` thread** | `/v1/programs` and the seat reconciliation on connect and on each new block; it queues the loads and returns, never waiting on one | `roster::spawn_roster_read` |
 | **`ax-door`** | TCP accept, then each connection read and parsed on a thread of its own, one request per connection (a caller that stalls or trickles holds up no other); each request is forwarded to the window thread, which answers them in turn (a long `/wait` holds the next caller's answer) | `ax/http.rs` |
 | **freedesktop listener** (non-macOS) | banner clicks off the session bus | `runtime/notify/freedesktop.rs` |
@@ -786,8 +787,9 @@ and `shell/layers/launcher/` (screens), `shell/layers/overlays/approve.rs`;
   before every entry into a view: `init`, `tick`, `snapshot`, `restore`,
   and instantiate. The count measures a call and stops none: a view's call
   runs until it returns. There is no wall-clock or epoch budget either. A
-  view that never returns holds the window thread, so the app draws and
-  answers nothing until it is killed.
+  view that never returns holds the thread its calls run on: on the
+  desktop and Android its own, so its pane keeps its last frame while
+  every other view and the app go on.
   `program.describe` keeps its own fuel budget (`describe::host::FUEL`).
   `RUST_LOG=ducktape::perf=debug` logs fuel used per tick, and
   `DUCKTAPE_PERF=1` keeps the counters `GET /perf` reads (docs/perf.md).
@@ -828,13 +830,15 @@ and `shell/layers/launcher/` (screens), `shell/layers/overlays/approve.rs`;
   on, switched in Settings › About): drawn uncached, it reads on each
   frame the window draws and asks for no frame of its own, and it walks
   the regions as it opens and on Read regions again.
-- **Window-thread work.** Every wasm tick, frame decode (`shape`), `merge`
-  and `ViewTree::replace` run on the window thread inside `Seat::turn`,
-  while holding the seat mutex, between draws and never inside one; GPUI
-  layout and paint follow in the next frame, lock released. A swap's
-  snapshot, restore and first frame run on the window thread too
-  (`seat::swap_in`); the loader thread takes the mutex only to park the
-  prepared code and to install a load. The entities' `Task`s (`spawn_on_runtime`) are polled
+- **Window-thread work.** A view's wasm calls (`init`, `tick`, `snapshot`,
+  `restore`) and each frame's decode run on the view's own thread
+  (`WasmtimeRunner::with_view_threads`; in place under `WasmtimeRunner::new`).
+  The frame's sanitize (`shape`), `merge` and `ViewTree::replace` run on the
+  window thread inside `Seat::turn`, while holding the seat mutex, between
+  draws and never inside one; GPUI layout and paint follow in the next
+  frame, lock released. A swap's snapshot, restore and first frame are
+  begun from the window thread too (`seat::swap_in`); the loader thread
+  takes the mutex only to park the prepared code and to install a load. The entities' `Task`s (`spawn_on_runtime`) are polled
   on the window thread (HTTP bodies decode there). A call draws only the
   layers observing the entities it moved, and nothing beats for the whole
   app: a status poll that finds the height where it was notifies nobody.

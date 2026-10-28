@@ -312,8 +312,8 @@ impl View {
     }
 
     /// The answer to the call just begun, when it lands: before the call
-    /// returned on the wasmtime runner, later on one that answers across a
-    /// process boundary.
+    /// returned where the runner runs it in place, later where it runs on
+    /// the view's own thread or across a process boundary.
     async fn landed(&mut self) -> Landed {
         let landed = next(&self.landing).await;
         self.past_memory |= matches!(landed, Landed::Fault(Fault::Memory));
@@ -437,10 +437,13 @@ pub(super) fn merge(
 /// The frame's style entries join `styles`, the table of the tree the host
 /// holds (a whole tree's replace it); a refused frame leaves it as it was.
 pub(super) fn shape(
-    bytes: &[u8],
+    landed: crate::contract::FrameBytes,
     styles: &mut wire::Styles,
 ) -> Result<(wire::Frame, wire::SanitizeReport), String> {
-    let mut frame: wire::Frame = wire::decode(bytes)?;
+    let mut frame = match landed.read {
+        Some(read) => *read?,
+        None => wire::decode::<wire::Frame>(&landed.bytes)?,
+    };
     if frame.unchanged {
         frame.root = None;
     }

@@ -3,9 +3,9 @@
 //! `view_meter::accepts` takes it (the rule the iOS runner applies too, so
 //! a view runs on every platform or on none), finds the
 //! compiled module by the code's sha256 while anything holds it, and runs
-//! each instance on the
-//! calling thread: every `begin_*` lands its answer on the seat's
-//! [`Landing`] before it returns. A call runs until it returns or traps;
+//! each instance's calls on the thread that begins them (`new`: each answer
+//! lands on the seat's [`Landing`] before `begin_*` returns) or on a thread
+//! of the instance's own (`with_view_threads`). A call runs until it returns or traps;
 //! `ViewLimits` bounds memory and tables at the `memory.view_bytes`
 //! setting `prepare` was given; a grow past it traps as [`Fault::Memory`].
 //!
@@ -19,7 +19,7 @@
 //! exports the bytes cross through (`wire::abi`).
 
 use crate::contract::{
-    Code, CodeSource, Failure, Fault, Landed, Landing, Prepared, RunnerConfig, SeatId,
+    Code, CodeSource, Failure, Fault, FrameBytes, Landed, Landing, Prepared, RunnerConfig, SeatId,
     ViewInstance, ViewRunner,
 };
 use std::collections::HashMap;
@@ -44,6 +44,16 @@ pub struct WasmtimeRunner {
     /// Describe modules by the sha256 of their bytes; `None` for bytes that
     /// do not compile.
     described: Arc<Described>,
+    calls: Calls,
+}
+
+/// Where an instance's calls run.
+#[derive(Clone, Copy)]
+enum Calls {
+    /// On the thread that begins each call, which the answer lands on before `begin_*` returns.
+    InPlace,
+    /// On a thread of the instance's own, which lands each answer.
+    OnViewThreads,
 }
 
 type Described = Mutex<HashMap<[u8; 32], Option<Arc<Module>>>>;
@@ -172,9 +182,17 @@ fn compile_to(engine: &Engine, code: &[u8], file: &Path) -> wasmtime::Result<Vec
 }
 
 impl WasmtimeRunner {
+    pub fn new(config: RunnerConfig) -> Self {
+        Self::running_calls(config, Calls::InPlace)
+    }
+
+    pub fn with_view_threads(config: RunnerConfig) -> Self {
+        Self::running_calls(config, Calls::OnViewThreads)
+    }
+
     /// The [`engine`] in the shell's trap mode, compiled code kept under
     /// `config.cache_dir` when there is one.
-    pub fn new(config: RunnerConfig) -> Self {
+    fn running_calls(config: RunnerConfig, calls: Calls) -> Self {
         let engine = engine(config.signals_based_traps);
         let traps = OsString::from(match config.signals_based_traps {
             true => "1",
@@ -198,6 +216,7 @@ impl WasmtimeRunner {
             }),
             code: Mutex::default(),
             described: Arc::default(),
+            calls,
         }
     }
 }
@@ -288,7 +307,12 @@ impl WasmtimeRunner {
         &self.compiler.engine
     }
 
-    fn instance(&self, hash: [u8; 32], land: &Landing) -> Result<WasmtimeInstance, Fault> {
+    fn instance(
+        &self,
+        hash: [u8; 32],
+        seat: SeatId,
+        land: &Landing,
+    ) -> Result<WasmtimeInstance, Fault> {
         let held = lock(&self.code)
             .get(&hash)
             .and_then(|(module, view_bytes)| Some((module.upgrade()?, *view_bytes)));
@@ -338,13 +362,23 @@ impl WasmtimeRunner {
             .map_err(|error| Fault::Trap(first_line(&error)))?;
         let exports =
             Exports::bind(&mut store, &instance).map_err(|error| Fault::Trap(error.to_string()))?;
-        Ok(WasmtimeInstance {
-            hash,
+        let running = Running {
             store,
             exports,
             land: land.clone(),
-            _module: module,
-            stack: String::new(),
+            _code_held_while_running: module,
+        };
+        let meter = Arc::new(Mutex::new(Meter::default()));
+        lock(&meter).took(&running);
+        let runs = match self.calls {
+            Calls::InPlace => Runs::Here(Box::new(running)),
+            Calls::OnViewThreads => Runs::OnItsThread(running.on_its_thread(seat, &meter)?),
+        };
+        Ok(WasmtimeInstance {
+            hash,
+            meter,
+            land: land.clone(),
+            runs,
         })
     }
 }
@@ -383,8 +417,8 @@ impl ViewRunner for WasmtimeRunner {
         })
     }
 
-    fn instantiate(&self, hash: [u8; 32], _: SeatId, land: Landing) {
-        let landed = match self.instance(hash, &land) {
+    fn instantiate(&self, hash: [u8; 32], seat: SeatId, land: Landing) {
+        let landed = match self.instance(hash, seat, &land) {
             Ok(instance) => Landed::Seated(Box::new(instance)),
             Err(fault) => Landed::Fault(fault),
         };
@@ -454,59 +488,183 @@ impl ViewRunner for WasmtimeRunner {
     }
 }
 
-/// One view's store and exports, and the landing its answers go to.
+/// One view's instance: where its calls run, what the last one left, and
+/// the landing its answers go to.
 pub struct WasmtimeInstance {
     hash: [u8; 32],
-    store: Store<HostState>,
-    exports: Exports,
+    meter: Arc<Mutex<Meter>>,
     land: Landing,
-    /// The code, held while an instance of it runs.
-    _module: Arc<Module>,
+    runs: Runs,
+}
+
+/// Where an instance's calls run.
+enum Runs {
+    /// On the thread that begins each call.
+    Here(Box<Running>),
+    /// On the instance's own thread, which takes each call off this channel.
+    OnItsThread(std::sync::mpsc::Sender<Call>),
+}
+
+/// One call into a view.
+enum Call {
+    /// `init`.
+    Init,
+    /// `tick`, with the events.
+    Tick(Vec<u8>),
+    /// `snapshot`.
+    Snapshot,
+    /// `restore`, with the state.
+    Restore(Vec<u8>),
+}
+
+/// What the last landed call left, read without entering the view.
+#[derive(Default)]
+struct Meter {
+    fuel_used: u64,
+    memory_bytes: usize,
+    memory_at: usize,
     stack: String,
 }
 
+impl Meter {
+    fn took(&mut self, running: &Running) {
+        let memory = &running.exports.memory;
+        self.fuel_used = u64::MAX - running.store.get_fuel().unwrap_or(0);
+        self.memory_bytes = memory.data_size(&running.store);
+        self.memory_at = memory.data_ptr(&running.store) as usize;
+    }
+
+    fn ended(&mut self) {
+        self.memory_bytes = 0;
+        self.memory_at = 0;
+    }
+}
+
+/// One view's store and exports, and the landing its answers go to.
+struct Running {
+    store: Store<HostState>,
+    exports: Exports,
+    land: Landing,
+    _code_held_while_running: Arc<Module>,
+}
+
 impl WasmtimeInstance {
-    /// Why a call failed: the view's own panic words when its hook handed
-    /// some over, else the trap.
-    fn fault(&mut self, error: &wasmtime::Error) -> Fault {
-        self.stack = error
-            .downcast_ref::<wasmtime::WasmBacktrace>()
-            .map(|backtrace| {
-                backtrace
-                    .frames()
-                    .iter()
-                    .map(|frame| {
-                        format!(
-                            "wasm function {} ({}) at module offset {:?}",
-                            frame.func_index(),
-                            frame.func_name().unwrap_or("unnamed"),
-                            frame.module_offset(),
-                        )
+    fn begin(&mut self, call: Call) {
+        match &mut self.runs {
+            Runs::Here(running) => running.answer(call, &self.meter),
+            Runs::OnItsThread(calls) => {
+                if calls.send(call).is_err() {
+                    let ended = Fault::Runner("the view's thread has ended".into());
+                    self.land.send(Landed::Fault(ended));
+                }
+            }
+        }
+    }
+}
+
+impl Running {
+    fn on_its_thread(
+        self,
+        seat: SeatId,
+        meter: &Arc<Mutex<Meter>>,
+    ) -> Result<std::sync::mpsc::Sender<Call>, Fault> {
+        let (calls, called) = std::sync::mpsc::channel();
+        let meter = meter.clone();
+        std::thread::Builder::new()
+            .name(format!("view {}", seat.0))
+            .spawn(move || self.answer_each(called, &meter))
+            .map_err(|error| Fault::Runner(format!("no thread for the view: {error}")))?;
+        Ok(calls)
+    }
+
+    fn answer_each(mut self, called: std::sync::mpsc::Receiver<Call>, meter: &Mutex<Meter>) {
+        for call in called {
+            let answer = std::panic::AssertUnwindSafe(|| self.answer(call, meter));
+            if std::panic::catch_unwind(answer).is_err() {
+                lock(meter).ended();
+                let panicked = Fault::Runner("the view's thread panicked".into());
+                self.land.send(Landed::Fault(panicked));
+                return;
+            }
+        }
+    }
+
+    fn answer(&mut self, call: Call, meter: &Mutex<Meter>) {
+        arm(&mut self.store);
+        let store = &mut self.store;
+        let answered = match call {
+            Call::Init => self.exports.init(store).map(|()| Landed::Inited),
+            Call::Tick(events) => self
+                .exports
+                .tick(store, &events)
+                .map(|frame| Landed::Frame(FrameBytes::of(frame))),
+            Call::Snapshot => self.exports.snapshot(store).map(|state| match state {
+                Ok(state) => Landed::Snapshot(state),
+                Err(refusal) => Landed::SnapshotRefused(refusal),
+            }),
+            Call::Restore(state) => {
+                self.exports
+                    .restore(store, &state)
+                    .map(|restored| match restored {
+                        Ok(()) => Landed::Restored,
+                        Err(refusal) => Landed::RestoreRefused(refusal),
                     })
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            })
-            .unwrap_or_default();
+            }
+        };
+        let mut measured = lock(meter);
+        let landed = match answered {
+            Ok(landed) => landed,
+            Err(error) => {
+                measured.stack = stack(&error);
+                Landed::Fault(self.fault(&error))
+            }
+        };
+        measured.took(self);
+        drop(measured);
+        self.land.send(landed);
+    }
+
+    fn fault(&mut self, error: &wasmtime::Error) -> Fault {
         if let Some(words) = panic_message(&mut self.store) {
             return Fault::Panicked(words);
         }
         let root = error.root_cause();
-        if error.downcast_ref::<PastViewMemory>().is_some()
-            || root.downcast_ref::<PastViewMemory>().is_some()
-        {
+        let past_view_memory = error.downcast_ref::<PastViewMemory>().is_some()
+            || root.downcast_ref::<PastViewMemory>().is_some();
+        if past_view_memory {
             return Fault::Memory;
         }
         Fault::Trap(first_line(error))
     }
 }
 
+fn stack(error: &wasmtime::Error) -> String {
+    error
+        .downcast_ref::<wasmtime::WasmBacktrace>()
+        .map(|backtrace| {
+            backtrace
+                .frames()
+                .iter()
+                .map(|frame| {
+                    format!(
+                        "wasm function {} ({}) at module offset {:?}",
+                        frame.func_index(),
+                        frame.func_name().unwrap_or("unnamed"),
+                        frame.module_offset(),
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .unwrap_or_default()
+}
+
 impl ViewInstance for WasmtimeInstance {
     fn debug_dump(&self) -> String {
+        let meter = lock(&self.meter);
         format!(
             "Runner: Wasmtime\nMemory bytes: {}\nFuel used: {}\nStack:\n{}",
-            self.memory_bytes(),
-            self.fuel_used(),
-            self.stack,
+            meter.memory_bytes, meter.fuel_used, meter.stack,
         )
     }
 
@@ -515,68 +673,50 @@ impl ViewInstance for WasmtimeInstance {
     }
 
     fn begin_init(&mut self) {
-        arm(&mut self.store);
-        let landed = match self.exports.init(&mut self.store) {
-            Ok(()) => Landed::Inited,
-            Err(error) => Landed::Fault(self.fault(&error)),
-        };
-        self.land.send(landed);
+        self.begin(Call::Init);
     }
 
     fn begin_tick(&mut self, events: Vec<u8>) {
-        arm(&mut self.store);
-        let landed = match self.exports.tick(&mut self.store, &events) {
-            Ok(frame) => Landed::Frame(frame),
-            Err(error) => Landed::Fault(self.fault(&error)),
-        };
-        self.land.send(landed);
+        self.begin(Call::Tick(events));
     }
 
     fn begin_snapshot(&mut self) {
-        arm(&mut self.store);
-        let landed = match self.exports.snapshot(&mut self.store) {
-            Ok(Ok(state)) => Landed::Snapshot(state),
-            Ok(Err(refusal)) => Landed::SnapshotRefused(refusal),
-            Err(error) => Landed::Fault(self.fault(&error)),
-        };
-        self.land.send(landed);
+        self.begin(Call::Snapshot);
     }
 
     fn begin_restore(&mut self, snapshot: Vec<u8>) {
-        arm(&mut self.store);
-        let landed = match self.exports.restore(&mut self.store, &snapshot) {
-            Ok(Ok(())) => Landed::Restored,
-            Ok(Err(refusal)) => Landed::RestoreRefused(refusal),
-            Err(error) => Landed::Fault(self.fault(&error)),
-        };
-        self.land.send(landed);
+        self.begin(Call::Restore(snapshot));
     }
 
     fn fuel_used(&self) -> u64 {
-        u64::MAX - self.store.get_fuel().unwrap_or(0)
+        lock(&self.meter).fuel_used
     }
 
     fn memory_bytes(&self) -> usize {
-        self.exports.memory.data_size(&self.store)
+        lock(&self.meter).memory_bytes
     }
 
     fn memory_resident(&self) -> Option<u64> {
-        crate::memory::resident(
-            self.exports.memory.data_ptr(&self.store),
-            self.exports.memory.data_size(&self.store),
-        )
+        let meter = lock(&self.meter);
+        crate::memory::resident(meter.memory_at as *const u8, meter.memory_bytes)
     }
 
     fn stop(self: Box<Self>) {}
 
     #[cfg(test)]
     fn memory_for_test(&self) -> &[u8] {
-        self.exports.memory.data(&self.store)
+        let Runs::Here(running) = &self.runs else {
+            panic!("a test reads the memory of an instance run in place");
+        };
+        running.exports.memory.data(&running.store)
     }
 
     #[cfg(test)]
     fn memory_mut_for_test(&mut self) -> &mut [u8] {
-        self.exports.memory.data_mut(&mut self.store)
+        let Runs::Here(running) = &mut self.runs else {
+            panic!("a test writes the memory of an instance run in place");
+        };
+        running.exports.memory.data_mut(&mut running.store)
     }
 }
 

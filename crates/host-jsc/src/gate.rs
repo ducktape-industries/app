@@ -149,7 +149,7 @@ impl Seat {
 
     fn frame(&mut self, events: &[u8]) -> Result<Vec<u8>, String> {
         match self.tick(events) {
-            Landed::Frame(frame) => Ok(frame),
+            Landed::Frame(frame) => Ok(frame.bytes),
             other => Err(format!("tick: {other:?}")),
         }
     }
