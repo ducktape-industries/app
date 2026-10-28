@@ -948,7 +948,8 @@ fn field_rows(
     let mut text = ambient.clone();
     text.refine(&style.text);
     let row = text.line_height_in_pixels(rem_size);
-    let rows = (max.to_pixels(rem_size) - frame) / row;
+    let within_layout_rounding = px(0.5);
+    let rows = (max.to_pixels(rem_size) - frame + within_layout_rounding) / row;
     Some((rows.floor() as usize).max(1))
 }
 
@@ -1095,6 +1096,20 @@ mod tests {
             Some((px(180.) / desktop_row).floor() as usize),
             "no line height of its own: the ambient one at the field's size"
         );
+        for design_line in [17., 20., 21., 22., 24.] {
+            let root = 13.;
+            let mut exact = div()
+                .max_h(rems((design_line * 5. + 10. * 2. + 2.) / root))
+                .py(rems(10. / root))
+                .border_1()
+                .text_size(rems(15. / root))
+                .line_height(rems(design_line / root));
+            assert_eq!(
+                field_rows(exact.style(), &ambient, px(root)),
+                Some(5),
+                "a max height of exactly five {design_line} px rows holds five, whatever f32 makes of it"
+            );
+        }
         let mut unbounded = div().py(pad);
         assert_eq!(field_rows(unbounded.style(), &ambient, rem_size), None);
     }
