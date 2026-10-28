@@ -87,7 +87,7 @@ fn qa_channel(channels: impl IntoIterator<Item = chat::ChannelInfo>) -> Result<S
     let mut matches = channels
         .into_iter()
         .map(|info| info.channel)
-        .filter(|channel| channel.name == "qa" && !channel.archived);
+        .filter(|channel| channel.name.rsplit('/').next() == Some("qa") && !channel.archived);
     let first = matches
         .next()
         .ok_or("This network has no open #qa channel.")?;
@@ -212,6 +212,20 @@ mod tests {
             Ok("renamed".into()),
         );
         assert!(qa_channel([channel("old", "qa", true)]).is_err());
+        assert_eq!(
+            qa_channel([
+                channel("filed", "engineering/qa", false),
+                channel("near", "engineering/qa-old", false),
+            ]),
+            Ok("filed".into()),
+        );
+        assert!(
+            qa_channel([
+                channel("top", "qa", false),
+                channel("filed", "engineering/qa", false),
+            ])
+            .is_err()
+        );
         assert!(
             qa_channel([
                 channel("first", "qa", false),
