@@ -291,8 +291,8 @@ continues to stream framed full blobs.
 
 ## Dependency line
 
-`duck://duckpond-725bcad1/forge/programs` (rev `ce208b8c2c175395cb5835f0802aceb8f208194b`): `view-wire`, `program`, `ducklink`, `design`, `describe`, `identity`, `valset`, `programs`, `blobs`, `files`.
-`duck://duckpond-725bcad1/forge/core` (rev `ebfc1d3dbdc526800d516fbf0ac9503f95205d40`, the rev that programs rev pins): `abi`, `blob`, `keyscheme`, `ducktape-home`, `keystore`, `live-wire`.
+`duck://duckpond-725bcad1/forge/programs` (rev `e76680da50ace156d063c28c0e108b5aef0f28c2`): `view-wire`, `program`, `ducklink`, `design`, `describe`, `identity`, `valset`, `programs`, `blobs`, `files`.
+`duck://duckpond-725bcad1/forge/core` (rev `fb23487857d45365714176f77522bb87cad45020`, the rev that programs rev pins): `abi`, `blob`, `keyscheme`, `ducktape-home`, `keystore`, `live-wire`.
 `duck://duckpond-725bcad1/forge/gpui-pre` (rev `01774a9f8ea7564b7703fdc4c980673069e1ad9b`: the rev that programs rev pins, eef11e96, plus the Android host's `wrap_platform`, which the AX door wraps the phone's platform through): `gpui-pre` and the crates it patches.
 
 The pins are forge's, so a build fetches them with git-remote-duck on `PATH`. `Cargo.toml`'s two `[patch."https://github.com/…"]` tables align core and gpui-pre dependencies arriving through GitHub URLs with those same forge revs, so each crate has one source.

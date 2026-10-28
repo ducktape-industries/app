@@ -226,7 +226,10 @@ fn a_method_is_reached_only_through_its_declared_capability() {
         );
         // a build without av captures nothing: the camera's and the
         // microphone's methods are unknown requests there
-        let media = matches!(family, Capability::Camera | Capability::Microphone);
+        let media = matches!(
+            family,
+            Capability::Camera | Capability::Microphone | Capability::Sound
+        );
         if media && !cfg!(feature = "av") {
             assert_eq!(
                 refused_with(&[family], kind).as_deref(),
@@ -728,6 +731,28 @@ fn the_chime_needs_a_press() {
             id: 1,
             kind: "microphone.chime".into(),
             payload: methods::encode(&None::<String>),
+        },
+        &None,
+    );
+    assert_eq!(
+        refusal_code(&mut view).as_deref(),
+        Some(refusal::NEEDS_GESTURE)
+    );
+}
+
+#[cfg(feature = "av")]
+#[test]
+fn a_sound_needs_a_press() {
+    let mut view = view();
+    let sound = methods::SaveFile {
+        name: "quack.wav".into(),
+        blobs: vec![[1; 32]],
+    };
+    view.answer(
+        wire::Request {
+            id: 1,
+            kind: "sound.play".into(),
+            payload: methods::encode(&sound),
         },
         &None,
     );

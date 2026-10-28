@@ -355,6 +355,7 @@ pub fn allows(capability: Capability) -> &'static str {
         Capability::Voice => {
             "makes voice calls with your microphone and speakers: the app records and plays, the view never hears it"
         }
+        Capability::Sound => "plays sound files on your speakers",
     }
 }
 

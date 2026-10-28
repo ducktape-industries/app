@@ -724,16 +724,76 @@ pub fn play_sound(output: Option<&str>, samples: Vec<f32>, rate: u32) -> Result<
     play_made(output, move |_| (samples, rate))
 }
 
-fn play_made(
-    output: Option<&str>,
-    made: impl FnOnce(u32) -> (Vec<f32>, u32),
-) -> Result<(), String> {
-    let said = |status| match status {
+fn speaker_refused(status: Status) -> String {
+    match status {
         Status::Failed(why) => why,
         Status::Denied => "the system refused the speaker".into(),
         Status::Busy => "another app is using the speaker".into(),
         _ => "the speaker is gone".into(),
+    }
+}
+
+/// [`crate::play_sound_file`]: `next` decoded into the speaker's queue
+/// while it holds less than a second at `rate`, so a long file holds a
+/// second of samples, not all of them. A speaker that takes no sample for
+/// 2 s is an error, as the chime's is.
+pub fn play_streamed(
+    output: Option<&str>,
+    rate: u32,
+    mut next: impl FnMut() -> Result<Option<Vec<f32>>, String>,
+    stopped: &std::sync::atomic::AtomicBool,
+) -> Result<(), String> {
+    let host = cpal::default_host();
+    let found = platform::find(&host, output, false).ok_or("no such speaker")?;
+    let _session = platform::activate(None).map_err(speaker_refused)?;
+    let ahead = rate.max(1) as usize;
+    let queue = Queue::new(Mutex::new(VecDeque::with_capacity(ahead)));
+    let mut decoded_all = false;
+    let mut fill = |decoded_all: &mut bool| -> Result<usize, String> {
+        loop {
+            let held = queue.lock().expect("sound").len();
+            let full = held >= ahead;
+            if *decoded_all || full {
+                return Ok(held);
+            }
+            match next()? {
+                Some(samples) => queue.lock().expect("sound").extend(samples),
+                None => *decoded_all = true,
+            }
+        }
     };
+    let mut held = fill(&mut decoded_all)?;
+    let stream = speaker(&found, rate, queue.clone()).map_err(speaker_refused)?;
+    let mut moved_at = std::time::Instant::now();
+    loop {
+        if stopped.load(std::sync::atomic::Ordering::Relaxed) {
+            queue.lock().expect("sound").clear();
+            break;
+        }
+        let left = queue.lock().expect("sound").len();
+        let played_out = decoded_all && left == 0;
+        if played_out {
+            break;
+        }
+        let taken = left < held;
+        if taken {
+            moved_at = std::time::Instant::now();
+        } else if moved_at.elapsed() > Duration::from_secs(2) {
+            return Err("the speaker did not play".into());
+        }
+        held = fill(&mut decoded_all)?;
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    std::thread::sleep(Duration::from_millis(100));
+    drop(stream);
+    Ok(())
+}
+
+fn play_made(
+    output: Option<&str>,
+    made: impl FnOnce(u32) -> (Vec<f32>, u32),
+) -> Result<(), String> {
+    let said = speaker_refused;
     let host = cpal::default_host();
     let found = platform::find(&host, output, false).ok_or("no such speaker")?;
     let _session = platform::activate(None).map_err(said)?;

@@ -126,6 +126,65 @@ pub async fn chime(output: Option<String>) -> Result<Vec<u8>, wire::Error> {
 }
 
 #[cfg(feature = "av")]
+pub async fn sound(
+    name: String,
+    chunks: futures::channel::mpsc::Receiver<Vec<u8>>,
+) -> Result<Vec<u8>, wire::Error> {
+    let stopped = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let _stops_the_sound_when_dropped = StopsWhenDropped(stopped.clone());
+    blocking(move || {
+        let fault = |error| wire::Error::new(refusal::HOST_FAULT, error);
+        let read = ChunksRead {
+            chunks: std::sync::Mutex::new(chunks),
+            held: std::io::Cursor::new(Vec::new()),
+        };
+        let sound = ducktape_av::Sound::open(&name, read).map_err(fault)?;
+        ducktape_av::play_sound_file(None, sound, &stopped)
+            .map(|()| Vec::new())
+            .map_err(fault)
+    })
+    .await
+}
+
+/// A sound file's chunks as the decoder reads them, each taken from the
+/// fetch as the one before it is used up; the end of the fetch is the end
+/// of the file.
+#[cfg(feature = "av")]
+struct ChunksRead {
+    chunks: std::sync::Mutex<futures::channel::mpsc::Receiver<Vec<u8>>>,
+    held: std::io::Cursor<Vec<u8>>,
+}
+
+#[cfg(feature = "av")]
+impl std::io::Read for ChunksRead {
+    fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+        use futures::StreamExt as _;
+        loop {
+            let read = self.held.read(into)?;
+            let answered = read > 0 || into.is_empty();
+            if answered {
+                return Ok(read);
+            }
+            let chunks = self.chunks.get_mut().expect("a sound's chunks");
+            match futures::executor::block_on(chunks.next()) {
+                Some(chunk) => self.held = std::io::Cursor::new(chunk),
+                None => return Ok(0),
+            }
+        }
+    }
+}
+
+#[cfg(feature = "av")]
+struct StopsWhenDropped(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+#[cfg(feature = "av")]
+impl Drop for StopsWhenDropped {
+    fn drop(&mut self) {
+        self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+#[cfg(feature = "av")]
 async fn blocking(
     answer: impl FnOnce() -> Result<Vec<u8>, wire::Error> + Send + 'static,
 ) -> Result<Vec<u8>, wire::Error> {

@@ -1231,6 +1231,31 @@ pub(in crate::runtime) fn spawn_preview(
     spawn_method(view, id, &[], show, "host_call.file.preview", None);
 }
 
+#[cfg(feature = "av")]
+pub(super) fn spawn_sound(view: &mut View, id: u64, sound: methods::SaveFile) {
+    let play = move |node: Node, _, _| -> Answered { Box::pin(sounded(node, sound)) };
+    spawn_method(view, id, &[], play, "host_call.sound.play", None);
+}
+
+#[cfg(feature = "av")]
+async fn sounded(node: Node, sound: methods::SaveFile) -> Answer {
+    use futures::SinkExt as _;
+    let methods::SaveFile { name, blobs } = sound;
+    let (mut fetched, chunks) = futures::channel::mpsc::channel(0);
+    let fetching = async move {
+        for digest in blobs {
+            let body = blob_body(&node, digest).await?;
+            if fetched.send(body).await.is_err() {
+                break;
+            }
+        }
+        Ok::<(), wire::Error>(())
+    };
+    let (fetch, played) = futures::join!(fetching, crate::render::av::sound(name, chunks));
+    fetch?;
+    played
+}
+
 #[cfg(feature = "ui")]
 async fn previewed(
     node: Node,

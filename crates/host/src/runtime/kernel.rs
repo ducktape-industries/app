@@ -29,7 +29,12 @@ const NOT_HOSTED_YET: [&str; 1] = [methods::NotifyNeeds::KIND];
 
 fn hosted(floats: bool) -> Vec<String> {
     let floating = ["host.float", "host.unfloat", "host.placement"];
-    let captures = ["camera.devices", "microphone.devices", "microphone.chime"];
+    let captures = [
+        "camera.devices",
+        "microphone.devices",
+        "microphone.chime",
+        "sound.play",
+    ];
     let sockets = ["socket.open", "socket.send"];
     let voices = ["voice.open", "voice.answer", "voice.send", "voice.mute"];
     methods::ALL
@@ -474,6 +479,16 @@ pub(super) fn answer(
                 }
                 node::spawn_reply(view, id, crate::render::av::chime(output));
             }
+            Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
+        },
+        #[cfg(feature = "av")]
+        (Capability::Sound, "play") => match methods::decode::<methods::SaveFile>(payload) {
+            Ok(_) if !view.take_activation() => view.refuse(
+                id,
+                refusal::NEEDS_GESTURE,
+                "`sound.play` needs a press or key",
+            ),
+            Ok(sound) => node::spawn_sound(view, id, sound),
             Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
         },
         (Capability::Host, "badge") => match methods::decode::<i64>(payload).ok() {

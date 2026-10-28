@@ -89,6 +89,7 @@ mod meter;
 pub mod mixer;
 #[cfg(target_os = "linux")]
 mod pulse;
+mod sound;
 #[cfg(target_os = "linux")]
 mod v4l2;
 #[cfg(feature = "call")]
@@ -116,6 +117,7 @@ pub use camera::Camera;
 pub use meter::Meter;
 #[cfg(feature = "call")]
 pub use meter::Speaking;
+pub use sound::Sound;
 
 #[cfg(any(target_os = "ios", target_os = "android"))]
 const MICROPHONE_TAKEN: &str = "A call, another app or the background took the microphone.";
@@ -153,6 +155,17 @@ pub fn play_chime(output: Option<&str>) -> Result<(), String> {
 
 pub fn play_sound(output: Option<&str>, samples: Vec<f32>, rate: u32) -> Result<(), String> {
     backend::play_sound(output, samples, rate)
+}
+
+/// Plays `sound` on `output` as it decodes, a second of it ahead of the
+/// speaker, until it ends or `stopped` is set. Blocks the calling thread.
+pub fn play_sound_file(
+    output: Option<&str>,
+    mut sound: Sound,
+    stopped: &std::sync::atomic::AtomicBool,
+) -> Result<(), String> {
+    let rate = sound.rate();
+    backend::play_streamed(output, rate, move || sound.next_samples(), stopped)
 }
 
 /// A camera or a microphone, as a person is told how to allow it.
