@@ -749,20 +749,24 @@ pub fn play_streamed(
     let ahead = rate.max(1) as usize;
     let queue = Queue::new(Mutex::new(VecDeque::with_capacity(ahead)));
     let mut decoded_all = false;
-    let mut fill = |decoded_all: &mut bool| -> Result<usize, String> {
+    let mut fill = |decoded_all: &mut bool| -> Result<(usize, bool), String> {
+        let mut pulled = false;
         loop {
             let held = queue.lock().expect("sound").len();
             let full = held >= ahead;
             if *decoded_all || full {
-                return Ok(held);
+                return Ok((held, pulled));
             }
             match next()? {
-                Some(samples) => queue.lock().expect("sound").extend(samples),
+                Some(samples) => {
+                    pulled = true;
+                    queue.lock().expect("sound").extend(samples);
+                }
                 None => *decoded_all = true,
             }
         }
     };
-    let mut held = fill(&mut decoded_all)?;
+    let (mut held, _) = fill(&mut decoded_all)?;
     let stream = speaker(&found, rate, queue.clone()).map_err(speaker_refused)?;
     let mut moved_at = std::time::Instant::now();
     loop {
@@ -781,7 +785,11 @@ pub fn play_streamed(
         } else if moved_at.elapsed() > Duration::from_secs(2) {
             return Err("the speaker did not play".into());
         }
-        held = fill(&mut decoded_all)?;
+        let (filled, pulled) = fill(&mut decoded_all)?;
+        held = filled;
+        if pulled {
+            moved_at = std::time::Instant::now();
+        }
         std::thread::sleep(Duration::from_millis(10));
     }
     std::thread::sleep(Duration::from_millis(100));
