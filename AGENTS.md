@@ -36,11 +36,9 @@ blob is successfully held. no local."
 
 - This repository lives on duckpond's forge as `app`, and forge's `dev`
   and `main` are its branches of record. Its CI, desktop releases and
-  TestFlight builds run on forge (`.forge/workflows/`). Until forge has
-  shipped one desktop and one phone release, `.github/workflows/` stays as the
-  fallback and forge-mirror still pushes `dev` and `main` to GitHub for it;
-  both go once forge has shipped. Nobody opens or merges a pull request
-  there. Issues stay on GitHub.
+  TestFlight builds run on forge (`.forge/workflows/`); nothing is mirrored to
+  GitHub, and nobody opens or merges a pull request there. Issues stay on
+  GitHub.
 - Forge runs `.forge/workflows/gates.toml` on changes and pushes to `dev` and `main`.
   The workflow invokes Cargo fmt, clippy and tests directly, including its named feature and platform checks.
   It does not clone tools or invoke a shared execution wrapper.
