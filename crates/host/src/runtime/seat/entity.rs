@@ -15,10 +15,11 @@
 //! view would send.
 //!
 //! One tick in flight: a tick completes when its frame lands on the
-//! instance's `Landing` (`contract::ViewInstance`), never by a timer. The
-//! wasmtime runner lands it before `begin_tick` returns, and the turn takes
-//! it right there (`View::landed_now`): the desktop's order. A runner that
-//! answers later leaves the tick in flight; the turn ends, a task of the
+//! instance's `Landing` (`contract::ViewInstance`), never by a timer. A
+//! runner that runs the call in place (`WasmtimeRunner::new`) lands it
+//! before `begin_tick` returns, and the turn takes it right there
+//! (`View::landed_now`). A runner that answers later (each view's own
+//! thread, JSC) leaves the tick in flight; the turn ends, a task of the
 //! seat's waits for the landing and finishes the turn (`landed`), and a
 //! turn asked for meanwhile runs after it, as one asked for during a hold
 //! runs after the draw.

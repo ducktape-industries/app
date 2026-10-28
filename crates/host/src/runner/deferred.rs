@@ -1,6 +1,6 @@
 //! The landed-later gate's runner (SPEC §13.3): a [`ViewRunner`] that runs
 //! view code on the wasmtime runner and lands each answer on the seat's
-//! [`Landing`] when the test says: at once (the desktop's order), on a
+//! [`Landing`] when the test says: at once (the in-place order), on a
 //! later [`Pump::release_next`] / [`Pump::release_all`] (the next
 //! `cx.defer`, or late), or never. What a JSC page does across its
 //! process boundary, on Linux, before any simulator sees it. A page that

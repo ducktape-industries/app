@@ -503,7 +503,8 @@ async fn drive(
 }
 
 /// One redraw of `notifier`, its tick's answer awaited on this thread (it
-/// lands at once on wasmtime, later on JSC): whether it is due again at
+/// lands at once where the runner runs calls in place, later on a view's
+/// own thread or JSC): whether it is due again at
 /// once.
 async fn redrawn(notifier: &mut View, props: &Option<Vec<u8>>) -> bool {
     match notifier.begin_redraw(props) {

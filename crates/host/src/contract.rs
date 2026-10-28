@@ -525,8 +525,8 @@ pub fn install_runner(runner: Arc<dyn ViewRunner>) {
     );
 }
 
-/// The installed view runner. A test build with none installed runs on
-/// wasmtime, as the desktop does.
+/// The installed view runner. A test build with none installed runs
+/// each call in place on wasmtime (`WasmtimeRunner::new`).
 pub fn runner() -> &'static Arc<dyn ViewRunner> {
     #[cfg(any(test, feature = "test-support"))]
     {

@@ -1451,12 +1451,12 @@ fn a_turn_queued_while_a_tick_is_in_flight_runs_once_after_the_landing(cx: &mut 
     assert_eq!(pump.held(), 0, "nothing was left to deliver");
 }
 
-/// The desktop's order: a seat on the wasmtime runner, and one on the
+/// The in-place order: a seat on the wasmtime runner run in place, and one on the
 /// deferred runner with every answer landing at once, draw the frames dev
 /// drew before the runner seam (recorded off dev 309ea554's seat by this
 /// same script: `DEV`), in that order, with its turns, ticks and renders.
 #[gpui_kit::test]
-fn the_desktop_order_is_unchanged_when_every_answer_lands_at_once(cx: &mut TestAppContext) {
+fn the_in_place_order_is_unchanged_when_every_answer_lands_at_once(cx: &mut TestAppContext) {
     fn script(
         program: &str,
         seat: &Entity<Seat>,
@@ -1510,7 +1510,7 @@ fn the_desktop_order_is_unchanged_when_every_answer_lands_at_once(cx: &mut TestA
         let (seat, root, mut native) = on_wasmtime(cx, "order-on-wasmtime", &five_trees());
         script("order-on-wasmtime", &seat, &root, &mut native)
     };
-    assert_eq!(wasmtime, dev, "the desktop's order moved from dev's");
+    assert_eq!(wasmtime, dev, "the in-place order moved from dev's");
     assert_eq!(at_once, dev, "answers landing at once moved the order");
 }
 
