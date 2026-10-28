@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The quack every ordinary notice plays, synthesized (no recording, so no
-licence): `quack.wav` beside this file, 16-bit PCM, mono, 44.1 kHz, 0.36 s,
+licence): `quack.wav` beside this file, 16-bit PCM, mono, 44.1 kHz, 0.22 s,
 its peak at -6 dBFS.
 
     python3 assets/sounds/quack.py           # writes quack.wav
@@ -11,11 +11,12 @@ runs on today): a sample is made of + - * / and integers only. The cosine
 and exponential below are fixed-length series and the noise an integer LCG;
 nothing goes through libm, whose last bits differ between platforms.
 
-A buzzy pulse train (a rounded glottal pulse, differentiated) whose pitch
-jumps up and falls away, with a little breath, through three resonators
-at a duck's nasal formants, under a fast attack and a long decay.
+A duckling's quack: a buzzy pulse train (a rounded glottal pulse,
+differentiated) whose pitch jumps up and falls away, high and short, with
+a little breath, through three resonators at bright nasal formants, under
+a fast attack and a long decay.
 
-quack.wav sha256: 82a222b17c7433b57b3e757c3efaeac3af13627ef7d303666d72b7f30dbe21fa
+quack.wav sha256: 75f9740af158b2ae74d0bf05386b7dbf49b2700a71315855d0b161277e1c2d54
 """
 
 import hashlib
@@ -24,7 +25,7 @@ import sys
 from pathlib import Path
 
 RATE = 44100
-COUNT = RATE * 36 // 100
+COUNT = RATE * 22 // 100
 PI = 3.141592653589793
 PEAK = 0.5
 
@@ -75,16 +76,16 @@ class Noise:
 
 
 def pitch(t):
-    """Hz at `t` seconds: up from 240 to 300 in 30 ms, then down to 170."""
+    """Hz at `t` seconds: up from 480 to 600 in 30 ms, then down to 360."""
     if t < 0.03:
-        return 240 + 60 * t / 0.03
-    return 300 - 130 * (t - 0.03) / (COUNT / RATE - 0.03)
+        return 480 + 120 * t / 0.03
+    return 600 - 240 * (t - 0.03) / (COUNT / RATE - 0.03)
 
 
 def envelope(t):
-    """Up in 15 ms, held to 80 ms, then away to nothing at the end."""
-    if t < 0.015:
-        u = t / 0.015
+    """Up in 10 ms, held to 80 ms, then away to nothing at the end."""
+    if t < 0.01:
+        u = t / 0.01
         return u * u
     if t < 0.08:
         return 1.0
@@ -105,9 +106,9 @@ def glottal(phase):
 
 def samples():
     formants = [
-        Resonator(1050, 140, 1.0),
-        Resonator(2400, 200, 1.3),
-        Resonator(3500, 350, 0.6),
+        Resonator(1500, 180, 1.0),
+        Resonator(3400, 260, 1.3),
+        Resonator(4900, 420, 0.6),
     ]
     noise = Noise()
     phase, last, jitter = 0.0, 0.0, 1.0
@@ -122,7 +123,7 @@ def samples():
         pulse = glottal(phase)
         source = (pulse - last) * RATE / hz
         last = pulse
-        x = (source + 0.15 * noise()) * envelope(t)
+        x = (source + 0.08 * noise()) * envelope(t)
         out.append(sum(formant(x) for formant in formants))
     # no DC: a one-pole high-pass
     blocked, x1, y1 = [], 0.0, 0.0
