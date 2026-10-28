@@ -268,7 +268,8 @@ impl ViewTree {
             }
         }
         if let Engine::Area(state) = field.engine.clone() {
-            field.set_fills(style.size.height.is_some(), field_rows(&style), cx);
+            let cap = field_rows(&style, &window.text_style(), window.rem_size());
+            field.set_fills(style.size.height.is_some(), cap, cx);
             let selection = cx.theme().selection;
             state.update(cx, |state, _| {
                 state.set_editor_style(gpui_base::input::InputEditorStyle {
@@ -926,25 +927,28 @@ fn outdent(line: &str) -> usize {
         .count()
 }
 
-const FALLBACK_FIELD_TEXT_PX: f32 = 14.;
-
-const FIELD_LINE_HEIGHT: f32 = 1.618;
-
-fn field_rows(style: &gpui_kit::StyleRefinement) -> Option<usize> {
-    use gpui_kit::{AbsoluteLength, DefiniteLength, Length};
-    let pixels = |length: Option<DefiniteLength>| match length {
-        Some(DefiniteLength::Absolute(AbsoluteLength::Pixels(pixels))) => f32::from(pixels),
-        _ => 0.,
-    };
-    let Some(Length::Definite(max)) = style.max_size.height else {
+fn field_rows(
+    style: &gpui_kit::StyleRefinement,
+    ambient: &gpui_kit::TextStyle,
+    rem_size: Pixels,
+) -> Option<usize> {
+    use gpui_kit::{AbsoluteLength, DefiniteLength, Length, Refineable as _};
+    let Some(Length::Definite(DefiniteLength::Absolute(max))) = style.max_size.height else {
         return None;
     };
-    let pad = pixels(style.padding.top) + pixels(style.padding.bottom);
-    let size = match style.text.font_size {
-        Some(AbsoluteLength::Pixels(size)) => f32::from(size),
-        _ => FALLBACK_FIELD_TEXT_PX,
+    let padding = |length: Option<DefiniteLength>| match length {
+        Some(DefiniteLength::Absolute(length)) => length.to_pixels(rem_size),
+        _ => px(0.),
     };
-    let rows = (pixels(Some(max)) - pad) / (size * FIELD_LINE_HEIGHT);
+    let border = |width: Option<AbsoluteLength>| width.map_or(px(0.), |w| w.to_pixels(rem_size));
+    let frame = padding(style.padding.top)
+        + padding(style.padding.bottom)
+        + border(style.border_widths.top)
+        + border(style.border_widths.bottom);
+    let mut text = ambient.clone();
+    text.refine(&style.text);
+    let row = text.line_height_in_pixels(rem_size);
+    let rows = (max.to_pixels(rem_size) - frame) / row;
     Some((rows.floor() as usize).max(1))
 }
 
@@ -1050,7 +1054,50 @@ mod keyboard {
 
 #[cfg(test)]
 mod tests {
-    use super::indent;
+    use super::{field_rows, indent};
+    use gpui_kit::{Styled as _, TextStyle, div, px, rems};
+
+    #[test]
+    fn a_textarea_grows_to_the_rows_its_max_height_holds_in_rems_or_pixels() {
+        let rem_size = px(16.);
+        let ambient = TextStyle::default();
+        let line = rems(1.5);
+        let pad = rems(0.625);
+        let five_lines = rems(line.0 * 5. + pad.0 * 2. + 2. / 16.);
+        let mut phone = div()
+            .max_h(five_lines)
+            .py(pad)
+            .border_1()
+            .text_size(rems(1.))
+            .line_height(line);
+        assert_eq!(field_rows(phone.style(), &ambient, rem_size), Some(5));
+        assert_eq!(
+            field_rows(phone.style(), &ambient, px(20.)),
+            Some(5),
+            "the same rems at a larger text size still hold five rows"
+        );
+        let mut no_room_for_the_border = div()
+            .max_h(rems(line.0 * 5. + pad.0 * 2.))
+            .py(pad)
+            .border_1()
+            .line_height(line);
+        assert_eq!(
+            field_rows(no_room_for_the_border.style(), &ambient, rem_size),
+            Some(4),
+            "the border takes its two pixels from the rows"
+        );
+        let mut desktop = div().max_h(px(200.)).py(px(10.)).text_size(px(16.));
+        let mut ambient_sized = ambient.clone();
+        ambient_sized.font_size = px(16.).into();
+        let desktop_row = ambient_sized.line_height_in_pixels(rem_size);
+        assert_eq!(
+            field_rows(desktop.style(), &ambient, rem_size),
+            Some((px(180.) / desktop_row).floor() as usize),
+            "no line height of its own: the ambient one at the field's size"
+        );
+        let mut unbounded = div().py(pad);
+        assert_eq!(field_rows(unbounded.style(), &ambient, rem_size), None);
+    }
 
     #[test]
     fn tab_indents_a_caret_a_block_and_gives_it_back() {
