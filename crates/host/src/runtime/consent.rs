@@ -142,6 +142,41 @@ impl Words {
         let (Some(removed), Some(remover)) = (held(&removal.key), held(signer)) else {
             return;
         };
+        let label = removed
+            .label
+            .as_deref()
+            .map_or_else(|| "Unlabelled key".to_owned(), clip);
+        let hex = design::short_hex(&abi::hex(&removed.key));
+        let added = date(removed.added_at);
+        let own = removed.key == remover.key;
+        let named = match own {
+            true => format!(
+                "this device's own key, {label} ({hex}, added {added}), from your account. Removing it signs this device out."
+            ),
+            false => format!("the key {label} ({hex}, added {added}) from your account."),
+        };
+        self.said = self.said.replacen("a key from your account.", &named, 1);
+        self.shown = Some(hex.clone());
+        self.card.title = format!("Remove key: {label} · {hex}");
+        let at = self
+            .card
+            .facts
+            .iter()
+            .position(|fact| fact.label == "Key")
+            .map_or(self.card.facts.len(), |at| at + 1);
+        let named = [
+            Fact::new("Label", label, false),
+            Fact::new("Added", added, false),
+        ];
+        self.card.facts.splice(at..at, named);
+        if own {
+            self.card.title = self
+                .card
+                .title
+                .replacen("Remove key", "Remove this device's key", 1);
+            self.card.warning = "This is the key this device signs with. Removing it signs this device out of your account.".into();
+            return;
+        }
         let needed = keys
             .len()
             .saturating_sub(1)
@@ -152,11 +187,9 @@ impl Words {
         if !records_an_agreement {
             return;
         }
-        self.said = self.said.replacen(
-            "asks to remove a key",
-            "asks this device to agree to remove a key",
-            1,
-        );
+        self.said = self
+            .said
+            .replacen("asks to remove", "asks this device to agree to remove", 1);
         self.card.title = self
             .card
             .title
@@ -1105,7 +1138,10 @@ mod tests {
         let mut senior = asked(&[1]);
         senior.removing(&three, &[3]);
         assert_eq!(senior.card.verb, "Agree");
-        assert!(senior.card.title.starts_with("Agree to remove key: "));
+        assert_eq!(
+            senior.card.title,
+            "Agree to remove key: Unlabelled key · 01"
+        );
         assert!(
             senior
                 .card
@@ -1115,15 +1151,43 @@ mod tests {
         assert!(
             senior
                 .said
-                .contains("asks this device to agree to remove a key")
+                .contains("asks this device to agree to remove the key Unlabelled key (01, added ")
         );
 
-        for (keys, removed) in [(&three[..], &[3u8][..]), (&three[1..], &[2u8][..])] {
-            let mut removes = asked(removed);
-            let before = removes.clone();
-            removes.removing(keys, &[3]);
-            assert_eq!(removes, before);
-        }
+        let mut junior = asked(&[2]);
+        junior.removing(&three[1..], &[3]);
+        assert_eq!(junior.card.verb, "Remove");
+        assert_eq!(junior.card.title, "Remove key: Unlabelled key · 02");
+        assert_eq!(
+            junior.card.warning,
+            "This key stops signing for your account."
+        );
+        assert_eq!(junior.shown.as_deref(), Some("02"));
+        assert!(
+            junior
+                .said
+                .contains("asks to remove the key Unlabelled key (02, added "),
+            "{}",
+            junior.said
+        );
+        let labels: Vec<&str> = junior.card.facts.iter().map(|f| f.label.as_str()).collect();
+        assert_eq!(labels, ["Program", "Key", "Label", "Added", "Signs"]);
+
+        let mut own = asked(&[3]);
+        own.removing(&three, &[3]);
+        assert_eq!(own.card.verb, "Remove");
+        assert_eq!(
+            own.card.title,
+            "Remove this device's key: Unlabelled key · 03"
+        );
+        assert!(own.card.warning.contains("signs this device out"));
+        assert!(
+            own.said
+                .contains("this device's own key, Unlabelled key (03, added "),
+            "{}",
+            own.said
+        );
+        assert!(own.said.contains("Removing it signs this device out."));
         let mut unread = asked(&[1]);
         let before = unread.clone();
         unread.removing(&[], &[3]);
