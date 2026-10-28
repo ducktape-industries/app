@@ -121,6 +121,38 @@ pub(super) fn artifact_card(
                         .child(source),
                 ),
         );
+    #[cfg(feature = "web")]
+    let card = {
+        let offers_canvas = !touch && crate::runtime::artifact::serves(link);
+        match offers_canvas {
+            true => {
+                let canvas = link.to_owned();
+                let opens = cx.listener(move |_, _: &gpui_kit::ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    cx.emit(Canvas(canvas.clone()));
+                });
+                let button = div()
+                    .id("open-as-canvas")
+                    .control(gpui_kit::Role::Button, "Open as canvas")
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .min_w(px(design::height::HIT as f32))
+                    .min_h(px(design::height::HIT as f32))
+                    .cursor_pointer()
+                    .on_click(opens)
+                    .child(
+                        gpui_kit::component::Icon::default()
+                            .path("icons/panel-right.svg")
+                            .size(px(icon as f32))
+                            .text_color(muted),
+                    );
+                card.child(crate::a11y::keyboard(button, crate::a11y::ink(cx)))
+            }
+            false => card,
+        }
+    };
     let card = card.on_click(cx.listener(move |tree, _: &gpui_kit::ClickEvent, _, cx| {
         let shown = shown_in_its_sheet(
             &opened,

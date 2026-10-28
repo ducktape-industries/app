@@ -51,6 +51,8 @@ pub enum SeatsEvent {
     /// From the pane (`program`, `instance`): a link to open.
     OpenLink(&'static str, u64, String),
     OpenWindow(&'static str, u64, String),
+    /// From the pane (`program`, `instance`): an artifact to open as a canvas.
+    Canvas(&'static str, u64, String),
     /// From the pane (`program`, `instance`): one of the host's places to
     /// bring up (`host.show`).
     Show(&'static str, u64, view_wire::methods::Place),
@@ -225,6 +227,7 @@ impl Seats {
             Intent::Seated => cx.emit(SeatsEvent::Seated(program)),
             Intent::OpenLink(link) => cx.emit(SeatsEvent::OpenLink(program, instance, link)),
             Intent::OpenWindow(link) => cx.emit(SeatsEvent::OpenWindow(program, instance, link)),
+            Intent::Canvas(link) => cx.emit(SeatsEvent::Canvas(program, instance, link)),
             Intent::Show(place) => cx.emit(SeatsEvent::Show(program, instance, place)),
             Intent::Float(float) => cx.emit(SeatsEvent::Float(instance, float)),
             Intent::Unfloat => cx.emit(SeatsEvent::Unfloat(instance)),

@@ -1282,6 +1282,21 @@ impl Windows {
         }
     }
 
+    pub(crate) fn open_canvas(
+        &mut self,
+        beside: Option<Entity<Desk>>,
+        link: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let _timed = timed();
+        let desk = beside.or_else(|| self.console_own().map(|own| own.desk.clone()));
+        if let Some(desk) = desk {
+            desk.update(cx, |desk, cx| {
+                desk.open_beside(layout::CANVAS, link.to_owned(), cx)
+            });
+        }
+    }
+
     /// Help asked for (⌘/, a menu): it greets a new account only until
     /// then (`Account.welcome`).
     pub(crate) fn help_asked(&mut self, cx: &mut Context<Self>) {

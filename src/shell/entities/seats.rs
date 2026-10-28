@@ -164,6 +164,10 @@ impl DeskSeats {
                     windows.open_link_window(link, Some((program, *instance)), cx)
                 });
             }
+            SeatsEvent::Canvas(_, instance, link) => {
+                let beside = holding(&windows, *instance, cx);
+                windows.update(cx, |windows, cx| windows.open_canvas(beside, link, cx));
+            }
             SeatsEvent::Show(_, _, view_wire::methods::Place::Account) => {
                 windows.update(cx, |windows, cx| windows.show_account(cx));
             }

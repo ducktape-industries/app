@@ -43,10 +43,11 @@ impl Frame {
 pub(crate) const EMPTY: &str = "";
 pub(crate) const HELP: &str = "ducktape:help";
 pub(crate) const MEMORY: &str = "ducktape:memory";
+pub(crate) const CANVAS: &str = "ducktape:canvas";
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Pane {
-    /// The program shown, or [`EMPTY`] / [`HELP`] / [`MEMORY`]: `is_view`
+    /// The program shown, or [`EMPTY`] / [`HELP`] / [`MEMORY`] / [`CANVAS`]: `is_view`
     /// tells them apart.
     pub(crate) program: &'static str,
     pub(crate) instance: u64,
@@ -77,7 +78,7 @@ impl Pane {
 
     /// A program's view is in it: not empty, not the app's help or memory.
     pub(crate) fn is_view(&self) -> bool {
-        !matches!(self.program, EMPTY | HELP | MEMORY)
+        !matches!(self.program, EMPTY | HELP | MEMORY | CANVAS)
     }
 
     pub(crate) fn min_width(&self) -> f32 {
@@ -300,6 +301,20 @@ impl Layout {
         self.panes.insert(index, Pane::new(program));
         self.focused = index;
         self.raise(index);
+    }
+
+    pub(crate) fn open_beside(&mut self, program: &'static str, showing: String) {
+        let index = match self.panes.iter().position(|pane| pane.program == program) {
+            Some(index) => {
+                self.focus(index);
+                index
+            }
+            None => {
+                self.split(program);
+                self.focused
+            }
+        };
+        self.panes[index].showing = Some(showing);
     }
 
     pub(crate) fn focus(&mut self, index: usize) -> bool {

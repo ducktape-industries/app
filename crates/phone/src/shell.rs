@@ -1653,9 +1653,9 @@ impl Root {
                 self.titles.insert(*instance, title.clone());
                 cx.notify();
             }
-            SeatsEvent::OpenLink(_, _, link) | SeatsEvent::OpenWindow(_, _, link) => {
-                self.open_link(link, cx)
-            }
+            SeatsEvent::OpenLink(_, _, link)
+            | SeatsEvent::OpenWindow(_, _, link)
+            | SeatsEvent::Canvas(_, _, link) => self.open_link(link, cx),
             // the reader's account: the Account tab, as from a header's avatar
             SeatsEvent::Show(_, _, view_wire::methods::Place::Account) => {
                 self.go_to(Tab::Account, cx)

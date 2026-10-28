@@ -1,6 +1,7 @@
 //! The layers one OS window stacks: each a view of its own over the
 //! shell's entities, cached where it can be.
 
+mod canvas_pane;
 mod chrome;
 #[cfg(test)]
 mod chrome_tests;
@@ -19,6 +20,7 @@ mod root_tests;
 pub(super) mod tests;
 mod toast;
 
+pub(super) use canvas_pane::CanvasPane;
 pub(super) use chrome::{BAR, Chrome, Inset, SIDEBAR, chrome_inset, tab_label};
 pub(super) use dot::StatusDot;
 pub(super) use empty_pane::{CHAT_READY, CONTEXT, EmptyPane};

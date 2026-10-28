@@ -140,6 +140,7 @@ pub struct Seat {
     _tree_events: Option<Subscription>,
     _tree_drawn: Option<Subscription>,
     _tree_opened: Option<Subscription>,
+    _tree_canvas: Option<Subscription>,
     _tree_drops: Option<Subscription>,
     /// A tick the tree has not drawn yet: turns wait for that draw.
     holding: bool,
@@ -261,6 +262,7 @@ impl Seat {
             _tree_events: None,
             _tree_drawn: None,
             _tree_opened: None,
+            _tree_canvas: None,
             _tree_drops: None,
             holding: false,
             owed: false,
@@ -1156,6 +1158,12 @@ impl Seat {
             &tree,
             |_, _, opened: &crate::render::web::Opened, cx| {
                 cx.emit(Intent::OpenLink(opened.0.clone()))
+            },
+        ));
+        self._tree_canvas = Some(cx.subscribe(
+            &tree,
+            |_, _, canvas: &crate::render::web::Canvas, cx| {
+                cx.emit(Intent::Canvas(canvas.0.clone()))
             },
         ));
         // the tree replaced closes its devices before the new one's open

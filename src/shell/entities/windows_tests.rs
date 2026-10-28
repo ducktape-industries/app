@@ -1691,3 +1691,36 @@ fn a_first_launch_ends_its_startup_as_its_console_maps(cx: &mut TestAppContext) 
         "the console did not end its launch's startup, once"
     );
 }
+
+#[gpui_kit::test]
+fn an_artifact_opens_as_a_canvas_beside_the_conversation_and_a_second_takes_its_place(
+    cx: &mut TestAppContext,
+) {
+    let (app, key) = console(cx);
+    let first = "duck://testkit-0a1b2c3d/files/shared/design/system.html";
+    let second = "duck://testkit-0a1b2c3d/files/shared/design/chat.html";
+    let desk = |cx: &mut TestAppContext| {
+        desk_of(&app, key, cx).read_with(cx, |desk, _| {
+            let layout = desk.get();
+            let panes: Vec<(&str, Option<String>)> = layout
+                .panes
+                .iter()
+                .map(|pane| (pane.program, pane.showing.clone()))
+                .collect();
+            (panes, layout.focused)
+        })
+    };
+    let canvas = crate::ui::layout::CANVAS;
+    let beside = Some(desk_of(&app, key, cx));
+    app.windows
+        .update(cx, |windows, cx| windows.open_canvas(beside, first, cx));
+    cx.run_until_parked();
+    let opened = vec![("chat", None), (canvas, Some(first.to_owned()))];
+    assert_eq!(desk(cx), (opened, 1));
+    desk_of(&app, key, cx).update(cx, |desk, cx| desk.focus(0, cx));
+    app.windows
+        .update(cx, |windows, cx| windows.open_canvas(None, second, cx));
+    cx.run_until_parked();
+    let replaced = vec![("chat", None), (canvas, Some(second.to_owned()))];
+    assert_eq!(desk(cx), (replaced, 1));
+}

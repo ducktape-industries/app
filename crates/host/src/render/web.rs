@@ -37,7 +37,11 @@ pub use crate::runtime::web::{seen, view_for};
 
 pub struct Opened(pub String);
 
+/// An artifact asked to open as a canvas: its page in a pane of its own.
+pub struct Canvas(pub String);
+
 impl EventEmitter<Opened> for ViewTree {}
+impl EventEmitter<Canvas> for ViewTree {}
 
 /// The pages of a tree's web pieces, by authored path.
 #[derive(Default)]
@@ -234,22 +238,7 @@ fn open(
     window: &mut Window,
     cx: &mut Context<ViewTree>,
 ) -> Piece {
-    use futures::StreamExt as _;
-    ducktape_web::serve(ducktape_web::Network {
-        read: Box::new(|address, answer| {
-            crate::runtime::artifact::spawn_read(address, move |read| {
-                answer(ducktape_web::Served {
-                    status: read.status,
-                    mime: read.mime.to_owned(),
-                    body: read.body,
-                })
-            })
-        }),
-        serves: crate::runtime::artifact::serves,
-    });
-    let followed = follows
-        .then(|| crate::runtime::artifact::follow(address))
-        .flatten();
+    serve_the_network();
     let held =
         std::cell::RefCell::new((address.to_owned(), crate::runtime::artifact::hold(address)));
     let page = cx.new(|cx| ducktape_web::Page::new(address, profile(key), window, cx));
@@ -280,17 +269,10 @@ fn open(
     let leave = cx.subscribe(&page, |_, _, leave: &ducktape_web::Leave, cx| {
         cx.emit(Opened(leave.0.clone()))
     });
-    let follow = followed.map(|(following, mut changed)| {
-        let shown = page.downgrade();
-        let reloads = cx.spawn(async move |_, cx| {
-            while changed.next().await.is_some() {
-                if shown.update(cx, |page, _| page.reload()).is_err() {
-                    return;
-                }
-            }
-        });
-        (following, reloads)
-    });
+    let follow = match follows {
+        true => reloading(address, &page, cx),
+        false => None,
+    };
     Piece {
         page,
         revision: 0,
@@ -303,6 +285,41 @@ fn open(
 }
 
 #[cfg(feature = "web")]
+fn serve_the_network() {
+    ducktape_web::serve(ducktape_web::Network {
+        read: Box::new(|address, answer| {
+            crate::runtime::artifact::spawn_read(address, move |read| {
+                answer(ducktape_web::Served {
+                    status: read.status,
+                    mime: read.mime.to_owned(),
+                    body: read.body,
+                })
+            })
+        }),
+        serves: crate::runtime::artifact::serves,
+    });
+}
+
+#[cfg(feature = "web")]
+fn reloading<T: 'static>(
+    address: &str,
+    page: &Entity<ducktape_web::Page>,
+    cx: &mut Context<T>,
+) -> Option<(crate::runtime::artifact::Following, gpui_kit::Task<()>)> {
+    use futures::StreamExt as _;
+    let (following, mut changed) = crate::runtime::artifact::follow(address)?;
+    let shown = page.downgrade();
+    let reloads = cx.spawn(async move |_, cx| {
+        while changed.next().await.is_some() {
+            if shown.update(cx, |page, _| page.reload()).is_err() {
+                return;
+            }
+        }
+    });
+    Some((following, reloads))
+}
+
+#[cfg(feature = "web")]
 fn shows_its_page(unavailable: bool, state: &ducktape_web::PageState) -> bool {
     !unavailable && !state.failed()
 }
@@ -312,7 +329,11 @@ fn ground(cx: &App) -> gpui_kit::Hsla {
     crate::theme::hsla(crate::theme::palette(cx).surface)
 }
 
+#[cfg(feature = "web")]
+mod canvas;
 mod card;
+#[cfg(feature = "web")]
+pub use canvas::CanvasPage;
 use card::artifact_card;
 
 fn link_line(
@@ -391,6 +412,11 @@ fn profile(key: Option<crate::perf::Key>) -> std::path::PathBuf {
         Some(crate::perf::Key::View { program, .. }) => program,
         _ => "unknown",
     };
+    profile_of(program)
+}
+
+#[cfg(feature = "web")]
+fn profile_of(program: &str) -> std::path::PathBuf {
     crate::runtime::carried(&crate::backend::dirs().cache.join("web"), program)
 }
 
