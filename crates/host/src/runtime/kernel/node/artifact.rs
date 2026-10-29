@@ -1,6 +1,6 @@
 //! Artifacts on this host: what a page's `duck://` address answers (`read`),
-//! read-only from the connected node, and the follower that tells a page its
-//! file changed (`follow`).
+//! read-only from the connected node, a folder's entries a page at a time (`list`),
+//! and the follower that tells a page its file changed (`follow`).
 use super::*;
 use futures::channel::mpsc;
 
@@ -403,6 +403,92 @@ pub fn spawn_read(address: String, answer: impl FnOnce(Read) + Send + 'static) {
     rt::task::spawn(async move { answer(read(address).await) });
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    pub link: String,
+    pub name: String,
+    pub folder: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Listed {
+    pub entries: Vec<Entry>,
+    pub next: Option<Vec<u8>>,
+}
+
+pub async fn list(folder: String, after: Option<Vec<u8>>) -> Result<Listed, String> {
+    let Ok(link) = ducklink::Link::parse(&folder) else {
+        return Err(format!("{folder} is not a ducktape link"));
+    };
+    let in_files = reads_as(&roster_on(&link.chain), &link.program) == Some(ArtifactKind::File);
+    if !in_files {
+        return Err(format!("{folder} names no folder of files"));
+    }
+    let node =
+        on_network(&link.chain).map_err(|read| String::from_utf8_lossy(&read.body).into_owned())?;
+    let query = files::Query::List {
+        path: format!("/{}", link.tail.join("/")),
+        at: None,
+        page: files::PageRequest { after, limit: None },
+    };
+    match ask(&node, query).await {
+        Ok(files::Reply::Listing { entries, .. }) => Ok(Listed {
+            entries: entries
+                .items
+                .into_iter()
+                .filter_map(|entry| entry_in(&link, entry))
+                .collect(),
+            next: entries.next,
+        }),
+        Ok(_) => Err("files answered a listing with another reply".into()),
+        Err(refusal) => Err(refusal.message),
+    }
+}
+
+fn entry_in(folder: &ducklink::Link, entry: files::EntryInfo) -> Option<Entry> {
+    let tail: Vec<String> = entry
+        .path
+        .split('/')
+        .filter(|segment| !segment.is_empty())
+        .map(str::to_owned)
+        .collect();
+    let name = tail.last()?.clone();
+    let link = ducklink::Link::new(folder.chain.clone(), &folder.program, tail).ok()?;
+    Some(Entry {
+        link: link.to_string(),
+        name,
+        folder: matches!(entry.node, files::Node::Dir { .. }),
+    })
+}
+
+pub fn folder(address: &str) -> Option<String> {
+    let (chain, source) = source(address)?;
+    let path = match source {
+        Source::File(path) => path,
+        Source::Member { zip_path, .. } => zip_path,
+        Source::Blob(_) => return None,
+    };
+    let written = address.split(['?', '#']).next().unwrap_or_default();
+    let link = ducklink::Link::parse(written.trim_end_matches('/')).ok()?;
+    let mut tail: Vec<String> = path
+        .split('/')
+        .filter(|segment| !segment.is_empty())
+        .map(str::to_owned)
+        .collect();
+    tail.pop()?;
+    ducklink::Link::new(chain, &link.program, tail)
+        .ok()
+        .map(|folder| folder.to_string())
+}
+
+pub fn spawn_list(
+    folder: String,
+    after: Option<Vec<u8>>,
+    answer: impl FnOnce(Result<Listed, String>) + Send + 'static,
+) {
+    rt::task::spawn(async move { answer(list(folder, after).await) });
+}
+
 async fn file_at(node: &Node, path: &str) -> Option<abi::BlobId> {
     let query = files::Query::Stat {
         path: path.to_owned(),
@@ -570,6 +656,49 @@ mod tests {
         drop(feed);
         assert_eq!(heard.next().await, None);
         watching.await.expect("the follower ends");
+    }
+}
+
+#[cfg(test)]
+mod list_tests {
+    use super::*;
+
+    fn info(path: &str, node: files::Node) -> files::EntryInfo {
+        files::EntryInfo {
+            path: path.to_owned(),
+            node,
+            meta: Default::default(),
+        }
+    }
+
+    #[test]
+    fn an_entry_is_named_and_linked_on_its_folders_chain_and_program() {
+        let folder = ducklink::Link::parse("duck://duckpond-725bcad1/files/shared/design").unwrap();
+        let dir = files::Node::Dir {
+            entries: 3,
+            tree: abi::BlobId::Sha256([0; 32]),
+        };
+        let file = files::Node::File {
+            exec: false,
+            file: abi::BlobId::Sha256([0; 32]),
+            size: 10,
+        };
+        assert_eq!(
+            entry_in(&folder, info("/shared/design/app", dir)),
+            Some(Entry {
+                link: "duck://duckpond-725bcad1/files/shared/design/app".into(),
+                name: "app".into(),
+                folder: true,
+            })
+        );
+        assert_eq!(
+            entry_in(&folder, info("/shared/design/chat.html", file)),
+            Some(Entry {
+                link: "duck://duckpond-725bcad1/files/shared/design/chat.html".into(),
+                name: "chat.html".into(),
+                folder: false,
+            })
+        );
     }
 }
 
