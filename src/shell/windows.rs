@@ -284,7 +284,9 @@ pub(in crate::shell) fn set_bounds(
         RawWindowHandle::Xcb(handle) => x11_set_bounds(window, handle.window.get(), bounds),
         _ => {
             let _ = cx;
-            window.resize(bounds.size);
+            if cfg!(not(target_family = "wasm")) {
+                window.resize(bounds.size);
+            }
             Ok(())
         }
     }
