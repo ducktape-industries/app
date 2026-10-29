@@ -16,6 +16,8 @@ use std::time::Duration;
 use crate::runtime::WindowKey;
 
 static ON: AtomicBool = AtomicBool::new(false);
+static SWITCHED: AtomicBool = AtomicBool::new(false);
+static WATCHERS: Mutex<usize> = Mutex::new(0);
 static T0: OnceLock<Instant> = OnceLock::new();
 
 const PERCENTILE_SAMPLE_WINDOW: usize = 256;
@@ -58,7 +60,106 @@ pub fn start() {
 /// `DUCKTAPE_PERF=1`'s alone: a shell that switches the counters on reads
 /// RSS itself, when it shows it ([`sample_rss`]).
 pub fn switch(on: bool) {
-    ON.store(on, Ordering::Relaxed);
+    let watchers = watchers();
+    SWITCHED.store(on, Ordering::Relaxed);
+    ON.store(on || *watchers > 0, Ordering::Relaxed);
+}
+
+/// A view holding the counters on (`perf.record`): they count while any is held, and go back to
+/// what [`switch`] last said when the last one drops.
+pub struct Watching(());
+
+pub fn watch() -> Watching {
+    let mut watchers = watchers();
+    *watchers += 1;
+    ON.store(true, Ordering::Relaxed);
+    Watching(())
+}
+
+impl Drop for Watching {
+    fn drop(&mut self) {
+        let mut watchers = watchers();
+        *watchers = watchers.saturating_sub(1);
+        let switched = SWITCHED.load(Ordering::Relaxed);
+        ON.store(switched || *watchers > 0, Ordering::Relaxed);
+    }
+}
+
+fn watchers() -> MutexGuard<'static, usize> {
+    WATCHERS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// What the registry holds for one stage of a seat.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reading {
+    /// A counter's total.
+    Count(u64),
+    /// A gauge's largest and latest value.
+    Gauge { max: u64, last: u64 },
+    /// A histogram's count, sum and largest sample since the last reset.
+    Samples { n: u64, sum: u64, max: u64 },
+}
+
+/// One seat's stages, as [`seats`] reads them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SeatReadings {
+    pub program: &'static str,
+    pub instance: u64,
+    pub stages: BTreeMap<&'static str, Reading>,
+}
+
+/// The seats `open` names, after `after` in (program, instance) order, at most `limit` of them,
+/// and whether more follow. A closed seat's rows stay counted and go unlisted.
+pub fn seats(
+    after: Option<(&str, u64)>,
+    limit: usize,
+    open: impl Fn(&'static str, u64) -> bool,
+) -> (Vec<SeatReadings>, bool) {
+    let registry = registry();
+    let mut seats: Vec<SeatReadings> = Vec::new();
+    for ((key, stage), metric) in &registry.metrics {
+        let Key::View { program, instance } = *key else {
+            continue;
+        };
+        let past_after = after.is_none_or(|after| (program, instance) > after);
+        if !past_after || !open(program, instance) {
+            continue;
+        }
+        let starts_a_seat = seats
+            .last()
+            .is_none_or(|seat| (seat.program, seat.instance) != (program, instance));
+        if starts_a_seat {
+            if seats.len() == limit {
+                return (seats, true);
+            }
+            seats.push(SeatReadings {
+                program,
+                instance,
+                stages: BTreeMap::new(),
+            });
+        }
+        if let Some(seat) = seats.last_mut() {
+            seat.stages.insert(stage, reading(metric));
+        }
+    }
+    (seats, false)
+}
+
+fn reading(metric: &Metric) -> Reading {
+    match metric {
+        Metric::Count(total) => Reading::Count(*total),
+        Metric::Gauge { max, last } => Reading::Gauge {
+            max: *max,
+            last: *last,
+        },
+        Metric::Hist(samples) => Reading::Samples {
+            n: samples.n,
+            sum: samples.sum,
+            max: samples.max,
+        },
+    }
 }
 
 /// What a sample belongs to.
@@ -448,6 +549,64 @@ mod tests {
         assert_eq!(stage["last"], 300);
         assert_eq!(stage["p50"], 45 + 255 / 2);
         assert_eq!(stage["p95"], 45 + 255 * 95 / 100);
+    }
+
+    #[test]
+    fn a_watch_holds_the_counters_on_until_the_last_one_drops() {
+        let _off = off_for_test();
+        let first = watch();
+        let second = watch();
+        assert!(on());
+        drop(first);
+        assert!(on());
+        drop(second);
+        assert!(!on());
+        switch(true);
+        drop(watch());
+        assert!(on(), "the switch keeps them on");
+        switch(false);
+        assert!(!on());
+    }
+
+    #[test]
+    fn seats_read_a_page_of_views_in_order_after_the_one_named() {
+        let _on = on_for_test();
+        let other = Key::View {
+            program: "perf-test",
+            instance: 8,
+        };
+        gauge(VIEW, "memory", 4096);
+        record(VIEW, "fuel.tick", 10);
+        record(VIEW, "fuel.tick", 30);
+        count(other, "renders", 2);
+        count(Key::Shell, "perf-test.calls", 1);
+        let every = |_: &'static str, _: u64| true;
+        let (first, more) = seats(None, 1, every);
+        assert!(more);
+        assert_eq!((first[0].program, first[0].instance), ("perf-test", 7));
+        assert_eq!(
+            first[0].stages["memory"],
+            Reading::Gauge {
+                max: 4096,
+                last: 4096
+            }
+        );
+        assert_eq!(
+            first[0].stages["fuel.tick"],
+            Reading::Samples {
+                n: 2,
+                sum: 40,
+                max: 30
+            }
+        );
+        let (rest, more) = seats(Some(("perf-test", 7)), 1, every);
+        assert!(!more);
+        assert_eq!(rest[0].instance, 8);
+        assert_eq!(rest[0].stages["renders"], Reading::Count(2));
+        assert_eq!(seats(Some(("perf-test", 8)), 1, every), (Vec::new(), false));
+        let (open, more) = seats(None, 2, |_, instance| instance == 8);
+        assert!(!more);
+        assert_eq!((open.len(), open[0].instance), (1, 8));
     }
 
     #[test]

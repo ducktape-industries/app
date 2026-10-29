@@ -95,8 +95,8 @@ identity.workspace = true
 blob.workspace = true
 # a notifier's answers and turn (`view_wire::notifier`); the tests' borsh too
 borsh.workspace = true
-programs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "e1ac126f07be4ad42474f1cef58eeba29a61a00f", package = "programs" }
-chat = { git = "duck://duckpond-725bcad1/forge/programs", rev = "e1ac126f07be4ad42474f1cef58eeba29a61a00f", package = "chat" }
+programs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "d6574da8b7d953411da42765626eeffce1702e01", package = "programs" }
+chat = { git = "duck://duckpond-725bcad1/forge/programs", rev = "d6574da8b7d953411da42765626eeffce1702e01", package = "chat" }
 rand.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -136,7 +136,7 @@ noded-client = { path = "../noded-client" }
 rt = { package = "ducktape-rt", path = "../rt" }
 view-runner = { path = "../view-runner" }
 # an artifact's file read and followed (`runtime/kernel/node/artifact.rs`): the files program's own query and reply
-files = { git = "duck://duckpond-725bcad1/forge/programs", rev = "e1ac126f07be4ad42474f1cef58eeba29a61a00f", package = "files" }
+files = { git = "duck://duckpond-725bcad1/forge/programs", rev = "d6574da8b7d953411da42765626eeffce1702e01", package = "files" }
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 # feature `web` only: CEF and everything that names it
 ducktape-web = { path = "../web", optional = true }
@@ -169,7 +169,7 @@ rcgen = { version = "0.14", default-features = false, features = ["crypto", "rin
 # the live tests' node: its key's verifier, as the handshake pins it
 keyscheme = { git = "duck://duckpond-725bcad1/forge/core", rev = "39326081b84fbd1963d241b7290b20b09ad65d68", package = "keyscheme", features = ["testkit"] }
 # the consent card's words for a validators' vote
-valset = { git = "duck://duckpond-725bcad1/forge/programs", rev = "e1ac126f07be4ad42474f1cef58eeba29a61a00f", package = "valset" }
+valset = { git = "duck://duckpond-725bcad1/forge/programs", rev = "d6574da8b7d953411da42765626eeffce1702e01", package = "valset" }
 # the tests' keys: commonware's ed25519, through noded-client's impl
 commonware-cryptography.workspace = true
 commonware-codec.workspace = true
@@ -180,7 +180,7 @@ gpui-kit = { version = "=0.7.3", features = ["test-support"] }
 ducktape-a11y-platform = { path = "../a11y-platform", features = ["test-support"] }
 # a fake node's changes socket (`runtime/kernel/node/tests.rs`)
 tokio-tungstenite.workspace = true
-blobs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "e1ac126f07be4ad42474f1cef58eeba29a61a00f", package = "blobs" }
+blobs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "d6574da8b7d953411da42765626eeffce1702e01", package = "blobs" }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 # test-support: its headless renderer, which `render/tests/picture_pixels.rs`

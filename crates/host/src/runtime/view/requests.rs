@@ -175,6 +175,7 @@ impl View {
                 .retain(|subscription| *subscription != id);
             self.debug_subscriptions
                 .retain(|subscription| *subscription != id);
+            self.record_holds.retain(|(hold, _)| *hold != id);
             self.route_subscriptions
                 .retain(|subscription| *subscription != id);
             self.tasks.retain(|(task, _)| *task != id);

@@ -53,6 +53,7 @@ fn hosted(floats: bool) -> Vec<String> {
 mod describe;
 pub(super) mod live;
 mod node;
+mod perf;
 mod random;
 #[cfg(feature = "sockets")]
 pub(super) mod socket;
@@ -217,6 +218,24 @@ pub(super) fn answer(
             view.debug_subscriptions.push(id);
             let on = *view.debug_mode.borrow_and_update();
             view.stream_item(id, methods::encode(&on));
+        }
+        (Capability::Perf, "views") => match methods::PerfViews::decode_request(payload) {
+            Ok(ask) => node::spawn_reply(view, id, async move {
+                Ok(methods::PerfViews::encode_reply(&perf::page(&ask)))
+            }),
+            Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
+        },
+        (Capability::Perf, "record") => {
+            if !payload.is_empty() {
+                view.refuse(
+                    id,
+                    refusal::MALFORMED_REQUEST,
+                    "record subscription takes no payload",
+                );
+                return true;
+            }
+            view.record_holds.push((id, crate::perf::watch()));
+            view.stream_item(id, methods::encode(&true));
         }
         (Capability::Notify, "needs") => return false,
         (Capability::Key, "sign") => key_sign(view, id, payload),

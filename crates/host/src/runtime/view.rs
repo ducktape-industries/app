@@ -218,6 +218,8 @@ pub(super) struct View {
     pub placement_subscriptions: Vec<u64>,
     pub debug_mode: tokio::sync::watch::Receiver<bool>,
     pub debug_subscriptions: Vec<u64>,
+    /// The view's `perf.record` subscriptions, each holding the perf counters on.
+    pub record_holds: Vec<(u64, crate::perf::Watching)>,
     /// Whether this platform keeps a window above others: what a
     /// `host.float` reply says it could do (the seat places it).
     pub keeps_above: bool,

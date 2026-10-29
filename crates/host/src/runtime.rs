@@ -358,6 +358,9 @@ pub fn allows(capability: Capability) -> &'static str {
             "makes voice calls with your microphone and speakers: the app records and plays, the view never hears it"
         }
         Capability::Sound => "plays sound files on your speakers",
+        Capability::Perf => {
+            "sees what every open view costs this device: memory, work, bytes and calls"
+        }
     }
 }
 
@@ -402,6 +405,13 @@ fn seating(program: &str, instance: Option<u64>) -> Arc<Network> {
     };
     let held = roster::networks().into_iter().find(holds);
     held.unwrap_or_else(roster::notified_network)
+}
+
+fn open_seats() -> std::collections::HashSet<(&'static str, u64)> {
+    roster::networks()
+        .iter()
+        .flat_map(|network| lock(&network.seats).keys().copied().collect::<Vec<_>>())
+        .collect()
 }
 
 /// The process's runtime (the node in hand, the app's roster, every seat)

@@ -1778,6 +1778,106 @@ fn debug_mode_is_told_at_subscribe_and_on_each_change() {
 }
 
 #[test]
+fn a_record_hold_keeps_the_counters_on_while_the_view_holds_it() {
+    let _off = crate::perf::off_for_test();
+    let mut view = view();
+    view.answer(
+        wire::Request {
+            id: 4,
+            kind: methods::PerfRecord::KIND.into(),
+            payload: Vec::new(),
+        },
+        &None,
+    );
+    assert!(answered::<bool>(&mut view));
+    assert!(crate::perf::on());
+    view.record_holds.retain(|(hold, _)| *hold != 4);
+    assert!(!crate::perf::on());
+    view.answer(
+        wire::Request {
+            id: 5,
+            kind: methods::PerfRecord::KIND.into(),
+            payload: Vec::new(),
+        },
+        &None,
+    );
+    assert!(crate::perf::on());
+    drop(view);
+    assert!(!crate::perf::on(), "a view's holds go with it");
+}
+
+#[tokio::test]
+async fn perf_answers_each_open_seat_s_costs_a_page_at_a_time() {
+    let _on = crate::perf::on_for_test();
+    let seat = |instance| crate::perf::Key::View {
+        program: "perf-view",
+        instance,
+    };
+    crate::perf::gauge(seat(1), "memory", 1 << 20);
+    crate::perf::record(seat(1), "fuel.tick", 500);
+    crate::perf::record(seat(1), "frame_bytes", 64);
+    crate::perf::record(seat(1), "host_call.chain.status", 40_000);
+    crate::perf::count(seat(1), "chain.status", 1);
+    crate::perf::count(seat(2), "renders", 3);
+    crate::perf::count(seat(3), "renders", 1);
+    let network = crate::runtime::roster::Network::new(false);
+    let _one = crate::runtime::seat::mounted(&network, "perf-view", 1);
+    let _two = crate::runtime::seat::mounted(&network, "perf-view", 2);
+    let mut view = view();
+    let first = perf_page(&mut view, None, 0).await;
+    assert!(first.recording);
+    let shown = &first.views[0];
+    assert_eq!(shown.seat.program, "perf-view");
+    assert_eq!(shown.memory, Some(1 << 20));
+    assert_eq!(shown.fuel.sum, 500);
+    assert_eq!(shown.frame_bytes.n, 1);
+    assert_eq!(shown.host_calls.len(), 1);
+    assert_eq!(shown.host_calls[0].kind, "chain.status");
+    assert_eq!(shown.host_calls[0].micros.max, 40_000);
+    assert_eq!(first.next.as_ref(), Some(&shown.seat));
+    let second = perf_page(&mut view, first.next, 0).await;
+    assert_eq!(second.views[0].seat.instance, 2);
+    assert_eq!(second.views[0].memory, None);
+    assert_eq!(second.next, None);
+    crate::runtime::seat::let_go(&network, "perf-view", 2);
+    let after_close = perf_page(&mut view, None, 8).await;
+    let listed: Vec<u64> = after_close
+        .views
+        .iter()
+        .filter(|cost| cost.seat.program == "perf-view")
+        .map(|cost| cost.seat.instance)
+        .collect();
+    assert_eq!(
+        listed,
+        vec![1],
+        "a closed seat and one never seated go unlisted"
+    );
+}
+
+async fn perf_page(view: &mut View, after: Option<methods::Seat>, limit: u32) -> methods::PerfPage {
+    let mut changed = view.replies.changes();
+    view.answer(
+        wire::Request {
+            id: 6,
+            kind: methods::PerfViews::KIND.into(),
+            payload: methods::encode(&methods::PerfAsk { after, limit }),
+        },
+        &None,
+    );
+    loop {
+        view.replies.drain_into(&mut view.pending);
+        let reply = view.pending.drain(..).find_map(|event| match event {
+            wire::Event::Response { id: 6, result, .. } => Some(result),
+            _ => None,
+        });
+        if let Some(result) = reply {
+            return methods::PerfViews::decode_reply(&result.unwrap()).unwrap();
+        }
+        changed.changed().await.unwrap();
+    }
+}
+
+#[test]
 fn notify_needs_is_refused_as_unknown_and_not_listed_as_hosted() {
     let mut view = view();
     view.answer(

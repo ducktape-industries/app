@@ -761,6 +761,26 @@ impl OsServices for PhoneOs {
             .then_some(&PhoneArtifacts as &dyn ducktape_host::contract::Artifacts)
     }
 
+    fn memory(&self, _regions: bool) -> Option<ducktape_host::memory::OsMemory> {
+        use ducktape_host::memory::{Figure, OsMemory};
+        let (footprint, peak) = footprint_bytes();
+        let (figure, bytes) = match footprint {
+            Some(bytes) => (Figure::Footprint, bytes),
+            None => {
+                let page = rt::process::page_size()? as u64;
+                (Figure::Resident, rt::process::resident_pages()? * page)
+            }
+        };
+        Some(OsMemory {
+            figure,
+            bytes,
+            peak,
+            heap: None,
+            graphics: None,
+            regions: None,
+        })
+    }
+
     /// gpui_ios answers the safe area and the keyboard itself; gm's host
     /// path answers neither, so Android's come from the Activity
     /// ([`android::insets`]).

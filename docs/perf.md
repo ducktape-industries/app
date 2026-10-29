@@ -361,6 +361,32 @@ only when on and only when the tree changed.
 - Same stable field names as the `/perf` JSON, so a log line and a door
   reply are the same numbers.
 
+### 3.4a Views reading it: `perf.views` and `perf.record`
+
+Both need the view's manifest to declare the `perf` capability, which the
+person sees in what the view may do: they tell one view about every other.
+
+- `perf.views` (`PerfAsk { after, limit }` → `PerfPage`) answers a view the
+  registry's rows of the seats open now (in the networks' seat registries) in
+  (program, instance) order, `limit` (at least 1) of them after `after`, with
+  `next` naming the last when more follow (`perf::seats`,
+  `runtime/kernel/perf.rs`). A closed seat's rows stay counted, for `/perf` and
+  a swap, and go unlisted. It answers on the kernel runtime (`spawn_reply`),
+  off the asking seat's lock, since reading the seat registries must not wait
+  under it. Each seat's row: `memory` (gauge, last),
+  `fuel.tick`, `tick.call`, `frame_bytes`, `events_bytes` and `render` as
+  count, sum and max, and every `host_call.<kind>` histogram as its kind's
+  time. The page also says whether the counters are on and the app's own
+  memory, read at the ask from the shell's `OsServices::memory` (the
+  footprint on macOS and iOS, resident pages on Linux and Android, none where
+  the shell reads none).
+- `perf.record` (`()` → `bool`) holds the counters on while the view holds
+  the subscription (`perf::watch`, a `Watching` in `View::record_holds`):
+  the switch is on while `perf::switch` says so or any hold is held, and a
+  view's holds go with its cancel or with the view. Monitor's This app page
+  holds it while shown, so its figures need neither `DUCKTAPE_PERF=1` nor
+  Debug mode.
+
 ### 3.5 Deep dives (dev only)
 
 - **`perf` on Linux.** `DUCKTAPE_WASM_PROFILER=perfmap|jitdump` sets
