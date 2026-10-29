@@ -616,6 +616,23 @@ fn a_window_is_covered_only_where_the_windows_above_it_cover_it_and_its_grips() 
         h: 500.,
     });
     assert!(!grips.covered(0, true), "its grips past its left edge show");
+    let mut past_the_desk = layout.clone();
+    past_the_desk.panes[0].frame = Some(Frame {
+        x: 100.,
+        y: 100.,
+        w: 1310.,
+        h: 300.,
+    });
+    past_the_desk.panes[2].frame = Some(Frame {
+        x: 340.,
+        y: 80.,
+        w: 1060.,
+        h: 500.,
+    });
+    assert!(
+        past_the_desk.covered(0, true),
+        "what runs past the desk's edge shows nowhere"
+    );
     let filled = Layout::restored(layout.panes.clone(), 0, true, Some(DESK));
     assert!(!filled.covered(0, true), "the window filling the desk");
     assert!(filled.covered(1, true) && filled.covered(2, true));

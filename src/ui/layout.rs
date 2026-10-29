@@ -180,11 +180,21 @@ impl Layout {
             .iter()
             .filter_map(|&at| self.panes[at].frame)
             .collect();
+        let (left, top) = (frame.x - GRAB, frame.y - GRAB);
+        let (right, bottom) = (frame.x + frame.w + GRAB, frame.y + frame.h + GRAB);
+        let (right, bottom) = match self.desk {
+            Some((w, h)) => (right.min(w), bottom.min(h)),
+            None => (right, bottom),
+        };
+        let (left, top) = match self.desk {
+            Some(_) => (left.max(0.), top.max(0.)),
+            None => (left, top),
+        };
         let reach = Frame {
-            x: frame.x - GRAB,
-            y: frame.y - GRAB,
-            w: frame.w + 2. * GRAB,
-            h: frame.h + 2. * GRAB,
+            x: left,
+            y: top,
+            w: (right - left).max(0.),
+            h: (bottom - top).max(0.),
         };
         covers(&above, reach)
     }
