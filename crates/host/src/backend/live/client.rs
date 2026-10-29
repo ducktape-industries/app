@@ -1102,8 +1102,9 @@ where
 async fn dial(rpc: &RpcClient, client: Weak<Inner>) -> Result<Arc<Conn>, Error> {
     let status = rpc.status().await.map_err(super::super::refused)?;
     let key = super::super::seated_key(&status.network).await?;
+    let carried_to = client.upgrade().and_then(|inner| inner.carried_to);
     let hello = Hello {
-        chain: status.genesis,
+        chain: carried_to.unwrap_or(status.genesis),
         scheme: Scheme::Ed25519,
         key,
     };
