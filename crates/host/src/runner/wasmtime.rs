@@ -11,8 +11,8 @@
 //!
 //! Compiled code is kept across launches as one file per code
 //! ([`code_file`]), mapped as it is (`Module::deserialize_file`): clean
-//! pages the OS shares and drops, where a decompressed copy (wasmtime's own
-//! cache) would be this process's, and the heap its read went through.
+//! pages the OS shares and drops. Where the OS will not map a file as code
+//! (a hardened runtime), the file is read into memory instead.
 //!
 //! The wasm side of a view is here and nowhere else in the host: its store,
 //! the panic hook it imports (`ducktape_view.panicked`) and the five

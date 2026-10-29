@@ -378,7 +378,7 @@ impl Render for PaneLayer {
         let views = layout
             .stacking()
             .into_iter()
-            .filter(|&index| !layout.filled || index == layout.focused)
+            .filter(|&index| !layout.covered(index, console))
             .enumerate()
             .filter_map(|(rank, index)| {
                 let view = self.views.get(&layout.panes[index].instance)?;

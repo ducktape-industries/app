@@ -572,3 +572,51 @@ fn a_half_narrower_than_the_window_allows_stays_on_the_desk() {
         );
     }
 }
+
+#[test]
+fn a_window_is_covered_only_where_the_windows_above_it_cover_it_and_its_grips() {
+    let pane = |program, z, x, y, w, h| Pane {
+        frame: Some(Frame { x, y, w, h }),
+        z,
+        ..Pane::new(program)
+    };
+    let layout = Layout::restored(
+        vec![
+            pane("harness", 1, 100., 100., 400., 300.),
+            pane("chat", 2, 50., 50., 300., 500.),
+            pane("telegram", 3, 340., 80., 600., 500.),
+        ],
+        2,
+        false,
+        Some(DESK),
+    );
+    assert!(
+        layout.covered(0, true),
+        "two windows above cover it between them"
+    );
+    assert!(!layout.covered(1, true));
+    assert!(!layout.covered(2, true), "nothing is above the top window");
+    assert!(
+        !layout.covered(0, false),
+        "a view's own window draws its pane"
+    );
+    let mut gap = layout.clone();
+    gap.panes[2].frame = Some(Frame {
+        x: 360.,
+        y: 80.,
+        w: 600.,
+        h: 500.,
+    });
+    assert!(!gap.covered(0, true), "a strip between them shows it");
+    let mut grips = layout.clone();
+    grips.panes[1].frame = Some(Frame {
+        x: 100.,
+        y: 50.,
+        w: 250.,
+        h: 500.,
+    });
+    assert!(!grips.covered(0, true), "its grips past its left edge show");
+    let filled = Layout::restored(layout.panes.clone(), 0, true, Some(DESK));
+    assert!(!filled.covered(0, true), "the window filling the desk");
+    assert!(filled.covered(1, true) && filled.covered(2, true));
+}

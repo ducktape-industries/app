@@ -160,6 +160,35 @@ impl Layout {
         self.filled && index == self.focused
     }
 
+    pub(crate) fn covered(&self, index: usize, on_desk: bool) -> bool {
+        match (self.filled, on_desk) {
+            (true, _) => index != self.focused,
+            (false, false) => false,
+            (false, true) => self.under_others(index),
+        }
+    }
+
+    fn under_others(&self, index: usize) -> bool {
+        let Some(frame) = self.panes.get(index).and_then(|pane| pane.frame) else {
+            return false;
+        };
+        let order = self.stacking();
+        let Some(rank) = order.iter().position(|&at| at == index) else {
+            return false;
+        };
+        let above: Vec<Frame> = order[rank + 1..]
+            .iter()
+            .filter_map(|&at| self.panes[at].frame)
+            .collect();
+        let reach = Frame {
+            x: frame.x - GRAB,
+            y: frame.y - GRAB,
+            w: frame.w + 2. * GRAB,
+            h: frame.h + 2. * GRAB,
+        };
+        covers(&above, reach)
+    }
+
     pub(crate) fn shown(&self) -> Option<&'static str> {
         self.panes
             .get(self.focused)
@@ -543,6 +572,35 @@ impl Layout {
         order.sort_by_key(|&index| self.panes[index].z);
         order
     }
+}
+
+fn covers(above: &[Frame], reach: Frame) -> bool {
+    let cuts = |low: f32, high: f32, sides: &dyn Fn(&Frame) -> [f32; 2]| {
+        let mut cuts: Vec<f32> = above
+            .iter()
+            .flat_map(sides)
+            .filter(|at| (low..high).contains(at))
+            .chain([low, high])
+            .collect();
+        cuts.sort_by(f32::total_cmp);
+        cuts.dedup();
+        cuts
+    };
+    let xs = cuts(reach.x, reach.x + reach.w, &|frame| {
+        [frame.x, frame.x + frame.w]
+    });
+    let ys = cuts(reach.y, reach.y + reach.h, &|frame| {
+        [frame.y, frame.y + frame.h]
+    });
+    xs.windows(2).all(|x| {
+        ys.windows(2).all(|y| {
+            let at = ((x[0] + x[1]) / 2., (y[0] + y[1]) / 2.);
+            above.iter().any(|frame| {
+                (frame.x..frame.x + frame.w).contains(&at.0)
+                    && (frame.y..frame.y + frame.h).contains(&at.1)
+            })
+        })
+    })
 }
 
 #[cfg(test)]

@@ -112,7 +112,7 @@ impl DeskSeats {
             for (index, pane) in views {
                 let body = view_body(*on_desk, layout, index);
                 let window = window.map(|window| (window, body, in_front));
-                let covered = layout.filled && index != layout.focused;
+                let covered = layout.covered(index, *on_desk);
                 let placed = Placed {
                     hidden: placed.hidden || covered,
                     ..*placed
