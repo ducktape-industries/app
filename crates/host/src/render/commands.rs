@@ -14,11 +14,11 @@ pub(super) enum ScrollRequest {
     End,
 }
 
-pub(super) fn walk_authored_paths<'a>(
-    node: &'a wire::Node,
+pub(super) fn walk_authored_paths(
+    node: &wire::Node,
     row: Option<usize>,
     path: &mut AuthoredPath,
-    visit: &mut impl FnMut(&'a wire::Node, &AuthoredPath),
+    visit: &mut impl FnMut(&wire::Node, &AuthoredPath),
 ) {
     let entered_scope = crate::render::enter_scope(node, row, path);
     visit(node, path);
@@ -227,7 +227,7 @@ impl ViewTree {
                     .entry(target.to_vec())
                     .or_insert_with(|| (kind, cx.focus_handle()));
                 handle.focus(window, cx);
-                cx.notify();
+                self.touch(target, cx);
                 return Ok(());
             }
         }
@@ -270,7 +270,7 @@ impl ViewTree {
             next.x.clamp(-maximum.x, px(0.0)),
             next.y.clamp(-maximum.y, px(0.0)),
         ));
-        cx.notify();
+        self.touch(target, cx);
         Ok(())
     }
 }

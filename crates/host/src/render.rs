@@ -34,6 +34,7 @@ pub(crate) fn host_clock_micros(now: rt::time::Instant) -> u64 {
 mod accessibility;
 mod anchored;
 pub mod av;
+mod boundary;
 pub mod call;
 mod canvas;
 mod commands;
@@ -42,7 +43,6 @@ mod frame;
 mod inputs;
 mod inspect;
 mod interactivity;
-mod island;
 mod layout;
 mod page_motion;
 mod picture_resources;
@@ -336,8 +336,8 @@ pub struct ViewTree {
     /// The drawn node's place in its list's set, for `view_aria`: set on
     /// entering a list's row, cleared on entering any other node.
     row: Option<(usize, usize)>,
-    /// The document order the next rich paragraph registers for selection.
-    selection_order: std::rc::Rc<std::cell::Cell<u64>>,
+    order_base: u64,
+    walked: u64,
     /// Whether the node being drawn sits inside a control or a list marker
     /// (`keeps_words_unselected`): its words are a label or a marker, not
     /// text to read, and stay out of the window's text selection.
@@ -390,12 +390,7 @@ pub struct ViewTree {
     scrolls: HashMap<AuthoredPath, ScrollHandle>,
     /// Under touch, what takes a sideways drag itself (`sideways.rs`).
     sideways: sideways::Sideways,
-    /// The identified nodes this render claims as a composite's active
-    /// descendant, and those already scrolled into view: a claim that moves
-    /// onto a node scrolls the plain scroller around it to it, once.
-    claiming: std::collections::HashSet<AuthoredPath>,
     revealed: std::collections::HashSet<AuthoredPath>,
-    composites: Vec<(AuthoredPath, FocusHandle)>,
     focused: Option<FocusHandle>,
     pressed_at: Option<accessibility::PressedAt>,
     uniform_lists: HashMap<AuthoredPath, UniformListHostState>,
@@ -445,15 +440,13 @@ pub struct ViewTree {
     trace_revision: u64,
     portal: Option<deferred::Portal>,
     tip: Option<tips::Tip>,
-    islands: HashMap<AuthoredPath, Entity<island::Island>>,
-    islands_drawn: std::collections::HashSet<AuthoredPath>,
-    within: bool,
-    walking: bool,
-    parent: Option<island::Parent>,
-    below: Option<island::Parent>,
-    marker: Option<Entity<island::Marker>>,
-    pictures_moved: bool,
-    evictions_seen: u64,
+    boundaries: HashMap<AuthoredPath, Entity<boundary::Boundary>>,
+    places: HashMap<AuthoredPath, boundary::Place>,
+    owned: HashMap<AuthoredPath, boundary::Owned>,
+    owner: AuthoredPath,
+    drawing: Option<AuthoredPath>,
+    selection_seen: Option<pointer::Selection>,
+    pinned_as: Option<gpui_kit::EntityId>,
     #[cfg(test)]
     renders: u64,
     #[cfg(test)]
@@ -490,6 +483,7 @@ impl ViewTree {
     pub fn new(tree: impl Into<Tree>) -> Self {
         let Tree { root, styles } = tree.into();
         let page = page_motion::shown(&root);
+        let places = boundary::places(&root);
         Self {
             activation: Default::default(),
             keys_grant: false,
@@ -503,9 +497,9 @@ impl ViewTree {
             authored_path: Vec::new(),
             scrolls: HashMap::new(),
             sideways: Default::default(),
-            claiming: Default::default(),
+
             revealed: Default::default(),
-            composites: Vec::new(),
+
             focused: None,
             pressed_at: None,
             uniform_lists: HashMap::new(),
@@ -538,7 +532,8 @@ impl ViewTree {
             render_index: 0,
             next_row: None,
             row: None,
-            selection_order: Default::default(),
+            order_base: 0,
+            walked: 0,
             unselected: false,
             text_scale: None,
             perf_key: None,
@@ -546,15 +541,13 @@ impl ViewTree {
             trace_revision: 0,
             portal: Some(Default::default()),
             tip: None,
-            islands: Default::default(),
-            islands_drawn: Default::default(),
-            within: false,
-            walking: false,
-            parent: None,
-            below: None,
-            marker: None,
-            pictures_moved: false,
-            evictions_seen: 0,
+            boundaries: HashMap::new(),
+            places,
+            owned: HashMap::new(),
+            owner: Vec::new(),
+            drawing: None,
+            selection_seen: None,
+            pinned_as: None,
             #[cfg(test)]
             renders: 0,
             #[cfg(test)]
@@ -649,14 +642,8 @@ impl ViewTree {
         // function the stack of ALL its arms at once — inlined bodies here
         // once cost 570 KiB a level and overflowed the main thread at a depth
         // of fourteen.
+        self.walked += 1;
         self.row = self.next_row.take();
-        let parent = self.parent.take();
-        self.below = match (node, &parent) {
-            (wire::Node::Container(view_wire::ContainerNode { style, .. }), Some(parent)) => {
-                Some(parent.below(self.style(*style)))
-            }
-            _ => None,
-        };
         let index = self.row.map(|(position, _)| position - 1);
         let place = self.render_index;
         let entered_scope = enter_scope(node, index, &mut self.authored_path);
@@ -668,6 +655,13 @@ impl ViewTree {
         // paragraph's place in the selection) survives both.
         let outer_index = entered_scope.then(|| std::mem::take(&mut self.render_index));
         let outer_unselected = self.unselected;
+        if let Some(index) = outer_index
+            && let Some(element) = self.embed(index, outer_unselected, window, cx)
+        {
+            self.authored_path.pop();
+            self.render_index = index;
+            return element;
+        }
         let outer_pressed_at = self.pressed_at.take();
         let outer_tip_source = self.tip_source.take();
         self.unselected |= node
@@ -727,10 +721,6 @@ impl ViewTree {
         let element = match entered_scope && cx.has_global::<crate::ax::shown::Views>() {
             true => crate::ax::shown::recorded(element, cx.entity_id(), &self.authored_path),
             false => element,
-        };
-        let element = match parent.filter(|_| entered_scope && self.walking) {
-            Some(parent) => self.island(node, &parent, element, window, cx),
-            None => element,
         };
         if entered_scope {
             self.authored_path.pop();
@@ -830,42 +820,21 @@ impl Render for ViewTree {
         self.authored_path.clear();
         self.render_index = 0;
         self.text_scale = crate::session::text_scale(cx);
-        self.sideways.clear();
-        self.composites.clear();
-        self.focused = window.focused(cx);
-        self.within = window.view_dirty_only_within(cx.entity_id());
+        let focused = window.focused(cx);
+        let focus_moved = self.focused != focused;
+        self.focused = focused;
         if let Some(portal) = &self.portal {
             portal.borrow_mut().clear();
         }
         cx.emit(Drawn);
-        // a linked text the last render did not draw is gone
-        self.links
-            .retain(|_, links| std::mem::take(&mut links.drawn));
-        // a claim the last render did not make is revealed again if it comes back
-        let claimed = std::mem::take(&mut self.claiming);
-        self.revealed.retain(|path| claimed.contains(path));
-        // Paragraph selection order starts at a base unique to this view (its
-        // entity id in the high 32 bits) and restarts there every render, so
-        // paragraphs keep stable numbers and two views never interleave.
-        self.selection_order
-            .set((cx.entity_id().as_u64() & u64::from(u32::MAX)) << 32);
+        self.order_base = (cx.entity_id().as_u64() & u64::from(u32::MAX)) << 32;
+        self.settle(focus_moved, window, cx);
         if let Some((entry, opener)) = self.opener.take() {
             commands::dialog_exit(&entry, opener, window, cx);
         }
         // drawn in place: nothing in the walk reads `self.root`
         let root = std::mem::replace(&mut self.root, wire::Node::empty());
-        self.walking = true;
-        self.parent = Some(island::Parent::root());
         let node = self.node(&root, window, cx);
-        self.walking = false;
-        let evictions = self.images.borrow().evictions();
-        if std::mem::replace(&mut self.evictions_seen, evictions) != evictions {
-            for island in self.islands.values() {
-                window.invalidate_view_now(island.entity_id());
-            }
-        }
-        let drawn = std::mem::take(&mut self.islands_drawn);
-        self.islands.retain(|path, _| drawn.contains(path));
         self.root = root;
         let sheet = match self.sheet_layer.take() {
             Some(sheet) => {
@@ -886,10 +855,6 @@ impl Render for ViewTree {
             });
         }
         let tip = self.tip_element(cx);
-        let marker = self
-            .marker
-            .get_or_insert_with(|| cx.new(|_| island::Marker))
-            .clone();
         // Host-owned clip box around the view root (view style never
         // reaches it): the pane's mask, which the view's layer (its
         // tooltips and deferred draws) is fitted and clipped to.
@@ -913,7 +878,6 @@ impl Render for ViewTree {
                     .clone()
                     .map(|portal| deferred::Portaled(portal, tip)),
             )
-            .child(marker)
             .into_any_element()
     }
 }

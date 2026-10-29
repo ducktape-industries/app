@@ -29,7 +29,7 @@ pub struct Rasters {
     /// The first refusal is logged; later ones are the same story.
     refused: bool,
     reading: HashMap<u64, Reading>,
-    evictions: u64,
+    pinned: HashMap<gpui_kit::EntityId, std::collections::HashSet<u64>>,
 }
 
 /// [`Rasters`] as the seat's trees share it.
@@ -64,8 +64,12 @@ impl Rasters {
         self.bytes
     }
 
-    pub(super) fn evictions(&self) -> u64 {
-        self.evictions
+    pub(super) fn pin(&mut self, tree: gpui_kit::EntityId, hashes: std::collections::HashSet<u64>) {
+        self.pinned.insert(tree, hashes);
+    }
+
+    pub(super) fn unpin(&mut self, tree: gpui_kit::EntityId) {
+        self.pinned.remove(&tree);
     }
 
     /// A new frame was adopted: what the last one drew may now be evicted.
@@ -120,7 +124,9 @@ impl Rasters {
         let budget = crate::backend::memory_bounds().picture_bytes;
         while !cache_fits(self.held.len(), self.bytes, additional, budget) {
             let Some(hash) = (self.held.iter())
-                .filter(|(_, (_, drawn))| *drawn < self.frame)
+                .filter(|(hash, (_, drawn))| {
+                    *drawn < self.frame && !self.pinned.values().any(|held| held.contains(*hash))
+                })
                 .min_by_key(|(_, (_, drawn))| *drawn)
                 .map(|(hash, _)| *hash)
             else {
@@ -128,7 +134,6 @@ impl Rasters {
             };
             if let Some((image, _)) = self.held.remove(&hash) {
                 self.bytes -= raster_len(&image);
-                self.evictions += 1;
                 cx.drop_image(image, window.as_deref_mut());
             }
         }
@@ -154,14 +159,7 @@ impl Rasters {
     fn drawn(&mut self, hash: u64) -> Option<Arc<RenderImage>> {
         let (image, drawn) = self.held.get_mut(&hash)?;
         *drawn = self.frame;
-        super::island::note(|journal| journal.pictures.push(hash));
         Some(image.clone())
-    }
-
-    pub(super) fn stamp(&mut self, hash: u64) {
-        if let Some((_, drawn)) = self.held.get_mut(&hash) {
-            *drawn = self.frame;
-        }
     }
 
     fn landed(&mut self, hash: u64, image: RenderImage, cx: &mut App) {
@@ -357,6 +355,7 @@ impl ViewTree {
         let data = data
             .as_ref()
             .or_else(|| pictures.raster.get(hash).map(|data| &**data));
+        self.owned().pictures.insert(*hash);
         let full = data.is_some_and(|data| !self.remember_image(*hash, data, Some(window), cx));
         let mut element = div();
         *element.style() = Arc::unwrap_or_clone(self.style(*style));
@@ -373,6 +372,7 @@ impl ViewTree {
             Some(wire::ImageData::Blobs(ids)) => {
                 let fit = raster_fit(element.style(), image_style.object_fit, window);
                 let key = raster_key(*hash, fit);
+                self.owned().pictures.insert(key);
                 let state = match self.read_picture(key, ids, fit, cx) {
                     Shown::Drawn(image) => {
                         element = with_raster(element, image, image_style);
@@ -470,7 +470,7 @@ impl ViewTree {
                 );
             }
         }
-        cx.notify();
+        self.touch_picture(hash, cx);
     }
 
     /// An Image's or Svg's box as the view styled and wired it; its role

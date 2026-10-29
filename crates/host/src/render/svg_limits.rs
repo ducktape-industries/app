@@ -55,24 +55,6 @@ enum Raster {
     Image(Arc<Image>),
 }
 
-#[derive(Clone)]
-pub(super) struct Stamped(Raster);
-
-pub(super) fn stamp(window: &Window, drawn: &[Stamped], cx: &mut App) {
-    if drawn.is_empty() {
-        return;
-    }
-    let ledger = window_ledger(window.window_handle().window_id(), cx);
-    let mut ledger = ledger.borrow_mut();
-    for Stamped(raster) in drawn {
-        ledger.tick += 1;
-        let tick = ledger.tick;
-        if let Some(held) = ledger.rasters.get_mut(raster) {
-            held.drawn = tick;
-        }
-    }
-}
-
 struct Placed {
     image: Arc<RenderImage>,
     origin: Point<f32>,
@@ -96,7 +78,6 @@ struct WindowSvgLedger {
 impl WindowSvgLedger {
     fn drew(&mut self, raster: &Raster, pin: bool) -> bool {
         self.tick += 1;
-        super::island::note(|journal| journal.glyphs.push(Stamped(raster.clone())));
         let Some(held) = self.rasters.get_mut(raster) else {
             return false;
         };

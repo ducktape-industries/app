@@ -220,15 +220,13 @@ impl ViewTree {
             }
             None => return,
         };
-        super::island::note(|journal| journal.composites.push((path.clone(), handle.clone())));
-        self.composites.push((path, handle));
+        self.owned().composites.push((path, handle));
     }
 
     fn claim_counts(&self) -> bool {
         let path = &self.authored_path;
-        let owner = self
-            .composites
-            .iter()
+        let owner = (self.owned.values())
+            .flat_map(|owned| &owned.composites)
             .filter(|(at, _)| path.starts_with(at))
             .max_by_key(|(at, _)| at.len());
         owner.is_none_or(|(_, handle)| self.focused.as_ref() == Some(handle))
@@ -346,8 +344,8 @@ impl ViewTree {
                 self.claimed.push(self.authored_path.clone());
             }
             if node.identity().is_some() {
-                self.claiming.insert(self.authored_path.clone());
-                super::island::note(|journal| journal.claims.push(self.authored_path.clone()));
+                let path = self.authored_path.clone();
+                self.owned().claims.insert(path);
             }
         }
         element = crate::a11y::Patch {

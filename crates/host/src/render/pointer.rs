@@ -208,7 +208,7 @@ struct Spot {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-struct Selection {
+pub(super) struct Selection {
     scope: ScopeKey,
     anchor: Spot,
     cursor: Spot,
@@ -887,6 +887,21 @@ pub fn region_at(
         ScopeKey::Pane(tree) => (kind, *tree, None),
         ScopeKey::Node(key) => (kind, key.tree, Some(key.path.clone())),
     })
+}
+
+impl Selection {
+    pub(super) fn scope_path(&self) -> Option<AuthoredPath> {
+        match &self.scope {
+            ScopeKey::Pane(_) => None,
+            ScopeKey::Node(key) => Some(key.path.clone()),
+        }
+    }
+}
+
+pub(super) fn painted_selection(tree: EntityId, window: &Window, cx: &App) -> Option<Selection> {
+    let router = router(window, cx)?;
+    let selection = router.borrow().selection.clone()?;
+    (selection.scope.tree() == tree).then_some(selection)
 }
 
 fn router(window: &Window, cx: &App) -> Option<Rc<RefCell<Router>>> {

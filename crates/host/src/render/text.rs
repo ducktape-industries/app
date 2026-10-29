@@ -64,7 +64,7 @@ pub(super) struct RichParagraph {
     pub(super) active_handle:
         std::rc::Rc<std::cell::RefCell<Option<gpui_kit::base::TextSelectionHandle>>>,
     pub(super) selection: std::rc::Rc<std::cell::RefCell<Option<std::ops::Range<usize>>>>,
-    pub(super) order: std::rc::Rc<std::cell::Cell<u64>>,
+    pub(super) order: u64,
     pub(super) participant: Option<u64>,
     pub(super) tip_spans: Vec<std::ops::Range<usize>>,
 }
@@ -106,8 +106,7 @@ impl Element for RichParagraph {
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
         self.content.prepaint(window, cx);
         let clip = window.content_mask().bounds;
-        let order = self.order.get();
-        self.order.set(order + 1);
+        let order = self.order;
         self.participant = super::pointer::register(
             &self.id,
             order,
@@ -355,7 +354,7 @@ impl ViewTree {
             layout,
             active_handle: Default::default(),
             selection: selection_range,
-            order: self.selection_order.clone(),
+            order: self.order(),
             participant: None,
             tip_spans,
         }
@@ -485,7 +484,7 @@ impl ViewTree {
             layout,
             active_handle: Default::default(),
             selection: selection_range,
-            order: self.selection_order.clone(),
+            order: self.order(),
             participant: None,
             tip_spans,
         }

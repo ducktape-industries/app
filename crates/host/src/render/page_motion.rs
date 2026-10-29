@@ -207,7 +207,7 @@ impl ViewTree {
             speed,
             back: false,
         });
-        cx.notify();
+        self.touch_page(cx);
         true
     }
 
@@ -268,7 +268,7 @@ impl ViewTree {
         let Some(finger) = self.finger.take() else {
             return;
         };
-        cx.notify();
+        self.touch_page(cx);
         // no travel: already in place, nothing to slide back
         let Some(under) = self.kept_under().filter(|_| finger.progress > 0.) else {
             return;

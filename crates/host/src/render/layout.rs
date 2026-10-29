@@ -23,7 +23,6 @@ impl ViewTree {
             unreachable!()
         };
         let style = self.style(*style);
-        let below = self.below.take();
         let mut element = div();
         *element.style() = (*style).clone();
         crate::fonts::refine_fallbacks(element.style());
@@ -48,7 +47,6 @@ impl ViewTree {
             // it, and gpui keeps what it files under those ids
             self.render_index += 1;
             for child in children {
-                self.parent = below.clone();
                 element = element.child(self.node(child, window, cx));
             }
             return element.into_any_element();
@@ -108,7 +106,6 @@ impl ViewTree {
             element = element.child(super::interactivity::long_press(handler, follows, cx));
         }
         for child in children {
-            self.parent = below.clone();
             element = element.child(self.node(child, window, cx));
         }
         // a view's scroller shows its vertical bar: the bar is absolute, over
@@ -154,7 +151,7 @@ impl ViewTree {
             move |bounds, _, cx| {
                 let _ = weak.update(cx, |this, cx| {
                     if this.revealed.insert(route.clone()) && this.reveal(&route, bounds) {
-                        cx.notify();
+                        this.touch(&route, cx);
                     }
                 });
             },

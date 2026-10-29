@@ -249,7 +249,7 @@ impl ViewTree {
                         this.activate();
                         cx.emit(wire::Event::Message(message));
                     }
-                    cx.notify();
+                    this.touch(&released, cx);
                 };
             let (touched, dragging, ended) = (path.clone(), view.clone(), finish.clone());
             let touch_capture = canvas(
@@ -281,7 +281,7 @@ impl ViewTree {
                                 }
                                 TouchPhase::Moved => {
                                     if state.drag_to(touch, event.position.y, highest, fitted) {
-                                        cx.notify();
+                                        this.touch(&touched, cx);
                                     }
                                 }
                                 TouchPhase::Ended => {
@@ -338,7 +338,7 @@ impl ViewTree {
                                 return;
                             };
                             if state.drag_to(DragInput::Mouse, event.position.y, highest, fitted) {
-                                cx.notify();
+                                this.touch(&moved, cx);
                             }
                         });
                     });

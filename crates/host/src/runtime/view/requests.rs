@@ -491,6 +491,7 @@ impl View {
                 let inherits = frame.root.is_none();
                 let mut previous = self.frame.root.take();
                 let mut accepted = true;
+                self.touched.follow(&frame);
                 let merging = perf::time(key, "merge");
                 let merged = merge(&mut previous, &mut frame, &self.styles)
                     .map_err(|refused| refused.to_string());

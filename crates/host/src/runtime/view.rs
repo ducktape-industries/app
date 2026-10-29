@@ -186,6 +186,7 @@ pub(super) struct View {
     /// Bumped when `frame.root` changes: the widget rebuilds when it sees a
     /// number it has not rendered.
     pub frame_rev: u64,
+    pub touched: Touched,
     /// What the view built for tooltip routes since the seat last took
     /// them, each with the table of the frame it came in: for the tree the
     /// seat draws, which keeps them by route.
@@ -365,6 +366,108 @@ pub(super) async fn next(landing: &async_channel::Receiver<Landed>) -> Landed {
             "the instance stopped before it answered".into(),
         ))
     })
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Touched {
+    Whole,
+    At(Vec<Vec<u32>>),
+}
+
+impl Default for Touched {
+    fn default() -> Self {
+        Self::At(Vec::new())
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Shift {
+    Insert(u32),
+    Remove(u32),
+    Move(u32, u32),
+}
+
+impl Shift {
+    fn of(self, index: u32) -> Option<u32> {
+        match self {
+            Self::Insert(at) => Some(if index >= at { index + 1 } else { index }),
+            Self::Remove(at) => match index.cmp(&at) {
+                std::cmp::Ordering::Less => Some(index),
+                std::cmp::Ordering::Equal => None,
+                std::cmp::Ordering::Greater => Some(index - 1),
+            },
+            Self::Move(from, to) => {
+                if index == from {
+                    return Some(to);
+                }
+                let out = if index > from { index - 1 } else { index };
+                Some(if out >= to { out + 1 } else { out })
+            }
+        }
+    }
+}
+
+impl Touched {
+    pub(super) fn follow(&mut self, frame: &wire::Frame) {
+        if frame.unchanged {
+            return;
+        }
+        let Self::At(paths) = self else {
+            return;
+        };
+        if frame.root.is_some() {
+            *self = Self::Whole;
+            return;
+        }
+        for patch in &frame.patches {
+            let (at, shift) = match patch {
+                wire::Patch::Replace { path, .. } => {
+                    for held in paths.iter_mut() {
+                        if held.len() > path.len() && held.starts_with(path) {
+                            held.truncate(path.len());
+                        }
+                    }
+                    (path, None)
+                }
+                wire::Patch::Props { path, .. } => (path, None),
+                wire::Patch::Insert { path, index, .. } => (path, Some(Shift::Insert(*index))),
+                wire::Patch::Remove { path, index } => (path, Some(Shift::Remove(*index))),
+                wire::Patch::Move { path, from, to } => (path, Some(Shift::Move(*from, *to))),
+            };
+            if let Some(shift) = shift {
+                let depth = at.len();
+                for held in paths.iter_mut() {
+                    if held.len() > depth && held.starts_with(at) {
+                        match shift.of(held[depth]) {
+                            Some(index) => held[depth] = index,
+                            None => held.truncate(depth),
+                        }
+                    }
+                }
+            }
+            paths.push(at.clone());
+        }
+        paths.sort();
+        paths.dedup();
+    }
+
+    pub fn under(self, index: u32) -> Self {
+        match self {
+            Self::Whole => Self::Whole,
+            Self::At(paths) => Self::At(
+                paths
+                    .into_iter()
+                    .map(|path| std::iter::once(index).chain(path).collect())
+                    .collect(),
+            ),
+        }
+    }
+}
+
+impl View {
+    pub fn take_touched(&mut self) -> Touched {
+        std::mem::take(&mut self.touched)
+    }
 }
 
 /// One `view_perf` line as an installed instance leaves: a swap drops the

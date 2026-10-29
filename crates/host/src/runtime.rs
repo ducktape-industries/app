@@ -74,6 +74,7 @@ use seat::{
     Load, LoadTiming, Loaded, Mounted, Registry, Slot, Unloaded, ViewCode, log_source, queue,
     registry, view_override,
 };
+pub use view::Touched;
 use view::{Redraw, View};
 
 #[cfg(test)]

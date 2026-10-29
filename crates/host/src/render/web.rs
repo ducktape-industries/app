@@ -221,7 +221,7 @@ impl ViewTree {
                     let shuts = cx.listener(move |tree, _: &gpui_kit::ClickEvent, _, cx| {
                         cx.stop_propagation();
                         tree.webs.shut_inline(key.clone());
-                        cx.notify();
+                        tree.touch(&key.0, cx);
                     });
                     let close = div()
                         .id(host_id(format!("artifact-close-{id:?}")))
@@ -259,7 +259,8 @@ impl ViewTree {
         follow_the_app(cx);
         let key = key(&self.authored_path, node).expect("a web piece");
         if !self.webs.pages.contains_key(&key) {
-            let piece = open(address, on_state, follows, self.perf_key, window, cx);
+            let path = self.authored_path.clone();
+            let piece = open(address, on_state, follows, self.perf_key, path, window, cx);
             self.webs.pages.insert(key.clone(), piece);
         }
         let piece = self.webs.pages.get_mut(&key).expect("made above");
@@ -291,6 +292,7 @@ fn open(
     on_state: Option<u32>,
     follows: bool,
     key: Option<crate::perf::Key>,
+    path: AuthoredPath,
     window: &mut Window,
     cx: &mut Context<ViewTree>,
 ) -> Piece {
@@ -302,26 +304,29 @@ fn open(
     let height = std::rc::Rc::new(std::cell::Cell::new(None));
     let answered = std::cell::Cell::new(false);
     let (heard, measured) = (route.clone(), height.clone());
-    let state = cx.subscribe(&page, move |_, _, state: &ducktape_web::PageState, cx| {
-        let moved_on = held.borrow().0 != state.url;
-        let lands_elsewhere = moved_on && !state.url.is_empty();
-        if lands_elsewhere {
-            *held.borrow_mut() = (
-                state.url.clone(),
-                crate::runtime::artifact::hold(&state.url),
-            );
-        }
-        let resized = measured.replace(state.height) != state.height;
-        let answer_moved = answered.replace(state.failed()) != state.failed();
-        let redraws = resized || answer_moved;
-        if redraws {
-            cx.notify();
-        }
-        if let Some(handler) = heard.get() {
-            let state = told(state);
-            cx.emit(wire::Event::Web { handler, state });
-        }
-    });
+    let state = cx.subscribe(
+        &page,
+        move |tree, _, state: &ducktape_web::PageState, cx| {
+            let moved_on = held.borrow().0 != state.url;
+            let lands_elsewhere = moved_on && !state.url.is_empty();
+            if lands_elsewhere {
+                *held.borrow_mut() = (
+                    state.url.clone(),
+                    crate::runtime::artifact::hold(&state.url),
+                );
+            }
+            let resized = measured.replace(state.height) != state.height;
+            let answer_moved = answered.replace(state.failed()) != state.failed();
+            let redraws = resized || answer_moved;
+            if redraws {
+                tree.touch(&path, cx);
+            }
+            if let Some(handler) = heard.get() {
+                let state = told(state);
+                cx.emit(wire::Event::Web { handler, state });
+            }
+        },
+    );
     let leave = cx.subscribe(&page, |_, _, leave: &ducktape_web::Leave, cx| {
         cx.emit(Opened(leave.0.clone()))
     });

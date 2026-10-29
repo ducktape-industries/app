@@ -54,6 +54,7 @@ impl ViewTree {
         else {
             unreachable!()
         };
+        let orders = self.row_orders((*range_start..).zip(children.iter()));
         let key = path.clone();
         let scope = native_id(id);
         let native_alignment = match alignment {
@@ -122,6 +123,7 @@ impl ViewTree {
         let state = list.state.clone();
         let weak = cx.entity().downgrade();
         let render_key = key.clone();
+        let owner = self.owner.clone();
         let request_route = *request_handler;
         let native = gpui_kit::list(state.clone(), move |index, window, cx| {
             weak.update(cx, |this, cx| {
@@ -131,7 +133,9 @@ impl ViewTree {
                 if let Some(row) = row {
                     let parent = std::mem::replace(&mut this.authored_path, render_key.clone());
                     this.next_row = Some((index + 1, count));
-                    let element = this.node(&row, window, cx);
+                    let element = this.as_owner(&owner, |this| {
+                        this.in_row(&orders, index, |this| this.node(&row, window, cx))
+                    });
                     this.authored_path = parent;
                     return element;
                 }

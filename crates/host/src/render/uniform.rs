@@ -177,6 +177,7 @@ impl ViewTree {
             unreachable!()
         };
         let count = *count;
+        let orders = self.row_orders(indices.iter().map(|index| *index as usize).zip(children));
         let state = self
             .uniform_lists
             .entry(path.clone())
@@ -224,6 +225,7 @@ impl ViewTree {
         }
 
         let list_path = path.clone();
+        let owner = self.owner.clone();
         let weak = cx.entity().downgrade();
         let mut list =
             gpui_kit::uniform_list(native_id.clone(), count, move |range, window, app| {
@@ -242,17 +244,21 @@ impl ViewTree {
                         })
                         .unwrap_or_default();
                     let parent = std::mem::replace(&mut tree.authored_path, list_path.clone());
-                    let elements = range
-                        .clone()
-                        .zip(rows)
-                        .map(|(index, row)| {
-                            row.map(|row| {
-                                tree.next_row = Some((index + 1, count));
-                                tree.node(&row, window, cx)
+                    let elements = tree.as_owner(&owner, |tree| {
+                        range
+                            .clone()
+                            .zip(rows)
+                            .map(|(index, row)| {
+                                row.map(|row| {
+                                    tree.next_row = Some((index + 1, count));
+                                    tree.in_row(&orders, index, |tree| tree.node(&row, window, cx))
+                                })
+                                .unwrap_or_else(|| {
+                                    div().h(px(PLACEHOLDER_HEIGHT)).into_any_element()
+                                })
                             })
-                            .unwrap_or_else(|| div().h(px(PLACEHOLDER_HEIGHT)).into_any_element())
-                        })
-                        .collect();
+                            .collect()
+                    });
                     tree.authored_path = parent;
                     elements
                 })
@@ -295,6 +301,6 @@ impl ViewTree {
             .as_deref()
             .unwrap_or(wire::Interactivity::none());
         let list = self.view_aria(list, node, interactivity, cx);
-        beside_its_bar(room, list, &native_id, &scroll, cx.entity_id()).into_any_element()
+        beside_its_bar(room, list, &native_id, &scroll, self.drawing_id(cx)).into_any_element()
     }
 }

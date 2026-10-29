@@ -944,7 +944,8 @@ impl Seat {
                 .is_some_and(|alive| Arc::ptr_eq(alive, &view.alive));
         let fresh = (!same || self.revision != view.frame_rev).then(|| {
             let (tree, pictures) = view.drawn();
-            (native_root(tree), pictures, view.frame_rev)
+            let touched = view.take_touched().under(0);
+            (native_root(tree), pictures, view.frame_rev, touched)
         });
         let adopt = (!same).then(|| {
             (
@@ -992,7 +993,7 @@ impl Seat {
             self.min_width = min_width;
             cx.notify();
         }
-        if let Some((root, pictures, rev)) = fresh {
+        if let Some((root, pictures, rev, touched)) = fresh {
             let _replacing = crate::perf::time(key, "replace");
             self.revision = rev;
             match (&self.tree, adopt) {
@@ -1002,7 +1003,7 @@ impl Seat {
                     tree.set_pictures(pictures);
                     tree.set_pressed(pressed);
                     tree.set_trace_frame(rev);
-                    tree.replace(root, &asked, cx)
+                    tree.replace_touched(root, &asked, touched, cx)
                 }),
                 (_, adopt) => {
                     self.mount(root, pictures, generation, key, adopt, cx);

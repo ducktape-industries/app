@@ -80,7 +80,7 @@ wasmtime = "=48.0.7"
 # longbridge gpui-mobile's Android half with its one line changed, vendored in
 # the gpui-pre fork at the [patch.crates-io] rev below (not on crates.io) ---
 ducktape-gpui-ios = { path = "vendor/gpui-ios" }
-gpui-pre-mobile = { git = "duck://duckpond-725bcad1/forge/gpui-pre", rev = "1c9b8a31c430e6e7763a4ef0c9e349fd2d2f0bee", default-features = false }
+gpui-pre-mobile = { git = "duck://duckpond-725bcad1/forge/gpui-pre", rev = "c849e574f70a36d8b8f47985dde69bc229bdd243", default-features = false }
 libc = "0.2"
 rpassword = "7"
 
@@ -220,17 +220,17 @@ p256 = "0.13"
 programs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "da1358ecde6d390f65269bcca734ec4acf800e17", package = "programs" }
 
 [patch.crates-io]
-gpui-pre-wgpu = { git = "duck://duckpond-725bcad1/forge/gpui-pre", rev = "1c9b8a31c430e6e7763a4ef0c9e349fd2d2f0bee" }
-gpui-pre-scheduler = { git = "duck://duckpond-725bcad1/forge/gpui-pre", rev = "1c9b8a31c430e6e7763a4ef0c9e349fd2d2f0bee" }
-gpui-pre = { git = "duck://duckpond-725bcad1/forge/gpui-pre", rev = "1c9b8a31c430e6e7763a4ef0c9e349fd2d2f0bee" }
+gpui-pre-wgpu = { git = "duck://duckpond-725bcad1/forge/gpui-pre", rev = "c849e574f70a36d8b8f47985dde69bc229bdd243" }
+gpui-pre-scheduler = { git = "duck://duckpond-725bcad1/forge/gpui-pre", rev = "c849e574f70a36d8b8f47985dde69bc229bdd243" }
+gpui-pre = { git = "duck://duckpond-725bcad1/forge/gpui-pre", rev = "c849e574f70a36d8b8f47985dde69bc229bdd243" }
 # gpui-kit 0.7.3 vendored in the fork with a `multithreaded` feature (default on), so a
 # wasm build can leave gpui-pre-web single-threaded on stable
-gpui-kit = { git = "duck://duckpond-725bcad1/forge/gpui-pre", rev = "1c9b8a31c430e6e7763a4ef0c9e349fd2d2f0bee" }
-gpui-pre-linux = { git = "duck://duckpond-725bcad1/forge/gpui-pre", rev = "1c9b8a31c430e6e7763a4ef0c9e349fd2d2f0bee" }
+gpui-kit = { git = "duck://duckpond-725bcad1/forge/gpui-pre", rev = "c849e574f70a36d8b8f47985dde69bc229bdd243" }
+gpui-pre-linux = { git = "duck://duckpond-725bcad1/forge/gpui-pre", rev = "c849e574f70a36d8b8f47985dde69bc229bdd243" }
 gpui-pre-macos = { path = "vendor/gpui-macos" }
 # the X11 input-method client gpui-pre-linux uses, vendored in the fork: it decodes
 # Hangul and Chinese from ibus and drops (does not panic on) text it cannot decode
-zed-xim = { git = "duck://duckpond-725bcad1/forge/gpui-pre", rev = "1c9b8a31c430e6e7763a4ef0c9e349fd2d2f0bee" }
+zed-xim = { git = "duck://duckpond-725bcad1/forge/gpui-pre", rev = "c849e574f70a36d8b8f47985dde69bc229bdd243" }
 
 [patch."https://github.com/ducktape-industries/ducktape"]
 abi = { git = "duck://duckpond-725bcad1/forge/core", rev = "b22e7d0647a5067ed0da88b34f9c2d3c918bd77a" }
@@ -238,7 +238,7 @@ blob = { git = "duck://duckpond-725bcad1/forge/core", rev = "b22e7d0647a5067ed0d
 keyscheme = { git = "duck://duckpond-725bcad1/forge/core", rev = "b22e7d0647a5067ed0da88b34f9c2d3c918bd77a" }
 
 [patch."https://github.com/ducktape-industries/gpui-pre"]
-gpui-pre = { git = "duck://duckpond-725bcad1/forge/gpui-pre", rev = "1c9b8a31c430e6e7763a4ef0c9e349fd2d2f0bee" }
+gpui-pre = { git = "duck://duckpond-725bcad1/forge/gpui-pre", rev = "c849e574f70a36d8b8f47985dde69bc229bdd243" }
 
 # Symbols are a fifth of the binary and nothing at run time reads them.
 [profile.release]

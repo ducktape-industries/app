@@ -23,8 +23,6 @@ pub struct Links {
     pub focus: FocusHandle,
     pub picked: Rc<Cell<usize>>,
     pub down: Down,
-    /// Set by the render that draws it; a render that does not drops it.
-    pub drawn: bool,
 }
 
 pub(super) type Press = Rc<dyn Fn(usize, &mut App)>;
@@ -75,14 +73,13 @@ impl ViewTree {
             })
         };
         let ids: Rc<RefCell<Vec<(u32, NodeId)>>> = Rc::default();
-        let links = self.links.entry(key.clone()).or_insert_with(|| Links {
+        self.owned().links.insert(key.clone());
+        let picked_at = key.clone();
+        let links = self.links.entry(key).or_insert_with(|| Links {
             focus: cx.focus_handle().tab_stop(true),
             picked: Rc::default(),
             down: Rc::default(),
-            drawn: true,
         });
-        links.drawn = true;
-        crate::render::island::note(|journal| journal.links.push(key));
         let down = links.down.clone();
         let last = words.len() - 1;
         let focused = links.focus.is_focused(window);
@@ -133,7 +130,7 @@ impl ViewTree {
                         };
                         cx.stop_propagation();
                         pick.set(to);
-                        let _ = view.update(cx, |_, cx| cx.notify());
+                        let _ = view.update(cx, |tree, cx| tree.touch(&picked_at, cx));
                     }
                 }),
             crate::a11y::ink(cx),

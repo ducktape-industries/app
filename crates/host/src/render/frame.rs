@@ -8,7 +8,6 @@ impl ViewTree {
     /// The seat's picture bytes, handed with each root it draws: what a
     /// node that names a picture by hash alone draws.
     pub fn set_pictures(&mut self, pictures: Arc<PictureBytes>) {
-        self.pictures_moved |= !Arc::ptr_eq(&self.pictures, &pictures);
         self.pictures = pictures;
     }
 
@@ -63,6 +62,16 @@ impl ViewTree {
         &mut self,
         tree: impl Into<Tree>,
         asked: &[(wire::WidgetTarget, u64)],
+        cx: &mut Context<Self>,
+    ) {
+        self.replace_touched(tree, asked, crate::runtime::Touched::Whole, cx)
+    }
+
+    pub fn replace_touched(
+        &mut self,
+        tree: impl Into<Tree>,
+        asked: &[(wire::WidgetTarget, u64)],
+        touched: crate::runtime::Touched,
         cx: &mut Context<Self>,
     ) {
         let Tree { mut root, styles } = tree.into();
@@ -242,18 +251,10 @@ impl ViewTree {
         self.webs.retain(&root);
         self.media.retain(&root);
         self.calls.retain(&root);
-        let changed = self.islands_changed(&root, styles_compatible);
+        let touched = self.arrived(&mut root, &styles, touched);
         self.root = root;
         self.styles = styles;
-        match (changed, &self.marker) {
-            (Some(changed), Some(marker)) => {
-                for island in changed {
-                    island.update(cx, |_, cx| cx.notify());
-                }
-                marker.update(cx, |_, cx| cx.notify());
-            }
-            _ => cx.notify(),
-        }
+        self.touch_all(&touched, cx);
     }
 }
 

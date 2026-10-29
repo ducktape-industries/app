@@ -172,8 +172,8 @@ pub(super) fn artifact_card(
             });
             let inline = served && available;
             if inline {
+                tree.touch(&path, cx);
                 tree.webs.open_inline(key);
-                cx.notify();
                 return;
             }
         }

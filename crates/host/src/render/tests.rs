@@ -301,6 +301,7 @@ pub(super) fn routed(pane: impl IntoElement) -> Div {
 
 mod accessibility;
 mod axis_lock;
+mod boundary;
 mod dialog_focus;
 mod door_names;
 mod edit_menu;
@@ -315,7 +316,6 @@ mod held_keys;
 mod host_ids;
 mod inputs;
 mod inspect;
-mod island;
 mod layout;
 mod links;
 mod long_press;

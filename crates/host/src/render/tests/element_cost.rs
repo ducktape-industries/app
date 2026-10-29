@@ -197,7 +197,9 @@ fn a_container_something_reads_keeps_its_id(cx: &mut gpui_kit::TestAppContext) {
         );
         assert!(ids.insert(own.clone()), "{leaf} shares {own:?}");
     }
-    let path = filed(&mut native, "under-authored");
+    let path: Vec<_> = (filed(&mut native, "under-authored").into_iter())
+        .filter(|id| !matches!(id, ElementId::View(_)))
+        .collect();
     assert!(
         path.ends_with(&["card".into(), "authored".into(), "under-authored".into()]),
         "{path:?}"
