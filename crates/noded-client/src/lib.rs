@@ -437,6 +437,19 @@ impl Client {
         Ok((Watching(sending), pushed))
     }
 
+    /// The live session's websocket: its binary messages each way, the node's status asked
+    /// when it is quiet, as the watch socket's are.
+    pub async fn live_socket(
+        &self,
+    ) -> Result<(
+        futures::channel::mpsc::UnboundedSender<Vec<u8>>,
+        rt::BoxStream<'static, Result<Vec<u8>>>,
+    )> {
+        let url = format!("{}{}", self.base.replacen("http", "ws", 1), route::LIVE);
+        let probe = self.url(route::STATUS);
+        self.http.duplex(&url, &probe, self.idle, self.idle).await
+    }
+
     pub async fn heads_kept(
         &self,
         block_time_ms: Option<u64>,

@@ -6,6 +6,11 @@ use std::sync::atomic::Ordering;
 
 use gpui_kit::*;
 
+#[cfg(not(target_family = "wasm"))]
+use std::time::Instant;
+#[cfg(target_family = "wasm")]
+use web_time::Instant;
+
 use crate::backend::{self, Ask, MicFeed};
 
 /// One microphone, open from [`Meter::new`] until dropped. Emits its
@@ -140,7 +145,7 @@ impl Meter {
         let playback = *self.feed.playback.lock().expect("feed playback");
         let level = self.feed.level();
         let speaking = match status {
-            crate::Status::Live => self.speaking.heard(level, std::time::Instant::now()),
+            crate::Status::Live => self.speaking.heard(level, Instant::now()),
             _ => {
                 self.speaking = Speaking::default();
                 false
@@ -172,7 +177,7 @@ impl Meter {
 #[derive(Default)]
 pub struct Speaking {
     on: bool,
-    crossed: Option<std::time::Instant>,
+    crossed: Option<Instant>,
 }
 
 const SPEAKING_LEVEL: f32 = 20. / 60.;
@@ -181,7 +186,7 @@ const SPEAKING_OFF: std::time::Duration = std::time::Duration::from_millis(600);
 
 impl Speaking {
     /// Whether the person speaks, given `level` (0 to 1) heard at `now`.
-    pub fn heard(&mut self, level: f32, now: std::time::Instant) -> bool {
+    pub fn heard(&mut self, level: f32, now: Instant) -> bool {
         let loud = level >= SPEAKING_LEVEL;
         if loud == self.on {
             self.crossed = None;

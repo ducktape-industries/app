@@ -3,7 +3,6 @@
 //! `live-client`), or in a build without it one that refuses every request `live_unavailable`.
 
 use super::RpcClient;
-use futures::future::BoxFuture;
 pub(crate) use live_wire::{Code, Mode, Priority, Start, Track};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -356,11 +355,11 @@ fn request_holding(withdraw: impl FnOnce() + Send + 'static, replayed: usize) ->
 /// test's.
 pub(crate) trait Session: Send + Sync {
     /// Opens `ask` on the node, dialing a session first if none is open.
-    fn open(&self, ask: Ask) -> BoxFuture<'static, Result<Request, Error>>;
+    fn open(&self, ask: Ask) -> rt::Fut<'static, Result<Request, Error>>;
 
     /// The app quits: the open session closes in a way the node hears at
     /// once. Runs on the app's tokio runtime.
-    fn quit(&self) -> BoxFuture<'static, ()> {
+    fn quit(&self) -> rt::Fut<'static, ()> {
         Box::pin(async {})
     }
 }
@@ -384,7 +383,7 @@ struct NoClient;
 
 #[cfg(not(feature = "live-client"))]
 impl Session for NoClient {
-    fn open(&self, _: Ask) -> BoxFuture<'static, Result<Request, Error>> {
+    fn open(&self, _: Ask) -> rt::Fut<'static, Result<Request, Error>> {
         Box::pin(std::future::ready(Err(unavailable(
             "this build of the app has no live client",
         ))))

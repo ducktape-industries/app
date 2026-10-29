@@ -17,7 +17,9 @@
 # (`src/android.rs`). Another backend replaces those. The gpui side
 # (`camera.rs`, `meter.rs`) reads only what they leave in a feed. Other
 # systems (Windows) are not built with `capture`: a build there is a
-# `--no-default-features` one, without av.
+# `--no-default-features` one, without av. In a browser (wasm32) the
+# devices are the page's (`src/web.rs` over `src/web/media.js`), and with
+# `call` its WebCodecs (`src/web/call.rs`).
 #
 # Without feature `capture` it is empty and has no dependencies. The host's
 # `av` feature turns `capture` on, and the app's default build turns that
@@ -47,6 +49,7 @@ capture = [
     "dep:objc2-avf-audio",
     "dep:jni", "dep:ndk", "dep:ndk-context", "dep:ndk-sys", "dep:pulseaudio",
     "dep:symphonia",
+    "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-time",
 ]
 
 # a call: the codecs over the pictures and samples the capture side gives
@@ -68,21 +71,35 @@ call = [
 test-support = []
 
 [dependencies]
-gpui-kit = { version = "=0.7.3", optional = true }
-# microphones and speakers: ALSA on Linux, Core Audio on macOS and iOS,
-# AAudio on Android
-cpal = { version = "=0.18.2", optional = true, features = ["pulseaudio"] }
 # the pictures gpui draws; on Linux also a MJPEG camera's frames, by its
 # pure-Rust JPEG decoder
 image = { version = "0.25", default-features = false, features = ["jpeg"], optional = true }
 # a device thread that could not start, into the app's log
 tracing = { workspace = true, optional = true }
-# a call's echo cancellation, noise suppression and gain: WebRTC's audio
-# processing as pure Rust, so one path on every OS (BSD-3-Clause)
-sonora = { version = "=0.2.0", optional = true }
 # a sound file's bytes as samples (`src/sound.rs`): WAV, FLAC, Ogg Vorbis
 # and MP3, pure Rust (MPL-2.0)
 symphonia = { version = "0.5", default-features = false, features = ["wav", "pcm", "adpcm", "flac", "ogg", "vorbis", "mp3"], optional = true }
+
+# Every OS but the browser: gpui-kit as the app names it; microphones and
+# speakers through cpal (ALSA on Linux, Core Audio on macOS and iOS, AAudio
+# on Android); a call's echo cancellation, noise suppression and gain,
+# WebRTC's audio processing as pure Rust, one path on every OS (sonora,
+# BSD-3-Clause)
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+gpui-kit = { version = "=0.7.3", optional = true }
+cpal = { version = "=0.18.2", optional = true, features = ["pulseaudio"] }
+sonora = { version = "=0.2.0", optional = true }
+
+# A browser (`src/web.rs`): gpui-kit without `multithreaded`, which a
+# browser build cannot take on stable, and the page's devices, codecs and
+# sound through the crate's own script (`src/web/media.js`)
+[target.'cfg(target_family = "wasm")'.dependencies]
+gpui-kit = { version = "=0.7.3", optional = true, default-features = false }
+wasm-bindgen = { version = "0.2", optional = true }
+wasm-bindgen-futures = { version = "0.4", optional = true }
+js-sys = { version = "0.3", optional = true }
+# a speaking voice's moments: a browser has no std Instant
+web-time = { version = "1", optional = true }
 
 # Linux: the V4L2 calls (open, ioctl, mmap, poll), with our own few structs
 [target.'cfg(target_os = "linux")'.dependencies]

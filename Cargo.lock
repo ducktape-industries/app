@@ -2936,6 +2936,7 @@ dependencies = [
  "gpui-kit",
  "image",
  "jni 0.22.4",
+ "js-sys",
  "libc",
  "ndk",
  "ndk-context",
@@ -2955,6 +2956,9 @@ dependencies = [
  "sonora",
  "symphonia",
  "tracing",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-time",
 ]
 
 [[package]]

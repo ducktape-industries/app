@@ -58,10 +58,11 @@
     target_os = "linux",
     target_os = "macos",
     target_os = "ios",
-    target_os = "android"
+    target_os = "android",
+    target_family = "wasm"
 )))]
 compile_error!(
-    "ducktape-av captures cameras on Linux (V4L2), macOS and iOS (AVFoundation) and Android (Camera2) only: build the app without `av` here"
+    "ducktape-av captures cameras on Linux (V4L2), macOS and iOS (AVFoundation), Android (Camera2) and in a browser (the page's) only: build the app without `av` here"
 );
 
 #[cfg(target_os = "android")]
@@ -70,14 +71,16 @@ mod android;
 mod android_rules;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod apple;
+#[cfg(not(target_family = "wasm"))]
 mod backend;
 mod camera;
-#[cfg(feature = "call")]
+#[cfg(all(feature = "call", not(target_family = "wasm")))]
 pub mod codec;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod devices;
-#[cfg(feature = "call")]
+#[cfg(all(feature = "call", not(target_family = "wasm")))]
 pub mod fake;
+mod feed;
 #[cfg(target_os = "ios")]
 mod ios;
 #[cfg(feature = "call")]
@@ -85,15 +88,22 @@ pub mod jitter;
 #[cfg(target_os = "macos")]
 mod mac;
 mod meter;
-#[cfg(feature = "call")]
+#[cfg(all(feature = "call", not(target_family = "wasm")))]
 pub mod mixer;
 #[cfg(target_os = "linux")]
 mod pulse;
 mod sound;
 #[cfg(target_os = "linux")]
 mod v4l2;
-#[cfg(feature = "call")]
+#[cfg(all(feature = "call", not(target_family = "wasm")))]
 pub mod voice;
+#[cfg(target_family = "wasm")]
+pub mod web;
+
+#[cfg(target_family = "wasm")]
+use web as backend;
+#[cfg(target_family = "wasm")]
+pub use web::{allow, audio_devices, cameras, play_chime, play_sound, settings_page};
 
 #[cfg(target_os = "android")]
 use android as platform;
@@ -137,11 +147,13 @@ pub struct State {
 }
 
 /// The cameras the system lists now; the first is the default.
+#[cfg(not(target_family = "wasm"))]
 pub fn cameras() -> Result<Vec<CameraDevice>, String> {
     backend::cameras()
 }
 
 /// The microphones and the speakers the system lists now.
+#[cfg(not(target_family = "wasm"))]
 pub fn audio_devices() -> Result<(Vec<AudioDevice>, Vec<AudioDevice>), String> {
     platform::audio_devices()
 }
@@ -149,16 +161,19 @@ pub fn audio_devices() -> Result<(Vec<AudioDevice>, Vec<AudioDevice>), String> {
 /// Plays the test chime on `output` (the system's speaker when `None`)
 /// and returns once it has sounded, about 0.7 s: the speaker test, apart
 /// from any microphone. Blocks the calling thread.
+#[cfg(not(target_family = "wasm"))]
 pub fn play_chime(output: Option<&str>) -> Result<(), String> {
     backend::play_chime(output)
 }
 
+#[cfg(not(target_family = "wasm"))]
 pub fn play_sound(output: Option<&str>, samples: Vec<f32>, rate: u32) -> Result<(), String> {
     backend::play_sound(output, samples, rate)
 }
 
 /// Plays `sound` on `output` as it decodes, a second of it ahead of the
 /// speaker, until it ends or `stopped` is set. Blocks the calling thread.
+#[cfg(not(target_family = "wasm"))]
 pub fn play_sound_file(
     output: Option<&str>,
     mut sound: Sound,
@@ -177,6 +192,7 @@ pub enum Kind {
 
 /// How a person allows `kind` once this system refused it
 /// ([`Status::Denied`]), in one line.
+#[cfg(not(target_family = "wasm"))]
 pub fn allow(kind: Kind) -> &'static str {
     platform::allow(kind)
 }
@@ -184,6 +200,7 @@ pub fn allow(kind: Kind) -> &'static str {
 /// The system's own settings page that allows `kind` for this app, as a
 /// link the system opens, where there is one (macOS's privacy pane,
 /// iOS's and Android's page of the app; [`allow`] names it).
+#[cfg(not(target_family = "wasm"))]
 pub fn settings_page(kind: Kind) -> Option<&'static str> {
     platform::settings_page(kind)
 }

@@ -109,11 +109,51 @@ impl ViewTree {
 }
 
 #[cfg(feature = "call")]
+mod shared {
+    use std::sync::Mutex;
+
+    use super::wire;
+    use crate::backend::live::media::Ladder;
+    use ducktape_av::Status;
+
+    pub(super) const VOICE_BITRATE: u32 = 24_000;
+    pub(super) const VIDEO_PRIORITY: u8 = 128;
+    pub(super) const VOICE_PRIORITY: u8 = 64;
+    const LESS_PICTURE: &str = "sending less picture";
+
+    #[derive(Clone, Default, PartialEq)]
+    pub(in crate::render) struct Standing {
+        pub(in crate::render) status: Status,
+        pub(in crate::render) track: wire::TrackState,
+        pub(in crate::render) detail: String,
+        pub(in crate::render) unsupported: bool,
+    }
+
+    pub(super) fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+        mutex
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    pub(super) fn less(ladder: &Ladder) -> String {
+        match ladder.lowered() {
+            true => LESS_PICTURE.into(),
+            false => String::new(),
+        }
+    }
+}
+
+#[cfg(all(feature = "call", target_family = "wasm"))]
+#[path = "call/web.rs"]
+mod inner;
+
+#[cfg(all(feature = "call", not(target_family = "wasm")))]
 mod inner {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex, OnceLock};
     use std::time::{Duration, Instant};
 
+    use super::shared::*;
     use super::*;
     use crate::backend::live::media::{
         AudioNumbering, Chunker, FRESH, Frame, GOP, Ladder, Reassembler, Rung,
@@ -124,19 +164,7 @@ mod inner {
     use ducktape_av::{CameraFeed, MicFeed, Speaking, Status, voice};
     use view_wire::methods::LiveTrack;
 
-    const VOICE_BITRATE: u32 = 24_000;
-    const VIDEO_PRIORITY: u8 = 128;
-    const VOICE_PRIORITY: u8 = 64;
     const MIC_WAIT: Duration = Duration::from_millis(100);
-    const LESS_PICTURE: &str = "sending less picture";
-
-    #[derive(Clone, Default, PartialEq)]
-    pub(super) struct Standing {
-        pub(super) status: Status,
-        pub(super) track: wire::TrackState,
-        pub(super) detail: String,
-        pub(super) unsupported: bool,
-    }
 
     pub(in crate::render) struct Publisher {
         track: LiveTrack,
@@ -523,12 +551,6 @@ mod inner {
         }
     }
 
-    fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-        mutex
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
     fn speaker_fault(status: Status) -> Option<(wire::MediaStatus, String)> {
         let said = |why: &str| -> String {
             why.chars()
@@ -685,13 +707,6 @@ mod inner {
     fn apply(encoder: &mut VideoEncoder, rung: Rung) {
         let _ = encoder.set_size(rung.width, rung.height, rung.fps);
         let _ = encoder.set_bitrate(rung.bitrate);
-    }
-
-    fn less(ladder: &Ladder) -> String {
-        match ladder.lowered() {
-            true => LESS_PICTURE.into(),
-            false => String::new(),
-        }
     }
 
     fn publish_microphone(

@@ -16,7 +16,8 @@
 //!
 //! A `mic/<account>` track (datagram mode): one 20 ms packet per object,
 //! [`AUDIO_GROUP`] per group, `object` the packet's index in it.
-use std::time::{Duration, Instant};
+use rt::time::Instant;
+use std::time::Duration;
 
 use super::{Data, Object};
 

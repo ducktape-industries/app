@@ -17,4 +17,6 @@ Build: `ops/web/build.sh [<dir>]`, on a build node's toolchain image (`localhost
 
 Tests: `cargo test --target wasm32-unknown-unknown -p ducktape-web-shell` runs the services' tests in a browser through `wasm-bindgen-test-runner` (headless Chrome and chromedriver, popups allowed, since a test opens a page).
 
-Not in the browser yet: making an account, recovery words and passkeys, the desktop's updater and tray, a pane's own window (the web platform opens one window), the live lane (`live.*` answers `live_unavailable`), view sockets, calls, CEF artifacts, and a blob cache that outlives the tab.
+**Live tracks and calls.** The live lane runs over the node's `/v1/live` websocket alone (a page has no UDP; the node pings the socket, as a page cannot). The camera and microphone pieces are the page's own devices (`getUserMedia`, the browser's echo cancellation, noise suppression and gain), the device lists, chime and sounds the page's (`ducktape-av`'s `src/web.rs`), and a call's voice and pictures the page's WebCodecs on the native codecs' wire (`render/call/web.rs`), so a browser and the desktop app share a call.
+
+Not in the browser yet: making an account, recovery words and passkeys, the desktop's updater and tray, a pane's own window (the web platform opens one window), view sockets, a view's voice call (`voice.*`), CEF artifacts, and a blob cache that outlives the tab.

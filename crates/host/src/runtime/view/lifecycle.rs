@@ -727,7 +727,7 @@ impl View {
             tracks: _,
             #[cfg(feature = "sockets")]
                 sockets: _,
-            #[cfg(feature = "call")]
+            #[cfg(all(feature = "call", not(target_family = "wasm")))]
                 voice_calls: _,
             tasks: _,
             clipboard: _,
@@ -1101,7 +1101,7 @@ impl View {
             tracks: Default::default(),
             #[cfg(feature = "sockets")]
             sockets: Default::default(),
-            #[cfg(feature = "call")]
+            #[cfg(all(feature = "call", not(target_family = "wasm")))]
             voice_calls: Default::default(),
             tasks: Vec::new(),
             clipboard: Default::default(),

@@ -6,7 +6,9 @@
 //! upgrade if a phone's profile ever shows the voice codec.
 fn main() {
     #[cfg(feature = "call")]
-    opus();
+    if std::env::var("CARGO_CFG_TARGET_FAMILY").as_deref() != Ok("wasm") {
+        opus();
+    }
 }
 
 #[cfg(feature = "call")]

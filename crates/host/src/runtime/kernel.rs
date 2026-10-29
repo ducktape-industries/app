@@ -42,7 +42,9 @@ fn hosted(floats: bool) -> Vec<String> {
         .filter(|kind| floats || !floating.contains(kind))
         .filter(|kind| cfg!(feature = "av") || !captures.contains(kind))
         .filter(|kind| cfg!(feature = "sockets") || !sockets.contains(kind))
-        .filter(|kind| cfg!(feature = "call") || !voices.contains(kind))
+        .filter(|kind| {
+            cfg!(all(feature = "call", not(target_family = "wasm"))) || !voices.contains(kind)
+        })
         .filter(|kind| !NOT_HOSTED_YET.contains(*kind))
         .map(|kind| (*kind).to_owned())
         .collect()
@@ -54,7 +56,7 @@ mod node;
 mod random;
 #[cfg(feature = "sockets")]
 pub(super) mod socket;
-#[cfg(feature = "call")]
+#[cfg(all(feature = "call", not(target_family = "wasm")))]
 pub(super) mod voice;
 pub use node::{Answered, artifact};
 #[cfg(feature = "ui")]
@@ -532,13 +534,13 @@ pub(super) fn answer(
         (Capability::Socket, "open") => socket::open(view, id, payload),
         #[cfg(feature = "sockets")]
         (Capability::Socket, "send") => socket::send(view, id, payload),
-        #[cfg(feature = "call")]
+        #[cfg(all(feature = "call", not(target_family = "wasm")))]
         (Capability::Voice, "open") => voice::open(view, id, payload),
-        #[cfg(feature = "call")]
+        #[cfg(all(feature = "call", not(target_family = "wasm")))]
         (Capability::Voice, "answer") => voice::answer(view, id, payload),
-        #[cfg(feature = "call")]
+        #[cfg(all(feature = "call", not(target_family = "wasm")))]
         (Capability::Voice, "send") => voice::send(view, id, payload),
-        #[cfg(feature = "call")]
+        #[cfg(all(feature = "call", not(target_family = "wasm")))]
         (Capability::Voice, "mute") => voice::mute(view, id, payload),
         (Capability::Host, "random") => random::random(view, id, payload),
         (Capability::Host, "id") => {

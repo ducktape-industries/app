@@ -37,13 +37,13 @@ ui = [
     "dep:gif",
 ]
 # the live lane's client (`backend/live/client.rs`): QUIC to the node's UDP port and its
-# `/v1/live` websocket. Without it every `live.*` request is refused `live_unavailable` (a browser).
+# `/v1/live` websocket, in a browser the websocket alone. Without it every `live.*` request is
+# refused `live_unavailable`.
 live-client = [
     "dep:quinn",
     "dep:rustls",
     "dep:webpki",
     "dep:tokio-tungstenite",
-    "tokio/net",
 ]
 # `socket.open` and `socket.send`: a view's websocket to a host its manifest lists. Without it
 # the host answers neither (a browser).
@@ -59,7 +59,9 @@ web = ["ui", "dep:ducktape-web", "ducktape-web/cef"]
 av = ["ui", "dep:ducktape-av", "ducktape-av/capture"]
 # calls: a camera or microphone piece that publishes into a live track,
 # and a remote piece that plays one (`render/call.rs`, `crates/av`'s
-# `call`: codecs, the echo-cancelled voice I/O, the mixer)
+# `call`: codecs, the echo-cancelled voice I/O, the mixer; in a browser
+# the page's, `render/call/web.rs`), and natively a view's voice call
+# (`voice.*`, ducktape-voice-call)
 call = ["av", "ducktape-av/call", "dep:ducktape-voice-call"]
 # the test helpers the desktop shell's tests reach (`*_for_test`,
 # `test_style`, ...): on for every test build, never for a shipped one;
@@ -103,14 +105,7 @@ usvg = { version = "0.46.0", default-features = false, features = ["text", "syst
 resvg = { version = "0.46.0", default-features = false, features = ["text", "raster-images"], optional = true }
 gif = { version = "0.14", optional = true }
 tokio = { version = "1", features = ["io-util", "macros", "rt", "sync", "time"] }
-tokio-tungstenite = { workspace = true, optional = true }
-# The live lane (`backend/live/client.rs`): QUIC to the UDP port the node's
-# `/v1/live/port` names, the node's key pinned by reading it out of its
-# certificate (rustls-webpki, already rustls's own), the websocket beside
-# it, and the wire's types from core's leaf crate.
-quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"], optional = true }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std"], optional = true }
-webpki = { package = "rustls-webpki", version = "0.103", default-features = false, features = ["alloc", "ring"], optional = true }
+# the live lane's wire (`backend/live/client.rs`): its types from core's leaf crate
 live-wire.workspace = true
 # the node address's host, which the QUIC dial resolves: reqwest's own parser, already in the graph
 url = "2"
@@ -147,8 +142,19 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2-zli
 ducktape-web = { path = "../web", optional = true }
 # feature `av` only: V4L2, AVFoundation, cpal and everything that names them
 ducktape-av = { path = "../av", optional = true }
+
+# The live lane's native paths (`backend/live/client.rs`): QUIC to the UDP port the node's
+# `/v1/live/port` names, the node's key pinned by reading it out of its certificate
+# (rustls-webpki, already rustls's own), and the websocket beside it. A browser has no UDP and
+# takes the page's own websocket (noded-client).
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+tokio = { version = "1", features = ["net"] }
 # a view's voice call (`runtime/kernel/voice.rs`): WebRTC on a thread of its own
 ducktape-voice-call = { path = "../voice-call", optional = true }
+tokio-tungstenite = { workspace = true, optional = true }
+quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"], optional = true }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"], optional = true }
+webpki = { package = "rustls-webpki", version = "0.103", default-features = false, features = ["alloc", "ring"], optional = true }
 
 [dev-dependencies]
 flate2 = "1"
