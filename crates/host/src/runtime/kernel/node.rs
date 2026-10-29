@@ -1042,12 +1042,15 @@ pub(super) fn submit(node: Node, ask: Vec<u8>, claim: Claim) -> Answered {
 /// the frame. `Err` is only for a frame nothing pooled: unsigned, unsent
 /// (`rpc_client`), or refused outright by the node.
 async fn submitted(node: Node, target: String, payload: Vec<u8>, claim: Claim) -> Answer {
-    let frame = backend::seated_frame(&node.client, &node.network, &target, payload)
-        .await
-        .map_err(|refusal| match transport_failed(&refusal) {
-            true => wire::Error::new(refusal::RPC_CLIENT, refusal.message),
-            false => refusal,
-        })?;
+    let guest = node.on.get().and_then(|network| network.guest());
+    let signed = match &guest {
+        Some(guest) => guest_frame(&node, guest, &target, payload).await,
+        None => backend::seated_frame(&node.client, &node.network, &target, payload).await,
+    };
+    let frame = signed.map_err(|refusal| match transport_failed(&refusal) {
+        true => wire::Error::new(refusal::RPC_CLIENT, refusal.message),
+        false => refusal,
+    })?;
     let (id, until) = (frame.body.id(), frame.body.until());
     // from here the node may hold the frame: a request taken from this
     // task now (a reconnect) answers in doubt, as a lost answer does
@@ -1055,14 +1058,18 @@ async fn submitted(node: Node, target: String, payload: Vec<u8>, claim: Claim) -
         frame: id,
         until,
     })));
-    let submitted = match node.client.preconfirm(frame.encode()).await {
-        Ok(receipt) => match receipt.outcome {
-            abi::Outcome::Applied { output } => methods::Submitted::Applied {
+    let taker = guest.as_ref().map_or(&node.client, |guest| &guest.home);
+    let submitted = match taker.preconfirm(frame.encode()).await {
+        Ok(receipt) => match (receipt.outcome, &guest) {
+            (abi::Outcome::Applied { .. }, Some(_)) => {
+                methods::Submitted::InDoubt { frame: id, until }
+            }
+            (abi::Outcome::Applied { output }, None) => methods::Submitted::Applied {
                 frame: id,
                 until,
                 output,
             },
-            abi::Outcome::Rejected(refusal) => methods::Submitted::Refused {
+            (abi::Outcome::Rejected(refusal), _) => methods::Submitted::Refused {
                 frame: id,
                 until,
                 refusal: wire::Error::new(refusal.reason, refusal.sentence),
@@ -1078,6 +1085,33 @@ async fn submitted(node: Node, target: String, payload: Vec<u8>, claim: Claim) -
         ) => methods::Submitted::InDoubt { frame: id, until },
     };
     Ok(methods::encode(&submitted))
+}
+
+async fn guest_frame(
+    node: &Node,
+    guest: &super::super::roster::Guest,
+    target: &str,
+    op: Vec<u8>,
+) -> Result<noded::Frame, wire::Error> {
+    let roles = node.client.status().await.map_err(refused)?.roles;
+    let port = roles
+        .iter()
+        .find(|(_, program)| program.as_str() == target)
+        .map(|(role, _)| role.to_owned())
+        .ok_or_else(|| {
+            let said =
+                format!("{target} fills no role, so a linked network's packet can't reach it");
+            wire::Error::new(abi::reason::UNAUTHORIZED, said)
+        })?;
+    let send = abi::role::crosspond::Op::Send {
+        to: guest.to,
+        port,
+        op,
+        deadline: None,
+    };
+    let crosspond = abi::role::CROSSPOND;
+    let payload = abi::encode(&send);
+    backend::seated_role_frame(&guest.home, &guest.home_network, crosspond, payload).await
 }
 
 /// One blob of an `op.put`, checked at the ask: its kind, and its bytes,

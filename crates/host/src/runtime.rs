@@ -60,10 +60,10 @@ pub use kernel::shown_title;
 // (render/av.rs)
 #[cfg(feature = "av")]
 pub use kernel::plain;
+pub use roster::{Guest, Network, Roster, changes_channel, in_hand, named, roster, slug, visit};
 pub use roster::{
     Link, Prep, RailRow, connected, deployments_checked, disconnected, props, valid_route,
 };
-pub use roster::{Network, Roster, changes_channel, in_hand, named, roster, slug};
 pub use seat::{Back, Failure};
 #[cfg(feature = "ui")]
 pub use seat::{Backgrounded, Placed, Seat, serve_starts};

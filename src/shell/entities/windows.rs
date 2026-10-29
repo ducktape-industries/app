@@ -28,6 +28,7 @@ use super::arrangement::{self, Arrangement};
 use super::{
     AccountEvent, Common, Desk, DeskSeats, Entities, Front, Listed, Net, Overlay, Overlays, Popped,
     Screen, Session, SessionEvent, SettingsPage, Shared, Slice, Spotlight, WindowEntities,
+    spawn_on_runtime,
 };
 use crate::runtime::WindowKey;
 use crate::runtime::notify::{CenterHandle, Entry};
@@ -1418,6 +1419,7 @@ impl Windows {
                     self.notice(said, cx);
                 }
             }
+            Opening::Elsewhere { .. } if self.visit_as_guest(link, cx) => {}
             // another chain's page is not this chain's to show
             Opening::Elsewhere { program, chain } => {
                 self.seat_opens(program, None, opens, cx);
@@ -1429,6 +1431,59 @@ impl Windows {
             Opening::Browser(url) => ducktape_host::contract::open_web_page(&url, cx),
             Opening::Nothing(said) => self.notice(said, cx),
         }
+    }
+
+    fn visit_as_guest(&mut self, link: &str, cx: &mut Context<Self>) -> bool {
+        let Link::Chain(parsed) = self.home.rail.read(cx).parse_link(link) else {
+            return false;
+        };
+        let known = ducktape_host::backend::recent_endpoints()
+            .into_iter()
+            .find_map(|entry| {
+                let genesis = entry.genesis?;
+                let chain = ducklink::ChainId::of(&entry.network, &genesis)?;
+                (chain == parsed.chain).then_some((entry.url, genesis))
+            });
+        let Some((node, to)) = known else {
+            return false;
+        };
+        let Some(Some((account, name))) = self.home.account.read(cx).get().account.clone() else {
+            return false;
+        };
+        let Some(home) = self.home.network.reached_client() else {
+            return false;
+        };
+        let held = link.to_owned();
+        let work = crate::runtime::visit(home, to, account);
+        spawn_on_runtime(cx, work, move |this, visited, cx| match visited {
+            Ok(guest) => this.enter_as_guest(guest, node, name, held, cx),
+            Err(said) => this.notice(said, cx),
+        })
+        .detach();
+        true
+    }
+
+    fn enter_as_guest(
+        &mut self,
+        guest: crate::runtime::Guest,
+        node: String,
+        name: String,
+        link: String,
+        cx: &mut Context<Self>,
+    ) {
+        if !ducktape_host::backend::seated(&guest.home_network) {
+            return self.notice(format!("Sign in to {} first.", guest.home_network), cx);
+        }
+        let account = (guest.alias, format!("{name}@{}", guest.home_network));
+        let net = Net::new(&self.common, crate::runtime::Network::apart(), false, cx);
+        net.network.host_as_guest(guest);
+        net.account
+            .update(cx, |held, cx| held.host_as_guest(account, cx));
+        self.hear(&net, cx);
+        self.candidate = Some(net.clone());
+        self.held.push(link);
+        net.session
+            .update(cx, |session, cx| session.switch(node, cx));
     }
 
     /// A notification centre row picked: its link opened, else its view's
@@ -1726,6 +1781,10 @@ impl Windows {
             let state = candidate.session.read(cx).get();
             (state.chain.clone(), state.connected_rpc.clone())
         };
+        if candidate.network.guest().is_some() {
+            self.move_console(candidate, cx);
+            return self.drop_unshown(cx);
+        }
         let here = self.home.session.read(cx).get().chain == chain;
         let shown = self
             .nets

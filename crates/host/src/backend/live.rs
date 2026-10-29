@@ -377,6 +377,16 @@ pub(crate) fn session(_: &RpcClient) -> Arc<dyn Session> {
     Arc::new(NoClient)
 }
 
+#[cfg(feature = "live-client")]
+pub(crate) fn carried(home: &RpcClient, chain: [u8; 32]) -> Arc<dyn Session> {
+    Arc::new(client::Client::carried(home.clone(), chain))
+}
+
+#[cfg(not(feature = "live-client"))]
+pub(crate) fn carried(_: &RpcClient, _: [u8; 32]) -> Arc<dyn Session> {
+    Arc::new(NoClient)
+}
+
 /// The live session of a build without the client: each request is refused `live_unavailable`.
 #[cfg(not(feature = "live-client"))]
 struct NoClient;

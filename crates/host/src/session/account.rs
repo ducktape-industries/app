@@ -85,6 +85,7 @@ pub struct Account {
     passkey: Option<Task<()>>,
     presumed: bool,
     unanswered: bool,
+    guest: Option<(u64, String)>,
 }
 
 impl EventEmitter<AccountEvent> for Account {}
@@ -111,6 +112,7 @@ impl Account {
             passkey: None,
             presumed: false,
             unanswered: false,
+            guest: None,
         }
     }
 
@@ -409,6 +411,11 @@ impl Account {
         self.open_device_key(cx);
     }
 
+    pub fn host_as_guest(&mut self, account: (u64, String), cx: &mut Context<Self>) {
+        self.guest = Some(account);
+        self.resolve(cx);
+    }
+
     /// Asks the node which account the seated key belongs to; the answer
     /// lands in [`Self::resolved`]. A failed ask keeps what the menu bar
     /// already shows: the next block asks again.
@@ -435,6 +442,10 @@ impl Account {
     }
 
     pub fn resolve(&mut self, cx: &mut Context<Self>) {
+        if let Some(guest) = self.guest.clone() {
+            let (node, signer) = (self.node().to_owned(), self.state.signer_key.clone());
+            return self.resolved(&node, &signer, Some(guest), cx);
+        }
         let Ok(key) = noded_client::hex::hex_decode(&self.state.signer_key) else {
             return;
         };

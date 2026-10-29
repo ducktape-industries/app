@@ -58,6 +58,7 @@ pub(crate) struct Client(Arc<Inner>);
 
 struct Inner {
     rpc: RpcClient,
+    carried_to: Option<[u8; 32]>,
     conn: tokio::sync::Mutex<Option<Arc<Conn>>>,
     /// Until when the node asked not to be dialed (`GoAway`): the one
     /// wait before a dial, the node's own. A refused dial is the request's
@@ -67,8 +68,17 @@ struct Inner {
 
 impl Client {
     pub(crate) fn new(rpc: RpcClient) -> Client {
+        Client::carrying(rpc, None)
+    }
+
+    pub(crate) fn carried(rpc: RpcClient, chain: [u8; 32]) -> Client {
+        Client::carrying(rpc, Some(chain))
+    }
+
+    fn carrying(rpc: RpcClient, carried_to: Option<[u8; 32]>) -> Client {
         Client(Arc::new(Inner {
             rpc,
+            carried_to,
             conn: tokio::sync::Mutex::new(None),
             not_before: Mutex::new(None),
         }))
@@ -1032,8 +1042,9 @@ where
     let port = rpc.live_port().await.map_err(super::super::refused)?;
     let key = super::super::seated_key(&status.network).await?;
     let endpoint = rpc.endpoint().to_owned();
+    let carried_to = client.upgrade().and_then(|inner| inner.carried_to);
     let hello = Hello {
-        chain: status.genesis,
+        chain: carried_to.unwrap_or(status.genesis),
         scheme: Scheme::Ed25519,
         key,
     };

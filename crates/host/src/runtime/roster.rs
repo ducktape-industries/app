@@ -32,6 +32,15 @@ pub(super) struct Connection {
     pub(super) on: On,
 }
 
+/// A linked network's user, acting here through its own network's node.
+#[derive(Clone)]
+pub struct Guest {
+    pub home: crate::backend::RpcClient,
+    pub home_network: String,
+    pub to: [u8; 32],
+    pub alias: u64,
+}
+
 #[derive(Clone)]
 pub(super) struct On(std::sync::Weak<Network>);
 
@@ -67,6 +76,7 @@ pub struct Network {
     pub(super) roster: Roster,
     pub(super) seats: Registry,
     pub(super) followed: bool,
+    guest: Mutex<Option<Guest>>,
     pub(super) left: std::sync::atomic::AtomicBool,
     reading: std::sync::atomic::AtomicBool,
     checked: std::sync::atomic::AtomicU64,
@@ -88,6 +98,7 @@ impl Network {
             roster: Roster::default(),
             seats: Registry::default(),
             followed,
+            guest: Mutex::new(None),
             left: Default::default(),
             reading: Default::default(),
             checked: Default::default(),
@@ -111,8 +122,26 @@ impl Network {
         connection.client = Some(client.clone());
         connection.network = network.to_owned();
         connection.chain = chain.to_owned();
-        connection.live = Some(crate::backend::live::session(client));
+        let guest = lock(&self.guest).clone();
+        connection.live = Some(match &guest {
+            Some(guest) => crate::backend::live::carried(&guest.home, guest.to),
+            None => crate::backend::live::session(client),
+        });
         connection.clone()
+    }
+
+    pub fn host_as_guest(&self, guest: Guest) {
+        *lock(&self.guest) = Some(guest);
+    }
+
+    pub fn reached_client(&self) -> Option<(crate::backend::RpcClient, String)> {
+        let connection = lock(&self.connection);
+        let client = connection.client.clone()?;
+        Some((client, connection.network.clone()))
+    }
+
+    pub fn guest(&self) -> Option<Guest> {
+        lock(&self.guest).clone()
     }
 
     pub fn connected(
@@ -214,6 +243,52 @@ impl Network {
             .keys()
             .any(|(name, at)| *name == program && *at == instance)
     }
+}
+
+pub async fn visit(
+    home: (crate::backend::RpcClient, String),
+    to: [u8; 32],
+    account: u64,
+) -> Result<Guest, String> {
+    let (home, home_network) = home;
+    let from = home
+        .status()
+        .await
+        .map_err(|error| error.to_string())?
+        .genesis;
+    let ask = abi::encode(&abi::role::crosspond::Query::Link { network: to });
+    let signer = crate::backend::query_signer(&home_network);
+    let answer = home
+        .role_query(
+            noded_client::wire::Layer::Preconfirmed,
+            &*signer,
+            home_network.as_bytes(),
+            abi::role::CROSSPOND,
+            ask,
+        )
+        .await
+        .map_err(|asked| match asked {
+            noded_client::Asked::Unsigned(refusal) => refusal.0,
+            noded_client::Asked::Node(error) => error.to_string(),
+        })?;
+    let linked = match abi::decode(&answer) {
+        Ok(abi::role::crosspond::Reply::Link(Some(link))) => !link.closed,
+        _ => false,
+    };
+    if !linked {
+        return Err(format!("{home_network} has no open link to that network"));
+    }
+    let alias = abi::Foreign {
+        network: from,
+        account,
+    }
+    .alias();
+    Ok(Guest {
+        home,
+        home_network,
+        to,
+        alias,
+    })
 }
 
 impl Connection {
