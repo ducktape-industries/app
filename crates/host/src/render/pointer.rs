@@ -319,7 +319,10 @@ impl Router {
             .into_iter()
             .filter(|row| row.borrow().scope.as_ref() == Some(scope))
             .collect();
-        rows.sort_by_key(|row| row.borrow().order);
+        rows.sort_by_key(|row| {
+            let row = row.borrow();
+            (row.order, row.id)
+        });
         rows
     }
 
@@ -633,7 +636,7 @@ impl Router {
         rows.iter()
             .filter_map(|row| {
                 let row = row.borrow();
-                covered(start, end, row.order, row.text.len())
+                covered(start, end, (row.order, row.id), &row.text)
                     .map(|range| row.text[range].to_owned())
             })
             .filter(|text| !text.trim().is_empty())
@@ -647,7 +650,7 @@ impl Router {
         let (start, end) = ends(&selection, &rows)?;
         let row = rows.iter().find(|row| row.borrow().id == participant)?;
         let row = row.borrow();
-        covered(start, end, row.order, row.text.len())
+        covered(start, end, (row.order, row.id), &row.text)
     }
 }
 
@@ -777,7 +780,9 @@ fn line_at(text: &str, index: usize) -> Range<usize> {
     start..end
 }
 
-fn ends(selection: &Selection, rows: &Rows) -> Option<((u64, usize), (u64, usize))> {
+type At = ((u64, u64), usize);
+
+fn ends(selection: &Selection, rows: &Rows) -> Option<(At, At)> {
     let anchor = resolve(selection.anchor, selection.cursor.order, rows)?;
     let cursor = resolve(selection.cursor, selection.anchor.order, rows)?;
     Some(if anchor <= cursor {
@@ -787,27 +792,70 @@ fn ends(selection: &Selection, rows: &Rows) -> Option<((u64, usize), (u64, usize
     })
 }
 
-fn resolve(spot: Spot, other: u64, rows: &Rows) -> Option<(u64, usize)> {
+fn resolve(spot: Spot, other: u64, rows: &Rows) -> Option<At> {
     if let Some(row) = rows.iter().find(|row| row.borrow().id == spot.id) {
         let row = row.borrow();
-        return Some((row.order, row.text.floor_char_boundary(spot.index)));
+        return Some((
+            (row.order, row.id),
+            row.text.floor_char_boundary(spot.index),
+        ));
     }
     match spot.order <= other {
-        true => rows.first().map(|row| (row.borrow().order, 0)),
+        true => rows.first().map(|row| {
+            let row = row.borrow();
+            ((row.order, row.id), 0)
+        }),
         false => rows.last().map(|row| {
             let row = row.borrow();
-            (row.order, row.text.len())
+            ((row.order, row.id), row.text.len())
         }),
     }
 }
 
-fn covered(start: (u64, usize), end: (u64, usize), order: u64, len: usize) -> Option<Range<usize>> {
-    if order < start.0 || order > end.0 {
+fn covered(start: At, end: At, row: (u64, u64), text: &str) -> Option<Range<usize>> {
+    if row < start.0 || row > end.0 {
         return None;
     }
-    let from = if order == start.0 { start.1 } else { 0 };
-    let to = if order == end.0 { end.1 } else { len };
+    let from = if row == start.0 {
+        text.floor_char_boundary(start.1)
+    } else {
+        0
+    };
+    let to = if row == end.0 {
+        text.floor_char_boundary(end.1)
+    } else {
+        text.len()
+    };
     (from < to).then_some(from..to)
+}
+
+#[cfg(test)]
+mod covered_tests {
+    use super::covered;
+
+    #[test]
+    fn rows_sharing_an_order_each_keep_their_own_ends() {
+        let long = (5, 1);
+        let short = (5, 2);
+        let start = (long, 8);
+        let end = (long, 12);
+        assert_eq!(covered(start, end, long, "0123456789abcdef"), Some(8..12));
+        assert_eq!(covered(start, end, short, "abc"), None);
+        let across = (short, 2);
+        assert_eq!(
+            covered(start, across, long, "0123456789abcdef"),
+            Some(8..16)
+        );
+        assert_eq!(covered(start, across, short, "abc"), Some(0..2));
+    }
+
+    #[test]
+    fn an_end_past_its_row_stops_at_the_row_and_a_char_boundary() {
+        let row = (3, 7);
+        assert_eq!(covered((row, 1), (row, 40), row, "héllo"), Some(1..6));
+        assert_eq!(covered((row, 2), (row, 6), row, "héllo"), Some(1..6));
+        assert_eq!(covered((row, 40), (row, 50), row, "abc"), None);
+    }
 }
 
 #[derive(Default)]
