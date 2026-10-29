@@ -109,6 +109,8 @@ final class Artifact: UIViewController, WKNavigationDelegate, WKUIDelegate {
   private let loading = UIActivityIndicatorView(style: .large)
   private let failure = UILabel()
   private var web: WKWebView?
+  private var finished = false
+  private var revived = false
 
   private init(ticket: UInt64, address: URL) {
     self.ticket = ticket
@@ -267,11 +269,10 @@ final class Artifact: UIViewController, WKNavigationDelegate, WKUIDelegate {
   ) -> WKWebView? { nil }
 
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-    (webView.url?.absoluteString ?? "").withCString { ducktape_phone_artifact_at(ticket, $0) }
-  }
-
-  func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     loading.stopAnimating()
+    failure.isHidden = true
+    finished = false
+    (webView.url?.absoluteString ?? "").withCString { ducktape_phone_artifact_at(ticket, $0) }
   }
 
   func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
@@ -282,7 +283,16 @@ final class Artifact: UIViewController, WKNavigationDelegate, WKUIDelegate {
     failedToLoad(error)
   }
 
+  func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+    finished = true
+  }
+
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    guard finished, !revived else {
+      failed("iOS stopped this page, most likely because it needed more memory than the phone allows.")
+      return
+    }
+    revived = true
     webView.reload()
   }
 }
