@@ -814,6 +814,7 @@ impl Field {
                     state: key,
                     repeat: false,
                     prefer_character_input: false,
+                    at_micros: super::host_clock_micros(rt::time::Instant::now()),
                 },
             });
         }

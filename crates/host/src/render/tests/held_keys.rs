@@ -100,6 +100,68 @@ fn a_held_key_comes_up_when_the_window_goes_to_the_back(cx: &mut gpui_kit::TestA
     assert_eq!(came_up(&events, UP), ["a", "left"], "and only once");
 }
 
+#[gpui_kit::test]
+fn a_held_key_comes_up_once_when_its_tree_is_let_go(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    let window = cx.open_window(size(px(120.), px(80.)), |_, _| ViewTree::new(board(UP)));
+    let tree = window.root(cx).unwrap();
+    let mut native = VisualTestContext::from_window(window.into(), cx);
+    let (events, _subscription) = emitted(&tree, &mut native);
+    activate(&mut native);
+    focus(&tree, &["board"], &mut native);
+    press(&mut native, "left");
+    let released = native.update(|_, cx| tree.update(cx, |tree, _| tree.release_held_keys()));
+    assert_eq!(
+        came_up(&RefCell::new(released), UP),
+        ["left"],
+        "the tree let go hands back the held key's KeyUp"
+    );
+    native.deactivate_window();
+    native.update(crate::render::draw_frame);
+    assert_eq!(
+        came_up(&events, UP),
+        Vec::<String>::new(),
+        "and owes it no more"
+    );
+}
+
+#[gpui_kit::test]
+fn keys_held_together_come_up_at_one_moment_when_the_window_goes_to_the_back(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let window = cx.open_window(size(px(120.), px(80.)), |_, _| ViewTree::new(board(UP)));
+    let tree = window.root(cx).unwrap();
+    let mut native = VisualTestContext::from_window(window.into(), cx);
+    let (events, _subscription) = emitted(&tree, &mut native);
+    activate(&mut native);
+    focus(&tree, &["board"], &mut native);
+    press(&mut native, "left");
+    press(&mut native, "up");
+    let before = crate::render::host_clock_micros(rt::time::Instant::now());
+    native.deactivate_window();
+    native.update(crate::render::draw_frame);
+    let after = crate::render::host_clock_micros(rt::time::Instant::now());
+    let lifted: Vec<(String, u64)> = events
+        .borrow()
+        .iter()
+        .filter_map(|event| match event {
+            wire::Event::KeyUp {
+                handler: UP, event, ..
+            } => Some((event.clone().into_gpui().keystroke.key, event.at_micros)),
+            _ => None,
+        })
+        .collect();
+    let [(first, at), (second, also_at)] = lifted.as_slice() else {
+        panic!("both held keys come up: {lifted:?}")
+    };
+    let mut keys = [first.as_str(), second.as_str()];
+    keys.sort();
+    assert_eq!(keys, ["left", "up"]);
+    assert_eq!(at, also_at, "one moment for every key the window let go");
+    assert!((before..=after).contains(at), "{before} <= {at} <= {after}");
+}
+
 struct Watch {
     _to_back: Subscription,
 }

@@ -233,6 +233,10 @@ fn mark_key(tree: &ViewTree, event: &KeyDownEvent) {
     }
 }
 
+fn taken_now() -> u64 {
+    super::host_clock_micros(rt::time::Instant::now())
+}
+
 fn apply_keyboard<E: StatefulInteractiveElement>(
     mut element: E,
     interactivity: &wire::Interactivity,
@@ -252,7 +256,10 @@ fn apply_keyboard<E: StatefulInteractiveElement>(
                 cx.emit(wire::Event::KeyDown {
                     handler,
                     phase: wire::DispatchPhase::Bubble,
-                    event: event.into(),
+                    event: wire::interactivity::KeyDown {
+                        at_micros: taken_now(),
+                        ..event.into()
+                    },
                 });
                 if let Some(path) = &holds {
                     this.hold(path, own_focus, &event.keystroke, window, cx);
@@ -267,7 +274,10 @@ fn apply_keyboard<E: StatefulInteractiveElement>(
                 cx.emit(wire::Event::KeyDown {
                     handler,
                     phase: wire::DispatchPhase::Capture,
-                    event: event.into(),
+                    event: wire::interactivity::KeyDown {
+                        at_micros: taken_now(),
+                        ..event.into()
+                    },
                 });
                 if let Some(path) = &holds {
                     this.hold(path, own_focus, &event.keystroke, window, cx);
@@ -283,7 +293,10 @@ fn apply_keyboard<E: StatefulInteractiveElement>(
             cx.emit(wire::Event::KeyUp {
                 handler,
                 phase: wire::DispatchPhase::Bubble,
-                event: event.into(),
+                event: wire::interactivity::KeyUp {
+                    at_micros: taken_now(),
+                    ..event.into()
+                },
             });
         }));
     }
@@ -295,7 +308,10 @@ fn apply_keyboard<E: StatefulInteractiveElement>(
             cx.emit(wire::Event::KeyUp {
                 handler,
                 phase: wire::DispatchPhase::Capture,
-                event: event.into(),
+                event: wire::interactivity::KeyUp {
+                    at_micros: taken_now(),
+                    ..event.into()
+                },
             });
         }));
     }
@@ -304,7 +320,10 @@ fn apply_keyboard<E: StatefulInteractiveElement>(
             move |_, event: &ModifiersChangedEvent, _, cx| {
                 cx.emit(wire::Event::ModifiersChanged {
                     handler,
-                    event: event.into(),
+                    event: wire::interactivity::ModifiersChanged {
+                        at_micros: taken_now(),
+                        ..event.into()
+                    },
                 });
             },
         ));
@@ -379,14 +398,13 @@ impl ViewTree {
         let Some(focus) = focus else {
             return;
         };
-        let (at, key) = (path.clone(), keystroke.key.clone());
+        let at = path.clone();
         let focus_out = cx.on_focus_out(&focus, window, move |this, _, _, cx| {
-            this.lift(&at, &key, cx)
+            this.lift(Some(&at), cx)
         });
-        let (at, key) = (path.clone(), keystroke.key.clone());
         let to_back = cx.observe_window_activation(window, move |this, window, cx| {
             if !window.is_window_active() {
-                this.lift(&at, &key, cx)
+                this.lift(None, cx)
             }
         });
         self.held_keys.push(HeldKey {
@@ -403,19 +421,39 @@ impl ViewTree {
             .retain(|held| held.path != *path || held.keystroke.key != key);
     }
 
-    /// The keyboard left the node at `path` with `key` down in it: the node
-    /// hears it come up, on the key-up handlers it has in the tree now (a
-    /// listener the view dropped and set again has a new route), capture
-    /// first as gpui calls them. A node no longer in the tree hears nothing.
-    fn lift(&mut self, path: &AuthoredPath, key: &str, cx: &mut Context<Self>) {
-        let Some(at) = self
-            .held_keys
-            .iter()
-            .position(|held| held.path == *path && held.keystroke.key == key)
-        else {
-            return;
-        };
-        let keystroke = self.held_keys.swap_remove(at).keystroke;
+    /// The keyboard left the node at `path` (every node, for `None`) with
+    /// keys down in it: each comes up, all at the one moment it left, on the
+    /// key-up handlers the node has in the tree now (a listener the view
+    /// dropped and set again has a new route), capture first as gpui calls
+    /// them. A node no longer in the tree hears nothing.
+    fn lift(&mut self, path: Option<&AuthoredPath>, cx: &mut Context<Self>) {
+        for key_up in self.release_keys_held_at(path) {
+            cx.emit(key_up);
+        }
+    }
+
+    pub(crate) fn release_held_keys(&mut self) -> Vec<wire::Event> {
+        self.release_keys_held_at(None)
+    }
+
+    fn release_keys_held_at(&mut self, path: Option<&AuthoredPath>) -> Vec<wire::Event> {
+        let lifted_at = taken_now();
+        let (lifted, kept): (Vec<HeldKey>, Vec<HeldKey>) = std::mem::take(&mut self.held_keys)
+            .into_iter()
+            .partition(|held| path.is_none_or(|path| held.path == *path));
+        self.held_keys = kept;
+        lifted
+            .into_iter()
+            .flat_map(|held| self.key_ups(&held.path, held.keystroke, lifted_at))
+            .collect()
+    }
+
+    fn key_ups(
+        &self,
+        path: &AuthoredPath,
+        keystroke: Keystroke,
+        at_micros: u64,
+    ) -> Vec<wire::Event> {
         let mut handlers = None;
         super::commands::walk_authored_paths(&self.root, None, &mut Vec::new(), &mut |node, at| {
             if at == path && node.identity().is_some() {
@@ -427,16 +465,21 @@ impl ViewTree {
                 });
             }
         });
-        let event = wire::interactivity::KeyUp::from(&KeyUpEvent { keystroke });
-        for (handler, phase) in handlers.into_iter().flatten() {
-            if let Some(handler) = handler {
-                cx.emit(wire::Event::KeyUp {
+        let event = wire::interactivity::KeyUp {
+            at_micros,
+            ..wire::interactivity::KeyUp::from(&KeyUpEvent { keystroke })
+        };
+        handlers
+            .into_iter()
+            .flatten()
+            .filter_map(|(handler, phase)| {
+                handler.map(|handler| wire::Event::KeyUp {
                     handler,
                     phase,
                     event: event.clone(),
-                });
-            }
-        }
+                })
+            })
+            .collect()
     }
 }
 

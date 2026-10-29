@@ -1319,6 +1319,210 @@ fn keyed(key: &str) -> wire::Frame {
     }
 }
 
+fn asking(key: &str, request: u64) -> wire::Frame {
+    wire::Frame {
+        animation_frame: Some(request),
+        ..keyed(key)
+    }
+}
+
+fn animation_frames_told(mounted: &Arc<Mutex<Mounted>>) -> Vec<u64> {
+    match &mounted.lock().unwrap().slot {
+        Slot::Ready(view) => view
+            .pending
+            .iter()
+            .filter_map(|event| match event {
+                wire::Event::AnimationFrame {
+                    requests_through, ..
+                } => Some(*requests_through),
+                _ => None,
+            })
+            .collect(),
+        _ => panic!("not seated"),
+    }
+}
+
+#[gpui_kit::test]
+fn an_animation_frame_reaches_the_view_when_its_window_draws(cx: &mut TestAppContext) {
+    const PROGRAM: &str = "animation-frame-drawn";
+    let (seat, _, mut native, _pump) = deferred(cx, PROGRAM, &[asking("walk", 3)]);
+    let mounted = mounted_of(&seat, &native);
+    assert!(
+        animation_frames_told(&mounted).is_empty(),
+        "before the draw"
+    );
+    let told = native.update(|window, cx| {
+        window.simulate_next_frame(cx);
+        animation_frames_told(&mounted)
+    });
+    assert_eq!(told, [3], "the draw answers the request the frame named");
+}
+
+fn board() -> wire::Frame {
+    let mut frame = keyed("board");
+    if let Some(wire::Node::Container(view_wire::ContainerNode { interactivity, .. })) =
+        &mut frame.root
+    {
+        let interactivity = interactivity.get_or_insert_default();
+        interactivity.on_key_down = Some(1);
+        interactivity.on_key_up = Some(2);
+    }
+    frame
+}
+
+#[gpui_kit::test]
+fn a_key_held_in_a_hidden_pane_comes_up_in_its_view(cx: &mut TestAppContext) {
+    const PROGRAM: &str = "held-key-hidden";
+    let (seat, _, mut native, pump) = deferred(cx, PROGRAM, &[board()]);
+    draw_now(&mut native);
+    let tree = seat
+        .read_with(&native, |seat, _| seat.tree())
+        .expect("the board is drawn");
+    native.update(|window, cx| {
+        window.activate_window();
+        let target = vec![wire::ElementIdWire::Name("board".into())];
+        tree.update(cx, |tree, cx| {
+            tree.execute_widget_command(wire::WidgetCommand::Focus { target }, window, cx)
+        })
+        .unwrap();
+        crate::render::draw_frame(window, cx);
+    });
+    pump.hold();
+    native.update(|window, cx| {
+        window.dispatch_keystroke(gpui_kit::Keystroke::parse("left").unwrap(), cx);
+        window.dispatch_keystroke(gpui_kit::Keystroke::parse("up").unwrap(), cx);
+    });
+    native.run_until_parked();
+    assert!(in_flight(&seat, &native), "the press's tick waits");
+    let before = crate::render::host_clock_micros(rt::time::Instant::now());
+    let _ = native.update(|_, cx| seat.update(cx, |seat, cx| seat.hide(cx)));
+    let after = crate::render::host_clock_micros(rt::time::Instant::now());
+    let mounted = mounted_of(&seat, &native);
+    let came_up: Vec<(u32, u64)> = pending_of(&mounted)
+        .iter()
+        .filter_map(|event| match event {
+            wire::Event::KeyUp { handler, event, .. } => Some((*handler, event.at_micros)),
+            _ => None,
+        })
+        .collect();
+    let [(first, lifted_at), (second, also_lifted_at)] = came_up.as_slice() else {
+        panic!("a KeyUp for each held key: {came_up:?}")
+    };
+    assert_eq!(
+        (*first, *second),
+        (2, 2),
+        "the view hears the held keys come up before it is shown again"
+    );
+    assert_eq!(
+        lifted_at, also_lifted_at,
+        "keys let go together come up at one moment"
+    );
+    assert!(
+        (before..=after).contains(lifted_at),
+        "the made-up KeyUp carries the moment the pane was let go: {before} <= {lifted_at} <= {after}"
+    );
+    pump.release_all();
+}
+
+fn pending_of(mounted: &Arc<Mutex<Mounted>>) -> Vec<wire::Event> {
+    match &mounted.lock().unwrap().slot {
+        Slot::Ready(view) => view.pending.clone(),
+        _ => panic!("not seated"),
+    }
+}
+
+fn stamp_of(event: &wire::Event) -> Option<(&'static str, u64)> {
+    match event {
+        wire::Event::KeyDown { event, .. } => Some(("down", event.at_micros)),
+        wire::Event::KeyUp { event, .. } => Some(("up", event.at_micros)),
+        wire::Event::AnimationFrame { at_micros, .. } => Some(("frame", *at_micros)),
+        _ => None,
+    }
+}
+
+fn focus_board(seat: &Entity<Seat>, native: &mut VisualTestContext) {
+    let tree = seat
+        .read_with(native, |seat, _| seat.tree())
+        .expect("the board is drawn");
+    native.update(|window, cx| {
+        window.activate_window();
+        let target = vec![wire::ElementIdWire::Name("board".into())];
+        tree.update(cx, |tree, cx| {
+            tree.execute_widget_command(wire::WidgetCommand::Focus { target }, window, cx)
+        })
+        .unwrap();
+        crate::render::draw_frame(window, cx);
+    });
+}
+
+#[gpui_kit::test]
+fn a_tap_between_two_frames_reaches_the_view_in_order_on_one_clock(cx: &mut TestAppContext) {
+    const PROGRAM: &str = "stamped-tap";
+    let asking_board = wire::Frame {
+        animation_frame: Some(0),
+        ..board()
+    };
+    let (seat, _, mut native, pump) = deferred(cx, PROGRAM, &[asking_board]);
+    draw_now(&mut native);
+    let mounted = mounted_of(&seat, &native);
+    let first = native.update(|window, cx| {
+        window.simulate_next_frame(cx);
+        pending_of(&mounted)
+            .iter()
+            .filter_map(stamp_of)
+            .collect::<Vec<_>>()
+    });
+    let [("frame", first_frame)] = first.as_slice() else {
+        panic!("one frame first: {first:?}")
+    };
+    let first_frame = *first_frame;
+    native.run_until_parked();
+    draw_now(&mut native);
+    focus_board(&seat, &mut native);
+    subscribe_props(&seat, &native);
+    pump.hold();
+    nudge(&seat, b"moved", &mut native);
+    assert!(in_flight(&seat, &native), "the batch waits for this tick");
+    native.update(|window, cx| {
+        let left = gpui_kit::Keystroke::parse("left").unwrap();
+        window.dispatch_keystroke(left.clone(), cx);
+        let up = gpui_kit::KeyUpEvent { keystroke: left };
+        window.dispatch_event(gpui_kit::PlatformInput::KeyUp(up), cx);
+    });
+    native.update(|window, cx| window.simulate_next_frame(cx));
+    let batched: Vec<(&str, u64)> = pending_of(&mounted).iter().filter_map(stamp_of).collect();
+    let kinds: Vec<&str> = batched.iter().map(|(kind, _)| *kind).collect();
+    assert_eq!(
+        kinds,
+        ["down", "up", "frame"],
+        "one tick's batch, in the order the host took them"
+    );
+    let stamps: Vec<u64> = std::iter::once(first_frame)
+        .chain(batched.iter().map(|(_, at)| *at))
+        .collect();
+    assert!(
+        stamps.windows(2).all(|pair| pair[0] <= pair[1]),
+        "the frames bracket the tap and no stamp goes back: {stamps:?}"
+    );
+    pump.release_all();
+}
+
+#[gpui_kit::test]
+fn a_hidden_seat_tells_its_view_of_no_animation_frame(cx: &mut TestAppContext) {
+    const PROGRAM: &str = "animation-frame-hidden";
+    let (seat, _, mut native, _pump) = deferred(cx, PROGRAM, &[asking("walk", 3)]);
+    let mounted = mounted_of(&seat, &native);
+    let _ = native.update(|_, cx| seat.update(cx, |seat, cx| seat.hide(cx)));
+    let told = native.update(|window, cx| {
+        window.simulate_next_frame(cx);
+        animation_frames_told(&mounted)
+    });
+    assert!(
+        told.is_empty(),
+        "a hidden pane's draw told the view {told:?}"
+    );
+}
+
 /// Five frames, each a tree of its own, the last on every tick after.
 fn five_trees() -> Vec<wire::Frame> {
     ["one", "two", "three", "four", "five"]

@@ -24,6 +24,13 @@ use view_wire as wire;
 /// into the gap around it.
 pub const GRAB: f32 = 5.;
 
+static HOST_CLOCK_ORIGIN: std::sync::OnceLock<rt::time::Instant> = std::sync::OnceLock::new();
+
+pub(crate) fn host_clock_micros(now: rt::time::Instant) -> u64 {
+    let origin = *HOST_CLOCK_ORIGIN.get_or_init(|| now);
+    u64::try_from(now.saturating_duration_since(origin).as_micros()).unwrap_or(u64::MAX)
+}
+
 mod accessibility;
 mod anchored;
 pub mod av;

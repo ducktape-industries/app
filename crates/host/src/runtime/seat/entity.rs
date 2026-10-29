@@ -174,6 +174,7 @@ pub struct Seat {
     _wake: gpui_kit::Task<()>,
     clock: Option<(Instant, gpui_kit::Task<()>)>,
     busy: Option<gpui_kit::Task<()>>,
+    animation_frame: super::animation_frame::AnimationFrameClock,
     /// Theme; Session and Account land as props through `Seats`.
     _observers: Vec<Subscription>,
     #[cfg(any(test, feature = "test-support"))]
@@ -281,6 +282,7 @@ impl Seat {
             _wake: wake,
             clock: None,
             busy: None,
+            animation_frame: Default::default(),
             _observers: vec![theme, phase],
             #[cfg(any(test, feature = "test-support"))]
             turns: 0,
@@ -550,7 +552,12 @@ impl Seat {
     /// an emit here would be lost. In the background there is no update:
     /// no call into a view is begun there (SPEC §4.3).
     #[must_use]
-    pub fn hide(&mut self, cx: &App) -> Vec<Intent> {
+    pub fn hide(&mut self, cx: &mut App) -> Vec<Intent> {
+        let released = self
+            .tree
+            .as_ref()
+            .map(|tree| tree.update(cx, |tree, _| tree.release_held_keys()))
+            .unwrap_or_default();
         let mounted = self.mounted.clone();
         let mut locked = lock(&mounted);
         let Mounted {
@@ -565,6 +572,10 @@ impl Seat {
                 .as_ref()
                 .is_some_and(|alive| Arc::ptr_eq(alive, &view.alive));
         self.hidden = true;
+        self.animation_frame.forget_the_wait();
+        if owns {
+            view.pending.extend(released);
+        }
         // a view never stepped here has nothing to hand over; one that was
         // gets its last update whether or not its window was in front
         if !owns || view.ticks == 0 {
@@ -917,6 +928,7 @@ impl Seat {
         // a clipboard answer lands after `redraw` judged the frame: it is
         // still a reason to turn again
         let again = again || !view.pending.is_empty();
+        let wants_animation_frame = view.frame.animation_frame;
         let next_tick = kernel::next_tick(&view.clocks);
         if let Some(fault) = &view.fault {
             let standin = Standin::from(&view.failure(fault.clone()));
@@ -1043,6 +1055,55 @@ impl Seat {
                 });
             }));
         }
+        self.ask_animation_frame(wants_animation_frame, shown, generation, cx);
+    }
+
+    fn ask_animation_frame(
+        &mut self,
+        asked_through: Option<u64>,
+        tick_began: Instant,
+        generation: u64,
+        cx: &mut Context<Self>,
+    ) {
+        if !self
+            .animation_frame
+            .landed(generation, asked_through, tick_began)
+        {
+            return;
+        }
+        let Some(window) = self.window else {
+            return self.animation_frame.not_scheduled();
+        };
+        let this = cx.weak_entity();
+        let asked = window.update(cx, |_, window, _| {
+            window.on_next_frame(move |_, cx| {
+                let _ = this.update(cx, |this, cx| this.animation_frame_drawn(cx));
+            });
+        });
+        if asked.is_err() {
+            self.animation_frame.not_scheduled();
+        }
+    }
+
+    fn animation_frame_drawn(&mut self, cx: &mut Context<Self>) {
+        let drawn_at = Instant::now();
+        let Some(drawn) = self.animation_frame.drawn(drawn_at) else {
+            return;
+        };
+        let mut locked = lock(&self.mounted);
+        let Slot::Ready(view) = &mut locked.slot else {
+            return;
+        };
+        if view.seated_generation() != drawn.generation {
+            return;
+        }
+        view.pending.push(wire::Event::AnimationFrame {
+            elapsed_micros: drawn.elapsed_micros,
+            requests_through: drawn.requests_through,
+            at_micros: crate::render::host_clock_micros(drawn_at),
+        });
+        drop(locked);
+        self.wake(cx);
     }
 
     fn show_standin(&mut self, standin: Standin, cx: &mut Context<Self>) {

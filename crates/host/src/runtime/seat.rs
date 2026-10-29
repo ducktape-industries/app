@@ -1307,6 +1307,8 @@ pub(super) fn view_override(program: &str) -> Option<PathBuf> {
 }
 
 #[cfg(feature = "ui")]
+mod animation_frame;
+#[cfg(feature = "ui")]
 mod entity;
 #[cfg(feature = "ui")]
 mod report;
