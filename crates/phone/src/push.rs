@@ -576,7 +576,7 @@ async fn signed(
 fn seen(chain: &str, tag: &str) {
     static HTTP: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
     let (chain, tag) = (chain.to_owned(), tag.to_owned());
-    rt::task::handle().spawn(async move {
+    rt::task::spawn(async move {
         let Some(seen) = ducktape_host::runtime::notify::signed_seen(&chain, &tag).await else {
             return;
         };

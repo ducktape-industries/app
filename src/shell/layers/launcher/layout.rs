@@ -130,7 +130,7 @@ impl LauncherLayer {
                 tight: false,
                 caption: self.node_caption(cx),
                 back: None,
-                label: "[04 / 04] Layout".into(),
+                label: super::step(4, "Layout"),
                 headline: "Where should the programs sit?".into(),
                 lead: Some("Pick how this device lays out the network's programs.".into()),
                 body: vec![group.into_any_element(), go.into_any_element()],

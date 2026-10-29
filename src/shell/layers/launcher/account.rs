@@ -58,77 +58,92 @@ impl LauncherLayer {
                 &ink,
             ))
             .child(
-                buttons([
-                    ink::button(
-                        "create-account",
-                        match busy {
-                            true => "Creating…",
-                            false => "Create account",
-                        },
-                        Kind::Primary,
-                        self.with_field(&self.fields.name, Account::create_submit),
-                        Press::busy(busy),
-                        &ink,
-                    ),
-                    ink::button(
-                        "passkey-create",
-                        "Create with a passkey",
-                        Kind::Secondary,
-                        self.with_field(&self.fields.name, crate::shell::sign_in::passkey_create),
-                        busy,
-                        &ink,
-                    ),
-                    link_running(
-                        "create-account-later",
-                        "Not now",
-                        self.on_account(Account::create_later),
-                        true,
-                        &ink,
-                    ),
-                ])
+                buttons(
+                    [
+                        Some(ink::button(
+                            "create-account",
+                            match busy {
+                                true => "Creating…",
+                                false => "Create account",
+                            },
+                            Kind::Primary,
+                            self.with_field(&self.fields.name, Account::create_submit),
+                            Press::busy(busy),
+                            &ink,
+                        )),
+                        (!cfg!(target_arch = "wasm32")).then(|| {
+                            ink::button(
+                                "passkey-create",
+                                "Create with a passkey",
+                                Kind::Secondary,
+                                self.with_field(
+                                    &self.fields.name,
+                                    crate::shell::sign_in::passkey_create,
+                                ),
+                                busy,
+                                &ink,
+                            )
+                        }),
+                        Some(link_running(
+                            "create-account-later",
+                            "Not now",
+                            self.on_account(Account::create_later),
+                            true,
+                            &ink,
+                        )),
+                    ]
+                    .into_iter()
+                    .flatten(),
+                )
                 .items_center(),
             );
         let join = closing(
             [
-                sans(500, 14.)
-                    .child(words(
-                        "join-question",
-                        format!(
-                            "Already have an account on {}?",
-                            self.session.read(cx).get().network
-                        ),
-                    ))
-                    .into_any_element(),
-                link_running(
+                Some(
+                    sans(500, 14.)
+                        .child(words(
+                            "join-question",
+                            format!(
+                                "Already have an account on {}?",
+                                self.session.read(cx).get().network
+                            ),
+                        ))
+                        .into_any_element(),
+                ),
+                Some(link_running(
                     "link-device",
                     "Add this device from another device",
                     self.on_account(Account::link_start),
                     false,
                     &ink,
-                ),
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_baseline()
-                    .gap(px(5.))
-                    .child(ink::note("join-or-use", "Or use", ink.muted))
-                    .child(link_running(
-                        "passkey-sign-in",
-                        "a passkey",
-                        self.on_account(crate::shell::sign_in::passkey_sign_in),
-                        true,
-                        &ink,
-                    ))
-                    .child(ink::note("join-or", "or", ink.muted))
-                    .child(link_running(
-                        "recover",
-                        "a recovery key",
-                        self.on_account(Account::recover_show),
-                        true,
-                        &ink,
-                    ))
-                    .into_any_element(),
-            ],
+                )),
+                (!cfg!(target_arch = "wasm32")).then(|| {
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_baseline()
+                        .gap(px(5.))
+                        .child(ink::note("join-or-use", "Or use", ink.muted))
+                        .child(link_running(
+                            "passkey-sign-in",
+                            "a passkey",
+                            self.on_account(crate::shell::sign_in::passkey_sign_in),
+                            true,
+                            &ink,
+                        ))
+                        .child(ink::note("join-or", "or", ink.muted))
+                        .child(link_running(
+                            "recover",
+                            "a recovery key",
+                            self.on_account(Account::recover_show),
+                            true,
+                            &ink,
+                        ))
+                        .into_any_element()
+                }),
+            ]
+            .into_iter()
+            .flatten(),
             &ink,
         )
         .id("join-account")
@@ -140,7 +155,7 @@ impl LauncherLayer {
                 tight: false,
                 caption: self.node_caption(cx),
                 back: None,
-                label: "[03 / 04] Account".into(),
+                label: super::step(3, "Account"),
                 headline: "What should people call you?".into(),
                 lead: Some(format!(
                 "Your account is the name beside everything you write on {}. This device's key signs for it.",
@@ -171,7 +186,7 @@ impl LauncherLayer {
                 tight: false,
                 caption: self.node_caption(cx),
                 back: None,
-                label: "[03 / 04] Account · passkey".into(),
+                label: super::step(3, "Account · passkey"),
                 headline: "Continue in your browser".into(),
                 lead: Some(
                     "Your browser asks for your passkey twice. If it is on your phone, choose the phone in that window. This screen moves on by itself."
@@ -242,7 +257,7 @@ impl LauncherLayer {
                     "← Back",
                     Box::new(self.on_account(Account::link_cancel)),
                 )),
-                label: "[03 / 04] Account · another device".into(),
+                label: super::step(3, "Account · another device"),
                 headline: "Approve this device".into(),
                 lead: None,
                 body,

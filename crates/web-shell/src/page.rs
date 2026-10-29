@@ -1,8 +1,7 @@
 //! The page: gpui on the web platform and the desk started on the browser's services and view runner, connected to
-//! the node; a page that holds no account starts signing in by a code another device approves.
+//! the node; a page that holds no account shows the launcher's account step, where one is created or this browser is linked.
 
 use ducktape_host::contract::{Boot, Inbound, Signal};
-use ducktape_host::session::{AccountStep, Screen, Shared};
 use gpui_kit::{App, AppLifecyclePhase, Application, ApplicationHandle};
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -140,7 +139,7 @@ fn launch(node: String, path: String, disk: crate::os::disk::WebDisk, cx: &mut A
         runner: Arc::new(ducktape_host_web::WebRunner::new()),
         open: |_, _| {},
     };
-    let (shared, inbound) = match crate::os::touch_is_the_primary_pointer() {
+    let (_, inbound) = match crate::os::touch_is_the_primary_pointer() {
         true => {
             let started = ducktape_phone::shell::started(boot.os, boot.runner, Some(node), cx);
             ducktape_phone::shell::open_window(cx);
@@ -153,13 +152,6 @@ fn launch(node: String, path: String, disk: crate::os::disk::WebDisk, cx: &mut A
     };
     crate::os::hear(inbound.clone());
     follow_visibility(inbound);
-    let (by_account, by_screen) = (shared.clone(), shared.clone());
-    cx.observe(&shared.account, move |_, cx| {
-        sign_in_by_code(&by_account, cx)
-    })
-    .detach();
-    cx.observe(&shared.screen, move |_, cx| sign_in_by_code(&by_screen, cx))
-        .detach();
     cx.activate(true);
 }
 
@@ -167,22 +159,6 @@ fn opened_by(path: &str) -> Vec<String> {
     match path.trim_matches('/') {
         "" => Vec::new(),
         path => vec![format!("duck://{path}")],
-    }
-}
-
-fn sign_in_by_code(shared: &Shared, cx: &mut App) {
-    let account = shared.account.read(cx).get();
-    let holds_no_account = account.account == Some(None);
-    let nothing_under_way =
-        account.link_code.is_empty() && !account.busy && account.error.is_empty();
-    let on_the_account_step = *shared.screen.read(cx).get()
-        == (Screen::Account {
-            step: AccountStep::Name,
-        });
-    let starts_the_link = holds_no_account && nothing_under_way && on_the_account_step;
-    if starts_the_link {
-        let account = shared.account.clone();
-        cx.defer(move |cx| account.update(cx, |account, cx| account.link_start(cx)));
     }
 }
 

@@ -28,12 +28,12 @@ impl LauncherLayer {
                 None,
             ),
             (false, false, true) => (
-                "[02 / 04] Key".to_string(),
+                super::step(2, "Key"),
                 "The key didn't open".to_string(),
                 Some("The system holds this device's key and didn't hand it over."),
             ),
             (false, false, false) => (
-                "[02 / 04] Key".to_string(),
+                super::step(2, "Key"),
                 "Opening this device's key…".to_string(),
                 Some(
                     "It signs what you write, and the system keeps it: no password, nothing to write down.",
