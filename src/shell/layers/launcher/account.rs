@@ -219,11 +219,29 @@ impl LauncherLayer {
                         .child(text),
                 ))
         };
+        let copy = {
+            let code = account.link_code.clone();
+            ink::button(
+                "link-code-copy",
+                "Copy",
+                Kind::Small,
+                move |cx: &mut App| cx.write_to_clipboard(ClipboardItem::new_string(code.clone())),
+                false,
+                &ink,
+            )
+        };
         let body = vec![
             div()
                 .flex()
                 .gap(px(40.))
-                .child(big("link-code", "Code", account.link_code.clone()))
+                .child(
+                    div()
+                        .flex()
+                        .items_end()
+                        .gap(px(12.))
+                        .child(big("link-code", "Code", account.link_code.clone()))
+                        .child(copy),
+                )
                 .child(big("link-fingerprint", "This device", fingerprint))
                 .into_any_element(),
             crate::a11y::live(

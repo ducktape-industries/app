@@ -161,3 +161,19 @@ fn a_size_the_compositor_gave_the_console_stays_across_the_crossing(cx: &mut Tes
         }
     }
 }
+
+#[gpui_kit::test]
+fn the_code_a_new_device_waits_under_copies(cx: &mut TestAppContext) {
+    use crate::shell::entities::{AccountStep, Screen};
+    use crate::shell::layers::tests::Seed;
+    let mut seed = Seed::boot();
+    seed.screen = Screen::Account {
+        step: AccountStep::Link,
+    };
+    seed.account.link_code = "ABCD-EFGH".into();
+    let (_view, mut native) = open(seed, cx);
+    native.update(|window, cx| press("link-waiting", "link-code-copy", window, cx));
+    native.run_until_parked();
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("ABCD-EFGH"));
+}
