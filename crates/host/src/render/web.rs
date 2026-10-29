@@ -50,6 +50,26 @@ pub(super) struct Pages {
     pages: HashMap<Key, Piece>,
     #[cfg(feature = "web")]
     opened: std::collections::HashSet<Key>,
+    #[cfg(feature = "web")]
+    shut: std::collections::HashSet<Key>,
+}
+
+#[cfg(feature = "web")]
+impl Pages {
+    fn shows(&self, key: &Key, asked: bool) -> bool {
+        self.opened.contains(key) || (asked && !self.shut.contains(key))
+    }
+
+    fn open_inline(&mut self, key: Key) {
+        self.shut.remove(&key);
+        self.opened.insert(key);
+    }
+
+    fn shut_inline(&mut self, key: Key) {
+        self.opened.remove(&key);
+        self.pages.remove(&key);
+        self.shut.insert(key);
+    }
 }
 
 #[cfg(feature = "web")]
@@ -82,7 +102,8 @@ impl Pages {
     pub(super) fn retain(&mut self, root: &wire::Node) {
         #[cfg(feature = "web")]
         {
-            let has_pages = !self.pages.is_empty() || !self.opened.is_empty();
+            let has_pages =
+                !self.pages.is_empty() || !self.opened.is_empty() || !self.shut.is_empty();
             if has_pages {
                 let mut kept = std::collections::HashSet::new();
                 commands::walk_authored_paths(root, None, &mut Vec::new(), &mut |node, path| {
@@ -90,6 +111,7 @@ impl Pages {
                 });
                 self.pages.retain(|key, _| kept.contains(key));
                 self.opened.retain(|key| kept.contains(key));
+                self.shut.retain(|key| kept.contains(key));
             }
         }
         let _ = root;
@@ -175,9 +197,9 @@ impl ViewTree {
             .child(card);
         #[cfg(feature = "web")]
         {
-            let opened = self.webs.opened.contains(&(path, Some(link.clone())));
+            let key = (path, Some(link.clone()));
             let served = crate::runtime::artifact::serves(link);
-            let showing = (opened || *open) && served;
+            let showing = self.webs.shows(&key, *open) && served;
             if showing {
                 let piece = self.page(node, link, None, true, window, cx);
                 let (page, height) = (piece.page.clone(), piece.height.get());
@@ -194,7 +216,27 @@ impl ViewTree {
                         .rounded(px(design::radius::CARD as f32))
                         .bg(crate::theme::hsla(palette.surface))
                         .child(div().w_full().h(height).child(page));
-                    return content.child(frame).into_any_element();
+                    let shuts = cx.listener(move |tree, _: &gpui_kit::ClickEvent, _, cx| {
+                        cx.stop_propagation();
+                        tree.webs.shut_inline(key.clone());
+                        cx.notify();
+                    });
+                    let close = div()
+                        .id(host_id(format!("artifact-close-{id:?}")))
+                        .control(gpui_kit::Role::Button, "Close artifact")
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .min_h(px(design::height::HIT as f32))
+                        .px(px(design::spacing::SM as f32))
+                        .cursor_pointer()
+                        .text_color(crate::theme::hsla(palette.muted))
+                        .on_click(shuts)
+                        .child("Close");
+                    let close = crate::a11y::keyboard(close, crate::a11y::ink(cx));
+                    let bar = div().flex().justify_end().child(close);
+                    return content.child(bar).child(frame).into_any_element();
                 }
             }
         }
@@ -595,6 +637,22 @@ mod tests {
             native.simulate_event(gpui_kit::KeyUpEvent { keystroke });
             assert_eq!(*heard.borrow(), [link]);
         }
+    }
+
+    #[cfg(feature = "web")]
+    #[test]
+    fn an_inline_artifact_closes_and_opens_again_whether_tapped_or_asked_open() {
+        let key: Key = (AuthoredPath::default(), Some(PLAN.into()));
+        let mut pages = Pages::default();
+        assert!(!pages.shows(&key, false));
+        assert!(pages.shows(&key, true), "its view may ask it open");
+        pages.open_inline(key.clone());
+        assert!(pages.shows(&key, false), "a tap opens it");
+        pages.shut_inline(key.clone());
+        assert!(!pages.shows(&key, false), "Close shuts a tapped one");
+        assert!(!pages.shows(&key, true), "and one its view asked open");
+        pages.open_inline(key.clone());
+        assert!(pages.shows(&key, true), "a tap opens it again");
     }
 
     #[cfg(feature = "web")]

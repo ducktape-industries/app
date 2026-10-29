@@ -172,7 +172,7 @@ pub(super) fn artifact_card(
             });
             let inline = served && available;
             if inline {
-                tree.webs.opened.insert(key);
+                tree.webs.open_inline(key);
                 cx.notify();
                 return;
             }
