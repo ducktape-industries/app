@@ -17,10 +17,10 @@ use futures::{
     channel::{mpsc, oneshot},
 };
 use gpui::{
-    Action, AnyWindowHandle, AppLifecyclePhase, BackgroundExecutor, ClipboardItem, CursorStyle,
-    DummyKeyboardMapper, ForegroundExecutor, Keymap, Menu, MenuItem, PathPromptOptions, Platform,
-    PlatformDisplay, PlatformKeyboardLayout, PlatformKeyboardMapper, PlatformTextSystem,
-    PlatformWindow, Result, Task, ThermalState, WindowAppearance, WindowParams,
+    Action, AnyWindowHandle, AppLifecyclePhase, BackgroundExecutor, ClipboardEntry, ClipboardItem,
+    CursorStyle, DummyKeyboardMapper, ForegroundExecutor, ImageFormat, Keymap, Menu, MenuItem,
+    PathPromptOptions, Platform, PlatformDisplay, PlatformKeyboardLayout, PlatformKeyboardMapper,
+    PlatformTextSystem, PlatformWindow, Result, Task, ThermalState, WindowAppearance, WindowParams,
 };
 use gpui_apple::{
     AppleDispatcher, keychain,
@@ -28,7 +28,8 @@ use gpui_apple::{
 };
 use objc2::{MainThreadMarker, MainThreadOnly, rc::Retained, runtime::ProtocolObject};
 use objc2_foundation::{
-    NSBundle, NSDictionary, NSNotification, NSNotificationCenter, NSObjectProtocol, NSString, NSURL,
+    NSBundle, NSData, NSDictionary, NSNotification, NSNotificationCenter, NSObjectProtocol,
+    NSString, NSURL,
 };
 use objc2_ui_kit::{
     UIApplication, UIPasteboard, UIScreenModeDidChangeNotification, UITraitEnvironment,
@@ -43,6 +44,20 @@ use std::{
     rc::Rc,
     sync::Arc,
 };
+
+fn pasteboard_type(format: ImageFormat) -> &'static str {
+    match format {
+        ImageFormat::Png => "public.png",
+        ImageFormat::Jpeg => "public.jpeg",
+        ImageFormat::Gif => "com.compuserve.gif",
+        ImageFormat::Webp => "org.webmproject.webp",
+        ImageFormat::Bmp => "com.microsoft.bmp",
+        ImageFormat::Tiff => "public.tiff",
+        ImageFormat::Svg => "public.svg-image",
+        ImageFormat::Ico => "com.microsoft.ico",
+        ImageFormat::Pnm => "public.pbm",
+    }
+}
 
 pub struct IosPlatform(Rc<IosPlatformState>);
 
@@ -430,6 +445,12 @@ impl Platform for IosPlatform {
 
     fn write_to_clipboard(&self, item: ClipboardItem) {
         let pasteboard = UIPasteboard::generalPasteboard();
+        if let [ClipboardEntry::Image(image)] = item.entries() {
+            let data = NSData::with_bytes(&image.bytes);
+            let kind = NSString::from_str(pasteboard_type(image.format));
+            unsafe { pasteboard.setData_forPasteboardType(&data, &kind) };
+            return;
+        }
         if let Some(text) = item.text() {
             unsafe { pasteboard.setString(Some(&NSString::from_str(&text))) };
         }

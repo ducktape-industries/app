@@ -1231,6 +1231,49 @@ pub(in crate::runtime) fn spawn_preview(
     spawn_method(view, id, &[], show, "host_call.file.preview", None);
 }
 
+#[cfg(feature = "ui")]
+pub(in crate::runtime) fn spawn_picture_copy(
+    view: &mut View,
+    id: u64,
+    blobs: Vec<[u8; 32]>,
+    fetched: tokio::sync::oneshot::Sender<Vec<u8>>,
+    copied: tokio::sync::oneshot::Receiver<Answer>,
+) {
+    let copy = move |node: Node, _, _| -> Answered {
+        Box::pin(picture_copied(node, blobs, fetched, copied))
+    };
+    spawn_method(view, id, &[], copy, "host_call.clipboard.image", None);
+}
+
+#[cfg(feature = "ui")]
+async fn picture_copied(
+    node: Node,
+    blobs: Vec<[u8; 32]>,
+    fetched: tokio::sync::oneshot::Sender<Vec<u8>>,
+    copied: tokio::sync::oneshot::Receiver<Answer>,
+) -> Answer {
+    let ids: Vec<_> = blobs.into_iter().map(abi::BlobId::Sha256).collect();
+    let mut loaded = std::collections::BTreeMap::new();
+    crate::backend::views::programs_bytes(&node.client, &ids, |id, result| {
+        loaded.insert(id, result.map(|(body, _)| body));
+    })
+    .await;
+    let mut bytes = Vec::new();
+    for id in &ids {
+        match loaded.get(id) {
+            Some(Ok(body)) => bytes.extend_from_slice(body),
+            Some(Err(error)) => {
+                return Err(wire::Error::new(refusal::NODE_FAILED, error.to_string()));
+            }
+            None => return Err(host_fault("a picture's blob was not answered")),
+        }
+    }
+    drop(loaded);
+    let closed = || host_fault("the view's window closed before the picture was copied");
+    fetched.send(bytes).map_err(|_| closed())?;
+    copied.await.map_err(|_| closed())?
+}
+
 #[cfg(feature = "av")]
 pub(super) fn spawn_sound(view: &mut View, id: u64, sound: methods::SaveFile) {
     let play = move |node: Node, _, _| -> Answered { Box::pin(sounded(node, sound)) };

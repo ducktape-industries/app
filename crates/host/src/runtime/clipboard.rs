@@ -7,7 +7,7 @@ use super::Seat;
 use super::View;
 use super::wire::methods::{self, Capability, refusal};
 #[cfg(feature = "ui")]
-use super::{kernel, picker};
+use super::{kernel, picker, wire};
 #[cfg(feature = "ui")]
 use gpui_kit::{ClipboardEntry, Context};
 
@@ -19,6 +19,7 @@ enum Request {
     Read,
     Write(String),
     Files,
+    Image(methods::SaveFile),
 }
 
 impl Clipboard {
@@ -38,6 +39,9 @@ pub(super) fn answer(
         (Capability::Clipboard, "read") => Ok(Request::Read),
         (Capability::Clipboard, "write") => methods::decode::<String>(payload).map(Request::Write),
         (Capability::Clipboard, "files") => methods::decode::<()>(payload).map(|()| Request::Files),
+        (Capability::Clipboard, "image") => {
+            methods::decode::<methods::SaveFile>(payload).map(Request::Image)
+        }
         _ => return false,
     };
     match request {
@@ -72,8 +76,56 @@ pub(super) fn mount(view: &mut View, cx: &mut Context<Seat>) {
                 view.reply(id, Ok(Vec::new()));
             }
             Request::Files => files(view, id, cx),
+            Request::Image(picture) => image(view, id, picture, cx),
         }
     }
+}
+
+#[cfg(feature = "ui")]
+pub(super) fn picture_format(name: &str, bytes: &[u8]) -> Option<gpui_kit::ImageFormat> {
+    use gpui_kit::ImageFormat;
+    match image::guess_format(bytes) {
+        Ok(image::ImageFormat::Png) => Some(ImageFormat::Png),
+        Ok(image::ImageFormat::Jpeg) => Some(ImageFormat::Jpeg),
+        Ok(image::ImageFormat::Gif) => Some(ImageFormat::Gif),
+        Ok(image::ImageFormat::WebP) => Some(ImageFormat::Webp),
+        Ok(image::ImageFormat::Bmp) => Some(ImageFormat::Bmp),
+        Ok(image::ImageFormat::Tiff) => Some(ImageFormat::Tiff),
+        Ok(image::ImageFormat::Ico) => Some(ImageFormat::Ico),
+        Ok(image::ImageFormat::Pnm) => Some(ImageFormat::Pnm),
+        _ if name.to_ascii_lowercase().ends_with(".svg") => Some(ImageFormat::Svg),
+        _ => None,
+    }
+}
+
+#[cfg(feature = "ui")]
+fn image(view: &mut View, id: u64, picture: methods::SaveFile, cx: &mut Context<Seat>) {
+    if !kernel::reaches_node(view, id) {
+        return;
+    }
+    let name = picture.name.clone();
+    let (fetched, bytes) = tokio::sync::oneshot::channel::<Vec<u8>>();
+    let (written, copied) = tokio::sync::oneshot::channel::<kernel::Answer>();
+    cx.spawn(async move |_, cx| {
+        let Ok(bytes) = bytes.await else {
+            return;
+        };
+        let wrote = match picture_format(&name, &bytes) {
+            Some(format) => {
+                let item =
+                    gpui_kit::ClipboardItem::new_image(&gpui_kit::Image::from_bytes(format, bytes));
+                cx.update(|cx| cx.write_to_clipboard(item));
+                Ok(methods::encode(&()))
+            }
+            None => Err(wire::Error::new(
+                refusal::MALFORMED_REQUEST,
+                format!("{name} is not a picture"),
+            )),
+        };
+        let _ = written.send(wrote);
+    })
+    .detach();
+    kernel::spawn_picture_copy(view, id, picture.blobs, fetched, copied);
 }
 
 #[cfg(feature = "ui")]
@@ -111,4 +163,24 @@ fn files(view: &mut View, id: u64, cx: &mut Context<Seat>) {
         let files = held.hold(files);
         Ok(methods::encode(&methods::Pasted { files, text }))
     });
+}
+
+#[cfg(all(test, feature = "ui"))]
+mod tests {
+    use super::picture_format;
+    use gpui_kit::ImageFormat;
+
+    #[test]
+    fn a_picture_is_known_by_its_bytes_and_an_svg_by_its_name() {
+        let png = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0];
+        assert_eq!(picture_format("photo.jpg", &png), Some(ImageFormat::Png));
+        let jpeg = [0xff, 0xd8, 0xff, 0xe0, 0, 0];
+        assert_eq!(picture_format("x", &jpeg), Some(ImageFormat::Jpeg));
+        assert_eq!(picture_format("x", b"GIF89a.."), Some(ImageFormat::Gif));
+        assert_eq!(
+            picture_format("Logo.SVG", b"<svg/>"),
+            Some(ImageFormat::Svg)
+        );
+        assert_eq!(picture_format("notes.txt", b"hello"), None);
+    }
 }

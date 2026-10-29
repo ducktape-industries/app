@@ -50,11 +50,15 @@ was (its one symlink, `LICENSE-APACHE`, copied as the file it named); the commit
   URL contexts. The phone shell owns validation and navigation. `Cargo.toml` enables
   Foundation's `NSUserActivity` bindings.
 
+- `src/ios/platform.rs`: `write_to_clipboard` writes a lone image entry as the picture itself
+  (`UIPasteboard setData:forPasteboardType:` with the format's type, the ones gpui's macOS
+  pasteboard names), so a picture a view copies pastes in another app; zed's writes text only.
+
 The rest of `src/` and `tests/` is verbatim.
 
 ## `unsafe` in this crate
 
-The crate has 29 `unsafe {}` blocks and no `unsafe impl`, none with a `// SAFETY:` comment, and zed's
+The crate has 30 `unsafe {}` blocks and no `unsafe impl`, none with a `// SAFETY:` comment, and zed's
 `[lints]` neither deny `unsafe_code` nor ask for `clippy::undocumented_unsafe_blocks`. They are not
 annotated here on purpose: the code is verbatim zed and is refreshed from zed on every bump. The
 blocks were reviewed one by one on 2026-10-15 and found sound as used; a refresh that changes any
