@@ -978,7 +978,7 @@ impl Windows {
             .get()
             .panes
             .get(index)
-            .is_some_and(|pane| pane.is_view())
+            .is_some_and(|pane| pane.pops_out())
         {
             return None;
         }
@@ -2018,10 +2018,14 @@ impl Windows {
                     self.console_own().map(|own| own.desk.clone())
                 }
                 false => {
-                    let Some(program) = layout.shown().filter(|_| layout.panes.len() == 1) else {
+                    let alone = layout.panes.first().filter(|_| layout.panes.len() == 1);
+                    let Some(program) = alone
+                        .filter(|pane| pane.pops_out())
+                        .map(|pane| pane.program)
+                    else {
                         continue;
                     };
-                    if self.shows_program(program, cx) {
+                    if program != layout::CANVAS && self.shows_program(program, cx) {
                         continue;
                     }
                     let kind = WindowKind::View { program };

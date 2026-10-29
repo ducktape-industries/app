@@ -1724,3 +1724,42 @@ fn an_artifact_opens_as_a_canvas_beside_the_conversation_and_a_second_takes_its_
     let replaced = vec![("chat", None), (canvas, Some(second.to_owned()))];
     assert_eq!(desk(cx), (replaced, 1));
 }
+
+#[gpui_kit::test]
+fn a_canvas_pops_out_and_back_in_with_its_page(cx: &mut TestAppContext) {
+    let (app, console) = console(cx);
+    let canvas = crate::ui::layout::CANVAS;
+    let link = "duck://testkit-0a1b2c3d/files/shared/design/system.html";
+    let beside = Some(desk_of(&app, console, cx));
+    app.windows
+        .update(cx, |windows, cx| windows.open_canvas(beside, link, cx));
+    cx.run_until_parked();
+    app.windows.update(cx, |windows, cx| {
+        windows.pop_out(console, 1, None, None, cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(programs(&app, console, cx), ["chat"]);
+    let popped_key = popped(&app, console, cx);
+    let popped_panes = desk_of(&app, popped_key, cx).read_with(cx, |desk, _| {
+        let panes = &desk.get().panes;
+        let shown: Vec<(&str, Option<String>)> = panes
+            .iter()
+            .map(|pane| (pane.program, pane.showing.clone()))
+            .collect();
+        shown
+    });
+    assert_eq!(popped_panes, [(canvas, Some(link.to_owned()))]);
+    app.windows
+        .update(cx, |windows, cx| windows.pop_in(popped_key, cx));
+    cx.run_until_parked();
+    let home = desk_of(&app, console, cx).read_with(cx, |desk, _| {
+        let panes = &desk.get().panes;
+        let shown: Vec<(&str, Option<String>)> = panes
+            .iter()
+            .map(|pane| (pane.program, pane.showing.clone()))
+            .collect();
+        shown
+    });
+    assert_eq!(home, [("chat", None), (canvas, Some(link.to_owned()))]);
+    assert_eq!(window_count(&app, cx), 1);
+}

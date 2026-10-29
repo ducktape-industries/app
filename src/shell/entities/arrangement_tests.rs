@@ -191,6 +191,74 @@ fn a_restart_opens_the_windows_it_quit_with(cx_a: &mut TestAppContext, cx_b: &mu
 }
 
 #[gpui_kit::test]
+fn canvases_popped_out_come_back_after_a_restart(
+    cx_a: &mut TestAppContext,
+    cx_b: &mut TestAppContext,
+) {
+    const CANVASES: &str = "canvases#0d0d0d0d";
+    let canvas = crate::ui::layout::CANVAS;
+    let links = [
+        "duck://testkit-0a1b2c3d/files/shared/design/system.html",
+        "duck://testkit-0a1b2c3d/files/shared/design/chat.html",
+    ];
+    let (before, console) = launched(CANVASES, cx_a);
+    let desk = desk_of(&before, console, cx_a);
+    desk.update(cx_a, |desk, cx| {
+        desk.resize(DESK, cx);
+        desk.seed("chat", cx);
+    });
+    for link in links {
+        let beside = Some(desk.clone());
+        before
+            .windows
+            .update(cx_a, |windows, cx| windows.open_canvas(beside, link, cx));
+        cx_a.run_until_parked();
+        before
+            .windows
+            .update(cx_a, |windows, cx| {
+                windows.pop_out(console, 1, None, None, cx)
+            })
+            .expect("a window of its own");
+        cx_a.run_until_parked();
+    }
+    let popped = |app: &Entities, console: WindowKey, cx: &TestAppContext| {
+        let mut shown: Vec<_> = keys(app, cx)
+            .into_iter()
+            .filter(|key| *key != console)
+            .map(|key| {
+                let panes = shape(app, key, cx).0;
+                panes
+                    .into_iter()
+                    .map(|pane| (pane.0, pane.4))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        shown.sort();
+        shown
+    };
+    let mut both: Vec<_> = links
+        .iter()
+        .map(|link| vec![(canvas, Some((*link).to_owned()))])
+        .collect();
+    both.sort();
+    assert_eq!(popped(&before, console, cx_a), both);
+    before.windows.update(cx_a, |windows, cx| windows.quit(cx));
+    for key in keys(&before, cx_a) {
+        if key != console {
+            close(&before, key, cx_a);
+        }
+    }
+    close(&before, console, cx_a);
+
+    let (after, console) = launched(CANVASES, cx_b);
+    assert_eq!(
+        popped(&after, console, cx_b),
+        both,
+        "both canvases came back"
+    );
+}
+
+#[gpui_kit::test]
 fn a_window_kept_under_its_minimum_reopens_at_it(
     cx_a: &mut TestAppContext,
     cx_b: &mut TestAppContext,

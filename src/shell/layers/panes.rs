@@ -663,6 +663,7 @@ struct Shown {
     title: Option<String>,
     program: &'static str,
     is_view: bool,
+    pops_out: bool,
 }
 
 impl Shown {
@@ -685,6 +686,7 @@ impl Shown {
             title: pane.title.clone(),
             program: pane.program,
             is_view: pane.is_view(),
+            pops_out: pane.pops_out(),
         }
     }
 }
@@ -842,7 +844,7 @@ impl Strip {
             on_desk,
             filled,
             program,
-            is_view,
+            pops_out,
             ..
         } = self.shown;
         let console = self.kind == WindowKind::Console;
@@ -856,7 +858,7 @@ impl Strip {
             .when(filled, |strip| {
                 strip.child(self.pane_button(index, program, PaneAction::Restore, ink, cx))
             })
-            .when(console && is_view, |strip| {
+            .when(console && pops_out, |strip| {
                 strip.child(self.pane_button(index, program, PaneAction::PopOut, ink, cx))
             })
             .when(!console, |strip| {

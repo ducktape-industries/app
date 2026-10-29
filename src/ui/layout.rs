@@ -81,6 +81,10 @@ impl Pane {
         !matches!(self.program, EMPTY | HELP | MEMORY | CANVAS)
     }
 
+    pub(crate) fn pops_out(&self) -> bool {
+        self.is_view() || self.program == CANVAS
+    }
+
     pub(crate) fn min_width(&self) -> f32 {
         let view = self
             .is_view()
