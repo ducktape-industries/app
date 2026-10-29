@@ -663,6 +663,7 @@ struct Shown {
     program: &'static str,
     is_view: bool,
     pops_out: bool,
+    links: bool,
 }
 
 impl Shown {
@@ -686,6 +687,7 @@ impl Shown {
             program: pane.program,
             is_view: pane.is_view(),
             pops_out: pane.pops_out(),
+            links: pane.links(),
         }
     }
 }
@@ -710,6 +712,7 @@ enum PaneAction {
     PopOut,
     PopIn,
     Close,
+    CopyLink,
 }
 
 impl PaneAction {
@@ -742,6 +745,7 @@ impl PaneAction {
                 IconName::ArrowDownLeft,
             ),
             Self::Close => ("close", format!("Close {window}"), IconName::X),
+            Self::CopyLink => ("copy-link", format!("Copy link to {label}"), IconName::Copy),
         }
     }
 }
@@ -787,6 +791,25 @@ impl Strip {
             .update(cx, |desk, cx| desk.pane_message(message, window, cx));
     }
 
+    fn copy_link(&self, index: usize, cx: &mut Context<Self>) {
+        let Some(root) = self.window.upgrade() else {
+            return;
+        };
+        let link = {
+            let root = root.read(cx);
+            let chain = &root.app.session.read(cx).get().chain;
+            root.desk
+                .read(cx)
+                .get()
+                .panes
+                .get(index)
+                .and_then(|pane| pane.link(chain))
+        };
+        if let Some(link) = link {
+            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(link));
+        }
+    }
+
     fn hold(&self, index: usize, sides: pane_drag::Sides, at: Point<Pixels>, cx: &mut App) {
         let _ = self
             .layer
@@ -823,6 +846,7 @@ impl Strip {
                         PaneAction::Close => PaneMessage::Close(index),
                         PaneAction::PopOut => PaneMessage::PopOut { index, at: None },
                         PaneAction::PopIn => PaneMessage::PopIn,
+                        PaneAction::CopyLink => return this.copy_link(index, cx),
                     };
                     this.pane_message(message, window, cx);
                 }))
@@ -844,6 +868,7 @@ impl Strip {
             filled,
             program,
             pops_out,
+            links,
             ..
         } = self.shown;
         let console = self.kind == WindowKind::Console;
@@ -851,6 +876,9 @@ impl Strip {
             .flex()
             .items_center()
             .gap(px(if filled { 8. } else { 2. }))
+            .when(links, |strip| {
+                strip.child(self.pane_button(index, program, PaneAction::CopyLink, ink, cx))
+            })
             .when(console, |strip| {
                 strip.child(self.pane_button(index, program, PaneAction::Split, ink, cx))
             })

@@ -85,6 +85,23 @@ impl Pane {
         self.is_view() || self.program == CANVAS
     }
 
+    pub(crate) fn links(&self) -> bool {
+        self.is_view() || (self.program == CANVAS && self.showing.is_some())
+    }
+
+    pub(crate) fn link(&self, chain: &str) -> Option<String> {
+        let showing = self.showing.as_deref().filter(|route| !route.is_empty());
+        if self.program == CANVAS {
+            return showing.map(str::to_owned);
+        }
+        if !self.is_view() {
+            return None;
+        }
+        let route: Vec<&str> = showing.map_or_else(Vec::new, |route| route.split('/').collect());
+        ducklink::mint(chain, self.program, &route)
+            .or_else(|| ducklink::mint(chain, self.program, &[]))
+    }
+
     pub(crate) fn min_width(&self) -> f32 {
         let view = self
             .is_view()

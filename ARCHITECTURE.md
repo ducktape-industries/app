@@ -567,7 +567,9 @@ draws nothing.
   (`Seats::route`): `Badge` → `Rail::set_badge`, `Title` → the desk
   holding that pane (by its layout instance) `Desk::set_title` (a
   pop-out's `layers::Strip` also names its OS window "<program> —
-  <title>", compared before it sets it), `Notified` →
+  <title>", compared before it sets it), `Showing` → that desk's
+  `Desk::set_showing` (the route a canvas pane reopens and the strip's Copy
+  link names, `Pane::link`), `Notified` →
   `Notifications::refresh`, `Seated` → every desk holding the view
   settles (a window placed before its view came widens to it), `OpenLink`
   → `Windows::open_link`, from that pane. `Seats` holds `Windows` weakly.

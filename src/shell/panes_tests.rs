@@ -2316,3 +2316,73 @@ fn a_pane_is_hidden_under_a_filled_pane_and_in_a_hidden_window(cx: &mut TestAppC
     assert!(!hidden(FRONT, &mut native), "its window presented again");
     assert!(!hidden(BACK, &mut native), "its window presented again");
 }
+
+#[test]
+fn a_panes_link_names_its_program_and_the_route_its_view_shows() {
+    use crate::ui::layout::{CANVAS, EMPTY, Pane};
+    let chain = "testkit#0a1b2c3d";
+    let link = |program: &'static str, showing: Option<&str>| {
+        let mut pane = Pane::new(program);
+        pane.showing = showing.map(str::to_owned);
+        pane.link(chain)
+    };
+    assert_eq!(
+        link("ducktape-industries/monitor", Some("agents/17/metrics/7d")).as_deref(),
+        Some("duck://testkit-0a1b2c3d/@ducktape-industries/monitor/agents/17/metrics/7d")
+    );
+    assert_eq!(
+        link("chat", Some("general")).as_deref(),
+        Some("duck://testkit-0a1b2c3d/chat/general")
+    );
+    assert_eq!(
+        link("files", None).as_deref(),
+        Some("duck://testkit-0a1b2c3d/files")
+    );
+    assert_eq!(
+        link("files", Some("")).as_deref(),
+        Some("duck://testkit-0a1b2c3d/files")
+    );
+    assert_eq!(
+        link("files", Some("home//x")).as_deref(),
+        Some("duck://testkit-0a1b2c3d/files")
+    );
+    let review = link("forge", Some("forge:web:3/42")).expect("a link");
+    assert_eq!(
+        ducklink::Link::parse(&review).expect("it parses").tail,
+        ["forge:web:3", "42"]
+    );
+    let canvas = "duck://testkit-0a1b2c3d/files/shared/design/system.html";
+    assert_eq!(link(CANVAS, Some(canvas)).as_deref(), Some(canvas));
+    assert_eq!(link(CANVAS, None), None);
+    assert_eq!(link(EMPTY, Some("x")), None);
+}
+
+#[gpui_kit::test]
+fn copy_link_copies_the_route_the_panes_view_shows(cx: &mut TestAppContext) {
+    let mut seed = super::layers::tests::Seed::boot();
+    seed.roster = Default::default();
+    seed.center = Default::default();
+    seed.screen = super::entities::Screen::Desk;
+    seed.active = Some("pane-ax-test");
+    seed.session.chain = "testkit#0a1b2c3d".into();
+    let (_, _, view, mut native) = super::layers::tests::open_console(seed, cx);
+    let copied = |native: &mut VisualTestContext| {
+        native.update(|window, cx| press("pane/0/copy-link", window, cx));
+        native.read_from_clipboard().and_then(|item| item.text())
+    };
+    assert_eq!(
+        copied(&mut native).as_deref(),
+        Some("duck://testkit-0a1b2c3d/pane-ax-test")
+    );
+    native.update(|_, cx| {
+        let desk = view.read(cx).desk.clone();
+        let instance = desk.read(cx).get().panes[0].instance;
+        desk.update(cx, |desk, cx| {
+            desk.set_showing(instance, "agents/17/metrics/7d".into(), cx)
+        });
+    });
+    assert_eq!(
+        copied(&mut native).as_deref(),
+        Some("duck://testkit-0a1b2c3d/pane-ax-test/agents/17/metrics/7d")
+    );
+}
