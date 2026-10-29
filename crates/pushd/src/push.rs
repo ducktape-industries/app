@@ -44,6 +44,7 @@ use ducktape_host::runtime::notify::{Click, Notice, NoticeKind, SOUND};
 use ring::signature::{self, EcdsaKeyPair, RsaKeyPair};
 
 use crate::Log;
+use crate::attend::Desks;
 use crate::registry::Devices;
 
 /// `[apns]` in pushd.toml: the team's APNs auth key, kept out of any repo.
@@ -366,6 +367,8 @@ pub struct Push {
     pub apns: Option<Arc<Apns>>,
     pub fcm: Option<Arc<Fcm>>,
     pub http: Arc<dyn Http>,
+    /// The network's desks: a focused one takes a notice before the phones.
+    pub desks: Arc<Desks>,
     standing: Mutex<HashMap<String, u64>>,
 }
 
@@ -391,8 +394,14 @@ impl Push {
             apns,
             fcm,
             http,
+            desks: Arc::default(),
             standing: Mutex::default(),
         }
+    }
+
+    /// The channel, routing to `desks` too.
+    pub fn with_desks(self, desks: Arc<Desks>) -> Self {
+        Self { desks, ..self }
     }
 
     fn tokens(&self, kind: &str) -> Vec<(String, String)> {
@@ -699,6 +708,10 @@ impl Banners for Push {
         if notice.until != 0 && notice.until <= now {
             return false;
         }
+        if self.desks.to_focused(self.account, notice) {
+            tracing::info!(target: "pushd", account = self.account, tag = notice.tag, to = "desk", "routed");
+            return true;
+        }
         let quiet = self.standing().contains_key(&notice.tag);
         let taken = match notice.kind {
             NoticeKind::Call => self.send(self.ring(notice, now)),
@@ -707,11 +720,20 @@ impl Banners for Push {
         if taken && !notice.tag.is_empty() {
             self.standing().insert(notice.tag.clone(), notice.until);
         }
-        taken
+        if taken {
+            tracing::info!(target: "pushd", account = self.account, tag = notice.tag, to = "phones", "routed");
+            return true;
+        }
+        let to_desk = self.desks.to_every(self.account, notice);
+        if to_desk {
+            tracing::info!(target: "pushd", account = self.account, tag = notice.tag, to = "desk out of focus", "routed");
+        }
+        to_desk
     }
 
     fn withdraw(&self, chain: &str, tag: &str) {
         self.log.withdraw(chain, tag);
+        self.desks.withdraw(self.account, tag);
         let until = self.standing().remove(tag);
         let now = now();
         if let Some(until) = until.filter(|until| *until == 0 || *until > now) {
@@ -1543,6 +1565,62 @@ mod tests {
                 "{kind} {status} {body} called gone"
             );
         }
+    }
+
+    #[test]
+    fn a_focused_desk_takes_a_notice_before_the_phones_and_hears_every_withdraw() {
+        let (push, http) = push(&[("apns", "aa11")]);
+        let desks = Arc::new(Desks::default());
+        let push = push.with_desks(desks.clone());
+        let (down, mut heard) = tokio::sync::mpsc::unbounded_channel();
+        let desk = desks.seat(2, "key9".into(), down);
+        let notice = Notice {
+            title: "ada".into(),
+            tag: "chat/#room".into(),
+            program: "chat".into(),
+            ..Notice::default()
+        };
+        let sent = |http: &Recorded| http.0.lock().unwrap().len();
+        desks.focus(desk, true);
+        assert!(push.post(&notice, None));
+        assert_eq!(sent(&http), 0, "a phone heard what the desk in front took");
+        let line = heard.try_recv().unwrap();
+        assert!(line.contains("\"notice\""), "{line}");
+        push.withdraw(CHAIN, "chat/#room");
+        assert!(heard.try_recv().unwrap().contains("\"withdraw\""));
+        assert_eq!(
+            sent(&http),
+            0,
+            "a withdraw went to a phone that took nothing"
+        );
+        desks.focus(desk, false);
+        assert!(push.post(&notice, None));
+        assert_eq!(sent(&http), 1);
+        assert!(
+            heard.try_recv().is_err(),
+            "a desk out of focus heard what a phone took"
+        );
+        push.withdraw(CHAIN, "chat/#room");
+        assert_eq!(sent(&http), 2);
+        assert!(heard.try_recv().unwrap().contains("\"withdraw\""));
+    }
+
+    #[test]
+    fn with_no_phone_a_desk_out_of_focus_takes_the_notice() {
+        let (push, http) = push(&[]);
+        let desks = Arc::new(Desks::default());
+        let push = push.with_desks(desks.clone());
+        let notice = Notice {
+            title: "ada".into(),
+            program: "chat".into(),
+            ..Notice::default()
+        };
+        assert!(!push.post(&notice, None));
+        let (down, mut heard) = tokio::sync::mpsc::unbounded_channel();
+        desks.seat(2, "key9".into(), down);
+        assert!(push.post(&notice, None));
+        assert!(http.0.lock().unwrap().is_empty());
+        assert!(heard.try_recv().unwrap().contains("\"notice\""));
     }
 
     #[test]

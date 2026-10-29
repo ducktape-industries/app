@@ -14,6 +14,10 @@
 //!   the key acts as the account (`Query::OfKey`, asked of the network's
 //!   node with pushd's reader key).
 //!
+//! The door also takes a desk's `GET /v1/attend` and a device's
+//! `POST /v1/seen` (`attend.rs`), checked by the same rules ([`signed_by`],
+//! [`Door::acting`]) under their own namespaces.
+//!
 //! An empty token is the device leaving: its row stays as a tombstone (its
 //! `at` is what refuses a replay of the token it withdrew), and nothing is
 //! sent to it. A token registered under another key (the phone seated
@@ -39,7 +43,9 @@ use std::time::{Duration, Instant, SystemTime};
 use commonware_codec::DecodeExt as _;
 use commonware_cryptography::Verifier as _;
 use commonware_cryptography::ed25519;
-use ducktape_host::push::{AT_WINDOW_MS, NAMESPACE, ROUTE, Registration};
+use ducktape_host::push::{
+    AT_WINDOW_MS, ATTEND_ROUTE, NAMESPACE, ROUTE, Registration, SEEN_ROUTE, Seen,
+};
 use http_body_util::{BodyExt as _, Full};
 use hyper::body::Bytes;
 use hyper::{Request, Response, StatusCode};
@@ -247,20 +253,39 @@ pub fn checked(registration: &Registration, now: u64) -> Result<[u8; 32], Refuse
     {
         return Err(bad("an APNs token is hex"));
     }
-    if registration.at.abs_diff(now) > AT_WINDOW_MS {
+    signed_by(
+        &registration.key,
+        &registration.sig,
+        (NAMESPACE, &registration.preimage()),
+        registration.at,
+        now,
+    )
+}
+
+/// A message `key` (hex) signed as `sig` (hex) over `namespace` and
+/// `preimage`, at `at` within [`AT_WINDOW_MS`] of `now` (unix ms): the key,
+/// decoded.
+pub fn signed_by(
+    key: &str,
+    sig: &str,
+    (namespace, preimage): (&[u8], &[u8]),
+    at: u64,
+    now: u64,
+) -> Result<[u8; 32], Refused> {
+    if at.abs_diff(now) > AT_WINDOW_MS {
         return Err(bad("the registration's time is too far from now"));
     }
-    let key: [u8; 32] = hex(&registration.key)?
+    let key: [u8; 32] = hex(key)?
         .try_into()
         .map_err(|_| bad("the key is 32 bytes"))?;
-    let sig: [u8; 64] = hex(&registration.sig)?
+    let sig: [u8; 64] = hex(sig)?
         .try_into()
         .map_err(|_| bad("the signature is 64 bytes"))?;
     let public = ed25519::PublicKey::decode(key.as_slice())
         .map_err(|_| bad("the key is not an Ed25519 public key"))?;
     let signature = ed25519::Signature::decode(sig.as_slice())
         .map_err(|_| bad("the signature does not decode"))?;
-    if !public.verify(NAMESPACE, &registration.preimage(), &signature) {
+    if !public.verify(namespace, preimage, &signature) {
         return Err(bad("the signature is not the key's over this registration"));
     }
     Ok(key)
@@ -279,6 +304,9 @@ pub struct Followed {
     /// The chain id (`<network>#<salt>`) and the network's name as frames
     /// name it, once the node answered.
     pub chain: Mutex<Option<(String, String)>>,
+    /// The socket the process running its notifiers takes desks and seens
+    /// on ([`crate::attend`]).
+    pub attend: PathBuf,
 }
 
 impl Followed {
@@ -326,12 +354,8 @@ impl Counts {
     }
 }
 
-fn client_address_from_trusted_loopback_proxy(
-    head: &hyper::http::request::Parts,
-    peer: IpAddr,
-) -> IpAddr {
-    let named = head
-        .headers
+fn client_address_from_trusted_loopback_proxy(headers: &hyper::HeaderMap, peer: IpAddr) -> IpAddr {
+    let named = headers
         .get("cf-connecting-ip")
         .and_then(|value| value.to_str().ok()?.parse().ok());
     match named.filter(|_| peer.is_loopback()).unwrap_or(peer) {
@@ -347,6 +371,7 @@ pub struct Door {
     pub reader: Arc<dyn noded_client::Signer>,
     counts: Mutex<Counts>,
     deadline: Duration,
+    attends: Mutex<HashMap<String, u64>>,
 }
 
 impl Door {
@@ -356,16 +381,60 @@ impl Door {
             reader,
             counts: Mutex::default(),
             deadline: REQUEST_HEAD_AND_BODY_DEADLINE,
+            attends: Mutex::default(),
         }
+    }
+
+    /// Whether an attend `key` signed at `at` is newer than its last one
+    /// taken, kept as the last if so: a replayed attend is refused.
+    pub(crate) fn attended(&self, key: &str, at: u64) -> bool {
+        let mut attends = lock(&self.attends);
+        let last = attends.entry(key.to_owned()).or_default();
+        if *last >= at {
+            return false;
+        }
+        *last = at;
+        true
     }
 
     /// `registration` taken, or why not.
     pub async fn register(&self, registration: Registration) -> Result<(), Refused> {
         let key = checked(&registration, crate::push::now_ms())?;
+        let network = self
+            .acting(&registration.chain, key, registration.account)
+            .await?;
+        let kept = network
+            .devices
+            .put(Row {
+                account: registration.account,
+                key: registration.key,
+                kind: registration.kind,
+                token: registration.token,
+                env: registration.env,
+                at: registration.at,
+            })
+            .map_err(|error| {
+                tracing::warn!(target: "pushd", network = network.name, %error, "devices not saved");
+                Refused(500, "the registration was not kept".into())
+            })?;
+        if !kept {
+            return Err(bad("an older registration of this key and kind"));
+        }
+        Ok(())
+    }
+
+    /// The network of `chain`, once its identity program says `key` acts
+    /// as `account` there; or why not.
+    pub async fn acting(
+        &self,
+        chain: &str,
+        key: [u8; 32],
+        account: u64,
+    ) -> Result<Arc<Followed>, Refused> {
         let (mut followed, mut unknown) = (None, false);
         for network in &self.networks {
             match network.chain().await {
-                Some((chain, name)) if chain == registration.chain => {
+                Some((followed_chain, name)) if followed_chain == chain => {
                     followed = Some((network.clone(), name));
                     break;
                 }
@@ -390,27 +459,10 @@ impl Door {
             tracing::warn!(target: "pushd", network = network.name, %error, "identity not asked");
             Refused(503, "the network's node did not answer".into())
         })?;
-        if acts.map(|(number, _)| number) != Some(registration.account) {
+        if acts.map(|(number, _)| number) != Some(account) {
             return Err(Refused(403, "the key does not act as this account".into()));
         }
-        let kept = network
-            .devices
-            .put(Row {
-                account: registration.account,
-                key: registration.key,
-                kind: registration.kind,
-                token: registration.token,
-                env: registration.env,
-                at: registration.at,
-            })
-            .map_err(|error| {
-                tracing::warn!(target: "pushd", network = network.name, %error, "devices not saved");
-                Refused(500, "the registration was not kept".into())
-            })?;
-        if !kept {
-            return Err(bad("an older registration of this key and kind"));
-        }
-        Ok(())
+        Ok(network)
     }
 
     /// Every kept key asked of identity again; one identity says no longer
@@ -503,33 +555,68 @@ impl Door {
         Ok(())
     }
 
-    async fn answer(
+    /// Whether `peer` may ask the door once more this minute.
+    pub(crate) fn admits(&self, headers: &hyper::HeaderMap, peer: IpAddr) -> bool {
+        lock(&self.counts).take(client_address_from_trusted_loopback_proxy(headers, peer))
+    }
+
+    /// How long the door waits for what it was asked to read.
+    pub(crate) fn deadline(&self) -> Duration {
+        self.deadline
+    }
+
+    async fn body(
         &self,
         request: Request<hyper::body::Incoming>,
         peer: IpAddr,
-    ) -> Response<Full<Bytes>> {
-        let reply = |status: u16, text: String| {
-            Response::builder()
-                .status(StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR))
-                .header("content-type", "text/plain; charset=utf-8")
-                .body(Full::new(Bytes::from(text)))
-                .unwrap_or_default()
-        };
+    ) -> Result<Bytes, Response<Full<Bytes>>> {
         let (head, body) = request.into_parts();
-        match (head.method.as_str(), head.uri.path()) {
+        if !self.admits(&head.headers, peer) {
+            return Err(reply(
+                429,
+                "too many registrations: retry in a minute\n".into(),
+            ));
+        }
+        let body = http_body_util::Limited::new(body, BODY_LIMIT).collect();
+        match tokio::time::timeout(self.deadline, body).await {
+            Err(_) => Err(reply(
+                408,
+                "the registration did not arrive in time\n".into(),
+            )),
+            Ok(Err(_)) => Err(reply(413, "a registration is at most 4 KiB\n".into())),
+            Ok(Ok(collected)) => Ok(collected.to_bytes()),
+        }
+    }
+
+    async fn answer(
+        self: &Arc<Self>,
+        request: Request<hyper::body::Incoming>,
+        peer: IpAddr,
+    ) -> Response<Full<Bytes>> {
+        let (method, path) = (request.method().clone(), request.uri().path().to_owned());
+        match (method.as_str(), path.as_str()) {
             ("GET", "/") => reply(200, "pushd\n".into()),
-            ("POST", path) if path == ROUTE => {
-                if !lock(&self.counts).take(client_address_from_trusted_loopback_proxy(&head, peer))
-                {
-                    return reply(429, "too many registrations: retry in a minute\n".into());
+            ("GET", path) if path == ATTEND_ROUTE => {
+                crate::attend::upgrade(self.clone(), request, peer)
+            }
+            ("POST", path) if path == SEEN_ROUTE => {
+                let body = match self.body(request, peer).await {
+                    Ok(body) => body,
+                    Err(refused) => return refused,
+                };
+                let seen: Seen = match serde_json::from_slice(&body) {
+                    Ok(seen) => seen,
+                    Err(error) => return reply(400, format!("not a seen: {error}\n")),
+                };
+                match crate::attend::seen(self, seen).await {
+                    Ok(()) => reply(204, String::new()),
+                    Err(Refused(status, reason)) => reply(status, format!("{reason}\n")),
                 }
-                let body = http_body_util::Limited::new(body, BODY_LIMIT).collect();
-                let body = match tokio::time::timeout(self.deadline, body).await {
-                    Err(_) => {
-                        return reply(408, "the registration did not arrive in time\n".into());
-                    }
-                    Ok(Err(_)) => return reply(413, "a registration is at most 4 KiB\n".into()),
-                    Ok(Ok(collected)) => collected.to_bytes(),
+            }
+            ("POST", path) if path == ROUTE => {
+                let body = match self.body(request, peer).await {
+                    Ok(body) => body,
+                    Err(refused) => return refused,
                 };
                 let registration: Registration = match serde_json::from_slice(&body) {
                     Ok(registration) => registration,
@@ -554,6 +641,15 @@ impl Door {
             _ => reply(404, "not here\n".into()),
         }
     }
+}
+
+/// A plain-text answer of `status`.
+pub(crate) fn reply(status: u16, text: String) -> Response<Full<Bytes>> {
+    Response::builder()
+        .status(StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR))
+        .header("content-type", "text/plain; charset=utf-8")
+        .body(Full::new(Bytes::from(text)))
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -823,6 +919,7 @@ mod tests {
                 devices: Arc::new(Devices::default()),
                 client: noded_client::Client::new("http://127.0.0.1:1"),
                 chain: Mutex::new(chain.map(|chain| (chain.into(), "testkit".into()))),
+                attend: PathBuf::new(),
             })
         };
         let registration = signed(voip(), &key(), crate::push::now_ms());
@@ -1028,6 +1125,7 @@ mod tests {
                 client
             },
             chain: Mutex::new(Some(("testkit-0a1b2c3d".into(), "testkit".into()))),
+            attend: PathBuf::new(),
         };
         let door = Door::new(vec![Arc::new(network)], Arc::new(key()));
         rt::task::handle().block_on(door.recheck());

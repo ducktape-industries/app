@@ -697,6 +697,8 @@ impl Windows {
             own.desk.update(cx, |desk, cx| desk.drop_hold(cx));
         }
         self.set_front(key, cx);
+        #[cfg(not(target_arch = "wasm32"))]
+        ducktape_host::runtime::notify::attend::front(self.front.is_some());
     }
 
     /// Tells the notification centre whether window `key` is in front and

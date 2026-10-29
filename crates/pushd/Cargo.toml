@@ -31,7 +31,9 @@ futures.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 toml = "0.8"
-tokio = { version = "1", features = ["net", "sync", "time"] }
+tokio = { version = "1", features = ["net", "sync", "time", "io-util", "macros"] }
+# a desk's connection to the door (src/attend.rs), served once hyper upgrades it
+tokio-tungstenite.workspace = true
 # the device registry's door (src/registry.rs): HTTP/1.1 served by the
 # hyper reqwest already brings, behind the tunnel's TLS
 hyper = { version = "1", features = ["http1", "server"] }

@@ -529,7 +529,7 @@ async fn sleep_until(due: Option<rt::time::Instant>) {
 
 /// The session every view gets as its props, as `Seats` last encoded it:
 /// a notifier is handed the same.
-fn props() -> &'static tokio::sync::watch::Sender<Option<Vec<u8>>> {
+pub(crate) fn props() -> &'static tokio::sync::watch::Sender<Option<Vec<u8>>> {
     static PROPS: OnceLock<tokio::sync::watch::Sender<Option<Vec<u8>>>> = OnceLock::new();
     PROPS.get_or_init(|| tokio::sync::watch::channel(None).0)
 }
@@ -575,7 +575,7 @@ pub(crate) fn intents() -> futures::channel::mpsc::UnboundedReceiver<(&'static s
     receive
 }
 
-fn said(program: &'static str, intent: Intent) {
+pub(crate) fn said(program: &'static str, intent: Intent) {
     heard(|heard| {
         if let Some(send) = heard {
             let _ = send.unbounded_send((program, intent));

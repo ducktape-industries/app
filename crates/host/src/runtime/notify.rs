@@ -54,6 +54,8 @@ use super::notifier::Recipient;
 use super::wire::methods::{self, Capability, Delivery, Notification, refusal};
 use super::{Intent, View};
 
+#[cfg(feature = "sockets")]
+pub mod attend;
 mod center;
 mod settings;
 #[cfg(test)]
@@ -153,8 +155,10 @@ fn post(view: &mut View, center: &CenterHandle, id: u64, payload: &[u8]) {
     };
     // the bell and the bar redraw
     view.intents.push(Intent::Notified);
+    let routed_by_the_push_server =
+        view.recipient.is_none() && carried_by_the_push_server(&view.connection.chain);
     // queued now, in the order the view posted, not when the task runs
-    let raised = banner.map(|notice| {
+    let raised = banner.filter(|_| !routed_by_the_push_server).map(|notice| {
         if notice.until != 0 {
             withdraw_at(
                 center.clone(),
@@ -215,6 +219,10 @@ fn seen(view: &mut View, id: u64, payload: &[u8]) {
         let tag = format!("{}/{tag}", view.program);
         let chain = view.connection.chain.clone();
         let recipient = view.recipient.clone();
+        let unread_here_went_read = recipient.is_none() && read;
+        if unread_here_went_read {
+            told_seen(&chain, &tag);
+        }
         in_order(&queue_of(view.program, recipient.as_deref()), move || {
             banners_of(recipient.as_deref()).withdraw(&chain, &tag)
         });
@@ -346,6 +354,7 @@ fn opened(click: Click) -> Option<Opened> {
                 Opened::Row { chain, row }
             } else {
                 let entry = center.open(row)?;
+                row_opened(&chain_in_hand(&center, &chain), &entry);
                 Opened::Link(match entry.link.is_empty() {
                     true => format!("duck://{}", entry.program),
                     false => entry.link,
@@ -354,6 +363,102 @@ fn opened(click: Click) -> Option<Opened> {
         }
         Click::Updates => Opened::Updates,
     })
+}
+
+/// Where a read of the person at this device goes beyond it: to the push
+/// server, through what carries this device's word there (a desk's
+/// connection, [`attend`]; a phone's registrar).
+static SEEN: OnceLock<fn(&str, &str)> = OnceLock::new();
+
+/// `seen` installed: each `notify.seen` of a view of the person at this
+/// device reaches it with its chain and tag (`<program>/<tag>`). The first
+/// one stays.
+pub fn on_seen(seen: fn(&str, &str)) {
+    let _ = SEEN.set(seen);
+}
+
+/// The session in hand as this device signs for the push server: its chain,
+/// the account and the seated key (hex) there.
+pub(crate) struct Signing {
+    pub(crate) chain: String,
+    pub(crate) account: u64,
+    pub(crate) key: String,
+}
+
+/// `props` (the session every view gets) as a [`Signing`]: none until it
+/// is connected with an account and a key.
+pub(crate) fn signing(props: &[u8]) -> Option<Signing> {
+    let session = methods::decode::<methods::Session>(props).ok()?;
+    let account = session.account?;
+    let ready = session.connected && !session.signer.is_empty();
+    ready.then_some(Signing {
+        chain: session.chain_id,
+        account,
+        key: session.signer,
+    })
+}
+
+/// Unix milliseconds now, as the push server's messages carry them.
+pub(crate) fn now_ms() -> u64 {
+    rt::time::SystemTime::now()
+        .duration_since(rt::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis() as u64)
+}
+
+/// A [`Seen`](crate::push::Seen) of `tag` on `chain`, signed by the key
+/// seated for the session in hand there: what a phone posts to the push
+/// server; none off that session or with its key locked.
+pub async fn signed_seen(chain: &str, tag: &str) -> Option<crate::push::Seen> {
+    let props = super::notifier::props().borrow().clone()?;
+    let signing = signing(&props).filter(|signing| signing.chain == chain)?;
+    let key = noded_client::hex::hex_decode(&signing.key).ok()?;
+    let mut seen = crate::push::Seen {
+        chain: signing.chain,
+        account: signing.account,
+        key: signing.key,
+        tag: tag.to_owned(),
+        at: now_ms(),
+        sig: String::new(),
+    };
+    let preimage = seen.preimage();
+    let signature = crate::backend::seated_sign(&key, crate::push::SEEN_NAMESPACE, &preimage).await;
+    seen.sig = noded_client::hex::hex_encode(&signature.ok()?);
+    Some(seen)
+}
+
+fn told_seen(chain: &str, tag: &str) {
+    if let Some(tell) = SEEN.get() {
+        tell(chain, tag);
+    }
+}
+
+fn chain_in_hand(center: &center::Center, chain: &str) -> String {
+    match chain.is_empty() {
+        true => center.network().to_owned(),
+        false => chain.to_owned(),
+    }
+}
+
+/// A row of `chain`'s centre opened at this device (its bell, its banner):
+/// what it was about is seen, and the push server takes it down on the
+/// account's other devices.
+pub fn row_opened(chain: &str, entry: &Entry) {
+    if entry.tag.is_empty() {
+        return;
+    }
+    told_seen(chain, &format!("{}/{}", entry.program, entry.tag));
+}
+
+/// Whether the push server routes `chain`'s notices for this device, so
+/// its own run of the notifiers raises no banner.
+fn carried_by_the_push_server(chain: &str) -> bool {
+    #[cfg(feature = "sockets")]
+    return attend::carries(chain);
+    #[cfg(not(feature = "sockets"))]
+    {
+        let _ = chain;
+        false
+    }
 }
 
 /// The shell's banners (`OsServices::banners`).

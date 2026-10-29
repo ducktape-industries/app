@@ -236,6 +236,7 @@ impl Registrar {
     /// Started over `shared` with what the prefs kept, synced on every move
     /// of the session, the account or the tokens.
     pub fn start(shared: Shared, cx: &mut App) -> Entity<Self> {
+        ducktape_host::runtime::notify::on_seen(seen);
         let (kept, nodes) = load();
         let registrar = cx.new(|cx| {
             let observing = vec![
@@ -567,6 +568,39 @@ async fn signed(
         .await
         .map_err(|refused| Failed::Again(refused.0))?;
     Ok(noded_client::hex::hex_encode(&signature))
+}
+
+/// A read on this phone, posted to the push server as a seen
+/// (`ducktape_host::push::SEEN_ROUTE`): the notice comes down on the
+/// account's other devices too.
+fn seen(chain: &str, tag: &str) {
+    static HTTP: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    let (chain, tag) = (chain.to_owned(), tag.to_owned());
+    rt::task::handle().spawn(async move {
+        let Some(seen) = ducktape_host::runtime::notify::signed_seen(&chain, &tag).await else {
+            return;
+        };
+        let Ok(body) = serde_json::to_string(&seen) else {
+            return;
+        };
+        let server = push::server();
+        let sent = HTTP
+            .get_or_init(reqwest::Client::new)
+            .post(format!("{server}{}", push::SEEN_ROUTE))
+            .header("content-type", "application/json")
+            .body(body)
+            .send()
+            .await;
+        match sent {
+            Ok(answer) if answer.status().is_success() => {}
+            Ok(answer) => {
+                tracing::info!(target: "ducktape::app", status = %answer.status(), "the push server refused a seen")
+            }
+            Err(error) => {
+                tracing::info!(target: "ducktape::app", %error, "a seen did not reach the push server")
+            }
+        }
+    });
 }
 
 async fn send(http: &reqwest::Client, server: &str, want: &Wanted) -> Result<(), Failed> {

@@ -1,0 +1,533 @@
+//! Desks: the desktop apps open now, each holding one WebSocket to the door
+//! (`ducktape_host::push::ATTEND_ROUTE`), and what a device's seen does.
+//!
+//! The door checks a desk's [`Attend`] as it checks a registration (its
+//! key's signature, its `at` near now and newer than the key's last, the
+//! chain's identity program saying the key acts as the account), then hands
+//! the connection to the process that runs the network's notifiers, over
+//! that network's socket (`<data>/<network>/attend.sock`): first an
+//! [`Opened`] line, then each [`Up`] the desk sends, one JSON line each,
+//! and each [`Down`] back. A [`Seen`] a phone posts goes the same way, as
+//! a connection that is no desk. The door pings each desk
+//! ([`PING_EVERY`]) and lets go of one that did not answer the last ping.
+//!
+//! In that process [`Desks`] is who is connected and whether in front:
+//! `Push` sends a notice to a focused desk, else to the phones, else to a
+//! desk out of focus; a withdraw goes to every desk too.
+
+use std::collections::HashMap;
+use std::net::IpAddr;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use ducktape_host::push::{ATTEND_NAMESPACE, Attend, Carried, Down, SEEN_NAMESPACE, Seen, Up};
+use ducktape_host::runtime::notify::Notice;
+use futures::{SinkExt as _, StreamExt as _};
+use http_body_util::Full;
+use hyper::body::Bytes;
+use hyper::{Request, Response};
+use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
+use tokio::net::UnixStream;
+use tokio::sync::mpsc::UnboundedSender;
+use tokio_tungstenite::WebSocketStream;
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+use tokio_tungstenite::tungstenite::protocol::{CloseFrame, Role};
+
+use crate::registry::{Door, Followed, Refused, reply, signed_by};
+
+/// How often the door pings a desk: half of the 100 seconds of quiet after
+/// which Cloudflare's proxy, in front of the door, closes a WebSocket.
+pub const PING_EVERY: Duration = Duration::from_secs(50);
+
+/// The socket a network's notifiers take desks and seens on, in its data
+/// folder.
+pub fn socket(home: &Path) -> PathBuf {
+    home.join("attend.sock")
+}
+
+/// What the door writes first on a network's socket: whose connection it is.
+#[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Opened {
+    pub account: u64,
+    /// The key it signed with, hex.
+    pub key: String,
+    /// A desk's connection, which stays; false for one seen.
+    pub desk: bool,
+}
+
+struct Desk {
+    id: u64,
+    account: u64,
+    key: String,
+    focused: bool,
+    down: UnboundedSender<String>,
+}
+
+/// The desks connected to one network's notifiers now.
+#[derive(Default)]
+pub struct Desks {
+    desks: Mutex<Vec<Desk>>,
+    next: AtomicU64,
+    moved: AtomicBool,
+}
+
+impl Desks {
+    fn desks(&self) -> std::sync::MutexGuard<'_, Vec<Desk>> {
+        self.desks
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// A desk of `account`, under `key`, whose lines go to `down`: its id.
+    pub fn seat(&self, account: u64, key: String, down: UnboundedSender<String>) -> u64 {
+        let id = self.next.fetch_add(1, Ordering::SeqCst);
+        self.desks().push(Desk {
+            id,
+            account,
+            key,
+            focused: false,
+            down,
+        });
+        self.moved.store(true, Ordering::SeqCst);
+        id
+    }
+
+    /// Desk `id` gone.
+    pub fn leave(&self, id: u64) {
+        self.desks().retain(|desk| desk.id != id);
+        self.moved.store(true, Ordering::SeqCst);
+    }
+
+    /// Desk `id` came to the front, or left it.
+    pub fn focus(&self, id: u64, focused: bool) {
+        for desk in self.desks().iter_mut().filter(|desk| desk.id == id) {
+            desk.focused = focused;
+        }
+    }
+
+    fn send(&self, account: u64, only_focused: bool, down: &Down) -> bool {
+        let Ok(line) = serde_json::to_string(down) else {
+            return false;
+        };
+        let mut sent = false;
+        for desk in self.desks().iter().filter(|desk| desk.account == account) {
+            let wanted = desk.focused || !only_focused;
+            if wanted {
+                sent |= desk.down.send(line.clone()).is_ok();
+            }
+        }
+        sent
+    }
+
+    /// `notice` down each of `account`'s desks in front: whether one took it.
+    pub fn to_focused(&self, account: u64, notice: &Notice) -> bool {
+        self.send(account, true, &Down::Notice(Carried::of(notice)))
+    }
+
+    /// `notice` down each of `account`'s desks: whether one took it.
+    pub fn to_every(&self, account: u64, notice: &Notice) -> bool {
+        self.send(account, false, &Down::Notice(Carried::of(notice)))
+    }
+
+    /// What stands under `tag` taken down on each of `account`'s desks.
+    pub fn withdraw(&self, account: u64, tag: &str) {
+        let tag = tag.to_owned();
+        self.send(account, false, &Down::Withdraw { tag });
+    }
+
+    /// Each account with a desk, and the smallest of its desks' keys.
+    pub fn accounts(&self) -> Vec<(u64, String)> {
+        let mut accounts: HashMap<u64, String> = HashMap::new();
+        for desk in self.desks().iter() {
+            let key = accounts
+                .entry(desk.account)
+                .or_insert_with(|| desk.key.clone());
+            if desk.key < *key {
+                *key = desk.key.clone();
+            }
+        }
+        let mut accounts: Vec<_> = accounts.into_iter().collect();
+        accounts.sort();
+        accounts
+    }
+
+    /// Whether a desk came or went since the last ask.
+    pub fn moved(&self) -> bool {
+        self.moved.swap(false, Ordering::SeqCst)
+    }
+}
+
+/// What a seen does in a network's process: `account`'s notices under the
+/// tag taken down wherever they went. It blocks on the push services.
+pub type Withdraw = Arc<dyn Fn(u64, String) + Send + Sync>;
+
+/// The network's socket at `path` taken, its connections served on the
+/// runtime for as long as it runs.
+pub fn listen(path: &Path, desks: Arc<Desks>, withdraw: Withdraw) -> Result<(), String> {
+    let _ = std::fs::remove_file(path);
+    let handle = rt::task::handle();
+    let listener = handle
+        .block_on(async { tokio::net::UnixListener::bind(path) })
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+    handle.spawn(async move {
+        loop {
+            match listener.accept().await {
+                Ok((stream, _)) => {
+                    tokio::spawn(served(stream, desks.clone(), withdraw.clone()));
+                }
+                Err(error) => {
+                    tracing::warn!(target: "pushd", %error, "the desks' socket stopped");
+                    return;
+                }
+            }
+        }
+    });
+    Ok(())
+}
+
+async fn served(stream: UnixStream, desks: Arc<Desks>, withdraw: Withdraw) {
+    let (read, mut write) = stream.into_split();
+    let mut lines = BufReader::new(read).lines();
+    let Ok(Some(first)) = lines.next_line().await else {
+        return;
+    };
+    let Ok(opened) = serde_json::from_str::<Opened>(&first) else {
+        return;
+    };
+    let desk = opened.desk.then(|| {
+        let (down, mut queued) = tokio::sync::mpsc::unbounded_channel::<String>();
+        tokio::spawn(async move {
+            while let Some(line) = queued.recv().await {
+                if write
+                    .write_all(format!("{line}\n").as_bytes())
+                    .await
+                    .is_err()
+                {
+                    return;
+                }
+            }
+        });
+        desks.seat(opened.account, opened.key.clone(), down)
+    });
+    while let Ok(Some(line)) = lines.next_line().await {
+        match (serde_json::from_str::<Up>(&line), desk) {
+            (Ok(Up::Focused(focused)), Some(id)) => desks.focus(id, focused),
+            (Ok(Up::Seen { tag }), _) => {
+                let (withdraw, account) = (withdraw.clone(), opened.account);
+                let _ = tokio::task::spawn_blocking(move || withdraw(account, tag)).await;
+            }
+            (Ok(Up::Focused(_)), None) => {}
+            (Err(error), _) => tracing::debug!(target: "pushd", %error, "not a desk's line"),
+        }
+    }
+    if let Some(id) = desk {
+        desks.leave(id);
+    }
+}
+
+/// `GET /v1/attend`: the WebSocket taken, and served once upgraded.
+pub fn upgrade(
+    door: Arc<Door>,
+    mut request: Request<hyper::body::Incoming>,
+    peer: IpAddr,
+) -> Response<Full<Bytes>> {
+    let headers = request.headers();
+    let is_websocket = headers
+        .get(hyper::header::UPGRADE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.eq_ignore_ascii_case("websocket"));
+    let Some(key) = headers.get(hyper::header::SEC_WEBSOCKET_KEY) else {
+        return reply(400, "an attend is a WebSocket\n".into());
+    };
+    if !is_websocket {
+        return reply(400, "an attend is a WebSocket\n".into());
+    }
+    if !door.admits(headers, peer) {
+        return reply(429, "too many registrations: retry in a minute\n".into());
+    }
+    let accept = tokio_tungstenite::tungstenite::handshake::derive_accept_key(key.as_bytes());
+    let upgrading = hyper::upgrade::on(&mut request);
+    tokio::spawn(async move {
+        match upgrading.await {
+            Ok(upgraded) => {
+                let io = hyper_util::rt::TokioIo::new(upgraded);
+                let socket = WebSocketStream::from_raw_socket(io, Role::Server, None).await;
+                attended(door, socket).await;
+            }
+            Err(error) => tracing::debug!(target: "pushd", %error, "an attend was not upgraded"),
+        }
+    });
+    Response::builder()
+        .status(hyper::StatusCode::SWITCHING_PROTOCOLS)
+        .header(hyper::header::CONNECTION, "upgrade")
+        .header(hyper::header::UPGRADE, "websocket")
+        .header(hyper::header::SEC_WEBSOCKET_ACCEPT, accept)
+        .body(Full::default())
+        .unwrap_or_default()
+}
+
+/// `attend`'s network, once the door takes it, or why not.
+async fn admitted(door: &Door, attend: &Attend) -> Result<Arc<Followed>, Refused> {
+    let key = signed_by(
+        &attend.key,
+        &attend.sig,
+        (ATTEND_NAMESPACE, &attend.preimage()),
+        attend.at,
+        crate::push::now_ms(),
+    )?;
+    let network = door.acting(&attend.chain, key, attend.account).await?;
+    if !door.attended(&attend.key, attend.at) {
+        return Err(Refused(400, "an older attend of this key".into()));
+    }
+    Ok(network)
+}
+
+async fn attended<S>(door: Arc<Door>, mut socket: WebSocketStream<S>)
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    let hello = tokio::time::timeout(door.deadline(), socket.next()).await;
+    let Ok(Some(Ok(Message::Text(hello)))) = hello else {
+        return;
+    };
+    let attend: Result<Attend, _> = serde_json::from_str(&hello);
+    let taken = match attend {
+        Ok(attend) => admitted(&door, &attend)
+            .await
+            .map(|network| (network, attend)),
+        Err(error) => Err(Refused(400, format!("not an attend: {error}"))),
+    };
+    let (network, attend) = match taken {
+        Ok(taken) => taken,
+        Err(Refused(status, reason)) => {
+            tracing::info!(target: "pushd", status, reason, "attend refused");
+            let _ = socket
+                .close(Some(CloseFrame {
+                    code: CloseCode::Policy,
+                    reason: format!("{status} {reason}").into(),
+                }))
+                .await;
+            return;
+        }
+    };
+    let opened = Opened {
+        account: attend.account,
+        key: attend.key.clone(),
+        desk: true,
+    };
+    let stream = match UnixStream::connect(&network.attend).await {
+        Ok(stream) => stream,
+        Err(error) => {
+            tracing::warn!(target: "pushd", network = network.name, %error, "the notifiers' socket did not answer");
+            let _ = socket
+                .close(Some(CloseFrame {
+                    code: CloseCode::Again,
+                    reason: "503 the network's notifiers are not running".into(),
+                }))
+                .await;
+            return;
+        }
+    };
+    tracing::info!(target: "pushd", chain = attend.chain, account = attend.account, "desk attending");
+    let (read, mut write) = stream.into_split();
+    let mut lines = BufReader::new(read).lines();
+    let first = serde_json::to_string(&opened).unwrap_or_default();
+    let attending = serde_json::to_string(&Down::Attending).unwrap_or_default();
+    if write
+        .write_all(format!("{first}\n").as_bytes())
+        .await
+        .is_err()
+    {
+        return;
+    }
+    if socket.send(Message::Text(attending)).await.is_err() {
+        return;
+    }
+    let mut ping = tokio::time::interval(PING_EVERY);
+    ping.tick().await;
+    let mut answered = true;
+    loop {
+        tokio::select! {
+            line = lines.next_line() => match line {
+                Ok(Some(line)) => {
+                    if socket.send(Message::Text(line)).await.is_err() {
+                        break;
+                    }
+                }
+                _ => break,
+            },
+            message = socket.next() => match message {
+                Some(Ok(Message::Text(text))) => {
+                    let Ok(up) = serde_json::from_str::<Up>(&text) else {
+                        continue;
+                    };
+                    let line = serde_json::to_string(&up).unwrap_or_default();
+                    if write.write_all(format!("{line}\n").as_bytes()).await.is_err() {
+                        break;
+                    }
+                }
+                Some(Ok(Message::Pong(_))) => answered = true,
+                Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
+                Some(Ok(_)) => {}
+            },
+            _ = ping.tick() => {
+                if !answered {
+                    break;
+                }
+                answered = false;
+                if socket.send(Message::Ping(Vec::new())).await.is_err() {
+                    break;
+                }
+            }
+        }
+    }
+    tracing::info!(target: "pushd", chain = attend.chain, account = attend.account, "desk gone");
+}
+
+/// `POST /v1/seen`: `seen` checked, and handed to its network's notifiers.
+pub async fn seen(door: &Door, seen: Seen) -> Result<(), Refused> {
+    let key = signed_by(
+        &seen.key,
+        &seen.sig,
+        (SEEN_NAMESPACE, &seen.preimage()),
+        seen.at,
+        crate::push::now_ms(),
+    )?;
+    let network = door.acting(&seen.chain, key, seen.account).await?;
+    let unreached = |error: std::io::Error| {
+        tracing::warn!(target: "pushd", network = network.name, %error, "the notifiers' socket did not answer");
+        Refused(503, "the network's notifiers are not running".into())
+    };
+    let mut stream = UnixStream::connect(&network.attend)
+        .await
+        .map_err(unreached)?;
+    let opened = Opened {
+        account: seen.account,
+        key: seen.key,
+        desk: false,
+    };
+    let lines = format!(
+        "{}\n{}\n",
+        serde_json::to_string(&opened).unwrap_or_default(),
+        serde_json::to_string(&Up::Seen { tag: seen.tag }).unwrap_or_default(),
+    );
+    stream
+        .write_all(lines.as_bytes())
+        .await
+        .map_err(unreached)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn notice(tag: &str) -> Notice {
+        Notice {
+            title: "ada".into(),
+            tag: tag.into(),
+            program: "chat".into(),
+            ..Notice::default()
+        }
+    }
+
+    fn heard(queued: &mut tokio::sync::mpsc::UnboundedReceiver<String>) -> Vec<Down> {
+        std::iter::from_fn(|| queued.try_recv().ok())
+            .map(|line| serde_json::from_str(&line).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn a_notice_goes_to_the_desks_in_front_and_a_withdraw_to_every_desk() {
+        let desks = Desks::default();
+        let (front, mut at_front) = tokio::sync::mpsc::unbounded_channel();
+        let (back, mut at_back) = tokio::sync::mpsc::unbounded_channel();
+        let focused = desks.seat(2, "bb".into(), front);
+        desks.seat(2, "aa".into(), back);
+        assert!(desks.moved());
+        assert!(!desks.moved());
+        assert!(!desks.to_focused(2, &notice("chat/#a")));
+        desks.focus(focused, true);
+        assert!(desks.to_focused(2, &notice("chat/#a")));
+        assert!(!desks.to_focused(3, &notice("chat/#a")));
+        desks.withdraw(2, "chat/#a");
+        let withdrawn = Down::Withdraw {
+            tag: "chat/#a".into(),
+        };
+        assert_eq!(
+            heard(&mut at_front),
+            vec![
+                Down::Notice(Carried::of(&notice("chat/#a"))),
+                withdrawn.clone()
+            ]
+        );
+        assert_eq!(heard(&mut at_back), vec![withdrawn]);
+        assert_eq!(desks.accounts(), vec![(2, "aa".into())]);
+        desks.leave(focused);
+        assert!(desks.moved());
+        assert!(!desks.to_focused(2, &notice("chat/#a")));
+        assert!(desks.to_every(2, &notice("chat/#a")));
+    }
+
+    #[test]
+    fn a_desk_says_where_it_is_and_a_seen_withdraws_on_its_socket() {
+        let home = tempfile::tempdir().unwrap();
+        let path = socket(home.path());
+        let desks = Arc::new(Desks::default());
+        let (said, mut withdrawn) = tokio::sync::mpsc::unbounded_channel();
+        let withdraw: Withdraw = Arc::new(move |account, tag| {
+            let _ = said.send((account, tag));
+        });
+        listen(&path, desks.clone(), withdraw).unwrap();
+        rt::task::handle().block_on(async {
+            let desk = UnixStream::connect(&path).await.unwrap();
+            let (read, mut write) = desk.into_split();
+            let opened = Opened {
+                account: 2,
+                key: "aa".into(),
+                desk: true,
+            };
+            let focused = serde_json::to_string(&Up::Focused(true)).unwrap();
+            let first = serde_json::to_string(&opened).unwrap();
+            write
+                .write_all(format!("{first}\n{focused}\n").as_bytes())
+                .await
+                .unwrap();
+            let seen = Seen {
+                chain: String::new(),
+                account: 2,
+                key: "cc".into(),
+                tag: "chat/#a".into(),
+                at: 0,
+                sig: String::new(),
+            };
+            let phone = Opened {
+                account: 2,
+                key: seen.key.clone(),
+                desk: false,
+            };
+            let mut other = UnixStream::connect(&path).await.unwrap();
+            let up = serde_json::to_string(&Up::Seen { tag: seen.tag }).unwrap();
+            let phone = serde_json::to_string(&phone).unwrap();
+            other
+                .write_all(format!("{phone}\n{up}\n").as_bytes())
+                .await
+                .unwrap();
+            assert_eq!(withdrawn.recv().await, Some((2, "chat/#a".into())));
+            let mut lines = BufReader::new(read).lines();
+            while !desks.to_focused(2, &notice("chat/#b")) {
+                tokio::task::yield_now().await;
+            }
+            let line = lines.next_line().await.unwrap().unwrap();
+            assert_eq!(
+                serde_json::from_str::<Down>(&line).unwrap(),
+                Down::Notice(Carried::of(&notice("chat/#b")))
+            );
+            drop(write);
+            drop(lines);
+        });
+    }
+}

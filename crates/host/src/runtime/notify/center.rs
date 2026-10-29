@@ -589,6 +589,56 @@ impl Center {
             .sum()
     }
 
+    /// A notice the push server routed to this desk (`attend`): logged as
+    /// [`Center::carried`] logs one, then judged as [`Center::post`] judges
+    /// a banner (the person's word, the banners switch, the view in front).
+    /// `None`: no banner; else the row a click on it opens, if logged.
+    pub fn arrived(
+        &mut self,
+        settings: &Settings,
+        notice: &Notice,
+        at: i64,
+    ) -> Option<Option<u64>> {
+        self.carried(settings, notice, at, false);
+        let program = notice.program.as_str();
+        let call = notice.kind == NoticeKind::Call;
+        let permission = settings.views.get(program).copied().or(settings.unasked);
+        let allowed = match permission {
+            Some(Permission::Allow) => true,
+            Some(Permission::Block | Permission::Silent) => false,
+            None => {
+                if !self.not_now.contains(program) {
+                    self.asking.insert(program.to_owned());
+                }
+                call
+            }
+        };
+        let in_front = self.front.is_some_and(|(_, focused)| focused == program);
+        let held_back_in_front = in_front && !settings.in_front;
+        let shown = allowed && settings.banners && !held_back_in_front;
+        if !shown {
+            return None;
+        }
+        if call {
+            self.calls.insert(program.to_owned(), notice.tag.clone());
+        }
+        self.raised(notice);
+        let tag = notice
+            .tag
+            .strip_prefix(&format!("{program}/"))
+            .unwrap_or("");
+        let says = |entry: &Entry| {
+            (&entry.title, &entry.body, &entry.link) == (&notice.title, &notice.body, &notice.link)
+        };
+        let row = self
+            .entries
+            .iter()
+            .rev()
+            .find(|entry| entry.program == program && entry.tag == tag && says(entry))
+            .map(|entry| entry.id);
+        Some(row)
+    }
+
     /// A window came to the front or left it, or its panes moved
     /// (`WindowRoot`'s activation and `Desk` observers): whether it is in
     /// front, and the view focused in it.

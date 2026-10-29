@@ -13,9 +13,18 @@
 //! the key and kind (a replayed one changes nothing), and the chain's
 //! identity program says the key acts as the account.
 //!
+//! A desk (the desktop app, open) holds one connection to the server per
+//! network ([`ATTEND_ROUTE`], a WebSocket), opened by an [`Attend`] its key
+//! signs over [`ATTEND_NAMESPACE`]: the server routes each notice to one
+//! place, a focused desk's connection or else the phones ([`Down`], [`Up`]).
+//! A device that read what a notice was about says so ([`Up::Seen`] on a
+//! desk's connection, a [`Seen`] to [`SEEN_ROUTE`] from a phone), and the
+//! server takes the notice down on every device it went to.
+//!
 //! The server's address is the device's own setting (`push_server` in the
 //! prefs), the production server when none is set.
 
+use crate::runtime::notify::{Notice, NoticeKind};
 use serde::{Deserialize, Serialize};
 
 /// What the key signs over: a registration, never a frame to a node.
@@ -23,6 +32,18 @@ pub const NAMESPACE: &[u8] = b"ducktape-push";
 
 /// Where a registration goes, under the server's origin.
 pub const ROUTE: &str = "/v1/devices";
+
+/// What a desk's key signs its [`Attend`] over.
+pub const ATTEND_NAMESPACE: &[u8] = b"ducktape-push-attend";
+
+/// What a device's key signs a [`Seen`] over.
+pub const SEEN_NAMESPACE: &[u8] = b"ducktape-push-seen";
+
+/// Where a desk opens its connection (a WebSocket), under the server's origin.
+pub const ATTEND_ROUTE: &str = "/v1/attend";
+
+/// Where a device posts a [`Seen`], under the server's origin.
+pub const SEEN_ROUTE: &str = "/v1/seen";
 
 /// The push server a device registers with when its prefs name none.
 pub const DEFAULT_SERVER: &str = "https://push.ducktape.industries";
@@ -70,6 +91,132 @@ impl Registration {
     }
 }
 
+/// A desk's first message on its connection: the chain, the account and
+/// the key it holds there, signed by that key over [`ATTEND_NAMESPACE`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Attend {
+    /// The chain id, as [`Registration::chain`].
+    pub chain: String,
+    pub account: u64,
+    /// The desk's Ed25519 public key on that chain, hex.
+    pub key: String,
+    /// When it was signed, unix milliseconds.
+    pub at: u64,
+    /// The key's signature over [`Self::preimage`], hex.
+    pub sig: String,
+}
+
+impl Attend {
+    /// The bytes the key signs: each field but the signature, one per line.
+    pub fn preimage(&self) -> Vec<u8> {
+        format!(
+            "{}\n{}\n{}\n{}",
+            self.chain, self.account, self.key, self.at
+        )
+        .into_bytes()
+    }
+}
+
+/// A device read what was posted under `tag`, signed by its key over
+/// [`SEEN_NAMESPACE`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Seen {
+    /// The chain id, as [`Registration::chain`].
+    pub chain: String,
+    pub account: u64,
+    /// The device's Ed25519 public key on that chain, hex.
+    pub key: String,
+    /// The notice's tag, `<program>/<tag>`.
+    pub tag: String,
+    /// When it was signed, unix milliseconds.
+    pub at: u64,
+    /// The key's signature over [`Self::preimage`], hex.
+    pub sig: String,
+}
+
+impl Seen {
+    /// The bytes the key signs: each field but the signature, one per line.
+    pub fn preimage(&self) -> Vec<u8> {
+        format!(
+            "{}\n{}\n{}\n{}\n{}",
+            self.chain, self.account, self.key, self.tag, self.at
+        )
+        .into_bytes()
+    }
+}
+
+/// What the server sends down a desk's connection, one JSON text message each.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Down {
+    /// The attend was taken: the server carries this chain's notices for the desk.
+    Attending,
+    /// A notice routed to this desk.
+    Notice(Carried),
+    /// Take down what stands under `tag`.
+    Withdraw { tag: String },
+}
+
+/// What a desk sends up its connection, one JSON text message each.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Up {
+    /// Whether one of the desk's windows is in front now.
+    Focused(bool),
+    /// The person read what was posted under `tag`.
+    Seen { tag: String },
+}
+
+/// A notice as the server carries it to a desk: [`Notice`]'s words, with
+/// its chain the connection's.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Carried {
+    pub title: String,
+    pub body: String,
+    /// `<program>/<tag>`, or empty.
+    pub tag: String,
+    pub program: String,
+    pub link: String,
+    /// A call, not a notice.
+    pub call: bool,
+    pub until: u64,
+    pub end_link: String,
+}
+
+impl Carried {
+    /// `notice` as it goes down a connection.
+    pub fn of(notice: &Notice) -> Self {
+        Self {
+            title: notice.title.clone(),
+            body: notice.body.clone(),
+            tag: notice.tag.clone(),
+            program: notice.program.clone(),
+            link: notice.link.clone(),
+            call: notice.kind == NoticeKind::Call,
+            until: notice.until,
+            end_link: notice.end_link.clone(),
+        }
+    }
+
+    /// The notice it carries, of `chain`.
+    pub fn notice(&self, chain: &str) -> Notice {
+        Notice {
+            title: self.title.clone(),
+            body: self.body.clone(),
+            tag: self.tag.clone(),
+            program: self.program.clone(),
+            link: self.link.clone(),
+            kind: match self.call {
+                true => NoticeKind::Call,
+                false => NoticeKind::Notice,
+            },
+            until: self.until,
+            end_link: self.end_link.clone(),
+            chain: chain.to_owned(),
+        }
+    }
+}
+
 /// The push server this device registers with: the prefs' `push_server`,
 /// else [`DEFAULT_SERVER`]; never with a trailing slash.
 pub fn server() -> String {
@@ -112,5 +259,56 @@ mod tests {
             ..registration.clone()
         };
         assert_eq!(signed_again.preimage(), registration.preimage());
+    }
+
+    #[test]
+    fn an_attend_and_a_seen_sign_every_field_but_the_signature() {
+        let attend = Attend {
+            chain: "testkit-0a1b2c3d".into(),
+            account: 15,
+            key: "ab".into(),
+            at: 1_700_000_000_000,
+            sig: "ff".into(),
+        };
+        assert_eq!(
+            attend.preimage(),
+            b"testkit-0a1b2c3d\n15\nab\n1700000000000"
+        );
+        let seen = Seen {
+            chain: "testkit-0a1b2c3d".into(),
+            account: 15,
+            key: "ab".into(),
+            tag: "chat/#room".into(),
+            at: 1_700_000_000_000,
+            sig: "ff".into(),
+        };
+        assert_eq!(
+            seen.preimage(),
+            b"testkit-0a1b2c3d\n15\nab\nchat/#room\n1700000000000"
+        );
+    }
+
+    #[test]
+    fn a_carried_notice_comes_back_as_it_went() {
+        let notice = Notice {
+            title: "ada".into(),
+            body: "hi".into(),
+            tag: "chat/#room".into(),
+            program: "chat".into(),
+            link: "duck://chat/room".into(),
+            kind: NoticeKind::Call,
+            until: 9,
+            end_link: "duck://chat/end".into(),
+            chain: "testkit#0a1b2c3d".into(),
+        };
+        let line = serde_json::to_string(&Down::Notice(Carried::of(&notice))).unwrap();
+        let Down::Notice(back) = serde_json::from_str(&line).unwrap() else {
+            panic!("not a notice: {line}");
+        };
+        assert_eq!(back.notice("testkit#0a1b2c3d"), notice);
+        assert_eq!(
+            serde_json::to_string(&Up::Seen { tag: "t".into() }).unwrap(),
+            r#"{"seen":{"tag":"t"}}"#
+        );
     }
 }

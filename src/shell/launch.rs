@@ -94,6 +94,8 @@ fn booted(
     keys::bind(cx);
     keys::menus(false, cx);
     let posted = entities::posted();
+    #[cfg(not(target_arch = "wasm32"))]
+    ducktape_host::runtime::notify::attend::start();
     // the host's stores and the shared entities; what the OS feeds in
     // after this goes through `inbound` (the desktop: banner clicks)
     let (host, inbound) = ducktape_host::start::start(

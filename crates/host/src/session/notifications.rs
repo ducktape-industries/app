@@ -107,7 +107,13 @@ impl Notifications {
     /// the seat it is about to open (`Windows::open_notice`).
     pub fn open(&mut self, id: u64, cx: &mut Context<Self>) -> Option<Entry> {
         let _timed = timed();
-        let entry = self.center.lock().open(id);
+        let (entry, chain) = {
+            let mut center = self.center.lock();
+            (center.open(id), center.network().to_owned())
+        };
+        if let Some(entry) = &entry {
+            notify::row_opened(&chain, entry);
+        }
         self.refresh(cx);
         entry
     }

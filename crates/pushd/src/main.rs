@@ -27,6 +27,12 @@
 //! service account are files pushd.toml names (`[apns]`, `[fcm]`), never in
 //! a repo; without them a notice is logged only.
 //!
+//! A desk (the desktop app, open) attends over the door (`attend.rs`): while
+//! one of the account's desks is in front, a notice goes down its connection
+//! and to no phone; else to the phones; with no phone, to a desk out of
+//! focus. A seen from any device takes the notice down everywhere. An
+//! account with a desk and no phone is carried too, on the desk's key.
+//!
 //! The runtime keeps one network per process, so pushd runs one process per
 //! network: with several in the config and no `--network`, it starts itself
 //! once for each and waits on them. The registry's door (`listen`) is the
@@ -54,8 +60,10 @@ use ducktape_host::runtime::notify::{
 };
 use ducktape_host::runtime::{self, Answered, Carried, Intent, Recipient};
 
+mod attend;
 mod push;
 mod registry;
+use attend::Desks;
 use push::{Apns, ApnsConfig, Fcm, FcmConfig, Push};
 use registry::{Devices, Door, Followed};
 
@@ -193,6 +201,7 @@ fn open_door(config: &Config, data: &Path) -> Result<(), String> {
                 devices: Devices::load(&devices_file(data, &network.name))?,
                 client: backend::rpc_client(network.node_url.clone()),
                 chain: Mutex::default(),
+                attend: attend::socket(&data.join(&network.name)),
             }))
         })
         .collect::<Result<Vec<_>, String>>()?;
@@ -280,25 +289,45 @@ fn run(network: &Network, config: &Config, data: &Path) -> Result<(), String> {
     let devices = Devices::load(&file)?;
     tracing::info!(target: "pushd", network = network.name, chain, height = status.height,
         accounts = devices.accounts().len(), "following the node");
+    let desks = Arc::new(Desks::default());
+    let pushes: Arc<Mutex<HashMap<u64, Arc<Push>>>> = Arc::default();
+    let held = |pushes: &Mutex<HashMap<u64, Arc<Push>>>| {
+        pushes
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    };
+    let withdraw: attend::Withdraw = {
+        let (pushes, chain) = (pushes.clone(), chain.clone());
+        Arc::new(move |account, tag: String| {
+            if let Some(push) = held(&pushes).get(&account) {
+                push.withdraw(&chain, &tag);
+            }
+        })
+    };
+    attend::listen(&attend::socket(&home), desks.clone(), withdraw)?;
     let mut carried: HashMap<u64, (String, Carried)> = HashMap::new();
     let carry = |carried: &mut HashMap<u64, (String, Carried)>| {
-        let wanted = devices.accounts();
+        let mut wanted = devices.accounts();
+        for (account, key) in desks.accounts() {
+            let has_a_phone = wanted.iter().any(|(phone, _)| *phone == account);
+            if !has_a_phone {
+                wanted.push((account, key));
+            }
+        }
         carried.retain(|account, (signer, _)| wanted.contains(&(*account, signer.clone())));
+        pushes
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .retain(|account, _| carried.contains_key(account));
         for (account, signer) in wanted {
             if carried.contains_key(&account) {
                 continue;
             }
             let (said, heard) = futures::channel::mpsc::unbounded();
             let session = runtime::props(true, &chain, &signer, Some(account), &network.node_url);
-            let handle = runtime::notify_for(Recipient {
-                session: tokio::sync::watch::channel(Some(session)).0,
-                store: home
-                    .join("accounts")
-                    .join(account.to_string())
-                    .join("store"),
-                center: CenterHandle::default(),
-                settings: Some(settings()),
-                banners: Arc::new(Push::new(
+            let push = Arc::new(
+                Push::new(
                     Log {
                         network: network.name.clone(),
                         account,
@@ -308,7 +337,22 @@ fn run(network: &Network, config: &Config, data: &Path) -> Result<(), String> {
                     devices.clone(),
                     (apns.clone(), fcm.clone()),
                     http.clone(),
-                )),
+                )
+                .with_desks(desks.clone()),
+            );
+            pushes
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .insert(account, push.clone());
+            let handle = runtime::notify_for(Recipient {
+                session: tokio::sync::watch::channel(Some(session)).0,
+                store: home
+                    .join("accounts")
+                    .join(account.to_string())
+                    .join("store"),
+                center: CenterHandle::default(),
+                settings: Some(settings()),
+                banners: push,
                 said,
             });
             rt::task::handle().spawn(badges(heard, network.name.clone(), account));
@@ -320,7 +364,9 @@ fn run(network: &Network, config: &Config, data: &Path) -> Result<(), String> {
     let mut height = status.height;
     loop {
         std::thread::sleep(STATUS_EVERY);
-        if devices.follow(&file) {
+        let (devices_moved, desks_moved) = (devices.follow(&file), desks.moved());
+        let moved = devices_moved || desks_moved;
+        if moved {
             carry(&mut carried);
             tracing::info!(target: "pushd", accounts = carried.len(), "devices read again");
         }

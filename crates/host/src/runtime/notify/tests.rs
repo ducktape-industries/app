@@ -917,6 +917,39 @@ fn a_carried_notice_raises_no_second_banner() {
 }
 
 #[test]
+fn a_notice_routed_to_this_desk_is_logged_once_and_raised_by_the_persons_word() {
+    let now = Instant::now();
+    let allow = settings(Some(Permission::Allow));
+    let mut center = Center::default();
+    center.post(&allow, "chat", "Chat", post("ada", "#room"), now, 100);
+    let row = center.entries().next().map(|entry| entry.id);
+    assert_eq!(
+        center.arrived(&allow, &carried("ada", "#room", ""), 101),
+        Some(row),
+        "the routed notice opens the row this device's own run logged"
+    );
+    assert_eq!(center.entries().count(), 1, "logged twice");
+
+    let silent = settings(Some(Permission::Silent));
+    assert_eq!(
+        center.arrived(&silent, &carried("bob", "#b", ""), 102),
+        None
+    );
+    let unasked = settings(None);
+    assert_eq!(
+        center.arrived(&unasked, &carried("cy", "#c", ""), 103),
+        None
+    );
+    assert_eq!(center.entries().count(), 3);
+
+    let off = Settings {
+        banners: false,
+        ..settings(Some(Permission::Allow))
+    };
+    assert_eq!(center.arrived(&off, &carried("di", "#d", ""), 104), None);
+}
+
+#[test]
 fn the_os_copy_of_a_posted_notice_is_not_logged_twice() {
     let now = Instant::now();
     let silent = settings(Some(Permission::Silent));
