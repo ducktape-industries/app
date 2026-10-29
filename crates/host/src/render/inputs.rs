@@ -268,7 +268,8 @@ impl ViewTree {
             }
         }
         if let Engine::Area(state) = field.engine.clone() {
-            let cap = field_rows(&style, &window.text_style(), window.rem_size());
+            let laid = state.read(cx).line_height();
+            let cap = field_rows(&style, &window.text_style(), laid, window.rem_size());
             field.set_fills(style.size.height.is_some(), cap, cx);
             let selection = cx.theme().selection;
             state.update(cx, |state, _| {
@@ -349,6 +350,7 @@ impl ViewTree {
             Engine::Area(state) => {
                 let pressed = path.clone();
                 let words = div()
+                    .id(host_id("words"))
                     .relative()
                     .w_full()
                     .when(fills, |element| element.h_full())
@@ -373,6 +375,11 @@ impl ViewTree {
                             accessible,
                         )),
                     );
+                #[cfg(any(test, feature = "test-support"))]
+                let words = {
+                    use gpui_kit::test::TestSupportExt as _;
+                    words.test_support()
+                };
                 let mut element = div().relative().id(host_id("field"));
                 *element.style() = (*style).clone();
                 let element =
@@ -931,6 +938,7 @@ fn outdent(line: &str) -> usize {
 fn field_rows(
     style: &gpui_kit::StyleRefinement,
     ambient: &gpui_kit::TextStyle,
+    laid: Option<Pixels>,
     rem_size: Pixels,
 ) -> Option<usize> {
     use gpui_kit::{AbsoluteLength, DefiniteLength, Length, Refineable as _};
@@ -946,9 +954,11 @@ fn field_rows(
         + padding(style.padding.bottom)
         + border(style.border_widths.top)
         + border(style.border_widths.bottom);
-    let mut text = ambient.clone();
-    text.refine(&style.text);
-    let row = text.line_height_in_pixels(rem_size);
+    let row = laid.unwrap_or_else(|| {
+        let mut text = ambient.clone();
+        text.refine(&style.text);
+        text.line_height_in_pixels(rem_size)
+    });
     let within_layout_rounding = px(0.5);
     let rows = (max.to_pixels(rem_size) - frame + within_layout_rounding) / row;
     Some((rows.floor() as usize).max(1))
@@ -1072,9 +1082,9 @@ mod tests {
             .border_1()
             .text_size(rems(1.))
             .line_height(line);
-        assert_eq!(field_rows(phone.style(), &ambient, rem_size), Some(5));
+        assert_eq!(field_rows(phone.style(), &ambient, None, rem_size), Some(5));
         assert_eq!(
-            field_rows(phone.style(), &ambient, px(20.)),
+            field_rows(phone.style(), &ambient, None, px(20.)),
             Some(5),
             "the same rems at a larger text size still hold five rows"
         );
@@ -1084,7 +1094,7 @@ mod tests {
             .border_1()
             .line_height(line);
         assert_eq!(
-            field_rows(no_room_for_the_border.style(), &ambient, rem_size),
+            field_rows(no_room_for_the_border.style(), &ambient, None, rem_size),
             Some(4),
             "the border takes its two pixels from the rows"
         );
@@ -1093,9 +1103,14 @@ mod tests {
         ambient_sized.font_size = px(16.).into();
         let desktop_row = ambient_sized.line_height_in_pixels(rem_size);
         assert_eq!(
-            field_rows(desktop.style(), &ambient, rem_size),
+            field_rows(desktop.style(), &ambient, None, rem_size),
             Some((px(180.) / desktop_row).floor() as usize),
             "no line height of its own: the ambient one at the field's size"
+        );
+        assert_eq!(
+            field_rows(desktop.style(), &ambient, Some(px(40.)), rem_size),
+            Some(4),
+            "a laid-out line height wins over the guess"
         );
         for design_line in [17., 20., 21., 22., 24.] {
             let root = 13.;
@@ -1106,13 +1121,16 @@ mod tests {
                 .text_size(rems(15. / root))
                 .line_height(rems(design_line / root));
             assert_eq!(
-                field_rows(exact.style(), &ambient, px(root)),
+                field_rows(exact.style(), &ambient, None, px(root)),
                 Some(5),
                 "a max height of exactly five {design_line} px rows holds five, whatever f32 makes of it"
             );
         }
         let mut unbounded = div().py(pad);
-        assert_eq!(field_rows(unbounded.style(), &ambient, rem_size), None);
+        assert_eq!(
+            field_rows(unbounded.style(), &ambient, None, rem_size),
+            None
+        );
     }
 
     #[test]

@@ -672,6 +672,30 @@ fn a_shrunk_editor_is_as_tall_as_all_of_its_lines(cx: &mut gpui_kit::TestAppCont
     );
 }
 
+#[gpui_kit::test]
+fn a_capped_editor_keeps_its_lines_inside_under_an_ancestors_leading(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let words = "1\n2\n3\n4\n5\n6\n7\n8\n9";
+    let mut authored = div().w(px(240.)).max_h(px(100.));
+    let root = area("document", None, words, authored.style().clone());
+    let mut leading = div().w(px(240.)).line_height(px(40.));
+    let root = container_with_style("card", leading.style().clone(), [root]);
+    let (_, mut native) = mounted(root, cx);
+    native.update(crate::render::draw_frame);
+    native.update(crate::render::draw_frame);
+    let field = native.update(|window, _| window.find(host_id("field")).bounds());
+    let lines = native.update(|window, _| window.find(host_id("words")).bounds());
+    assert!(
+        field.size.height <= px(100.),
+        "{field:?} grew past its max height"
+    );
+    assert!(
+        lines.bottom() <= field.bottom(),
+        "the lines {lines:?} spill out of the field {field:?}"
+    );
+}
+
 #[test]
 fn geometry_and_pixels_keep_the_wire_meaning() {
     use crate::render::canvas::{append_arc, append_arc_to};
