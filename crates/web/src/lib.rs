@@ -64,7 +64,7 @@ fn dark() -> Option<bool> {
 }
 
 pub fn zoom(factor: f64) {
-    use cef::ImplBrowserHost as _;
+    use cef::{ImplBrowser as _, ImplBrowserHost as _};
     ENGINE.with_borrow_mut(|engine| {
         if engine.zoom == Some(factor) {
             return;
@@ -73,6 +73,14 @@ pub fn zoom(factor: f64) {
         for (_, shared) in &engine.pages {
             if let Some(host) = shared.host() {
                 host.set_zoom_level(zoom::level(factor));
+            }
+            let frame = shared
+                .browser
+                .borrow()
+                .as_ref()
+                .and_then(|browser| browser.main_frame());
+            if let Some(frame) = frame {
+                zoom::tell(&frame, factor);
             }
         }
     });

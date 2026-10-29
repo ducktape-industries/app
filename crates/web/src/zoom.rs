@@ -1,8 +1,22 @@
-//! The app's zoom on a page: CEF's level for the app's scale, and a trackpad
-//! pinch as the ctrl+wheel a page reads, as a browser hands it on.
+//! The app's zoom on a page: CEF's level for the app's scale, the scale told to the page as
+//! `--ducktape-zoom` on its root element, and a trackpad pinch as the ctrl+wheel a page reads.
 
 pub(crate) fn level(factor: f64) -> f64 {
     factor.ln() / 1.2f64.ln()
+}
+
+pub(crate) fn told(factor: f64) -> String {
+    format!(
+        "(()=>{{const put=()=>document.documentElement.style.setProperty('--ducktape-zoom','{factor}');\
+if(document.documentElement){{put();return}}\
+new MutationObserver((_,seen)=>{{if(document.documentElement){{put();seen.disconnect()}}}})\
+.observe(document,{{childList:true}})}})()"
+    )
+}
+
+pub(crate) fn tell(frame: &cef::Frame, factor: f64) {
+    use cef::ImplFrame as _;
+    frame.execute_java_script(Some(&told(factor).as_str().into()), None, 0);
 }
 
 const WHEEL: f64 = 200.;
@@ -22,6 +36,22 @@ mod tests {
         assert!(level(1.).abs() < NEAR);
         assert!((level(1.2) - 1.).abs() < NEAR);
         assert!((level(1. / 1.44) + 2.).abs() < NEAR);
+    }
+
+    #[test]
+    fn the_page_is_told_the_apps_scale_as_a_root_property() {
+        let script = told(1.25);
+        assert!(script.contains("style.setProperty('--ducktape-zoom','1.25')"));
+        assert!(told(1.).contains("'--ducktape-zoom','1')"));
+    }
+
+    #[test]
+    fn a_page_told_before_its_root_exists_is_told_once_the_root_appears() {
+        let script = told(2.);
+        assert!(script.starts_with("(()=>{"));
+        assert!(script.contains("if(document.documentElement){put();return}"));
+        assert!(script.contains(".observe(document,{childList:true})"));
+        assert!(script.ends_with("})()"));
     }
 
     #[test]

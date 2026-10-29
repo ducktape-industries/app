@@ -430,12 +430,20 @@ wrap_load_handler! {
             self.shared.dirty.set(true);
         }
 
-        fn on_load_end(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, http_status_code: c_int) {
-            if frame.is_some_and(|frame| frame.is_main() == 1) {
-                let status = u16::try_from(http_status_code).unwrap_or_default();
-                self.shared.state.borrow_mut().loaded = Some(crate::page::Loaded::Answered(status));
-                self.shared.dirty.set(true);
+        fn on_load_start(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, _transition_type: TransitionType) {
+            if let Some(frame) = frame.filter(|frame| frame.is_main() == 1) {
+                crate::zoom::tell(frame, crate::zoomed());
             }
+        }
+
+        fn on_load_end(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, http_status_code: c_int) {
+            let Some(frame) = frame.filter(|frame| frame.is_main() == 1) else {
+                return;
+            };
+            crate::zoom::tell(frame, crate::zoomed());
+            let status = u16::try_from(http_status_code).unwrap_or_default();
+            self.shared.state.borrow_mut().loaded = Some(crate::page::Loaded::Answered(status));
+            self.shared.dirty.set(true);
         }
 
         fn on_load_error(
