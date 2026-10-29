@@ -6,7 +6,7 @@ pub mod disk;
 mod files;
 mod key;
 
-pub use banners::{ask_for_banners, hear};
+pub use banners::{ask_on_first_gesture, hear};
 use ducktape_host::contract::{
     Banners, Dirs, Files, KeyLevel, KeyRefusal, KeyStorage, Limits, MintInvite, OsFacts,
     OsServices, Preload, Secrets,
@@ -64,13 +64,6 @@ pub(crate) fn touch_is_the_primary_pointer() -> bool {
         .is_some_and(|query| query.matches())
 }
 
-fn runs_on_a_mac() -> bool {
-    crate::node::page()
-        .navigator()
-        .platform()
-        .is_ok_and(|platform| platform.starts_with("Mac"))
-}
-
 impl OsServices for WebOs {
     fn dirs(&self) -> &Dirs {
         &self.dirs
@@ -124,7 +117,7 @@ impl OsServices for WebOs {
 
     fn facts(&self) -> OsFacts {
         OsFacts {
-            mac_modifiers: runs_on_a_mac(),
+            mac_modifiers: false,
             rss_unit: 1,
             touch_first: touch_is_the_primary_pointer(),
             device_label: "Browser",

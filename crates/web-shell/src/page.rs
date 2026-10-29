@@ -151,6 +151,7 @@ fn launch(node: String, path: String, disk: crate::os::disk::WebDisk, cx: &mut A
         false => ducktape_app::desk(boot, node, opened_by(&path), cx),
     };
     crate::os::hear(inbound.clone());
+    crate::os::ask_on_first_gesture();
     follow_visibility(inbound);
     cx.activate(true);
 }

@@ -226,6 +226,7 @@ gpui-pre = { git = "duck://duckpond-725bcad1/forge/gpui-pre", rev = "c849e574f70
 # gpui-kit 0.7.3 vendored in the fork with a `multithreaded` feature (default on), so a
 # wasm build can leave gpui-pre-web single-threaded on stable
 gpui-kit = { git = "duck://duckpond-725bcad1/forge/gpui-pre", rev = "c849e574f70a36d8b8f47985dde69bc229bdd243" }
+gpui-pre-web = { git = "duck://duckpond-725bcad1/forge/gpui-pre", rev = "8907c6a951561e5b8f844095162e3df243ff4820" }
 gpui-pre-linux = { git = "duck://duckpond-725bcad1/forge/gpui-pre", rev = "c849e574f70a36d8b8f47985dde69bc229bdd243" }
 gpui-pre-macos = { path = "vendor/gpui-macos" }
 # the X11 input-method client gpui-pre-linux uses, vendored in the fork: it decodes

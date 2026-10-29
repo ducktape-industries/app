@@ -284,10 +284,16 @@ pub(super) fn mount(view: &mut View, cx: &mut Context<Seat>) {
 #[cfg(feature = "ui")]
 pub(super) fn dropped(view: &View, handler: u32, paths: Vec<PathBuf>) {
     let held = view.picker.held.clone();
+    let shell = crate::contract::os()
+        .files()
+        .and_then(|files| files.dropped(&paths));
     kernel::spawn_event(view, async move {
-        let opened = rt::task::blocking(move || open_paths(paths))
-            .await
-            .unwrap_or_else(|error| Err(fault(error.to_string())));
+        let opened = match shell {
+            Some(opened) => opened.map_err(fault),
+            None => rt::task::blocking(move || open_paths(paths))
+                .await
+                .unwrap_or_else(|error| Err(fault(error.to_string()))),
+        };
         match opened {
             Ok(files) => Some(wire::Event::FileDrop {
                 handler,

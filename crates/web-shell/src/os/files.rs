@@ -6,6 +6,7 @@ use futures::future::Either;
 use futures::{FutureExt as _, StreamExt as _};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Mutex;
 use wasm_bindgen::{JsCast as _, JsValue, closure::Closure};
 use wasm_bindgen_futures::JsFuture;
@@ -259,6 +260,19 @@ impl Files for WebFiles {
         if let Err((done, error)) = pick(multiple, done) {
             done(Err(super::said(&error)));
         }
+    }
+
+    fn dropped(&self, paths: &[PathBuf]) -> Option<Result<Vec<Box<dyn Picked>>, String>> {
+        Some(
+            paths
+                .iter()
+                .map(|path| {
+                    gpui_kit::web::take_dropped_file(path)
+                        .map(|file| Box::new(WebPicked::held(file)) as Box<dyn Picked>)
+                        .ok_or_else(|| format!("{} is no longer held", path.display()))
+                })
+                .collect(),
+        )
     }
 
     fn keep(&self, name: &str, parts: Parts, done: KeepDone) -> Unkeep {

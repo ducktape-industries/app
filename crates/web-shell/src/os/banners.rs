@@ -3,12 +3,11 @@
 
 use ducktape_host::contract::{Banners, Inbound, Signal};
 use ducktape_host::runtime::notify::{Click, Notice};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::sync::OnceLock;
 use wasm_bindgen::JsCast as _;
 use wasm_bindgen::closure::Closure;
-use wasm_bindgen_futures::JsFuture;
 use web_sys::{Notification, NotificationOptions, NotificationPermission};
 
 static INBOUND: OnceLock<Inbound> = OnceLock::new();
@@ -28,15 +27,32 @@ pub fn hear(inbound: Inbound) {
     let _ = INBOUND.set(inbound);
 }
 
-pub async fn ask_for_banners() -> bool {
-    let Ok(asking) = Notification::request_permission() else {
-        return false;
+pub fn ask_on_first_gesture() {
+    let page = crate::node::page();
+    let offered = js_sys::Reflect::has(page.as_ref(), &"Notification".into()).unwrap_or(false);
+    if !offered || Notification::permission() != NotificationPermission::Default {
+        return;
+    }
+    let Some(document) = page.document() else {
+        return;
     };
-    JsFuture::from(asking)
-        .await
-        .ok()
-        .and_then(|answer| answer.as_string())
-        .is_some_and(|answer| answer == "granted")
+    let asked = Cell::new(false);
+    let ask = Closure::<dyn Fn()>::new(move || {
+        if !asked.replace(true) && Notification::permission() == NotificationPermission::Default {
+            let _ = Notification::request_permission();
+        }
+    });
+    for gesture in ["click", "keydown"] {
+        let listened = document.add_event_listener_with_callback_and_bool(
+            gesture,
+            ask.as_ref().unchecked_ref(),
+            true,
+        );
+        if let Err(error) = listened {
+            web_sys::console::error_2(&"banners are never asked for".into(), &error);
+        }
+    }
+    ask.forget();
 }
 
 pub struct WebBanners;

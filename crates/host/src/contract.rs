@@ -182,6 +182,11 @@ pub trait Files: Send + Sync {
         done(Err("This device has no native file viewer.".into()));
         Box::new(|| {})
     }
+    /// The files a drop delivered as `paths` where the shell holds them; `None` opens them from disk.
+    fn dropped(&self, paths: &[PathBuf]) -> Option<Result<Vec<Box<dyn Picked>>, String>> {
+        let _ = paths;
+        None
+    }
 }
 
 /// A shell's own sheet for an artifact page ([`OsServices::artifacts`]):

@@ -13,8 +13,6 @@ mod os;
 mod page;
 
 #[cfg(target_family = "wasm")]
-pub use os::ask_for_banners;
-#[cfg(target_family = "wasm")]
 pub use page::run;
 
 #[cfg(all(test, target_family = "wasm"))]
