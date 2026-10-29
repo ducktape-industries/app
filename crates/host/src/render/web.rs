@@ -156,7 +156,13 @@ impl ViewTree {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let wire::Node::Artifact { id, link, style } = node else {
+        let wire::Node::Artifact {
+            id,
+            link,
+            style,
+            open,
+        } = node
+        else {
             unreachable!()
         };
         let path = self.authored_path.clone();
@@ -171,7 +177,7 @@ impl ViewTree {
         {
             let opened = self.webs.opened.contains(&(path, Some(link.clone())));
             let served = crate::runtime::artifact::serves(link);
-            let showing = opened && served;
+            let showing = (opened || *open) && served;
             if showing {
                 let piece = self.page(node, link, None, true, window, cx);
                 let (page, height) = (piece.page.clone(), piece.height.get());
@@ -192,7 +198,7 @@ impl ViewTree {
                 }
             }
         }
-        let _ = window;
+        let _ = (window, open);
         content.into_any_element()
     }
 
@@ -536,6 +542,7 @@ mod tests {
             id: wire::ElementIdWire::Name("plan".into()),
             link: PLAN.into(),
             style: crate::render::plain_style(),
+            open: false,
         }
     }
 
@@ -598,6 +605,7 @@ mod tests {
             id: wire::ElementIdWire::Name("plan".into()),
             link: link.into(),
             style: crate::render::plain_style(),
+            open: false,
         };
         let web = |url: &str| wire::Node::Web {
             id: wire::ElementIdWire::Name("page".into()),

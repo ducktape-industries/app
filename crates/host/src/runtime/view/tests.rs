@@ -1125,6 +1125,7 @@ fn a_piece_from_a_view_without_its_capability_ends_the_view() {
                 id: wire::ElementIdWire::Name("plan".into()),
                 link: "duck://duckpond-725bcad1/files/shared/plan.html".into(),
                 style,
+                open: false,
             },
         ),
         (

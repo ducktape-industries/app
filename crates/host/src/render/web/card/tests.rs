@@ -49,6 +49,7 @@ fn an_open_card_survives_its_frame_but_not_replacement_or_removal() {
         id: wire::ElementIdWire::Name("card".into()),
         link: link.into(),
         style: plain_style(),
+        open: false,
     };
     let first = artifact("duck://testnet-0a1b2c3d/files/one.html");
     let mut pages = Pages::default();
