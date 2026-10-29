@@ -628,8 +628,7 @@ impl Render for PaneView {
             .w_full()
             .child(view);
         let notifications = self.notifications.read(cx);
-        let strip_grows = pane.is_view()
-            && (notifications.asking(pane.program) || notifications.sharing(pane.program));
+        let strip_grows = pane.is_view() && notifications.asking(pane.program);
         let filled =
             self.kind == WindowKind::Console && pane.frame.is_some() && layout.fills(index);
         let strip = match strip_grows {
@@ -912,41 +911,6 @@ impl Strip {
             .into_any_element()
     }
 
-    fn live_bar(
-        &self,
-        program: &'static str,
-        ink: &super::super::ink::Ink,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        use super::super::ink::*;
-        let name = panes::label(self.rail.read(cx).rows(), program);
-        let at = crate::runtime::slug(program);
-        let line =
-            format!("{name} shares live data with the people in its rooms, through your node.");
-        let notifications = self.notifications.entity().clone();
-        let ok = bar_button(
-            format!("live-line/{at}/ok"),
-            "OK",
-            false,
-            ink,
-            Box::new(move |cx| {
-                notifications.update(cx, |notifications, cx| {
-                    notifications.put_away_live(program, cx)
-                })
-            }),
-        );
-        bar(format!("live-line/{at}"), line.clone(), ink)
-            .child(
-                sans(500, 14.)
-                    .flex_1()
-                    .min_w_0()
-                    .text_color(ink.ink)
-                    .child(line),
-            )
-            .child(ok)
-            .into_any_element()
-    }
-
     fn permission_bar(
         &self,
         program: &'static str,
@@ -1102,8 +1066,6 @@ impl Render for Strip {
         let title = self.title_bar(&ink, window, cx);
         let asking = (is_view && self.notifications.read(cx).asking(program))
             .then(|| self.permission_bar(program, &ink, cx));
-        let sharing = (is_view && self.notifications.read(cx).sharing(program))
-            .then(|| self.live_bar(program, &ink, cx));
         div()
             .w_full()
             .flex_shrink_0()
@@ -1111,7 +1073,6 @@ impl Render for Strip {
             .flex_col()
             .child(title)
             .children(asking)
-            .children(sharing)
             .into_any_element()
     }
 }

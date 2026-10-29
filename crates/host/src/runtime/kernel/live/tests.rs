@@ -589,25 +589,6 @@ fn a_room_or_a_name_outside_the_rule_is_malformed() {
     }
 }
 
-#[test]
-fn a_first_live_request_puts_the_line_on_the_window() {
-    let (mut view, opens) = live_guest();
-    ask(
-        &mut view,
-        1,
-        "live.tracks",
-        methods::encode(&"lobby".to_owned()),
-    );
-    assert!(
-        crate::runtime::notify::center()
-            .lock()
-            .sharing
-            .contains("request-test"),
-        "the view went live and its window said nothing"
-    );
-    assert!(matches!(opened(&opens).0, Ask::Watch { .. }));
-}
-
 fn host_live() -> (HostLive, std_mpsc::Receiver<(Ask, Ends)>) {
     host_live_refusing(Vec::new())
 }

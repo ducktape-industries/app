@@ -29,10 +29,6 @@
 //!   program has not granted watching it, then an `Announce` per track up
 //!   now and per one that comes or goes.
 //!
-//! A view's first live request puts a line on its window (the consent
-//! line, `Notifications::sharing`): it shares live data with the people in
-//! its rooms, through the person's node. Nothing waits on it.
-//!
 //! The host stamps every room `<chain>/<program>/<room>`: the session's chain
 //! id and the view's own program, so a view names only its program's rooms.
 //! A lost session (the node restarting, the path breaking) is opened again
@@ -67,7 +63,6 @@ use wire::methods::{
 #[derive(Default)]
 pub(in crate::runtime) struct Tracks {
     publications: Vec<Publication>,
-    told: bool,
 }
 
 struct Publication {
@@ -185,17 +180,7 @@ fn stamped(view: &mut View, id: u64, track: &LiveTrack) -> Option<Track> {
     }
 }
 
-fn went_live(view: &mut View) {
-    if std::mem::replace(&mut view.tracks.told, true) {
-        return;
-    }
-    if view.center().lock().went_live(view.program) {
-        view.intents.push(Intent::Notified);
-    }
-}
-
 fn ready(view: &mut View, id: u64) -> Option<Arc<dyn Session>> {
-    went_live(view);
     connected(view, id)?;
     let session = view.connection.live.clone();
     if session.is_none() {
