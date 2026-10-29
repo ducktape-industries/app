@@ -40,9 +40,11 @@ mod mac;
 mod menu;
 mod page;
 mod scheme;
+mod zoom;
 
 pub use ducktape_artifact_fence::private;
-pub use page::{Leave, Loaded, Page, PageState};
+pub use page::{Leave, Loaded, Page, PageState, Zoomed};
+pub use zoom::Zoom;
 
 pub fn color_scheme(dark: bool) {
     ENGINE.with_borrow_mut(|engine| {

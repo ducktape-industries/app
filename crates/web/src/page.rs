@@ -47,6 +47,8 @@ impl PageState {
 
 pub struct Leave(pub String);
 
+pub struct Zoomed(pub f64);
+
 #[derive(Clone, Copy)]
 pub(crate) enum Refusal {
     Private,
@@ -173,10 +175,13 @@ pub struct Page {
     /// The context menu on screen.
     menu: Option<crate::menu::Open>,
     told: PageState,
+    zoom: f64,
     _focus_events: [Subscription; 2],
 }
 
 impl EventEmitter<PageState> for Page {}
+
+impl EventEmitter<Zoomed> for Page {}
 
 impl EventEmitter<Leave> for Page {}
 
@@ -244,6 +249,7 @@ impl Page {
             unavailable,
             menu: None,
             told: PageState::default(),
+            zoom: 1.,
             _focus_events,
         };
         page.load(url, cx);
@@ -296,6 +302,26 @@ impl Page {
         }
     }
 
+    pub fn zoom(&mut self, change: crate::Zoom, cx: &mut Context<Self>) {
+        let Some(host) = self.shared.host() else {
+            return;
+        };
+        let now = crate::zoom::factor(host.zoom_level());
+        host.set_zoom_level(crate::zoom::level(crate::zoom::zoomed(now, change)));
+        self.zoomed(crate::zoom::factor(host.zoom_level()), cx);
+    }
+
+    pub fn zoom_factor(&self) -> f64 {
+        self.zoom
+    }
+
+    fn zoomed(&mut self, factor: f64, cx: &mut Context<Self>) {
+        if factor != self.zoom {
+            self.zoom = factor;
+            cx.emit(Zoomed(factor));
+        }
+    }
+
     /// Where the page is, as last emitted.
     pub fn state(&self) -> &PageState {
         &self.told
@@ -329,6 +355,9 @@ impl Page {
         if state != self.told {
             self.told = state.clone();
             cx.emit(state);
+        }
+        if let Some(host) = self.shared.host() {
+            self.zoomed(crate::zoom::factor(host.zoom_level()), cx);
         }
         if self.shared.dirty.replace(false) {
             cx.notify();
@@ -599,6 +628,15 @@ impl Render for Page {
             .on_action(cx.listener(|this, _: &crate::keys::TabPrev, _, _| {
                 this.key(&crate::keys::tab(true), true)
             }))
+            .on_action(cx.listener(|this, _: &crate::keys::ZoomIn, _, cx| {
+                this.zoom(crate::Zoom::In, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::keys::ZoomOut, _, cx| {
+                this.zoom(crate::Zoom::Out, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::keys::ZoomReset, _, cx| {
+                this.zoom(crate::Zoom::Reset, cx)
+            }))
             .cursor(self.shared.cursor.get())
             .on_mouse_down(MouseButton::Left, cx.listener(Self::press))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::press))
@@ -636,6 +674,9 @@ impl Render for Page {
                         delta.y.as_f32() as i32,
                     );
                 }
+            }))
+            .on_pinch(cx.listener(|this, event: &PinchEvent, _, cx| {
+                this.zoom(crate::Zoom::Pinch(event.delta), cx)
             }))
             // no stop_propagation: an unhandled key with a character goes on
             // to gpui's text input, which is where the page gets its text
