@@ -196,3 +196,36 @@ fn a_whole_frame_draws_the_boundaries_it_changed(cx: &mut gpui_kit::TestAppConte
     let (_, after) = counts(&tree, &mut native);
     assert_eq!(after, [before[0] + 1, before[1]]);
 }
+
+#[test]
+fn an_overlays_base_holds_boundaries_and_its_open_layer_none() {
+    let overlay = |key: &str, children: Vec<wire::Node>| wire::Node::Overlay {
+        id: named_id(key),
+        label: None,
+        on_dismiss: None,
+        children,
+        style: crate::render::test_style(div().size_full().style().clone()),
+    };
+    let keys = |root: &wire::Node| {
+        let mut keys: Vec<String> = (super::super::boundary::places(root).keys())
+            .map(|key| format!("{:?}", key.last()))
+            .collect();
+        keys.sort();
+        keys
+    };
+    let closed = container_with_style(
+        "root",
+        div().size_full().style().clone(),
+        [overlay("menus", vec![part("base", "one")])],
+    );
+    assert_eq!(keys(&closed), [format!("{:?}", Some(named_id("base")))]);
+    let open = container_with_style(
+        "root",
+        div().size_full().style().clone(),
+        [overlay(
+            "menus",
+            vec![part("base", "one"), part("menu", "two")],
+        )],
+    );
+    assert_eq!(keys(&open), [format!("{:?}", Some(named_id("base")))]);
+}

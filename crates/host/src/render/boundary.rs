@@ -74,12 +74,12 @@ fn bounds(node: &wire::Node) -> bool {
     )
 }
 
-fn unbounds(node: &wire::Node) -> bool {
+fn couples(node: &wire::Node, child_at: usize) -> bool {
     match node {
-        wire::Node::Overlay { .. }
-        | wire::Node::Sheet { .. }
-        | wire::Node::Deferred { .. }
-        | wire::Node::Anchored { .. } => true,
+        wire::Node::Overlay { .. } => child_at > 0,
+        wire::Node::Sheet { .. } | wire::Node::Deferred { .. } | wire::Node::Anchored { .. } => {
+            true
+        }
         wire::Node::Container(view_wire::ContainerNode {
             interactivity: Some(interactivity),
             ..
@@ -100,14 +100,14 @@ pub(super) fn places(root: &wire::Node) -> HashMap<AuthoredPath, Place> {
         let entered = enter_scope(node, row, &mut at.path);
         let pre = at.pre;
         at.pre += 1;
-        let coupled = unbounds(node);
-        let (mut size, mut holds) = (1, coupled);
+        let (mut size, mut holds) = (1, false);
         for (child_at, child) in node.children().iter().enumerate() {
             at.index.push(child_at as u32);
             let row = wire::identity::row(node, child_at);
+            let coupled = couples(node, child_at);
             let (child_size, child_holds) = walk(child, row, under || coupled, at);
             size += child_size;
-            holds |= child_holds;
+            holds |= coupled || child_holds;
             at.index.pop();
         }
         if entered && !under && !holds && !at.index.is_empty() && bounds(node) {
