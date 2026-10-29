@@ -284,10 +284,12 @@ define_class!(
         fn is_secure_text_entry(&self) -> bool { self.ivars().keyboard.get().secure }
         #[unsafe(method(autocorrectionType))]
         fn autocorrection_type(&self) -> UITextAutocorrectionType {
-            if self.ivars().configuration.borrow().autocorrect { UITextAutocorrectionType::Yes } else { UITextAutocorrectionType::No }
+            let secure = self.ivars().keyboard.get().secure;
+            if self.ivars().configuration.borrow().autocorrect && !secure { UITextAutocorrectionType::Yes } else { UITextAutocorrectionType::No }
         }
         #[unsafe(method(autocapitalizationType))]
         fn autocapitalization_type(&self) -> UITextAutocapitalizationType {
+            if self.ivars().keyboard.get().secure { return UITextAutocapitalizationType::None; }
             match self.ivars().configuration.borrow().autocapitalize {
                 Autocapitalize::None => UITextAutocapitalizationType::None,
                 Autocapitalize::Words => UITextAutocapitalizationType::Words,
@@ -297,11 +299,25 @@ define_class!(
         }
         #[unsafe(method(spellCheckingType))]
         fn spell_checking_type(&self) -> UITextSpellCheckingType {
-            if self.ivars().configuration.borrow().suggestions { UITextSpellCheckingType::Yes } else { UITextSpellCheckingType::No }
+            let secure = self.ivars().keyboard.get().secure;
+            if self.ivars().configuration.borrow().suggestions && !secure { UITextSpellCheckingType::Yes } else { UITextSpellCheckingType::No }
         }
         #[unsafe(method(inlinePredictionType))]
         fn inline_prediction_type(&self) -> UITextInlinePredictionType {
-            if self.ivars().configuration.borrow().suggestions { UITextInlinePredictionType::Yes } else { UITextInlinePredictionType::No }
+            let secure = self.ivars().keyboard.get().secure;
+            if self.ivars().configuration.borrow().suggestions && !secure { UITextInlinePredictionType::Yes } else { UITextInlinePredictionType::No }
+        }
+        #[unsafe(method(smartQuotesType))]
+        fn smart_quotes_type(&self) -> UITextSmartQuotesType {
+            if self.ivars().keyboard.get().secure { UITextSmartQuotesType::No } else { UITextSmartQuotesType::Yes }
+        }
+        #[unsafe(method(smartDashesType))]
+        fn smart_dashes_type(&self) -> UITextSmartDashesType {
+            if self.ivars().keyboard.get().secure { UITextSmartDashesType::No } else { UITextSmartDashesType::Yes }
+        }
+        #[unsafe(method(smartInsertDeleteType))]
+        fn smart_insert_delete_type(&self) -> UITextSmartInsertDeleteType {
+            if self.ivars().keyboard.get().secure { UITextSmartInsertDeleteType::No } else { UITextSmartInsertDeleteType::Yes }
         }
         #[unsafe(method(returnKeyType))]
         fn return_key_type(&self) -> UIReturnKeyType {
@@ -1059,6 +1075,14 @@ pub(super) mod tests {
         });
         assert_eq!(view.keyboardType(), UIKeyboardType::Default);
         assert!(!view.isSecureTextEntry());
+        assert_eq!(view.autocorrectionType(), UITextAutocorrectionType::Yes);
+        assert_eq!(view.inlinePredictionType(), UITextInlinePredictionType::Yes);
+        assert_eq!(view.smartQuotesType(), UITextSmartQuotesType::Yes);
+        assert_eq!(view.smartDashesType(), UITextSmartDashesType::Yes);
+        assert_eq!(
+            view.smartInsertDeleteType(),
+            UITextSmartInsertDeleteType::Yes
+        );
         view.set_keyboard(Keyboard {
             kind: KeyboardKind::Email,
             secure: true,
@@ -1071,12 +1095,13 @@ pub(super) mod tests {
             secure: true,
         });
         assert!(!view.ivars().configuration_changed.get());
-        assert_eq!(view.autocorrectionType(), UITextAutocorrectionType::Yes);
+        assert_eq!(view.autocorrectionType(), UITextAutocorrectionType::No);
         assert_eq!(
             view.autocapitalizationType(),
-            UITextAutocapitalizationType::Sentences
+            UITextAutocapitalizationType::None
         );
-        assert_eq!(view.spellCheckingType(), UITextSpellCheckingType::Yes);
+        assert_eq!(view.spellCheckingType(), UITextSpellCheckingType::No);
+        assert_eq!(view.smartQuotesType(), UITextSmartQuotesType::No);
         assert_eq!(view.returnKeyType(), UIReturnKeyType::Search);
         view.set_keyboard_visible(false);
         view.reconcile_text_input(sel!(reconcileTextInput));
