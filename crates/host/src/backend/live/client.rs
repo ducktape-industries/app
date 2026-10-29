@@ -3,33 +3,33 @@
 //! `live-wire`, that every view's tracks and subscriptions ride, off consensus.
 
 use super::*;
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(feature = "browser"))]
 use futures::SinkExt as _;
 use futures::StreamExt as _;
 use live_wire::{
     Alias, Control, DatagramHeader, End, Ending, GroupHeader, HANDSHAKE_WAIT, Hello, Proof,
     RequestId, Scheme, WsFrame,
 };
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(feature = "browser"))]
 use live_wire::{IDLE, KEEP_ALIVE};
 use rt::time::Instant;
 use std::collections::{HashMap, HashSet};
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(feature = "browser"))]
 use std::net::SocketAddr;
 use std::sync::Weak;
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(feature = "browser"))]
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 use tokio::sync::{oneshot, watch};
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(feature = "browser"))]
 use tokio::task::JoinHandle;
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(feature = "browser"))]
 use tokio_tungstenite::tungstenite::Message;
 
 /// How long a QUIC dial waits for the node's answer before it gives the
 /// UDP path up as silent, and how long a welcomed websocket waits for an
 /// answered QUIC's handshake; the websocket runs beside it all along.
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(feature = "browser"))]
 const QUIC_ANSWER: Duration = Duration::from_secs(2);
 
 /// How long a quitting app waits for its session's close to leave, so the
@@ -39,14 +39,14 @@ const QUIT_FLUSH: Duration = Duration::from_millis(100);
 
 /// The server name of a QUIC dial: the wire's one name, which the pinned
 /// verifier does not read.
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(feature = "browser"))]
 const SERVER_NAME: &str = match std::str::from_utf8(live_wire::ALPN) {
     Ok(name) => name,
     Err(_) => panic!("the live ALPN is text"),
 };
 
 /// An ed25519 key's DER `SubjectPublicKeyInfo`, up to the key itself.
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(feature = "browser"))]
 const ED25519_SPKI: [u8; 12] = [
     0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
 ];
@@ -119,7 +119,7 @@ impl Session for Client {
             conn.close(Close::Quit);
             let tasks = std::mem::take(&mut *lock(&conn.tasks));
             let flushed = async {
-                #[cfg(not(target_family = "wasm"))]
+                #[cfg(not(feature = "browser"))]
                 if let Some(udp) = &conn.udp {
                     udp.wait_idle().await;
                 }
@@ -140,7 +140,7 @@ impl Drop for Inner {
 
 /// The path a session's bytes take.
 enum Path {
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(not(feature = "browser"))]
     Quic(quinn::Connection),
     /// The websocket's writer queue.
     Ws(mpsc::UnboundedSender<WsFrame>),
@@ -149,7 +149,7 @@ enum Path {
 impl Path {
     fn name(&self) -> &'static str {
         match self {
-            #[cfg(not(target_family = "wasm"))]
+            #[cfg(not(feature = "browser"))]
             Path::Quic(_) => "quic",
             Path::Ws(_) => "ws",
         }
@@ -161,7 +161,7 @@ struct Conn {
     path: Path,
     /// The QUIC endpoint a session over QUIC sends from: a close waits on
     /// it to leave.
-    #[cfg_attr(target_family = "wasm", allow(dead_code))]
+    #[cfg_attr(feature = "browser", allow(dead_code))]
     udp: Udp,
     /// Control messages to the node, in order (the control writer's queue;
     /// over the websocket, the socket's).
@@ -180,29 +180,29 @@ struct Conn {
     client: Weak<Inner>,
 }
 
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(feature = "browser"))]
 type Udp = Option<quinn::Endpoint>;
-#[cfg(target_family = "wasm")]
+#[cfg(feature = "browser")]
 type Udp = ();
 
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(feature = "browser"))]
 type Handle = JoinHandle<()>;
-#[cfg(target_family = "wasm")]
+#[cfg(feature = "browser")]
 type Handle = rt::task::Task;
 
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(feature = "browser"))]
 fn spawn(task: impl Future<Output = ()> + Send + 'static) -> Handle {
     tokio::spawn(task)
 }
 
-#[cfg(target_family = "wasm")]
+#[cfg(feature = "browser")]
 fn spawn(task: impl Future<Output = ()> + 'static) -> Handle {
     rt::task::spawn(task)
 }
 
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(feature = "browser"))]
 type GroupStream = quinn::SendStream;
-#[cfg(target_family = "wasm")]
+#[cfg(feature = "browser")]
 type GroupStream = std::convert::Infallible;
 
 #[derive(Default)]
@@ -216,7 +216,7 @@ struct Table {
 }
 
 /// Who a stream-mode item is for ([`Conn::deliver`]).
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(feature = "browser"))]
 enum Delivery {
     Readers(Vec<mpsc::Sender<Data>>),
     /// No `Subscribed` has named the alias yet: the control stream and the
@@ -537,12 +537,12 @@ enum Close {
     Quit,
     ConnectionChanged,
     GoAway,
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(not(feature = "browser"))]
     ControlClosed,
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(not(feature = "browser"))]
     ConnectionClosed,
     SocketClosed,
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(not(feature = "browser"))]
     SocketQuiet,
     WireMismatch,
     ClientOnlyMessage,
@@ -554,12 +554,12 @@ impl Close {
             Close::Quit => "quit",
             Close::ConnectionChanged => "connection_changed",
             Close::GoAway => "go_away",
-            #[cfg(not(target_family = "wasm"))]
+            #[cfg(not(feature = "browser"))]
             Close::ControlClosed => "control_closed",
-            #[cfg(not(target_family = "wasm"))]
+            #[cfg(not(feature = "browser"))]
             Close::ConnectionClosed => "connection_closed",
             Close::SocketClosed => "socket_closed",
-            #[cfg(not(target_family = "wasm"))]
+            #[cfg(not(feature = "browser"))]
             Close::SocketQuiet => "socket_quiet",
             Close::WireMismatch => "wire_mismatch",
             Close::ClientOnlyMessage => "client_only_message",
@@ -593,7 +593,7 @@ impl Conn {
         tracing::info!(target: "ducktape::app", event = "live_session", reason = why.as_str(), "a live session closed");
         *lock(&self.table) = Table::default();
         self.aliased.notify_waiters();
-        #[cfg(not(target_family = "wasm"))]
+        #[cfg(not(feature = "browser"))]
         if let Path::Quic(connection) = &self.path {
             connection.close(0u32.into(), why.as_str().as_bytes());
         }
@@ -894,7 +894,7 @@ impl Conn {
     /// One stream-mode item of the subscription `alias` names, kept in
     /// its group in flight: the data paths of the readers it is for, to
     /// send to outside the lock.
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(not(feature = "browser"))]
     fn deliver(&self, alias: Alias, data: &Data) -> Delivery {
         let mut table = lock(&self.table);
         let Some(request) = table.aliases.get(&alias).copied() else {
@@ -912,7 +912,7 @@ impl Conn {
     /// [`Conn::deliver`], parked while no `Subscribed` has named `alias`
     /// yet; `None` once the alias's subscription went, or the session
     /// closed first.
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(not(feature = "browser"))]
     async fn readers_of(&self, alias: Alias, data: &Data) -> Option<Vec<mpsc::Sender<Data>>> {
         loop {
             let mut named = std::pin::pin!(self.aliased.notified());
@@ -993,7 +993,7 @@ fn mismatch(what: String) -> Error {
 
 /// A control message or a stream-mode object on the wire: its `u32`
 /// little-endian length, then the bytes.
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(feature = "browser"))]
 fn framed(bytes: Vec<u8>) -> Vec<u8> {
     let mut framed = (bytes.len() as u32).to_le_bytes().to_vec();
     framed.extend(bytes);
@@ -1021,13 +1021,13 @@ fn undecoded(kind: &str, bytes: &[u8], error: impl std::fmt::Display) -> String 
 /// before any welcome is the node's word; a websocket failing waits on
 /// QUIC, and QUIC silent waits on the websocket. Nothing is remembered
 /// between dials: a node whose UDP comes back is on QUIC at the next one.
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(feature = "browser"))]
 async fn dial(rpc: &RpcClient, client: Weak<Inner>) -> Result<Arc<Conn>, Error> {
     let quic_answer = || tokio::time::sleep(QUIC_ANSWER);
     dial_with_deadlines(rpc, client, quic_answer, quic_answer).await
 }
 
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(feature = "browser"))]
 async fn dial_with_deadlines<Silent, Late>(
     rpc: &RpcClient,
     client: Weak<Inner>,
@@ -1098,7 +1098,7 @@ where
     }
 }
 
-#[cfg(target_family = "wasm")]
+#[cfg(feature = "browser")]
 async fn dial(rpc: &RpcClient, client: Weak<Inner>) -> Result<Arc<Conn>, Error> {
     let status = rpc.status().await.map_err(super::super::refused)?;
     let key = super::super::seated_key(&status.network).await?;
@@ -1140,7 +1140,7 @@ fn opened(session: Handshaken) -> Arc<Conn> {
 }
 
 /// How a QUIC dial ended.
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(feature = "browser"))]
 enum Quic {
     Session(Handshaken),
     /// The handshake over the node's answered UDP failed: the node refused
@@ -1154,7 +1154,7 @@ enum Quic {
 
 /// The handshake over QUIC; `answered` is set once the node's UDP answered
 /// with its own certificate.
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(feature = "browser"))]
 async fn over_quic<Silent: Future<Output = ()>>(
     endpoint: &str,
     port: u16,
@@ -1196,7 +1196,7 @@ async fn over_quic<Silent: Future<Output = ()>>(
     }
 }
 
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(feature = "browser"))]
 async fn over_ws(
     endpoint: &str,
     hello: &Hello,
@@ -1218,7 +1218,7 @@ async fn over_ws(
     handshaken(link, hello, node, Path::Ws(frames), None, control, client).await
 }
 
-#[cfg(target_family = "wasm")]
+#[cfg(feature = "browser")]
 async fn over_ws(
     rpc: &RpcClient,
     hello: &Hello,
@@ -1273,7 +1273,7 @@ async fn handshaken(
 
 /// The control side of a session as the handshake and the readers see it.
 enum Link {
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(not(feature = "browser"))]
     Quic {
         connection: quinn::Connection,
         send: quinn::SendStream,
@@ -1281,13 +1281,13 @@ enum Link {
         queue: mpsc::UnboundedReceiver<Control>,
     },
     Ws {
-        #[cfg(not(target_family = "wasm"))]
+        #[cfg(not(feature = "browser"))]
         socket: Box<
             tokio_tungstenite::WebSocketStream<
                 tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
             >,
         >,
-        #[cfg(target_family = "wasm")]
+        #[cfg(feature = "browser")]
         socket: Box<Socket>,
         /// Frames to the node (data and control alike), in order.
         queue: mpsc::UnboundedReceiver<WsFrame>,
@@ -1296,7 +1296,7 @@ enum Link {
     },
 }
 
-#[cfg(target_family = "wasm")]
+#[cfg(feature = "browser")]
 struct Socket {
     sender: futures::channel::mpsc::UnboundedSender<Vec<u8>>,
     stream: rt::BoxStream<'static, noded_client::Result<Vec<u8>>>,
@@ -1346,19 +1346,19 @@ async fn handshake(link: &mut Link, hello: Hello, node: &[u8]) -> Result<bool, E
 impl Link {
     async fn send(&mut self, control: &Control) -> Result<(), Error> {
         match self {
-            #[cfg(not(target_family = "wasm"))]
+            #[cfg(not(feature = "browser"))]
             Link::Quic { send, .. } => send
                 .write_all(&framed(abi::encode(control)))
                 .await
                 .map_err(|error| unavailable(format!("the control stream closed: {error}"))),
-            #[cfg(not(target_family = "wasm"))]
+            #[cfg(not(feature = "browser"))]
             Link::Ws { socket, .. } => socket
                 .send(Message::Binary(abi::encode(&WsFrame::Control(
                     control.clone(),
                 ))))
                 .await
                 .map_err(|error| unavailable(format!("the live socket closed: {error}"))),
-            #[cfg(target_family = "wasm")]
+            #[cfg(feature = "browser")]
             Link::Ws { socket, .. } => socket
                 .sender
                 .unbounded_send(abi::encode(&WsFrame::Control(control.clone())))
@@ -1368,9 +1368,9 @@ impl Link {
 
     async fn recv(&mut self) -> Result<Control, Unread> {
         match self {
-            #[cfg(not(target_family = "wasm"))]
+            #[cfg(not(feature = "browser"))]
             Link::Quic { recv, .. } => read_control(recv).await,
-            #[cfg(not(target_family = "wasm"))]
+            #[cfg(not(feature = "browser"))]
             Link::Ws { socket, .. } => loop {
                 match socket.next().await {
                     Some(Ok(Message::Binary(bytes))) => return control_frame(&bytes),
@@ -1378,7 +1378,7 @@ impl Link {
                     _ => return Err(Unread::Closed("the live socket closed".into())),
                 }
             },
-            #[cfg(target_family = "wasm")]
+            #[cfg(feature = "browser")]
             Link::Ws { socket, .. } => match socket.stream.next().await {
                 Some(Ok(bytes)) => control_frame(&bytes),
                 _ => Err(Unread::Closed("the live socket closed".into())),
@@ -1391,7 +1391,7 @@ impl Link {
     /// them all at once.
     fn run(self, conn: Arc<Conn>) {
         match self {
-            #[cfg(not(target_family = "wasm"))]
+            #[cfg(not(feature = "browser"))]
             Link::Quic {
                 connection,
                 mut send,
@@ -1466,7 +1466,7 @@ impl Link {
 /// frames, and the session ends after [`IDLE`] with nothing heard, the
 /// node's pongs included: the QUIC path's keep-alive and idle limit. The
 /// close ends the writer at once, with the socket's close frame.
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(feature = "browser"))]
 fn run_ws<S>(
     socket: tokio_tungstenite::WebSocketStream<S>,
     mut queue: mpsc::UnboundedReceiver<WsFrame>,
@@ -1515,7 +1515,7 @@ fn run_ws<S>(
     }));
 }
 
-#[cfg(target_family = "wasm")]
+#[cfg(feature = "browser")]
 fn run_ws(
     socket: Socket,
     mut queue: mpsc::UnboundedReceiver<WsFrame>,
@@ -1598,7 +1598,7 @@ fn heard_frame(conn: &Conn, bytes: &[u8]) -> Result<(), Close> {
 /// One length-prefixed control message: a stream that ends or breaks is
 /// [`Unread::Closed`], bytes that are not a `Control` are
 /// [`Unread::Mismatch`].
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(feature = "browser"))]
 async fn read_control(recv: &mut quinn::RecvStream) -> Result<Control, Unread> {
     let closed = |error: quinn::ReadExactError| {
         Unread::Closed(format!("the control stream closed: {error}"))
@@ -1624,7 +1624,7 @@ async fn read_control(recv: &mut quinn::RecvStream) -> Result<Control, Unread> {
 /// ended whole (FIN) or was cut short (RESET, or a stream that broke). A
 /// group of an alias no `Subscribed` has named yet (the node's replay can
 /// land before its answer) waits for the name.
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(feature = "browser"))]
 async fn read_group(conn: Arc<Conn>, mut stream: quinn::RecvStream) {
     let mut head = [0u8; GroupHeader::LEN];
     if stream.read_exact(&mut head).await.is_err() {
@@ -1676,7 +1676,7 @@ async fn read_group(conn: Arc<Conn>, mut stream: quinn::RecvStream) {
     }
 }
 
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(feature = "browser"))]
 fn heard_datagram(conn: &Conn, bytes: &[u8]) {
     let (Some(head), Some(payload)) = (
         bytes.get(..DatagramHeader::LEN),
@@ -1776,7 +1776,7 @@ async fn write(conn: Arc<Conn>, alias: oneshot::Receiver<Alias>, objects: Arc<Ou
             Out::Object(object) => object,
             Out::Cut(group) => {
                 match (&conn.path, open.take_if(|(at, _)| *at == group)) {
-                    #[cfg(not(target_family = "wasm"))]
+                    #[cfg(not(feature = "browser"))]
                     (_, Some((_, Some(mut stream)))) => {
                         let _ = stream.reset(0u32.into());
                     }
@@ -1793,7 +1793,7 @@ async fn write(conn: Arc<Conn>, alias: oneshot::Receiver<Alias>, objects: Arc<Ou
             }
         };
         match (&conn.path, mode) {
-            #[cfg(not(target_family = "wasm"))]
+            #[cfg(not(feature = "browser"))]
             (Path::Quic(connection), Mode::Datagram) => {
                 let mut datagram = abi::encode(&DatagramHeader {
                     alias,
@@ -1821,7 +1821,7 @@ async fn write(conn: Arc<Conn>, alias: oneshot::Receiver<Alias>, objects: Arc<Ou
                     payload: body,
                 });
             }
-            #[cfg(not(target_family = "wasm"))]
+            #[cfg(not(feature = "browser"))]
             (Path::Quic(connection), Mode::Stream) => {
                 if open.as_ref().is_none_or(|(at, _)| *at != group) {
                     if let Some((_, Some(mut stream))) = open.take() {
@@ -1871,7 +1871,7 @@ async fn write(conn: Arc<Conn>, alias: oneshot::Receiver<Alias>, objects: Arc<Ou
             }
         }
     }
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(not(feature = "browser"))]
     if let Some((_, Some(mut stream))) = open {
         let _ = stream.finish();
     }
@@ -1879,7 +1879,7 @@ async fn write(conn: Arc<Conn>, alias: oneshot::Receiver<Alias>, objects: Arc<Ou
 
 /// QUIC to the node's live port at the host of its `/v1` address, its key
 /// pinned, within [`QUIC_ANSWER`].
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(feature = "browser"))]
 async fn quic<Silent: Future<Output = ()>>(
     endpoint: &str,
     port: u16,
@@ -1913,7 +1913,7 @@ async fn quic<Silent: Future<Output = ()>>(
     Ok((udp, connection))
 }
 
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(feature = "browser"))]
 fn client_config(key: [u8; 32]) -> Result<quinn::ClientConfig, String> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let pinned = Pinned {
@@ -1942,19 +1942,19 @@ fn client_config(key: [u8; 32]) -> Result<quinn::ClientConfig, String> {
 /// The node's certificate holds the key `/v1/status` named, and its
 /// handshake is signed by it: the node's self-signed certificate is its
 /// node key, as halo's are.
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(feature = "browser"))]
 #[derive(Debug)]
 struct Pinned {
     key: [u8; 32],
     algorithms: rustls::crypto::WebPkiSupportedAlgorithms,
 }
 
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(feature = "browser"))]
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(feature = "browser"))]
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(feature = "browser"))]
 impl ServerCertVerifier for Pinned {
     fn verify_server_cert(
         &self,

@@ -59,10 +59,14 @@ web = ["ui", "dep:ducktape-web", "ducktape-web/cef"]
 av = ["ui", "dep:ducktape-av", "ducktape-av/capture"]
 # calls: a camera or microphone piece that publishes into a live track,
 # and a remote piece that plays one (`render/call.rs`, `crates/av`'s
-# `call`: codecs, the echo-cancelled voice I/O, the mixer; in a browser
-# the page's, `render/call/web.rs`), and natively a view's voice call
+# `call`: codecs, the echo-cancelled voice I/O, the mixer; with `browser`
+# the page's, `render/call/web.rs`), and without it a view's voice call
 # (`voice.*`, ducktape-voice-call)
 call = ["av", "ducktape-av/call", "dep:ducktape-voice-call"]
+# the host runs in a browser page, which the web shell's wasm target table
+# turns on: the live lane over the page's websocket alone, and the devices,
+# sounds and calls the page's media (`crates/av`'s `web`)
+browser = []
 # the test helpers the desktop shell's tests reach (`*_for_test`,
 # `test_style`, ...): on for every test build, never for a shipped one;
 # `wat` turns the test views' text into the wasm a runner takes

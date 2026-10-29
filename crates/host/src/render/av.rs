@@ -48,9 +48,9 @@ pub fn settings_page(place: view_wire::methods::Place) -> Option<&'static str> {
 /// ask what it is), never the window's.
 #[cfg(feature = "av")]
 pub async fn cameras() -> Result<Vec<u8>, wire::Error> {
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(not(feature = "browser"))]
     return blocking(|| listed_cameras(ducktape_av::cameras())).await;
-    #[cfg(target_family = "wasm")]
+    #[cfg(feature = "browser")]
     listed_cameras(ducktape_av::cameras().await)
 }
 
@@ -83,9 +83,9 @@ fn listed_cameras(
 /// with what it is; listed on a blocking thread, never the window's.
 #[cfg(feature = "av")]
 pub async fn microphones() -> Result<Vec<u8>, wire::Error> {
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(not(feature = "browser"))]
     return blocking(|| listed_microphones(ducktape_av::audio_devices())).await;
-    #[cfg(target_family = "wasm")]
+    #[cfg(feature = "browser")]
     listed_microphones(ducktape_av::audio_devices().await)
 }
 
@@ -126,21 +126,21 @@ fn listed_microphones(found: Result<AudioDevices, String>) -> Result<Vec<u8>, wi
 /// thread, apart from any microphone piece.
 #[cfg(feature = "av")]
 pub async fn chime(output: Option<String>) -> Result<Vec<u8>, wire::Error> {
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(not(feature = "browser"))]
     return blocking(move || {
         ducktape_av::play_chime(output.as_deref())
             .map(|()| Vec::new())
             .map_err(|error| wire::Error::new(refusal::HOST_FAULT, error))
     })
     .await;
-    #[cfg(target_family = "wasm")]
+    #[cfg(feature = "browser")]
     ducktape_av::play_chime(output)
         .await
         .map(|()| Vec::new())
         .map_err(|error| wire::Error::new(refusal::HOST_FAULT, error))
 }
 
-#[cfg(all(feature = "av", target_family = "wasm"))]
+#[cfg(all(feature = "av", feature = "browser"))]
 pub async fn sound(
     name: String,
     mut chunks: futures::channel::mpsc::Receiver<Vec<u8>>,
@@ -162,7 +162,7 @@ pub async fn sound(
         .map_err(fault)
 }
 
-#[cfg(all(feature = "av", not(target_family = "wasm")))]
+#[cfg(all(feature = "av", not(feature = "browser")))]
 pub async fn sound(
     name: String,
     chunks: futures::channel::mpsc::Receiver<Vec<u8>>,
@@ -186,13 +186,13 @@ pub async fn sound(
 /// A sound file's chunks as the decoder reads them, each taken from the
 /// fetch as the one before it is used up; the end of the fetch is the end
 /// of the file.
-#[cfg(all(feature = "av", not(target_family = "wasm")))]
+#[cfg(all(feature = "av", not(feature = "browser")))]
 struct ChunksRead {
     chunks: std::sync::Mutex<futures::channel::mpsc::Receiver<Vec<u8>>>,
     held: std::io::Cursor<Vec<u8>>,
 }
 
-#[cfg(all(feature = "av", not(target_family = "wasm")))]
+#[cfg(all(feature = "av", not(feature = "browser")))]
 impl std::io::Read for ChunksRead {
     fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
         use futures::StreamExt as _;
@@ -211,17 +211,17 @@ impl std::io::Read for ChunksRead {
     }
 }
 
-#[cfg(all(feature = "av", not(target_family = "wasm")))]
+#[cfg(all(feature = "av", not(feature = "browser")))]
 struct StopsWhenDropped(std::sync::Arc<std::sync::atomic::AtomicBool>);
 
-#[cfg(all(feature = "av", not(target_family = "wasm")))]
+#[cfg(all(feature = "av", not(feature = "browser")))]
 impl Drop for StopsWhenDropped {
     fn drop(&mut self) {
         self.0.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
-#[cfg(all(feature = "av", not(target_family = "wasm")))]
+#[cfg(all(feature = "av", not(feature = "browser")))]
 async fn blocking(
     answer: impl FnOnce() -> Result<Vec<u8>, wire::Error> + Send + 'static,
 ) -> Result<Vec<u8>, wire::Error> {

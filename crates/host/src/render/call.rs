@@ -143,11 +143,11 @@ mod shared {
     }
 }
 
-#[cfg(all(feature = "call", target_family = "wasm"))]
+#[cfg(all(feature = "call", feature = "browser"))]
 #[path = "call/web.rs"]
 mod inner;
 
-#[cfg(all(feature = "call", not(target_family = "wasm")))]
+#[cfg(all(feature = "call", not(feature = "browser")))]
 mod inner {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex, OnceLock};
