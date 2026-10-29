@@ -118,37 +118,51 @@ fn code_file(dir: &Path, hash: &[u8; 32], settings: u64) -> PathBuf {
     dir.join(format!("{hash}-{settings:016x}.cwasm"))
 }
 
-/// The compiled code at `file`, mapped; none when there is no file, or
-/// wasmtime refuses it (another engine's file, or an OS that will not map
-/// a file as code), which is logged. A map is touched, so the file's time
-/// is its last use ([`prune`]).
 fn mapped(engine: &Engine, file: &Path) -> Option<Module> {
-    // SAFETY: wasmtime checks the file's header (its version, the target,
-    // every compile setting) and refuses a mismatch, but trusts the code in
-    // it: whoever writes the file runs code here. It is ours: only this
-    // binary writes it ([`keep`]), under the cache dir this user's shell
-    // gave, named by the code and the settings ([`code_file`]), whole and
-    // renamed into place, never written in place again, so no mapping
-    // changes under a module (a prune unlinks it, which leaves a mapping
-    // whole).
-    let module = match unsafe { Module::deserialize_file(engine, file) } {
+    mapped_else_read(engine, file, |engine, file| {
+        // SAFETY: wasmtime checks the file's header (its version, the target,
+        // every compile setting) and refuses a mismatch, but trusts the code in
+        // it: whoever writes the file runs code here. It is ours: only this
+        // binary writes it ([`keep`]), under the cache dir this user's shell
+        // gave, named by the code and the settings ([`code_file`]), whole and
+        // renamed into place, never written in place again, so no mapping
+        // changes under a module (a prune unlinks it, which leaves a mapping
+        // whole).
+        unsafe { Module::deserialize_file(engine, file) }
+    })
+}
+
+fn mapped_else_read(
+    engine: &Engine,
+    file: &Path,
+    map: impl FnOnce(&Engine, &Path) -> wasmtime::Result<Module>,
+) -> Option<Module> {
+    let module = match map(engine, file) {
         Ok(module) => module,
-        // no file: the first look before every compile
         Err(_) if !file.exists() => return None,
-        Err(error) => {
-            tracing::warn!(
-                reason = "view_code_refused",
-                file = %file.display(),
-                error = %first_line(&error),
-            );
-            return None;
-        }
+        Err(_) => match read_into_memory(engine, file) {
+            Ok(module) => module,
+            Err(error) => {
+                tracing::warn!(
+                    reason = "view_code_refused",
+                    file = %file.display(),
+                    error = %first_line(&error),
+                );
+                return None;
+            }
+        },
     };
     let _ = std::fs::File::options()
         .write(true)
         .open(file)
         .and_then(|file| file.set_modified(SystemTime::now()));
     Some(module)
+}
+
+fn read_into_memory(engine: &Engine, file: &Path) -> wasmtime::Result<Module> {
+    let compiled = std::fs::read(file)?;
+    // SAFETY: the same file `mapped` trusts, read where the OS will not map a file as code
+    unsafe { Module::deserialize(engine, &compiled) }
 }
 
 /// `compiled` written to `file` whole or not at all: a sibling of its own,
@@ -1222,6 +1236,36 @@ mod tests {
         assert_eq!(warned(|| assert!(mapped(&engine, &file).is_none())), "");
         std::fs::write(&file, b"not compiled code").expect("write");
         let said = warned(|| assert!(mapped(&engine, &file).is_none()));
+        assert!(said.contains("view_code_refused"), "{said}");
+    }
+
+    #[test]
+    fn code_whose_map_the_os_refuses_is_read_from_its_file_and_not_compiled_again() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let code = wat::parse_str(
+            r#"(module
+            (memory (export "memory") 1)
+            (func (export "alloc") (param i32) (result i32) i32.const 64)
+            (func (export "init"))
+            (func (export "tick") (param i32 i32) (result i64) i64.const 0))"#,
+        )
+        .expect("parses");
+        let engine = engine(true);
+        let file = code_file(dir.path(), &[6; 32], settings(&engine));
+        compile_to(&engine, &code, &file).expect("compiles");
+        let kept = std::fs::read(&file).expect("kept");
+        let os_refuses_to_map = |_: &Engine, _: &Path| -> wasmtime::Result<Module> {
+            Err(wasmtime::Error::msg("Permission denied (os error 13)"))
+        };
+        let said = warned(|| {
+            assert!(mapped_else_read(&engine, &file, os_refuses_to_map).is_some());
+        });
+        assert_eq!(said, "");
+        assert_eq!(std::fs::read(&file).expect("still kept"), kept);
+        std::fs::write(&file, b"not compiled code").expect("write");
+        let said = warned(|| {
+            assert!(mapped_else_read(&engine, &file, os_refuses_to_map).is_none());
+        });
         assert!(said.contains("view_code_refused"), "{said}");
     }
 
