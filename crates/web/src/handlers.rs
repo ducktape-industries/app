@@ -385,6 +385,9 @@ wrap_life_span_handler! {
             if let (Some(dark), Some(host)) = (crate::dark(), self.shared.host()) {
                 scheme(&host, dark);
             }
+            if let Some(host) = self.shared.host() {
+                host.set_zoom_level(crate::zoom::level(crate::zoomed()));
+            }
             self.shared.dirty.set(true);
         }
 

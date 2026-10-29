@@ -205,8 +205,10 @@ impl ViewTree {
                 let (page, height) = (piece.page.clone(), piece.height.get());
                 let shown = page.read(cx);
                 if shows_its_page(shown.unavailable(), shown.state()) {
-                    let height =
-                        height.map_or(window.viewport_size().height, |height| px(height as f32));
+                    let zoom = crate::session::text_scale(cx).unwrap_or(1.);
+                    let height = height.map_or(window.viewport_size().height, |height| {
+                        px(height as f32 * zoom)
+                    });
                     let palette = crate::theme::palette(cx);
                     let frame = div()
                         .w_full()
@@ -254,7 +256,7 @@ impl ViewTree {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> &mut Piece {
-        ducktape_web::color_scheme(gpui_kit::component::Theme::global(cx).is_dark());
+        follow_the_app(cx);
         let key = key(&self.authored_path, node).expect("a web piece");
         if !self.webs.pages.contains_key(&key) {
             let piece = open(address, on_state, follows, self.perf_key, window, cx);
@@ -264,6 +266,12 @@ impl ViewTree {
         piece.on_state.set(on_state);
         piece
     }
+}
+
+#[cfg(feature = "web")]
+fn follow_the_app(cx: &gpui_kit::App) {
+    ducktape_web::color_scheme(gpui_kit::component::Theme::global(cx).is_dark());
+    ducktape_web::zoom(f64::from(crate::session::text_scale(cx).unwrap_or(1.)));
 }
 
 #[cfg(all(feature = "web", feature = "test-support"))]

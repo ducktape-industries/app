@@ -43,8 +43,7 @@ mod scheme;
 mod zoom;
 
 pub use ducktape_artifact_fence::private;
-pub use page::{Leave, Loaded, Page, PageState, Zoomed};
-pub use zoom::Zoom;
+pub use page::{Leave, Loaded, Page, PageState};
 
 pub fn color_scheme(dark: bool) {
     ENGINE.with_borrow_mut(|engine| {
@@ -62,6 +61,25 @@ pub fn color_scheme(dark: bool) {
 
 fn dark() -> Option<bool> {
     ENGINE.with_borrow(|engine| engine.dark)
+}
+
+pub fn zoom(factor: f64) {
+    use cef::ImplBrowserHost as _;
+    ENGINE.with_borrow_mut(|engine| {
+        if engine.zoom == Some(factor) {
+            return;
+        }
+        engine.zoom = Some(factor);
+        for (_, shared) in &engine.pages {
+            if let Some(host) = shared.host() {
+                host.set_zoom_level(zoom::level(factor));
+            }
+        }
+    });
+}
+
+fn zoomed() -> f64 {
+    ENGINE.with_borrow(|engine| engine.zoom).unwrap_or(1.)
 }
 pub use scheme::{Answer, Network, SCHEME, Served, serve};
 
@@ -184,6 +202,7 @@ struct Engine {
     pages: Vec<(WeakEntity<Page>, Rc<page::Shared>)>,
     contexts: HashMap<PathBuf, cef::RequestContext>,
     dark: Option<bool>,
+    zoom: Option<f64>,
 }
 
 thread_local! {
