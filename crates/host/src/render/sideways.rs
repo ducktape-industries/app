@@ -30,6 +30,10 @@ impl Sideways {
         self.drawn.borrow_mut().clear();
     }
 
+    pub(super) fn extend(&self, drawn: &[Bounds<Pixels>]) {
+        self.drawn.borrow_mut().extend_from_slice(drawn);
+    }
+
     pub(super) fn retain(&mut self, kept: impl Fn(&AuthoredPath) -> bool) {
         self.handles.retain(|path, _| kept(path));
     }
@@ -80,6 +84,7 @@ impl ViewTree {
                 };
                 let shown = bounds.intersect(&window.content_mask().bounds);
                 if takes && shown.size.width > px(0.) && shown.size.height > px(0.) {
+                    super::island::note(|journal| journal.sideways.push(shown));
                     drawn.borrow_mut().push(shown);
                 }
             },

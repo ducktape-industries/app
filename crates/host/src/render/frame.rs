@@ -8,6 +8,7 @@ impl ViewTree {
     /// The seat's picture bytes, handed with each root it draws: what a
     /// node that names a picture by hash alone draws.
     pub fn set_pictures(&mut self, pictures: Arc<PictureBytes>) {
+        self.pictures_moved |= !Arc::ptr_eq(&self.pictures, &pictures);
         self.pictures = pictures;
     }
 
@@ -241,9 +242,18 @@ impl ViewTree {
         self.webs.retain(&root);
         self.media.retain(&root);
         self.calls.retain(&root);
+        let changed = self.islands_changed(&root, styles_compatible);
         self.root = root;
         self.styles = styles;
-        cx.notify();
+        match (changed, &self.marker) {
+            (Some(changed), Some(marker)) => {
+                for island in changed {
+                    island.update(cx, |_, cx| cx.notify());
+                }
+                marker.update(cx, |_, cx| cx.notify());
+            }
+            _ => cx.notify(),
+        }
     }
 }
 

@@ -14,11 +14,11 @@ pub(super) enum ScrollRequest {
     End,
 }
 
-pub(super) fn walk_authored_paths(
-    node: &wire::Node,
+pub(super) fn walk_authored_paths<'a>(
+    node: &'a wire::Node,
     row: Option<usize>,
     path: &mut AuthoredPath,
-    visit: &mut impl FnMut(&wire::Node, &AuthoredPath),
+    visit: &mut impl FnMut(&'a wire::Node, &AuthoredPath),
 ) {
     let entered_scope = crate::render::enter_scope(node, row, path);
     visit(node, path);

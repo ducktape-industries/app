@@ -146,6 +146,7 @@ impl Element for SlotDeferred {
             id.hash(&mut hasher);
             hasher.finish()
         });
+        super::island::note(|journal| journal.portal = true);
         self.portal.borrow_mut().push(Placed {
             key,
             priority: self.priority,

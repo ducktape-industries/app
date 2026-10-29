@@ -29,6 +29,7 @@ pub struct Rasters {
     /// The first refusal is logged; later ones are the same story.
     refused: bool,
     reading: HashMap<u64, Reading>,
+    evictions: u64,
 }
 
 /// [`Rasters`] as the seat's trees share it.
@@ -61,6 +62,10 @@ fn raster_len(image: &RenderImage) -> usize {
 impl Rasters {
     pub(super) fn bytes(&self) -> usize {
         self.bytes
+    }
+
+    pub(super) fn evictions(&self) -> u64 {
+        self.evictions
     }
 
     /// A new frame was adopted: what the last one drew may now be evicted.
@@ -123,6 +128,7 @@ impl Rasters {
             };
             if let Some((image, _)) = self.held.remove(&hash) {
                 self.bytes -= raster_len(&image);
+                self.evictions += 1;
                 cx.drop_image(image, window.as_deref_mut());
             }
         }
@@ -148,7 +154,14 @@ impl Rasters {
     fn drawn(&mut self, hash: u64) -> Option<Arc<RenderImage>> {
         let (image, drawn) = self.held.get_mut(&hash)?;
         *drawn = self.frame;
+        super::island::note(|journal| journal.pictures.push(hash));
         Some(image.clone())
+    }
+
+    pub(super) fn stamp(&mut self, hash: u64) {
+        if let Some((_, drawn)) = self.held.get_mut(&hash) {
+            *drawn = self.frame;
+        }
     }
 
     fn landed(&mut self, hash: u64, image: RenderImage, cx: &mut App) {

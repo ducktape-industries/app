@@ -220,6 +220,7 @@ impl ViewTree {
             }
             None => return,
         };
+        super::island::note(|journal| journal.composites.push((path.clone(), handle.clone())));
         self.composites.push((path, handle));
     }
 
@@ -346,6 +347,7 @@ impl ViewTree {
             }
             if node.identity().is_some() {
                 self.claiming.insert(self.authored_path.clone());
+                super::island::note(|journal| journal.claims.push(self.authored_path.clone()));
             }
         }
         element = crate::a11y::Patch {

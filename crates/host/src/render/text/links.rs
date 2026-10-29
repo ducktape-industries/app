@@ -75,13 +75,14 @@ impl ViewTree {
             })
         };
         let ids: Rc<RefCell<Vec<(u32, NodeId)>>> = Rc::default();
-        let links = self.links.entry(key).or_insert_with(|| Links {
+        let links = self.links.entry(key.clone()).or_insert_with(|| Links {
             focus: cx.focus_handle().tab_stop(true),
             picked: Rc::default(),
             down: Rc::default(),
             drawn: true,
         });
         links.drawn = true;
+        crate::render::island::note(|journal| journal.links.push(key));
         let down = links.down.clone();
         let last = words.len() - 1;
         let focused = links.focus.is_focused(window);

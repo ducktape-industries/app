@@ -35,6 +35,7 @@ mod frame;
 mod inputs;
 mod inspect;
 mod interactivity;
+mod island;
 mod layout;
 mod page_motion;
 mod picture_resources;
@@ -437,6 +438,15 @@ pub struct ViewTree {
     trace_revision: u64,
     portal: Option<deferred::Portal>,
     tip: Option<tips::Tip>,
+    islands: HashMap<AuthoredPath, Entity<island::Island>>,
+    islands_drawn: std::collections::HashSet<AuthoredPath>,
+    within: bool,
+    walking: bool,
+    parent: Option<island::Parent>,
+    below: Option<island::Parent>,
+    marker: Option<Entity<island::Marker>>,
+    pictures_moved: bool,
+    evictions_seen: u64,
     #[cfg(test)]
     renders: u64,
     #[cfg(test)]
@@ -529,6 +539,15 @@ impl ViewTree {
             trace_revision: 0,
             portal: Some(Default::default()),
             tip: None,
+            islands: Default::default(),
+            islands_drawn: Default::default(),
+            within: false,
+            walking: false,
+            parent: None,
+            below: None,
+            marker: None,
+            pictures_moved: false,
+            evictions_seen: 0,
             #[cfg(test)]
             renders: 0,
             #[cfg(test)]
@@ -624,6 +643,13 @@ impl ViewTree {
         // once cost 570 KiB a level and overflowed the main thread at a depth
         // of fourteen.
         self.row = self.next_row.take();
+        let parent = self.parent.take();
+        self.below = match (node, &parent) {
+            (wire::Node::Container(view_wire::ContainerNode { style, .. }), Some(parent)) => {
+                Some(parent.below(self.style(*style)))
+            }
+            _ => None,
+        };
         let index = self.row.map(|(position, _)| position - 1);
         let place = self.render_index;
         let entered_scope = enter_scope(node, index, &mut self.authored_path);
@@ -694,6 +720,10 @@ impl ViewTree {
         let element = match entered_scope && cx.has_global::<crate::ax::shown::Views>() {
             true => crate::ax::shown::recorded(element, cx.entity_id(), &self.authored_path),
             false => element,
+        };
+        let element = match parent.filter(|_| entered_scope && self.walking) {
+            Some(parent) => self.island(node, &parent, element, window, cx),
+            None => element,
         };
         if entered_scope {
             self.authored_path.pop();
@@ -796,6 +826,7 @@ impl Render for ViewTree {
         self.sideways.clear();
         self.composites.clear();
         self.focused = window.focused(cx);
+        self.within = window.view_dirty_only_within(cx.entity_id());
         if let Some(portal) = &self.portal {
             portal.borrow_mut().clear();
         }
@@ -816,7 +847,18 @@ impl Render for ViewTree {
         }
         // drawn in place: nothing in the walk reads `self.root`
         let root = std::mem::replace(&mut self.root, wire::Node::empty());
+        self.walking = true;
+        self.parent = Some(island::Parent::root());
         let node = self.node(&root, window, cx);
+        self.walking = false;
+        let evictions = self.images.borrow().evictions();
+        if std::mem::replace(&mut self.evictions_seen, evictions) != evictions {
+            for island in self.islands.values() {
+                window.invalidate_view_now(island.entity_id());
+            }
+        }
+        let drawn = std::mem::take(&mut self.islands_drawn);
+        self.islands.retain(|path, _| drawn.contains(path));
         self.root = root;
         let sheet = match self.sheet_layer.take() {
             Some(sheet) => {
@@ -837,6 +879,10 @@ impl Render for ViewTree {
             });
         }
         let tip = self.tip_element(cx);
+        let marker = self
+            .marker
+            .get_or_insert_with(|| cx.new(|_| island::Marker))
+            .clone();
         // Host-owned clip box around the view root (view style never
         // reaches it): the pane's mask, which the view's layer (its
         // tooltips and deferred draws) is fitted and clipped to.
@@ -860,6 +906,7 @@ impl Render for ViewTree {
                     .clone()
                     .map(|portal| deferred::Portaled(portal, tip)),
             )
+            .child(marker)
             .into_any_element()
     }
 }
