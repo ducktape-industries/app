@@ -145,11 +145,6 @@ impl Account {
         self.edit(|state| state.busy = true, cx);
     }
 
-    /// A passkey ceremony a shell's own step runs; dropping it cancels it.
-    pub fn hold_passkey(&mut self, ceremony: Task<()>) {
-        self.passkey = Some(ceremony);
-    }
-
     /// A new recovery key's words, while its screens show.
     pub fn phrase(&self) -> Option<&Secret> {
         self.phrase.as_ref()
@@ -706,16 +701,41 @@ impl Account {
         }
     }
 
-    /// A passkey ceremony begins: to create an account named `create`, or
-    /// to admit this device's key into the account the passkey holds. Both
-    /// are about the ACCOUNT: the device key is already seated before either
-    /// is offered (opened, or minted on first contact; it has no phrase),
-    /// and it signs the writes. The ceremony itself is the shell's own step
-    /// (the desktop's `sign_in`, in the browser), which lands it through
-    /// `passkey_done` / `passkey_failed`: this answers the trimmed name to
-    /// create with (`Some(None)` to sign in), or `None` when the step may
-    /// not begin, the screen saying why.
-    pub fn passkey_begin(
+    pub fn passkey_create(&mut self, name: String, cx: &mut Context<Self>) {
+        self.passkey_run(Some(name), cx);
+    }
+
+    pub fn passkey_sign_in(&mut self, cx: &mut Context<Self>) {
+        self.passkey_run(None, cx);
+    }
+
+    fn passkey_run(&mut self, create: Option<String>, cx: &mut Context<Self>) {
+        let Some(name) = self.passkey_begin(create, cx) else {
+            return;
+        };
+        let (client, network, pubkey) = (
+            self.client(),
+            self.network.clone(),
+            self.state.signer_key.clone(),
+        );
+        let work = async move {
+            match &name {
+                Some(name) => backend::passkey::create_account(&client, &network, name).await,
+                None => backend::passkey::sign_in(&client, &network).await,
+            }
+            .map(|()| pubkey)
+        };
+        self.passkey = Some(spawn_on_runtime(
+            cx,
+            work,
+            |this, joined, cx| match joined {
+                Ok(pubkey) => this.passkey_done(pubkey, cx),
+                Err(error) => this.passkey_failed(error, cx),
+            },
+        ));
+    }
+
+    fn passkey_begin(
         &mut self,
         create: Option<String>,
         cx: &mut Context<Self>,

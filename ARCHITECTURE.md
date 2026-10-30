@@ -682,7 +682,7 @@ Connect ─► /v1/status ─► contract check ─► keyring::bind ─► devi
    `Account::resolved`). A key with an account goes to `Screen::Desk`; one
    without goes to `Screen::Account`, which offers:
    - **Create**: `create_submit(name)` (`identity::create_plain_account`)
-     or the passkey path: `shell::passkey::create(name)` → the host's
+     or the passkey path: `Account::passkey_create(name)` → the host's
      `backend::passkey::create_account`, whose touches the shell runs
      (`OsServices::passkeys`, a `Touch` answered by an `Answer`). The
      desktop's (`backend/auth_page.rs`) opens the auth page (`AUTH_PAGE`,
@@ -696,7 +696,7 @@ Connect ─► /v1/status ─► contract check ─► keyring::bind ─► devi
      by `postMessage`. The identity program assigns the account number; the
      passkey then `AddKey`s itself with the device key's consent. A passkey
      on a phone joins through the browser's own cross-device sign-in.
-     **Sign in with a passkey** (`shell::passkey::sign_in` →
+     **Sign in with a passkey** (`Account::passkey_sign_in` →
      `backend::passkey::sign_in`): an existing passkey asserts, then
      `AddKey`s this device's key to its account.
    - **Join from another device** (`backend/join.rs` over

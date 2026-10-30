@@ -1,18 +1,6 @@
-//! Joining a network: the Expo build's join screens (boards 02 and 03,
-//! mobile `app/join/{node,code}.tsx`; wasm-mobile SPEC §7.4) over the
-//! host's own steps, as the desktop's launcher drives them: the address
-//! reached (`Session::submit`), this phone's key opened or made for that
-//! network (`Account::open_device_key`), and, with no account on the key
-//! yet, the account step: a new account named (`Account::create_submit`;
-//! the form of Expo's `CreateAccount`, mobile `app/account/index.tsx`), or,
-//! from its "Add this phone from another device", a code shown for a
-//! device on the account to approve (`Account::link_start`). The code stays
-//! up, a failed join's included, until its Back.
-//!
-//! On a network, the address screen is Switch network (the same Expo
-//! screen in its connected form), a sheet over the Account tab, which
-//! draws its title: the node is reached through `Session::switch`, which
-//! leaves the network in hand only once the other answers.
+//! Joining a network over the host's own steps: the node's address, then with no account on this phone's key a new
+//! account by name or by passkey (where the shell runs passkeys), or this phone added by a code or a passkey. On a
+//! network the address screen is Switch network, a sheet over the Account tab.
 
 use super::look::{self, Palette};
 use super::{about, account};
@@ -48,7 +36,7 @@ pub enum Step {
 /// The join step `screen` shows on a phone; `None` for the desk. The
 /// desktop's own steps (the layout question, which a phone's one layout
 /// never asks, and the recovery key's) never come up on a phone and draw as
-/// the address; the passkey's, which a phone never begins, as the name.
+/// the address; the passkey's as the name, which says it is waiting.
 pub fn step(screen: Screen) -> Option<Step> {
     match screen {
         Screen::Desk => None,
@@ -69,6 +57,8 @@ pub fn step(screen: Screen) -> Option<Step> {
         | Screen::Layout => Some(Step::Node),
     }
 }
+
+const PASSKEY_WAITING: &str = "Your browser asks for your passkey twice. If it is on another device, choose that device when it asks.";
 
 pub(super) fn host_of(origin: &str) -> &str {
     origin
@@ -273,6 +263,25 @@ impl Join {
         self.shared
             .account
             .update(cx, |account, cx| account.create_submit(name, cx));
+    }
+
+    fn passkey_create(&mut self, cx: &mut Context<Self>) {
+        let name = self.name.read(cx).value().to_string();
+        self.shared
+            .account
+            .update(cx, |account, cx| account.passkey_create(name, cx));
+    }
+
+    fn passkey_sign_in(&mut self, cx: &mut Context<Self>) {
+        self.shared
+            .account
+            .update(cx, |account, cx| account.passkey_sign_in(cx));
+    }
+
+    fn passkey_cancel(&mut self, cx: &mut Context<Self>) {
+        self.shared
+            .account
+            .update(cx, |account, cx| account.passkey_cancel(cx));
     }
 
     fn add_phone(&mut self, cx: &mut Context<Self>) {
@@ -560,25 +569,63 @@ impl Join {
         let session = self.shared.session.read(cx).get();
         let account = self.shared.account.read(cx).get();
         let busy = account.busy;
+        let passkey_waiting = account.passkey_waiting;
+        let creating = busy && !passkey_waiting;
+        let passkeys = ducktape_host::contract::os().passkeys().is_some();
         let problem = (!account.error.is_empty()).then(|| account.error.clone());
         let focused = self.name.read(cx).focus_handle(cx).is_focused(window);
         let header = header(session, palette, cx);
         let joining = format!("Already have an account on {}?", session.network);
         let mut create = button(
             "join/create",
-            match busy {
+            match creating {
                 true => "Creating…",
                 false => "Create account",
             }
             .to_owned(),
             Kind::Primary,
             None,
-            busy,
+            creating,
             palette,
         );
         if !busy {
             create = create.on_click(cx.listener(|this, _, _, cx| this.create(cx)));
         }
+        let mut passkey_create = button(
+            "join/passkey-create",
+            "Create with a passkey".to_owned(),
+            Kind::Small,
+            Some("icons/key-round.svg"),
+            passkey_waiting,
+            palette,
+        );
+        if !busy {
+            passkey_create =
+                passkey_create.on_click(cx.listener(|this, _, _, cx| this.passkey_create(cx)));
+        }
+        let waiting = passkey_waiting.then(|| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(look::gap::SM))
+                .child(
+                    look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
+                        .id("join/passkey-waiting")
+                        .control(Role::Status, PASSKEY_WAITING.to_owned())
+                        .child(PASSKEY_WAITING),
+                )
+                .child(
+                    button(
+                        "join/passkey-cancel",
+                        "Cancel".to_owned(),
+                        Kind::Quiet,
+                        None,
+                        false,
+                        palette,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.passkey_cancel(cx))),
+                )
+        });
         let form = div()
             .p(px(look::GUTTER))
             .flex()
@@ -607,7 +654,28 @@ impl Join {
                 .child(TextInput::element(&self.name_keys)),
             )
             .children(problem.map(|problem| notice("join/problem", problem, palette)))
-            .child(create.w_full());
+            .child(create.w_full())
+            .children(passkeys.then(|| passkey_create.w_full()))
+            .children(waiting);
+        let use_a_passkey = passkeys.then(|| {
+            account::row(
+                "join/passkey",
+                "icons/key-round.svg",
+                "Use a passkey",
+                None,
+                palette,
+            )
+            .control(Role::Button, "Use a passkey")
+            .active(|style| style.opacity(look::PRESSED))
+            .child(
+                svg()
+                    .path("icons/chevron-right.svg")
+                    .size(px(look::ICON_ROW))
+                    .flex_none()
+                    .text_color(palette.faint()),
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.passkey_sign_in(cx)))
+        });
         let add = account::row(
             "join/add-phone",
             "icons/smartphone.svg",
@@ -632,7 +700,8 @@ impl Join {
             .overflow_y_scroll()
             .child(form)
             .child(about::section(joining, None, palette))
-            .child(add);
+            .child(add)
+            .children(use_a_passkey);
         div()
             .flex_1()
             .min_h_0()
