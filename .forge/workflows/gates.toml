@@ -14,7 +14,7 @@ channel = "ci"
 id = "gates"
 runs-on = ["pods"]
 timeout-minutes = 75
-image = "localhost:5000/toolchain:b240e4516c93@sha256:d80bfd948f37f381542c720e3f67a39c06606e88aec9f66f88aefb295468136b"
+image = "rust-1.96.1"
 steps = [
     "cargo fmt --all --check",
     "cargo clippy --locked --workspace --all-targets -- -D warnings",
