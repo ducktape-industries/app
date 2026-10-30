@@ -229,3 +229,123 @@ fn an_overlays_base_holds_boundaries_and_its_open_layer_none() {
     );
     assert_eq!(keys(&open), [format!("{:?}", Some(named_id("base")))]);
 }
+
+fn timeline_desk() -> wire::Node {
+    let rows = (0..40u64)
+        .map(|n| {
+            let body = container_with_style(
+                "body",
+                div().w_full().flex().flex_col().style().clone(),
+                [
+                    line("author", "someone"),
+                    line("text", "a message in the room"),
+                ],
+            );
+            wire::Node::Container(view_wire::ContainerNode {
+                id: Some(wire::ElementIdWire::Integer(100 + n)),
+                style: crate::render::test_style(div().w_full().style().clone()),
+                interactivity: Default::default(),
+                children: vec![body],
+            })
+        })
+        .collect();
+    let list = wire::Node::List {
+        id: named_id("messages"),
+        path: vec![named_id("desk"), named_id("pane"), named_id("messages")],
+        item_count: 40,
+        alignment: wire::ListAlignment::Bottom,
+        overdraw: 32.,
+        sizing: wire::ListSizingBehavior::Auto,
+        following_tail: true,
+        revision: 0,
+        commands: Vec::new(),
+        request_handler: 41,
+        scroll_handler: Some(42),
+        range_start: 0,
+        style: crate::render::test_style(div().w_full().flex_grow(1.).style().clone()),
+        interactivity: Default::default(),
+        children: rows,
+    };
+    let composer = area(
+        "composer",
+        None,
+        "a draft",
+        div().w_full().h(px(40.)).style().clone(),
+    );
+    let pane = container_with_style(
+        "pane",
+        div().size_full().flex().flex_col().style().clone(),
+        [list, composer],
+    );
+    container_with_style("desk", div().size_full().style().clone(), [pane])
+}
+
+struct DeskWindow(Entity<ViewTree>);
+
+impl Render for DeskWindow {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let seat = div()
+            .size_full()
+            .child(gpui_kit::base::TextSelectionLayer)
+            .child(
+                self.0
+                    .clone()
+                    .cached(gpui_kit::StyleRefinement::default().size_full()),
+            );
+        div()
+            .size_full()
+            .child(crate::render::deferred::clipped(seat.into_any_element(), 1))
+    }
+}
+
+#[gpui_kit::test]
+fn a_caret_blink_under_accessibility_redraws_no_row_beside_the_field(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let window = cx.open_window(size(px(400.), px(300.)), |_, cx| {
+        DeskWindow(cx.new(|_| ViewTree::new(timeline_desk())))
+    });
+    let desk = window.root(cx).unwrap();
+    let tree = desk.read_with(cx, |desk, _| desk.0.clone());
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    let draw = |native: &mut gpui_kit::VisualTestContext| {
+        native.update(|window, cx| window.draw(cx).clear(cx));
+        native.run_until_parked();
+    };
+    native.update(|window, cx| {
+        window.activate_window();
+        window.activate_a11y();
+        desk.update(cx, |_, cx| cx.notify());
+    });
+    for _ in 0..3 {
+        draw(&mut native);
+    }
+    native.update(|window, cx| window.focus_next(cx));
+    draw(&mut native);
+    draw(&mut native);
+    let counted = |native: &mut gpui_kit::VisualTestContext| {
+        tree.read_with(native, |tree, cx| (tree.renders, tree.boundary_renders(cx)))
+    };
+    let (tree_before, before) = counted(&mut native);
+    for _ in 0..4 {
+        native
+            .executor()
+            .advance_clock(std::time::Duration::from_millis(500));
+        draw(&mut native);
+    }
+    let (tree_after, after) = counted(&mut native);
+    assert!(tree_after > tree_before, "the caret blinks");
+    let pane = vec![named_id("desk"), named_id("pane")];
+    let rows = |counted: Vec<(AuthoredPath, u64)>| -> Vec<(AuthoredPath, u64)> {
+        counted
+            .into_iter()
+            .filter(|(key, _)| *key != pane)
+            .collect()
+    };
+    assert_eq!(
+        rows(after),
+        rows(before),
+        "a blink redraws only the field's own path"
+    );
+}
