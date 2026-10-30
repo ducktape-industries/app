@@ -46,7 +46,18 @@ pub(in crate::shell) struct Inset {
     pub(in crate::shell) menus: f32,
 }
 
-pub(in crate::shell) fn chrome_inset(layout: crate::backend::Layout) -> Inset {
+pub(in crate::shell) fn sidebar_width(prefs: &Prefs, window: &Window) -> f32 {
+    let room = f32::from(window.viewport_size().width);
+    prefs
+        .sidebar_width
+        .map_or(SIDEBAR, |width| sidebar_fitted(width, room))
+}
+
+pub(in crate::shell) fn sidebar_fitted(width: f32, room: f32) -> f32 {
+    width.clamp(SIDEBAR, (room - crate::ui::layout::MIN_WIDTH).max(SIDEBAR))
+}
+
+pub(in crate::shell) fn chrome_inset(layout: crate::backend::Layout, sidebar: f32) -> Inset {
     match layout {
         crate::backend::Layout::MenuBar => Inset {
             top: BAR,
@@ -55,7 +66,7 @@ pub(in crate::shell) fn chrome_inset(layout: crate::backend::Layout) -> Inset {
         },
         crate::backend::Layout::Sidebar => Inset {
             top: 0.,
-            left: SIDEBAR,
+            left: sidebar,
             menus: SIDEBAR_FOOTER_HEIGHT,
         },
     }
@@ -90,6 +101,7 @@ pub(in crate::shell) struct Chrome {
     bar_needs: f32,
     bar_made: u64,
     bar_drawn: Option<f32>,
+    sidebar_held: Option<(f32, f32)>,
     ages: Option<Task<()>>,
     _subscriptions: [Subscription; 3],
 }
@@ -151,6 +163,7 @@ impl Chrome {
             bar_needs: 0.,
             bar_made: 0,
             bar_drawn: None,
+            sidebar_held: None,
             ages: None,
             _subscriptions: subscriptions,
         };
@@ -275,8 +288,9 @@ impl Chrome {
         )
     }
 
-    fn inset(&self, cx: &App) -> Inset {
-        chrome_inset(self.prefs.read(cx).get().layout_or_default())
+    fn inset(&self, window: &Window, cx: &App) -> Inset {
+        let prefs = self.prefs.read(cx).get();
+        chrome_inset(prefs.layout_or_default(), sidebar_width(prefs, window))
     }
 
     fn menu_room(&self, window: &Window, cx: &App) -> f32 {
@@ -284,13 +298,13 @@ impl Chrome {
             crate::backend::Layout::MenuBar => 8.,
             crate::backend::Layout::Sidebar => 4. + BAR + 4.,
         };
-        f32::from(window.viewport_size().height) - self.inset(cx).menus - clear - 3.
+        f32::from(window.viewport_size().height) - self.inset(window, cx).menus - clear - 3.
     }
 
     fn backdrop(&self, id: &'static str, closes: Overlay, window: &Window, cx: &App) -> AnyElement {
         let close = self.overlaying(move |overlays, cx| overlays.close(closes, cx));
         let viewport = window.viewport_size();
-        let inset = self.inset(cx);
+        let inset = self.inset(window, cx);
         deferred(
             div()
                 .id(SharedString::from(format!("{id}-backdrop")))

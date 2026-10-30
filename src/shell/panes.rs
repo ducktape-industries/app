@@ -43,8 +43,10 @@ impl WindowRoot {
                 let at = at.or_else(|| {
                     let layout = self.layout(cx);
                     let pane = layout.panes.get(index);
+                    let prefs = self.app.prefs.read(cx).get();
                     let inset = super::layers::chrome_inset(
-                        self.app.prefs.read(cx).get().layout_or_default(),
+                        prefs.layout_or_default(),
+                        super::layers::sidebar_width(prefs, window),
                     );
                     Some(super::windows::unseated(
                         window.bounds(),

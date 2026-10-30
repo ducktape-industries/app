@@ -16,7 +16,9 @@
 
 use super::super::entities::{Desk, Entities, Observed, Overlays, Prefs, Screen, Slice};
 use super::super::{WindowKey, WindowKind, ink, layout, theme};
-use super::{BAR, Chrome, LauncherLayer, OverlayLayer, PaneLayer, SIDEBAR, StatusDot, ToastView};
+use super::{
+    BAR, Chrome, LauncherLayer, OverlayLayer, PaneLayer, StatusDot, ToastView, sidebar_width,
+};
 use crate::a11y::Named as _;
 use crate::render::deferred::HOST_BAND;
 use gpui_kit::{
@@ -279,13 +281,18 @@ impl Render for WindowRoot {
             _ => {
                 // the chrome: a cached view of its own, its menus hanging
                 // from it; across the top, or down the left beside the desk
-                let side = self.prefs.read(cx).get().layout_or_default()
-                    == crate::backend::Layout::Sidebar;
+                let (side, wide) = {
+                    let prefs = self.prefs.read(cx).get();
+                    (
+                        prefs.layout_or_default() == crate::backend::Layout::Sidebar,
+                        sidebar_width(prefs, window),
+                    )
+                };
                 let chrome = self.chrome.clone().map(|chrome| {
                     let style = StyleRefinement::default().flex_shrink_0();
                     AnyView::from(chrome).cached(match side {
                         false => style.w_full().h(px(BAR)),
-                        true => style.w(px(SIDEBAR)).h_full(),
+                        true => style.w(px(wide)).h_full(),
                     })
                 });
                 let console = div().id("console").size_full().flex().on_action(

@@ -1,7 +1,8 @@
 //! This device's preferences as the shell draws them. Its methods are its
 //! one writer: each saves to `prefs.json` (`backend::prefs`,
 //! `runtime::notify::settings`) and then edits the compared value, so a
-//! choice already made notifies nobody.
+//! choice already made notifies nobody. A sidebar drag edits the width as
+//! it moves and saves it once, when it is let go.
 use super::Slice;
 use crate::backend::{self, Appearance, Layout};
 use crate::runtime::notify;
@@ -17,6 +18,7 @@ pub struct Prefs {
     /// step asked (`Account::show` asks that); drawn through
     /// `layout_or_default`.
     pub layout: Option<Layout>,
+    pub sidebar_width: Option<f32>,
     /// Read off disk once, and again only after a notice setting was saved.
     pub notify: notify::Settings,
     /// Debug mode (the phone's App settings): the perf counters on
@@ -84,6 +86,7 @@ impl Prefs {
             system_dark: false,
             motion: backend::load_motion(),
             layout: backend::load_layout(),
+            sidebar_width: backend::load_sidebar_width(),
             notify: notify::Settings::load(),
             debug: backend::load_debug(),
             text_size: TextSize::of_points(backend::load_text_size()),
@@ -120,6 +123,16 @@ impl Slice<Prefs> {
         let _timed = timed();
         backend::save_motion(on);
         self.edit(|prefs| prefs.motion = on, cx);
+    }
+
+    pub fn drag_sidebar_width(&mut self, width: f32, cx: &mut Context<Self>) {
+        self.edit(|prefs| prefs.sidebar_width = Some(width), cx);
+    }
+
+    pub fn set_sidebar_width(&mut self, width: f32, cx: &mut Context<Self>) {
+        let _timed = timed();
+        backend::save_sidebar_width(width);
+        self.edit(|prefs| prefs.sidebar_width = Some(width), cx);
     }
 
     pub fn set_layout(&mut self, layout: Layout, cx: &mut Context<Self>) {
@@ -187,6 +200,7 @@ impl Slice<Prefs> {
                 prefs.appearance = loaded.appearance;
                 prefs.motion = loaded.motion;
                 prefs.layout = loaded.layout;
+                prefs.sidebar_width = loaded.sidebar_width;
                 prefs.notify = loaded.notify;
                 prefs.debug = loaded.debug;
                 prefs.text_size = loaded.text_size;

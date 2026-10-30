@@ -451,12 +451,48 @@ fn a_window_dragged_left_stops_at_the_sidebar(cx: &mut TestAppContext) {
     pane(&view, PaneMessage::Focus(1), &mut native);
     let column = (218., stopped.y + stopped.h / 2.);
     drag(&mut native, column, (column.0 + 80., column.1));
+    let app = entities(&view, &mut native);
     assert_eq!(
-        frame(&mut native),
-        stopped,
-        "the column took hold of its edge"
+        app.prefs
+            .read_with(&native, |prefs, _| prefs.get().sidebar_width),
+        Some(300.),
+        "the column took hold of its edge and widened"
     );
+    assert_eq!(
+        crate::backend::read_prefs().unwrap()["sidebar_width"],
+        300.,
+        "kept once it was let go"
+    );
+    let desk = view.read_with(&native, |view, cx| view.layout(cx).desk);
+    assert_eq!(desk, Some((1280. - 300., 800.)), "the desk beside it");
     assert_eq!(front(&view, &mut native), at[1], "the column raised it");
+}
+
+#[gpui_kit::test]
+fn a_wide_column_gives_way_when_the_window_narrows(cx: &mut TestAppContext) {
+    use crate::shell::panes_tests::drag;
+    let seed = sidebar(
+        &["side-left", "side-front"],
+        &[("side-left", None), ("side-front", None)],
+    );
+    let (view, mut native) = open(seed, cx);
+    drag(&mut native, (218., 400.), (1200., 400.));
+    let (least, side) = (crate::ui::layout::MIN_WIDTH, crate::shell::layers::SIDEBAR);
+    let desk = view.read_with(&native, |view, cx| view.layout(cx).desk);
+    assert_eq!(
+        desk.map(|desk| desk.0),
+        Some(1280. - (1280. - least).max(side)),
+        "the drag left the desk its least"
+    );
+    native.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(800.)));
+    let _ = native.update(drawn);
+    let column = (1000. - least).max(side);
+    let desk = view.read_with(&native, |view, cx| view.layout(cx).desk);
+    assert_eq!(
+        desk.map(|desk| desk.0),
+        Some(1000. - column),
+        "the kept width gave way to the narrower window"
+    );
 }
 
 #[gpui_kit::test]

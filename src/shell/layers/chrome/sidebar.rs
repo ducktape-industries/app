@@ -1,5 +1,6 @@
 //! The sidebar (the Sidebar layout; the mock's `index-desk`): the chrome
-//! as a column down the console's left, `SIDEBAR` wide. Top to bottom: the
+//! as a column down the console's left, `SIDEBAR` wide or as wide as its
+//! right edge was dragged (kept in prefs.json). Top to bottom: the
 //! network, Search, a hairline, the programs, each with the windows it has
 //! open listed under it (on the desk, then in pop-outs, marked), then
 //! after a hairline the windows no program row stands for (Help, empty
@@ -10,7 +11,7 @@
 
 use super::{
     Bar, Chrome, Row, SIDEBAR_FOOTER_HEIGHT, accessible_program_name_with_status_and_unread,
-    drag_handle, tab_label,
+    drag_handle, sidebar_fitted, sidebar_width, tab_label,
 };
 use crate::a11y::Control as _;
 use crate::a11y::Named as _;
@@ -204,7 +205,58 @@ impl Chrome {
             .child(line())
             .child(self.list(&bar, ink, cx))
             .child(footer)
+            .child(self.sidebar_grip(cx))
             .into_any_element()
+    }
+
+    fn sidebar_grip(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let this = cx.entity();
+        let follow = canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                crate::shell::pane_drag::follow_pointer(
+                    this,
+                    window,
+                    |this: &mut Chrome, to, window, cx| {
+                        let Some((from, start)) = this.sidebar_held else {
+                            return;
+                        };
+                        let prefs = this.prefs.entity().clone();
+                        match to {
+                            Some((x, _)) => {
+                                let room = f32::from(window.viewport_size().width);
+                                let width = dragged(start, x - from, room);
+                                prefs.update(cx, |prefs, cx| prefs.drag_sidebar_width(width, cx));
+                            }
+                            None => {
+                                this.sidebar_held = None;
+                                let width = sidebar_width(prefs.read(cx).get(), window);
+                                prefs.update(cx, |prefs, cx| prefs.set_sidebar_width(width, cx));
+                            }
+                        }
+                    },
+                )
+            },
+        )
+        .absolute()
+        .size_0();
+        div()
+            .id("sidebar-grip")
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .right_0()
+            .w(px(layout::GRAB))
+            .cursor(CursorStyle::ResizeLeftRight)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    let start = sidebar_width(this.prefs.read(cx).get(), window);
+                    this.sidebar_held = Some((event.position.x.into(), start));
+                }),
+            )
+            .child(follow)
     }
 
     fn list(&self, bar: &Bar, ink: &Ink, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -615,5 +667,32 @@ mod tests {
                 Some(WindowKey(9)),
             ]
         );
+    }
+}
+
+fn dragged(start: f32, by: f32, room: f32) -> f32 {
+    sidebar_fitted(start + by, room)
+}
+
+#[cfg(test)]
+mod grip_tests {
+    use super::super::SIDEBAR;
+    use super::{dragged, layout, sidebar_fitted};
+
+    #[test]
+    fn a_kept_width_gives_way_to_a_narrower_window() {
+        let room = SIDEBAR + layout::MIN_WIDTH + 200.;
+        assert_eq!(sidebar_fitted(1500., room), SIDEBAR + 200.);
+        assert_eq!(sidebar_fitted(1500., SIDEBAR), SIDEBAR);
+        assert_eq!(sidebar_fitted(SIDEBAR + 50., room), SIDEBAR + 50.);
+    }
+
+    #[test]
+    fn a_dragged_sidebar_stays_between_its_own_width_and_the_desks_least() {
+        let room = SIDEBAR + layout::MIN_WIDTH + 200.;
+        assert_eq!(dragged(SIDEBAR, 80., room), SIDEBAR + 80.);
+        assert_eq!(dragged(SIDEBAR + 80., -500., room), SIDEBAR);
+        assert_eq!(dragged(SIDEBAR, 5000., room), SIDEBAR + 200.);
+        assert_eq!(dragged(SIDEBAR, 80., SIDEBAR), SIDEBAR);
     }
 }

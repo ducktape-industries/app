@@ -21,7 +21,9 @@ pub(super) mod tests;
 mod toast;
 
 pub(super) use canvas_pane::CanvasPane;
-pub(super) use chrome::{BAR, Chrome, Inset, SIDEBAR, chrome_inset, tab_label};
+#[cfg(test)]
+pub(super) use chrome::SIDEBAR;
+pub(super) use chrome::{BAR, Chrome, Inset, chrome_inset, sidebar_width, tab_label};
 pub(super) use dot::StatusDot;
 pub(super) use empty_pane::{CHAT_READY, CONTEXT, EmptyPane};
 pub(super) use help_pane::HelpPane;

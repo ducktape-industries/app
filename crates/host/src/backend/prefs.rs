@@ -115,6 +115,16 @@ pub fn save_layout(layout: Layout) -> bool {
     edit_prefs(|prefs| prefs["layout"] = serde_json::json!(word))
 }
 
+pub fn load_sidebar_width() -> Option<f32> {
+    read_prefs().unwrap_or_default()["sidebar_width"]
+        .as_f64()
+        .map(|width| width as f32)
+}
+
+pub fn save_sidebar_width(width: f32) -> bool {
+    edit_prefs(|prefs| prefs["sidebar_width"] = serde_json::json!(width))
+}
+
 /// Whether the launcher's drawings move; on unless turned off.
 pub fn load_motion() -> bool {
     read_prefs().unwrap_or_default()["motion"]
