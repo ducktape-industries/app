@@ -11,7 +11,12 @@
 //! `union_unique` framing). The server accepts it when the signature
 //! verifies, `at` is within its window and newer than the last it kept for
 //! the key and kind (a replayed one changes nothing), and the chain's
-//! identity program says the key acts as the account.
+//! identity program says the key acts as the account. One with a token may
+//! carry the device's reader key for the account (`reader`, the hex seed of
+//! a key identity says reads as the account and signs nothing): the
+//! server's notifiers read as the account with it. It is outside the
+//! preimage: a reader that does not read as the account reads no more than
+//! none.
 //!
 //! A desk (the desktop app, open) holds one connection to the server per
 //! network ([`ATTEND_ROUTE`], a WebSocket), opened by an [`Attend`] its key
@@ -77,6 +82,8 @@ pub struct Registration {
     pub at: u64,
     /// The key's signature over [`Self::preimage`], hex.
     pub sig: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub reader: String,
 }
 
 impl Registration {
@@ -247,7 +254,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_preimage_names_every_field_but_the_signature() {
+    fn the_preimage_names_every_field_but_the_signature_and_the_reader() {
         let registration = Registration {
             chain: "testkit-0a1b2c3d".into(),
             account: 15,
@@ -257,6 +264,7 @@ mod tests {
             env: "sandbox".into(),
             at: 1_700_000_000_000,
             sig: "ff".into(),
+            reader: "ee".repeat(32),
         };
         assert_eq!(
             registration.preimage(),
@@ -272,6 +280,11 @@ mod tests {
             ..registration.clone()
         };
         assert_eq!(signed_again.preimage(), registration.preimage());
+        let no_reader = Registration {
+            reader: String::new(),
+            ..registration.clone()
+        };
+        assert_eq!(no_reader.preimage(), registration.preimage());
     }
 
     #[test]

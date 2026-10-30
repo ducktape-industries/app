@@ -256,6 +256,15 @@ fn a_method_is_reached_only_through_its_declared_capability() {
             );
             continue;
         }
+        let for_one_account = family == Capability::Recipient;
+        if for_one_account {
+            assert_eq!(
+                refused_with(&[family], kind).as_deref(),
+                Some(refusal::UNKNOWN_REQUEST),
+                "{kind} on a view that runs for one account"
+            );
+            continue;
+        }
         if NOT_HOSTED_YET.contains(kind) {
             assert_eq!(
                 refused_with(&[family], kind).as_deref(),
@@ -306,6 +315,7 @@ fn every_view_asks_what_this_host_answers() {
         assert_eq!(hosted.level, wire::WIRE_LEVEL);
         assert!(hosted.has("link.window") && hosted.has("host.methods"));
         assert_eq!(hosted.has("host.float"), floats);
+        assert!(!hosted.has("recipient.list") && !hosted.has("recipient.call"));
         assert_eq!(hosted.has("camera.devices"), cfg!(feature = "av"));
         assert_eq!(hosted.has("socket.open"), cfg!(feature = "sockets"));
         assert!(
@@ -1893,7 +1903,7 @@ fn notify_needs_is_refused_as_unknown_and_not_listed_as_hosted() {
         Some(refusal::UNKNOWN_REQUEST)
     );
     assert!(
-        !hosted(true)
+        !hosted(true, false)
             .iter()
             .any(|kind| kind == methods::NotifyNeeds::KIND)
     );

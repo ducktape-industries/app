@@ -85,6 +85,53 @@ pub async fn account_of_key(
     }
 }
 
+pub async fn reads_as(
+    client: &Client,
+    network: &str,
+    key: Vec<u8>,
+    signer: &dyn Signer,
+) -> Result<Option<u64>, String> {
+    let asked = client
+        .role_query(
+            Layer::Preconfirmed,
+            signer,
+            network.as_bytes(),
+            abi::role::IDENTITY,
+            abi::encode(&Query::ReadsAs { key }),
+        )
+        .await;
+    let reply = match asked {
+        Err(Asked::Node(Error::Refused(refusal)))
+            if refusal.reason == abi::reason::UNAUTHORIZED =>
+        {
+            return Ok(None);
+        }
+        Err(Asked::Unsigned(refused)) => return Err(refused.to_string()),
+        reply => reply.map_err(|error| node_error(error.to_string()))?,
+    };
+    match abi::decode(&reply).map_err(|refusal| refusal.sentence)? {
+        Reply::Number(number) => Ok(number),
+        _ => Err("identity answered something other than an account number".into()),
+    }
+}
+
+pub async fn add_reader_key(
+    client: &Client,
+    network: &str,
+    account: u64,
+    key: Vec<u8>,
+    label: &str,
+    signer: &dyn Signer,
+) -> Result<(), String> {
+    let op = Op::AddReaderKey {
+        account,
+        scheme: abi::Scheme::Ed25519,
+        key,
+        label: Some(label.to_owned()),
+    };
+    submit_signed(client, network, &op, signer).await.map(drop)
+}
+
 pub async fn generation(
     client: &Client,
     network: &str,

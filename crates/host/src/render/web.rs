@@ -531,6 +531,7 @@ mod tests {
             on_state: None,
             serves: Vec::new(),
             on_socket: None,
+            on_open: None,
         }
     }
 

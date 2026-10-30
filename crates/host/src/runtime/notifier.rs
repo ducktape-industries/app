@@ -29,11 +29,16 @@
 //!
 //! A host with no screen (`crates/pushd`) runs the same notifiers for the
 //! accounts it carries notices for: each a [`Recipient`] ([`notify_for`]),
-//! whose notifiers have that account's session, store, centre and channel
-//! where the app's have the person's at this device. The program still
-//! decides every notice; the recipient only says whose they are and where
-//! they go. Such a host starts no notifier that declares `socket`: the
-//! session its socket carries stays on the person's own devices.
+//! whose notifiers have that account's session, store, centre, channel and
+//! reader key where the app's have the person's at this device. A notifier
+//! whose manifest declares `recipient` runs once per program for all of
+//! them ([`notify_fanned`], a [`Fanout`]): it reads each change once and
+//! asks in each account's name (`recipient.call`), answered as that
+//! account's own notifier would be; [`notify_unfanned`] leaves those out of
+//! an account's own set. The program still decides every notice; the
+//! recipient only says whose they are and where they go. Such a host starts
+//! no notifier that declares `socket`: the session its socket carries stays
+//! on the person's own devices.
 //!
 //! The desktop runs every other listed network's notifiers too, beside the
 //! network in hand's: a followed set per chain ([`follow`]).
@@ -107,6 +112,57 @@ pub struct Recipient {
     /// What its notifiers ask the host to move (a badge), each with its
     /// program; the app's go to `Seats` ([`intents`]).
     pub said: Said,
+    /// The key its notifiers' queries are signed with: a reader key, which
+    /// identity says reads as the account and signs nothing. `None`: the
+    /// device's own (`backend::query_signer`).
+    pub reader: Option<Arc<dyn noded_client::Signer>>,
+}
+
+/// The accounts one notifier per program tells at once ([`notify_fanned`]),
+/// each its [`Recipient`] by account; the host moves it as they come and go.
+pub type Fanout = tokio::sync::watch::Sender<std::collections::BTreeMap<u64, Arc<Recipient>>>;
+
+/// A notifier's seat in a [`Fanout`]: the `recipient.list` streams it holds
+/// open and the recipients it was told last.
+pub(crate) struct FanoutSeat {
+    fanout: Arc<Fanout>,
+    pub(crate) lists: Vec<u64>,
+    sent: Option<Vec<wire::methods::Session>>,
+}
+
+impl FanoutSeat {
+    pub(crate) fn new(fanout: Arc<Fanout>) -> Self {
+        Self {
+            fanout,
+            lists: Vec::new(),
+            sent: None,
+        }
+    }
+
+    pub(crate) fn fanout(&self) -> Arc<Fanout> {
+        self.fanout.clone()
+    }
+}
+
+/// Which notifiers a set runs: all of them, only those that tell many
+/// accounts at once (`recipient` in the manifest), or only the others.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Runs {
+    #[default]
+    Every,
+    Fanned,
+    Unfanned,
+}
+
+impl Runs {
+    fn takes(self, capabilities: &[Capability]) -> bool {
+        let fanned = capabilities.contains(&Capability::Recipient);
+        match self {
+            Runs::Every => true,
+            Runs::Fanned => fanned,
+            Runs::Unfanned => !fanned,
+        }
+    }
 }
 
 /// The notifiers running for one recipient (`None`: the person at this
@@ -115,6 +171,8 @@ pub struct Recipient {
 pub(super) struct Notifiers {
     running: Mutex<HashMap<&'static str, Running>>,
     recipient: Option<Arc<Recipient>>,
+    fanout: Option<Arc<Fanout>>,
+    runs: Runs,
 }
 
 /// The app's notifiers: the person's at this device.
@@ -130,14 +188,33 @@ fn recipients() -> std::sync::MutexGuard<'static, Vec<Arc<Notifiers>>> {
 }
 
 /// Every listed program's notifier runs for `recipient` too, as for the
-/// person at this device: started by each roster read (now, when the
-/// network in hand was read), stopped and started again with a connect,
-/// for as long as the [`Carried`] handed back lives.
-pub fn notify_for(recipient: Recipient) -> Carried {
-    let notifiers = Arc::new(Notifiers {
-        running: Mutex::default(),
+/// person at this device, but each that tells many accounts at once:
+/// [`notify_fanned`] runs those once for every account. Started by each
+/// roster read (now, when the network in hand was read), stopped and started
+/// again with a connect, for as long as the [`Carried`] handed back lives.
+pub fn notify_unfanned(recipient: Recipient) -> Carried {
+    carry(Notifiers {
         recipient: Some(Arc::new(recipient)),
-    });
+        runs: Runs::Unfanned,
+        ..Notifiers::default()
+    })
+}
+
+/// One notifier per listed program whose manifest declares `recipient`,
+/// run for `shared` (its session, store, log and the queries it asks in no
+/// one's name) and telling each account `fanout` holds in that account's
+/// name, as long as the [`Carried`] handed back lives.
+pub fn notify_fanned(shared: Recipient, fanout: Arc<Fanout>) -> Carried {
+    carry(Notifiers {
+        recipient: Some(Arc::new(shared)),
+        fanout: Some(fanout),
+        runs: Runs::Fanned,
+        ..Notifiers::default()
+    })
+}
+
+fn carry(notifiers: Notifiers) -> Carried {
+    let notifiers = Arc::new(notifiers);
     recipients().push(notifiers.clone());
     let asked_of = connection().lock().expect("views rpc").clone();
     if asked_of.client.is_some() {
@@ -208,7 +285,8 @@ impl Notifiers {
             }
         }
         if !starting.is_empty() {
-            start(starting, asked_of.clone(), self.recipient.clone());
+            let set = (self.recipient.clone(), self.fanout.clone(), self.runs);
+            start(starting, asked_of.clone(), set);
         }
     }
 
@@ -300,7 +378,7 @@ fn start(
         tokio::sync::watch::Receiver<bool>,
     )>,
     asked_of: Connection,
-    recipient: Option<Arc<Recipient>>,
+    (recipient, fanout, runs): (Option<Arc<Recipient>>, Option<Arc<Fanout>>, Runs),
 ) {
     let loading = Loading::new();
     // a test's prefs are its own thread's (`backend::prefs`): the notifier
@@ -314,7 +392,7 @@ fn start(
             if *stopped.borrow() {
                 continue;
             }
-            let Some(mut notifier) = load(program, &code, &asked_of).await else {
+            let Some(mut notifier) = load(program, &code, &asked_of, runs).await else {
                 continue;
             };
             let session = match &recipient {
@@ -322,6 +400,7 @@ fn start(
                 None => props().subscribe(),
             };
             notifier.recipient = recipient.clone();
+            notifier.fanout = fanout.clone().map(FanoutSeat::new);
             #[cfg(any(test, feature = "test-support"))]
             let prefs = prefs.clone();
             let spawned = rt::task::worker(&format!("notifier {program}"), async move {
@@ -369,7 +448,12 @@ impl Drop for Loading {
 /// loads at a time ([`loading`]): started for many recipients at once, it
 /// is fetched and compiled once, and the rest take it from the caches
 /// (`backend::views::notifier_of`, the runner's compiled code).
-async fn load(program: &'static str, code: &abi::BlobId, asked_of: &Connection) -> Option<View> {
+async fn load(
+    program: &'static str,
+    code: &abi::BlobId,
+    asked_of: &Connection,
+    runs: Runs,
+) -> Option<View> {
     let client = asked_of.client.as_ref()?;
     let gate = loading(code);
     let _loading = gate.lock().await;
@@ -385,6 +469,9 @@ async fn load(program: &'static str, code: &abi::BlobId, asked_of: &Connection) 
             return None;
         }
     };
+    if !runs.takes(&manifest_of(blob.code().bytes).capabilities) {
+        return None;
+    }
     let notifier = View::notifier(program, blob.code(), asked_of).await;
     if let Err(reason) = &notifier {
         refused(reason.clone());
@@ -476,6 +563,7 @@ async fn drive(
         None => notifier.program.to_owned(),
     };
     let gauge = crate::memory::track(crate::memory::Group::Notifier, name, notifier.hash);
+    let mut fanned = (notifier.fanout.as_ref()).map(|seat| seat.fanout().subscribe());
     loop {
         if *stopped.borrow_and_update() {
             return;
@@ -497,6 +585,7 @@ async fn drive(
             }
         }
         seated.clone_from(&current);
+        tell_recipients(&mut notifier);
         let again = redrawn(&mut notifier, &current).await;
         gauge.set(notifier.memory_bytes() as u64, notifier.memory_resident());
         for intent in std::mem::take(&mut notifier.intents) {
@@ -525,8 +614,114 @@ async fn drive(
             _ = session.changed() => {}
             _ = stopped.changed() => {}
             _ = sleep_until(due) => {}
+            _ = recipients_moved(&mut fanned) => {}
         }
     }
+}
+
+type Recipients = tokio::sync::watch::Receiver<std::collections::BTreeMap<u64, Arc<Recipient>>>;
+
+/// Until the accounts a fanned notifier tells move, or never.
+async fn recipients_moved(fanned: &mut Option<Recipients>) {
+    match fanned {
+        Some(fanned) => {
+            if fanned.changed().await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        }
+        None => std::future::pending().await,
+    }
+}
+
+/// `recipient.list`: the accounts `view` tells at once, an item now and one
+/// each time they move ([`tell_recipients`]).
+pub(super) fn list_recipients(view: &mut View, id: u64, payload: &[u8]) {
+    if !payload.is_empty() {
+        view.refuse(
+            id,
+            refusal::MALFORMED_REQUEST,
+            "recipients subscription takes no payload",
+        );
+        return;
+    }
+    if let Some(seat) = &mut view.fanout {
+        seat.lists.push(id);
+        seat.sent = None;
+    }
+    tell_recipients(view);
+}
+
+/// Each open `recipient.list` told the recipients' sessions, if they moved
+/// since it was told last.
+fn tell_recipients(view: &mut View) {
+    let Some(seat) = &mut view.fanout else {
+        return;
+    };
+    if seat.lists.is_empty() {
+        return;
+    }
+    let sessions: Vec<wire::methods::Session> = (seat.fanout.borrow().values())
+        .filter_map(|recipient| {
+            let props = recipient.session.borrow().clone()?;
+            wire::methods::decode(&props).ok()
+        })
+        .collect();
+    if seat.sent.as_ref() == Some(&sessions) {
+        return;
+    }
+    let item = wire::methods::encode(&sessions);
+    let lists = seat.lists.clone();
+    seat.sent = Some(sessions);
+    for id in lists {
+        view.stream_item(id, item.clone());
+    }
+}
+
+/// `recipient.call`: the request it carries, answered as the named
+/// account's own notifier is answered: that account's session, store,
+/// centre, channel and reader key for the one request, and what it asks
+/// the host to move (a badge, a notice told) on that account's channel.
+pub(super) fn call_for_recipient(view: &mut View, id: u64, payload: &[u8]) {
+    use wire::methods::Method as _;
+    let addressed = match wire::methods::RecipientCall::decode_request(payload) {
+        Ok(addressed) => addressed,
+        Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
+    };
+    let nested = Capability::of_kind(&addressed.kind)
+        .is_some_and(|(capability, _)| capability == Capability::Recipient);
+    if nested {
+        return view.refuse(
+            id,
+            refusal::MALFORMED_REQUEST,
+            "a recipient's request is never another recipient.*",
+        );
+    }
+    let found = (view.fanout.as_ref())
+        .and_then(|seat| seat.fanout.borrow().get(&addressed.account).cloned());
+    let Some(recipient) = found else {
+        return view.refuse(
+            id,
+            refusal::MALFORMED_REQUEST,
+            format!(
+                "account {} is not one this notifier tells",
+                addressed.account
+            ),
+        );
+    };
+    let props = recipient.session.borrow().clone();
+    let shared = view.recipient.replace(recipient.clone());
+    let intents = view.intents.len();
+    let request = wire::Request {
+        id,
+        kind: addressed.kind,
+        payload: addressed.payload,
+    };
+    view.answer(request, &props);
+    view.recipient = shared;
+    for intent in view.intents.split_off(intents) {
+        let _ = recipient.said.unbounded_send((view.program, intent));
+    }
+    recipient.center.lock().flush();
 }
 
 /// One redraw of `notifier`, its tick's answer awaited on this thread (it

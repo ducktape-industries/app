@@ -533,6 +533,7 @@ pub fn needed(
             | identity::Op::SetOwnership { .. }
             | identity::Op::SetManager { .. }
             | identity::Op::RevokeMany { .. }
+            | identity::Op::AddReaderKey { .. }
             | identity::Op::SetScript {
                 script: Some(_), ..
             } => None,

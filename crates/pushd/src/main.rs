@@ -10,14 +10,19 @@
 //! light client, no block sync. For each account with a device in the
 //! registry (`registry.rs`: a phone registers its push token signed by a
 //! key identity says acts as the account), it runs every listed program's
-//! notifier through the app's own runtime
-//! (`ducktape_host::runtime::notify_for`), as the desktop app runs it for the
-//! person at the screen: the same kernel contract, the same store, the same
-//! notification centre. Per account it is handed a session of its own
+//! notifier through the app's own runtime, as the desktop app runs it for
+//! the person at the screen: the same kernel contract, the same store, the
+//! same notification centre. Per account it is handed a session of its own
 //! (`signer` the account's canonical key, `connected`, no screen), a store
-//! under `--data`, a centre (the fold by tag, the burst limit) and a channel.
-//! A notifier never signs (`op.submit` is not a notifier's), so pushd holds
-//! no user key.
+//! under `--data`, a centre (the fold by tag, the burst limit) and a channel
+//! (`ducktape_host::runtime::notify_unfanned`). A notifier whose manifest
+//! declares `recipient` runs ONCE for every account instead
+//! (`notify_fanned`): it reads each room once and asks in an account's name
+//! only what concerns that account. Its queries for an account are signed
+//! with the reader key the account's phone registered (identity's
+//! `AddReaderKey`: it reads as the account and signs nothing), else with
+//! pushd's own key. A notifier never signs (`op.submit` is not a
+//! notifier's), so pushd holds no key that signs for a user.
 //!
 //! The channel is `push` (`push.rs`): a call goes to the account's phones as
 //! an APNs VoIP push and an FCM high-priority message, a notice as an APNs
@@ -58,7 +63,7 @@ use ducktape_host::contract::{
 use ducktape_host::runtime::notify::{
     CenterHandle, Click, Notice, NoticeKind, Permission, Settings,
 };
-use ducktape_host::runtime::{self, Answered, Carried, Intent, Recipient};
+use ducktape_host::runtime::{self, Answered, Carried, Fanout, Intent, Recipient};
 
 mod attend;
 mod push;
@@ -306,21 +311,43 @@ fn run(network: &Network, config: &Config, data: &Path) -> Result<(), String> {
         })
     };
     attend::listen(&attend::socket(&home), desks.clone(), withdraw)?;
-    let mut carried: HashMap<u64, (String, Carried)> = HashMap::new();
-    let carry = |carried: &mut HashMap<u64, (String, Carried)>| {
-        let mut wanted = devices.accounts();
+    let fanout: Arc<Fanout> = Arc::new(tokio::sync::watch::channel(BTreeMap::new()).0);
+    let (shared_said, _shared_heard) = futures::channel::mpsc::unbounded();
+    let shared_session = runtime::props(true, &chain, "", None, &network.node_url);
+    let _fanned = runtime::notify_fanned(
+        Recipient {
+            session: tokio::sync::watch::channel(Some(shared_session)).0,
+            store: home.join("shared").join("store"),
+            center: CenterHandle::default(),
+            settings: Some(settings()),
+            banners: Arc::new(Nowhere),
+            said: shared_said,
+            reader: None,
+        },
+        fanout.clone(),
+    );
+    let mut carried: HashMap<u64, (String, String, Carried)> = HashMap::new();
+    let carry = |carried: &mut HashMap<u64, (String, String, Carried)>| {
+        let mut wanted: Vec<(u64, String, String)> = devices
+            .accounts()
+            .into_iter()
+            .map(|(account, key)| (account, key, devices.reader(account).unwrap_or_default()))
+            .collect();
         for (account, key) in desks.accounts() {
-            let has_a_phone = wanted.iter().any(|(phone, _)| *phone == account);
+            let has_a_phone = wanted.iter().any(|(phone, ..)| *phone == account);
             if !has_a_phone {
-                wanted.push((account, key));
+                wanted.push((account, key, String::new()));
             }
         }
-        carried.retain(|account, (signer, _)| wanted.contains(&(*account, signer.clone())));
+        carried.retain(|account, (signer, seed, _)| {
+            wanted.contains(&(*account, signer.clone(), seed.clone()))
+        });
         pushes
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .retain(|account, _| carried.contains_key(account));
-        for (account, signer) in wanted {
+        let mut fanned = Vec::new();
+        for (account, signer, seed) in wanted {
             if carried.contains_key(&account) {
                 continue;
             }
@@ -344,20 +371,42 @@ fn run(network: &Network, config: &Config, data: &Path) -> Result<(), String> {
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .insert(account, push.clone());
-            let handle = runtime::notify_for(Recipient {
+            let reader = registry::reader_key(&seed)
+                .ok()
+                .map(|key| Arc::new(key) as Arc<dyn noded_client::Signer>);
+            let store = home
+                .join("accounts")
+                .join(account.to_string())
+                .join("store");
+            let center = CenterHandle::default();
+            fanned.push((
+                account,
+                Arc::new(Recipient {
+                    session: tokio::sync::watch::channel(Some(session.clone())).0,
+                    store: store.clone(),
+                    center: center.clone(),
+                    settings: Some(settings()),
+                    banners: push.clone(),
+                    said: said.clone(),
+                    reader: reader.clone(),
+                }),
+            ));
+            let handle = runtime::notify_unfanned(Recipient {
                 session: tokio::sync::watch::channel(Some(session)).0,
-                store: home
-                    .join("accounts")
-                    .join(account.to_string())
-                    .join("store"),
-                center: CenterHandle::default(),
+                store,
+                center,
                 settings: Some(settings()),
                 banners: push,
                 said,
+                reader,
             });
             rt::task::handle().spawn(badges(heard, network.name.clone(), account));
-            carried.insert(account, (signer, handle));
+            carried.insert(account, (signer, seed, handle));
         }
+        fanout.send_modify(|recipients| {
+            recipients.retain(|account, _| carried.contains_key(account));
+            recipients.extend(fanned);
+        });
     };
     carry(&mut carried);
     runtime::connected(&client, &status.network, &chain);
@@ -394,6 +443,7 @@ fn probe(config: &Config) -> Result<(), String> {
         token: token.into(),
         env: env.into(),
         at: 1,
+        reader: String::new(),
     };
     if apns.is_some() {
         let _ = devices.put(row("apns", &"0".repeat(64), "production"));

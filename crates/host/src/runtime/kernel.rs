@@ -27,8 +27,9 @@ pub(super) type Answer = Result<Vec<u8>, wire::Error>;
 // unknown (`return false`) where they are.
 const NOT_HOSTED_YET: [&str; 2] = [methods::NotifyNeeds::KIND, methods::VaultCall::KIND];
 
-fn hosted(floats: bool) -> Vec<String> {
+fn hosted(floats: bool, fanned: bool) -> Vec<String> {
     let floating = ["host.float", "host.unfloat", "host.placement"];
+    let recipients = ["recipient.list", "recipient.call"];
     let captures = [
         "camera.devices",
         "microphone.devices",
@@ -40,6 +41,7 @@ fn hosted(floats: bool) -> Vec<String> {
     methods::ALL
         .iter()
         .filter(|kind| floats || !floating.contains(kind))
+        .filter(|kind| fanned || !recipients.contains(kind))
         .filter(|kind| cfg!(feature = "av") || !captures.contains(kind))
         .filter(|kind| cfg!(feature = "sockets") || !sockets.contains(kind))
         .filter(|kind| {
@@ -187,6 +189,10 @@ pub(super) fn answer(
         return true;
     }
     match (capability, operation) {
+        // a notifier that runs for one account (every pane's view, the app's own) knows neither
+        (Capability::Recipient, "list" | "call") if view.fanout.is_none() => return false,
+        (Capability::Recipient, "list") => super::notifier::list_recipients(view, id, payload),
+        (Capability::Recipient, "call") => super::notifier::call_for_recipient(view, id, payload),
         (Capability::Host, "visible") => {
             if !payload.is_empty() {
                 view.refuse(
@@ -255,7 +261,7 @@ pub(super) fn answer(
         (Capability::Host, "methods") => {
             let hosted = methods::Hosted {
                 level: wire::WIRE_LEVEL,
-                kinds: hosted(view.floats),
+                kinds: hosted(view.floats, view.fanout.is_some()),
             };
             view.reply(id, Ok(methods::HostMethods::encode_reply(&hosted)));
         }

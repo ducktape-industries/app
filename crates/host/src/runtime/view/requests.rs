@@ -183,6 +183,9 @@ impl View {
                 .retain(|subscription| *subscription != id);
             self.tasks.retain(|(task, _)| *task != id);
             self.clocks.retain(|clock| clock.id != id);
+            if let Some(seat) = &mut self.fanout {
+                seat.lists.retain(|list| *list != id);
+            }
         }
         self.fault.is_none() && (self.frame.busy || !self.pending.is_empty())
     }

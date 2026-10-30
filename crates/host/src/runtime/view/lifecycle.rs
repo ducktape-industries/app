@@ -781,6 +781,7 @@ impl View {
             notifier,
             showing: _,
             recipient,
+            fanout,
         } = self;
         let (program, instance, runner) = (*program, *instance, runner.clone());
         let (code_hash, connection) = (running.code_hash(), connection.clone());
@@ -789,6 +790,7 @@ impl View {
         let (capabilities, hosts) = (capabilities.clone(), hosts.clone());
         let (min_width, width, wire) = (*min_width, *width, wire.clone());
         let (code, hash, notifier, recipient) = (code.clone(), *hash, *notifier, recipient.clone());
+        let fanout = fanout.as_ref().map(|seat| seat.fanout());
         async move {
             let mut sibling = Self::seated(
                 program, instance, &runner, code_hash, shown, connection, notifier,
@@ -806,6 +808,7 @@ impl View {
             sibling.code = code;
             sibling.hash = hash;
             sibling.recipient = recipient;
+            sibling.fanout = fanout.map(crate::runtime::notifier::FanoutSeat::new);
             Ok(sibling)
         }
     }
@@ -1159,6 +1162,7 @@ impl View {
             notifier,
             showing: None,
             recipient: None,
+            fanout: None,
         })
     }
 

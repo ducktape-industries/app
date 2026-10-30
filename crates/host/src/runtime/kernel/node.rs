@@ -45,6 +45,9 @@ impl Node {
     /// What signs its queries: a set's, the reader (the seated key is the
     /// network in hand's); the views', the seated key or the reader.
     pub(super) fn signer(&self) -> std::sync::Arc<dyn noded_client::Signer> {
+        if let Some(reader) = self.on.reader() {
+            return reader;
+        }
         match self.on.followed() {
             true => crate::contract::os().reader(),
             false => backend::query_signer(&self.network),
@@ -389,7 +392,14 @@ pub(super) fn connected(view: &mut View, id: u64) -> Option<Node> {
         );
         return None;
     }
-    let node = node_on(&view.connection);
+    let reader = view
+        .recipient
+        .as_ref()
+        .and_then(|recipient| recipient.reader.clone());
+    let node = node_on(&view.connection).map(|node| Node {
+        on: node.on.clone().reading_as(reader),
+        ..node
+    });
     if node.is_none() {
         view.refuse(id, refusal::NOT_CONNECTED, "not connected to a node");
     }

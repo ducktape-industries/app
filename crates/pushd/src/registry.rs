@@ -13,7 +13,9 @@
 //! - its signature verifies under the key it names;
 //! - the chain is one pushd follows, and that chain's identity program says
 //!   the key acts as the account (`Query::OfKey`, asked of the network's
-//!   node with pushd's reader key).
+//!   node with pushd's own key);
+//! - a `reader`, when it carries one, is a 32-byte Ed25519 seed: the key the
+//!   account's notifiers sign their queries with (`main.rs`).
 //!
 //! The door also takes a desk's `GET /v1/attend` and a device's
 //! `POST /v1/seen` (`attend.rs`), checked by the same rules ([`signed_by`],
@@ -28,7 +30,9 @@
 //! account's notices then at the latest.
 //!
 //! The rows of each network live in `<data>/<network>/devices.json`,
-//! written whole and renamed into place. The process that runs a network's
+//! written whole, readable by its owner alone (a row keeps its reader's
+//! seed until the device leaves), and renamed into place. The process that
+//! runs a network's
 //! notifiers ([`Devices::follow`]) reads the file again when it moved, so
 //! the door and the notifiers need not share a process: with several
 //! networks the supervisor holds the door and each child its network. Both
@@ -70,6 +74,8 @@ pub struct Row {
     pub token: String,
     pub env: String,
     pub at: u64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub reader: String,
 }
 
 /// A network's rows, shared between the door that writes them and the
@@ -153,6 +159,15 @@ impl Devices {
         accounts
     }
 
+    pub fn reader(&self, account: u64) -> Option<String> {
+        lock(&self.rows)
+            .iter()
+            .filter(|row| row.account == account && !row.token.is_empty())
+            .filter(|row| !row.reader.is_empty())
+            .max_by_key(|row| row.at)
+            .map(|row| row.reader.clone())
+    }
+
     pub(crate) fn put(&self, row: Row) -> std::io::Result<bool> {
         self.edit(|rows| put(rows, row))
     }
@@ -165,6 +180,7 @@ impl Devices {
                 .filter(|row| row.kind == kind && row.token == token && !token.is_empty())
             {
                 row.token.clear();
+                row.reader.clear();
                 dropped = true;
             }
             dropped
@@ -192,7 +208,18 @@ impl Devices {
         };
         let answer = change(&mut fresh);
         let tmp = file.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_vec_pretty(&fresh)?)?;
+        {
+            use std::io::Write as _;
+            use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+            let mut written = std::fs::OpenOptions::new()
+                .create(true)
+                .truncate(true)
+                .write(true)
+                .mode(0o600)
+                .open(&tmp)?;
+            written.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+            written.write_all(&serde_json::to_vec_pretty(&fresh)?)?;
+        }
         std::fs::rename(&tmp, file)?;
         *rows = fresh;
         drop(rows);
@@ -211,7 +238,10 @@ fn put(rows: &mut Vec<Row>, row: Row) -> bool {
     if !row.token.is_empty() {
         rows.iter_mut()
             .filter(|kept| kept.kind == row.kind && kept.token == row.token)
-            .for_each(|kept| kept.token.clear());
+            .for_each(|kept| {
+                kept.token.clear();
+                kept.reader.clear();
+            });
     }
     match at {
         Some(at) => rows[at] = row,
@@ -232,6 +262,14 @@ pub struct Refused(pub u16, pub String);
 
 fn bad(reason: impl Into<String>) -> Refused {
     Refused(400, reason.into())
+}
+
+pub fn reader_key(seed: &str) -> Result<ed25519::PrivateKey, Refused> {
+    let seed: [u8; 32] = hex(seed)?
+        .try_into()
+        .map_err(|_| bad("a reader key's seed is 32 bytes"))?;
+    ed25519::PrivateKey::decode(seed.as_slice())
+        .map_err(|_| bad("the reader key is not an Ed25519 key"))
 }
 
 /// `registration` checked for what needs no node: its fields, its time
@@ -260,6 +298,9 @@ pub fn checked(registration: &Registration, now: u64) -> Result<[u8; 32], Refuse
             .all(|byte| byte.is_ascii_hexdigit())
     {
         return Err(bad("an APNs token is hex"));
+    }
+    if !registration.reader.is_empty() {
+        reader_key(&registration.reader)?;
     }
     signed_by(
         &registration.key,
@@ -420,6 +461,7 @@ impl Door {
                 token: registration.token,
                 env: registration.env,
                 at: registration.at,
+                reader: registration.reader,
             })
             .map_err(|error| {
                 tracing::warn!(target: "pushd", network = network.name, %error, "devices not saved");
@@ -692,6 +734,7 @@ mod tests {
             env: "sandbox".into(),
             at: 0,
             sig: String::new(),
+            reader: String::new(),
         }
     }
 
@@ -745,6 +788,53 @@ mod tests {
             NOW,
         );
         assert_eq!(checked(&unknown, NOW).unwrap_err().0, 400);
+        let reader = signed(
+            Registration {
+                reader: "ab".into(),
+                ..voip()
+            },
+            &key,
+            NOW,
+        );
+        assert!(checked(&reader, NOW).unwrap_err().1.contains("reader"));
+        let reader = Registration {
+            reader: noded_client::hex::hex_encode(&[9; 32]),
+            ..good
+        };
+        assert!(checked(&reader, NOW).is_ok());
+    }
+
+    #[test]
+    fn an_accounts_reader_is_its_newest_devices_and_leaves_with_it() {
+        let devices = Devices::default();
+        let row = |key: &str, token: &str, reader: &str, at| Row {
+            account: 15,
+            key: key.into(),
+            kind: "apns".into(),
+            token: token.into(),
+            env: "production".into(),
+            at,
+            reader: reader.into(),
+        };
+        assert!(devices.put(row("aa", "t1", "r1", 1)).unwrap());
+        assert!(devices.put(row("bb", "t2", "r2", 2)).unwrap());
+        assert_eq!(devices.reader(15), Some("r2".into()));
+        assert!(devices.drop_token("apns", "t2").unwrap());
+        assert_eq!(devices.reader(15), Some("r1".into()));
+        assert!(devices.put(row("aa", "", "", 3)).unwrap());
+        assert_eq!(devices.reader(15), None);
+        assert!(devices.put(row("cc", "t9", "r9", 4)).unwrap());
+        assert!(devices.put(row("dd", "t9", "r10", 5)).unwrap());
+        let moved_from = lock(&devices.rows)
+            .iter()
+            .find(|row| row.key == "cc")
+            .map(|row| row.reader.clone());
+        assert_eq!(
+            moved_from,
+            Some(String::new()),
+            "a moved token keeps no seed"
+        );
+        assert_eq!(devices.reader(15), Some("r10".into()));
     }
 
     #[test]
@@ -757,6 +847,7 @@ mod tests {
             token: token.into(),
             env: "production".into(),
             at,
+            reader: String::new(),
         };
         assert!(devices.put(row("bb", "voip", "t1", 10)).unwrap());
         assert!(devices.put(row("bb", "apns", "t2", 10)).unwrap());
@@ -806,8 +897,14 @@ mod tests {
             token: token.into(),
             env: String::new(),
             at: 1,
+            reader: String::new(),
         };
         devices.put(fcm(2, "aa", "t2")).unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600, "a row may keep a reader's seed");
+        }
         let follower = Devices::load(&file).unwrap();
         assert_eq!(follower.accounts(), vec![(2, "aa".into())]);
         assert!(!follower.follow(&file));
@@ -835,6 +932,7 @@ mod tests {
                                 token: account.to_string().repeat(200),
                                 env: String::new(),
                                 at,
+                                reader: String::new(),
                             })
                             .unwrap();
                     }
@@ -855,6 +953,7 @@ mod tests {
             token: token.into(),
             env: "production".into(),
             at: 1,
+            reader: String::new(),
         };
         let door = Devices::load(&file).unwrap();
         door.put(row("aa", "dead")).unwrap();
@@ -881,6 +980,7 @@ mod tests {
             token: "dead".into(),
             env: "production".into(),
             at: 5,
+            reader: String::new(),
         };
         assert!(devices.put(row.clone()).unwrap());
         assert!(devices.drop_token("apns", "dead").unwrap());
@@ -903,6 +1003,7 @@ mod tests {
             token: "dead".into(),
             env: "production".into(),
             at: 1,
+            reader: String::new(),
         })
         .unwrap();
         let child = Devices::load(&file).unwrap();
@@ -1118,6 +1219,7 @@ mod tests {
                     token: format!("t{account}"),
                     env: String::new(),
                     at: 1,
+                    reader: String::new(),
                 })
                 .unwrap();
         }

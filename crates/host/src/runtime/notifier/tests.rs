@@ -209,8 +209,8 @@ fn one_notifier_runs_per_program_until_its_code_moves() {
             .collect::<Vec<_>>()
     };
     let notifiers = Notifiers {
-        running: Mutex::default(),
         recipient: Some(recipient.clone()),
+        ..Notifiers::default()
     };
     notifiers.reconcile(&node.asked_of, &[listed(program, &first)]);
     raised.wait_for(1);
@@ -392,6 +392,7 @@ fn recipient(account: u64, store: PathBuf, raised: Arc<Raised>) -> Recipient {
         }),
         banners: raised,
         said: futures::channel::mpsc::unbounded().0,
+        reader: None,
     }
 }
 
@@ -433,11 +434,11 @@ fn each_recipient_has_its_own_notices_and_store() {
             let store = stores.path().join(account.to_string());
             let (said, heard) = futures::channel::mpsc::unbounded();
             let notifiers = Notifiers {
-                running: Mutex::default(),
                 recipient: Some(Arc::new(Recipient {
                     said,
                     ..recipient(*account, store.clone(), raised.clone())
                 })),
+                ..Notifiers::default()
             };
             notifiers.reconcile(&node.asked_of, &[listed(program, &blob)]);
             (raised, store, notifiers, heard)
@@ -472,6 +473,101 @@ fn each_recipient_has_its_own_notices_and_store() {
     assert!(rows(program).is_empty(), "the app's centre heard of it");
     let kept = std::fs::read_dir(stores.path()).unwrap().count();
     assert_eq!(kept, 2, "one store per account");
+}
+
+/// A notifier that declares `recipient` runs once for every account a
+/// fanned set holds and tells each in its own name: each account's notice
+/// goes into its centre and out its channel, its store is its own, and a
+/// set of one account leaves that notifier out.
+#[test]
+fn one_fanned_notifier_tells_each_account_in_its_own_name() {
+    let program = "notifier-tests-fanned";
+    let post = Notification {
+        link: "duck://fake-network-00000000/chat/general/7".into(),
+        ..mention()
+    };
+    let addressed = |id: u64, account: u64, kind: &str, payload: Vec<u8>| wire::Request {
+        id,
+        kind: "recipient.call".into(),
+        payload: wire::methods::encode(&wire::methods::Addressed {
+            account,
+            kind: kind.into(),
+            payload,
+        }),
+    };
+    let keep = || wire::methods::encode(&("notified".to_owned(), Some(b"7".to_vec())));
+    let accounts = [2u64, 3];
+    let requests = accounts
+        .iter()
+        .enumerate()
+        .flat_map(|(at, account)| {
+            let at = at as u64 * 2;
+            [
+                addressed(
+                    at + 1,
+                    *account,
+                    "notify.post",
+                    wire::methods::encode(&post),
+                ),
+                addressed(at + 2, *account, "store.set", keep()),
+            ]
+        })
+        .collect();
+    let blob = blob_carrying(&notifier_asking(
+        "Fanned",
+        "recipient,notify,store,",
+        requests,
+    ));
+    let node = FakeNode::new(Vec::new(), Vec::new(), vec![blob.clone()]);
+    let stores = tempfile::tempdir().unwrap();
+    let mut heard = Vec::new();
+    let mut each = std::collections::BTreeMap::new();
+    for account in accounts {
+        let raised = Arc::new(Raised::default());
+        let store = stores.path().join(account.to_string());
+        let (said, hears) = futures::channel::mpsc::unbounded();
+        let recipient = Arc::new(Recipient {
+            said,
+            ..recipient(account, store.clone(), raised.clone())
+        });
+        each.insert(account, recipient);
+        heard.push((raised, store, hears));
+    }
+    let fanout = Arc::new(tokio::sync::watch::channel(each).0);
+    let shared = stores.path().join("shared");
+    let fanned = Notifiers {
+        recipient: Some(Arc::new(recipient(1, shared, Arc::new(Raised::default())))),
+        fanout: Some(fanout),
+        runs: Runs::Fanned,
+        ..Notifiers::default()
+    };
+    fanned.reconcile(&node.asked_of, &[listed(program, &blob)]);
+    for (raised, store, hears) in &mut heard {
+        use futures::StreamExt as _;
+        let (posted, intent) = futures::executor::block_on(hears.next()).unwrap();
+        assert_eq!(posted, program);
+        assert!(matches!(intent, Intent::Notified));
+        raised.wait_for(1);
+        let file = store
+            .join("fake-network_230")
+            .join("ab")
+            .join(format!("{program}.borsh"));
+        let (tell, told) = std::sync::mpsc::channel();
+        kernel::in_order(&file.to_string_lossy(), move || tell.send(()).unwrap());
+        told.recv().unwrap();
+        assert!(file.exists(), "each account keeps its own store");
+        assert_eq!(raised.notices.lock().unwrap().len(), 1);
+    }
+    assert_eq!(fanned.running(), vec![program]);
+}
+
+#[test]
+fn each_set_runs_the_notifiers_its_kind_takes() {
+    let fanned = [Capability::Notify, Capability::Recipient];
+    let own = [Capability::Notify];
+    assert!(Runs::Every.takes(&fanned) && Runs::Every.takes(&own));
+    assert!(Runs::Fanned.takes(&fanned) && !Runs::Fanned.takes(&own));
+    assert!(!Runs::Unfanned.takes(&fanned) && Runs::Unfanned.takes(&own));
 }
 
 /// The tests that move the chain in hand (`take_up`) or follow a set, one
@@ -622,8 +718,8 @@ fn a_new_key_on_the_session_starts_the_notifier_again_under_it() {
         ..recipient(2, store.path().to_owned(), Arc::new(Raised::default()))
     });
     let notifiers = Notifiers {
-        running: Mutex::default(),
         recipient: Some(recipient.clone()),
+        ..Notifiers::default()
     };
     notifiers.reconcile(&node.asked_of, &[listed(program, &blob)]);
     let kept = |key: &str| {

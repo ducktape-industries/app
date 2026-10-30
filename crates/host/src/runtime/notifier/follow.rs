@@ -355,11 +355,12 @@ impl Set {
             settings: None,
             banners: Arc::new(OsBanners),
             said: futures::channel::mpsc::unbounded().0,
+            reader: None,
         };
         Arc::new(Set {
             notifiers: Notifiers {
-                running: Mutex::default(),
                 recipient: Some(Arc::new(recipient)),
+                ..Notifiers::default()
             },
             network: own,
             url,

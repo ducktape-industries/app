@@ -955,6 +955,7 @@ mod tests {
                         _ => "production".into(),
                     },
                     at: 1,
+                    reader: String::new(),
                 })
                 .unwrap();
         }
@@ -1587,6 +1588,7 @@ mod tests {
                 token: "ef56".into(),
                 env: "sandbox".into(),
                 at: 1,
+                reader: String::new(),
             })
             .unwrap();
         push.post(
@@ -1634,6 +1636,7 @@ mod tests {
                 token: "cd34".into(),
                 env: "production".into(),
                 at: 1,
+                reader: String::new(),
             })
             .unwrap();
         assert!(push.post(&notice, None));
@@ -1745,6 +1748,7 @@ mod tests {
                     token: token.into(),
                     env: env.into(),
                     at: 1,
+                    reader: String::new(),
                 })
                 .unwrap();
         }

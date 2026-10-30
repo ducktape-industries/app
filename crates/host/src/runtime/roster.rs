@@ -42,7 +42,10 @@ pub struct Guest {
 }
 
 #[derive(Clone)]
-pub(super) struct On(std::sync::Weak<Network>);
+pub(super) struct On(
+    std::sync::Weak<Network>,
+    Option<Arc<dyn noded_client::Signer>>,
+);
 
 impl Default for On {
     fn default() -> Self {
@@ -52,7 +55,17 @@ impl Default for On {
 
 impl On {
     pub(super) fn of(network: &Arc<Network>) -> Self {
-        Self(Arc::downgrade(network))
+        Self(Arc::downgrade(network), None)
+    }
+
+    /// The same network, its queries signed by `reader` where one is given: a recipient's
+    /// reader key, which reads as that account.
+    pub(super) fn reading_as(self, reader: Option<Arc<dyn noded_client::Signer>>) -> Self {
+        Self(self.0, reader.or(self.1))
+    }
+
+    pub(super) fn reader(&self) -> Option<Arc<dyn noded_client::Signer>> {
+        self.1.clone()
     }
 
     pub(super) fn get(&self) -> Option<Arc<Network>> {
@@ -93,7 +106,7 @@ impl Network {
                 chain: String::new(),
                 rev: 0,
                 live: None,
-                on: On(std::sync::Weak::new()),
+                on: On(std::sync::Weak::new(), None),
             }),
             roster: Roster::default(),
             seats: Registry::default(),

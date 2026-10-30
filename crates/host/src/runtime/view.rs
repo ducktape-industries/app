@@ -280,6 +280,9 @@ pub(super) struct View {
     /// (`notifier::Recipient`): its centre, store and banners are the
     /// recipient's. `None` for every pane's view.
     pub(crate) recipient: Option<Arc<notifier::Recipient>>,
+    /// The accounts a notifier tells at once, in each one's name (`notifier::Fanout`). `None`
+    /// for every pane's view and every notifier that runs for one account.
+    pub(crate) fanout: Option<notifier::FanoutSeat>,
 }
 
 impl View {

@@ -441,7 +441,7 @@ pub enum Preload {
     Seat,
     /// No screen, and no one at the device (`crates/pushd`): no view is
     /// seated or compiled, and no notifier runs for the device; only those
-    /// of the recipients the host registers do (`runtime::notify_for`).
+    /// of the recipients the host registers do (`runtime::notify_fanned`).
     Headless,
 }
 

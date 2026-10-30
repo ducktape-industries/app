@@ -39,6 +39,8 @@ const REACH_WITHIN: Duration = Duration::from_secs(15);
 
 const PREF: &str = "push_registrar";
 
+const READER_NAMESPACE: &[u8] = b"ducktape-push-reader";
+
 /// One registration as this phone means it, before it is timed and signed:
 /// a [`Registration`]'s fields but `at` and `sig`, and where its key is kept.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -380,8 +382,15 @@ impl Registrar {
 
     fn send(&mut self, want: Wanted, cx: &mut Context<Self>) {
         let (http, server) = (self.http.clone(), push::server());
+        let node = self
+            .reached
+            .iter()
+            .find(|(_, network)| {
+                network.chain == want.chain && network.account == Some(want.account)
+            })
+            .map(|(url, _)| url.clone());
         let work = async move {
-            let sent = send(&http, &server, &want).await;
+            let sent = send(&http, &server, &want, node).await;
             (want, sent)
         };
         self.busy = Some(cx.spawn(async move |this, cx| {
@@ -603,7 +612,49 @@ fn seen(chain: &str, tag: &str) {
     });
 }
 
-async fn send(http: &reqwest::Client, server: &str, want: &Wanted) -> Result<(), Failed> {
+async fn reader(
+    node: &str,
+    account: u64,
+    signer: &dyn noded_client::Signer,
+) -> Result<String, String> {
+    use ring::signature::KeyPair as _;
+    let client = ducktape_host::backend::rpc_client(node.to_owned());
+    let network = client
+        .status()
+        .await
+        .map_err(|error| error.to_string())?
+        .network;
+    let derived = signer
+        .sign(READER_NAMESPACE, network.as_bytes())
+        .await
+        .map_err(|refused| refused.0)?;
+    let seed = ring::digest::digest(&ring::digest::SHA256, &derived);
+    let pair = ring::signature::Ed25519KeyPair::from_seed_unchecked(seed.as_ref())
+        .map_err(|_| "a reader key's seed is not an Ed25519 seed".to_owned())?;
+    let public = pair.public_key().as_ref().to_vec();
+    let os = ducktape_host::contract::os();
+    let reads =
+        noded_client::identity::reads_as(&client, &network, public.clone(), &*os.reader()).await?;
+    if reads != Some(account) {
+        noded_client::identity::add_reader_key(
+            &client,
+            &network,
+            account,
+            public,
+            "push server",
+            signer,
+        )
+        .await?;
+    }
+    Ok(noded_client::hex::hex_encode(seed.as_ref()))
+}
+
+async fn send(
+    http: &reqwest::Client,
+    server: &str,
+    want: &Wanted,
+    node: Option<String>,
+) -> Result<(), Failed> {
     let mut registration = Registration {
         chain: want.chain.clone(),
         account: want.account,
@@ -615,6 +666,7 @@ async fn send(http: &reqwest::Client, server: &str, want: &Wanted) -> Result<(),
             .duration_since(rt::time::UNIX_EPOCH)
             .map_or(0, |since| since.as_millis() as u64),
         sig: String::new(),
+        reader: String::new(),
     };
     let (keyring, key, preimage) = (
         want.keyring.clone(),
@@ -622,6 +674,14 @@ async fn send(http: &reqwest::Client, server: &str, want: &Wanted) -> Result<(),
         registration.preimage(),
     );
     let opened = ducktape_host::contract::os().device_key(&keyring).await;
+    if let (Some(node), false, Ok(Some(signer))) = (&node, want.token.is_empty(), &opened) {
+        match reader(node, want.account, &**signer).await {
+            Ok(seed) => registration.reader = seed,
+            Err(error) => {
+                tracing::info!(target: "ducktape::app", %error, "no reader key: the push server reads as no one")
+            }
+        }
+    }
     let signature = signed(opened, &key, &preimage).await?;
     registration.sig = signature;
     let body =
