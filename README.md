@@ -337,7 +337,9 @@ interrupted or incomplete run cannot pass. Its outcome guard is covered by
 The stable (`main`) and nightly (`dev`) channels (see [Install](#install)) are
 built on forge by `.forge/workflows/release-stable.toml`
 (each push to `main`) and `release-nightly.toml` (a `nightly` dispatch, once a
-day at `dev`'s head): Linux in a pods check (`ops/release-linux.sh`), macOS on
+day at `dev`'s head): Linux in a pods check (`ops/release-linux.sh`, whose CEF
+`ops/cef-linux.sh` fetches into the build cache once per version, resuming a
+cut download, so cef-dll-sys's build script fetches nothing), macOS on
 the mac relay (`ops/release-macos.sh`, keyless), then the signer's
 `developer-id`, `release-manifest` and `r2-mirror` tools (`ops/signer/`, its
 README) sign the Mac app, sign the channel file, publish the release record as

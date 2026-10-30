@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A release's Linux build, `ops/release-linux.sh <out>`: plan.json for the commit at HEAD (its sequence, version, display and publish time), then the dist build with the web view, packed as the update archive.
+# A release's Linux build, `ops/release-linux.sh <out>`: plan.json for the commit at HEAD (its sequence, version, display and publish time), then the dist build with the web view, its CEF from ops/cef-linux.sh in the build cache, packed as the update archive.
 # The release workflows run it in a pods check; the signer's release-manifest reads plan.json.
 set -euo pipefail
 out=${1:?the folder the check keeps}
@@ -13,6 +13,8 @@ if [[ "$sequence" -gt $(($(date +%s) + 600)) ]]; then
 fi
 version=$(awk '/^\[workspace.package\]/{ package=1; next } /^\[/{ package=0 } package && /^version *=/{ gsub(/"/, "", $3); print $3; exit }' Cargo.toml)
 [[ -n "$version" ]] || { echo "workspace package version missing" >&2; exit 1; }
+export CEF_PATH="${CARGO_TARGET_DIR:-$repo/target}/cef"
+"$repo/ops/cef-linux.sh" "$CEF_PATH"
 cargo build --locked --profile dist -p ducktape-app --features web
 dist="${CARGO_TARGET_DIR:-$repo/target}/dist"
 files=(ducktape-app libcef.so libvk_swiftshader.so libvulkan.so.1 vk_swiftshader_icd.json
