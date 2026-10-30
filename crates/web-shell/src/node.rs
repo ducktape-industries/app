@@ -1,4 +1,4 @@
-//! Which node the page reaches: its own origin when its link carries a setup code (`#setup=`), else `/config.json`'s
+//! Which node the page reaches: its own origin when its link carries a setup code (`#setup=`), else `/app/config.json`'s
 //! `node` where the server gives one, else the page's own origin where it answers `/v1/status`, else the node this browser
 //! reached for the opened link's network, or with no link the last it reached; and the validator set `light` names.
 
@@ -53,7 +53,7 @@ pub fn trust(config: Option<&serde_json::Value>) {
     match trust_of(light) {
         Some(trust) => ducktape_host::backend::light::trust(trust),
         None => ducktape_host::backend::light::unusable(
-            "/config.json's light names no network, epoch_length, epoch and hex validators, so no \
+            "/app/config.json's light names no network, epoch_length, epoch and hex validators, so no \
              roster is believed"
                 .into(),
         ),
@@ -87,7 +87,7 @@ fn hex_of(text: &str) -> Option<Vec<u8>> {
 }
 
 pub async fn configured() -> Option<serde_json::Value> {
-    let response: web_sys::Response = JsFuture::from(page().fetch_with_str("/config.json"))
+    let response: web_sys::Response = JsFuture::from(page().fetch_with_str("/app/config.json"))
         .await
         .ok()?
         .dyn_into()
