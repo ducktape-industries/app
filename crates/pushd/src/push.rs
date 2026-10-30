@@ -32,6 +32,15 @@
 //! notice also its `id` and a call its `end` (the notice's `end_link`);
 //! FCM's data values are strings. pushd names no program: a call is a
 //! call whoever posts it.
+//!
+//! A notice that needs the person (`attention`) carries `attention` and its
+//! `answers` too, and to an iPhone goes Time Sensitive (`interruption-level`)
+//! in the `attention` category, whose content extension (`AskContent`) makes
+//! the answers its actions. While any such notice stands, the account has one
+//! Live Activity ([`WaitingOnYou`], the app's `DeskActivity`): started by a
+//! push to each `activity-start` token as the first comes, updated on each
+//! `activity` token as one comes or goes (how many, the oldest's title, body
+//! and link), ended as the last goes, wherever the notice itself went.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -370,7 +379,28 @@ pub struct Push {
     /// The network's desks: a focused one takes a notice before the phones.
     pub desks: Arc<Desks>,
     standing: Mutex<HashMap<String, u64>>,
+    waiting_on_you: Mutex<WaitingOnYou>,
 }
+
+/// The account's standing notices that need it, in the order they came: what its Live Activity
+/// counts and shows the oldest of.
+#[derive(Default)]
+struct WaitingOnYou {
+    notices: HashMap<String, (u64, Notice)>,
+    came: u64,
+}
+
+impl WaitingOnYou {
+    fn count_and_oldest(&self) -> (usize, Notice) {
+        let oldest = (self.notices.values())
+            .min_by_key(|(came, _)| *came)
+            .map(|(_, notice)| notice.clone());
+        (self.notices.len(), oldest.unwrap_or_default())
+    }
+}
+
+const ATTENTION_CATEGORY: &str = "attention";
+const LIVE_ACTIVITY_ATTRIBUTES: &str = "DeskAttributes";
 
 type ApnsSend<'a> = (&'a Apns, String, Vec<(String, String)>);
 
@@ -396,6 +426,7 @@ impl Push {
             http,
             desks: Arc::default(),
             standing: Mutex::default(),
+            waiting_on_you: Mutex::default(),
         }
     }
 
@@ -424,7 +455,7 @@ impl Push {
     }
 
     fn payload(&self, notice: &Notice, kind: &str) -> serde_json::Value {
-        serde_json::json!({
+        let mut payload = serde_json::json!({
             "kind": kind,
             "chain": self.chain,
             "program": notice.program,
@@ -433,7 +464,107 @@ impl Push {
             "body": notice.body,
             "link": notice.link,
             "until": notice.until,
-        })
+        });
+        if notice.attention {
+            payload["attention"] = true.into();
+        }
+        if !notice.answers.is_empty() {
+            payload["answers"] = serde_json::to_value(&notice.answers).unwrap_or_default();
+        }
+        payload
+    }
+
+    fn live_activity(
+        &self,
+        event: &str,
+        (count, oldest): (usize, Notice),
+        now: u64,
+    ) -> Vec<Request> {
+        let kind = match event {
+            "start" => "activity-start",
+            _ => "activity",
+        };
+        let Some((apns, bearer, tokens)) = self.apns_for(kind, now) else {
+            return Vec::new();
+        };
+        let body = |oldest: &Notice| {
+            let state = serde_json::json!({
+                "count": count,
+                "title": oldest.title,
+                "body": oldest.body,
+                "link": oldest.link,
+            });
+            let mut aps = serde_json::json!({
+                "timestamp": now,
+                "event": event,
+                "content-state": state,
+            });
+            match event {
+                "start" => {
+                    aps["attributes-type"] = LIVE_ACTIVITY_ATTRIBUTES.into();
+                    aps["attributes"] = serde_json::json!({});
+                    aps["alert"] =
+                        serde_json::json!({ "title": oldest.title, "body": oldest.body });
+                }
+                "end" => aps["dismissal-date"] = now.into(),
+                _ => {}
+            }
+            serde_json::json!({ "aps": aps })
+        };
+        let body = body(&fitted(&oldest, |oldest| body(oldest).to_string().len()));
+        let headers = vec![
+            ("apns-push-type", "liveactivity".into()),
+            (
+                "apns-topic",
+                format!("{}.push-type.liveactivity", apns.topic),
+            ),
+            ("apns-priority", LOUD.into()),
+        ];
+        (tokens.iter())
+            .map(|(token, env)| apns.request((kind, token, env), &bearer, headers.clone(), &body))
+            .collect()
+    }
+
+    fn waiting_on_you_came(&self, notice: &Notice, now: u64) {
+        let (event, state) = {
+            let mut waiting = self.waiting_on_you();
+            let was_empty = waiting.notices.is_empty();
+            let came = match waiting.notices.get(&notice.tag) {
+                Some((came, _)) => *came,
+                None => {
+                    waiting.came += 1;
+                    waiting.came
+                }
+            };
+            waiting
+                .notices
+                .insert(notice.tag.clone(), (came, notice.clone()));
+            let event = if was_empty { "start" } else { "update" };
+            (event, waiting.count_and_oldest())
+        };
+        self.send(self.live_activity(event, state, now));
+    }
+
+    fn waiting_on_you_went(&self, tag: &str, now: u64) {
+        let (event, state) = {
+            let mut waiting = self.waiting_on_you();
+            if waiting.notices.remove(tag).is_none() {
+                return;
+            }
+            let event = if waiting.notices.is_empty() {
+                "end"
+            } else {
+                "update"
+            };
+            (event, waiting.count_and_oldest())
+        };
+        self.send(self.live_activity(event, state, now));
+    }
+
+    fn waiting_on_you(&self) -> std::sync::MutexGuard<'_, WaitingOnYou> {
+        self.waiting_on_you
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     fn ring(&self, call: &Notice, now: u64) -> Vec<Request> {
@@ -474,6 +605,11 @@ impl Push {
                     "alert": { "title": notice.title, "body": notice.body },
                     "thread-id": notice.tag,
                 });
+                if notice.attention {
+                    aps["interruption-level"] = "time-sensitive".into();
+                    aps["category"] = ATTENTION_CATEGORY.into();
+                    aps["relevance-score"] = 1.into();
+                }
                 if !quiet {
                     aps["sound"] = SOUND.into();
                 }
@@ -708,6 +844,10 @@ impl Banners for Push {
         if notice.until != 0 && notice.until <= now {
             return false;
         }
+        let needs_the_person = notice.attention && !notice.tag.is_empty();
+        if needs_the_person {
+            self.waiting_on_you_came(notice, now);
+        }
         if self.desks.to_focused(self.account, notice) {
             tracing::info!(target: "pushd", account = self.account, tag = notice.tag, to = "desk", "routed");
             return true;
@@ -736,6 +876,7 @@ impl Banners for Push {
         self.desks.withdraw(self.account, tag);
         let until = self.standing().remove(tag);
         let now = now();
+        self.waiting_on_you_went(tag, now);
         if let Some(until) = until.filter(|until| *until == 0 || *until > now) {
             self.send(self.withdrawal(tag, until, now));
         }
@@ -838,6 +979,8 @@ mod tests {
             until,
             end_link: "duck://testkit-0a1b2c3d/huddle/call/c1/leave".into(),
             chain: CHAIN.into(),
+            attention: false,
+            answers: Vec::new(),
         }
     }
 
@@ -950,6 +1093,7 @@ mod tests {
             kind: NoticeKind::Call,
             until,
             end_link: "duck://testkit-0a1b2c3d/huddle/call/c1/leave".into(),
+            ..Default::default()
         };
         let center = ducktape_host::runtime::notify::CenterHandle::default();
         let wall = i64::try_from(now()).unwrap();
@@ -1088,6 +1232,8 @@ mod tests {
             until: 0,
             end_link: "duck://testkit-0a1b2c3d/chat/general/7/end".into(),
             chain: CHAIN.into(),
+            attention: false,
+            answers: Vec::new(),
         };
         assert!(push.post(
             &notice,
@@ -1183,6 +1329,8 @@ mod tests {
             until: 0,
             end_link: String::new(),
             chain: CHAIN.into(),
+            attention: false,
+            answers: Vec::new(),
         }
     }
 
@@ -1227,6 +1375,78 @@ mod tests {
             "tag": notice.tag, "title": notice.title, "body": notice.body,
             "link": notice.link, "until": notice.until, "id": id,
         })
+    }
+
+    #[test]
+    fn an_attention_notice_is_time_sensitive_with_its_answers_and_a_live_activity() {
+        let (push, http) = push(&[
+            ("apns", "cd34"),
+            ("activity-start", "ef56"),
+            ("activity", "ab78"),
+            ("fcm", "fcm-token"),
+        ]);
+        let ask = Notice {
+            attention: true,
+            answers: vec![ducktape_host::runtime::notify::NoticeAnswer {
+                key: "words/1".into(),
+                label: "Answer…".into(),
+                typed: true,
+            }],
+            tag: "chat/ask/general/1".into(),
+            title: "ada asks you in #general".into(),
+            body: "Ship it?".into(),
+            ..message(7)
+        };
+        assert!(push.post(&ask, None));
+        let sent = std::mem::take(&mut *http.0.lock().unwrap());
+        let body_to = |token: &str| -> serde_json::Value {
+            let to = format!("/3/device/{token}");
+            let request = (sent.iter()).find(|request| request.url.ends_with(&to));
+            serde_json::from_str(&request.expect("a push to the token").body).unwrap()
+        };
+        let alert = body_to("cd34");
+        assert_eq!(alert["aps"]["interruption-level"], "time-sensitive");
+        assert_eq!(alert["aps"]["category"], "attention");
+        assert_eq!(alert["attention"], true);
+        assert_eq!(alert["answers"][0]["key"], "words/1");
+        let started = body_to("ef56");
+        assert_eq!(started["aps"]["event"], "start");
+        assert_eq!(started["aps"]["attributes-type"], "DeskAttributes");
+        assert_eq!(started["aps"]["content-state"]["count"], 1);
+        assert_eq!(
+            started["aps"]["content-state"]["title"],
+            "ada asks you in #general"
+        );
+        push.withdraw(CHAIN, &ask.tag);
+        let sent = std::mem::take(&mut *http.0.lock().unwrap());
+        let ended = (sent.iter()).find(|request| request.url.ends_with("/3/device/ab78"));
+        let ended: serde_json::Value =
+            serde_json::from_str(&ended.expect("the activity ends").body).unwrap();
+        assert_eq!(ended["aps"]["event"], "end");
+        assert_eq!(ended["aps"]["content-state"]["count"], 0);
+    }
+
+    #[test]
+    fn a_live_activity_push_is_cut_to_fit_four_kilobytes() {
+        let (push, http) = push(&[("activity-start", "ef56")]);
+        let long = Notice {
+            attention: true,
+            tag: "chat/ask/general/2".into(),
+            title: "t".repeat(3000),
+            body: "b".repeat(6000),
+            ..message(9)
+        };
+        push.post(&long, None);
+        let sent = std::mem::take(&mut *http.0.lock().unwrap());
+        let started = (sent.iter()).find(|request| request.url.ends_with("/3/device/ef56"));
+        let started = started.expect("the activity starts");
+        assert!(
+            started.body.len() <= MAX_PUSH_PAYLOAD_BYTES,
+            "{}",
+            started.body.len()
+        );
+        let body: serde_json::Value = serde_json::from_str(&started.body).unwrap();
+        assert_eq!(body["aps"]["content-state"]["count"], 1);
     }
 
     #[test]
@@ -1293,6 +1513,7 @@ mod tests {
                     kind: NoticeKind::Notice,
                     until: 0,
                     end_link: String::new(),
+                    ..Default::default()
                 };
                 let (_, banner) =
                     center

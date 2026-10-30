@@ -238,6 +238,18 @@ pub(super) fn answer(
             view.stream_item(id, methods::encode(&true));
         }
         (Capability::Notify, "needs") => return false,
+        (Capability::Notify, "answered") => {
+            if !payload.is_empty() {
+                view.refuse(
+                    id,
+                    refusal::MALFORMED_REQUEST,
+                    "answered subscription takes no payload",
+                );
+                return true;
+            }
+            view.answer_subscriptions.push(id);
+            view.sync_answer();
+        }
         (Capability::Key, "sign") => key_sign(view, id, payload),
         (Capability::Host, "methods") => {
             let hosted = methods::Hosted {

@@ -760,6 +760,7 @@ impl View {
             keeps_above: _,
             floats: _,
             route_subscriptions: _,
+            answer_subscriptions: _,
             intents: _,
             replies: _,
             live_subscriptions: _,
@@ -1136,6 +1137,7 @@ impl View {
             keeps_above: false,
             floats: crate::contract::os().facts().floats,
             route_subscriptions: Vec::new(),
+            answer_subscriptions: Vec::new(),
             intents: Vec::new(),
             replies: Arc::default(),
             live_subscriptions: Vec::new(),
@@ -1227,6 +1229,19 @@ impl View {
         if let Some(route) = crate::runtime::take_route(&network, self.program, self.instance) {
             tracing::info!(target: "ducktape::app", program = self.program, instance = self.instance, %route, "a seat's view is handed its route");
             self.stream_item(id, wire::methods::encode(&route));
+        }
+    }
+
+    pub fn sync_answer(&mut self) {
+        let Some(&id) = self.answer_subscriptions.first() else {
+            return;
+        };
+        let Some(network) = self.connection.on.get() else {
+            return;
+        };
+        if let Some(answered) = crate::runtime::take_answer(&network, self.program, self.instance) {
+            tracing::info!(target: "ducktape::app", program = self.program, instance = self.instance, tag = %answered.tag, "a seat's view is handed an answer on its notice");
+            self.stream_item(id, wire::methods::encode(&answered));
         }
     }
 

@@ -1,4 +1,5 @@
 import AVFoundation
+import ActivityKit
 import CallKit
 import CryptoKit
 import Foundation
@@ -135,6 +136,9 @@ final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNo
   static let shared = Ring()
   /// The huddle program's ring, for a payload that carries no `until`: a call always carries one (SPEC §5).
   private static let ringSeconds: TimeInterval = 45
+  /// The category of a notice that needs the person (pushd's `ATTENTION_CATEGORY`), whose own answers its content
+  /// extension (`AskContent`) sets as the notice's actions.
+  static let attention = "attention"
   private var observer: NSObjectProtocol?
   private var foreground: NSObjectProtocol?
   private var registry: PKPushRegistry?
@@ -183,6 +187,10 @@ final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNo
     UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { allowed, error in
       NSLog("ducktape ring: alerts \(allowed ? "allowed" : "not allowed")\(error.map { ": \($0)" } ?? "")")
     }
+    UNUserNotificationCenter.current().setNotificationCategories([
+      UNNotificationCategory(identifier: Ring.attention, actions: [], intentIdentifiers: [], options: [])
+    ])
+    if #available(iOS 17.2, *) { WaitingOnYou.follow() }
     if let mode = ProcessInfo.processInfo.environment["DUCKTAPE_RING_TEST"] { test(mode) }
     delivered()
   }
@@ -219,6 +227,19 @@ final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNo
     return ducktape_phone_notice(json, notice.date.timeIntervalSince1970, front ? 1 : 0, opened ? 1 : 0) != 0
   }
 
+  /// An answer picked on a notice (an action its content extension set, named by the answer's key): the notice is
+  /// opened, and Rust hands the answer, with the words typed with it, to the view its link opens.
+  static func answer(_ response: UNNotificationResponse) {
+    let payload = response.notification.request.content.userInfo
+    guard JSONSerialization.isValidJSONObject(payload),
+      let data = try? JSONSerialization.data(withJSONObject: payload),
+      let json = String(data: data, encoding: .utf8)
+    else { return }
+    let typed = (response as? UNTextInputNotificationResponse)?.userText ?? ""
+    Ring.hand(response.notification, front: false, opened: true)
+    ducktape_phone_answer(json, response.actionIdentifier, typed)
+  }
+
   /// This phone's own banner of a program's notice (Rust's, the app in front): `payload` as its `userInfo`, so a tap on
   /// it is a pushed one's (`didReceive`) and a withdraw of its tag takes it down (`takeDown`); stacked with its tag's
   /// and under its id, the push's own for the same notice (`Notice::os_id`), which replaces it, never stands beside it.
@@ -227,6 +248,11 @@ final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNo
     content.title = payload["title"] as? String ?? ""
     content.body = payload["body"] as? String ?? ""
     content.threadIdentifier = payload["tag"] as? String ?? ""
+    if payload["attention"] as? Bool == true {
+      content.categoryIdentifier = Ring.attention
+      content.interruptionLevel = .timeSensitive
+      content.relevanceScore = 1
+    }
     // the quack (`SOUND`, crates/host/src/runtime/notify.rs), bundled from assets/sounds (project.yml)
     content.sound = UNNotificationSound(named: UNNotificationSoundName(rawValue: "quack.wav"))
     content.userInfo = payload
@@ -324,9 +350,14 @@ final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNo
     withCompletionHandler completionHandler: @escaping () -> Void
   ) {
     let link = response.notification.request.content.userInfo["link"] as? String ?? ""
-    if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
+    switch response.actionIdentifier {
+    case UNNotificationDefaultActionIdentifier:
       Ring.hand(response.notification, front: false, opened: true)
       if !link.isEmpty { ducktape_phone_link(link) }
+    case UNNotificationDismissActionIdentifier:
+      break
+    default:
+      Ring.answer(response)
     }
     completionHandler()
   }
@@ -738,5 +769,35 @@ public func ducktapePhonePreview(_ paths: UnsafePointer<CChar>, _ selected: UInt
       return
     }
     Files.shared.preview(paths: paths, selected: Int(selected), ticket: ticket)
+  }
+}
+
+/// The tokens pushd starts and updates the Live Activity of what waits on you by (`DeskActivity`): the device's push
+/// to start one, and each started one's own, both to Rust for the device registry.
+@available(iOS 17.2, *)
+enum WaitingOnYou {
+  static func follow() {
+    Task { @MainActor in
+      for await token in Activity<DeskAttributes>.pushToStartTokenUpdates {
+        ducktape_phone_push_token("activity-start", hex(token))
+      }
+    }
+    Task { @MainActor in
+      for activity in Activity<DeskAttributes>.activities { follow(activity) }
+      for await activity in Activity<DeskAttributes>.activityUpdates { follow(activity) }
+    }
+  }
+
+  @MainActor
+  private static func follow(_ activity: Activity<DeskAttributes>) {
+    Task { @MainActor in
+      for await token in activity.pushTokenUpdates {
+        ducktape_phone_push_token("activity", hex(token))
+      }
+    }
+  }
+
+  private static func hex(_ token: Data) -> String {
+    token.map { String(format: "%02x", $0) }.joined()
   }
 }

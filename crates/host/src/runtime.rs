@@ -210,6 +210,40 @@ pub fn take_route(network: &Network, program: &'static str, instance: u64) -> Op
         .remove(&(network.id, program, instance))
 }
 
+type Answers = Mutex<std::collections::BTreeMap<(u64, &'static str, u64), wire::methods::Answered>>;
+
+fn pending_answers() -> &'static Answers {
+    static ANSWERS: OnceLock<Answers> = OnceLock::new();
+    ANSWERS.get_or_init(Mutex::default)
+}
+
+pub fn answer_to(
+    network: &Network,
+    program: &'static str,
+    instance: u64,
+    answered: wire::methods::Answered,
+) {
+    tracing::info!(target: "ducktape::app", program, instance, tag = %answered.tag, "an answer on a notice waits for its seat");
+    pending_answers()
+        .lock()
+        .expect("pending answers")
+        .insert((network.id, program, instance), answered);
+    if let Some(seat) = lock(&network.seats).get(&(program, instance)) {
+        lock(seat).wake.send_replace(());
+    }
+}
+
+pub fn take_answer(
+    network: &Network,
+    program: &'static str,
+    instance: u64,
+) -> Option<wire::methods::Answered> {
+    pending_answers()
+        .lock()
+        .expect("pending answers")
+        .remove(&(network.id, program, instance))
+}
+
 /// The ids of a node and of its identified ancestors, root first: the key
 /// every piece of retained native state is stored under. Only a node with an
 /// id (`Node::identity`) adds a segment; one without shares its nearest

@@ -13,8 +13,8 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use super::settings::{Permission, Settings};
 use crate::runtime::WindowKey;
-pub use view_wire::methods::NoticeKind;
 use view_wire::methods::{Delivery, Notification};
+pub use view_wire::methods::{NoticeAnswer, NoticeKind};
 
 /// One banner as the host words it; a later one under the same non-empty
 /// `tag` replaces the standing one.
@@ -37,6 +37,8 @@ pub struct Notice {
     /// program gave it; empty for none. Never for a decline, nor for an
     /// end made in the app or by the program.
     pub end_link: String,
+    pub attention: bool,
+    pub answers: Vec<NoticeAnswer>,
     /// The chain id (`<network>#<salt>`) whose centre let it through: two
     /// listed networks' programs may raise one tag, and each stands.
     pub chain: String,
@@ -193,6 +195,8 @@ impl Center {
             kind,
             until,
             end_link: post.end_link.clone(),
+            attention: post.attention,
+            answers: post.answers.clone(),
             chain: self.network.clone(),
         };
         let shown = self.log(program, view, post, wall);

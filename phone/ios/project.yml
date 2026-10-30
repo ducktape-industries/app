@@ -18,10 +18,15 @@ targets:
     scheme:
       testTargets:
         - DucktapeDriver
+    dependencies:
+      # a notice's own answers (AskContent) and the Live Activity of what waits on you (DeskActivity)
+      - target: AskContent
+      - target: DeskActivity
     sources:
       - App.swift
       - Artifact.swift
       - DeviceKeyStore.swift
+      - DeskActivity/DeskAttributes.swift
       - Phone.h
       - Assets.xcassets
       - path: PrivacyInfo.xcprivacy
@@ -43,10 +48,41 @@ targets:
         SWIFT_OBJC_BRIDGING_HEADER: Phone.h
         TARGETED_DEVICE_FAMILY: "1"
         LIBRARY_SEARCH_PATHS: $(PROJECT_DIR)/build/rust/$(PLATFORM_NAME)
-        OTHER_LDFLAGS: $(inherited) -lducktape_phone $(RUST_NATIVE_LIBS)
+        # ActivityKit is newer than the deployment target: linked weak, used behind #available
+        OTHER_LDFLAGS: $(inherited) -lducktape_phone $(RUST_NATIVE_LIBS) -weak_framework ActivityKit
         ENABLE_BITCODE: NO
         # the Rust library is built for the Apple-silicon simulator only
         "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
+  AskContent:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "15.0"
+    sources:
+      - path: AskContent
+        excludes:
+          - Info.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: industries.ducktape.mobile.AskContent
+        INFOPLIST_FILE: AskContent/Info.plist
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
+  DeskActivity:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "16.2"
+    sources:
+      - path: DeskActivity
+        excludes:
+          - Info.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: industries.ducktape.mobile.DeskActivity
+        INFOPLIST_FILE: DeskActivity/Info.plist
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
   DucktapeDriver:
     type: bundle.ui-testing
     platform: iOS

@@ -3,8 +3,9 @@
 //!
 //! A phone sends a [`Registration`] (`ducktape_host::push`: the shape, the
 //! namespace, the preimage) to `POST /v1/devices`. It is taken when:
-//! - its kind is `voip`, `apns` (each with an APNs `env`, its token hex)
-//!   or `fcm` (no env);
+//! - its kind is `voip`, `apns`, `activity-start` or `activity` (each with
+//!   an APNs `env`, its token hex; the last two a Live Activity's push to
+//!   start and its updates) or `fcm` (no env);
 //! - its `at` is within [`AT_WINDOW_MS`] of now AND newer than the `at`
 //!   kept for that key and kind: an old message replayed (a stale token
 //!   put back after a rotation, a leave undone) changes nothing, whatever
@@ -237,10 +238,17 @@ fn bad(reason: impl Into<String>) -> Refused {
 /// against `now` (unix ms), its signature. The key it names, decoded.
 pub fn checked(registration: &Registration, now: u64) -> Result<[u8; 32], Refused> {
     match (registration.kind.as_str(), registration.env.as_str()) {
-        ("voip" | "apns", "production" | "sandbox") | ("fcm", "") => {}
-        ("voip" | "apns", _) => return Err(bad("an APNs token's env is production or sandbox")),
+        ("voip" | "apns" | "activity" | "activity-start", "production" | "sandbox")
+        | ("fcm", "") => {}
+        ("voip" | "apns" | "activity" | "activity-start", _) => {
+            return Err(bad("an APNs token's env is production or sandbox"));
+        }
         ("fcm", _) => return Err(bad("an fcm token has no env")),
-        _ => return Err(bad("a token's kind is voip, apns or fcm")),
+        _ => {
+            return Err(bad(
+                "a token's kind is voip, apns, activity, activity-start or fcm",
+            ));
+        }
     }
     if registration.token.len() > 512 || registration.chain.len() > 128 {
         return Err(bad("a token is at most 512 bytes, a chain 128"));

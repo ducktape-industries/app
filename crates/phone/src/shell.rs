@@ -1592,6 +1592,14 @@ impl Root {
                         route,
                     );
                 }
+                if let Some(answered) = crate::os::answer_for(link, program) {
+                    ducktape_host::runtime::answer_to(
+                        ducktape_host::runtime::in_hand(),
+                        program,
+                        instance,
+                        answered,
+                    );
+                }
                 if let Some(said) = notice {
                     self.notice(said, cx);
                 }

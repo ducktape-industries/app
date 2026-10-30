@@ -213,6 +213,8 @@ impl Carried {
             until: self.until,
             end_link: self.end_link.clone(),
             chain: chain.to_owned(),
+            attention: false,
+            answers: Vec::new(),
         }
     }
 }
@@ -300,6 +302,8 @@ mod tests {
             until: 9,
             end_link: "duck://chat/end".into(),
             chain: "testkit#0a1b2c3d".into(),
+            attention: false,
+            answers: Vec::new(),
         };
         let line = serde_json::to_string(&Down::Notice(Carried::of(&notice))).unwrap();
         let Down::Notice(back) = serde_json::from_str(&line).unwrap() else {

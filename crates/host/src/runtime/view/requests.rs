@@ -113,6 +113,7 @@ impl View {
         self.sync_debug();
         self.sync_offset(kernel::offset_minutes());
         self.sync_route();
+        self.sync_answer();
         if self.staged {
             self.staged = false;
             return Redraw::Ready;
@@ -177,6 +178,8 @@ impl View {
                 .retain(|subscription| *subscription != id);
             self.record_holds.retain(|(hold, _)| *hold != id);
             self.route_subscriptions
+                .retain(|subscription| *subscription != id);
+            self.answer_subscriptions
                 .retain(|subscription| *subscription != id);
             self.tasks.retain(|(task, _)| *task != id);
             self.clocks.retain(|clock| clock.id != id);

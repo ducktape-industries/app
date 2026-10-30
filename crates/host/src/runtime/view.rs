@@ -228,6 +228,7 @@ pub(super) struct View {
     pub floats: bool,
     /// `host.route` subscriptions; the first is handed a pending link route.
     pub route_subscriptions: Vec<u64>,
+    pub answer_subscriptions: Vec<u64>,
     /// What the view asked the app to do this redraw.
     pub intents: Vec<Intent>,
     /// The kernel's answers to this view's node calls, on their way in.

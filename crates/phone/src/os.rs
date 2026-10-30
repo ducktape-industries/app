@@ -195,6 +195,46 @@ pub fn link(url: String) {
     }
 }
 
+type AnswersByLink = std::collections::BTreeMap<String, (String, view_wire::methods::Answered)>;
+
+fn answers_by_link() -> std::sync::MutexGuard<'static, AnswersByLink> {
+    static ANSWERS: OnceLock<std::sync::Mutex<AnswersByLink>> = OnceLock::new();
+    ANSWERS
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// An answer the person picked on a program's notice the OS showed: its link opens, and the
+/// answer waits there for that program's seat ([`answer_for`]).
+pub fn answer(payload: &str, key: String, text: String) {
+    let Some(shown) = OsNotice::of(payload, 0, false, true) else {
+        tracing::error!(target: "ducktape::phone", "an answer on a notice that is no program's");
+        return;
+    };
+    let notice = shown.notice;
+    let banner_prefix = format!("{}/", notice.program);
+    let tag = (notice.tag.strip_prefix(&banner_prefix))
+        .unwrap_or(notice.tag.as_str())
+        .to_owned();
+    tracing::info!(target: "ducktape::phone", %tag, %key, "an answer on a notice: its link opens");
+    let answered = view_wire::methods::Answered { tag, key, text };
+    answers_by_link().insert(notice.link.clone(), (notice.program, answered));
+    link(notice.link);
+}
+
+/// The answer waiting under `link`, handed out once, and only to a seat of the program whose
+/// notice it answers.
+pub fn answer_for(link: &str, program: &str) -> Option<view_wire::methods::Answered> {
+    let (answered_program, answered) = answers_by_link().remove(link)?;
+    let same_program = answered_program == program;
+    if !same_program {
+        tracing::warn!(target: "ducktape::phone", %link, answered_program, program, "an answer on a notice is not handed to another program's seat");
+        return None;
+    }
+    Some(answered)
+}
+
 /// A program's notice the OS showed (`App.swift`'s `Ring`, `Ring.kt`), as
 /// the push server carried it: its payload is `Push::payload`'s in
 /// `crates/pushd` (`kind`, `chain`, `program`, `tag`, `title`, `body`,
@@ -654,6 +694,12 @@ fn banner_payload(
         payload["link"] = notice.link.clone().into();
         payload["until"] = notice.until.into();
         payload["at"] = at.into();
+        if notice.attention {
+            payload["attention"] = true.into();
+        }
+        if !notice.answers.is_empty() {
+            payload["answers"] = serde_json::to_value(&notice.answers).unwrap_or_default();
+        }
     }
     Some(payload)
 }

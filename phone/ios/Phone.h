@@ -23,6 +23,10 @@ void ducktape_phone_link(const char *url);
 // front (unless this phone banners it itself: the app in front on the push's chain). Main thread.
 uint8_t ducktape_phone_notice(const char *payload, double at, uint8_t front, uint8_t opened);
 
+// An answer the person picked on a program's notice (`App.swift` `Ring.answer`): the notice's payload as JSON, the
+// answer's key, the words typed with it ("" for none). Main thread.
+void ducktape_phone_answer(const char *payload, const char *key, const char *text);
+
 // This device's push token of `kind` ("voip": PushKit's, as hex), for the device registry; "" when withdrawn.
 void ducktape_phone_push_token(const char *kind, const char *token);
 

@@ -306,6 +306,19 @@ fn a_post_is_words_a_tag_and_a_duck_link() {
         })
         .is_err()
     );
+    assert!(
+        checked(Notification {
+            link: String::new(),
+            answers: vec![methods::NoticeAnswer {
+                key: "yes".into(),
+                label: "Yes".into(),
+                typed: false,
+            }],
+            ..full.clone()
+        })
+        .is_err(),
+        "an answer has a link to be handed over at"
+    );
     let long = Notification {
         title: "가".repeat(4096),
         body: "b".repeat(1 << 16),

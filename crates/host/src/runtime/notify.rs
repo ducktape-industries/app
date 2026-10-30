@@ -61,7 +61,7 @@ mod settings;
 #[cfg(test)]
 mod tests;
 
-pub use center::{CenterHandle, Entry, HOST, Notice, NoticeKind, center, wall};
+pub use center::{CenterHandle, Entry, HOST, Notice, NoticeAnswer, NoticeKind, center, wall};
 pub(crate) use center::{Log, log_path as log_file};
 pub use settings::{
     BURSTS, Permission, Settings, carry_permissions, not_now, save_banners, save_burst,
@@ -78,6 +78,10 @@ fn checked(post: Notification) -> Result<Notification, &'static str> {
     }
     if !post.end_link.is_empty() && !post.end_link.starts_with("duck://") {
         return Err("a call's end link is a duck:// link");
+    }
+    let answers_without_a_link = !post.answers.is_empty() && post.link.is_empty();
+    if answers_without_a_link {
+        return Err("a notice offering answers has the link they are answered at");
     }
     Ok(post)
 }
