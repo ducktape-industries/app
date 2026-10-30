@@ -12,11 +12,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "abi"
+version = "0.1.0"
+source = "git+duck://duckpond-725bcad1/forge/core?rev=683c274452217851968a41a0967384c03b5a6721#683c274452217851968a41a0967384c03b5a6721"
+dependencies = [
+ "borsh",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "access"
 version = "0.1.0"
 source = "git+duck://duckpond-725bcad1/forge/programs?rev=2652ac26ce321dc9f90ce7c588345d44ec232cf9#2652ac26ce321dc9f90ce7c588345d44ec232cf9"
 dependencies = [
- "abi",
+ "abi 0.1.0 (git+duck://duckpond-725bcad1/forge/core?rev=26e49bb9202c7ea09a037d340dc394a5927c6c36)",
  "borsh",
  "describe",
  "program",
@@ -794,7 +803,7 @@ name = "attribution"
 version = "0.1.0"
 source = "git+duck://duckpond-725bcad1/forge/programs?rev=2652ac26ce321dc9f90ce7c588345d44ec232cf9#2652ac26ce321dc9f90ce7c588345d44ec232cf9"
 dependencies = [
- "abi",
+ "abi 0.1.0 (git+duck://duckpond-725bcad1/forge/core?rev=26e49bb9202c7ea09a037d340dc394a5927c6c36)",
  "borsh",
  "describe",
  "program",
@@ -1036,7 +1045,7 @@ name = "blob"
 version = "0.1.0"
 source = "git+duck://duckpond-725bcad1/forge/core?rev=26e49bb9202c7ea09a037d340dc394a5927c6c36#26e49bb9202c7ea09a037d340dc394a5927c6c36"
 dependencies = [
- "abi",
+ "abi 0.1.0 (git+duck://duckpond-725bcad1/forge/core?rev=26e49bb9202c7ea09a037d340dc394a5927c6c36)",
  "borsh",
  "sha1-checked",
  "sha2 0.10.9",
@@ -1047,7 +1056,7 @@ name = "blobs"
 version = "0.1.0"
 source = "git+duck://duckpond-725bcad1/forge/programs?rev=2652ac26ce321dc9f90ce7c588345d44ec232cf9#2652ac26ce321dc9f90ce7c588345d44ec232cf9"
 dependencies = [
- "abi",
+ "abi 0.1.0 (git+duck://duckpond-725bcad1/forge/core?rev=26e49bb9202c7ea09a037d340dc394a5927c6c36)",
  "blob",
  "describe",
  "program",
@@ -1167,7 +1176,7 @@ name = "borsh-json"
 version = "0.1.0"
 source = "git+duck://duckpond-725bcad1/forge/programs?rev=2652ac26ce321dc9f90ce7c588345d44ec232cf9#2652ac26ce321dc9f90ce7c588345d44ec232cf9"
 dependencies = [
- "abi",
+ "abi 0.1.0 (git+duck://duckpond-725bcad1/forge/core?rev=26e49bb9202c7ea09a037d340dc394a5927c6c36)",
  "borsh",
  "design",
  "program",
@@ -1434,7 +1443,7 @@ name = "chat"
 version = "0.1.0"
 source = "git+duck://duckpond-725bcad1/forge/programs?rev=2652ac26ce321dc9f90ce7c588345d44ec232cf9#2652ac26ce321dc9f90ce7c588345d44ec232cf9"
 dependencies = [
- "abi",
+ "abi 0.1.0 (git+duck://duckpond-725bcad1/forge/core?rev=26e49bb9202c7ea09a037d340dc394a5927c6c36)",
  "attribution",
  "borsh",
  "describe",
@@ -1770,6 +1779,26 @@ dependencies = [
  "dashmap",
  "futures",
  "rayon",
+]
+
+[[package]]
+name = "commonware-storage"
+version = "2026.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "15ec50ba1efad76170c65d8c53baefc49da20eed02df9eedb3aa0754f2ff1d53"
+dependencies = [
+ "ahash",
+ "anyhow",
+ "bytes",
+ "cfg-if",
+ "commonware-codec",
+ "commonware-cryptography",
+ "commonware-formatting",
+ "commonware-macros",
+ "commonware-parallel",
+ "commonware-utils",
+ "hashbrown 0.17.1",
+ "thiserror 2.0.20",
 ]
 
 [[package]]
@@ -2631,7 +2660,7 @@ name = "design"
 version = "0.1.0"
 source = "git+duck://duckpond-725bcad1/forge/programs?rev=2652ac26ce321dc9f90ce7c588345d44ec232cf9#2652ac26ce321dc9f90ce7c588345d44ec232cf9"
 dependencies = [
- "abi",
+ "abi 0.1.0 (git+duck://duckpond-725bcad1/forge/core?rev=26e49bb9202c7ea09a037d340dc394a5927c6c36)",
  "sha2 0.10.9",
 ]
 
@@ -2733,7 +2762,7 @@ dependencies = [
  "libc",
  "option-ext",
  "redox_users 0.5.3",
- "windows-sys 0.60.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -2831,7 +2860,7 @@ name = "ducklink"
 version = "0.1.0"
 source = "git+duck://duckpond-725bcad1/forge/programs?rev=2652ac26ce321dc9f90ce7c588345d44ec232cf9#2652ac26ce321dc9f90ce7c588345d44ec232cf9"
 dependencies = [
- "abi",
+ "abi 0.1.0 (git+duck://duckpond-725bcad1/forge/core?rev=26e49bb9202c7ea09a037d340dc394a5927c6c36)",
  "program",
 ]
 
@@ -2854,7 +2883,7 @@ dependencies = [
 name = "ducktape-app"
 version = "0.1.0"
 dependencies = [
- "abi",
+ "abi 0.1.0 (git+duck://duckpond-725bcad1/forge/core?rev=26e49bb9202c7ea09a037d340dc394a5927c6c36)",
  "apple-native-keyring-store",
  "base64 0.22.1",
  "block2 0.5.1",
@@ -2881,7 +2910,7 @@ dependencies = [
  "identity",
  "image",
  "keyring-core",
- "keyscheme",
+ "keyscheme 0.1.0 (git+duck://duckpond-725bcad1/forge/core?rev=26e49bb9202c7ea09a037d340dc394a5927c6c36)",
  "keystore",
  "libc",
  "mach2",
@@ -3035,7 +3064,7 @@ source = "git+duck://duckpond-725bcad1/forge/core?rev=26e49bb9202c7ea09a037d340d
 name = "ducktape-host"
 version = "0.1.0"
 dependencies = [
- "abi",
+ "abi 0.1.0 (git+duck://duckpond-725bcad1/forge/core?rev=26e49bb9202c7ea09a037d340dc394a5927c6c36)",
  "async-channel",
  "base64 0.22.1",
  "blob",
@@ -3062,8 +3091,9 @@ dependencies = [
  "gpui-pre-wgpu",
  "identity",
  "image",
- "keyscheme",
+ "keyscheme 0.1.0 (git+duck://duckpond-725bcad1/forge/core?rev=26e49bb9202c7ea09a037d340dc394a5927c6c36)",
  "libc",
+ "light",
  "live-wire",
  "memmap2",
  "node-seal",
@@ -3146,7 +3176,7 @@ dependencies = [
 name = "ducktape-phone"
 version = "0.1.0"
 dependencies = [
- "abi",
+ "abi 0.1.0 (git+duck://duckpond-725bcad1/forge/core?rev=26e49bb9202c7ea09a037d340dc394a5927c6c36)",
  "android-activity",
  "async-channel",
  "commonware-utils",
@@ -3235,7 +3265,7 @@ dependencies = [
 name = "ducktape-web-shell"
 version = "0.1.0"
 dependencies = [
- "abi",
+ "abi 0.1.0 (git+duck://duckpond-725bcad1/forge/core?rev=26e49bb9202c7ea09a037d340dc394a5927c6c36)",
  "commonware-codec",
  "commonware-cryptography",
  "commonware-utils",
@@ -3572,7 +3602,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.60.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -3715,7 +3745,7 @@ name = "files"
 version = "0.1.0"
 source = "git+duck://duckpond-725bcad1/forge/programs?rev=2652ac26ce321dc9f90ce7c588345d44ec232cf9#2652ac26ce321dc9f90ce7c588345d44ec232cf9"
 dependencies = [
- "abi",
+ "abi 0.1.0 (git+duck://duckpond-725bcad1/forge/core?rev=26e49bb9202c7ea09a037d340dc394a5927c6c36)",
  "access",
  "borsh",
  "describe",
@@ -5309,7 +5339,7 @@ name = "halo"
 version = "0.1.0"
 source = "git+duck://duckpond-725bcad1/forge/programs?rev=2652ac26ce321dc9f90ce7c588345d44ec232cf9#2652ac26ce321dc9f90ce7c588345d44ec232cf9"
 dependencies = [
- "abi",
+ "abi 0.1.0 (git+duck://duckpond-725bcad1/forge/core?rev=26e49bb9202c7ea09a037d340dc394a5927c6c36)",
  "describe",
  "program",
  "store",
@@ -5719,7 +5749,7 @@ name = "identity"
 version = "0.1.0"
 source = "git+duck://duckpond-725bcad1/forge/programs?rev=2652ac26ce321dc9f90ce7c588345d44ec232cf9#2652ac26ce321dc9f90ce7c588345d44ec232cf9"
 dependencies = [
- "abi",
+ "abi 0.1.0 (git+duck://duckpond-725bcad1/forge/core?rev=26e49bb9202c7ea09a037d340dc394a5927c6c36)",
  "access",
  "borsh",
  "describe",
@@ -6153,7 +6183,27 @@ name = "keyscheme"
 version = "0.1.0"
 source = "git+duck://duckpond-725bcad1/forge/core?rev=26e49bb9202c7ea09a037d340dc394a5927c6c36#26e49bb9202c7ea09a037d340dc394a5927c6c36"
 dependencies = [
- "abi",
+ "abi 0.1.0 (git+duck://duckpond-725bcad1/forge/core?rev=26e49bb9202c7ea09a037d340dc394a5927c6c36)",
+ "base64 0.22.1",
+ "borsh",
+ "commonware-codec",
+ "commonware-cryptography",
+ "commonware-utils",
+ "ed25519-dalek",
+ "k256",
+ "p256 0.13.2",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sha3",
+]
+
+[[package]]
+name = "keyscheme"
+version = "0.1.0"
+source = "git+duck://duckpond-725bcad1/forge/core?rev=683c274452217851968a41a0967384c03b5a6721#683c274452217851968a41a0967384c03b5a6721"
+dependencies = [
+ "abi 0.1.0 (git+duck://duckpond-725bcad1/forge/core?rev=683c274452217851968a41a0967384c03b5a6721)",
  "base64 0.22.1",
  "borsh",
  "commonware-codec",
@@ -6320,6 +6370,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "light"
+version = "0.1.0"
+source = "git+duck://duckpond-725bcad1/forge/core?rev=683c274452217851968a41a0967384c03b5a6721#683c274452217851968a41a0967384c03b5a6721"
+dependencies = [
+ "abi 0.1.0 (git+duck://duckpond-725bcad1/forge/core?rev=683c274452217851968a41a0967384c03b5a6721)",
+ "borsh",
+ "commonware-codec",
+ "commonware-cryptography",
+ "commonware-storage",
+ "keyscheme 0.1.0 (git+duck://duckpond-725bcad1/forge/core?rev=683c274452217851968a41a0967384c03b5a6721)",
+ "thiserror 2.0.20",
+]
+
+[[package]]
 name = "linebender_resource_handle"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6360,7 +6424,7 @@ name = "live-wire"
 version = "0.1.0"
 source = "git+duck://duckpond-725bcad1/forge/core?rev=26e49bb9202c7ea09a037d340dc394a5927c6c36#26e49bb9202c7ea09a037d340dc394a5927c6c36"
 dependencies = [
- "abi",
+ "abi 0.1.0 (git+duck://duckpond-725bcad1/forge/core?rev=26e49bb9202c7ea09a037d340dc394a5927c6c36)",
  "borsh",
 ]
 
@@ -6830,7 +6894,7 @@ dependencies = [
 name = "noded-client"
 version = "0.1.0"
 dependencies = [
- "abi",
+ "abi 0.1.0 (git+duck://duckpond-725bcad1/forge/core?rev=26e49bb9202c7ea09a037d340dc394a5927c6c36)",
  "base64 0.22.1",
  "borsh",
  "bytes",
@@ -6953,7 +7017,7 @@ version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
- "windows-sys 0.60.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -7727,7 +7791,7 @@ name = "ownership"
 version = "0.1.0"
 source = "git+duck://duckpond-725bcad1/forge/programs?rev=2652ac26ce321dc9f90ce7c588345d44ec232cf9#2652ac26ce321dc9f90ce7c588345d44ec232cf9"
 dependencies = [
- "abi",
+ "abi 0.1.0 (git+duck://duckpond-725bcad1/forge/core?rev=26e49bb9202c7ea09a037d340dc394a5927c6c36)",
  "access",
  "borsh",
  "describe",
@@ -8298,7 +8362,7 @@ name = "program"
 version = "0.1.0"
 source = "git+duck://duckpond-725bcad1/forge/programs?rev=2652ac26ce321dc9f90ce7c588345d44ec232cf9#2652ac26ce321dc9f90ce7c588345d44ec232cf9"
 dependencies = [
- "abi",
+ "abi 0.1.0 (git+duck://duckpond-725bcad1/forge/core?rev=26e49bb9202c7ea09a037d340dc394a5927c6c36)",
  "blob",
  "borsh",
  "error",
@@ -8322,7 +8386,7 @@ name = "programs"
 version = "0.1.0"
 source = "git+duck://duckpond-725bcad1/forge/programs?rev=2652ac26ce321dc9f90ce7c588345d44ec232cf9#2652ac26ce321dc9f90ce7c588345d44ec232cf9"
 dependencies = [
- "abi",
+ "abi 0.1.0 (git+duck://duckpond-725bcad1/forge/core?rev=26e49bb9202c7ea09a037d340dc394a5927c6c36)",
  "blob",
  "borsh",
  "describe",
@@ -8428,7 +8492,7 @@ dependencies = [
 name = "pushd"
 version = "0.1.0"
 dependencies = [
- "abi",
+ "abi 0.1.0 (git+duck://duckpond-725bcad1/forge/core?rev=26e49bb9202c7ea09a037d340dc394a5927c6c36)",
  "base64 0.22.1",
  "commonware-codec",
  "commonware-cryptography",
@@ -8544,7 +8608,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.60.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -9235,7 +9299,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.60.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -10071,7 +10135,7 @@ name = "store"
 version = "0.1.0"
 source = "git+duck://duckpond-725bcad1/forge/programs?rev=2652ac26ce321dc9f90ce7c588345d44ec232cf9#2652ac26ce321dc9f90ce7c588345d44ec232cf9"
 dependencies = [
- "abi",
+ "abi 0.1.0 (git+duck://duckpond-725bcad1/forge/core?rev=26e49bb9202c7ea09a037d340dc394a5927c6c36)",
  "borsh",
  "program",
  "serde",
@@ -10604,7 +10668,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.60.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -11459,7 +11523,7 @@ name = "valset"
 version = "0.1.0"
 source = "git+duck://duckpond-725bcad1/forge/programs?rev=2652ac26ce321dc9f90ce7c588345d44ec232cf9#2652ac26ce321dc9f90ce7c588345d44ec232cf9"
 dependencies = [
- "abi",
+ "abi 0.1.0 (git+duck://duckpond-725bcad1/forge/core?rev=26e49bb9202c7ea09a037d340dc394a5927c6c36)",
  "borsh",
  "describe",
  "halo",
@@ -12464,7 +12528,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.60.2",
+ "windows-sys 0.48.0",
 ]
 
 [[package]]

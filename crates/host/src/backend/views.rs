@@ -109,6 +109,7 @@ pub async fn listed(
         network,
         misspelled.into_iter().map(|program| program.name).collect(),
     );
+    let roster = super::light::proven(client, roster).await?;
     Ok((height, roster))
 }
 

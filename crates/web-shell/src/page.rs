@@ -67,9 +67,11 @@ fn renderer() -> gpui_kit::web::WebBackendPreference {
 
 async fn boot() {
     let setup = crate::node::setup_asked();
+    let config = crate::node::configured().await;
+    crate::node::trust(config.as_ref());
     let node = match setup {
         Some(_) => crate::node::origin(),
-        None => crate::node::choose().await,
+        None => crate::node::choose(config.as_ref()).await,
     };
     let disk = kept_files().await;
     let path = crate::node::page()

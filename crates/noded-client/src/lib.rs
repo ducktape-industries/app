@@ -385,6 +385,10 @@ impl Client {
         answered(self.http.post_stream(&self.url(route::BLOB_PUT), body)).await
     }
 
+    pub async fn prove<B: BorshSerialize, T: BorshDeserialize>(&self, asked: &B) -> Result<T> {
+        self.post(route::PROVE, asked).await
+    }
+
     pub async fn blocks(&self, page: &Blocks) -> Result<Page> {
         self.post(route::BLOCKS, page).await
     }

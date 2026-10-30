@@ -97,6 +97,7 @@ sha2.workspace = true
 identity.workspace = true
 # a passkey's answer read and checked, and the frame it signs (`backend/passkey.rs`)
 keyscheme = { git = "duck://duckpond-725bcad1/forge/core", rev = "26e49bb9202c7ea09a037d340dc394a5927c6c36", package = "keyscheme" }
+light = { git = "duck://duckpond-725bcad1/forge/core", rev = "683c274452217851968a41a0967384c03b5a6721", package = "light" }
 base64.workspace = true
 # The roster's full query surface: its programs and its view-only entries.
 blob.workspace = true

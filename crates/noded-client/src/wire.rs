@@ -37,6 +37,7 @@ pub mod route {
     pub const CHANGES: &str = "/v1/changes";
     pub const HEADS: &str = "/v1/heads";
     pub const BLOCKS: &str = "/v1/blocks";
+    pub const PROVE: &str = "/v1/prove";
     pub const BLOCK: &str = "/v1/block";
     pub const TX: &str = "/v1/tx";
     pub const BLOCK_FACTS: &str = "/v1/blocks/facts";
