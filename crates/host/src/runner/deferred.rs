@@ -28,6 +28,7 @@ struct Held {
     holding: bool,
     dying: bool,
     answers: VecDeque<(Landing, Landed, Option<Dead>)>,
+    ticked: Vec<Vec<u8>>,
 }
 
 impl Pump {
@@ -57,6 +58,11 @@ impl Pump {
                 shown.split('(').next().unwrap_or_default().to_owned()
             })
             .collect()
+    }
+
+    /// The events each tick was begun with since the last read, oldest first.
+    pub fn ticked(&self) -> Vec<Vec<u8>> {
+        std::mem::take(&mut self.lock().ticked)
     }
 
     /// How many answers wait.
@@ -220,6 +226,7 @@ impl ViewInstance for DeferredInstance {
     }
 
     fn begin_tick(&mut self, events: Vec<u8>) {
+        self.pump.lock().ticked.push(events.clone());
         self.call(|inner| inner.begin_tick(events));
     }
 

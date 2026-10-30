@@ -3145,3 +3145,53 @@ fn the_first_unlock_and_the_same_key_restart_nothing(cx: &mut TestAppContext) {
         "the same key restarted the view"
     );
 }
+
+/// A phone's page dies under a tick after a snapshot was kept: the new
+/// page is restored from the snapshot, which holds none of the host's
+/// facts, so the first tick replayed on it tells them, and its frames
+/// draw for a finger, as the dead page's did.
+#[gpui_kit::test]
+fn a_page_revived_from_a_kept_snapshot_hears_the_hosts_facts_first(cx: &mut TestAppContext) {
+    use super::first_frame_tests::frames_wat;
+    const PROGRAM: &str = "deferred-keep-facts";
+    crate::contract::testing::snapshot_every_for_test(Some(Duration::from_secs(3600)));
+    crate::contract::testing::touch_first_for_test(true);
+    let runner = DeferredRunner::default();
+    let pump = runner.pump.clone();
+    let runner: Arc<dyn ViewRunner> = Arc::new(runner);
+    let code = crate::runtime::view::prepared_on_for_test(&runner, frames_wat(&five_trees()));
+    crate::runtime::seat_code_on_for_test(&runner, PROGRAM, 320, code);
+    let (seat, _, mut native) = open(cx, PROGRAM, false);
+    draw_now(&mut native);
+    subscribe_props(&seat, &native);
+    nudge(&seat, b"a", &mut native);
+    draw_now(&mut native);
+    crate::contract::testing::snapshot_every_for_test(Some(Duration::ZERO));
+    native.update(|_, cx| seat.update(cx, |seat, cx| seat.turn(cx)));
+    native.run_until_parked();
+    crate::contract::testing::snapshot_every_for_test(Some(Duration::from_secs(3600)));
+    nudge(&seat, b"b", &mut native);
+    draw_now(&mut native);
+    pump.ticked();
+    pump.hold();
+    nudge(&seat, b"c", &mut native);
+    assert_eq!(pump.held_kinds(), ["Frame"]);
+    assert_eq!(pump.ticked().len(), 1);
+    assert_eq!(pump.die(), 1);
+    native.run_until_parked();
+    crate::contract::testing::touch_first_for_test(false);
+    crate::contract::testing::snapshot_every_for_test(None);
+    let ticked = pump.ticked();
+    assert_eq!(ticked.len(), 2, "the kept tick and the one in flight");
+    let facts: Vec<wire::Event> = wire::decode(&ticked[0]).unwrap();
+    assert!(
+        facts.contains(&wire::Event::Pointer { touch: true }),
+        "the revived page was not told it is under a finger: {facts:?}"
+    );
+    assert!(facts.contains(&wire::Event::Theme { dark: false }));
+    assert!(
+        facts
+            .iter()
+            .any(|event| matches!(event, wire::Event::Viewport { .. }))
+    );
+}

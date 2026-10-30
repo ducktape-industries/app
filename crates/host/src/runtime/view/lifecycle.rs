@@ -387,7 +387,7 @@ impl View {
         alive: &Arc<()>,
         in_flight: bool,
     ) -> Result<async_channel::Receiver<Landed>, String> {
-        let (seat, runner, hash, kept) = {
+        let (seat, runner, hash, kept, facts) = {
             let mut locked = lock(mounted);
             let view = drawn(&mut locked, alive).map_err(|failure| failure.to_string())?;
             let kept = view.kept.clone().ok_or("no replay is kept")?;
@@ -396,14 +396,23 @@ impl View {
                 view.runner.clone(),
                 view.running.code_hash(),
                 kept,
+                view.facts(),
             )
         };
+        let mut batches = kept.batches.clone();
+        let mut untold = Vec::new();
+        if kept.snapshot.is_some() {
+            match batches.first_mut() {
+                Some(first) => *first = told_first(facts, first)?,
+                None => untold = facts,
+            }
+        }
         let (replayed, last) = match in_flight {
             true => {
-                let (last, replayed) = kept.batches.split_last().ok_or("no tick to replay")?;
+                let (last, replayed) = batches.split_last().ok_or("no tick to replay")?;
                 (replayed, Some(last))
             }
-            false => (&kept.batches[..], None),
+            false => (&batches[..], None),
         };
         let mut tries = 0;
         let (running, landing) = loop {
@@ -427,6 +436,8 @@ impl View {
         let view = drawn(&mut locked, alive).map_err(|failure| failure.to_string())?;
         std::mem::replace(&mut view.running, running).stop();
         view.landing = landing.clone();
+        untold.append(&mut view.pending);
+        view.pending = untold;
         if let Some(last) = last {
             view.running.begin_tick(last.clone());
         }
@@ -505,6 +516,33 @@ impl View {
                 .zip(self.rem_sent)
                 .map(|((width, height), rem)| (width, height, rem)),
         }
+    }
+
+    fn facts(&self) -> Vec<wire::Event> {
+        if self.notifier {
+            return Vec::new();
+        }
+        let Ambient {
+            theme_dark,
+            touch,
+            viewport,
+        } = self.ambient();
+        let level = super::level(&self.wire);
+        theme_dark
+            .map(|dark| wire::Event::Theme { dark })
+            .into_iter()
+            .chain(touch.map(|touch| wire::Event::Pointer { touch }))
+            .chain(viewport.map(|(width, height, rem)| wire::Event::Viewport {
+                width,
+                height,
+                rem,
+            }))
+            .chain(
+                self.offset_sent
+                    .map(|minutes| wire::Event::Offset { minutes }),
+            )
+            .filter(|event| event.level() <= level)
+            .collect()
     }
 
     /// A replacement hears the host's facts before its first frame, so the
@@ -1301,6 +1339,13 @@ fn now<T>(call: impl std::future::Future<Output = Result<T, String>>) -> Result<
 /// desktop's `Preload::Compile`) rather than being seated and inited.
 fn preload_compiles() -> bool {
     crate::contract::os().limits().preload == crate::contract::Preload::Compile
+}
+
+/// `batch` with the host's `facts` ahead of its own events: a snapshot
+/// holds none of them, so the first tick replayed after it tells them.
+fn told_first(mut facts: Vec<wire::Event>, batch: &[u8]) -> Result<Vec<u8>, String> {
+    facts.extend(wire::decode::<Vec<wire::Event>>(batch)?);
+    Ok(wire::encode(&facts))
 }
 
 /// `running`, a new instance, started from `kept`'s snapshot (or inited)
