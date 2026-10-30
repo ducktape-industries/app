@@ -132,6 +132,10 @@ pub trait OsServices: Send + Sync + 'static {
     fn artifacts(&self) -> Option<&dyn Artifacts> {
         None
     }
+    /// The shell's passkey touch; `None`, the default, where it runs none.
+    fn passkeys(&self) -> Option<&dyn Passkeys> {
+        None
+    }
     /// The process's memory as the OS counts it, and with `regions` its
     /// breakdown by region; `None` where the shell reads none.
     fn memory(&self, _regions: bool) -> Option<crate::memory::OsMemory> {
@@ -196,6 +200,16 @@ pub trait Files: Send + Sync {
 pub trait Artifacts: Send + Sync {
     /// Shows the page at `address` until the person goes back.
     fn show(&self, address: &str);
+}
+
+/// A shell's passkey touch ([`OsServices::passkeys`]): one WebAuthn ceremony on the auth page's RP ID a call
+/// (`backend::passkey` chains them into its flows).
+pub trait Passkeys: Send + Sync {
+    /// Runs `touch`, answering what the passkey gave, or why it gave nothing as a sentence for the person.
+    fn touch(
+        &self,
+        touch: crate::backend::passkey::Touch,
+    ) -> rt::Fut<'static, Result<crate::backend::passkey::Answer, String>>;
 }
 
 /// Where the host keeps files. `cache` the OS may purge; `config` and

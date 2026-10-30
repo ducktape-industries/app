@@ -6,6 +6,7 @@ use super::super::{WindowKey, WindowKind};
 use super::tests::{active, desk_of, programs, session};
 use super::{Account, AccountStep, Entities, Screen, Slice};
 use crate::backend;
+use crate::shell::passkey;
 use crate::shell::sign_in;
 use crate::ui::layout::{EMPTY, HELP};
 use gpui_kit::{Bounds, Entity, TestAppContext, point, px, size};
@@ -277,20 +278,20 @@ fn every_onboarding_transition(cx: &mut TestAppContext) {
         (
             "passkey unnamed",
             account_step,
-            |a, cx| sign_in::passkey_create(a, " ".into(), cx),
+            |a, cx| passkey::create(a, " ".into(), cx),
             "Account",
         ),
         (
             "passkey create",
             account_step,
-            |a, cx| sign_in::passkey_create(a, "ada".into(), cx),
+            |a, cx| passkey::create(a, "ada".into(), cx),
             "Account/passkey",
         ),
         (
             "passkey done",
             account_step,
             |a, cx| {
-                sign_in::passkey_create(a, "ada".into(), cx);
+                passkey::create(a, "ada".into(), cx);
                 a.passkey_done("ab".into(), cx)
             },
             "Desk",
@@ -305,7 +306,7 @@ fn every_onboarding_transition(cx: &mut TestAppContext) {
             "passkey failed",
             account_step,
             |a, cx| {
-                sign_in::passkey_create(a, "ada".into(), cx);
+                passkey::create(a, "ada".into(), cx);
                 a.passkey_failed("no".into(), cx)
             },
             "Account",
@@ -314,7 +315,7 @@ fn every_onboarding_transition(cx: &mut TestAppContext) {
             "passkey cancelled",
             account_step,
             |a, cx| {
-                sign_in::passkey_create(a, "ada".into(), cx);
+                passkey::create(a, "ada".into(), cx);
                 a.passkey_cancel(cx)
             },
             "Account",

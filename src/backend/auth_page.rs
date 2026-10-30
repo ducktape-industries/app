@@ -1,135 +1,32 @@
-//! The WebAuthn ceremony, run for the app by the auth page in the system
-//! browser: the request rides the page URL's fragment, the answer comes
-//! back as a form POST to the loopback listener (the only place the page
-//! sends it). One [`ceremony`] is one touch; the flows in `passkey` chain
-//! them. The page and its contract live in `ducktape-industries/auth` (its
-//! README).
+//! The desktop's passkey touch: the auth page in the system browser, asked in its URL's fragment and answered by a
+//! form POST to the loopback listener, the only place the page sends it (ducktape-industries/auth README).
 
-use base64::Engine as _;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
-use keyscheme::KeyScheme;
+use ducktape_host::backend::auth_page;
+use ducktape_host::backend::passkey::{Answer, Touch};
+use ducktape_host::contract::Passkeys;
 use noded_client::relay::url_encode;
 
 use super::loopback::Listener;
 
-#[cfg(test)]
-use ducktape_host::backend::AUTH_PAGE;
-use ducktape_host::backend::auth_page;
+/// The auth page in the system browser, one page a touch.
+pub(crate) struct AuthPage;
 
-pub(super) enum Request {
-    Create {
-        user: [u8; 40],
-        name: String,
-    },
-    Get {
-        challenge: [u8; 32],
-        step: &'static str,
-    },
-}
-
-pub(super) fn request_url(page: &str, request: &Request, callback: &str) -> String {
-    let fields = match request {
-        Request::Create { user, name } => format!(
-            "op=create&challenge={}&user={}&name={}&step=1/2",
-            B64.encode(rand::random::<[u8; 32]>()),
-            B64.encode(user),
-            url_encode(name)
-        ),
-        Request::Get { challenge, step } => {
-            format!("op=get&challenge={}&step={step}", B64.encode(challenge))
-        }
-    };
-    format!("{page}#{fields}&cb={}", url_encode(callback))
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum Outcome {
-    Created(Vec<u8>),
-    Asserted(Assertion),
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub(super) struct Assertion {
-    authenticator_data: Vec<u8>,
-    client_data_json: Vec<u8>,
-    signature: Vec<u8>,
-    pub(super) user_handle: Option<Vec<u8>>,
-}
-
-impl Assertion {
-    pub(super) fn proof(&self) -> Vec<u8> {
-        keyscheme::webauthn_proof(
-            &self.authenticator_data,
-            &self.client_data_json,
-            &self.signature,
-        )
+impl Passkeys for AuthPage {
+    fn touch(&self, touch: Touch) -> rt::Fut<'static, Result<Answer, String>> {
+        Box::pin(ceremony(touch))
     }
 }
 
-pub(super) fn parse_result(json: &str) -> Result<Outcome, String> {
-    let value: serde_json::Value = serde_json::from_str(json)
-        .map_err(|_| "The browser sent back something unreadable. Try again.".to_string())?;
-    if let Some(error) = value["error"].as_str() {
-        return Err(ceremony_error(error));
-    }
-    let binary = |field: &str| {
-        value[field]
-            .as_str()
-            .and_then(|text| B64.decode(text).ok())
-            .ok_or_else(|| format!("The browser's answer is missing {field}. Try again."))
-    };
-    match value["op"].as_str() {
-        Some("create") => {
-            let key = binary("publicKey")?;
-            match KeyScheme::Secp256r1.pubkey_wellformed(&key) {
-                true => Ok(Outcome::Created(key)),
-                false => Err("The browser returned a key Ducktape can't use.".into()),
-            }
-        }
-        Some("get") => Ok(Outcome::Asserted(Assertion {
-            authenticator_data: binary("authenticatorData")?,
-            client_data_json: binary("clientDataJSON")?,
-            signature: binary("signature")?,
-            user_handle: binary("userHandle").ok(),
-        })),
-        _ => Err("The browser's answer names no step. Try again.".into()),
-    }
+fn request_url(page: &str, touch: &Touch, callback: &str) -> String {
+    format!("{page}#{}&cb={}", touch.fragment(), url_encode(callback))
 }
 
-fn ceremony_error(name: &str) -> String {
-    match name {
-        "NotAllowedError" | "AbortError" => {
-            "The passkey step was cancelled or timed out. Try again.".into()
-        }
-        "InvalidStateError" => {
-            "That authenticator already holds a passkey for this account.".into()
-        }
-        "SecurityError" => "The browser refused a passkey on this page.".into(),
-        "NotSupportedError" => "This browser or authenticator doesn't support passkeys.".into(),
-        other => format!("The passkey step failed ({other}). Try again."),
-    }
-}
-
-pub(super) async fn created(request: Request) -> Result<Vec<u8>, String> {
-    match ceremony(request).await? {
-        Outcome::Created(key) => Ok(key),
-        Outcome::Asserted(_) => Err("The browser answered a different step. Try again.".into()),
-    }
-}
-
-pub(super) async fn asserted(challenge: [u8; 32], step: &'static str) -> Result<Assertion, String> {
-    match ceremony(Request::Get { challenge, step }).await? {
-        Outcome::Asserted(assertion) => Ok(assertion),
-        Outcome::Created(_) => Err("The browser answered a different step. Try again.".into()),
-    }
-}
-
-async fn ceremony(request: Request) -> Result<Outcome, String> {
+async fn ceremony(touch: Touch) -> Result<Answer, String> {
     let page = auth_page();
     let listener = Listener::bind(&page)
         .await
         .map_err(|error| format!("Couldn't listen for the browser: {error}"))?;
-    open_browser(&request_url(&page, &request, &listener.callback_url()))?;
+    open_browser(&request_url(&page, &touch, &listener.callback_url()))?;
     listener.wait().await
 }
 
@@ -161,18 +58,16 @@ pub(crate) fn on_open_url(open: fn(String)) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::passkey::{passkey_body, passkey_frame};
     use super::*;
-    use keyscheme::testkit;
-    use noded_client::wire::{FRAME_NAMESPACE, Tip};
-
-    const RP: &str = "auth.ducktape.industries";
+    use base64::Engine as _;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
+    use ducktape_host::backend::AUTH_PAGE;
 
     #[test]
     fn the_request_rides_the_fragment() {
         let url = request_url(
             AUTH_PAGE,
-            &Request::Get {
+            &Touch::Get {
                 challenge: [0xff; 32],
                 step: "2/2",
             },
@@ -187,7 +82,7 @@ mod tests {
         );
         let create = request_url(
             AUTH_PAGE,
-            &Request::Create {
+            &Touch::Create {
                 user: [1; 40],
                 name: "ada · testkit".into(),
             },
@@ -195,49 +90,5 @@ mod tests {
         );
         assert!(create.contains("&name=ada%20%C2%B7%20testkit&step=1/2&cb=cb"));
         assert!(create.contains(&format!("&user={}&", B64.encode([1; 40]))));
-    }
-
-    #[test]
-    fn a_page_error_reads_as_a_sentence() {
-        let error = parse_result(r#"{"op":"get","error":"NotAllowedError","message":"x"}"#);
-        assert_eq!(error, Err(ceremony_error("NotAllowedError")));
-        let short_key = format!(r#"{{"op":"create","publicKey":"{}"}}"#, B64.encode([2; 32]));
-        assert!(parse_result(&short_key).is_err());
-    }
-
-    #[test]
-    fn an_answer_that_fails_verification_is_refused() {
-        let bad_key = format!(r#"{{"op":"create","publicKey":"{}"}}"#, B64.encode([2; 32]));
-        let body = passkey_body(
-            &testkit::passkey_pubkey(&testkit::passkey(3)),
-            "testkit",
-            Tip {
-                height: 0,
-                id: [0; 32],
-            },
-            identity::PROGRAM,
-            vec![1],
-        );
-        let (authenticator_data, client_data_json, signature) = testkit::passkey_assertion_parts(
-            &testkit::passkey(4),
-            RP,
-            FRAME_NAMESPACE,
-            &body.preimage(),
-        );
-        let stranger = serde_json::json!({
-            "op": "get",
-            "authenticatorData": B64.encode(authenticator_data),
-            "clientDataJSON": B64.encode(client_data_json),
-            "signature": B64.encode(signature),
-        })
-        .to_string();
-        assert_eq!(
-            parse_result(&bad_key),
-            Err("The browser returned a key Ducktape can't use.".into())
-        );
-        let Ok(Outcome::Asserted(assertion)) = parse_result(&stranger) else {
-            panic!("an assertion");
-        };
-        assert!(passkey_frame(body, &assertion).is_none());
     }
 }

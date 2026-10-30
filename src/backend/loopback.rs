@@ -10,7 +10,7 @@ use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 
-use super::auth_page::{Outcome, parse_result};
+use ducktape_host::backend::passkey::Answer;
 
 pub(super) struct Listener {
     listener: TcpListener,
@@ -38,7 +38,7 @@ impl Listener {
         format!("http://127.0.0.1:{port}{}", self.path)
     }
 
-    pub(super) async fn wait(self) -> Result<Outcome, String> {
+    pub(super) async fn wait(self) -> Result<Answer, String> {
         let callback: Arc<Callback> = Arc::new(Callback {
             path: self.path,
             page: self.page,
@@ -63,7 +63,7 @@ struct Callback {
 }
 
 impl Callback {
-    async fn answer(self: Arc<Self>, mut stream: TcpStream) -> Option<Result<Outcome, String>> {
+    async fn answer(self: Arc<Self>, mut stream: TcpStream) -> Option<Result<Answer, String>> {
         let (method, path, body) = read_request(&mut stream).await.ok()?;
         let result = (path == self.path && method == "POST")
             .then(|| form_field(&body, "result"))
@@ -72,7 +72,7 @@ impl Callback {
             reply_without_body_and_close(&mut stream, "404 Not Found").await;
             return None;
         };
-        let outcome = parse_result(&result);
+        let outcome = Answer::of_page(&result);
         let screen = match outcome {
             Ok(_) => "done",
             Err(_) => "failed",
@@ -179,7 +179,7 @@ mod tests {
             .unwrap();
         assert_eq!(answer.status(), 303);
         assert_eq!(answer.headers()["location"], "https://auth.example/#done");
-        assert_eq!(waiting.await.unwrap(), Ok(Outcome::Created(key)));
+        assert_eq!(waiting.await.unwrap(), Ok(Answer::Created(key)));
     }
 
     fn no_redirects() -> reqwest::Client {
@@ -214,7 +214,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(answer.status(), 303);
-        assert_eq!(waiting.await.unwrap(), Ok(Outcome::Created(key)));
+        assert_eq!(waiting.await.unwrap(), Ok(Answer::Created(key)));
     }
 
     #[tokio::test]

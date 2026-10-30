@@ -21,11 +21,3 @@ pub(crate) fn phrase_check(account: &mut Account, _: [String; 3], cx: &mut Conte
 pub(crate) fn recover_submit(account: &mut Account, _: String, cx: &mut Context<Account>) {
     account.fail(BY_CODE, cx);
 }
-
-pub(crate) fn passkey_create(account: &mut Account, _: String, cx: &mut Context<Account>) {
-    account.fail(BY_CODE, cx);
-}
-
-pub(crate) fn passkey_sign_in(account: &mut Account, cx: &mut Context<Account>) {
-    account.fail(BY_CODE, cx);
-}

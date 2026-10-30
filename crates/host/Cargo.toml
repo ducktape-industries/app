@@ -95,6 +95,9 @@ design.workspace = true
 describe.workspace = true
 sha2.workspace = true
 identity.workspace = true
+# a passkey's answer read and checked, and the frame it signs (`backend/passkey.rs`)
+keyscheme = { git = "duck://duckpond-725bcad1/forge/core", rev = "26e49bb9202c7ea09a037d340dc394a5927c6c36", package = "keyscheme" }
+base64.workspace = true
 # The roster's full query surface: its programs and its view-only entries.
 blob.workspace = true
 # a notifier's answers and turn (`view_wire::notifier`); the tests' borsh too
@@ -174,6 +177,8 @@ tokio = { version = "1", features = ["net", "test-util"] }
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
 # the live tests' node: its key's verifier, as the handshake pins it
 keyscheme = { git = "duck://duckpond-725bcad1/forge/core", rev = "26e49bb9202c7ea09a037d340dc394a5927c6c36", package = "keyscheme", features = ["testkit"] }
+# the passkey tests' keys and signatures
+p256 = "0.13"
 # the consent card's words for a validators' vote
 valset = { git = "duck://duckpond-725bcad1/forge/programs", rev = "2652ac26ce321dc9f90ce7c588345d44ec232cf9", package = "valset" }
 # the tests' keys: commonware's ed25519, through noded-client's impl

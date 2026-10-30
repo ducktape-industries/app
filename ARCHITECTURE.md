@@ -47,7 +47,7 @@ What the app deliberately does not know:
 - **No user program by name.** Panes, tabs and labels come from the roster
   (`Roster::rail`), a tab's name and the icon it draws on a folded menu bar
   from the view's manifest. Two *system* programs are named, by role and
-  nothing else: the identity role (`backend/passkey.rs`, `backend/join.rs`:
+  nothing else: the identity role (the host's `backend/passkey.rs`, `backend/join.rs`:
   accounts and keys) and the programs role (`backend/views.rs`: the roster
   query; `shell/layers/chrome/menus.rs` and the phone's Account tab open
   its view), each at the id the node's `/v1/status` binds to the role
@@ -682,17 +682,23 @@ Connect ─► /v1/status ─► contract check ─► keyring::bind ─► devi
    `Account::resolved`). A key with an account goes to `Screen::Desk`; one
    without goes to `Screen::Account`, which offers:
    - **Create**: `create_submit(name)` (`identity::create_plain_account`)
-     or the passkey path: `passkey_create(name)` → `passkey::create_account`
-     opens the auth page (`AUTH_PAGE`, override `DUCKTAPE_AUTH_PAGE`) in the
-     system browser with the request in the URL fragment (and the touch's
-     `step`, `1/2`); the result comes back as a form POST to a one-shot
-     loopback `Listener`, which sends the browser on to the page's `#done`
-     (the page lives in `ducktape-industries/auth`). The identity
-     program assigns the account number; the passkey then `AddKey`s itself
-     with the device key's consent. The page answers only to loopback; a
-     passkey on a phone joins through the browser's own cross-device
-     sign-in. **Sign in with a passkey** (`passkey_sign_in` → `passkey::sign_in`): an existing
-     passkey asserts, then `AddKey`s this device's key to its account.
+     or the passkey path: `shell::passkey::create(name)` → the host's
+     `backend::passkey::create_account`, whose touches the shell runs
+     (`OsServices::passkeys`, a `Touch` answered by an `Answer`). The
+     desktop's (`backend/auth_page.rs`) opens the auth page (`AUTH_PAGE`,
+     override `DUCKTAPE_AUTH_PAGE`) in the system browser with the request
+     in the URL fragment (and the touch's `step`, `1/2`); the result comes
+     back as a form POST to a one-shot loopback `Listener`, which sends the
+     browser on to the page's `#done` (the page lives in
+     `ducktape-industries/auth`). The browser's (`crates/web-shell/src/os/passkeys.rs`)
+     runs WebAuthn in the page on the auth page's RP ID where the browser
+     takes related origins, else opens the auth page in a popup that answers
+     by `postMessage`. The identity program assigns the account number; the
+     passkey then `AddKey`s itself with the device key's consent. A passkey
+     on a phone joins through the browser's own cross-device sign-in.
+     **Sign in with a passkey** (`shell::passkey::sign_in` →
+     `backend::passkey::sign_in`): an existing passkey asserts, then
+     `AddKey`s this device's key to its account.
    - **Join from another device** (`backend/join.rs` over
      `noded_client::join`): `link_start` shows
      a Crockford code (`new_code`); `join_from_device` posts the request to
@@ -715,7 +721,7 @@ flows; `crates/host/src/session/node_tests.rs`, `account_tests.rs` walk them, th
 account's as one transition table); `shell/layers/launcher.rs`
 and `shell/layers/launcher/` (screens), `shell/layers/overlays/approve.rs`;
 `backend/session.rs`, `backend/device_key.rs`,
-`backend/passkey.rs`, `backend/join.rs` (the work).
+`crates/host/src/backend/passkey.rs`, `backend/auth_page.rs`, `backend/join.rs` (the work).
 
 ## 7. Accessibility and the AX test door
 

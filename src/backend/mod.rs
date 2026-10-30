@@ -1,8 +1,8 @@
 //! What crosses the process boundary and only the desktop runs, over the
 //! host core's shared half (`ducktape_host::backend`, re-exported whole):
 //! this device's per-network key in the OS store ([`device_key`]) and the
-//! key directory it falls back to ([`key_dir`]); a passkey ([`passkey`],
-//! through [`auth_page`] and [`loopback`]) and a recovery key
+//! key directory it falls back to ([`key_dir`]); a passkey's touch
+//! ([`auth_page`] through [`loopback`]) and a recovery key
 //! ([`recovery`]) onto an account; invites minted with the key of the node
 //! this machine runs ([`invite`]); the desktop's own directories
 //! ([`app_dirs`]: the platform rule behind `Dirs`); with feature `call`,
@@ -23,8 +23,6 @@ mod key_dir;
 mod loopback;
 #[cfg(all(feature = "call", target_os = "linux"))]
 pub(crate) mod openh264;
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) mod passkey;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod recovery;
 #[cfg(not(target_arch = "wasm32"))]

@@ -9,7 +9,7 @@
 
 use ducktape_host::contract::{
     Banners, Dirs, Inbound, KeyRefusal, KeyStorage, Limits, MintInvite, OsFacts, OsServices,
-    Preload, Secrets, Signal, SoftKeyboard,
+    Passkeys, Preload, Secrets, Signal, SoftKeyboard,
 };
 use ducktape_host::runtime::Answered;
 use ducktape_host::runtime::notify::{Click, Notice, Settings};
@@ -179,6 +179,10 @@ impl OsServices for DesktopOs {
 
     fn secrets(&self) -> Option<&dyn Secrets> {
         Some(&crate::backend::secrets::DesktopSecrets)
+    }
+
+    fn passkeys(&self) -> Option<&dyn Passkeys> {
+        Some(&crate::backend::auth_page::AuthPage)
     }
 
     fn reader(&self) -> Arc<dyn noded_client::Signer> {

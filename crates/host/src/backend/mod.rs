@@ -2,12 +2,12 @@
 //! node daemon's client is `noded_client` (`crates/noded-client`), shared
 //! with the phone; here is the one signing key held in memory and the
 //! frames it signs ([`session`]); the identity flows onto an account
-//! ([`identity`]) and joining it from another device ([`join`]); a view's
+//! ([`identity`]), joining it from another device ([`join`]) or with a passkey ([`passkey`]); a view's
 //! wasm out of its program's blob ([`views`]); prefs.json ([`prefs`]) and
 //! the recent-nodes list ([`endpoints`]); where the host keeps its files
 //! ([`dirs`], the shell's word). What only the desktop runs (this device's
-//! key in the OS store, the key directory, passkeys through the auth page
-//! and its loopback listener, recovery keys, invite minting with the node
+//! key in the OS store, the key directory, a passkey's touch through the auth
+//! page and its loopback listener, recovery keys, invite minting with the node
 //! this machine runs) stays in the desktop shell's `backend/`.
 
 pub mod app_log;
@@ -17,6 +17,7 @@ pub mod identity;
 pub mod join;
 #[cfg_attr(not(feature = "live-client"), allow(dead_code))]
 pub mod live;
+pub mod passkey;
 mod prefs;
 mod session;
 pub mod views;

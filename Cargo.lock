@@ -3037,6 +3037,7 @@ version = "0.1.0"
 dependencies = [
  "abi",
  "async-channel",
+ "base64 0.22.1",
  "blob",
  "blobs",
  "borsh",
@@ -3067,6 +3068,7 @@ dependencies = [
  "memmap2",
  "node-seal",
  "noded-client",
+ "p256 0.13.2",
  "program",
  "programs",
  "quinn",

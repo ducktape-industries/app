@@ -71,19 +71,14 @@ impl LauncherLayer {
                             Press::busy(busy),
                             &ink,
                         )),
-                        (!cfg!(target_arch = "wasm32")).then(|| {
-                            ink::button(
-                                "passkey-create",
-                                "Create with a passkey",
-                                Kind::Secondary,
-                                self.with_field(
-                                    &self.fields.name,
-                                    crate::shell::sign_in::passkey_create,
-                                ),
-                                busy,
-                                &ink,
-                            )
-                        }),
+                        Some(ink::button(
+                            "passkey-create",
+                            "Create with a passkey",
+                            Kind::Secondary,
+                            self.with_field(&self.fields.name, crate::shell::passkey::create),
+                            busy,
+                            &ink,
+                        )),
                         Some(link_running(
                             "create-account-later",
                             "Not now",
@@ -117,7 +112,7 @@ impl LauncherLayer {
                     false,
                     &ink,
                 )),
-                (!cfg!(target_arch = "wasm32")).then(|| {
+                Some(
                     div()
                         .flex()
                         .flex_wrap()
@@ -127,20 +122,29 @@ impl LauncherLayer {
                         .child(link_running(
                             "passkey-sign-in",
                             "a passkey",
-                            self.on_account(crate::shell::sign_in::passkey_sign_in),
+                            self.on_account(crate::shell::passkey::sign_in),
                             true,
                             &ink,
                         ))
-                        .child(ink::note("join-or", "or", ink.muted))
-                        .child(link_running(
-                            "recover",
-                            "a recovery key",
-                            self.on_account(Account::recover_show),
-                            true,
-                            &ink,
-                        ))
-                        .into_any_element()
-                }),
+                        .children(
+                            (!cfg!(target_arch = "wasm32"))
+                                .then(|| {
+                                    [
+                                        ink::note("join-or", "or", ink.muted).into_any_element(),
+                                        link_running(
+                                            "recover",
+                                            "a recovery key",
+                                            self.on_account(Account::recover_show),
+                                            true,
+                                            &ink,
+                                        ),
+                                    ]
+                                })
+                                .into_iter()
+                                .flatten(),
+                        )
+                        .into_any_element(),
+                ),
             ]
             .into_iter()
             .flatten(),

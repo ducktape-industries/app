@@ -122,9 +122,8 @@ design.workspace = true
 sha2.workspace = true
 # This device's key, kept by the OS (`backend/device_key.rs`): Keychain,
 # Credential Manager, Secret Service (over zbus, no libdbus to link).
-# The passkey lane (`backend/passkey.rs`): the verifier the node runs (to
-# pick which passkey signed and to frame its assertion), and the identity
-# program's own types, so a Create/AddKey/Consent is the program's bytes.
+# The verifier the node runs, and the identity program's own types, so a
+# Create/AddKey/Consent is the program's bytes.
 keyscheme = { git = "duck://duckpond-725bcad1/forge/core", rev = "26e49bb9202c7ea09a037d340dc394a5927c6c36", package = "keyscheme" }
 identity.workspace = true
 valset = { git = "duck://duckpond-725bcad1/forge/programs", rev = "2652ac26ce321dc9f90ce7c588345d44ec232cf9", package = "valset" }

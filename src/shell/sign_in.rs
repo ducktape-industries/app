@@ -1,7 +1,6 @@
 //! The desktop's own sign-in steps, driven through `Account`'s callbacks:
 //! the ones that need what only the desktop links (the key crate's
-//! password-locked files and mnemonics, the passkey ceremony in the
-//! browser). Each has the shape the launcher's fields call
+//! password-locked files and mnemonics). Each has the shape the launcher's fields call
 //! (`fn(&mut Account, [String,] &mut Context<Account>)`), beside
 //! `Account`'s own methods.
 
@@ -64,35 +63,4 @@ pub(crate) fn recover_submit(account: &mut Account, phrase: String, cx: &mut Con
         async move { backend::recovery::join_with_recovery_key(&client, &network, &phrase).await };
     let call = spawn_on_runtime(cx, work, |account, joined, cx| account.joined(joined, cx));
     account.begin_call(call, cx);
-}
-
-pub(crate) fn passkey_create(account: &mut Account, name: String, cx: &mut Context<Account>) {
-    passkey(account, Some(name), cx);
-}
-
-pub(crate) fn passkey_sign_in(account: &mut Account, cx: &mut Context<Account>) {
-    passkey(account, None, cx);
-}
-
-fn passkey(account: &mut Account, create: Option<String>, cx: &mut Context<Account>) {
-    let Some(name) = account.passkey_begin(create, cx) else {
-        return;
-    };
-    let (client, network, pubkey) = (
-        account.client(),
-        account.network().to_owned(),
-        account.get().signer_key.clone(),
-    );
-    let work = async move {
-        match &name {
-            Some(name) => backend::passkey::create_account(&client, &network, name).await,
-            None => backend::passkey::sign_in(&client, &network).await,
-        }
-        .map(|()| pubkey)
-    };
-    let ceremony = spawn_on_runtime(cx, work, |account, joined, cx| match joined {
-        Ok(pubkey) => account.passkey_done(pubkey, cx),
-        Err(error) => account.passkey_failed(error, cx),
-    });
-    account.hold_passkey(ceremony);
 }
