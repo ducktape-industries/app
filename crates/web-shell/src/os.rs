@@ -127,7 +127,7 @@ impl OsServices for WebOs {
             touch_first: touch_is_the_primary_pointer(),
             device_label: "Browser",
             device_noun: "browser",
-            one_layout: false,
+            one_layout: touch_is_the_primary_pointer(),
             floats: false,
             motion: ducktape_host::motion::IOS,
             os_asks_notices: true,

@@ -27,18 +27,23 @@ pub fn hear(inbound: Inbound) {
     let _ = INBOUND.set(inbound);
 }
 
-pub fn ask_on_first_gesture() {
+fn permission() -> Option<NotificationPermission> {
     let page = crate::node::page();
-    let offered = js_sys::Reflect::has(page.as_ref(), &"Notification".into()).unwrap_or(false);
-    if !offered || Notification::permission() != NotificationPermission::Default {
+    js_sys::Reflect::has(page.as_ref(), &"Notification".into())
+        .unwrap_or(false)
+        .then(Notification::permission)
+}
+
+pub fn ask_on_first_gesture() {
+    if permission() != Some(NotificationPermission::Default) {
         return;
     }
-    let Some(document) = page.document() else {
+    let Some(document) = crate::node::page().document() else {
         return;
     };
     let asked = Cell::new(false);
     let ask = Closure::<dyn Fn()>::new(move || {
-        if !asked.replace(true) && Notification::permission() == NotificationPermission::Default {
+        if !asked.replace(true) && permission() == Some(NotificationPermission::Default) {
             let _ = Notification::request_permission();
         }
     });
@@ -59,8 +64,7 @@ pub struct WebBanners;
 
 impl Banners for WebBanners {
     fn post(&self, notice: &Notice, click: Option<Click>) -> bool {
-        let allowed = Notification::permission() == NotificationPermission::Granted;
-        if !allowed {
+        if permission() != Some(NotificationPermission::Granted) {
             return false;
         }
         let tag = format!("{}/{}", notice.chain, notice.os_id());
