@@ -3,9 +3,7 @@
 	auto_https off
 }
 
-:8080 {
-	root * /srv/web
-	header Cache-Control "no-cache"
+(page) {
 	@page {
 		not path /v1/* /config.json
 		file {path} /index.html
@@ -13,5 +11,16 @@
 	rewrite @page {file_match.relative}
 	file_server {
 		precompressed br gzip
+	}
+}
+
+:8080 {
+	root * /srv/web
+	header Cache-Control "no-cache"
+	handle_path /app/* {
+		import page
+	}
+	handle {
+		import page
 	}
 }

@@ -13,6 +13,8 @@ use wasm_bindgen::prelude::*;
 
 const WEB_SYSTEM_UI_FACE: &[u8] = include_bytes!("../../../assets/fonts/IBMPlexSans-Regular.ttf");
 
+const PAGE_PATH: &str = "/app";
+
 thread_local! {
     static APP: RefCell<Option<ApplicationHandle>> = const { RefCell::new(None) };
 }
@@ -181,7 +183,10 @@ fn set_up_by_the_link(shared: &Shared, node: String, code: String, cx: &mut App)
 }
 
 fn opened_by(path: &str) -> Vec<String> {
-    match path.trim_matches('/') {
+    let under_the_page = path
+        .strip_prefix(PAGE_PATH)
+        .filter(|link| link.is_empty() || link.starts_with('/'));
+    match under_the_page.unwrap_or(path).trim_matches('/') {
         "" => Vec::new(),
         path => vec![format!("duck://{path}")],
     }
@@ -192,6 +197,21 @@ mod tests {
     use wasm_bindgen::JsCast as _;
     use wasm_bindgen::prelude::Closure;
     use wasm_bindgen_test::wasm_bindgen_test;
+
+    #[wasm_bindgen_test]
+    fn the_path_after_app_is_the_duck_link_it_opens() {
+        assert_eq!(
+            super::opened_by("/app/duckpond-725bcad1/chat/room/7"),
+            vec!["duck://duckpond-725bcad1/chat/room/7".to_owned()]
+        );
+        assert!(super::opened_by("/app").is_empty());
+        assert!(super::opened_by("/app/").is_empty());
+        assert!(super::opened_by("/").is_empty());
+        assert_eq!(
+            super::opened_by("/apple-7/chat"),
+            vec!["duck://apple-7/chat".to_owned()]
+        );
+    }
 
     #[wasm_bindgen_test]
     fn a_stopped_page_says_why_on_screen() {
