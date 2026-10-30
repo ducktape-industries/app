@@ -848,6 +848,10 @@ impl Banners for Push {
         if needs_the_person {
             self.waiting_on_you_came(notice, now);
         }
+        if notice.kind == NoticeKind::Notice && self.desks.paused(self.account, now) {
+            tracing::info!(target: "pushd", account = self.account, tag = notice.tag, "held: paused");
+            return false;
+        }
         if self.desks.to_focused(self.account, notice) {
             tracing::info!(target: "pushd", account = self.account, tag = notice.tag, to = "desk", "routed");
             return true;
@@ -1842,6 +1846,29 @@ mod tests {
         assert!(push.post(&notice, None));
         assert!(http.0.lock().unwrap().is_empty());
         assert!(heard.try_recv().unwrap().contains("\"notice\""));
+    }
+
+    #[test]
+    fn a_pause_holds_every_notice_from_the_phones_after_its_desk_left_until_it_ends() {
+        let (push, http) = push(&[("apns", "aa11")]);
+        let desks = Arc::new(Desks::default());
+        let push = push.with_desks(desks.clone());
+        let (down, _heard) = tokio::sync::mpsc::unbounded_channel();
+        let desk = desks.seat(2, "key9".into(), down);
+        let notice = Notice {
+            title: "ada".into(),
+            tag: "chat/#room".into(),
+            program: "chat".into(),
+            ..Notice::default()
+        };
+        let sent = |http: &Recorded| http.0.lock().unwrap().len();
+        desks.pause(2, u64::MAX);
+        desks.leave(desk);
+        assert!(!push.post(&notice, None));
+        assert_eq!(sent(&http), 0, "a phone rang through the pause");
+        desks.pause(2, 1);
+        assert!(push.post(&notice, None));
+        assert_eq!(sent(&http), 1, "a pause that ended held a notice");
     }
 
     #[test]

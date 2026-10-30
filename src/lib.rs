@@ -6,6 +6,7 @@
 use ducktape_host::ax;
 use ducktape_host::{a11y, fonts, perf, render, runtime};
 mod backend;
+mod clock;
 #[cfg(not(target_arch = "wasm32"))]
 mod os;
 #[cfg(not(target_arch = "wasm32"))]

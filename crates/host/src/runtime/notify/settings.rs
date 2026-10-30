@@ -14,6 +14,7 @@ pub(super) const NOTIFY_PREF: &str = "desktop_notifications";
 pub(super) const FRONT_PREF: &str = "notify_in_front";
 pub(super) const BURST_PREF: &str = "notify_burst";
 pub(super) const VIEWS_PREF: &str = "notify_views";
+pub(super) const PAUSE_PREF: &str = "notify_paused_until";
 
 /// The burst limits a person picks from, banners a minute per view.
 pub const BURSTS: [u32; 3] = [3, 6, 12];
@@ -119,6 +120,16 @@ fn edit(change: impl FnOnce(&mut serde_json::Value)) {
 
 pub fn save_banners(on: bool) {
     edit(|prefs| prefs[NOTIFY_PREF] = serde_json::json!(on));
+}
+
+pub(super) fn saved_pause() -> u64 {
+    read_prefs().unwrap_or_default()[PAUSE_PREF]
+        .as_u64()
+        .unwrap_or(0)
+}
+
+pub(super) fn save_pause(until: u64) {
+    edit(|prefs| prefs[PAUSE_PREF] = serde_json::json!(until));
 }
 
 pub fn save_in_front(show: bool) {

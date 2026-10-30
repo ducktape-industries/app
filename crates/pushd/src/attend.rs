@@ -70,6 +70,7 @@ struct Desk {
 #[derive(Default)]
 pub struct Desks {
     desks: Mutex<Vec<Desk>>,
+    paused: Mutex<HashMap<u64, u64>>,
     next: AtomicU64,
     moved: AtomicBool,
 }
@@ -99,6 +100,25 @@ impl Desks {
     pub fn leave(&self, id: u64) {
         self.desks().retain(|desk| desk.id != id);
         self.moved.store(true, Ordering::SeqCst);
+    }
+
+    pub fn pause(&self, account: u64, until: u64) {
+        let mut paused = self
+            .paused
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match until {
+            0 => paused.remove(&account),
+            until => paused.insert(account, until),
+        };
+    }
+
+    pub fn paused(&self, account: u64, now: u64) -> bool {
+        self.paused
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(&account)
+            .is_some_and(|&until| until > now)
     }
 
     /// Desk `id` came to the front, or left it.
@@ -220,6 +240,8 @@ async fn served(stream: UnixStream, desks: Arc<Desks>, withdraw: Withdraw) {
                 let _ = tokio::task::spawn_blocking(move || withdraw(account, tag)).await;
             }
             (Ok(Up::Focused(_)), None) => {}
+            (Ok(Up::Paused { until }), Some(_)) => desks.pause(opened.account, until),
+            (Ok(Up::Paused { .. }), None) => {}
             (Err(error), _) => tracing::debug!(target: "pushd", %error, "not a desk's line"),
         }
     }

@@ -99,7 +99,7 @@ the core free of every shell, OS and key crate.
 | `src/os.rs`, `src/backend/` (desktop) | the desktop's `OsServices` (`app_dirs`, the freedesktop / macOS banners, `invite`), `device_key`, `key_dir`, `passkey` through `auth_page` and `loopback`, `recovery`, `send` (`ducktape-app send`: one transaction from the terminal, signed with the device key) | same |
 | `a11y.rs` | role/name/keyboard/state helpers for shell and renderer, plus the class markers the AX door reads | window thread |
 | `ax.rs`, `ax/` | the AX test door: loopback HTTP over the AccessKit tree, its CLI client; built with the `ax-door` feature only | `ax-door` accept thread; answers on the window thread |
-| `fonts.rs`, `tray.rs` | bundled faces and fallback chains; the macOS status item (`Tray`, an entity observing `Session`, `Chain` and `Prefs`; a profile other than the default one names its network beside the icon) | window thread |
+| `fonts.rs`, `tray.rs`, `tray/`, `clock.rs` | bundled faces and fallback chains; the macOS status item (`Tray`, an entity observing the home network's `Session`, `Chain` and `Notifications`: a network row whose submenu switches, the three longest-waiting asks (centre rows still `waiting`) answered in place with the answers their notice offers, delivered as `notify.answered` to the program's seat (`Windows::answer_notice`; words through a native prompt), the rest under "N more", the three latest notifications with needs-action first, a mentions and DMs line, All notifications, Open, Pause notifications (`notify::pause`, told to the push server, which holds every device's notices while it lasts), Quit; a profile other than the default one names its network beside the icon); wall-clock words | window thread |
 
 Dependencies, top down (an arrow means "calls into"):
 
@@ -584,9 +584,10 @@ draws nothing.
   → `Windows::open_link`, from that pane. `Seats` holds `Windows` weakly.
 - **Start** (`shell/launch.rs::run`). Makes the entities over the app's
   roster and notification centre (`Entities::new`), the tray (`tray.rs`:
-  an entity observing `Session`, `Chain` and `Prefs`, drawn once at start;
-  its rows call `Windows::raise_console`, `Windows::quit` and
-  `Prefs::set_appearance`) and the console (`Windows::open(Console)`), then
+  an entity observing the home network's `Session`, `Chain` and
+  `Notifications`, drawn once at start; its picks go through
+  `tray::picked` to `Windows`, the notification centre and
+  `notify::pause`) and the console (`Windows::open(Console)`), then
   wires what arrives from outside: open-URL requests and the links a
   banner posts (`Windows::open_link`, `Windows::posted`), a later launch
   of this profile (`profile::Profile::serve`: `Windows::raise_console`,

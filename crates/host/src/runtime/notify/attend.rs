@@ -13,7 +13,7 @@
 //! try that is not taken waits for the next of the first two. While no
 //! connection is up, this device raises its own banners again.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use futures::{SinkExt as _, StreamExt as _};
@@ -28,6 +28,7 @@ use crate::push::{ATTEND_NAMESPACE, ATTEND_ROUTE, Attend, Carried, Down, Up};
 static IN_FRONT: AtomicBool = AtomicBool::new(false);
 static LOCKED: AtomicBool = AtomicBool::new(false);
 static FOCUSED: AtomicBool = AtomicBool::new(false);
+static PAUSED: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Default)]
 struct State {
@@ -70,6 +71,17 @@ pub fn start() {
 pub fn front(in_front: bool) {
     IN_FRONT.store(in_front, Ordering::SeqCst);
     presence_moved();
+}
+
+pub fn paused(until: u64) {
+    PAUSED.store(until, Ordering::SeqCst);
+    if let Some((_, up)) = &state().up {
+        let _ = up.send(Up::Paused { until });
+    }
+}
+
+fn standing_pause(until: u64, now: i64) -> Option<Up> {
+    (until > u64::try_from(now).unwrap_or(0)).then_some(Up::Paused { until })
 }
 
 /// The screen was locked, or unlocked: a locked desk is in front of no one.
@@ -200,6 +212,9 @@ async fn attend(wanted: &Signing, session: &mut watch::Receiver<Option<Vec<u8>>>
     tracing::info!(target: "ducktape::app", chain = wanted.chain, "the push server carries this desk's notices");
     let (up, mut ups) = mpsc::unbounded_channel();
     let _ = up.send(Up::Focused(FOCUSED.load(Ordering::SeqCst)));
+    if let Some(paused) = standing_pause(PAUSED.load(Ordering::SeqCst), wall()) {
+        let _ = up.send(paused);
+    }
     state().up = Some((wanted.chain.clone(), up));
     let ended = loop {
         tokio::select! {
@@ -286,5 +301,23 @@ mod tests {
         assert!(signing(&props(false, "ab", Some(15))).is_none());
         assert!(signing(&props(true, "", Some(15))).is_none());
         assert!(signing(&props(true, "ab", None)).is_none());
+    }
+
+    #[test]
+    fn an_attend_tells_only_a_pause_that_still_stands() {
+        assert_eq!(
+            super::standing_pause(0, 100),
+            None,
+            "a desk that never paused clears no one's pause"
+        );
+        assert_eq!(super::standing_pause(100, 100), None);
+        assert_eq!(
+            super::standing_pause(200, 100),
+            Some(Up::Paused { until: 200 })
+        );
+        assert_eq!(
+            super::standing_pause(u64::MAX, 100),
+            Some(Up::Paused { until: u64::MAX })
+        );
     }
 }

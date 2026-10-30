@@ -164,7 +164,12 @@ pub enum Up {
     /// Whether one of the desk's windows is in front now.
     Focused(bool),
     /// The person read what was posted under `tag`.
-    Seen { tag: String },
+    Seen {
+        tag: String,
+    },
+    Paused {
+        until: u64,
+    },
 }
 
 /// A notice as the server carries it to a desk: [`Notice`]'s words, with
@@ -181,6 +186,10 @@ pub struct Carried {
     pub call: bool,
     pub until: u64,
     pub end_link: String,
+    #[serde(default)]
+    pub attention: bool,
+    #[serde(default)]
+    pub answers: Vec<crate::runtime::notify::NoticeAnswer>,
 }
 
 impl Carried {
@@ -195,6 +204,8 @@ impl Carried {
             call: notice.kind == NoticeKind::Call,
             until: notice.until,
             end_link: notice.end_link.clone(),
+            attention: notice.attention,
+            answers: notice.answers.clone(),
         }
     }
 
@@ -213,8 +224,8 @@ impl Carried {
             until: self.until,
             end_link: self.end_link.clone(),
             chain: chain.to_owned(),
-            attention: false,
-            answers: Vec::new(),
+            attention: self.attention,
+            answers: self.answers.clone(),
         }
     }
 }

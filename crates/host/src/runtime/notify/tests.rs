@@ -77,6 +77,66 @@ fn a_views_permission_decides_log_bar_or_banner() {
 }
 
 #[test]
+fn an_ask_waits_until_its_program_says_seen_and_outlives_clearing_read() {
+    let now = Instant::now();
+    let mut center = Center::default();
+    let allowed = settings(Some(Permission::Allow));
+    let ask = Notification {
+        attention: true,
+        answers: vec![methods::NoticeAnswer {
+            key: "pick/1/Yes".into(),
+            label: "Yes".into(),
+            typed: false,
+        }],
+        ..post("ada asks you", "ask/r/1")
+    };
+    center.post(&allowed, "chat", "Chat", ask, now, 100);
+    center.post(&allowed, "chat", "Chat", post("fyi", "#room"), now, 100);
+    let waiting = |center: &Center| {
+        center
+            .entries()
+            .filter(|entry| entry.waiting)
+            .map(|entry| (entry.tag.clone(), entry.answers.len()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(waiting(&center), [("ask/r/1".to_owned(), 1)]);
+    center.mark_all_read();
+    center.clear_read();
+    assert_eq!(
+        waiting(&center),
+        [("ask/r/1".to_owned(), 1)],
+        "reading is not answering"
+    );
+    assert_eq!(center.entries().count(), 1);
+    assert!(center.read_tag("chat", "ask/r/1"));
+    assert!(waiting(&center).is_empty());
+}
+
+#[test]
+fn a_pause_holds_every_banner_but_a_call_until_it_ends() {
+    let now = Instant::now();
+    let mut center = Center::default();
+    let allowed = settings(Some(Permission::Allow));
+    center.paused_until = 200;
+    let (held, banner) = center.post(&allowed, "chat", "Chat", post("a", "#a"), now, 100);
+    assert_eq!((held, banner), (Delivery::Logged, None));
+    let call = Notification {
+        kind: NoticeKind::Call,
+        until: 1_000,
+        ..post("ringing", "call/1")
+    };
+    let (rang, _) = center.post(&allowed, "chat", "Chat", call, now, 100);
+    assert_eq!(rang, Delivery::Banner, "a call rings through a pause");
+    let (after, _) = center.post(&allowed, "chat", "Chat", post("b", "#b"), now, 200);
+    assert_eq!(after, Delivery::Banner, "the pause ended");
+    assert_eq!(
+        center.entries().count(),
+        3,
+        "a paused notice is still logged"
+    );
+}
+
+#[test]
 fn the_focused_view_is_not_bannered_unless_show_is_set() {
     let now = Instant::now();
     let mut center = Center::default();

@@ -1,8 +1,8 @@
 //! App start: the gpui application, the entities and the console window,
 //! with every outside source of events wired to the entity it moves:
 //! open-URL requests and the links a banner posts (`Windows::open_link`),
-//! the tray (it follows `Session`, `Chain` and `Prefs`; its rows call
-//! `Windows` and `Prefs`), a window closing (`Windows::forget_closed`), the
+//! the tray (it follows `Session`, `Chain` and `Notifications`; its picks
+//! go through `tray::picked`), a window closing (`Windows::forget_closed`), the
 //! AX door (`Windows::served`, `Seats::settle`), quitting
 //! (`Windows::quit`). Fonts and the theme are registered here too.
 
@@ -160,22 +160,30 @@ fn booted(
     })
     .detach();
     super::boot::hear(&entities, consent, posted, cx);
-    let (tray_windows, tray_prefs) = (windows.downgrade(), entities.prefs.downgrade());
+    let (tray_windows, tray_item) = (windows.downgrade(), tray.downgrade());
     cx.spawn(async move |cx: &mut AsyncApp| {
-        while let Some(row) = tray_events.next().await {
-            let Some(pick) = crate::tray::pick(row) else {
+        while let Some(id) = tray_events.next().await {
+            let Some(pick) = crate::tray::Pick::of(&id) else {
                 continue;
             };
-            let result = match pick {
-                crate::tray::Pick::Open => {
-                    tray_windows.update(cx, |windows, cx| windows.raise_console(cx))
-                }
-                crate::tray::Pick::Appearance(mode) => {
-                    tray_prefs.update(cx, |prefs, cx| prefs.set_appearance(mode, cx))
-                }
-                crate::tray::Pick::Quit => tray_windows.update(cx, |windows, cx| windows.quit(cx)),
+            let typing = cx.update(|cx| {
+                let tray = tray_item.upgrade()?;
+                crate::tray::typing(&pick, &tray, cx)
+            });
+            let words = match typing.as_ref().map(crate::tray::typed) {
+                Some(Some(words)) => words,
+                Some(None) => continue,
+                None => String::new(),
             };
-            if result.is_err() {
+            let acted = cx.update(|cx| {
+                let (Some(tray), Some(windows)) = (tray_item.upgrade(), tray_windows.upgrade())
+                else {
+                    return false;
+                };
+                crate::tray::picked(pick, words, &tray, &windows, cx);
+                true
+            });
+            if !acted {
                 break;
             }
         }

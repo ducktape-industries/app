@@ -1,116 +1,427 @@
-//! The status item (macOS): the network and the block, Open, Appearance,
-//! Quit. Elsewhere the tray is a no-op that still answers the shell.
+//! The status item (macOS): the network, the asks waiting longest with their answers, the latest
+//! notifications, mentions and DMs, Open, Pause notifications and Quit. Elsewhere a no-op that
+//! still answers the shell.
 
-use crate::backend::Appearance;
-use crate::shell::entities::{Chain, Entities, Prefs, Session, SessionState, Slice, Windows};
+use crate::runtime::notify::Entry;
+use crate::shell::entities::{Chain, Entities, Net, SessionState, Windows};
 use futures::channel::mpsc::{UnboundedReceiver, unbounded};
 use gpui_kit::{App, AppContext as _, Context, Entity, Subscription};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Snapshot {
-    connected: bool,
-    tooltip: String,
-    title: Option<String>,
-    labels: [String; ROWS],
+#[cfg(target_os = "macos")]
+mod native;
+#[cfg(test)]
+mod tests;
+
+const ASKS: usize = 3;
+const NOTICES: usize = 3;
+const MESSAGES: &str = "chat";
+const WIDTH: usize = 60;
+const MORNING: i64 = 8 * 3_600;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Pausing {
+    Hour,
+    Morning,
+    Always,
+    Resume,
 }
 
-const NETWORK: usize = 0;
-const STATUS: usize = 1;
-const OPEN: usize = 3;
-const APPEARANCE: usize = 5;
-const SYSTEM: usize = 6;
-const LIGHT: usize = 7;
-const DARK: usize = 8;
-const QUIT: usize = 10;
-const ROWS: usize = 11;
+impl Pausing {
+    pub(crate) fn until(self, now: i64) -> u64 {
+        let at = match self {
+            Pausing::Hour => now + 3_600,
+            Pausing::Morning => {
+                let today = crate::clock::local_midnight(now) + MORNING;
+                if today > now {
+                    today
+                } else {
+                    crate::clock::local_midnight(now + 86_400) + MORNING
+                }
+            }
+            Pausing::Always => return u64::MAX,
+            Pausing::Resume => return 0,
+        };
+        u64::try_from(at).unwrap_or(0)
+    }
+
+    fn word(self) -> &'static str {
+        match self {
+            Pausing::Hour => "hour",
+            Pausing::Morning => "morning",
+            Pausing::Always => "always",
+            Pausing::Resume => "resume",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Pick {
+    Open,
+    Quit,
+    Switch(String),
+    Answer { row: u64, answer: usize },
+    Row(u64),
+    Notifications,
+    Pause(Pausing),
+}
+
+impl Pick {
+    #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+    pub(crate) fn id(&self) -> String {
+        match self {
+            Pick::Open => "open".into(),
+            Pick::Quit => "quit".into(),
+            Pick::Switch(url) => format!("switch/{url}"),
+            Pick::Answer { row, answer } => format!("answer/{row}/{answer}"),
+            Pick::Row(row) => format!("row/{row}"),
+            Pick::Notifications => "notifications".into(),
+            Pick::Pause(pausing) => format!("pause/{}", pausing.word()),
+        }
+    }
+
+    pub(crate) fn of(id: &str) -> Option<Self> {
+        let (kind, rest) = id.split_once('/').unwrap_or((id, ""));
+        match kind {
+            "open" => Some(Pick::Open),
+            "quit" => Some(Pick::Quit),
+            "notifications" => Some(Pick::Notifications),
+            "switch" => Some(Pick::Switch(rest.to_owned())),
+            "row" => rest.parse().ok().map(Pick::Row),
+            "answer" => {
+                let (row, answer) = rest.split_once('/')?;
+                Some(Pick::Answer {
+                    row: row.parse().ok()?,
+                    answer: answer.parse().ok()?,
+                })
+            }
+            "pause" => [
+                Pausing::Hour,
+                Pausing::Morning,
+                Pausing::Always,
+                Pausing::Resume,
+            ]
+            .into_iter()
+            .find(|pausing| pausing.word() == rest)
+            .map(Pick::Pause),
+            _ => None,
+        }
+    }
+}
+
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-const SEPARATORS: [usize; 3] = [2, 4, 9];
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Item {
+    Row { label: String, pick: Option<Pick> },
+    Menu { label: String, items: Vec<Item> },
+    Line,
+}
+
+fn row(label: impl Into<String>, pick: Pick) -> Item {
+    Item::Row {
+        label: label.into(),
+        pick: Some(pick),
+    }
+}
+
+fn said(label: impl Into<String>) -> Item {
+    Item::Row {
+        label: label.into(),
+        pick: None,
+    }
+}
+
+fn clip(text: &str) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    match line.chars().count() > WIDTH {
+        true => format!("{}…", line.chars().take(WIDTH - 1).collect::<String>()),
+        false => line,
+    }
+}
+
+fn wrapped(text: &str) -> Vec<Item> {
+    let mut lines: Vec<String> = Vec::new();
+    for word in text.split_whitespace() {
+        match lines.last_mut() {
+            Some(line) if line.chars().count() + 1 + word.chars().count() <= WIDTH => {
+                line.push(' ');
+                line.push_str(word);
+            }
+            _ => lines.push(word.to_owned()),
+        }
+    }
+    lines.into_iter().map(said).collect()
+}
+
+pub(crate) struct Seen<'a> {
+    pub(crate) session: &'a SessionState,
+    pub(crate) chain: &'a Chain,
+    pub(crate) entries: &'a [Entry],
+    pub(crate) unread: usize,
+    pub(crate) paused_until: u64,
+    pub(crate) now: i64,
+    pub(crate) named: bool,
+}
+
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-const SUBMENU: (usize, [usize; 3]) = (APPEARANCE, [SYSTEM, LIGHT, DARK]);
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-const TOP_LEVEL: [usize; 7] = [NETWORK, STATUS, 2, OPEN, 4, APPEARANCE, 9];
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-const STATUS_ROWS: [usize; 2] = [NETWORK, STATUS];
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Snapshot {
+    pub(crate) connected: bool,
+    pub(crate) tooltip: String,
+    pub(crate) title: Option<String>,
+    pub(crate) items: Vec<Item>,
+}
 
 impl Snapshot {
-    fn status_line(session: &SessionState, chain: &Chain) -> String {
-        match (session.connecting, session.connected, session.reconnecting) {
+    pub(crate) fn of(seen: &Seen) -> Self {
+        let session = seen.session;
+        let network = match session.network.is_empty() {
+            true => "No network".to_owned(),
+            false => session.network.clone(),
+        };
+        let status = match (session.connecting, session.connected, session.reconnecting) {
             (true, _, _) => format!("Reaching {}…", session.reaching),
             (false, false, _) => "Not connected".into(),
             (false, true, true) => "Reconnecting…".into(),
-            (false, true, false) => format!("Connected · block {}", chain.height),
-        }
-    }
-
-    pub(crate) fn of(
-        session: &SessionState,
-        chain: &Chain,
-        appearance: Appearance,
-        named: bool,
-    ) -> Self {
-        let mut labels: [String; ROWS] = std::array::from_fn(|_| String::new());
-        labels[NETWORK] = match session.network.is_empty() {
-            true => "No network".into(),
-            false => session.network.clone(),
+            (false, true, false) => format!("block {}", seen.chain.height),
         };
-        labels[STATUS] = Self::status_line(session, chain);
-        labels[OPEN] = "Open Ducktape".into();
-        labels[APPEARANCE] = "Appearance".into();
-        for (row, label, mode) in [
-            (SYSTEM, "System", Appearance::System),
-            (LIGHT, "Light", Appearance::Light),
-            (DARK, "Dark", Appearance::Dark),
-        ] {
-            labels[row] = match appearance == mode {
-                true => format!("✓ {label}"),
-                false => label.into(),
-            };
-        }
-        labels[QUIT] = "Quit Ducktape".into();
+        let mut items = vec![network_row(&network, &status, session), Item::Line];
+        items.extend(asks(seen.entries));
+        items.extend(notices(seen));
+        items.push(row("Open Ducktape", Pick::Open));
+        items.push(pause_row(seen.paused_until, seen.now));
+        items.push(Item::Line);
+        items.push(row("Quit Ducktape", Pick::Quit));
         Self {
             connected: session.connected,
-            tooltip: format!("{} — {}", labels[NETWORK], labels[STATUS]),
-            title: named.then(|| labels[NETWORK].clone()),
-            labels,
+            tooltip: format!("{network} — {status}"),
+            title: seen.named.then_some(network),
+            items,
         }
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Pick {
-    Open,
-    Appearance(Appearance),
-    Quit,
-}
-
-pub fn pick(row: usize) -> Option<Pick> {
-    match row {
-        OPEN => Some(Pick::Open),
-        SYSTEM => Some(Pick::Appearance(Appearance::System)),
-        LIGHT => Some(Pick::Appearance(Appearance::Light)),
-        DARK => Some(Pick::Appearance(Appearance::Dark)),
-        QUIT => Some(Pick::Quit),
-        _ => None,
+fn network_row(network: &str, status: &str, session: &SessionState) -> Item {
+    let mut items: Vec<Item> = session
+        .recent_endpoints
+        .iter()
+        .map(|entry| match entry.url == session.connected_rpc {
+            true => said(format!("✓ {}", entry.label())),
+            false => row(entry.label(), Pick::Switch(entry.url.clone())),
+        })
+        .collect();
+    if items.is_empty() {
+        items.push(said("No networks yet"));
+    }
+    Item::Menu {
+        label: format!("{network} · {status}"),
+        items,
     }
 }
 
-/// The item, kept in step with the session, the chain and the appearance
-/// by observing them.
+fn ask(entry: &Entry) -> Item {
+    let who = entry.title.split(" asks you").next().unwrap_or_default();
+    let mut items = vec![said(entry.title.clone())];
+    items.extend(wrapped(&entry.body));
+    items.push(Item::Line);
+    for (answer, offered) in entry.answers.iter().enumerate() {
+        items.push(row(
+            offered.label.clone(),
+            Pick::Answer {
+                row: entry.id,
+                answer,
+            },
+        ));
+    }
+    items.push(Item::Line);
+    items.push(row("Open thread", Pick::Row(entry.id)));
+    Item::Menu {
+        label: clip(&format!("{who}: {}", entry.body)),
+        items,
+    }
+}
+
+fn asks(entries: &[Entry]) -> Vec<Item> {
+    let mut waiting: Vec<&Entry> = entries.iter().filter(|entry| entry.waiting).collect();
+    if waiting.is_empty() {
+        return Vec::new();
+    }
+    waiting.sort_by_key(|entry| (entry.at, entry.id));
+    let mut items = vec![said(format!("Asks · {}", waiting.len()))];
+    items.extend(waiting.iter().take(ASKS).map(|entry| ask(entry)));
+    if waiting.len() > ASKS {
+        let rest = waiting[ASKS..].iter().map(|entry| ask(entry)).collect();
+        items.push(Item::Menu {
+            label: format!("{} more", waiting.len() - ASKS),
+            items: rest,
+        });
+    }
+    items.push(Item::Line);
+    items
+}
+
+fn notices(seen: &Seen) -> Vec<Item> {
+    let message = |entry: &&Entry| entry.program == MESSAGES && !entry.attention && !entry.read;
+    let mut latest: Vec<&Entry> = seen
+        .entries
+        .iter()
+        .filter(|entry| !entry.waiting && (entry.program != MESSAGES || entry.attention))
+        .collect();
+    latest.sort_by_key(|entry| (!entry.attention || entry.read, -entry.at));
+    let mut items = vec![said("Notifications")];
+    for entry in latest.iter().take(NOTICES) {
+        let dot = if entry.read { "" } else { "● " };
+        let age = crate::clock::compact_notification_age(entry.at, seen.now);
+        items.push(row(
+            format!("{dot}{}  {age}", clip(&entry.title)),
+            Pick::Row(entry.id),
+        ));
+    }
+    let messages: Vec<&Entry> = seen.entries.iter().filter(message).collect();
+    if let Some(newest) = messages.iter().max_by_key(|entry| (entry.at, entry.id)) {
+        let direct = messages
+            .iter()
+            .filter(|entry| entry.tag.starts_with('@'))
+            .count();
+        let said = [(messages.len() - direct, "mention"), (direct, "DM")]
+            .into_iter()
+            .filter(|(count, _)| *count > 0)
+            .map(|(count, word)| format!("{count} {word}{}", if count == 1 { "" } else { "s" }))
+            .collect::<Vec<_>>()
+            .join(" · ");
+        items.push(row(said, Pick::Row(newest.id)));
+    }
+    items.push(row(
+        match seen.unread {
+            0 => "All notifications…".to_owned(),
+            unread => format!("All notifications ({unread})…"),
+        },
+        Pick::Notifications,
+    ));
+    items.push(Item::Line);
+    items
+}
+
+fn pause_row(paused_until: u64, now: i64) -> Item {
+    let paused = paused_until > u64::try_from(now).unwrap_or(0);
+    if !paused {
+        return Item::Menu {
+            label: "Pause notifications".into(),
+            items: vec![
+                row("For 1 hour", Pick::Pause(Pausing::Hour)),
+                row("Until tomorrow morning", Pick::Pause(Pausing::Morning)),
+                row("Until I turn them back on", Pick::Pause(Pausing::Always)),
+            ],
+        };
+    }
+    let label = match i64::try_from(paused_until) {
+        Ok(until) => format!(
+            "Notifications paused until {}",
+            crate::clock::time_of_day(until)
+        ),
+        Err(_) => "Notifications paused".to_owned(),
+    };
+    Item::Menu {
+        label,
+        items: vec![row("Resume notifications", Pick::Pause(Pausing::Resume))],
+    }
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) struct Typing {
+    title: String,
+    question: String,
+    label: String,
+}
+
+fn row_of(net: &Net, id: u64, cx: &App) -> Option<Entry> {
+    let entries = net.notifications.read(cx).entries();
+    entries.into_iter().find(|entry| entry.id == id)
+}
+
+pub(crate) fn typing(pick: &Pick, tray: &Entity<Tray>, cx: &App) -> Option<Typing> {
+    let Pick::Answer { row, answer } = pick else {
+        return None;
+    };
+    let entry = row_of(&tray.read(cx).net, *row, cx)?;
+    let offered = entry.answers.get(*answer).filter(|offered| offered.typed)?;
+    Some(Typing {
+        title: entry.title.clone(),
+        question: entry.body.clone(),
+        label: offered.label.clone(),
+    })
+}
+
+pub(crate) fn typed(typing: &Typing) -> Option<String> {
+    #[cfg(target_os = "macos")]
+    return native::typed(&typing.title, &typing.question, &typing.label);
+    #[cfg(not(target_os = "macos"))]
+    return {
+        let _ = typing;
+        None
+    };
+}
+
+pub(crate) fn picked(
+    pick: Pick,
+    words: String,
+    tray: &Entity<Tray>,
+    windows: &Entity<Windows>,
+    cx: &mut App,
+) {
+    let net = tray.read(cx).net.clone();
+    match pick {
+        Pick::Open => windows.update(cx, |windows, cx| windows.raise_console(cx)),
+        Pick::Quit => windows.update(cx, |windows, cx| windows.quit(cx)),
+        Pick::Switch(url) => windows.update(cx, |windows, cx| windows.switch(url, cx)),
+        Pick::Notifications => windows.update(cx, |windows, cx| windows.show_notifications(cx)),
+        Pick::Row(id) => {
+            let entry = net
+                .notifications
+                .update(cx, |notifications, cx| notifications.open(id, cx));
+            if let Some(entry) = entry {
+                windows.update(cx, |windows, cx| windows.open_notice(&entry, cx));
+            }
+        }
+        Pick::Answer { row, answer } => {
+            let Some(entry) = row_of(&net, row, cx) else {
+                return;
+            };
+            let Some(offered) = entry.answers.get(answer) else {
+                return;
+            };
+            let key = offered.key.clone();
+            windows.update(cx, |windows, cx| {
+                windows.answer_notice(&entry, key, words, cx)
+            });
+        }
+        Pick::Pause(pausing) => {
+            crate::runtime::notify::pause(pausing.until(crate::runtime::notify::wall()));
+            tray.update(cx, |tray, cx| tray.follow(cx));
+        }
+    }
+}
+
 pub struct Tray {
     snapshot: Option<Snapshot>,
     #[cfg(target_os = "macos")]
     native: Option<native::StatusItem>,
-    session: Entity<Session>,
-    chain: Entity<Chain>,
-    prefs: Entity<Slice<Prefs>>,
+    net: Net,
     named: bool,
-    _follows: [Subscription; 4],
+    _follows: [Subscription; 3],
+    _windows: Subscription,
 }
 
-/// The item over `app`'s session, chain and prefs, drawn once now and
-/// again whenever one of them moves; and the rows clicked, by index.
-pub(crate) fn init(app: &Entities, cx: &mut App) -> (Entity<Tray>, UnboundedReceiver<usize>) {
+fn follows(net: &Net, cx: &mut Context<Tray>) -> [Subscription; 3] {
+    [
+        cx.observe(&net.session, |tray: &mut Tray, _, cx| tray.follow(cx)),
+        cx.observe(&net.chain, |tray: &mut Tray, _, cx| tray.follow(cx)),
+        cx.observe(&net.notifications, |tray: &mut Tray, _, cx| tray.follow(cx)),
+    ]
+}
+
+pub(crate) fn init(app: &Entities, cx: &mut App) -> (Entity<Tray>, UnboundedReceiver<String>) {
     let (send, receive) = unbounded();
+    crate::runtime::notify::restore_pause();
     #[cfg(target_os = "macos")]
     let native = match native::StatusItem::new(send) {
         Ok(tray) => Some(tray),
@@ -121,23 +432,18 @@ pub(crate) fn init(app: &Entities, cx: &mut App) -> (Entity<Tray>, UnboundedRece
     };
     #[cfg(not(target_os = "macos"))]
     drop(send);
+    let net = app.windows.read(cx).home().clone();
     let tray = cx.new(|cx| {
         let mut tray = Tray {
             snapshot: None,
             #[cfg(target_os = "macos")]
             native,
-            session: app.session.clone(),
-            chain: app.chain.clone(),
-            prefs: app.prefs.clone(),
+            _follows: follows(&net, cx),
+            net,
             named: !crate::backend::config_is_default(),
-            _follows: [
-                cx.observe(&app.session, |tray: &mut Tray, _, cx| tray.follow(cx)),
-                cx.observe(&app.chain, |tray: &mut Tray, _, cx| tray.follow(cx)),
-                cx.observe(&app.prefs, |tray: &mut Tray, _, cx| tray.follow(cx)),
-                cx.observe(&app.windows, |tray: &mut Tray, windows, cx| {
-                    tray.console_moved(&windows, cx)
-                }),
-            ],
+            _windows: cx.observe(&app.windows, |tray: &mut Tray, windows, cx| {
+                tray.console_moved(&windows, cx)
+            }),
         };
         tray.follow(cx);
         tray
@@ -148,23 +454,27 @@ pub(crate) fn init(app: &Entities, cx: &mut App) -> (Entity<Tray>, UnboundedRece
 impl Tray {
     fn console_moved(&mut self, windows: &Entity<Windows>, cx: &mut Context<Self>) {
         let home = windows.read(cx).home().clone();
-        if home.session == self.session {
+        if home == self.net {
             return;
         }
-        self._follows[0] = cx.observe(&home.session, |tray: &mut Tray, _, cx| tray.follow(cx));
-        self._follows[1] = cx.observe(&home.chain, |tray: &mut Tray, _, cx| tray.follow(cx));
-        self.session = home.session;
-        self.chain = home.chain;
+        self._follows = follows(&home, cx);
+        self.net = home;
         self.follow(cx);
     }
 
-    fn follow(&mut self, cx: &mut Context<Self>) {
-        let next = Snapshot::of(
-            self.session.read(cx).get(),
-            self.chain.read(cx),
-            self.prefs.read(cx).get().appearance,
-            self.named,
-        );
+    pub(crate) fn follow(&mut self, cx: &mut Context<Self>) {
+        let notifications = self.net.notifications.read(cx);
+        let entries = notifications.entries();
+        let paused_until = notifications.center().lock().paused_until;
+        let next = Snapshot::of(&Seen {
+            session: self.net.session.read(cx).get(),
+            chain: self.net.chain.read(cx),
+            entries: &entries,
+            unread: notifications.unread(),
+            paused_until,
+            now: crate::runtime::notify::wall(),
+            named: self.named,
+        });
         self.sync(next);
     }
 
@@ -180,248 +490,5 @@ impl Tray {
             return;
         }
         self.snapshot = Some(next);
-    }
-}
-
-#[cfg(target_os = "macos")]
-mod native {
-    use super::{ROWS, SEPARATORS, STATUS_ROWS, SUBMENU, Snapshot, TOP_LEVEL};
-    use futures::channel::mpsc::UnboundedSender;
-    use tray_icon::{
-        Icon, TrayIcon, TrayIconBuilder,
-        menu::{IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu},
-    };
-
-    enum Row {
-        Item(MenuItem),
-        Submenu(Submenu),
-        Separator(PredefinedMenuItem),
-    }
-
-    impl Row {
-        fn handle(&self) -> &dyn IsMenuItem {
-            match self {
-                Row::Item(item) => item,
-                Row::Submenu(submenu) => submenu,
-                Row::Separator(separator) => separator,
-            }
-        }
-
-        fn set_text(&self, text: &str) {
-            match self {
-                Row::Item(item) => item.set_text(text),
-                Row::Submenu(submenu) => submenu.set_text(text),
-                Row::Separator(_) => {}
-            }
-        }
-    }
-
-    pub(super) struct StatusItem {
-        tray: TrayIcon,
-        icons: [Icon; 2],
-        rows: Vec<Row>,
-    }
-
-    impl StatusItem {
-        pub(super) fn new(send: UnboundedSender<usize>) -> Result<Self, String> {
-            if unsafe { libc::pthread_main_np() } == 0 {
-                return Err("not on the main thread".into());
-            }
-            let pixels: [&[u8]; 2] = [
-                include_bytes!("../assets/tray-offline.rgba"),
-                include_bytes!("../assets/tray.rgba"),
-            ];
-            let mut icons = pixels
-                .into_iter()
-                .map(|bytes| Icon::from_rgba(bytes.to_vec(), 128, 128));
-            let icons = [
-                icons.next().unwrap().map_err(|error| error.to_string())?,
-                icons.next().unwrap().map_err(|error| error.to_string())?,
-            ];
-            MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
-                let Some(row) = event
-                    .id
-                    .as_ref()
-                    .strip_prefix("ducktape-tray-")
-                    .and_then(|row| row.parse::<usize>().ok())
-                else {
-                    return;
-                };
-                let _ = send.unbounded_send(row);
-            }));
-            let item = |row: usize, enabled: bool| {
-                MenuItem::with_id(format!("ducktape-tray-{row}"), "", enabled, None)
-            };
-            let mut rows: Vec<Option<Row>> = (0..ROWS).map(|_| None).collect();
-            for row in SEPARATORS {
-                rows[row] = Some(Row::Separator(PredefinedMenuItem::separator()));
-            }
-            let (parent, children) = SUBMENU;
-            let submenu = Submenu::new("", true);
-            for child in children {
-                let child_item = item(child, true);
-                submenu
-                    .append(&child_item)
-                    .map_err(|error| error.to_string())?;
-                rows[child] = Some(Row::Item(child_item));
-            }
-            rows[parent] = Some(Row::Submenu(submenu));
-            for row in TOP_LEVEL.into_iter().chain([super::QUIT]) {
-                if rows[row].is_none() {
-                    rows[row] = Some(Row::Item(item(row, !STATUS_ROWS.contains(&row))));
-                }
-            }
-            let rows: Vec<Row> = rows
-                .into_iter()
-                .map(|row| row.expect("every row"))
-                .collect();
-            let menu = Menu::new();
-            for row in TOP_LEVEL.into_iter().chain([super::QUIT]) {
-                menu.append(rows[row].handle())
-                    .map_err(|error| error.to_string())?;
-            }
-            let tray = TrayIconBuilder::new()
-                .with_id("ducktape")
-                .with_icon(icons[0].clone())
-                .with_icon_as_template(false)
-                .with_menu_on_left_click(true)
-                .with_menu(Box::new(menu))
-                .build()
-                .map_err(|error| error.to_string())?;
-            Ok(Self { tray, icons, rows })
-        }
-
-        pub(super) fn sync(
-            &mut self,
-            previous: Option<&Snapshot>,
-            next: &Snapshot,
-        ) -> Result<(), String> {
-            if previous.is_none_or(|old| old.connected != next.connected) {
-                self.tray
-                    .set_icon(Some(self.icons[usize::from(next.connected)].clone()))
-                    .map_err(|error| error.to_string())?;
-            }
-            if previous.is_none_or(|old| old.tooltip != next.tooltip) {
-                self.tray
-                    .set_tooltip(Some(&next.tooltip))
-                    .map_err(|error| error.to_string())?;
-            }
-            if previous.is_none_or(|old| old.title != next.title) {
-                self.tray.set_title(next.title.as_deref());
-            }
-            for row in 0..ROWS {
-                if previous.is_none_or(|old| old.labels[row] != next.labels[row]) {
-                    self.rows[row].set_text(&next.labels[row]);
-                }
-            }
-            Ok(())
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_menu_routes_open_appearance_and_quit() {
-        assert_eq!(pick(OPEN), Some(Pick::Open));
-        assert_eq!(pick(QUIT), Some(Pick::Quit));
-        for (row, mode) in [
-            (SYSTEM, Appearance::System),
-            (LIGHT, Appearance::Light),
-            (DARK, Appearance::Dark),
-        ] {
-            assert_eq!(pick(row), Some(Pick::Appearance(mode)));
-        }
-        for row in [NETWORK, STATUS, 2, 4, APPEARANCE, 9] {
-            assert!(pick(row).is_none());
-        }
-        let mut session = SessionState {
-            network: "dognet".into(),
-            ..SessionState::default()
-        };
-        let chain = Chain::default();
-        let snapshot = Snapshot::of(&session, &chain, Appearance::System, false);
-        assert_eq!(snapshot.labels[NETWORK], "dognet");
-        assert_eq!(snapshot.labels[STATUS], "Not connected");
-        assert!(!snapshot.connected);
-        assert_eq!(
-            snapshot.title, None,
-            "the default profile's item has no title"
-        );
-        let named = Snapshot::of(&session, &chain, Appearance::System, true);
-        assert_eq!(named.title.as_deref(), Some("dognet"));
-        session.connected = true;
-        let chain = Chain {
-            height: 7,
-            ..Chain::default()
-        };
-        let snapshot = Snapshot::of(&session, &chain, Appearance::System, false);
-        assert_eq!(snapshot.labels[STATUS], "Connected · block 7");
-        session.reconnecting = true;
-        let snapshot = Snapshot::of(&session, &chain, Appearance::System, false);
-        assert_eq!(snapshot.labels[STATUS], "Reconnecting…");
-        session.connecting = true;
-        session.reaching = "http://b".into();
-        session.endpoint = "http://bx".into();
-        let snapshot = Snapshot::of(&session, &chain, Appearance::System, false);
-        assert_eq!(snapshot.labels[STATUS], "Reaching http://b…");
-    }
-
-    #[gpui_kit::test]
-    fn the_tray_follows_the_session_the_chain_and_the_appearance(
-        cx: &mut gpui_kit::TestAppContext,
-    ) {
-        let app = cx.update(|cx| {
-            gpui_kit::init(cx);
-            crate::shell::entities::tests::entities(cx)
-        });
-        let (tray, _) = cx.update(|cx| init(&app, cx));
-        let labels = |cx: &mut gpui_kit::TestAppContext| {
-            tray.read_with(cx, |tray, _| {
-                tray.snapshot.clone().expect("drawn at start").labels
-            })
-        };
-        let drawn = labels(cx);
-        assert_eq!(drawn[NETWORK], "No network");
-        assert_eq!(drawn[STATUS], "Not connected");
-        app.session.update(cx, |session, cx| {
-            session.seed(
-                SessionState {
-                    network: "dognet".into(),
-                    connected: true,
-                    ..SessionState::default()
-                },
-                cx,
-            )
-        });
-        cx.run_until_parked();
-        assert_eq!(labels(cx)[NETWORK], "dognet", "the session moved");
-        app.chain.update(cx, |chain, cx| {
-            chain.set(
-                Chain {
-                    height: 7,
-                    ..Chain::default()
-                },
-                cx,
-            )
-        });
-        cx.run_until_parked();
-        assert_eq!(labels(cx)[STATUS], "Connected · block 7", "the chain moved");
-        app.prefs.update(cx, |prefs, cx| {
-            let dark = Prefs {
-                appearance: Appearance::Dark,
-                ..prefs.get().clone()
-            };
-            prefs.set(dark, cx)
-        });
-        cx.run_until_parked();
-        let drawn = labels(cx);
-        assert_eq!(
-            (drawn[DARK].as_str(), drawn[SYSTEM].as_str()),
-            ("✓ Dark", "System"),
-            "the appearance moved"
-        );
     }
 }

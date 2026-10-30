@@ -2916,6 +2916,7 @@ dependencies = [
  "mach2",
  "noded-client",
  "objc2 0.5.2",
+ "objc2-app-kit 0.2.2",
  "objc2-foundation 0.2.2",
  "objc2-user-notifications 0.2.2",
  "p256 0.13.2",

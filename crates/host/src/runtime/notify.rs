@@ -68,6 +68,23 @@ pub use settings::{
     save_in_front, set_permission,
 };
 
+pub fn pause(until: u64) {
+    settings::save_pause(until);
+    paused(until);
+}
+
+pub fn restore_pause() -> u64 {
+    let until = settings::saved_pause();
+    paused(until);
+    until
+}
+
+fn paused(until: u64) {
+    center().lock().paused_until = until;
+    #[cfg(feature = "sockets")]
+    attend::paused(until);
+}
+
 /// A notice with words, and links that are `duck://` links or nothing.
 fn checked(post: Notification) -> Result<Notification, &'static str> {
     if post.title.is_empty() && post.body.is_empty() {

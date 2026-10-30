@@ -272,6 +272,7 @@ fn a_set_reads_its_log_off_the_following_thread() {
         at: 0,
         count: 1,
         read: false,
+        ..notify::Entry::default()
     };
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     std::fs::write(&file, serde_json::to_vec(&[row]).unwrap()).unwrap();

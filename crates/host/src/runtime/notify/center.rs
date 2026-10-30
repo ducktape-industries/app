@@ -59,7 +59,7 @@ impl Notice {
 }
 
 /// One row of the centre.
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Entry {
     pub id: u64,
     /// The program whose view posted (its roster name).
@@ -75,6 +75,12 @@ pub struct Entry {
     /// Notices folded into the row under its tag.
     pub count: u32,
     pub read: bool,
+    #[serde(default)]
+    pub attention: bool,
+    #[serde(default)]
+    pub answers: Vec<NoticeAnswer>,
+    #[serde(default)]
+    pub waiting: bool,
 }
 
 /// The program the host's own rows are under, and the first part of its
@@ -115,6 +121,7 @@ pub struct Center {
     /// Views that posted before the person said anything about them.
     pub asking: BTreeSet<String>,
     pub(super) not_now: BTreeSet<String>,
+    pub paused_until: u64,
     until: HashMap<String, u64>,
     calls: HashMap<String, String>,
     carried: Vec<Entry>,
@@ -217,7 +224,8 @@ impl Center {
             _ => {}
         }
         let in_front = self.front.is_some_and(|(_, focused)| focused == program);
-        if !settings.banners || (in_front && !settings.in_front) {
+        let paused = !call && self.paused_until > seconds;
+        if !settings.banners || paused || (in_front && !settings.in_front) {
             return (Delivery::Logged, None);
         }
         if call {
@@ -294,6 +302,15 @@ impl Center {
         });
         if let Some(twin) = twin {
             self.carried.remove(twin);
+            let row = self
+                .entries
+                .iter_mut()
+                .rfind(|entry| entry.program == program && entry.tag == post.tag);
+            if let Some(row) = row {
+                row.waiting = post.attention;
+                row.attention = post.attention;
+                row.answers = post.answers;
+            }
             (self.carried_moved, self.rev) = (true, self.rev + 1);
             return true;
         }
@@ -314,6 +331,9 @@ impl Center {
                 entry.link = post.link;
                 entry.view = view.to_owned();
                 entry.at = wall;
+                entry.waiting = post.attention;
+                entry.attention = post.attention;
+                entry.answers = post.answers;
                 entry
             }
             None => {
@@ -329,6 +349,9 @@ impl Center {
                     at: wall,
                     count: 1,
                     read: false,
+                    attention: post.attention,
+                    answers: post.answers,
+                    waiting: post.attention,
                 }
             }
         };
@@ -405,6 +428,9 @@ impl Center {
                     at,
                     count,
                     read: opened,
+                    attention: notice.attention,
+                    answers: notice.answers.clone(),
+                    waiting: notice.attention,
                 };
                 self.carried.push(entry.clone());
                 if self.carried.len() > CARRIED_KEPT {
@@ -449,6 +475,7 @@ impl Center {
             at: wall,
             count: 1,
             read: false,
+            ..Entry::default()
         });
         self.device_moved();
     }
@@ -531,9 +558,10 @@ impl Center {
         self.until.remove(&format!("{program}/{tag}"));
         let mut changed = false;
         for entry in &mut self.entries {
-            if !tag.is_empty() && entry.program == program && entry.tag == tag && !entry.read {
+            if !tag.is_empty() && entry.program == program && entry.tag == tag {
+                changed |= !entry.read || entry.waiting;
                 entry.read = true;
-                changed = true;
+                entry.waiting = false;
             }
         }
         if changed {
@@ -552,7 +580,7 @@ impl Center {
     }
 
     pub fn clear_read(&mut self) {
-        self.entries.retain(|entry| !entry.read);
+        self.entries.retain(|entry| !entry.read || entry.waiting);
         self.device.retain(|entry| !entry.read);
         self.rev += 1;
         self.flush();
@@ -607,7 +635,8 @@ impl Center {
         };
         let in_front = self.front.is_some_and(|(_, focused)| focused == program);
         let held_back_in_front = in_front && !settings.in_front;
-        let shown = allowed && settings.banners && !held_back_in_front;
+        let paused = !call && self.paused_until > u64::try_from(at).unwrap_or(0);
+        let shown = allowed && settings.banners && !paused && !held_back_in_front;
         if !shown {
             return None;
         }
