@@ -32,7 +32,8 @@ job (a `testflight` dispatch), which names signer-eddy too.
   them. Then `spctl` assesses the DMG and the app.
 - **release-manifest** builds `publish-release` from its own checkout before any key is read, then
   runs it with the release key over both archives: `--sequence`, `--display` and `--published-at`
-  (the commit's time, so a rerun signs the same bytes) come from `plan.json`, and `--record
+  (the commit's time, so every publish of one commit asks for the same tag, and the signer
+  refuses a second record for it) come from `plan.json`, and `--record
   /shared/releases/app/` writes the release record. The archives stay in the check's work folder
   beside `out`, which `publish.json` names, so the signer commits them into files and pushes the
   tag `release/<channel>/<sequence>` without putting them twice. `upload-order` is what

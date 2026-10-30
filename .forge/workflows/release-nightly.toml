@@ -1,5 +1,5 @@
 # The nightly release: chief's daily Dispatch of "nightly" at dev's head builds Linux in a pod and macOS on the mac relay, the signer Developer ID signs the Mac app and publishes the release record as tag release/nightly/<sequence>, then mirrors it to R2.
-# A newer dispatch supersedes a run no runner has taken yet, and a taken run goes on to its end; ops/signer/README.md has the signer's half.
+# A newer dispatch supersedes a run no runner has taken yet, a taken run goes on to its end, and a dispatch at a commit whose run is taken or passed starts nothing; ops/signer/README.md has the signer's half.
 # publish waits on the contract job, run once linux and macos-sign are done: a release goes out only while this commit's NODE_CONTRACT is the one duckpond's /v1/status answers (ops/contract-gate.py).
 name = "release-nightly"
 
@@ -13,6 +13,7 @@ channel = "ci"
 
 [[jobs]]
 id = "contract"
+timeout-minutes = 10
 runs-on = ["pods"]
 needs = ["linux", "macos-sign"]
 runners = [38]
@@ -24,6 +25,7 @@ NODE = "https://duckpond.ducktape.industries"
 
 [[jobs]]
 id = "linux"
+timeout-minutes = 75
 runs-on = ["pods"]
 runners = [38]
 cpu = "16"
@@ -37,12 +39,14 @@ CARGO_TARGET_DIR = "/var/tmp/target"
 
 [[jobs]]
 id = "macos"
+timeout-minutes = 45
 runs-on = ["mac"]
 runners = [44]
 steps = ["ops/release-macos.sh \"$OUT\""]
 
 [[jobs]]
 id = "macos-sign"
+timeout-minutes = 10
 runs-on = ["sign:dev.ducktape.app"]
 runners = [63]
 needs = ["macos"]
@@ -50,6 +54,7 @@ steps = ["developer-id"]
 
 [[jobs]]
 id = "publish"
+timeout-minutes = 15
 runs-on = ["sign:dev.ducktape.app"]
 runners = [63]
 needs = ["contract", "linux", "macos-sign"]
@@ -60,6 +65,7 @@ CHANNEL = "nightly"
 
 [[jobs]]
 id = "mirror"
+timeout-minutes = 10
 runs-on = ["sign:dev.ducktape.app"]
 runners = [63]
 needs = ["linux", "macos-sign", "publish"]
