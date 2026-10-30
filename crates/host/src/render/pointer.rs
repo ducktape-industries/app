@@ -707,7 +707,7 @@ fn spot_at(at: Point<Pixels>, rows: &Rows) -> Option<Spot> {
 }
 
 fn caret(text: &str, layout: &TextLayout, at: Point<Pixels>) -> usize {
-    if text.len() != layout.len() {
+    if layout.position_for_index(0).is_none() || text.len() != layout.len() {
         return 0;
     }
     let (height, right) = (layout.line_height(), layout.bounds().right());
@@ -831,7 +831,14 @@ fn covered(start: At, end: At, row: (u64, u64), text: &str) -> Option<Range<usiz
 
 #[cfg(test)]
 mod covered_tests {
-    use super::covered;
+    use super::{caret, covered};
+    use gpui_kit::{TextLayout, point, px};
+
+    #[test]
+    fn a_caret_on_a_layout_not_painted_yet_is_its_start() {
+        let layout = TextLayout::default();
+        assert_eq!(caret("hi", &layout, point(px(5.), px(5.))), 0);
+    }
 
     #[test]
     fn rows_sharing_an_order_each_keep_their_own_ends() {
