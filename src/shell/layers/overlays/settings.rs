@@ -702,17 +702,12 @@ impl OverlayLayer {
                         .when_some(bar, |column, (fraction, said)| {
                             column
                                 .child(
-                                    div()
-                                        .mt(px(4.))
-                                        .h(px(4.))
-                                        .w_full()
-                                        .bg(ink.line)
-                                        .child(
-                                            div()
-                                                .h_full()
-                                                .w(relative(fraction.clamp(0., 1.)))
-                                                .bg(ink.ink),
-                                        ),
+                                    div().mt(px(4.)).h(px(4.)).w_full().bg(ink.line).child(
+                                        div()
+                                            .h_full()
+                                            .w(relative(fraction.clamp(0., 1.)))
+                                            .bg(ink.ink),
+                                    ),
                                 )
                                 .child(
                                     sans(400, 13.)
@@ -726,7 +721,10 @@ impl OverlayLayer {
         let shown = match crate::update::updates() {
             Updates::Here(shown) => shown,
             Updates::Off => {
-                rows.push(status("Off: this copy is not an installed one".into(), None));
+                rows.push(status(
+                    "Off: this copy is not an installed one".into(),
+                    None,
+                ));
                 return rows;
             }
             Updates::Elsewhere => {
