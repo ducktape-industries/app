@@ -25,7 +25,7 @@ pub(super) type Answer = Result<Vec<u8>, wire::Error>;
 // The kinds this host answers (`host.methods`): every method but those its
 // build or its platform has none of, the ones `answer` hands back as
 // unknown (`return false`) where they are.
-const NOT_HOSTED_YET: [&str; 1] = [methods::NotifyNeeds::KIND];
+const NOT_HOSTED_YET: [&str; 2] = [methods::NotifyNeeds::KIND, methods::VaultCall::KIND];
 
 fn hosted(floats: bool) -> Vec<String> {
     let floating = ["host.float", "host.unfloat", "host.placement"];
@@ -238,6 +238,7 @@ pub(super) fn answer(
             view.stream_item(id, methods::encode(&true));
         }
         (Capability::Notify, "needs") => return false,
+        (Capability::Vault, "call") => return false,
         (Capability::Notify, "answered") => {
             if !payload.is_empty() {
                 view.refuse(

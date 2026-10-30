@@ -291,8 +291,8 @@ continues to stream framed full blobs.
 
 ## Dependency line
 
-`duck://duckpond-725bcad1/forge/programs` (rev `e1ac126f07be4ad42474f1cef58eeba29a61a00f`): `view-wire`, `program`, `ducklink`, `design`, `describe`, `identity`, `valset`, `programs`, `blobs`, `files`.
-`duck://duckpond-725bcad1/forge/core` (rev `39326081b84fbd1963d241b7290b20b09ad65d68`, the rev that programs rev pins): `abi`, `blob`, `keyscheme`, `ducktape-home`, `keystore`, `live-wire`.
+`duck://duckpond-725bcad1/forge/programs` (rev `f0e0962a010c8dd96cc512db40e1c0d79ec8913f`): `view-wire`, `program`, `ducklink`, `design`, `describe`, `identity`, `valset`, `programs`, `blobs`, `files`.
+`duck://duckpond-725bcad1/forge/core` (rev `b22e7d0647a5067ed0da88b34f9c2d3c918bd77a`, the rev that programs rev pins): `abi`, `blob`, `keyscheme`, `ducktape-home`, `keystore`, `live-wire`.
 `duck://duckpond-725bcad1/forge/core` (rev `531a90fd5a11279c34bd3a5e6d35b78232dbcd06`): `light`, the light client the host's light mode checks the roster with, with the `abi` and `keyscheme` of that rev, which only it reads.
 `duck://duckpond-725bcad1/forge/gpui-pre` (rev `01774a9f8ea7564b7703fdc4c980673069e1ad9b`: the rev that programs rev pins, eef11e96, plus the Android host's `wrap_platform`, which the AX door wraps the phone's platform through): `gpui-pre` and the crates it patches.
 

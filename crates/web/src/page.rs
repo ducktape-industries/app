@@ -47,6 +47,10 @@ impl PageState {
 
 pub struct Leave(pub String);
 
+/// A page asked, on a person's press or key, for a new window at an address it may load: the
+/// owner opens it, once it takes new windows ([`Page::send_new_windows_out`]).
+pub struct NewWindow(pub String);
+
 #[derive(Clone, Copy)]
 pub(crate) enum Refusal {
     Private,
@@ -87,6 +91,7 @@ pub(crate) struct Shared {
     pub(crate) refused: RefCell<Option<(String, Refusal)>>,
     /// A popup's or a new tab's address, opened here instead.
     pub(crate) redirect: RefCell<Option<String>>,
+    pub(crate) redirect_gestured: Cell<bool>,
     pub(crate) leave: RefCell<Option<String>>,
     /// The page's accessibility tree, while the app's accessibility is on.
     pub(crate) a11y: crate::a11y::Accessibility,
@@ -183,6 +188,7 @@ pub struct Page {
     told: PageState,
     hidden_by_owner: bool,
     window_hidden: bool,
+    new_windows_out: bool,
     _focus_events: [Subscription; 2],
     _window_events: [Subscription; 2],
 }
@@ -190,6 +196,8 @@ pub struct Page {
 impl EventEmitter<PageState> for Page {}
 
 impl EventEmitter<Leave> for Page {}
+
+impl EventEmitter<NewWindow> for Page {}
 
 impl Page {
     /// A page opening `url`, its cookies and cache in `profile`. Every
@@ -218,6 +226,7 @@ impl Page {
             state: RefCell::default(),
             refused: RefCell::default(),
             redirect: RefCell::default(),
+            redirect_gestured: Cell::default(),
             leave: RefCell::default(),
             a11y: Default::default(),
             fenced: crate::scheme::ours(url),
@@ -271,6 +280,7 @@ impl Page {
             told: PageState::default(),
             hidden_by_owner: false,
             window_hidden: !window.is_visible(),
+            new_windows_out: false,
             _focus_events,
             _window_events,
         };
@@ -373,12 +383,21 @@ impl Page {
         }
     }
 
+    pub fn send_new_windows_out(&mut self, out: bool) {
+        self.new_windows_out = out;
+    }
+
     /// After a pump: a popup's address opened here, the state emitted if
     /// it moved, a redraw if CEF painted.
     pub(crate) fn pumped(&mut self, cx: &mut Context<Self>) {
         let redirect = self.shared.redirect.borrow_mut().take();
         if let Some(url) = redirect {
-            self.load(&url, cx);
+            let gestured = self.shared.redirect_gestured.replace(false);
+            let to_a_new_window = self.new_windows_out && gestured;
+            match to_a_new_window {
+                true => cx.emit(NewWindow(url)),
+                false => self.load(&url, cx),
+            }
         }
         let leave = self.shared.leave.borrow_mut().take();
         if let Some(url) = leave {

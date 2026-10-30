@@ -243,7 +243,7 @@ fn a_link_opens_the_seat_and_a_bad_one_toasts(cx: &mut TestAppContext) {
     );
 }
 
-/// An http(s) link opens in the view whose manifest declares `web`,
+/// An http(s) link opens in the view whose manifest declares `browse`,
 /// handed the whole address as its route, in a build with a web view;
 /// without one, or for an address no page may load (plain http to another
 /// machine), the system browser takes it. The live runner shows one view,
@@ -253,7 +253,7 @@ fn an_https_link_opens_in_the_web_view_else_in_the_system_browser(cx: &mut TestA
     use view_wire::methods::Capability;
     let (app, key) = console(cx);
     listed(&app, &["web-link-test"], cx);
-    crate::render::web::seen("web-link-test", &[Capability::Host, Capability::Web]);
+    crate::render::web::seen("web-link-test", &[Capability::Host, Capability::Browse]);
     let open = |link: &str, cx: &mut TestAppContext| {
         app.windows
             .update(cx, |windows, cx| windows.open_link(link, None, cx))
@@ -276,8 +276,7 @@ fn an_https_link_opens_in_the_web_view_else_in_the_system_browser(cx: &mut TestA
     open("http://example.com/b", cx);
     assert_eq!(cx.opened_url().as_deref(), Some("http://example.com/b"));
     assert_eq!(routed(&app, key, "web-link-test", cx), None);
-    // a view whose next manifest drops `web` takes no more links
-    crate::render::web::seen("web-link-test", &[Capability::Host]);
+    crate::render::web::seen("web-link-test", &[Capability::Host, Capability::Web]);
     open("https://example.com/c", cx);
     assert_eq!(cx.opened_url().as_deref(), Some("https://example.com/c"));
 }

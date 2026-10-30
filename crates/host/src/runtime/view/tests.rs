@@ -1117,6 +1117,7 @@ fn a_piece_from_a_view_without_its_capability_ends_the_view() {
                 on_state: None,
                 serves: Vec::new(),
                 on_socket: None,
+                on_open: None,
             },
         ),
         (

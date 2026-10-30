@@ -8,8 +8,8 @@
 //! - `main`: [`subprocess`] first, [`shutdown`] after the app returns;
 //! - the tree: [`ViewTree::web`] and [`ViewTree::artifact`] draw a piece, [`Pages::retain`] keeps a
 //!   frame's pages;
-//! - a view's manifest: [`seen`] records whose declares `web` (a frame
-//!   with a web piece from any other is refused where every piece's
+//! - a view's manifest: [`seen`] records whose declares `browse` (a frame
+//!   with a web piece from one that does not declare `web` is refused where every piece's
 //!   capability is checked, `runtime/view/requests.rs`);
 //! - a link: [`view_for`] names the view an https link opens in.
 
@@ -93,9 +93,11 @@ struct Piece {
     page: Entity<ducktape_web::Page>,
     revision: u64,
     on_state: std::rc::Rc<std::cell::Cell<Option<u32>>>,
+    on_open: std::rc::Rc<std::cell::Cell<Option<u32>>>,
     height: std::rc::Rc<std::cell::Cell<Option<u32>>>,
     _state: Subscription,
     _leave: Subscription,
+    _new_window: Subscription,
     _follow: Option<(crate::runtime::artifact::Following, gpui_kit::Task<()>)>,
 }
 
@@ -134,6 +136,7 @@ impl ViewTree {
             revision,
             commands,
             on_state,
+            on_open,
             ..
         } = node
         else {
@@ -142,6 +145,11 @@ impl ViewTree {
         #[cfg(feature = "web")]
         {
             let piece = self.page(node, url, *on_state, false, window, cx);
+            piece.on_open.set(*on_open);
+            let takes_new_windows = on_open.is_some();
+            piece
+                .page
+                .update(cx, |page, _| page.send_new_windows_out(takes_new_windows));
             if piece.revision != *revision {
                 piece.revision = *revision;
                 piece.page.update(cx, |page, cx| {
@@ -170,7 +178,7 @@ impl ViewTree {
                     .into_any_element();
             }
         }
-        let _ = (window, style, revision, commands, on_state);
+        let _ = (window, style, revision, commands, on_state, on_open);
         link_line(id, url, self.author_of(&native_id(id)), cx)
     }
 
@@ -347,6 +355,14 @@ fn open(
     let leave = cx.subscribe(&page, |_, _, leave: &ducktape_web::Leave, cx| {
         cx.emit(Opened(leave.0.clone()))
     });
+    let opens = std::rc::Rc::new(std::cell::Cell::new(None));
+    let opener = opens.clone();
+    let new_window = cx.subscribe(&page, move |_, _, opened: &ducktape_web::NewWindow, cx| {
+        if let Some(handler) = opener.get() {
+            let url = opened.0.clone();
+            cx.emit(wire::Event::WebOpen { handler, url });
+        }
+    });
     let follow = match follows {
         true => reloading(address, &page, cx),
         false => None,
@@ -355,9 +371,11 @@ fn open(
         page,
         revision: 0,
         on_state: route,
+        on_open: opens,
         height,
         _state: state,
         _leave: leave,
+        _new_window: new_window,
         _follow: follow,
     }
 }
@@ -704,6 +722,7 @@ mod tests {
             on_state: None,
             serves: Vec::new(),
             on_socket: None,
+            on_open: None,
         };
         let other = "duck://duckpond-725bcad1/files/shared/other.html";
         assert_eq!(key(&path, &artifact(PLAN)), key(&path, &artifact(PLAN)));

@@ -532,6 +532,7 @@ pub fn needed(
             | identity::Op::Resume { .. }
             | identity::Op::SetOwnership { .. }
             | identity::Op::SetManager { .. }
+            | identity::Op::RevokeMany { .. }
             | identity::Op::SetScript {
                 script: Some(_), ..
             } => None,

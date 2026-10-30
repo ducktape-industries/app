@@ -96,15 +96,15 @@ describe.workspace = true
 sha2.workspace = true
 identity.workspace = true
 # a passkey's answer read and checked, and the frame it signs (`backend/passkey.rs`)
-keyscheme = { git = "duck://duckpond-725bcad1/forge/core", rev = "26e49bb9202c7ea09a037d340dc394a5927c6c36", package = "keyscheme" }
+keyscheme = { git = "duck://duckpond-725bcad1/forge/core", rev = "b22e7d0647a5067ed0da88b34f9c2d3c918bd77a", package = "keyscheme" }
 light = { git = "duck://duckpond-725bcad1/forge/core", rev = "683c274452217851968a41a0967384c03b5a6721", package = "light" }
 base64.workspace = true
 # The roster's full query surface: its programs and its view-only entries.
 blob.workspace = true
 # a notifier's answers and turn (`view_wire::notifier`); the tests' borsh too
 borsh.workspace = true
-programs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "2652ac26ce321dc9f90ce7c588345d44ec232cf9", package = "programs" }
-chat = { git = "duck://duckpond-725bcad1/forge/programs", rev = "2652ac26ce321dc9f90ce7c588345d44ec232cf9", package = "chat" }
+programs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "f0e0962a010c8dd96cc512db40e1c0d79ec8913f", package = "programs" }
+chat = { git = "duck://duckpond-725bcad1/forge/programs", rev = "f0e0962a010c8dd96cc512db40e1c0d79ec8913f", package = "chat" }
 rand.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -146,7 +146,7 @@ borsh-json.workspace = true
 rt = { package = "ducktape-rt", path = "../rt" }
 view-runner = { path = "../view-runner" }
 # an artifact's file read and followed (`runtime/kernel/node/artifact.rs`): the files program's own query and reply
-files = { git = "duck://duckpond-725bcad1/forge/programs", rev = "2652ac26ce321dc9f90ce7c588345d44ec232cf9", package = "files" }
+files = { git = "duck://duckpond-725bcad1/forge/programs", rev = "f0e0962a010c8dd96cc512db40e1c0d79ec8913f", package = "files" }
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 # feature `web` only: CEF and everything that names it
 ducktape-web = { path = "../web", optional = true }
@@ -177,11 +177,11 @@ tokio = { version = "1", features = ["net", "test-util"] }
 # `backend/live/client.rs`'s test node: a self-signed certificate of an ed25519 key, as halo makes its own
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
 # the live tests' node: its key's verifier, as the handshake pins it
-keyscheme = { git = "duck://duckpond-725bcad1/forge/core", rev = "26e49bb9202c7ea09a037d340dc394a5927c6c36", package = "keyscheme", features = ["testkit"] }
+keyscheme = { git = "duck://duckpond-725bcad1/forge/core", rev = "b22e7d0647a5067ed0da88b34f9c2d3c918bd77a", package = "keyscheme", features = ["testkit"] }
 # the passkey tests' keys and signatures
 p256 = "0.13"
 # the consent card's words for a validators' vote
-valset = { git = "duck://duckpond-725bcad1/forge/programs", rev = "2652ac26ce321dc9f90ce7c588345d44ec232cf9", package = "valset" }
+valset = { git = "duck://duckpond-725bcad1/forge/programs", rev = "f0e0962a010c8dd96cc512db40e1c0d79ec8913f", package = "valset" }
 # the tests' keys: commonware's ed25519, through noded-client's impl
 commonware-cryptography.workspace = true
 commonware-codec.workspace = true
@@ -192,7 +192,7 @@ gpui-kit = { version = "=0.7.3", features = ["test-support"] }
 ducktape-a11y-platform = { path = "../a11y-platform", features = ["test-support"] }
 # a fake node's changes socket (`runtime/kernel/node/tests.rs`)
 tokio-tungstenite.workspace = true
-blobs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "2652ac26ce321dc9f90ce7c588345d44ec232cf9", package = "blobs" }
+blobs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "f0e0962a010c8dd96cc512db40e1c0d79ec8913f", package = "blobs" }
 
 # a browser login's way back to this computer (`backend/founding.rs` `came_back`)
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

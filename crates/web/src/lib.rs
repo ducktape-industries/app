@@ -21,7 +21,9 @@
 //!   only write into a page's [`page::Shared`]; the pump hands the page its
 //!   frame, its state and its browser after the work returns.
 //! - every page loads only what [`loadable`] allows, its own navigations
-//!   included; popups, downloads and permission prompts are refused.
+//!   included; a popup opens in its page, or goes to the owner as a [`NewWindow`] when the
+//!   owner takes them and a press or key asked for it; downloads and permission prompts are
+//!   refused.
 //! - a `duck://` address is answered by what the app hands [`serve`]
 //!   (`scheme.rs`), never by the web.
 //! - [`shutdown`] after gpui returns: browsers closed, pumped until each has, then CEF.
@@ -43,7 +45,7 @@ mod scheme;
 mod zoom;
 
 pub use ducktape_artifact_fence::private;
-pub use page::{Leave, Loaded, Page, PageState};
+pub use page::{Leave, Loaded, NewWindow, Page, PageState};
 
 pub fn color_scheme(dark: bool) {
     ENGINE.with_borrow_mut(|engine| {

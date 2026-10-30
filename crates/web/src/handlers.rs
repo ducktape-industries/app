@@ -199,11 +199,13 @@ fn redirect(shared: &Shared, url: Option<&CefString>, user_gesture: c_int) {
         return;
     }
     let crosses = shared.fenced || crate::scheme::ours(&url);
-    let to = match crosses {
-        true => &shared.leave,
-        false => &shared.redirect,
-    };
-    *to.borrow_mut() = Some(url);
+    match crosses {
+        true => *shared.leave.borrow_mut() = Some(url),
+        false => {
+            *shared.redirect.borrow_mut() = Some(url);
+            shared.redirect_gestured.set(user_gesture != 0);
+        }
+    }
     shared.dirty.set(true);
 }
 
