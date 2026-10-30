@@ -768,7 +768,8 @@ fn framed_blob_hash_matches(framed: &[u8], code: &BlobId) -> Result<bool, Fetch>
 }
 
 /// The notifier inside `code`'s blob, or `None` when the program ships
-/// none (a view-only entry never does). Every listed program's blob is
+/// none (a view-only entry's blob is its view, and carries it the same
+/// way). Every listed program's blob is
 /// asked, to find the few that carry one, and a blob is megabytes, most of
 /// it the view: it is mapped from the cache ([`cached`]) and the notifier
 /// alone handed on, as a part of the map. A cache that cannot keep it (a

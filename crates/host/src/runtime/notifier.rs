@@ -16,7 +16,8 @@
 //! front of it ([`UNATTENDED`]): it is refused before it starts.
 //!
 //! - A roster read starts one for each listed program whose blob carries
-//!   the section, and replaces one whose program's code moved.
+//!   the section, and replaces one whose program's code moved. A view-only
+//!   entry's blob is its view, which carries the section the same way.
 //! - It stops when its program leaves the roster, on a connect (the read
 //!   after it starts each again, on the new node: what came meanwhile is
 //!   the notifier's to catch up on, from what it keeps in its store), when
@@ -31,7 +32,8 @@
 //! whose notifiers have that account's session, store, centre and channel
 //! where the app's have the person's at this device. The program still
 //! decides every notice; the recipient only says whose they are and where
-//! they go.
+//! they go. Such a host starts no notifier that declares `socket`: the
+//! session its socket carries stays on the person's own devices.
 //!
 //! The desktop runs every other listed network's notifiers too, beside the
 //! network in hand's: a followed set per chain ([`follow`]).
@@ -190,11 +192,7 @@ impl Notifiers {
             Some(settings) => blocked_in(settings),
             None => blocked(),
         };
-        let wanted: HashMap<&'static str, abi::BlobId> = programs
-            .iter()
-            .filter(|program| !program.bare && !blocked.contains(&program.name))
-            .map(|program| (intern(&program.name), program.code))
-            .collect();
+        let wanted = wanted(programs, &blocked);
         let mut running = lock(&self.running);
         running.retain(|program, run| {
             run.rev == asked_of.rev && wanted.get(program) == Some(&run.code)
@@ -229,6 +227,26 @@ impl Notifiers {
         running.sort();
         running
     }
+}
+
+/// The notifiers `programs` want run, by program, with the code each runs:
+/// every listed entry's, a view-only one's too, but those `blocked` names.
+fn wanted(programs: &[Program], blocked: &[String]) -> HashMap<&'static str, abi::BlobId> {
+    programs
+        .iter()
+        .filter(|program| !blocked.contains(&program.name))
+        .map(|program| (intern(&program.name), program.code))
+        .collect()
+}
+
+/// Whether a notifier declaring `capabilities` would open a socket on a
+/// host with no one at it (pushd): its session is the person's own device's.
+fn opens_a_socket_on_a_host_with_no_one_at_it(
+    capabilities: &[Capability],
+    no_one_at_the_host: bool,
+) -> bool {
+    let opens_a_socket = capabilities.contains(&Capability::Socket);
+    opens_a_socket && no_one_at_the_host
 }
 
 /// The programs whose notices the person blocked.
@@ -389,7 +407,8 @@ fn loading(code: &abi::BlobId) -> Arc<tokio::sync::Mutex<()>> {
 
 impl View {
     /// A notifier's module refused when it declares what needs a person in
-    /// front of it ([`UNATTENDED`]), else checked and prepared as a view's
+    /// front of it ([`UNATTENDED`]), or a socket on a host with no one at it,
+    /// else checked and prepared as a view's
     /// is (its manifest, its wire), seated by the shell's runner on
     /// `connection` and `init`ed.
     pub(super) async fn notifier(
@@ -407,6 +426,13 @@ impl View {
             return Err(format!(
                 "{shown}: a notifier runs with no one in front of it, and declares `{}`",
                 capability.as_str()
+            ));
+        }
+        let no_one_at_the_host =
+            crate::contract::os().limits().preload == crate::contract::Preload::Headless;
+        if opens_a_socket_on_a_host_with_no_one_at_it(&listing.capabilities, no_one_at_the_host) {
+            return Err(format!(
+                "{shown}: it opens a socket, whose session stays on the person's own devices"
             ));
         }
         let runner = crate::contract::runner();

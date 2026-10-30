@@ -55,6 +55,10 @@ pub(super) fn open(view: &mut View, id: u64, payload: &[u8]) {
         let open = format!("this view has socket {} open already", ask.socket);
         return view.refuse(id, refusal::MALFORMED_REQUEST, open);
     };
+    let metered = crate::perf::Key::View {
+        program: view.program,
+        instance: view.instance,
+    };
     let asking = Asking {
         kept: approvals(&view.connection.chain, view.program),
         hosts: view.hosts.clone(),
@@ -78,7 +82,7 @@ pub(super) fn open(view: &mut View, id: u64, payload: &[u8]) {
                     .get("sec-websocket-protocol")
                     .and_then(|chosen| chosen.to_str().ok())
                     .map(str::to_owned);
-                if let Some(last) = relay(socket, &mut items, protocol, outgoing).await {
+                if let Some(last) = relay(socket, &mut items, protocol, outgoing, metered).await {
                     items.end(last);
                 }
             }
@@ -249,6 +253,7 @@ async fn relay<S, O>(
     out: &mut O,
     protocol: Option<String>,
     mut outgoing: Said,
+    metered: crate::perf::Key,
 ) -> Option<Answer>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send,
@@ -264,8 +269,14 @@ where
     let heard = async {
         loop {
             let item = match stream.next().await {
-                Some(Ok(Message::Binary(body))) => methods::SocketItem::Binary(body),
-                Some(Ok(Message::Text(text))) => methods::SocketItem::Text(text),
+                Some(Ok(Message::Binary(body))) => {
+                    crate::perf::count(metered, "socket.received_bytes", body.len() as u64);
+                    methods::SocketItem::Binary(body)
+                }
+                Some(Ok(Message::Text(text))) => {
+                    crate::perf::count(metered, "socket.received_bytes", text.len() as u64);
+                    methods::SocketItem::Text(text)
+                }
                 Some(Ok(Message::Close(frame))) => return Some(said(&closed(frame))),
                 Some(Ok(_)) => continue,
                 Some(Err(error)) => return Some(Err(host_fault(error))),
@@ -283,6 +294,7 @@ where
     };
     let sent = async {
         while let Some((body, tell)) = outgoing.recv().await {
+            crate::perf::count(metered, "socket.sent_bytes", body.len() as u64);
             let sent = sink.send(Message::Binary(body)).await;
             let _ = tell.send(sent.map(|()| methods::encode(&())).map_err(host_fault));
         }
@@ -425,6 +437,11 @@ mod tests {
 
     #[tokio::test]
     async fn a_socket_carries_both_ways_and_ends_with_the_servers_close() {
+        let _counting = crate::perf::on_for_test();
+        let metered = crate::perf::Key::View {
+            program: "socket-tests-metered",
+            instance: 3,
+        };
         let (near, far) = tokio::io::duplex(1 << 16);
         let server = tokio::spawn(async move {
             let mut socket = tokio_tungstenite::accept_async(far).await.unwrap();
@@ -445,7 +462,14 @@ mod tests {
         let (said, outgoing) = tokio::sync::mpsc::unbounded_channel();
         let (items, mut heard) = tokio::sync::mpsc::unbounded_channel();
         let relayed = tokio::spawn(async move {
-            relay(socket, &mut Heard(items), Some("binary".into()), outgoing).await
+            relay(
+                socket,
+                &mut Heard(items),
+                Some("binary".into()),
+                outgoing,
+                metered,
+            )
+            .await
         });
         assert_eq!(
             item(heard.recv().await),
@@ -472,5 +496,8 @@ mod tests {
                 reason: "bye".into()
             }
         );
+        let seat = &crate::perf::snapshot(true)["views"]["socket-tests-metered/3"];
+        assert_eq!(seat["socket.received_bytes"], 4, "{seat}");
+        assert_eq!(seat["socket.sent_bytes"], 2, "{seat}");
     }
 }

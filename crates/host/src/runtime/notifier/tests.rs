@@ -277,6 +277,48 @@ fn a_blocked_program_runs_no_notifier() {
     assert_eq!(notifiers.running(), [program]);
 }
 
+/// A view-only entry (its blob the view itself) wants its notifier run as a
+/// program does, unless the person blocked it.
+#[test]
+fn a_view_only_entry_wants_its_notifier_as_a_program_does() {
+    let entry = |name: &str, bare: bool| Program {
+        name: name.into(),
+        code: blob_id(name.as_bytes()),
+        bare,
+    };
+    let listed = [
+        entry("notifier-tests-program", false),
+        entry("notifier-tests-view", true),
+        entry("notifier-tests-blocked-view", true),
+    ];
+    let wanted = wanted(&listed, &["notifier-tests-blocked-view".to_owned()]);
+    let mut names: Vec<&str> = wanted.keys().copied().collect();
+    names.sort();
+    assert_eq!(names, ["notifier-tests-program", "notifier-tests-view"]);
+    assert_eq!(wanted["notifier-tests-view"], listed[1].code);
+}
+
+/// A notifier that opens a socket runs wherever a person is at the host, a
+/// desktop's followed networks included, and never on one with no one at it.
+#[test]
+fn a_socket_notifier_runs_only_where_someone_is_at_the_host() {
+    let sockets = [Capability::Notify, Capability::Socket];
+    assert!(!opens_a_socket_on_a_host_with_no_one_at_it(&sockets, false));
+    assert!(opens_a_socket_on_a_host_with_no_one_at_it(&sockets, true));
+    assert!(!opens_a_socket_on_a_host_with_no_one_at_it(
+        &[Capability::Notify],
+        true
+    ));
+    let connection = connection().lock().unwrap().clone();
+    let bytes = notifier_posting("Sockets", "notify,socket,", &mention());
+    let started = handle().block_on(View::notifier(
+        "notifier-tests-socket",
+        Code::of(&bytes),
+        &connection,
+    ));
+    assert!(started.is_ok(), "{:?}", started.err());
+}
+
 /// A notifier runs with no one in front of it: one declaring what a press
 /// or a yes admits is refused before it starts.
 #[test]
