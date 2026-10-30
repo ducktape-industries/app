@@ -3,6 +3,8 @@
 # shell with the `web` profile for wasm32, wasm-bindgen's page glue (the lock's version, installed when missing), wasm-opt
 # -Oz, the page, and a brotli and a gzip copy beside each file. It compiles on a build node; ops/web/image.sh packages it.
 set -eu
+PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
+export PATH
 root=$(cd "$(dirname "$0")/../.." && pwd)
 out=${1:-$root/target/web/page}
 target=${CARGO_TARGET_DIR:-$root/target}
