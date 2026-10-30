@@ -40,7 +40,8 @@ blob is successfully held. no local."
   GitHub, and nobody opens or merges a pull request there. Issues stay on
   GitHub.
 - Forge runs `.forge/workflows/gates.toml` on changes and pushes to `dev` and `main`.
-  The workflow invokes Cargo fmt, clippy and tests directly, including its named feature and platform checks.
+  The workflow invokes Cargo fmt, clippy and tests directly, including its named feature and platform checks,
+  as three jobs that run at once (`gates`, `host-features`, `wasm`).
   It does not clone tools or invoke a shared execution wrapper.
   Failed or errored checks are posted to #ci.
   A gates check that runs past the job's `timeout-minutes` is ended by actions-pods and reported failed.
