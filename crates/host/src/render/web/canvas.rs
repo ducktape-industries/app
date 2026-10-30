@@ -28,6 +28,10 @@ impl CanvasPage {
             _follow: follow,
         }
     }
+
+    pub fn set_hidden(&self, hidden: bool, cx: &mut gpui_kit::App) {
+        self.page.update(cx, |page, _| page.set_hidden(hidden));
+    }
 }
 
 impl Render for CanvasPage {

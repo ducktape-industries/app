@@ -52,6 +52,8 @@ pub(super) struct Pages {
     opened: std::collections::HashSet<Key>,
     #[cfg(feature = "web")]
     shut: std::collections::HashSet<Key>,
+    #[cfg(feature = "web")]
+    hidden: bool,
 }
 
 #[cfg(feature = "web")]
@@ -261,11 +263,26 @@ impl ViewTree {
         if !self.webs.pages.contains_key(&key) {
             let path = self.authored_path.clone();
             let piece = open(address, on_state, follows, self.perf_key, path, window, cx);
+            let hidden = self.webs.hidden;
+            piece.page.update(cx, |page, _| page.set_hidden(hidden));
             self.webs.pages.insert(key.clone(), piece);
         }
         let piece = self.webs.pages.get_mut(&key).expect("made above");
         piece.on_state.set(on_state);
         piece
+    }
+}
+
+impl ViewTree {
+    pub(crate) fn set_hidden(&mut self, hidden: bool, cx: &mut gpui_kit::App) {
+        #[cfg(feature = "web")]
+        if self.webs.hidden != hidden {
+            self.webs.hidden = hidden;
+            for piece in self.webs.pages.values() {
+                piece.page.update(cx, |page, _| page.set_hidden(hidden));
+            }
+        }
+        let _ = (hidden, cx);
     }
 }
 

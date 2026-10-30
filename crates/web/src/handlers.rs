@@ -100,6 +100,13 @@ pub(crate) fn scheme(host: &BrowserHost, dark: bool) {
     );
 }
 
+pub(crate) fn hide(host: &BrowserHost, hidden: bool) {
+    host.was_hidden(c_int::from(hidden));
+    if !hidden {
+        host.invalidate(PaintElementType::VIEW);
+    }
+}
+
 /// Asks CEF for the page's browser, in `context` (its profile); the
 /// browser arrives in `on_after_created`. A fresh request context is not
 /// initialized yet, which the synchronous call refuses.
@@ -211,6 +218,7 @@ wrap_app! {
         ) {
             let Some(line) = command_line else { return };
             line.append_switch(Some(&"noerrdialogs".into()));
+            line.append_switch(Some(&"process-per-site".into()));
         }
 
         fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
@@ -382,11 +390,18 @@ wrap_life_span_handler! {
 
         fn on_after_created(&self, browser: Option<&mut Browser>) {
             *self.shared.browser.borrow_mut() = browser.map(|browser| browser.clone());
+            if self.shared.closing.get() {
+                if let Some(host) = self.shared.host() {
+                    host.close_browser(1);
+                }
+                return;
+            }
             if let (Some(dark), Some(host)) = (crate::dark(), self.shared.host()) {
                 scheme(&host, dark);
             }
             if let Some(host) = self.shared.host() {
                 host.set_zoom_level(crate::zoom::level(crate::zoomed()));
+                host.was_hidden(c_int::from(self.shared.hidden.get()));
             }
             self.shared.dirty.set(true);
         }

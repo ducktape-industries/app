@@ -16,15 +16,15 @@
 //!   CEF's signal handlers are off: a SIGTERM is the app's to handle.
 //! - the message loop is CEF's external pump: `on_schedule_message_pump_work`
 //!   (any CEF thread) sends its delay down a channel; one gpui foreground
-//!   task waits for it (or 33 ms) and calls `do_message_loop_work` on the
-//!   main thread, so every CEF callback runs on gpui's thread. Callbacks
+//!   task runs `do_message_loop_work` on the main thread once that delay
+//!   falls due and sleeps otherwise, so every CEF callback runs on gpui's thread. Callbacks
 //!   only write into a page's [`page::Shared`]; the pump hands the page its
 //!   frame, its state and its browser after the work returns.
 //! - every page loads only what [`loadable`] allows, its own navigations
 //!   included; popups, downloads and permission prompts are refused.
 //! - a `duck://` address is answered by what the app hands [`serve`]
 //!   (`scheme.rs`), never by the web.
-//! - [`shutdown`] after gpui returns: browsers closed, then CEF.
+//! - [`shutdown`] after gpui returns: browsers closed, pumped until each has, then CEF.
 //!
 //! Without feature `cef` the crate is empty (`Cargo.toml` says why).
 #![cfg(feature = "cef")]
@@ -95,20 +95,23 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use futures::channel::mpsc;
 use futures::{FutureExt as _, StreamExt as _};
 use gpui_kit::{App, AsyncApp, SharedString, WeakEntity};
 
-/// The pump's inbox: `on_schedule_message_pump_work` delays, from any thread.
-static PUMP: OnceLock<mpsc::UnboundedSender<i64>> = OnceLock::new();
+type Wake = Box<dyn Fn(i64) + Send>;
+
+static PUMP: Mutex<Option<Wake>> = Mutex::new(None);
 /// `on_context_initialized` has run: browsers may be created.
 static READY: AtomicBool = AtomicBool::new(false);
-/// Longest wait between two `do_message_loop_work` calls (cefclient's 30 fps).
-const MAX_PUMP_DELAY: Duration = Duration::from_millis(33);
+#[cfg(target_os = "linux")]
+const GLIB_TURN_EVERY: Option<Duration> = Some(Duration::from_millis(33));
+#[cfg(not(target_os = "linux"))]
+const GLIB_TURN_EVERY: Option<Duration> = None;
 
 /// `address`'s origin as an address (`https://host:port/`), when it has
 /// one (not `data:` or `about:`): what a page's address is cut back to when
@@ -174,12 +177,30 @@ pub fn shutdown() {
         _ => None,
     });
     let Some(pages) = pages else { return };
+    let (sender, inbox) = std::sync::mpsc::channel();
+    pump_to(Box::new(move |delay| {
+        let _ = sender.send(delay);
+    }));
     for (_, shared) in &pages {
         shared.close();
     }
+    let mut due = Some(Instant::now());
     while pages.iter().any(|(_, shared)| shared.open()) {
-        cef::do_message_loop_work();
-        std::thread::sleep(Duration::from_millis(10));
+        let now = Instant::now();
+        let asked = match due {
+            Some(at) if at <= now => {
+                cef::do_message_loop_work();
+                due = None;
+                continue;
+            }
+            Some(at) => match inbox.recv_timeout(at - now) {
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                asked => asked.ok(),
+            },
+            None => inbox.recv().ok(),
+        };
+        let Some(delay) = asked else { break };
+        due = Some(next_due(due, delay, Instant::now()));
     }
     for (_, shared) in &pages {
         shared.forget();
@@ -213,6 +234,24 @@ struct Engine {
     zoom: Option<f64>,
 }
 
+impl Engine {
+    fn drop_closed_pages_and_unused_profiles(&mut self) {
+        self.pages.retain(|(page, shared)| {
+            let stays = shared.open() || (!shared.started() && page.upgrade().is_some());
+            if !stays {
+                shared.forget();
+            }
+            stays
+        });
+        let pages = &self.pages;
+        self.contexts.retain(|profile, _| {
+            pages
+                .iter()
+                .any(|(_, shared)| shared.profile_dir() == *profile)
+        });
+    }
+}
+
 thread_local! {
     static ENGINE: RefCell<Engine> = RefCell::default();
 }
@@ -231,7 +270,9 @@ fn start(root: &Path, cx: &mut App) -> Result<(), SharedString> {
     }
     // CEF may ask for work while it initializes
     let (sender, inbox) = mpsc::unbounded();
-    let _ = PUMP.set(sender);
+    pump_to(Box::new(move |delay| {
+        let _ = sender.unbounded_send(delay);
+    }));
     let outcome = initialize(root);
     ENGINE.with_borrow_mut(|engine| {
         engine.status = match &outcome {
@@ -283,67 +324,88 @@ fn sandbox_helper_installed() -> bool {
     true
 }
 
-/// The external pump: `do_message_loop_work` when CEF asks (after its
-/// delay, capped) or every [`MAX_PUMP_DELAY`]; then each page takes what
-/// its callbacks left (`Page::pumped`). Ends at [`shutdown`].
 async fn pump(mut inbox: mpsc::UnboundedReceiver<i64>, cx: &mut AsyncApp) {
-    let mut due = Instant::now();
+    let mut due = Some(Instant::now());
+    let mut glib_due = GLIB_TURN_EVERY.map(|every| Instant::now() + every);
     loop {
-        let wait = due.saturating_duration_since(Instant::now());
-        if !wait.is_zero() {
+        let now = Instant::now();
+        if glib_due.is_some_and(|at| at <= now) {
+            #[cfg(target_os = "linux")]
+            glib::turn();
+            glib_due = GLIB_TURN_EVERY.map(|every| now + every);
+        }
+        if due.is_some_and(|at| at <= now) {
+            due = None;
+            if !turn(cx) {
+                return;
+            }
+            continue;
+        }
+        let wake = match (due, glib_due) {
+            (Some(work), Some(glib)) => Some(work.min(glib)),
+            (work, glib) => work.or(glib),
+        };
+        let asked = if let Some(at) = wake {
+            let wait = at.saturating_duration_since(now);
             let timer = cx.background_executor().timer(wait).fuse();
             futures::pin_mut!(timer);
             futures::select_biased! {
-                delay = inbox.next() => {
-                    let Some(delay) = delay else { return };
-                    let delay = Duration::from_millis(u64::try_from(delay).unwrap_or(0))
-                        .min(MAX_PUMP_DELAY);
-                    due = due.min(Instant::now() + delay);
-                    continue;
-                }
-                _ = timer => {}
+                asked = inbox.next() => asked,
+                _ = timer => continue,
             }
-        }
-        let pages = ENGINE.with_borrow_mut(|engine| {
-            // a closed browser leaves; a page not yet made stays while it lives
-            engine.pages.retain(|(page, shared)| {
-                shared.open() || (!shared.started() && page.upgrade().is_some())
-            });
-            matches!(engine.status, Status::Running).then(|| engine.pages.clone())
-        });
-        let Some(pages) = pages else { return };
-        #[cfg(target_os = "linux")]
-        glib::turn();
-        cef::do_message_loop_work();
-        due = Instant::now() + MAX_PUMP_DELAY;
-        let ready = READY.load(Ordering::SeqCst);
-        for (page, shared) in pages {
-            if ready {
-                shared.create(context);
-            }
-            let _ = page.update(cx, |page, cx| page.pumped(cx));
-        }
+        } else {
+            inbox.next().await
+        };
+        let Some(delay) = asked else { return };
+        due = Some(next_due(due, delay, Instant::now()));
     }
+}
+
+fn turn(cx: &mut AsyncApp) -> bool {
+    let running = ENGINE.with_borrow(|engine| matches!(engine.status, Status::Running));
+    if !running {
+        return false;
+    }
+    #[cfg(target_os = "linux")]
+    glib::turn();
+    cef::do_message_loop_work();
+    let pages = ENGINE.with_borrow_mut(|engine| {
+        engine.drop_closed_pages_and_unused_profiles();
+        engine.pages.clone()
+    });
+    let ready = READY.load(Ordering::SeqCst);
+    for (page, shared) in pages {
+        if ready {
+            shared.create(context);
+        }
+        let _ = page.update(cx, |page, cx| page.pumped(cx));
+    }
+    true
 }
 
 /// Asks the pump for work in `delay_ms` (any thread).
 fn schedule(delay_ms: i64) {
-    if let Some(pump) = PUMP.get() {
-        let _ = pump.unbounded_send(delay_ms);
+    let pump = PUMP.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(wake) = pump.as_ref() {
+        wake(delay_ms);
+    }
+}
+
+fn pump_to(wake: Wake) {
+    *PUMP.lock().unwrap_or_else(PoisonError::into_inner) = Some(wake);
+}
+
+fn next_due(due: Option<Instant>, delay_ms: i64, now: Instant) -> Instant {
+    match due {
+        Some(at) if at <= now => at,
+        _ => now + Duration::from_millis(u64::try_from(delay_ms).unwrap_or(0)),
     }
 }
 
 /// The request context of `profile`: its own cookies and cache, made the
 /// first time a page of it opens.
 fn context(profile: &Path, fenced: bool) -> Option<cef::RequestContext> {
-    let profile = match fenced {
-        true => {
-            let mut dir = profile.as_os_str().to_owned();
-            dir.push(".artifact");
-            PathBuf::from(dir)
-        }
-        false => profile.to_owned(),
-    };
+    let profile = profile_dir(profile, fenced);
     ENGINE.with_borrow_mut(|engine| {
         if let Some(context) = engine.contexts.get(&profile) {
             return Some(context.clone());
@@ -357,11 +419,50 @@ fn context(profile: &Path, fenced: bool) -> Option<cef::RequestContext> {
 /// A page joins the pump.
 fn register(page: WeakEntity<Page>, shared: Rc<page::Shared>) {
     ENGINE.with_borrow_mut(|engine| engine.pages.push((page, shared)));
+    schedule(0);
+}
+
+fn profile_dir(profile: &Path, fenced: bool) -> PathBuf {
+    match fenced {
+        true => {
+            let mut dir = profile.as_os_str().to_owned();
+            dir.push(".artifact");
+            PathBuf::from(dir)
+        }
+        false => profile.to_owned(),
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{color_scheme, dark, loadable, origin};
+    use super::{color_scheme, dark, loadable, next_due, origin};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn cef_asking_for_work_now_makes_it_due_now() {
+        let now = Instant::now();
+        assert_eq!(next_due(None, 0, now), now);
+        assert_eq!(next_due(None, -1, now), now);
+        let pending = now + Duration::from_millis(40);
+        assert_eq!(next_due(Some(pending), 0, now), now);
+    }
+
+    #[test]
+    fn a_new_ask_replaces_the_pending_one() {
+        let now = Instant::now();
+        let ms = Duration::from_millis;
+        assert_eq!(next_due(None, 25, now), now + ms(25));
+        assert_eq!(next_due(Some(now + ms(5)), 100, now), now + ms(100));
+        assert_eq!(next_due(Some(now + ms(100)), 5, now), now + ms(5));
+    }
+
+    #[test]
+    fn work_already_due_is_never_put_off() {
+        let then = Instant::now();
+        let now = then + Duration::from_millis(3);
+        assert_eq!(next_due(Some(then), 100, now), then);
+        assert_eq!(next_due(Some(now), 100, now), now);
+    }
 
     #[test]
     fn a_page_made_after_a_theme_switch_is_told_the_theme_now() {

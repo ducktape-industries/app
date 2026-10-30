@@ -434,6 +434,9 @@ impl Seat {
     pub fn set_placed(&mut self, placed: Placed, cx: &mut Context<Self>) {
         if self.placed != placed {
             self.placed = placed;
+            if let Some(tree) = &self.tree {
+                tree.update(cx, |tree, cx| tree.set_hidden(placed.hidden, cx));
+            }
             self.wake(cx);
         }
     }
@@ -1176,7 +1179,11 @@ impl Seat {
                 .with_reader(crate::runtime::pictures::PictureReader::on(&self.network))
                 .with_keys_grant(self.keys_free)
         });
-        tree.update(cx, |tree, _| tree.set_pictures(pictures));
+        let hidden = self.placed.hidden;
+        tree.update(cx, |tree, cx| {
+            tree.set_pictures(pictures);
+            tree.set_hidden(hidden, cx);
+        });
         let seat = self.mounted.clone();
         let (drops, alive_drops) = (seat.clone(), alive.clone());
         self._tree_drops = Some(cx.subscribe(

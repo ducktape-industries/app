@@ -68,6 +68,7 @@ impl CanvasPane {
             page: None,
             _observing: cx.observe(desk, |pane, _, cx| {
                 pane.follow_showing(cx);
+                pane.tell_page(cx);
                 cx.notify();
             }),
         };
@@ -149,6 +150,7 @@ impl CanvasPane {
             (true, Some(link)) => self.read_code(link, cx),
             _ => self.code = None,
         }
+        self.tell_page(cx);
         cx.notify();
     }
 
@@ -489,11 +491,37 @@ impl CanvasPane {
                 },
             );
             self.page = Some((link.to_owned(), page, left));
+            self.tell_page(cx);
         }
         match &self.page {
             Some((_, page, _)) => div().size_full().child(page.clone()).into_any_element(),
             None => quiet(link),
         }
+    }
+
+    fn tell_page(&self, cx: &mut App) {
+        #[cfg(feature = "web")]
+        if let Some((_, page, _)) = &self.page {
+            let hidden = self.code.is_some() || self.covered(cx);
+            page.update(cx, |page, cx| page.set_hidden(hidden, cx));
+        }
+        let _ = cx;
+    }
+
+    #[cfg(feature = "web")]
+    fn covered(&self, cx: &App) -> bool {
+        let on_desk = self
+            .windows
+            .read(cx)
+            .by_window()
+            .get(&self.key)
+            .is_some_and(|own| own.kind == crate::shell::WindowKind::Console);
+        let layout = self.desk.read(cx).get();
+        layout
+            .panes
+            .iter()
+            .position(|pane| pane.instance == self.instance)
+            .is_some_and(|index| layout.covered(index, on_desk))
     }
 
     #[cfg(not(feature = "web"))]

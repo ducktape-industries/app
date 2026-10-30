@@ -65,6 +65,8 @@ pub(crate) struct Shared {
     /// A browser was made, so one must be closed.
     made: Cell<bool>,
     pub(crate) closed: Cell<bool>,
+    pub(crate) closing: Cell<bool>,
+    pub(crate) hidden: Cell<bool>,
     /// The page's size in logical pixels, for `view_rect`.
     pub(crate) size: Cell<(i32, i32)>,
     pub(crate) scale: Cell<f32>,
@@ -100,16 +102,22 @@ impl Shared {
         self.made.get()
     }
 
+    pub(crate) fn profile_dir(&self) -> PathBuf {
+        crate::profile_dir(&self.profile, self.fenced)
+    }
+
     /// A browser was made and has not closed.
     pub(crate) fn open(&self) -> bool {
         self.made.get() && !self.closed.get()
     }
 
     pub(crate) fn close(&self) {
+        self.closing.set(true);
         self.pending.borrow_mut().take();
         if let Some(host) = self.host() {
             host.close_browser(1);
         }
+        crate::schedule(0);
     }
 
     /// Drops the references CEF must not outlive.
@@ -173,7 +181,10 @@ pub struct Page {
     /// The context menu on screen.
     menu: Option<crate::menu::Open>,
     told: PageState,
+    hidden_by_owner: bool,
+    window_hidden: bool,
     _focus_events: [Subscription; 2],
+    _window_events: [Subscription; 2],
 }
 
 impl EventEmitter<PageState> for Page {}
@@ -193,6 +204,8 @@ impl Page {
             pending: RefCell::default(),
             made: Cell::default(),
             closed: Cell::default(),
+            closing: Cell::default(),
+            hidden: Cell::new(!window.is_visible()),
             size: Cell::new((800, 600)),
             scale: Cell::new(window.scale_factor()),
             frame: RefCell::default(),
@@ -234,6 +247,18 @@ impl Page {
                 }
             }),
         ];
+        let _window_events = [
+            cx.observe_window_visibility(window, |this: &mut Self, visibility, _, _| {
+                this.window_hidden = !visibility.is_visible();
+                this.tell_hidden();
+            }),
+            cx.on_release_in(window, |this: &mut Self, window, _| {
+                let frames = [this.shown.take(), this.popup_shown.take()];
+                for frame in frames.into_iter().flatten() {
+                    let _ = window.drop_image(frame);
+                }
+            }),
+        ];
         let mut page = Self {
             shared,
             focus,
@@ -244,7 +269,10 @@ impl Page {
             unavailable,
             menu: None,
             told: PageState::default(),
+            hidden_by_owner: false,
+            window_hidden: !window.is_visible(),
             _focus_events,
+            _window_events,
         };
         page.load(url, cx);
         page
@@ -267,7 +295,10 @@ impl Page {
             .and_then(|b| b.main_frame())
         {
             Some(frame) => frame.load_url(Some(&url.into())),
-            None => *self.shared.pending.borrow_mut() = Some(url.to_owned()),
+            None => {
+                *self.shared.pending.borrow_mut() = Some(url.to_owned());
+                crate::schedule(0);
+            }
         }
         cx.notify();
     }
@@ -324,6 +355,22 @@ impl Page {
 
     pub fn unavailable(&self) -> bool {
         self.unavailable.is_some()
+    }
+
+    pub fn set_hidden(&mut self, hidden: bool) {
+        self.hidden_by_owner = hidden;
+        self.tell_hidden();
+    }
+
+    fn tell_hidden(&self) {
+        let hidden = self.hidden_by_owner || self.window_hidden;
+        let moved = self.shared.hidden.replace(hidden) != hidden;
+        let Some(host) = self.shared.host() else {
+            return;
+        };
+        if moved {
+            crate::handlers::hide(&host, hidden);
+        }
     }
 
     /// After a pump: a popup's address opened here, the state emitted if
