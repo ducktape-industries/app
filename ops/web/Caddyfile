@@ -17,6 +17,13 @@
 :8080 {
 	root * /srv/web
 	header Cache-Control "no-cache"
+	@landing_config {
+		path /app/config.json
+		header Cf-Worker ducktape.industries
+	}
+	handle @landing_config {
+		respond 404
+	}
 	handle_path /app/* {
 		import page
 	}
