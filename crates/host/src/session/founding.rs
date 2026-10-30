@@ -5,10 +5,10 @@
 use std::future::Future;
 
 use super::{Account, Screen, Session, Slice, spawn_on_runtime};
-use crate::backend::founding::{self, Plan};
+use crate::backend::founding::{self, Mine, Plan};
 use gpui_kit::{App, Context, Entity, Subscription, Task};
 use noded_client::wire::{
-    AccountsAnswer, AccountsAsk, Found, ListedAccount, SetupAnswer, SetupAsk,
+    AccountsAnswer, AccountsAsk, Found, Join, ListedAccount, SetupAnswer, SetupAsk,
 };
 
 pub const OFFERED: [(&str, &str); 2] = [("anthropic", "Claude"), ("openai", "ChatGPT")];
@@ -79,6 +79,9 @@ pub struct FoundingState {
     pub model: Option<usize>,
     pub local: bool,
     pub tab: Tab,
+    pub mine: Option<Mine>,
+    pub unkept: bool,
+    pub shares: Vec<u64>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -255,6 +258,9 @@ pub struct Founding {
     catching: Option<Task<()>>,
     listing: Option<Task<()>>,
     naming: Option<(String, String)>,
+    keep: Option<String>,
+    keeping: Option<Task<()>>,
+    sharing: Option<Task<()>>,
     _account: Subscription,
 }
 
@@ -283,6 +289,9 @@ impl Founding {
             catching: None,
             listing: None,
             naming: None,
+            keep: None,
+            keeping: None,
+            sharing: None,
             _account: observing,
         }
     }
@@ -407,6 +416,7 @@ impl Founding {
             Ok(SetupAnswer::Founded { .. }) => {
                 self.fail("This node is founded already. Connect to it instead.", cx)
             }
+            Ok(SetupAnswer::Joined { .. }) => self.fail("This node serves a network already.", cx),
             Ok(SetupAnswer::Refused(why)) => self.fail(why, cx),
             Ok(SetupAnswer::Accounts(_)) => {
                 self.fail("The node answered with its accounts, not its facts.", cx)
@@ -569,9 +579,9 @@ impl Founding {
                 self.session
                     .update(cx, |session, cx| session.connect(endpoint, cx));
             }
-            Ok(SetupAnswer::Facts { .. } | SetupAnswer::Accounts(_)) => {
-                self.fail("The node did not found the network.", cx)
-            }
+            Ok(
+                SetupAnswer::Facts { .. } | SetupAnswer::Accounts(_) | SetupAnswer::Joined { .. },
+            ) => self.fail("The node did not found the network.", cx),
             Ok(SetupAnswer::Refused(why)) => self.fail(why, cx),
             Err(error) => self.fail(error, cx),
         }
@@ -699,7 +709,7 @@ impl Founding {
                 agents,
             };
             let served = async move {
-                let service = match founding::accounts(&client, &network, ask).await? {
+                let service = match founding::accounts(&client, &network, None, ask).await? {
                     AccountsAnswer::LocalTools {
                         service: Some(service),
                     } => service,
@@ -853,10 +863,14 @@ impl Founding {
     }
 
     pub fn open_models(&mut self, cx: &mut Context<Self>) {
+        let mine = founding::mine(self.account.read(cx).network());
         self.edit(
             |state| {
                 state.login = None;
                 state.error.clear();
+                state.unkept = false;
+                state.shares.clear();
+                state.mine = mine;
             },
             cx,
         );
@@ -914,9 +928,10 @@ impl Founding {
             let account = self.account.read(cx);
             (account.client(), account.network().to_owned())
         };
+        let mine = self.state.mine.as_ref().map(|mine| mine.url.clone());
         async move {
             let Some((endpoint, code)) = unfounded else {
-                return founding::accounts(&client, &network, ask).await;
+                return founding::accounts(&client, &network, mine.as_deref(), ask).await;
             };
             match founding::set_up(&endpoint, &code, &SetupAsk::Accounts(ask)).await? {
                 SetupAnswer::Accounts(answered) => Ok(answered),
@@ -947,6 +962,7 @@ impl Founding {
             match answer {
                 Ok(_) => {
                     this.edit(|state| state.login = None, cx);
+                    this.keep_served(cx);
                     this.list(None, cx);
                 }
                 Err(error) => {
@@ -986,9 +1002,13 @@ impl Founding {
                         }
                         state.accounts.extend(accounts);
                         state.more = next;
+                        state.unkept = false;
                     },
                     cx,
                 );
+                if after.is_none() {
+                    self.load_shares(cx);
+                }
             }
             Ok(AccountsAnswer::Begun { login, url }) => {
                 cx.open_url(&url);
@@ -1001,17 +1021,24 @@ impl Founding {
                     cx,
                 );
             }
-            Ok(AccountsAnswer::Added { .. } | AccountsAnswer::Removed { .. }) => {
+            Ok(answer @ (AccountsAnswer::Added { .. } | AccountsAnswer::Removed { .. })) => {
                 self.waiting = None;
                 self.catching = None;
                 self.edit(|state| state.login = None, cx);
+                if matches!(answer, AccountsAnswer::Added { .. }) {
+                    self.keep_served(cx);
+                }
                 self.list(None, cx);
             }
             Ok(AccountsAnswer::LocalTools { .. }) => self.fail(
                 "The node answered with its local tools, not its accounts.",
                 cx,
             ),
-            Err(error) => self.fail(error, cx),
+            Err(error) => {
+                let no_node_of_mine = self.code.is_none() && self.state.mine.is_none();
+                self.edit(|state| state.unkept = no_node_of_mine, cx);
+                self.fail(error, cx)
+            }
         }
     }
 
@@ -1057,7 +1084,9 @@ impl Founding {
         if name.is_empty() {
             return self.fail("Name the model first.", cx);
         }
-        let facts = founding::login_facts(plan, name);
+        let service = self.served_as(plan.service(), cx);
+        self.keep = self.state.mine.as_ref().map(|_| service.clone());
+        let facts = founding::login_facts(plan, name, &service);
         self.ask_node(None, AccountsAsk::BeginLogin { facts }, cx);
     }
 
@@ -1110,15 +1139,197 @@ impl Founding {
         let Some(key) = self.sealed(&value, cx) else {
             return;
         };
+        let service = self.served_as(api.service(), cx);
+        self.keep = self.state.mine.as_ref().map(|_| service.clone());
         let ask = AccountsAsk::AddKey {
             name,
-            service: api.service().to_owned(),
+            service,
             base,
             header: header.to_owned(),
             key,
             headers: Vec::new(),
         };
         self.ask_node(None, ask, cx);
+    }
+
+    fn account_number(&self, cx: &Context<Self>) -> Option<u64> {
+        match self.account.read(cx).get().account {
+            Some(Some((number, _))) => Some(number),
+            _ => None,
+        }
+    }
+
+    fn served_as(&self, base: &str, cx: &Context<Self>) -> String {
+        let labelled = self.state.mine.as_ref().and(self.account_number(cx));
+        match labelled {
+            Some(number) => founding::service_of(base, number),
+            None => base.to_owned(),
+        }
+    }
+
+    fn own_services(&self, cx: &Context<Self>) -> Vec<String> {
+        let Some(number) = self.state.mine.as_ref().and(self.account_number(cx)) else {
+            return Vec::new();
+        };
+        let label = format!(".{number}");
+        let mut services: Vec<String> = self
+            .state
+            .accounts
+            .iter()
+            .map(|account| account.service.clone())
+            .filter(|service| service.ends_with(&label))
+            .collect();
+        services.sort();
+        services.dedup();
+        services
+    }
+
+    pub fn connect_mine(&mut self, endpoint: String, code: String, cx: &mut Context<Self>) {
+        if self.state.busy {
+            return;
+        }
+        let Some(origin) = noded_client::endpoint::endpoint_origin(&endpoint) else {
+            return self.fail(noded_client::endpoint::ENDPOINT_REFUSAL, cx);
+        };
+        let code = match founding::code(&code) {
+            Ok(code) => code,
+            Err(error) => return self.fail(error, cx),
+        };
+        let (operator, network) = {
+            let account = self.account.read(cx);
+            let operator = noded_client::hex::hex_decode(&account.get().signer_key);
+            (operator.unwrap_or_default(), account.network().to_owned())
+        };
+        if operator.is_empty() {
+            return self.fail("Sign in to this network first.", cx);
+        }
+        let source = self.session.read(cx).get().connected_rpc.clone();
+        self.begin(cx);
+        let ask = SetupAsk::Join(Join {
+            node: source,
+            operator,
+        });
+        let asked = origin.clone();
+        let work = async move { founding::set_up(&asked, &code, &ask).await };
+        self.call = Some(spawn_on_runtime(cx, work, move |this, answer, cx| {
+            this.joined(network, origin, answer, cx)
+        }));
+    }
+
+    fn joined(
+        &mut self,
+        network: String,
+        url: String,
+        answer: Result<SetupAnswer, String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.call = None;
+        match answer {
+            Ok(SetupAnswer::Joined { node, seal }) => {
+                let mine = Mine { url, node };
+                founding::note_mine(&network, &mine);
+                self.edit(
+                    |state| {
+                        state.busy = false;
+                        state.unkept = false;
+                        state.seal = seal;
+                        state.mine = Some(mine);
+                    },
+                    cx,
+                );
+                self.list(None, cx);
+            }
+            Ok(SetupAnswer::Refused(why)) => self.fail(why, cx),
+            Ok(other) => self.fail(
+                format!("The node answered {other:?}, not that it joined."),
+                cx,
+            ),
+            Err(error) => self.fail(error, cx),
+        }
+    }
+
+    fn keep_served(&mut self, cx: &mut Context<Self>) {
+        let Some(service) = self.keep.take() else {
+            return;
+        };
+        let Some(mine) = self.state.mine.clone() else {
+            return;
+        };
+        let (client, network) = {
+            let account = self.account.read(cx);
+            (account.client(), account.network().to_owned())
+        };
+        let job = async move { founding::keep(&client, &network, &service, &mine.node).await };
+        self.keeping = Some(spawn_on_runtime(cx, job, |this, kept, cx| {
+            this.keeping = None;
+            if let Err(error) = kept {
+                this.fail(error, cx);
+            }
+        }));
+    }
+
+    fn load_shares(&mut self, cx: &mut Context<Self>) {
+        let Some(service) = self.own_services(cx).into_iter().next() else {
+            return;
+        };
+        let (client, network) = {
+            let account = self.account.read(cx);
+            (account.client(), account.network().to_owned())
+        };
+        let job = async move { founding::shares(&client, &network, &service).await };
+        self.sharing = Some(spawn_on_runtime(cx, job, |this, shares, cx| {
+            this.sharing = None;
+            match shares {
+                Ok(shares) => {
+                    this.edit(|state| state.shares = shares, cx);
+                }
+                Err(error) => this.fail(error, cx),
+            }
+        }));
+    }
+
+    pub fn share(&mut self, typed: String, cx: &mut Context<Self>) {
+        let mut accounts = Vec::new();
+        let words = typed.split(|letter: char| letter == ',' || letter.is_whitespace());
+        for word in words.filter(|word| !word.is_empty()) {
+            match word.parse::<u64>() {
+                Ok(number) => accounts.push(number),
+                Err(_) => return self.fail(format!("{word} is not an account number."), cx),
+            }
+        }
+        accounts.sort_unstable();
+        accounts.dedup();
+        let services = self.own_services(cx);
+        if services.is_empty() {
+            return self.fail("Add an account on your node first.", cx);
+        }
+        let (client, network) = {
+            let account = self.account.read(cx);
+            (account.client(), account.network().to_owned())
+        };
+        self.begin(cx);
+        let shared = accounts.clone();
+        let job = async move {
+            for service in &services {
+                founding::share(&client, &network, service, &shared).await?;
+            }
+            Ok::<(), String>(())
+        };
+        self.sharing = Some(spawn_on_runtime(cx, job, move |this, done, cx| {
+            this.sharing = None;
+            match done {
+                Ok(()) => {
+                    this.edit(
+                        |state| {
+                            state.busy = false;
+                            state.shares = accounts;
+                        },
+                        cx,
+                    );
+                }
+                Err(error) => this.fail(error, cx),
+            }
+        }));
     }
 
     pub fn remove(&mut self, name: String, cx: &mut Context<Self>) {

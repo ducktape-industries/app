@@ -93,6 +93,7 @@ pub(in crate::shell) struct Fields {
     pub(in crate::shell) model_base: NativeInput,
     pub(in crate::shell) model_key: NativeInput,
     pub(in crate::shell) model_pasted: NativeInput,
+    pub(in crate::shell) model_shares: NativeInput,
     pub(in crate::shell) local_folder: NativeInput,
 }
 
@@ -251,6 +252,7 @@ impl LauncherLayer {
                 window,
                 cx,
             ),
+            model_shares: NativeInput::new("18, 40", false, founding_typed, unentered, window, cx),
             local_folder: NativeInput::new("", false, founding_typed, unentered, window, cx),
         };
         let endpoint = session.read(cx).get().endpoint.clone();

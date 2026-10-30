@@ -11,9 +11,10 @@ use noded_client::wire::{
 use noded_client::{Error, Signer};
 use serde_json::{Value, json};
 
-use super::{RpcClient, rpc_client, seated_frame, seated_signer, views};
+use super::{RpcClient, edit_prefs, read_prefs, rpc_client, seated_frame, seated_signer, views};
 
 const MODELS_PAGE: u64 = 100;
+const MODEL_NODES: &str = "model_nodes";
 #[cfg(not(target_arch = "wasm32"))]
 const HEAD_BYTES: usize = 16 * 1024;
 #[cfg(not(target_arch = "wasm32"))]
@@ -28,6 +29,50 @@ pub enum Plan {
     Claude,
     /// A ChatGPT plan, served as `openai`.
     ChatGpt,
+}
+
+impl Plan {
+    pub fn service(self) -> &'static str {
+        match self {
+            Plan::Claude => "anthropic",
+            Plan::ChatGpt => "openai",
+        }
+    }
+}
+
+/// A node of this person's that joined a network to serve their own model accounts.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Mine {
+    pub url: String,
+    pub node: Vec<u8>,
+}
+
+pub fn mine(network: &str) -> Option<Mine> {
+    mine_in(&read_prefs().ok()?, network)
+}
+
+fn mine_in(prefs: &Value, network: &str) -> Option<Mine> {
+    let row = prefs.get(MODEL_NODES)?.get(network)?;
+    let url = row.get("url")?.as_str()?.to_owned();
+    let node = noded_client::hex::hex_decode(row.get("node")?.as_str()?).ok()?;
+    Some(Mine { url, node })
+}
+
+pub fn note_mine(network: &str, mine: &Mine) -> bool {
+    edit_prefs(|prefs| put_mine(prefs, network, mine))
+}
+
+fn put_mine(prefs: &mut Value, network: &str, mine: &Mine) {
+    let row = json!({"url": mine.url, "node": noded_client::hex::hex_encode(&mine.node)});
+    let nodes = &mut prefs[MODEL_NODES];
+    if !nodes.is_object() {
+        *nodes = json!({});
+    }
+    nodes[network] = row;
+}
+
+pub fn service_of(base: &str, account: u64) -> String {
+    format!("{base}.{account}")
 }
 
 pub fn code(text: &str) -> Result<SetupCode, String> {
@@ -80,26 +125,48 @@ pub async fn serve(
     service: &str,
     node: &[u8],
 ) -> Result<(), String> {
-    let egress = client
+    let egress = egress_program(client).await?;
+    register(client, network, &egress, service).await?;
+    assign(client, network, &egress, service, node).await
+}
+
+async fn egress_program(client: &RpcClient) -> Result<String, String> {
+    client
         .bound(abi::role::EGRESS)
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| error.to_string())
+}
+
+async fn register(
+    client: &RpcClient,
+    network: &str,
+    egress: &str,
+    service: &str,
+) -> Result<(), String> {
     let registered = sent(
         client,
         network,
-        &egress,
+        egress,
         json!({"register": {"service": service}}),
     )
     .await;
-    if let Err(refusal) = registered {
-        let registered_before = refusal.reason == abi::reason::ALREADY_EXISTS;
-        if !registered_before {
-            return Err(refusal.sentence);
-        }
+    match registered {
+        Ok(()) => Ok(()),
+        Err(refusal) if refusal.reason == abi::reason::ALREADY_EXISTS => Ok(()),
+        Err(refusal) => Err(refusal.sentence),
     }
+}
+
+async fn assign(
+    client: &RpcClient,
+    network: &str,
+    egress: &str,
+    service: &str,
+    node: &[u8],
+) -> Result<(), String> {
     let nodes = vec![noded_client::hex::hex_encode(node)];
     let assign = json!({"assign": {"service": service, "nodes": nodes}});
-    sent(client, network, &egress, assign)
+    sent(client, network, egress, assign)
         .await
         .map_err(|refusal| refusal.sentence)
 }
@@ -110,6 +177,50 @@ pub async fn route(client: &RpcClient, network: &str, provider: &str) -> Result<
     sent(client, network, "harness", set_route)
         .await
         .map_err(|refusal| refusal.sentence)
+}
+
+pub async fn keep(
+    client: &RpcClient,
+    network: &str,
+    service: &str,
+    node: &[u8],
+) -> Result<(), String> {
+    let egress = egress_program(client).await?;
+    register(client, network, &egress, service).await?;
+    let kept = json!({"serve_managed": {"service": service, "managed_only": true}});
+    sent(client, network, "harness", kept)
+        .await
+        .map_err(|refusal| refusal.sentence)?;
+    assign(client, network, &egress, service, node).await?;
+    route(client, network, service).await
+}
+
+pub async fn share(
+    client: &RpcClient,
+    network: &str,
+    service: &str,
+    accounts: &[u64],
+) -> Result<(), String> {
+    let op = json!({"share_service": {"service": service, "accounts": accounts}});
+    sent(client, network, "harness", op)
+        .await
+        .map_err(|refusal| refusal.sentence)
+}
+
+pub async fn shares(client: &RpcClient, network: &str, service: &str) -> Result<Vec<u64>, String> {
+    let page = json!({"after": null, "limit": MODELS_PAGE});
+    let query = json!({"service_kept": {"service": service, "page": page}});
+    let reply = queried(client, network, "harness", query)
+        .await
+        .map_err(|refusal| refusal.sentence)?;
+    let shares = reply
+        .pointer("/service_kept/shares/items")
+        .and_then(Value::as_array);
+    Ok(shares
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_u64)
+        .collect())
 }
 
 pub async fn providers(client: &RpcClient, network: &str) -> Result<Vec<String>, String> {
@@ -329,12 +440,17 @@ pub async fn came_back(_url: &str) -> Option<String> {
 pub async fn accounts(
     client: &RpcClient,
     network: &str,
+    mine: Option<&str>,
     ask: AccountsAsk,
 ) -> Result<AccountsAnswer, String> {
     let frame = seated_frame(client, network, MODEL_ACCOUNTS, abi::encode(&ask))
         .await
         .map_err(|refusal| refusal.message)?;
-    client
+    let keeper = match mine {
+        Some(url) => rpc_client(url),
+        None => client.clone(),
+    };
+    keeper
         .model_accounts(frame.encode())
         .await
         .map_err(|error| error.to_string())
@@ -346,11 +462,11 @@ pub fn sealed(seal: [u8; 32], secret: &str) -> Result<Sealed, String> {
     Ok(Sealed { from, text })
 }
 
-pub fn login_facts(plan: Plan, name: &str) -> String {
+pub fn login_facts(plan: Plan, name: &str, service: &str) -> String {
     let facts = match plan {
         Plan::Claude => json!({
             "name": name,
-            "service": "anthropic",
+            "service": service,
             "base": "https://api.anthropic.com",
             "header": "authorization",
             "prefix": "Bearer ",
@@ -364,7 +480,7 @@ pub fn login_facts(plan: Plan, name: &str) -> String {
         }),
         Plan::ChatGpt => json!({
             "name": name,
-            "service": "openai",
+            "service": service,
             "base": "https://chatgpt.com/backend-api/codex",
             "header": "authorization",
             "prefix": "Bearer ",
@@ -402,10 +518,25 @@ mod tests {
     #[test]
     fn each_plan_names_its_service_and_the_account_name_given() {
         for (plan, service) in [(Plan::Claude, "anthropic"), (Plan::ChatGpt, "openai")] {
-            let facts: Value = serde_json::from_str(&login_facts(plan, "mine")).unwrap();
+            assert_eq!(plan.service(), service);
+            let labelled = service_of(service, 21);
+            let facts: Value = serde_json::from_str(&login_facts(plan, "mine", &labelled)).unwrap();
             assert_eq!(facts["name"], "mine");
-            assert_eq!(facts["service"], service);
+            assert_eq!(facts["service"], format!("{service}.21"));
         }
+    }
+
+    #[test]
+    fn a_node_of_mine_is_kept_per_network_beside_the_other_prefs() {
+        let mut prefs = json!({"endpoints": []});
+        let mine = Mine {
+            url: "http://127.0.0.1:7000".to_owned(),
+            node: vec![1, 2, 3],
+        };
+        put_mine(&mut prefs, "duckpond", &mine);
+        assert_eq!(mine_in(&prefs, "duckpond"), Some(mine));
+        assert_eq!(mine_in(&prefs, "dognet"), None);
+        assert_eq!(prefs["endpoints"], json!([]));
     }
 
     #[test]
