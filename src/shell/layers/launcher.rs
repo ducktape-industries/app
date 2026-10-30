@@ -48,14 +48,7 @@ const _: () = assert!(LAUNCHER_SIZE.0 >= FIGURE_W + COLUMN_MIN);
 type Back = (&'static str, &'static str, Box<dyn Fn(&mut App)>);
 
 fn step(native: usize, name: &str) -> String {
-    let (skipped, total) = match cfg!(target_arch = "wasm32") {
-        true => (1, 3),
-        false => (0, 4),
-    };
-    match native > skipped {
-        true => format!("[{:02} / {:02}] {name}", native - skipped, total),
-        false => name.to_string(),
-    }
+    format!("[{native:02} / 04] {name}")
 }
 
 struct LauncherScreen {

@@ -17,6 +17,7 @@ ducktape-host-web = { path = "../host-web" }
 ducktape-app = { path = "../..", default-features = false }
 ducktape-phone = { path = "../phone", default-features = false }
 noded-client = { path = "../noded-client", features = ["commonware"] }
+ducklink.workspace = true
 gpui-kit = { version = "=0.7.3", default-features = false, features = ["component"] }
 gpui-kit-assets = "=0.7.3"
 rt = { package = "ducktape-rt", path = "../rt" }

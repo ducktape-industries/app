@@ -1,7 +1,7 @@
 //! The page: gpui on the web platform and the desk started on the browser's services and view runner, connected to
 //! the node; a page that holds no account shows the launcher's account step, where one is created or this browser is linked.
 
-use ducktape_host::contract::{Boot, Inbound, Signal};
+use ducktape_host::contract::{Boot, Inbound, OsServices, Signal};
 use ducktape_host::session::Shared;
 use gpui_kit::{App, AppLifecyclePhase, Application, ApplicationHandle};
 use std::borrow::Cow;
@@ -70,8 +70,8 @@ async fn boot() {
     let config = crate::node::configured().await;
     crate::node::trust(config.as_ref());
     let node = match setup {
-        Some(_) => crate::node::origin(),
-        None => crate::node::choose(config.as_ref()).await,
+        Some(_) => Some(crate::node::origin()),
+        None => crate::node::served(config.as_ref()).await,
     };
     let disk = kept_files().await;
     let path = crate::node::page()
@@ -130,7 +130,7 @@ fn follow_visibility(inbound: Inbound) {
 }
 
 fn launch(
-    node: String,
+    node: Option<String>,
     path: String,
     disk: crate::os::disk::WebDisk,
     setup: Option<String>,
@@ -149,23 +149,27 @@ fn launch(
         );
     }
     ducktape_host::theme::configure_native_theme(cx);
+    let os: Arc<dyn OsServices> = Arc::new(crate::os::WebOs::new(disk));
+    ducktape_host::contract::install(os.clone());
+    let links = opened_by(&path);
+    let node = node.or_else(|| {
+        crate::node::reached_before(&links, &ducktape_host::backend::recent_endpoints())
+    });
     let boot = Boot {
-        os: Arc::new(crate::os::WebOs::new(disk)),
+        os,
         runner: Arc::new(ducktape_host_web::WebRunner::new()),
         open: |_, _| {},
     };
     let (_, inbound) = match crate::os::touch_is_the_primary_pointer() {
         true => {
-            let started = ducktape_phone::shell::started(boot.os, boot.runner, Some(node), cx);
+            let started = ducktape_phone::shell::started(boot.os, boot.runner, node, cx);
             ducktape_phone::shell::open_window(cx);
-            opened_by(&path)
-                .into_iter()
-                .for_each(ducktape_phone::os::link);
+            links.into_iter().for_each(ducktape_phone::os::link);
             started
         }
         false => {
-            let opened = ducktape_app::desk(boot, node.clone(), opened_by(&path), cx);
-            if let Some(code) = setup {
+            let opened = ducktape_app::desk(boot, node.clone(), links, cx);
+            if let (Some(code), Some(node)) = (setup, node) {
                 set_up_by_the_link(&opened.0, node, code, cx);
             }
             opened

@@ -3270,6 +3270,7 @@ dependencies = [
  "commonware-cryptography",
  "commonware-utils",
  "console_error_panic_hook",
+ "ducklink",
  "ducktape-app",
  "ducktape-host",
  "ducktape-host-web",

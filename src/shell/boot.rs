@@ -76,7 +76,7 @@ pub(crate) fn console(
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn web(
     boot: ducktape_host::contract::Boot,
-    node: String,
+    node: Option<String>,
     args: Vec<String>,
     cx: &mut gpui_kit::App,
 ) -> (
@@ -99,6 +99,6 @@ pub(crate) fn web(
         args,
         activation: None,
     };
-    console(&entities, Some(node), launch, cx);
+    console(&entities, node, launch, cx);
     (shared, inbound)
 }

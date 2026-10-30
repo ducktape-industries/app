@@ -209,7 +209,7 @@ pub(crate) fn version() -> String {
 #[cfg(target_arch = "wasm32")]
 pub fn desk(
     boot: ducktape_host::contract::Boot,
-    node: String,
+    node: Option<String>,
     args: Vec<String>,
     cx: &mut gpui_kit::App,
 ) -> (
