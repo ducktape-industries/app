@@ -61,6 +61,7 @@ static CHOSEN: Mutex<Option<Channel>> = Mutex::new(None);
 static AUTOMATIC: AtomicBool = AtomicBool::new(true);
 static ASKED: AtomicBool = AtomicBool::new(false);
 static CHECKING: AtomicBool = AtomicBool::new(false);
+static RECEIVED: Mutex<Option<(Sha, u64)>> = Mutex::new(None);
 static WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
 static READING: Mutex<Option<Reading>> = Mutex::new(None);
 static MOVED: OnceLock<fn()> = OnceLock::new();
@@ -687,6 +688,7 @@ pub(super) async fn download(
     }
     let mut hasher = sha2::Sha256::new();
     std::io::copy(&mut file, &mut hasher).map_err(|_| "io")?;
+    received(sha, have, size);
     if have < size {
         let url = format!(
             "{base}{}",
@@ -703,6 +705,7 @@ pub(super) async fn download(
                 file.set_len(0).map_err(|_| "io")?;
                 hasher = sha2::Sha256::new();
                 have = 0;
+                received(sha, have, size);
             }
             status => return Err(format!("http_{status}")),
         }
@@ -716,6 +719,7 @@ pub(super) async fn download(
             }
             file.write_all(&chunk).map_err(|_| "io")?;
             hasher.update(&chunk);
+            received(sha, have, size);
         }
         if have < size {
             return Err("short_file".into());
@@ -730,6 +734,14 @@ pub(super) async fn download(
     }
     info!(target: TARGET, event = "app_update_downloaded", %sha, size);
     Ok(())
+}
+
+fn received(sha: Sha, have: u64, size: u64) {
+    let percent = |bytes: u64| bytes.saturating_mul(100) / size.max(1);
+    let before = lock(&RECEIVED).replace((sha, have));
+    if before.is_none_or(|(was, had)| was != sha || percent(had) != percent(have)) {
+        moved();
+    }
 }
 
 pub(super) fn verify(layout: &Layout, sha: Sha) -> Event {
@@ -805,6 +817,14 @@ pub(crate) struct Shown {
     pub(crate) update_now: bool,
     pub(crate) checked: Option<String>,
     pub(crate) checking: bool,
+    pub(crate) progress: Option<Progress>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Progress {
+    pub(crate) have: u64,
+    pub(crate) size: u64,
+    pub(crate) said: String,
 }
 
 #[cfg(test)]
@@ -862,6 +882,7 @@ impl Shown {
             update_now,
             checked: last_check(chosen, reading),
             checking: CHECKING.load(Ordering::SeqCst),
+            progress: progress(reading, *lock(&RECEIVED)),
         }
     }
 }
@@ -875,13 +896,32 @@ fn download_size(chosen: Channel, reading: &Reading) -> Option<String> {
         },
         _ => return None,
     };
+    Some(bytes(size))
+}
+
+fn progress(reading: &Reading, received: Option<(Sha, u64)>) -> Option<Progress> {
+    let Phase::Downloading(downloading) = &reading.phase else {
+        return None;
+    };
+    let size = downloading.size;
+    let have = received
+        .filter(|(sha, _)| *sha == downloading.target)
+        .map_or(0, |(_, have)| have.min(size));
+    Some(Progress {
+        have,
+        size,
+        said: format!("{} of {}", bytes(have), bytes(size)),
+    })
+}
+
+fn bytes(size: u64) -> String {
     let units = [(1_000_000_000, "GB"), (1_000_000, "MB"), (1_000, "kB")];
-    for (bytes, unit) in units {
-        if size >= bytes {
-            return Some(format!("{:.1} {unit}", size as f64 / bytes as f64));
+    for (unit_bytes, unit) in units {
+        if size >= unit_bytes {
+            return format!("{:.1} {unit}", size as f64 / unit_bytes as f64);
         }
     }
-    Some(format!("{size} bytes"))
+    format!("{size} bytes")
 }
 
 fn title(channel: Channel) -> &'static str {

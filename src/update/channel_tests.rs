@@ -61,7 +61,41 @@ fn downloading_shows_the_archive_total_for_manual_and_automatic_updates() {
         assert_eq!(shown.download_size.as_deref(), Some("1.2 GB"));
         assert_eq!(shown.status, "Downloading next");
         assert!(!shown.update_now);
+        assert_eq!(
+            shown.progress.map(|progress| progress.size),
+            Some(1_250_000_000)
+        );
     }
+}
+
+#[test]
+fn a_download_reads_as_the_bytes_received_of_its_own_archive() {
+    let mut reading = reading();
+    let target = Sha::digest(b"archive");
+    reading.phase = Phase::Downloading(Downloading {
+        current: Sha::ZERO,
+        previous: None,
+        pinned_sequence: 1,
+        target,
+        size: 175_600_000,
+        sequence: 2,
+        display: "next".into(),
+        channel: "nightly".into(),
+        successor_key: None,
+        asked: true,
+    });
+    let read =
+        |received| progress(&reading, received).map(|progress| (progress.have, progress.said));
+    assert_eq!(read(None), Some((0, "0 bytes of 175.6 MB".into())));
+    assert_eq!(
+        read(Some((target, 45_000_000))),
+        Some((45_000_000, "45.0 MB of 175.6 MB".into()))
+    );
+    assert_eq!(
+        read(Some((Sha::digest(b"other"), 45_000_000))),
+        Some((0, "0 bytes of 175.6 MB".into()))
+    );
+    assert_eq!(progress(&self::reading(), Some((target, 45_000_000))), None);
 }
 
 #[test]

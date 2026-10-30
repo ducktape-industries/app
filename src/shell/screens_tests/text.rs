@@ -194,6 +194,7 @@ fn settings_updates_reads_the_channel_the_status_and_the_restart(cx: &mut TestAp
         update_now: false,
         checked: Some("checked at 14:05".into()),
         checking: false,
+        progress: None,
     })));
     let updates = Overlay::Settings(SettingsPage::Updates);
     let (_view, mut native) = open((gate::desk(), updates), cx);
@@ -246,6 +247,7 @@ fn settings_updates_off_names_what_is_newer_and_offers_update_now(cx: &mut TestA
         update_now: true,
         checked: None,
         checking: false,
+        progress: None,
     })));
     let updates = Overlay::Settings(SettingsPage::Updates);
     let (_view, mut native) = open((gate::desk(), updates), cx);
@@ -293,6 +295,7 @@ fn settings_updates_says_a_check_runs(cx: &mut TestAppContext) {
         update_now: false,
         checked: None,
         checking: true,
+        progress: None,
     })));
     let updates = Overlay::Settings(SettingsPage::Updates);
     let (_view, mut native) = open((gate::desk(), updates), cx);
@@ -312,6 +315,42 @@ fn settings_updates_says_a_check_runs(cx: &mut TestAppContext) {
         "{check}"
     );
     gate::passes(&mut native, "settings-updates-checking", false);
+    crate::update::show_here(None);
+}
+
+#[gpui_kit::test]
+fn settings_updates_downloading_shows_its_progress_and_no_check(cx: &mut TestAppContext) {
+    crate::update::show_here(Some(crate::update::Updates::Here(crate::update::Shown {
+        channel: crate::update::Channel::Nightly,
+        automatic: true,
+        status: "Downloading 0.1.0+117e674".into(),
+        download_size: Some("175.6 MB".into()),
+        restart: false,
+        update_now: false,
+        checked: None,
+        checking: true,
+        progress: Some(crate::update::Progress {
+            have: 45_000_000,
+            size: 175_600_000,
+            said: "45.0 MB of 175.6 MB".into(),
+        }),
+    })));
+    let updates = Overlay::Settings(SettingsPage::Updates);
+    let (_view, mut native) = open((gate::desk(), updates), cx);
+    let nodes = native.update(draw);
+    reads(
+        &nodes,
+        &["Status", "Downloading 0.1.0+117e674", "45.0 MB of 175.6 MB"],
+    );
+    assert!(
+        !nodes
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|node| node["id"] == "shell:updates/check"),
+        "{nodes}"
+    );
+    gate::passes(&mut native, "settings-updates-downloading", false);
     crate::update::show_here(None);
 }
 

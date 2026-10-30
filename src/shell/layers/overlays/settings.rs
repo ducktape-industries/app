@@ -677,7 +677,7 @@ impl OverlayLayer {
             heading("Updates", ink),
             line("Version", crate::update::version(), ink),
         ];
-        let status = |said: String| {
+        let status = |said: String, bar: Option<(f32, String)>| {
             div()
                 .flex()
                 .items_center()
@@ -698,18 +698,41 @@ impl OverlayLayer {
                                 .line_height(px(13. * 1.5))
                                 .text_color(ink.muted)
                                 .child(words("Status/value", said)),
-                        ),
+                        )
+                        .when_some(bar, |column, (fraction, said)| {
+                            column
+                                .child(
+                                    div()
+                                        .mt(px(4.))
+                                        .h(px(4.))
+                                        .w_full()
+                                        .bg(ink.line)
+                                        .child(
+                                            div()
+                                                .h_full()
+                                                .w(relative(fraction.clamp(0., 1.)))
+                                                .bg(ink.ink),
+                                        ),
+                                )
+                                .child(
+                                    sans(400, 13.)
+                                        .line_height(px(13. * 1.5))
+                                        .text_color(ink.muted)
+                                        .child(words("Status/progress", said)),
+                                )
+                        }),
                 )
         };
         let shown = match crate::update::updates() {
             Updates::Here(shown) => shown,
             Updates::Off => {
-                rows.push(status("Off: this copy is not an installed one".into()));
+                rows.push(status("Off: this copy is not an installed one".into(), None));
                 return rows;
             }
             Updates::Elsewhere => {
                 rows.push(status(
                     "Another running Ducktape updates this install".into(),
+                    None,
                 ));
                 return rows;
             }
@@ -784,6 +807,29 @@ impl OverlayLayer {
                 ink.ink,
             ),
         };
+        let said = match shown.checked {
+            Some(checked) => format!("{} · {checked}", shown.status),
+            None => shown.status,
+        };
+        let bar = shown.progress.as_ref().map(|progress| {
+            (
+                progress.have as f32 / progress.size.max(1) as f32,
+                progress.said.clone(),
+            )
+        });
+        let downloading = bar.is_some();
+        rows.push(
+            status(said, bar)
+                .when(!downloading, |row| {
+                    row.child(div().flex_shrink_0().child(check))
+                })
+                .when(shown.restart, |row| {
+                    row.child(div().flex_shrink_0().child(restart))
+                })
+                .when(shown.update_now, |row| {
+                    row.child(div().flex_shrink_0().child(update_now))
+                }),
+        );
         rows.push(setting(
             "Channel",
             "Stable follows each release; Nightly is the newest work, built once a day.",
@@ -799,20 +845,6 @@ impl OverlayLayer {
         if let Some(size) = shown.download_size {
             rows.push(line("Download size", size, ink));
         }
-        let said = match shown.checked {
-            Some(checked) => format!("{} · {checked}", shown.status),
-            None => shown.status,
-        };
-        rows.push(
-            status(said)
-                .child(div().flex_shrink_0().child(check))
-                .when(shown.restart, |row| {
-                    row.child(div().flex_shrink_0().child(restart))
-                })
-                .when(shown.update_now, |row| {
-                    row.child(div().flex_shrink_0().child(update_now))
-                }),
-        );
         rows
     }
 

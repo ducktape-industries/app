@@ -67,7 +67,7 @@ pub(crate) use channel::{
     restart_waiter, update_now, updates,
 };
 #[cfg(test)]
-pub(crate) use channel::{Shown, rendered_here, show_here};
+pub(crate) use channel::{Progress, Shown, rendered_here, show_here};
 pub(crate) use ducktape_updater::layout::Channel;
 pub(crate) use install::install_cli;
 
