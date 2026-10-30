@@ -505,6 +505,15 @@ impl Client {
             .map(|message| message.and_then(|bytes| abi::decode(&bytes).map_err(Error::Decode))))
     }
 
+    pub async fn setup(&self, closed: Vec<u8>) -> Result<Vec<u8>> {
+        let answer = accepted(self.http.post(&self.url(route::SETUP), closed).await?).await?;
+        Ok(answer.bytes().await?.to_vec())
+    }
+
+    pub async fn model_accounts(&self, frame: Vec<u8>) -> Result<wire::AccountsAnswer> {
+        self.post_raw(route::MODEL_ACCOUNTS, frame).await
+    }
+
     fn url(&self, route: &str) -> String {
         format!("{}{route}", self.base)
     }

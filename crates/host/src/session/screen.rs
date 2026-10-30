@@ -14,6 +14,16 @@ pub enum Screen {
         quiz: Option<[usize; 3]>,
     },
     Recover,
+    /// Setting a new node up: its address and the code it printed.
+    Setup,
+    /// Founding the network the node was set up for.
+    Found,
+    Programs,
+    Start,
+    /// The founded network's services and routes being set up.
+    Founding,
+    /// The model accounts on the node in hand.
+    Models,
     Account {
         step: AccountStep,
     },

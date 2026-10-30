@@ -3040,6 +3040,7 @@ dependencies = [
  "blob",
  "blobs",
  "borsh",
+ "borsh-json",
  "chat",
  "commonware-codec",
  "commonware-cryptography",
@@ -3064,6 +3065,7 @@ dependencies = [
  "libc",
  "live-wire",
  "memmap2",
+ "node-seal",
  "noded-client",
  "program",
  "programs",
@@ -6808,6 +6810,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "418abd1b6d34fbf6cae440dc874771b0525a604428704c76e48b29a5e67b8003"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "node-seal"
+version = "0.1.0"
+source = "git+duck://duckpond-725bcad1/forge/core?rev=88de5d18ca59326a61f5926a84859a657d490a3d#88de5d18ca59326a61f5926a84859a657d490a3d"
+dependencies = [
+ "chacha20poly1305 0.10.1",
+ "rand 0.8.8",
+ "sha2 0.10.9",
+ "thiserror 2.0.20",
+ "x25519-dalek",
 ]
 
 [[package]]

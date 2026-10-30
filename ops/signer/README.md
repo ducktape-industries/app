@@ -21,6 +21,7 @@ job (a `testflight` dispatch), which names signer-eddy too.
 | `developer-id.sh` | `inputs/macos/`: `ducktape-app-unsigned.app.tar.gz`, `entitlements.plist`, `helper-entitlements.plist` | `ducktape-app-aarch64-apple-darwin.dmg` (signed, notarized, stapled) and `ducktape-app-aarch64-apple-darwin.app.tar.gz` (the update archive) |
 | `release-manifest.sh` | `inputs/linux/plan.json` and `ducktape-app-x86_64-unknown-linux-gnu.tar.gz`, `inputs/macos-sign/ducktape-app-aarch64-apple-darwin.app.tar.gz`, `SIGNER_ENV_CHANNEL` | `<channel>.json`, `record.json`, `publish.json` and `upload-order` |
 | `r2-mirror.sh` | `inputs/publish/<channel>.json` and `upload-order`, the same two archives, `SIGNER_ENV_CHANNEL` | nothing; it uploads to R2 |
+| `ducktape-mirror.sh` | core's release-ducktape outputs: `inputs/programs/` (`programs-<sha256>.tar.zst`, `programs.sha256`, `release.json`), `inputs/web/` (`web-<sha256>.tar.zst`, `web.sha256`) and `inputs/<platform>/ducktape-<platform>` with its `.sha256` for `linux-x86_64`, `linux-aarch64` and `macos-aarch64` | nothing; it uploads to R2 under `ducktape/` |
 | `testflight.sh` | `inputs/archive/Ducktape.xcarchive.tar.gz` | `publish.json`, asking for the tag `testflight/<build>`; it uploads to TestFlight |
 
 - **developer-id** finds the Developer ID Application identity in the keychain, makes or reuses its
@@ -37,6 +38,14 @@ job (a `testflight` dispatch), which names signer-eddy too.
   tag `release/<channel>/<sequence>` without putting them twice. `upload-order` is what
   `publish-release` printed: each archive's name in the order R2 takes them, the channel file
   last. It touches no mirror: a publish the signer refuses leaves R2 as it was.
+- **ducktape-mirror** publishes the node release core's `.forge/workflows/release-ducktape.toml`
+  builds, for its `mirror` job (core `ops/README.md` § A ducktape release). It checks each file
+  against its sha256, then uploads to `ducktape/` in R2: the programs and web packs first (immutable,
+  named by their sha256, which each binary's build names), then each `ducktape-<platform>` and its
+  `.sha256`, then `release.json`, the core commit and its time. It reads `ducktape/release.json`
+  from the bucket itself, not through the CDN: a missing key is no release yet; one naming a time
+  not older than this release's uploads nothing; any other answer, or a file with no time, stops
+  the run having uploaded nothing.
 - **r2-mirror** runs only once `publish` passed, so only a release that is recorded and tagged
   reaches installed apps. It checks that the signed channel file names exactly the archives handed
   over (each by its sha256), then uploads to R2 by the names and in the order `upload-order` holds

@@ -51,11 +51,139 @@ pub mod route {
     pub const BLOBS: &str = "/v1/blobs";
     pub const BLOBS_RANGES: &str = "/v1/blobs/ranges";
     pub const WATCH: &str = "/v1/watch";
+    pub const SETUP: &str = "/v1/setup";
+    pub const MODEL_ACCOUNTS: &str = "/v1/model/accounts";
 }
 
 /// The kernel's table of recent blocks (`host::RECENT`): every block
 /// writes it, so its changes (`/v1/changes/$recent`) come once a block.
 pub const RECENT: &str = "$recent";
+
+/// The target a model accounts ask is signed for.
+pub const MODEL_ACCOUNTS: &str = "$model-accounts";
+
+/// The network an unfounded node is asked to found.
+#[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+pub struct Found {
+    pub network: String,
+    pub time: u64,
+    pub founder: Vec<u8>,
+    pub halo: String,
+    pub services: Vec<String>,
+    pub left_out: Vec<String>,
+}
+
+/// An ask on an unfounded node's setup channel.
+#[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+pub enum SetupAsk {
+    /// The node's keys and where members could reach it.
+    Facts,
+    /// Found the network.
+    Found(Found),
+    Accounts(AccountsAsk),
+}
+
+/// What the setup channel answers.
+#[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+pub enum SetupAnswer {
+    /// The node's key, its seal key and its halo address candidates.
+    Facts {
+        node: Vec<u8>,
+        seal: [u8; 32],
+        halo: Vec<String>,
+    },
+    /// Founded: the node runs the network now.
+    Founded {
+        node: Vec<u8>,
+        seal: [u8; 32],
+    },
+    /// Not founded, and why.
+    Refused(String),
+    Accounts(AccountsAnswer),
+}
+
+/// A secret sealed to a node's seal key under a one-time key.
+#[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+pub struct Sealed {
+    pub from: [u8; 32],
+    pub text: Vec<u8>,
+}
+
+/// An ask on the model accounts a node serves.
+#[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+pub enum AccountsAsk {
+    /// A page of the accounts, after a name.
+    List {
+        after: Option<String>,
+        limit: Option<u32>,
+    },
+    /// An account a key opens.
+    AddKey {
+        name: String,
+        service: String,
+        base: String,
+        header: String,
+        key: Sealed,
+        headers: Vec<(String, String)>,
+    },
+    /// A browser login begun from the provider's facts.
+    BeginLogin {
+        facts: String,
+    },
+    /// A login finished with what the sign-in page showed.
+    FinishLogin {
+        login: String,
+        pasted: Sealed,
+    },
+    /// An account removed.
+    Remove {
+        name: String,
+    },
+    Caught {
+        login: String,
+    },
+    LocalTools {
+        dir: Option<String>,
+        manager: u64,
+        agents: Vec<u64>,
+    },
+}
+
+/// A model account as a list names it.
+#[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+pub struct ListedAccount {
+    pub name: String,
+    pub service: String,
+    pub base: String,
+    pub kind: String,
+}
+
+/// What the model accounts endpoint answers.
+#[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+pub enum AccountsAnswer {
+    /// A page of accounts and the node's seal key.
+    Accounts {
+        accounts: Vec<ListedAccount>,
+        next: Option<String>,
+        seal: [u8; 32],
+    },
+    /// A login begun: the page to sign in at.
+    Begun {
+        login: String,
+        url: String,
+    },
+    /// An account added.
+    Added {
+        name: String,
+    },
+    /// An account removed.
+    Removed {
+        name: String,
+    },
+    LocalTools {
+        service: Option<String>,
+    },
+}
 
 /// `host::Layer`: which state a read sees.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]

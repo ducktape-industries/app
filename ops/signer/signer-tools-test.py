@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-# Tests for the signer's app tools (developer-id.sh, release-manifest.sh, r2-mirror.sh, testflight.sh): each runs in a copy of its repo over stubs of security, the signing scripts, cargo, curl, aws and xcodebuild, which log what they saw.
+# Tests for the signer's tools (developer-id.sh, release-manifest.sh, r2-mirror.sh, ducktape-mirror.sh, testflight.sh): each runs in a copy of its repo over stubs of security, the signing scripts, cargo, curl, aws and xcodebuild, which log what they saw.
 # Run it with `python3 ops/signer/signer-tools-test.py`; it needs only python3, bash and tar.
 import base64
+import hashlib
 import json
 import os
 import shutil
@@ -12,6 +13,7 @@ import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+DUCKTAPE_PLATFORMS = ["linux-x86_64", "linux-aarch64", "macos-aarch64"]
 IDENTITY = "0A1B2C3D4E5F60718293A4B5C6D7E8F901234567"
 NOTARY_KEY = "-----BEGIN PRIVATE KEY-----\nnotary-secret\n-----END PRIVATE KEY-----\n"
 SECRETS = {
@@ -109,6 +111,17 @@ print(json.dumps({"manifest": json.dumps({"sequence": int(mirrored)}), "signatur
 """,
     "aws": """
 log("aws")
+args = sys.argv[1:]
+if args[:2] == ["s3api", "get-object"]:
+    fails = os.environ.get("STUB_BUCKET_FAILS")
+    held = os.environ.get("STUB_BUCKET_RELEASE")
+    if fails:
+        print(fails, file=sys.stderr)
+        sys.exit(254)
+    if held is None:
+        print("An error occurred (NoSuchKey) when calling the GetObject operation: The specified key does not exist.", file=sys.stderr)
+        sys.exit(254)
+    Path(args[args.index("--key") + 2]).write_text(held)
 """,
 }
 
@@ -151,7 +164,7 @@ class Rig:
         root = self.root
         self.repo = root / "repo"
         (self.repo / "ops" / "signer").mkdir(parents=True)
-        for tool in ("developer-id.sh", "release-manifest.sh", "r2-mirror.sh", "testflight.sh"):
+        for tool in ("developer-id.sh", "release-manifest.sh", "r2-mirror.sh", "ducktape-mirror.sh", "testflight.sh"):
             shutil.copy(HERE / tool, self.repo / "ops" / "signer" / tool)
             (self.repo / "ops" / "signer" / tool).chmod(0o755)
         sign = self.repo / "ops" / "sign-app-macos.sh"
@@ -232,6 +245,29 @@ class Rig:
         signed = self.inputs / "macos-sign"
         signed.mkdir(parents=True)
         (signed / "ducktape-app-aarch64-apple-darwin.app.tar.gz").write_bytes(b"macos archive")
+
+    def ducktape_release(self, time=1792500000):
+        programs = self.inputs / "programs"
+        programs.mkdir(parents=True)
+        pack = b"programs pack"
+        pack_sha = hashlib.sha256(pack).hexdigest()
+        (programs / f"programs-{pack_sha}.tar.zst").write_bytes(pack)
+        (programs / "programs.sha256").write_text(pack_sha + "\n")
+        (programs / "release.json").write_text(json.dumps({"commit": "c0ffee" * 6 + "c0ff", "time": time}))
+        web = self.inputs / "web"
+        web.mkdir(parents=True)
+        page = b"web pack"
+        page_sha = hashlib.sha256(page).hexdigest()
+        (web / f"web-{page_sha}.tar.zst").write_bytes(page)
+        (web / "web.sha256").write_text(page_sha + "\n")
+        for platform in DUCKTAPE_PLATFORMS:
+            folder = self.inputs / platform
+            folder.mkdir(parents=True)
+            name = f"ducktape-{platform}"
+            binary = f"{platform} node".encode()
+            (folder / name).write_bytes(binary)
+            (folder / f"{name}.sha256").write_text(f"{hashlib.sha256(binary).hexdigest()}  {name}\n")
+        return [f"programs-{pack_sha}.tar.zst", f"web-{page_sha}.tar.zst"]
 
     def published(self, channel, sequence=1792500000):
         self.release_inputs(sequence)
@@ -403,6 +439,78 @@ class Mirror(unittest.TestCase):
         self.assertNotEqual(ran.returncode, 0)
         self.assertIn("CHANNEL", ran.stderr)
         self.assertEqual(self.rig.entries(), [])
+
+
+class DucktapeMirror(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.rig = Rig(Path(self.temp.name))
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def uploads(self):
+        return [entry for entry in self.rig.entries("aws") if entry["argv"][:2] == ["s3", "cp"]]
+
+    def test_it_uploads_the_pack_first_each_binary_with_its_sum_then_release_json(self):
+        packs = self.rig.ducktape_release()
+        ran = self.rig.run("ducktape-mirror.sh")
+        self.assertEqual(ran.returncode, 0, said(ran))
+        uploads = self.uploads()
+        names = [Path(entry["argv"][2]).name for entry in uploads]
+        binaries = [name for platform in DUCKTAPE_PLATFORMS
+                    for name in (f"ducktape-{platform}", f"ducktape-{platform}.sha256")]
+        self.assertEqual(names, [*packs, *binaries, "release.json"])
+        for entry in uploads:
+            argv = entry["argv"]
+            name = Path(argv[2]).name
+            cache = argv[argv.index("--cache-control") + 1]
+            immutable = "public, max-age=31536000, immutable"
+            self.assertEqual(cache, immutable if name.endswith(".tar.zst") else "public, max-age=60")
+            self.assertEqual(argv[3], f"s3://ducktape-bucket/ducktape/{name}")
+            self.assertEqual(entry["env"], {"AWS_ACCESS_KEY_ID": SECRETS["r2-access-key-id"],
+                                            "AWS_SECRET_ACCESS_KEY": SECRETS["r2-secret-access-key"]})
+        for value in SECRETS.values():
+            self.assertNotIn(value, said(ran))
+
+    def test_it_mirrors_nothing_over_a_release_as_new_in_the_bucket(self):
+        self.rig.ducktape_release()
+        ran = self.rig.run("ducktape-mirror.sh", STUB_BUCKET_RELEASE=json.dumps({"time": 1792500000}))
+        self.assertEqual(ran.returncode, 0, said(ran))
+        self.assertIn("not mirrored", ran.stdout)
+        self.assertEqual(self.uploads(), [])
+
+    def test_it_mirrors_over_an_older_release_in_the_bucket(self):
+        self.rig.ducktape_release()
+        ran = self.rig.run("ducktape-mirror.sh", STUB_BUCKET_RELEASE=json.dumps({"time": 1792499999}))
+        self.assertEqual(ran.returncode, 0, said(ran))
+        self.assertEqual(len(self.uploads()), 9)
+
+    def test_a_bucket_that_does_not_answer_mirrors_nothing(self):
+        self.rig.ducktape_release()
+        failed = "An error occurred (InternalError) when calling the GetObject operation (reached max retries: 2): 500"
+        ran = self.rig.run("ducktape-mirror.sh", STUB_BUCKET_FAILS=failed)
+        self.assertNotEqual(ran.returncode, 0)
+        self.assertIn("did not read, so nothing is mirrored", ran.stderr)
+        self.assertEqual(self.uploads(), [])
+        for value in SECRETS.values():
+            self.assertNotIn(value, said(ran))
+
+    def test_a_held_release_with_no_time_mirrors_nothing(self):
+        self.rig.ducktape_release()
+        ran = self.rig.run("ducktape-mirror.sh", STUB_BUCKET_RELEASE=json.dumps({"commit": "c0ffee"}))
+        self.assertNotEqual(ran.returncode, 0)
+        self.assertIn("names no time", ran.stderr)
+        self.assertEqual(self.uploads(), [])
+
+    def test_a_binary_its_sum_does_not_name_mirrors_nothing(self):
+        self.rig.ducktape_release()
+        (self.rig.inputs / "linux-aarch64" / "ducktape-linux-aarch64").write_bytes(b"another node")
+        ran = self.rig.run("ducktape-mirror.sh")
+        self.assertNotEqual(ran.returncode, 0)
+        self.assertIn("ducktape-linux-aarch64.sha256 does not name", ran.stderr)
+        self.assertEqual(self.rig.entries("aws"), [])
+        self.assertEqual(self.rig.entries("security"), [])
 
 
 class TestFlight(unittest.TestCase):

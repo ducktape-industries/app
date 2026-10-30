@@ -1,11 +1,11 @@
 //! The Connect screen, first in the launcher: a node address, the nodes
 //! reached before, and why the last try did not land.
 
-use super::super::super::entities::Session;
+use super::super::super::entities::{Founding, Session};
 use super::super::super::ink::{self, *};
 use super::super::super::theme;
 use super::super::fields::TextField;
-use super::{LauncherLayer, LauncherScreen};
+use super::{LauncherLayer, LauncherScreen, closing};
 use crate::a11y::Control as _;
 use crate::a11y::Named as _;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -157,6 +157,17 @@ impl LauncherLayer {
                 .children(rows)
                 .into_any_element()
         });
+        let set_up = closing(
+            [ink::link_running(
+                "set-up-node",
+                "Set up a new node",
+                self.on_founding(Founding::open),
+                false,
+                &ink,
+            )],
+            &ink,
+        )
+        .into_any_element();
         let caption = match session.recent_endpoints.is_empty() {
             true => "No network yet.",
             false => "A node, drawn in characters.",
@@ -170,7 +181,10 @@ impl LauncherLayer {
                 label: super::step(1, "Network"),
                 headline: "Connect to a network".into(),
                 lead: Some("Any node on it will do. The node serves the programs you use and keeps your account.".into()),
-                body: std::iter::once(form.into_any_element()).chain(recent).collect(),
+                body: std::iter::once(form.into_any_element())
+                    .chain(recent)
+                    .chain(std::iter::once(set_up))
+                    .collect(),
             },
             window,
             cx,

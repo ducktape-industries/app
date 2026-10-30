@@ -19,8 +19,8 @@
 //! 2026-09-28).
 
 use super::super::entities::{
-    Account, Chain, DotSlot, Entities, Front, Listed, Notifications, Observed, Overlay, Overlays,
-    Popover, Popped, Prefs, Rail, Session, Slice, WindowEntities, Windows,
+    Account, Chain, DotSlot, Entities, Founding, Front, Listed, Notifications, Observed, Overlay,
+    Overlays, Popover, Popped, Prefs, Rail, Session, Slice, WindowEntities, Windows,
 };
 use super::super::ink::{Ink, mono, sans};
 use super::super::{
@@ -74,6 +74,7 @@ pub(in crate::shell) struct Chrome {
     session: Observed<Session>,
     chain: Observed<Chain>,
     account: Observed<Account>,
+    founding: Entity<Founding>,
     rail: Observed<Rail>,
     notifications: Observed<Notifications>,
     overlays: Observed<Overlays>,
@@ -110,6 +111,7 @@ impl Chrome {
             app.notifications.clone(),
             app.prefs.clone(),
         );
+        let founding = app.net.founding.clone();
         let popped = app.windows.read(cx).popped().clone();
         let (stop, menu) = (cx.focus_handle().tab_stop(true), cx.focus_handle());
         let subscriptions = [
@@ -132,6 +134,7 @@ impl Chrome {
             session: Observed::new(&session, cx),
             chain: Observed::new(&chain, cx),
             account: Observed::new(&account, cx),
+            founding,
             rail: Observed::new(&rail, cx),
             notifications: Observed::new(&notifications, cx),
             overlays: Observed::new(&own.overlays, cx),

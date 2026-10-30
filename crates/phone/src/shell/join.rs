@@ -60,6 +60,12 @@ pub fn step(screen: Screen) -> Option<Step> {
         | Screen::Unlock { .. }
         | Screen::Phrase { .. }
         | Screen::Recover
+        | Screen::Setup
+        | Screen::Found
+        | Screen::Programs
+        | Screen::Start
+        | Screen::Founding
+        | Screen::Models
         | Screen::Layout => Some(Step::Node),
     }
 }

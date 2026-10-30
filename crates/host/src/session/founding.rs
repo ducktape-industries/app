@@ -1,0 +1,1195 @@
+//! Founding a network from this app and keeping its node's model accounts: the setup code's
+//! channel to an unfounded node, the founding, the services and routes set up once the founder's
+//! account is made, and the accounts the node serves models with.
+
+use std::future::Future;
+
+use super::{Account, Screen, Session, Slice, spawn_on_runtime};
+use crate::backend::founding::{self, Plan};
+use gpui_kit::{App, Context, Entity, Subscription, Task};
+use noded_client::wire::{
+    AccountsAnswer, AccountsAsk, Found, ListedAccount, SetupAnswer, SetupAsk,
+};
+
+pub const OFFERED: [(&str, &str); 2] = [("anthropic", "Claude"), ("openai", "ChatGPT")];
+pub const HARNESS: &str = "harness";
+const TEAM: [&str; 3] = ["chief", "tech", "reviewer"];
+pub const OPTIONAL: [(&str, &str, &str); 9] = [
+    (HARNESS, "Agents", "runs agents and their turns"),
+    (
+        "ducktape-industries/model-adapter",
+        "Models",
+        "speaks each provider's wire",
+    ),
+    ("chat", "Chat", "rooms and threads"),
+    ("files", "Files", "shared folders"),
+    ("forge", "Forge", "git repositories and changes"),
+    (
+        "ducktape-industries/wake",
+        "Wake",
+        "wakes an account on an event",
+    ),
+    (
+        "ducktape-industries/attribution",
+        "Attribution",
+        "who each thing relates to",
+    ),
+    (
+        "ducktape-industries/activity",
+        "Activity",
+        "each account's frames",
+    ),
+    ("crosspond", "Crosspond", "links to other networks"),
+];
+pub const NEEDS: [(&str, &[&str]); 1] = [(
+    HARNESS,
+    &[
+        "ducktape-industries/model-adapter",
+        "chat",
+        "files",
+        "ducktape-industries/wake",
+        "ducktape-industries/attribution",
+    ],
+)];
+const ACCOUNT_STEP: usize = 1;
+const SERVICES_STEP: usize = 2;
+const ROUTES_STEP: usize = 3;
+
+/// What the founding and models screens draw.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FoundingState {
+    pub endpoint: String,
+    pub node: Vec<u8>,
+    pub seal: [u8; 32],
+    pub halo: Vec<String>,
+    pub halo_picked: Option<usize>,
+    pub services: Vec<String>,
+    pub network: String,
+    pub busy: bool,
+    pub error: String,
+    pub steps: Vec<Step>,
+    pub accounts: Vec<ListedAccount>,
+    pub more: Option<String>,
+    pub kind: ModelKind,
+    pub api: Api,
+    pub login: Option<Login>,
+    pub left_out: Vec<String>,
+    pub start: Start,
+    pub models: Vec<Offered>,
+    pub model: Option<usize>,
+    pub local: bool,
+    pub tab: Tab,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tab {
+    #[default]
+    Models,
+    Accounts,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Offered {
+    pub provider: String,
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Start {
+    #[default]
+    Team,
+    Barebones,
+}
+
+impl FoundingState {
+    pub fn kept(&self, program: &str) -> bool {
+        !self.left_out.iter().any(|left| left == program)
+    }
+
+    pub fn needed_by(&self, program: &str) -> Option<&'static str> {
+        let needing = NEEDS
+            .iter()
+            .find(|(needer, needs)| self.kept(needer) && needs.contains(&program));
+        needing.map(|(needer, _)| *needer)
+    }
+
+    pub fn signed_services(&self) -> Vec<String> {
+        let signed = |service: &&str| {
+            self.accounts
+                .iter()
+                .any(|account| account.service == *service)
+        };
+        OFFERED
+            .iter()
+            .map(|(service, _)| *service)
+            .filter(signed)
+            .map(str::to_owned)
+            .collect()
+    }
+}
+
+/// A login begun on the node: its id and the page to sign in at.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Login {
+    pub id: String,
+    pub url: String,
+}
+
+/// Which way a model is added.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ModelKind {
+    /// A Claude plan, signed in to in the browser.
+    #[default]
+    ClaudePlan,
+    /// A ChatGPT plan, signed in to in the browser.
+    ChatGptPlan,
+    /// An Anthropic API key.
+    ApiKey,
+    /// A server of this person's that speaks Anthropic's Messages API.
+    Local,
+}
+
+/// Whose wire an API key or a local server speaks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Api {
+    /// Anthropic's Messages, served as `anthropic`.
+    #[default]
+    Anthropic,
+    /// OpenAI's Responses, served as `openai`.
+    OpenAi,
+}
+
+impl Api {
+    fn service(self) -> &'static str {
+        match self {
+            Api::Anthropic => "anthropic",
+            Api::OpenAi => "openai",
+        }
+    }
+
+    fn base(self) -> &'static str {
+        match self {
+            Api::Anthropic => "https://api.anthropic.com",
+            Api::OpenAi => "https://api.openai.com/v1",
+        }
+    }
+
+    fn credential(self, key: &str) -> (&'static str, String) {
+        let keyless = key.is_empty();
+        match self {
+            Api::Anthropic => ("x-api-key", key.to_owned()),
+            Api::OpenAi if keyless => ("authorization", String::new()),
+            Api::OpenAi => ("authorization", format!("Bearer {key}")),
+        }
+    }
+}
+
+/// One setting-up step as the progress screen lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Step {
+    pub title: String,
+    pub caption: String,
+    pub progress: Progress,
+}
+
+/// Where a setting-up step stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Progress {
+    /// Not started.
+    Waiting,
+    /// Under way.
+    Running,
+    /// Done.
+    Done,
+    /// Stopped; the error says why.
+    Failed,
+}
+
+/// What is left to set up on the founded network.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Work {
+    /// The founder's account made.
+    Account,
+    /// The nth service registered and served by this node.
+    Serve(usize),
+    /// The nth provider routed to its service.
+    Route(usize),
+}
+
+impl Work {
+    fn step(self) -> usize {
+        match self {
+            Work::Account => ACCOUNT_STEP,
+            Work::Serve(_) => SERVICES_STEP,
+            Work::Route(_) => ROUTES_STEP,
+        }
+    }
+
+    fn next(self, services: usize, routes: bool) -> Option<Work> {
+        let more = |nth: usize| nth + 1 < services;
+        match self {
+            Work::Account if services == 0 => None,
+            Work::Account => Some(Work::Serve(0)),
+            Work::Serve(nth) if more(nth) => Some(Work::Serve(nth + 1)),
+            Work::Serve(_) if routes => Some(Work::Route(0)),
+            Work::Serve(_) => None,
+            Work::Route(nth) if more(nth) => Some(Work::Route(nth + 1)),
+            Work::Route(_) => None,
+        }
+    }
+}
+
+pub struct Founding {
+    state: FoundingState,
+    screen: Entity<Slice<Screen>>,
+    session: Entity<Session>,
+    account: Entity<Account>,
+    code: Option<node_seal::SetupCode>,
+    team: Option<Vec<(String, u64)>>,
+    chosen: Option<(String, u64)>,
+    serving: Vec<String>,
+    pending: Option<Work>,
+    call: Option<Task<()>>,
+    waiting: Option<Task<()>>,
+    catching: Option<Task<()>>,
+    listing: Option<Task<()>>,
+    naming: Option<(String, String)>,
+    _account: Subscription,
+}
+
+impl Founding {
+    pub fn new(
+        screen: Entity<Slice<Screen>>,
+        session: Entity<Session>,
+        account: Entity<Account>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let observing = cx.observe(&account, |this, account, cx| {
+            this.account_moved(&account, cx)
+        });
+        Self {
+            state: FoundingState::default(),
+            screen,
+            session,
+            account,
+            code: None,
+            team: None,
+            chosen: None,
+            serving: Vec::new(),
+            pending: None,
+            call: None,
+            waiting: None,
+            catching: None,
+            listing: None,
+            naming: None,
+            _account: observing,
+        }
+    }
+
+    pub fn get(&self) -> &FoundingState {
+        &self.state
+    }
+
+    fn edit(&mut self, edit: impl FnOnce(&mut FoundingState), cx: &mut Context<Self>) -> bool {
+        super::slice::edit_compared(&mut self.state, edit, cx)
+    }
+
+    fn show(&self, screen: Screen, cx: &mut Context<Self>) {
+        self.screen.update(cx, |current, cx| {
+            current.set(screen, cx);
+        });
+    }
+
+    fn fail(&mut self, error: impl Into<String>, cx: &mut Context<Self>) {
+        let error = error.into();
+        self.edit(
+            |state| {
+                state.busy = false;
+                state.error = error;
+            },
+            cx,
+        );
+    }
+
+    fn begin(&mut self, cx: &mut Context<Self>) {
+        self.edit(
+            |state| {
+                state.busy = true;
+                state.error.clear();
+            },
+            cx,
+        );
+    }
+
+    pub fn clear_error(&mut self, cx: &mut Context<Self>) {
+        self.edit(|state| state.error.clear(), cx);
+    }
+
+    pub fn open(&mut self, cx: &mut Context<Self>) {
+        self.call = None;
+        self.code = None;
+        self.edit(
+            |state| {
+                state.busy = false;
+                state.error.clear();
+            },
+            cx,
+        );
+        self.show(Screen::Setup, cx);
+    }
+
+    pub fn back(&mut self, cx: &mut Context<Self>) {
+        self.call = None;
+        self.edit(
+            |state| {
+                state.busy = false;
+                state.error.clear();
+            },
+            cx,
+        );
+        match *self.screen.read(cx).get() {
+            Screen::Programs => self.show(Screen::Found, cx),
+            Screen::Found => {
+                self.code = None;
+                self.show(Screen::Setup, cx)
+            }
+            _ => {
+                self.code = None;
+                self.show(Screen::Connect, cx)
+            }
+        }
+    }
+
+    pub fn ask(&mut self, endpoint: String, code: String, cx: &mut Context<Self>) {
+        if self.state.busy {
+            return;
+        }
+        let Some(origin) = noded_client::endpoint::endpoint_origin(&endpoint) else {
+            return self.fail(noded_client::endpoint::ENDPOINT_REFUSAL, cx);
+        };
+        let code = match founding::code(&code) {
+            Ok(code) => code,
+            Err(error) => return self.fail(error, cx),
+        };
+        self.code = Some(code.clone());
+        self.begin(cx);
+        let asked = origin.clone();
+        let work = async move { founding::set_up(&asked, &code, &SetupAsk::Facts).await };
+        self.call = Some(spawn_on_runtime(cx, work, move |this, answer, cx| {
+            this.facts(origin, answer, cx)
+        }));
+    }
+
+    fn facts(
+        &mut self,
+        origin: String,
+        answer: Result<SetupAnswer, String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.call = None;
+        match answer {
+            Ok(SetupAnswer::Facts { node, seal, halo }) => {
+                self.edit(
+                    |state| {
+                        state.busy = false;
+                        state.endpoint = origin;
+                        state.node = node;
+                        state.seal = seal;
+                        state.halo_picked = (!halo.is_empty()).then_some(0);
+                        state.halo = halo;
+                    },
+                    cx,
+                );
+                self.show(Screen::Found, cx);
+                self.list(None, cx);
+            }
+            Ok(SetupAnswer::Founded { .. }) => {
+                self.fail("This node is founded already. Connect to it instead.", cx)
+            }
+            Ok(SetupAnswer::Refused(why)) => self.fail(why, cx),
+            Ok(SetupAnswer::Accounts(_)) => {
+                self.fail("The node answered with its accounts, not its facts.", cx)
+            }
+            Err(error) => self.fail(error, cx),
+        }
+    }
+
+    pub fn toggle_program(&mut self, program: &str, cx: &mut Context<Self>) {
+        if self.state.needed_by(program).is_some() {
+            return;
+        }
+        self.edit(
+            |state| match state.left_out.iter().position(|left| left == program) {
+                Some(nth) => {
+                    state.left_out.remove(nth);
+                }
+                None => state.left_out.push(program.to_owned()),
+            },
+            cx,
+        );
+    }
+
+    pub fn sign_in(&mut self, kind: ModelKind, cx: &mut Context<Self>) {
+        let base = match kind {
+            ModelKind::ClaudePlan => "claude",
+            ModelKind::ChatGptPlan => "chatgpt",
+            ModelKind::ApiKey | ModelKind::Local => {
+                return self.pick_kind(kind, cx);
+            }
+        };
+        let held = |name: &str| {
+            self.state
+                .accounts
+                .iter()
+                .any(|account| account.name == name)
+        };
+        let free = (1..)
+            .map(|nth| match nth {
+                1 => base.to_owned(),
+                nth => format!("{base}-{nth}"),
+            })
+            .find(|name| !held(name))
+            .unwrap_or_else(|| base.to_owned());
+        self.pick_kind(kind, cx);
+        self.begin_login(free, cx);
+    }
+
+    pub fn pick_halo(&mut self, picked: Option<usize>, cx: &mut Context<Self>) {
+        self.edit(|state| state.halo_picked = picked, cx);
+    }
+
+    pub fn name(&mut self, network: String, other_halo: String, cx: &mut Context<Self>) {
+        let network = network.trim().to_owned();
+        if network.is_empty() {
+            return self.fail("Name the network first.", cx);
+        }
+        let halo = match self.state.halo_picked {
+            Some(nth) => self.state.halo.get(nth).cloned().unwrap_or_default(),
+            None => other_halo.trim().to_owned(),
+        };
+        if halo.is_empty() {
+            return self.fail("Say where members reach this node.", cx);
+        }
+        self.naming = Some((network, halo));
+        self.clear_error(cx);
+        self.show(Screen::Programs, cx);
+    }
+
+    pub fn found(&mut self, cx: &mut Context<Self>) {
+        if self.state.busy {
+            return;
+        }
+        let Some((network, halo)) = self.naming.clone() else {
+            return self.show(Screen::Found, cx);
+        };
+        let Some(code) = self.code.clone() else {
+            return self.show(Screen::Setup, cx);
+        };
+        let time = match &self.chosen {
+            Some((chosen, time)) if *chosen == network => *time,
+            _ => now_ms(),
+        };
+        self.chosen = Some((network.clone(), time));
+        self.begin(cx);
+        let (endpoint, named, at) = (self.state.endpoint.clone(), network.clone(), halo.clone());
+        let services = self.state.signed_services();
+        let left_out = self.state.left_out.clone();
+        let work = async move {
+            let founder = founding::founder_key(&named, time).await?;
+            let found = Found {
+                network: named,
+                time,
+                founder: founder.public_key().to_vec(),
+                halo: at,
+                services,
+                left_out,
+            };
+            founding::set_up(&endpoint, &code, &SetupAsk::Found(found)).await
+        };
+        self.call = Some(spawn_on_runtime(cx, work, move |this, answer, cx| {
+            this.founded(network, halo, answer, cx)
+        }));
+    }
+
+    fn founded(
+        &mut self,
+        network: String,
+        halo: String,
+        answer: Result<SetupAnswer, String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.call = None;
+        match answer {
+            Ok(SetupAnswer::Founded { node, seal }) => {
+                self.code = None;
+                self.team = None;
+                self.chosen = None;
+                self.pending = Some(Work::Account);
+                self.serving = self.state.signed_services();
+                self.naming = None;
+                let served = self.serving.join(" and ");
+                let mut steps = vec![
+                    step(
+                        "Network founded",
+                        format!("Reached at {halo}"),
+                        Progress::Done,
+                    ),
+                    step(
+                        "Your account",
+                        "Signed by this device".to_owned(),
+                        Progress::Running,
+                    ),
+                ];
+                if !self.serving.is_empty() {
+                    steps.push(step(
+                        "Model services",
+                        format!("{served} on this node"),
+                        Progress::Waiting,
+                    ));
+                }
+                if !self.serving.is_empty() && self.state.kept(HARNESS) {
+                    steps.push(step(
+                        "Agent routes",
+                        format!("{served} through model-adapter"),
+                        Progress::Waiting,
+                    ));
+                }
+                self.edit(
+                    |state| {
+                        state.busy = false;
+                        state.network = network;
+                        state.node = node;
+                        state.seal = seal;
+                        state.steps = steps;
+                    },
+                    cx,
+                );
+                let endpoint = self.state.endpoint.clone();
+                self.session
+                    .update(cx, |session, cx| session.connect(endpoint, cx));
+            }
+            Ok(SetupAnswer::Facts { .. } | SetupAnswer::Accounts(_)) => {
+                self.fail("The node did not found the network.", cx)
+            }
+            Ok(SetupAnswer::Refused(why)) => self.fail(why, cx),
+            Err(error) => self.fail(error, cx),
+        }
+    }
+
+    pub fn finish_setting_up(&mut self, cx: &mut Context<Self>) {
+        let agents = self.state.kept(HARNESS) && !self.serving.is_empty();
+        if !agents {
+            return self.account.update(cx, |account, cx| account.show_desk(cx));
+        }
+        self.show(Screen::Start, cx);
+        self.begin(cx);
+        self.list_models(Some(self.serving.clone()), cx);
+    }
+
+    pub fn pick_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        self.edit(|state| state.tab = tab, cx);
+    }
+
+    fn list_models(&mut self, providers: Option<Vec<String>>, cx: &mut Context<Self>) {
+        let (client, network) = {
+            let account = self.account.read(cx);
+            (account.client(), account.network().to_owned())
+        };
+        let job = async move {
+            let providers = match providers {
+                Some(providers) => providers,
+                None => founding::providers(&client, &network).await?,
+            };
+            let (mut offered, mut failed) = (Vec::new(), None);
+            for provider in providers {
+                let listed = match founding::models(&client, &network, &provider).await {
+                    Ok(listed) => listed,
+                    Err(error) => {
+                        failed.get_or_insert(error);
+                        continue;
+                    }
+                };
+                let each = listed.into_iter().map(|(id, name)| Offered {
+                    provider: provider.clone(),
+                    id,
+                    name,
+                });
+                offered.extend(each);
+            }
+            match (offered.is_empty(), failed) {
+                (true, Some(error)) => Err(error),
+                _ => Ok::<_, String>(offered),
+            }
+        };
+        self.listing = Some(spawn_on_runtime(cx, job, |this, listed, cx| {
+            this.listing = None;
+            match listed {
+                Ok(models) => {
+                    this.edit(
+                        |state| {
+                            state.busy = false;
+                            state.model = (!models.is_empty()).then_some(0);
+                            state.models = models;
+                        },
+                        cx,
+                    );
+                }
+                Err(error) => this.fail(error, cx),
+            }
+        }));
+    }
+
+    pub fn pick_start(&mut self, start: Start, cx: &mut Context<Self>) {
+        self.edit(|state| state.start = start, cx);
+    }
+
+    pub fn pick_model(&mut self, nth: usize, cx: &mut Context<Self>) {
+        self.edit(|state| state.model = Some(nth), cx);
+    }
+
+    pub fn toggle_local(&mut self, cx: &mut Context<Self>) {
+        self.edit(|state| state.local = !state.local, cx);
+    }
+
+    pub fn start(
+        &mut self,
+        folder: String,
+        open: impl FnOnce(String, &mut App) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let state = &self.state;
+        let picked = state.model.and_then(|nth| state.models.get(nth));
+        let team = match (state.start, picked) {
+            (Start::Team, Some(model)) => Some((model.provider.clone(), model.id.clone())),
+            _ => None,
+        };
+        let folder = folder.trim().to_owned();
+        let Some((provider, model)) = team.clone().filter(|_| state.local) else {
+            self.account.update(cx, |account, cx| account.show_desk(cx));
+            if let Some((provider, model)) = team {
+                open(format!("team/{provider}/{model}"), cx);
+            }
+            return;
+        };
+        if folder.is_empty() {
+            return self.fail("Name the folder the agents work in.", cx);
+        }
+        let manager = match self.account.read(cx).get().account {
+            Some(Some((number, _))) => number,
+            _ => return self.fail("Your account is not made yet.", cx),
+        };
+        let (client, network) = {
+            let account = self.account.read(cx);
+            (account.client(), account.network().to_owned())
+        };
+        let (node, made) = (self.state.node.clone(), self.team.clone());
+        let job = async move {
+            let team = match made {
+                Some(team) => team,
+                None => match founding::create_agents(&client, &network, &TEAM).await {
+                    Ok(team) => team,
+                    Err(error) => return (None, Err(error)),
+                },
+            };
+            let agents = team.iter().map(|(_, account)| *account).collect();
+            let ask = AccountsAsk::LocalTools {
+                dir: Some(folder),
+                manager,
+                agents,
+            };
+            let served = async move {
+                let service = match founding::accounts(&client, &network, ask).await? {
+                    AccountsAnswer::LocalTools {
+                        service: Some(service),
+                    } => service,
+                    other => return Err(format!("the node answered {other:?}")),
+                };
+                founding::serve(&client, &network, &service, &node).await
+            };
+            (Some(team), served.await)
+        };
+        self.begin(cx);
+        self.call = Some(spawn_on_runtime(
+            cx,
+            job,
+            move |this, (team, served), cx| {
+                this.call = None;
+                if team.is_some() {
+                    this.team = team;
+                }
+                match served {
+                    Ok(()) => {
+                        this.edit(|state| state.busy = false, cx);
+                        this.account.update(cx, |account, cx| account.show_desk(cx));
+                        let named: Vec<String> = (this.team.iter().flatten())
+                            .map(|(name, account)| format!("{name}={account}"))
+                            .collect();
+                        open(
+                            format!("team-local/{}/{provider}/{model}", named.join(",")),
+                            cx,
+                        );
+                    }
+                    Err(error) => this.fail(error, cx),
+                }
+            },
+        ));
+    }
+
+    fn account_moved(&mut self, account: &Entity<Account>, cx: &mut Context<Self>) {
+        let awaiting_account = self.pending == Some(Work::Account);
+        if !awaiting_account {
+            return;
+        }
+        let made = {
+            let account = account.read(cx);
+            let on_this_network = account.network() == self.state.network;
+            let number = match account.get().account {
+                Some(Some((number, _))) => Some(number),
+                _ => None,
+            };
+            number.filter(|_| on_this_network)
+        };
+        let Some(number) = made else {
+            return;
+        };
+        self.edit(
+            |state| {
+                if let Some(step) = state.steps.get_mut(ACCOUNT_STEP) {
+                    step.caption = format!("Account {number}, signed by this device");
+                    step.progress = Progress::Done;
+                }
+            },
+            cx,
+        );
+        self.show(Screen::Founding, cx);
+        self.pending = Work::Account.next(self.serving.len(), self.state.kept(HARNESS));
+        if let Some(work) = self.pending {
+            self.work(work, cx);
+        }
+    }
+
+    fn work(&mut self, work: Work, cx: &mut Context<Self>) {
+        let (client, network) = {
+            let account = self.account.read(cx);
+            (account.client(), account.network().to_owned())
+        };
+        let node = self.state.node.clone();
+        let service = match work {
+            Work::Account => return,
+            Work::Serve(nth) | Work::Route(nth) => self.serving.get(nth).cloned(),
+        };
+        let Some(service) = service else {
+            return;
+        };
+        self.edit(
+            |state| {
+                state.error.clear();
+                if let Some(step) = state.steps.get_mut(work.step()) {
+                    step.progress = Progress::Running;
+                }
+            },
+            cx,
+        );
+        let job = async move {
+            match work {
+                Work::Serve(_) => founding::serve(&client, &network, &service, &node).await,
+                Work::Route(_) => founding::route(&client, &network, &service).await,
+                Work::Account => Ok(()),
+            }
+        };
+        self.call = Some(spawn_on_runtime(cx, job, move |this, done, cx| {
+            this.worked(work, done, cx)
+        }));
+    }
+
+    fn worked(&mut self, work: Work, done: Result<(), String>, cx: &mut Context<Self>) {
+        self.call = None;
+        if let Err(error) = done {
+            self.edit(
+                |state| {
+                    state.error = error;
+                    if let Some(step) = state.steps.get_mut(work.step()) {
+                        step.progress = Progress::Failed;
+                    }
+                },
+                cx,
+            );
+            return;
+        }
+        let next = work.next(self.serving.len(), self.state.kept(HARNESS));
+        let step_finished = next.is_none_or(|next| next.step() != work.step());
+        self.pending = next;
+        self.edit(
+            |state| {
+                let finished = state.steps.get_mut(work.step()).filter(|_| step_finished);
+                if let Some(step) = finished {
+                    step.progress = Progress::Done;
+                }
+            },
+            cx,
+        );
+        if let Some(next) = next {
+            self.work(next, cx);
+        }
+    }
+
+    pub fn set_up_done(&self) -> bool {
+        let steps_done = self
+            .state
+            .steps
+            .iter()
+            .all(|step| step.progress == Progress::Done);
+        self.pending.is_none() && steps_done
+    }
+
+    pub fn retry(&mut self, cx: &mut Context<Self>) {
+        let Some(work) = self.pending.filter(|work| *work != Work::Account) else {
+            return;
+        };
+        if self.call.is_none() {
+            self.work(work, cx);
+        }
+    }
+
+    pub fn open_models(&mut self, cx: &mut Context<Self>) {
+        self.edit(
+            |state| {
+                state.login = None;
+                state.error.clear();
+            },
+            cx,
+        );
+        self.show(Screen::Models, cx);
+        self.list(None, cx);
+        self.list_models(None, cx);
+    }
+
+    pub fn leave_models(&mut self, cx: &mut Context<Self>) {
+        self.call = None;
+        self.edit(
+            |state| {
+                state.busy = false;
+                state.login = None;
+                state.error.clear();
+            },
+            cx,
+        );
+        self.account.update(cx, |account, cx| account.show_desk(cx));
+    }
+
+    pub fn more_models(&mut self, cx: &mut Context<Self>) {
+        let after = self.state.more.clone();
+        if after.is_some() {
+            self.list(after, cx);
+        }
+    }
+
+    fn list(&mut self, after: Option<String>, cx: &mut Context<Self>) {
+        let ask = AccountsAsk::List {
+            after: after.clone(),
+            limit: None,
+        };
+        self.ask_node(after, ask, cx);
+    }
+
+    fn ask_node(&mut self, after: Option<String>, ask: AccountsAsk, cx: &mut Context<Self>) {
+        self.begin(cx);
+        let job = self.accounts_ask(ask, cx);
+        self.call = Some(spawn_on_runtime(cx, job, move |this, answer, cx| {
+            this.answered(after, answer, cx)
+        }));
+    }
+
+    fn accounts_ask(
+        &self,
+        ask: AccountsAsk,
+        cx: &Context<Self>,
+    ) -> impl Future<Output = Result<AccountsAnswer, String>> + 'static {
+        let unfounded = self
+            .code
+            .clone()
+            .map(|code| (self.state.endpoint.clone(), code));
+        let (client, network) = {
+            let account = self.account.read(cx);
+            (account.client(), account.network().to_owned())
+        };
+        async move {
+            let Some((endpoint, code)) = unfounded else {
+                return founding::accounts(&client, &network, ask).await;
+            };
+            match founding::set_up(&endpoint, &code, &SetupAsk::Accounts(ask)).await? {
+                SetupAnswer::Accounts(answered) => Ok(answered),
+                SetupAnswer::Refused(why) => Err(why),
+                other => Err(format!("the node answered {other:?}")),
+            }
+        }
+    }
+
+    fn await_login(&mut self, login: String, url: String, cx: &mut Context<Self>) {
+        let caught = self.accounts_ask(
+            AccountsAsk::Caught {
+                login: login.clone(),
+            },
+            cx,
+        );
+        self.waiting = Some(spawn_on_runtime(cx, caught, move |this, answer, cx| {
+            this.waiting = None;
+            this.catching = None;
+            let current = this
+                .state
+                .login
+                .as_ref()
+                .is_some_and(|open| open.id == login);
+            if !current {
+                return;
+            }
+            match answer {
+                Ok(_) => {
+                    this.edit(|state| state.login = None, cx);
+                    this.list(None, cx);
+                }
+                Err(error) => {
+                    this.edit(|state| state.login = None, cx);
+                    this.fail(error, cx);
+                }
+            }
+        }));
+        let back = async move { founding::came_back(&url).await };
+        self.catching = Some(spawn_on_runtime(cx, back, |this, pasted, cx| {
+            this.catching = None;
+            if let Some(pasted) = pasted {
+                this.finish_login(pasted, cx);
+            }
+        }));
+    }
+
+    fn answered(
+        &mut self,
+        after: Option<String>,
+        answer: Result<AccountsAnswer, String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.call = None;
+        match answer {
+            Ok(AccountsAnswer::Accounts {
+                accounts,
+                next,
+                seal,
+            }) => {
+                self.edit(
+                    |state| {
+                        state.busy = false;
+                        state.seal = seal;
+                        if after.is_none() {
+                            state.accounts.clear();
+                        }
+                        state.accounts.extend(accounts);
+                        state.more = next;
+                    },
+                    cx,
+                );
+            }
+            Ok(AccountsAnswer::Begun { login, url }) => {
+                cx.open_url(&url);
+                self.await_login(login.clone(), url.clone(), cx);
+                self.edit(
+                    |state| {
+                        state.busy = false;
+                        state.login = Some(Login { id: login, url });
+                    },
+                    cx,
+                );
+            }
+            Ok(AccountsAnswer::Added { .. } | AccountsAnswer::Removed { .. }) => {
+                self.waiting = None;
+                self.catching = None;
+                self.edit(|state| state.login = None, cx);
+                self.list(None, cx);
+            }
+            Ok(AccountsAnswer::LocalTools { .. }) => self.fail(
+                "The node answered with its local tools, not its accounts.",
+                cx,
+            ),
+            Err(error) => self.fail(error, cx),
+        }
+    }
+
+    pub fn pick_kind(&mut self, kind: ModelKind, cx: &mut Context<Self>) {
+        self.waiting = None;
+        self.catching = None;
+        self.edit(
+            |state| {
+                state.kind = kind;
+                state.login = None;
+                state.error.clear();
+            },
+            cx,
+        );
+    }
+
+    fn sealed(
+        &mut self,
+        secret: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<noded_client::wire::Sealed> {
+        let unread = self.state.seal == [0; 32];
+        if unread {
+            self.fail("The node's models have not loaded yet.", cx);
+            return None;
+        }
+        match founding::sealed(self.state.seal, secret) {
+            Ok(sealed) => Some(sealed),
+            Err(error) => {
+                self.fail(error, cx);
+                None
+            }
+        }
+    }
+
+    pub fn begin_login(&mut self, name: String, cx: &mut Context<Self>) {
+        let plan = match self.state.kind {
+            ModelKind::ClaudePlan => Plan::Claude,
+            ModelKind::ChatGptPlan => Plan::ChatGpt,
+            ModelKind::ApiKey | ModelKind::Local => return,
+        };
+        let name = name.trim();
+        if name.is_empty() {
+            return self.fail("Name the model first.", cx);
+        }
+        let facts = founding::login_facts(plan, name);
+        self.ask_node(None, AccountsAsk::BeginLogin { facts }, cx);
+    }
+
+    pub fn finish_login(&mut self, pasted: String, cx: &mut Context<Self>) {
+        let Some(login) = self.state.login.clone() else {
+            return;
+        };
+        let pasted = pasted.trim();
+        if pasted.is_empty() {
+            return self.fail("Paste the code, or the address the browser ended on.", cx);
+        }
+        let Some(pasted) = self.sealed(pasted, cx) else {
+            return;
+        };
+        let ask = AccountsAsk::FinishLogin {
+            login: login.id,
+            pasted,
+        };
+        self.ask_node(None, ask, cx);
+    }
+
+    pub fn pick_api(&mut self, api: Api, cx: &mut Context<Self>) {
+        self.edit(
+            |state| {
+                state.api = api;
+                state.error.clear();
+            },
+            cx,
+        );
+    }
+
+    pub fn add_key(&mut self, name: String, base: String, key: String, cx: &mut Context<Self>) {
+        let name = name.trim().to_owned();
+        if name.is_empty() {
+            return self.fail("Name the model first.", cx);
+        }
+        let api = self.state.api;
+        let base = match (self.state.kind, base.trim()) {
+            (ModelKind::Local, "") => return self.fail("Say where the server answers.", cx),
+            (ModelKind::Local, base) => base.trim_end_matches('/').to_owned(),
+            _ => api.base().to_owned(),
+        };
+        let key = key.trim();
+        let keyless = key.is_empty();
+        let needs_key = self.state.kind == ModelKind::ApiKey;
+        if keyless & needs_key {
+            return self.fail("Paste the API key.", cx);
+        }
+        let (header, value) = api.credential(key);
+        let Some(key) = self.sealed(&value, cx) else {
+            return;
+        };
+        let ask = AccountsAsk::AddKey {
+            name,
+            service: api.service().to_owned(),
+            base,
+            header: header.to_owned(),
+            key,
+            headers: Vec::new(),
+        };
+        self.ask_node(None, ask, cx);
+    }
+
+    pub fn remove(&mut self, name: String, cx: &mut Context<Self>) {
+        self.ask_node(None, AccountsAsk::Remove { name }, cx);
+    }
+}
+
+fn step(title: &str, caption: String, progress: Progress) -> Step {
+    Step {
+        title: title.to_owned(),
+        caption,
+        progress,
+    }
+}
+
+fn now_ms() -> u64 {
+    rt::time::SystemTime::now()
+        .duration_since(rt::time::UNIX_EPOCH)
+        .map(|since| since.as_millis() as u64)
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Work;
+
+    fn walked(services: usize) -> Vec<Work> {
+        std::iter::successors(Some(Work::Account), |work| work.next(services, true)).collect()
+    }
+
+    #[test]
+    fn a_network_left_without_agents_serves_and_routes_nothing() {
+        let walked: Vec<Work> =
+            std::iter::successors(Some(Work::Account), |work| work.next(2, false)).collect();
+        assert_eq!(walked, [Work::Account, Work::Serve(0), Work::Serve(1)]);
+    }
+
+    #[test]
+    fn the_set_up_serves_every_picked_service_then_routes_each() {
+        let expected = [
+            Work::Account,
+            Work::Serve(0),
+            Work::Serve(1),
+            Work::Route(0),
+            Work::Route(1),
+        ];
+        assert_eq!(walked(2), expected);
+    }
+
+    #[test]
+    fn an_openai_key_rides_as_a_bearer_and_an_anthropic_key_as_itself() {
+        use super::Api;
+        assert_eq!(
+            Api::OpenAi.credential("sk-1"),
+            ("authorization", "Bearer sk-1".to_owned())
+        );
+        assert_eq!(Api::OpenAi.credential(""), ("authorization", String::new()));
+        assert_eq!(
+            Api::Anthropic.credential("sk-ant"),
+            ("x-api-key", "sk-ant".to_owned())
+        );
+        assert_eq!(Api::OpenAi.base(), "https://api.openai.com/v1");
+    }
+
+    #[test]
+    fn no_service_picked_ends_the_set_up_at_the_account() {
+        assert_eq!(walked(0), [Work::Account]);
+    }
+
+    #[test]
+    fn one_service_picked_is_served_then_routed() {
+        assert_eq!(walked(1), [Work::Account, Work::Serve(0), Work::Route(0)]);
+    }
+}

@@ -19,7 +19,9 @@
 //! screen asks of the app is one call on `Session` or `Account`
 //! (`on_session`, `on_account`), a typed secret going in the call.
 
-use super::super::entities::{Account, Entities, Observed, Prefs, Screen, Secret, Session, Slice};
+use super::super::entities::{
+    Account, Entities, Founding, Observed, Prefs, Screen, Secret, Session, Slice, Windows,
+};
 use super::super::figure::Figure;
 use super::super::ink::{self, *};
 use super::super::spin::{self, Spin};
@@ -30,6 +32,7 @@ use gpui_kit::*;
 
 mod account;
 mod connect;
+mod founding;
 mod key;
 mod layout;
 mod recovery;
@@ -68,7 +71,15 @@ struct LauncherScreen {
 
 fn figure(screen: Screen) -> Figure {
     match screen {
-        Screen::Connect | Screen::Layout | Screen::Desk => Figure::Roll,
+        Screen::Connect
+        | Screen::Setup
+        | Screen::Found
+        | Screen::Programs
+        | Screen::Start
+        | Screen::Founding
+        | Screen::Models
+        | Screen::Layout
+        | Screen::Desk => Figure::Roll,
         Screen::Unlock { .. } => Figure::Ring,
         Screen::Phrase { .. } | Screen::Recover => Figure::Card,
         Screen::Account { .. } => Figure::Pair,
@@ -81,6 +92,15 @@ pub(in crate::shell) struct Fields {
     pub(in crate::shell) restore: NativeInput,
     pub(in crate::shell) words: [NativeInput; 3],
     pub(in crate::shell) name: NativeInput,
+    pub(in crate::shell) setup_endpoint: NativeInput,
+    pub(in crate::shell) setup_code: NativeInput,
+    pub(in crate::shell) network_name: NativeInput,
+    pub(in crate::shell) halo_other: NativeInput,
+    pub(in crate::shell) model_name: NativeInput,
+    pub(in crate::shell) model_base: NativeInput,
+    pub(in crate::shell) model_key: NativeInput,
+    pub(in crate::shell) model_pasted: NativeInput,
+    pub(in crate::shell) local_folder: NativeInput,
 }
 
 pub(in crate::shell) struct LauncherLayer {
@@ -88,6 +108,8 @@ pub(in crate::shell) struct LauncherLayer {
     screen: Observed<Slice<Screen>>,
     session: Observed<Session>,
     account: Observed<Account>,
+    founding: Observed<Founding>,
+    windows: Entity<Windows>,
     prefs: Observed<Slice<Prefs>>,
     pub(in crate::shell) spin: Entity<Spin>,
     pub(in crate::shell) fields: Fields,
@@ -112,6 +134,7 @@ impl LauncherLayer {
             entities.account.clone(),
             entities.prefs.clone(),
         );
+        let founding = entities.net.founding.clone();
         let shown = *screen.read(cx).get();
         let spin = {
             let prefs = prefs.read(cx).get();
@@ -147,6 +170,12 @@ impl LauncherLayer {
                 cx,
             )
         };
+        let founding_typed = |this: &mut Self, _: String, cx: &mut Context<Self>| {
+            this.founding
+                .entity()
+                .update(cx, |founding, cx| founding.clear_error(cx));
+        };
+        let unentered = |_: &mut Self, _: &mut Context<Self>| {};
         let fields = Fields {
             endpoint: NativeInput::new(
                 "127.0.0.1:8844",
@@ -193,6 +222,43 @@ impl LauncherLayer {
                 window,
                 cx,
             ),
+            setup_endpoint: NativeInput::new(
+                "The address the node printed",
+                false,
+                founding_typed,
+                unentered,
+                window,
+                cx,
+            ),
+            setup_code: NativeInput::new(
+                "XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX",
+                false,
+                founding_typed,
+                unentered,
+                window,
+                cx,
+            ),
+            network_name: NativeInput::new("", false, founding_typed, unentered, window, cx),
+            halo_other: NativeInput::new("host:port", false, founding_typed, unentered, window, cx),
+            model_name: NativeInput::new("", false, founding_typed, unentered, window, cx),
+            model_base: NativeInput::new(
+                "http://127.0.0.1:11434",
+                false,
+                founding_typed,
+                unentered,
+                window,
+                cx,
+            ),
+            model_key: NativeInput::new("", true, founding_typed, unentered, window, cx),
+            model_pasted: NativeInput::new(
+                "code#state, or the whole address",
+                false,
+                founding_typed,
+                unentered,
+                window,
+                cx,
+            ),
+            local_folder: NativeInput::new("", false, founding_typed, unentered, window, cx),
         };
         let endpoint = session.read(cx).get().endpoint.clone();
         fields.endpoint.set(endpoint.clone(), window, cx);
@@ -209,6 +275,8 @@ impl LauncherLayer {
             screen: Observed::new(&screen, cx),
             session: Observed::new(&session, cx),
             account: Observed::new(&account, cx),
+            founding: Observed::new(&founding, cx),
+            windows: entities.windows.clone(),
             prefs: Observed::new(&prefs, cx),
             key,
             spin,
@@ -285,9 +353,15 @@ impl LauncherLayer {
             self.draw_figure(cx);
         }
         let fields = &self.fields;
-        for field in [&fields.password, &fields.restore]
-            .into_iter()
-            .chain(&fields.words)
+        for field in [
+            &fields.password,
+            &fields.restore,
+            &fields.setup_code,
+            &fields.model_key,
+            &fields.model_pasted,
+        ]
+        .into_iter()
+        .chain(&fields.words)
         {
             field.wipe(window, cx);
         }
@@ -424,6 +498,12 @@ impl Render for LauncherLayer {
             Screen::Phrase { quiz: Some(asked) } => self.phrase_check(asked, window, cx),
             Screen::Recover => self.recover(window, cx),
             Screen::Account { .. } => self.account_step(window, cx),
+            Screen::Setup => self.setup(window, cx),
+            Screen::Found => self.found(window, cx),
+            Screen::Programs => self.programs(window, cx),
+            Screen::Start => self.start(window, cx),
+            Screen::Founding => self.founding_steps(window, cx),
+            Screen::Models => self.models(window, cx),
             Screen::Layout => self.layout_step(window, cx),
             Screen::Desk => return div(),
         };

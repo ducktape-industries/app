@@ -159,6 +159,10 @@ impl Account {
         super::slice::edit_compared(&mut self.state, edit, cx)
     }
 
+    pub fn show_desk(&self, cx: &mut Context<Self>) {
+        self.show(Screen::Desk, cx);
+    }
+
     fn show(&self, screen: Screen, cx: &mut Context<Self>) {
         let asked =
             !contract::os().facts().one_layout && self.prefs.read(cx).get().layout.is_none();

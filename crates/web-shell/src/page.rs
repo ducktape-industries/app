@@ -2,6 +2,7 @@
 //! the node; a page that holds no account shows the launcher's account step, where one is created or this browser is linked.
 
 use ducktape_host::contract::{Boot, Inbound, Signal};
+use ducktape_host::session::Shared;
 use gpui_kit::{App, AppLifecyclePhase, Application, ApplicationHandle};
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -63,7 +64,11 @@ fn renderer() -> gpui_kit::web::WebBackendPreference {
 }
 
 async fn boot() {
-    let node = crate::node::choose().await;
+    let setup = crate::node::setup_asked();
+    let node = match setup {
+        Some(_) => crate::node::origin(),
+        None => crate::node::choose().await,
+    };
     let disk = kept_files().await;
     let path = crate::node::page()
         .location()
@@ -85,7 +90,7 @@ async fn boot() {
         ))),
         false => application.with_assets(crate::icons::PageIcons),
     };
-    let handle = application.run_embedded(move |cx: &mut App| launch(node, path, disk, cx));
+    let handle = application.run_embedded(move |cx: &mut App| launch(node, path, disk, setup, cx));
     APP.with(|app| *app.borrow_mut() = Some(handle));
 }
 
@@ -120,7 +125,13 @@ fn follow_visibility(inbound: Inbound) {
     changed.forget();
 }
 
-fn launch(node: String, path: String, disk: crate::os::disk::WebDisk, cx: &mut App) {
+fn launch(
+    node: String,
+    path: String,
+    disk: crate::os::disk::WebDisk,
+    setup: Option<String>,
+    cx: &mut App,
+) {
     gpui_kit::init(cx);
     let faces = ducktape_host::fonts::BUNDLED_FACES
         .iter()
@@ -148,12 +159,25 @@ fn launch(node: String, path: String, disk: crate::os::disk::WebDisk, cx: &mut A
                 .for_each(ducktape_phone::os::link);
             started
         }
-        false => ducktape_app::desk(boot, node, opened_by(&path), cx),
+        false => {
+            let opened = ducktape_app::desk(boot, node.clone(), opened_by(&path), cx);
+            if let Some(code) = setup {
+                set_up_by_the_link(&opened.0, node, code, cx);
+            }
+            opened
+        }
     };
     crate::os::hear(inbound.clone());
     crate::os::ask_on_first_gesture();
     follow_visibility(inbound);
     cx.activate(true);
+}
+
+fn set_up_by_the_link(shared: &Shared, node: String, code: String, cx: &mut App) {
+    shared.net.founding.update(cx, |founding, cx| {
+        founding.open(cx);
+        founding.ask(node, code, cx);
+    });
 }
 
 fn opened_by(path: &str) -> Vec<String> {

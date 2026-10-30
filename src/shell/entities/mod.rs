@@ -20,8 +20,9 @@ pub(crate) use dot::DotSlot;
 #[cfg(test)]
 pub(crate) use ducktape_host::session::AccountStep;
 pub(crate) use ducktape_host::session::{
-    Account, AccountEvent, AccountState, Chain, Common, Net, Notifications, Observed, Prefs, Rail,
-    Screen, Seats, Secret, Session, SessionEvent, SessionState, Shared, Slice, Toast, permission,
+    Account, AccountEvent, AccountState, Api, Chain, Common, Founding, FoundingState, HARNESS,
+    ModelKind, Net, Notifications, OPTIONAL, Observed, Prefs, Progress, Rail, Screen, Seats,
+    Secret, Session, SessionEvent, SessionState, Shared, Slice, Start, Tab, Toast, permission,
     spawn_on_runtime,
 };
 pub(crate) use front::{Front, Listed, Popped};

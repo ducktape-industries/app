@@ -10,6 +10,7 @@
 
 mod account;
 mod chain;
+mod founding;
 mod hand;
 mod node;
 mod notifications;
@@ -22,6 +23,10 @@ mod toast;
 
 pub use account::{Account, AccountEvent, AccountState, Secret};
 pub use chain::Chain;
+pub use founding::{
+    Api, Founding, FoundingState, HARNESS, Login, ModelKind, OFFERED, OPTIONAL, Offered, Progress,
+    Start, Step, Tab,
+};
 pub use hand::Hand;
 #[cfg(any(test, feature = "test-support"))]
 pub use node::{HeadsSource, StatusSource};
@@ -82,6 +87,7 @@ pub struct Net {
     pub rail: Entity<Rail>,
     pub notifications: Entity<Notifications>,
     pub seats: Entity<Seats>,
+    pub founding: Entity<Founding>,
 }
 
 impl PartialEq for Net {
@@ -115,6 +121,10 @@ impl Net {
                 session.hand_notifiers(in_hand);
                 session
             })
+        };
+        let founding = {
+            let (screen, session, account) = (screen.clone(), session.clone(), account.clone());
+            cx.new(|cx| Founding::new(screen, session, account, cx))
         };
         let wake = common.hand.update(cx, |hand, _| hand.wake());
         let rail = cx.new(|cx| Rail::new(network.clone(), roster, wake, &session, cx));
@@ -151,6 +161,7 @@ impl Net {
             rail,
             notifications,
             seats,
+            founding,
         }
     }
 }

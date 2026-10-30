@@ -1,0 +1,884 @@
+//! The founding screens, ported from the fnf boards: a new node set up by the code it printed, the
+//! network founded, the set-up steps once the founder's account is made, and the models its node
+//! serves.
+
+use super::super::super::entities::{
+    Api, Founding, FoundingState, HARNESS, ModelKind, OPTIONAL, Progress, Start, Tab,
+};
+use super::super::super::ink::{self, *};
+use super::super::super::theme;
+use super::super::fields::{NativeInput, TextField};
+use super::{LauncherLayer, LauncherScreen, buttons, closing};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+const APIS: [(Api, &str); 2] = [(Api::Anthropic, "Anthropic"), (Api::OpenAi, "OpenAI")];
+
+const SIGNS: [(ModelKind, &str); 4] = [
+    (ModelKind::ClaudePlan, "Sign in with Claude"),
+    (ModelKind::ChatGptPlan, "Sign in with ChatGPT"),
+    (ModelKind::ApiKey, "Add an API key"),
+    (ModelKind::Local, "Add a local server"),
+];
+
+struct Typed {
+    key: &'static str,
+    label: &'static str,
+    mono: bool,
+    caption: Option<&'static str>,
+}
+
+impl LauncherLayer {
+    pub(super) fn on_founding(
+        &self,
+        call: impl Fn(&mut Founding, &mut Context<Founding>) + 'static,
+    ) -> impl Fn(&mut App) + 'static {
+        let founding = self.founding.entity().clone();
+        move |cx| founding.update(cx, |founding, cx| call(founding, cx))
+    }
+
+    fn with_typed<const N: usize>(
+        &self,
+        fields: [&NativeInput; N],
+        call: impl Fn(&mut Founding, [String; N], &mut Context<Founding>) + 'static,
+    ) -> impl Fn(&mut App) + 'static {
+        let founding = self.founding.entity().clone();
+        let states = fields.map(|field| field.state.clone());
+        move |cx| {
+            let typed = std::array::from_fn(|nth| states[nth].read(cx).value().to_string());
+            founding.update(cx, |founding, cx| call(founding, typed, cx))
+        }
+    }
+
+    fn typed_field(
+        &self,
+        native: &NativeInput,
+        typed: Typed,
+        window: &mut Window,
+        cx: &App,
+        ink: &Ink,
+    ) -> AnyElement {
+        let Typed {
+            key,
+            label,
+            mono,
+            caption,
+        } = typed;
+        let input = native.input(
+            key,
+            TextField {
+                label: label.into(),
+                private: false,
+                error: None,
+                size: 15.,
+            },
+            cx,
+        );
+        let focused = native.focused(window, cx);
+        let boxed = field_box(input, focused, ink.field, 44., ink)
+            .when(mono, |boxed| boxed.font_family(theme::FAMILY_MONO));
+        let below = caption.map(|caption| {
+            note(
+                SharedString::from(format!("{key}-caption")),
+                caption,
+                ink.muted,
+            )
+            .into_any_element()
+        });
+        field(
+            SharedString::from(format!("{key}-label")),
+            label,
+            boxed.into_any_element(),
+            below,
+            ink,
+        )
+        .into_any_element()
+    }
+
+    fn founding_error(&self, cx: &App, ink: &Ink) -> Option<AnyElement> {
+        let error = &self.founding.read(cx).get().error;
+        (!error.is_empty()).then(|| alert("founding-error", error.clone(), ink))
+    }
+
+    pub(super) fn setup(&self, window: &mut Window, cx: &App) -> AnyElement {
+        let ink = Ink::of(self.prefs.read(cx).get().dark());
+        let busy = self.founding.read(cx).get().busy;
+        let fields = &self.fields;
+        let address = Typed {
+            key: "setup-endpoint",
+            label: "Node address",
+            mono: true,
+            caption: None,
+        };
+        let code = Typed {
+            key: "setup-code",
+            label: "Setup code",
+            mono: true,
+            caption: Some("Only someone holding this code can found the network."),
+        };
+        let ask = self.with_typed(
+            [&fields.setup_endpoint, &fields.setup_code],
+            |founding, [endpoint, code], cx| founding.ask(endpoint, code, cx),
+        );
+        let verbs = buttons([
+            ink::button(
+                "setup-back",
+                "Back",
+                Kind::Secondary,
+                self.on_founding(Founding::back),
+                false,
+                &ink,
+            ),
+            ink::button(
+                "setup-continue",
+                "Continue",
+                Kind::Primary,
+                ask,
+                Press::busy(busy),
+                &ink,
+            ),
+        ]);
+        let body = [
+            Some(self.typed_field(&fields.setup_endpoint, address, window, cx, &ink)),
+            Some(self.typed_field(&fields.setup_code, code, window, cx, &ink)),
+            self.founding_error(cx, &ink),
+            Some(verbs.into_any_element()),
+        ];
+        self.frame(
+            LauncherScreen {
+                id: "setup",
+                tight: false,
+                caption: "A node of your own.".into(),
+                back: None,
+                label: "[01 / 05] Node".into(),
+                headline: "Set up a new node".into(),
+                lead: Some("Run ducktape run on the computer that will host your network. It prints a setup code and the address it answers at.".into()),
+                body: body.into_iter().flatten().collect(),
+            },
+            window,
+            cx,
+        )
+    }
+
+    pub(super) fn found(&self, window: &mut Window, cx: &App) -> AnyElement {
+        let ink = Ink::of(self.prefs.read(cx).get().dark());
+        let state = self.founding.read(cx).get();
+        let fields = &self.fields;
+        let node = noded_client::hex::hex_encode(&state.node);
+        let fingerprint = match (node.get(..8), node.get(node.len().saturating_sub(4)..)) {
+            (Some(head), Some(tail)) => format!("ed25519:{head}…{tail}"),
+            _ => format!("ed25519:{node}"),
+        };
+        let facts = div()
+            .flex()
+            .items_baseline()
+            .justify_between()
+            .gap(px(16.))
+            .py(px(12.))
+            .border_b_1()
+            .border_color(ink.line)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(sans(400, 12.).text_color(ink.muted).child("This node"))
+                    .child(mono(400, 13.).child(fingerprint)),
+            )
+            .child(sans(500, 13.).text_color(ink.ink).child("Code matched"));
+        let named = Typed {
+            key: "found-network",
+            label: "Network name",
+            mono: false,
+            caption: Some("Every member and every signed message carries it."),
+        };
+        let picks = state
+            .halo
+            .iter()
+            .enumerate()
+            .map(|(nth, halo)| (Some(nth), halo.clone()))
+            .chain(std::iter::once((None, "Other…".to_owned())))
+            .map(|(picked, text)| {
+                let kind = match picked == state.halo_picked {
+                    true => Kind::Primary,
+                    false => Kind::Secondary,
+                };
+                let id = SharedString::from(format!("halo/{text}"));
+                let pick = self.on_founding(move |founding, cx| founding.pick_halo(picked, cx));
+                ink::button(id, text, kind, pick, false, &ink)
+            });
+        let halo = field(
+            "found-halo-label",
+            "Where members reach this node",
+            buttons(picks).into_any_element(),
+            Some(
+                note(
+                    "found-halo-caption",
+                    "The address this node saw for itself. Pick Other for a public name or a forwarded port.",
+                    ink.muted,
+                )
+                .into_any_element(),
+            ),
+            &ink,
+        );
+        let mut models = self.account_rows(state, false, &ink);
+        models.push(self.signs(state, 3, &ink));
+        models.extend(self.signing(state, window, cx, &ink));
+        models.push(
+            note(
+                "found-models-caption",
+                "Your browser opens the provider's sign-in and comes back here by itself. The token goes to this node sealed to its key; this device never keeps it. Add more later under Models.",
+                ink.muted,
+            )
+            .into_any_element(),
+        );
+        let services = field(
+            "found-models-label",
+            "Models",
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .children(models)
+                .into_any_element(),
+            None,
+            &ink,
+        );
+        let other = state.halo_picked.is_none().then(|| {
+            let other = Typed {
+                key: "found-halo-other",
+                label: "Halo address",
+                mono: true,
+                caption: None,
+            };
+            self.typed_field(&fields.halo_other, other, window, cx, &ink)
+        });
+        let found = self.with_typed(
+            [&fields.network_name, &fields.halo_other],
+            |founding, [network, other], cx| founding.name(network, other, cx),
+        );
+        let verbs = buttons([
+            ink::button(
+                "found-back",
+                "Back",
+                Kind::Secondary,
+                self.on_founding(Founding::back),
+                false,
+                &ink,
+            ),
+            ink::button(
+                "found-next",
+                "Next",
+                Kind::Primary,
+                found,
+                Press::busy(state.busy),
+                &ink,
+            ),
+        ]);
+        let body = [
+            Some(facts.into_any_element()),
+            Some(self.typed_field(&fields.network_name, named, window, cx, &ink)),
+            Some(halo.into_any_element()),
+            other,
+            Some(services.into_any_element()),
+            Some(
+                lead(
+                    "found-founder",
+                    "Your key on this device founds the network and manages its models.",
+                    &ink,
+                )
+                .into_any_element(),
+            ),
+            self.founding_error(cx, &ink),
+            Some(verbs.into_any_element()),
+        ];
+        self.frame(
+            LauncherScreen {
+                id: "found",
+                tight: false,
+                caption: "A node of your own.".into(),
+                back: None,
+                label: "[02 / 05] Network".into(),
+                headline: "Found your network".into(),
+                lead: None,
+                body: body.into_iter().flatten().collect(),
+            },
+            window,
+            cx,
+        )
+    }
+
+    pub(super) fn founding_steps(&self, window: &mut Window, cx: &App) -> AnyElement {
+        let ink = Ink::of(self.prefs.read(cx).get().dark());
+        let founding = self.founding.read(cx);
+        let state = founding.get();
+        let rows = state.steps.iter().enumerate().map(|(nth, step)| {
+            let (mark, color) = match step.progress {
+                Progress::Done => ("✓", ink.ink),
+                Progress::Running => ("…", ink.ink),
+                Progress::Waiting => ("○", ink.muted),
+                Progress::Failed => ("×", ink.danger),
+            };
+            div()
+                .id(SharedString::from(format!("step/{nth}")))
+                .flex()
+                .items_baseline()
+                .gap(px(12.))
+                .py(px(12.))
+                .border_b_1()
+                .border_color(ink.line)
+                .child(sans(500, 15.).text_color(color).child(mark))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .child(sans(500, 15.).child(step.title.clone()))
+                        .child(
+                            sans(400, 13.)
+                                .text_color(ink.muted)
+                                .child(step.caption.clone()),
+                        ),
+                )
+                .into_any_element()
+        });
+        let failed = state
+            .steps
+            .iter()
+            .any(|step| step.progress == Progress::Failed);
+        let retry = failed.then(|| {
+            ink::button(
+                "founding-retry",
+                "Try again",
+                Kind::Secondary,
+                self.on_founding(Founding::retry),
+                false,
+                &ink,
+            )
+        });
+        let connect = ink::button(
+            "founding-next",
+            "Next",
+            Kind::Primary,
+            self.on_founding(Founding::finish_setting_up),
+            !founding.set_up_done(),
+            &ink,
+        );
+        let body = rows
+            .chain(self.founding_error(cx, &ink))
+            .chain(std::iter::once(
+                buttons(retry.into_iter().chain(std::iter::once(connect))).into_any_element(),
+            ))
+            .collect();
+        self.frame(
+            LauncherScreen {
+                id: "founding",
+                tight: false,
+                caption: "A node of your own.".into(),
+                back: None,
+                label: "[04 / 05] Setting up".into(),
+                headline: format!("Setting up {}", state.network),
+                lead: None,
+                body,
+            },
+            window,
+            cx,
+        )
+    }
+
+    fn account_rows(&self, state: &FoundingState, removable: bool, ink: &Ink) -> Vec<AnyElement> {
+        let danger = ink.danger;
+        let rows = state.accounts.iter().map(|account| {
+            let name = account.name.clone();
+            let remove = self.on_founding(move |founding, cx| founding.remove(name.clone(), cx));
+            div()
+                .id(SharedString::from(format!("model/{}", account.name)))
+                .flex()
+                .items_baseline()
+                .gap(px(16.))
+                .py(px(12.))
+                .border_b_1()
+                .border_color(ink.line)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .child(sans(500, 15.).truncate().child(account.name.clone()))
+                        .child(
+                            sans(400, 13.)
+                                .truncate()
+                                .text_color(ink.muted)
+                                .child(format!(
+                                    "{} · {} · {}",
+                                    account.service, account.kind, account.base
+                                )),
+                        ),
+                )
+                .when(removable, |row| {
+                    row.child(div().text_color(danger).child(ink::link_running(
+                        "model-remove",
+                        "Remove",
+                        remove,
+                        true,
+                        ink,
+                    )))
+                })
+                .into_any_element()
+        });
+        rows.collect()
+    }
+
+    fn signing(
+        &self,
+        state: &FoundingState,
+        window: &mut Window,
+        cx: &App,
+        ink: &Ink,
+    ) -> Vec<AnyElement> {
+        let fields = &self.fields;
+        let busy = Press::busy(state.busy);
+        let mut add = Vec::new();
+        let keyed = matches!(state.kind, ModelKind::ApiKey | ModelKind::Local);
+        if state.login.is_some() {
+            let pasted = Typed {
+                key: "model-pasted",
+                label: "If the browser doesn't come back",
+                mono: true,
+                caption: Some(
+                    "Paste the code the sign-in page shows, or the whole address the browser ended on. It goes to the node sealed.",
+                ),
+            };
+            add.push(self.typed_field(&fields.model_pasted, pasted, window, cx, ink));
+            let finish = self.with_typed([&fields.model_pasted], |founding, [pasted], cx| {
+                founding.finish_login(pasted, cx)
+            });
+            add.push(ink::button(
+                "model-finish",
+                "Finish",
+                Kind::Primary,
+                finish,
+                busy,
+                ink,
+            ));
+            return add;
+        }
+        if !keyed {
+            return add;
+        }
+        let named = Typed {
+            key: "model-name",
+            label: "Name",
+            mono: false,
+            caption: None,
+        };
+        add.push(self.typed_field(&fields.model_name, named, window, cx, ink));
+        let apis = APIS.map(|(api, text)| {
+            let picked = match api == state.api {
+                true => Kind::Primary,
+                false => Kind::Secondary,
+            };
+            let pick = self.on_founding(move |founding, cx| founding.pick_api(api, cx));
+            ink::button(
+                SharedString::from(format!("api/{text}")),
+                text,
+                picked,
+                pick,
+                false,
+                ink,
+            )
+        });
+        add.push(
+            field(
+                "model-api-label",
+                "Speaks",
+                buttons(apis).into_any_element(),
+                None,
+                ink,
+            )
+            .into_any_element(),
+        );
+        if state.kind == ModelKind::Local {
+            let base = Typed {
+                key: "model-base",
+                label: "Server address",
+                mono: true,
+                caption: Some(
+                    "Where the server answers, with the path its API sits under (an OpenAI-style server's usually ends in /v1).",
+                ),
+            };
+            add.push(self.typed_field(&fields.model_base, base, window, cx, ink));
+        }
+        let key = Typed {
+            key: "model-key",
+            label: "API key",
+            mono: true,
+            caption: Some("It goes to the node sealed; this device keeps only the name."),
+        };
+        add.push(self.typed_field(&fields.model_key, key, window, cx, ink));
+        let added = self.with_typed(
+            [&fields.model_name, &fields.model_base, &fields.model_key],
+            |founding, [name, base, key], cx| founding.add_key(name, base, key, cx),
+        );
+        add.push(ink::button(
+            "model-add",
+            "Add account",
+            Kind::Primary,
+            added,
+            busy,
+            ink,
+        ));
+        add
+    }
+
+    fn model_rows(&self, state: &FoundingState, ink: &Ink) -> Vec<AnyElement> {
+        if state.models.is_empty() {
+            let none = "No model listed yet. Sign in to a provider under Accounts.";
+            return vec![lead("models-none", none, ink).into_any_element()];
+        }
+        let rows = state.models.iter().map(|model| {
+            let id = SharedString::from(format!("model/{}/{}", model.provider, model.id));
+            div()
+                .id(id)
+                .flex()
+                .justify_between()
+                .gap(px(12.))
+                .py(px(8.))
+                .border_b_1()
+                .border_color(ink.line)
+                .child(sans(500, 15.).text_color(ink.ink).child(model.name.clone()))
+                .child(
+                    mono(400, 12.)
+                        .text_color(ink.muted)
+                        .child(format!("{} · {}", model.provider, model.id)),
+                )
+                .into_any_element()
+        });
+        rows.collect()
+    }
+
+    fn signs(&self, state: &FoundingState, offered: usize, ink: &Ink) -> AnyElement {
+        let signs = SIGNS.iter().take(offered).map(|&(kind, text)| {
+            let id = SharedString::from(format!("sign/{text}"));
+            let sign = self.on_founding(move |founding, cx| founding.sign_in(kind, cx));
+            ink::button(
+                id,
+                text,
+                Kind::Secondary,
+                sign,
+                Press::busy(state.busy),
+                ink,
+            )
+        });
+        buttons(signs).into_any_element()
+    }
+
+    pub(super) fn programs(&self, window: &mut Window, cx: &App) -> AnyElement {
+        let ink = Ink::of(self.prefs.read(cx).get().dark());
+        let state = self.founding.read(cx).get();
+        let tiles = OPTIONAL.iter().map(|(program, title, words)| {
+            let kept = state.kept(program);
+            let needed = state.needed_by(program);
+            let words = match needed {
+                Some(_) => format!("{words} · on with Agents"),
+                None => (*words).to_owned(),
+            };
+            let program = *program;
+            let toggle = self.on_founding(move |founding, cx| founding.toggle_program(program, cx));
+            let edge = match kept {
+                true => ink.ink,
+                false => ink.line,
+            };
+            div()
+                .id(SharedString::from(format!("program/{program}")))
+                .w(px(156.))
+                .min_h(px(84.))
+                .p(px(12.))
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .border_1()
+                .border_color(edge)
+                .when(needed.is_none(), |tile| {
+                    tile.cursor_pointer().on_click(move |_, _, cx| toggle(cx))
+                })
+                .child(
+                    div()
+                        .flex()
+                        .justify_between()
+                        .child(sans(500, 15.).child(*title))
+                        .child(sans(500, 13.).child(if kept { "✓" } else { "" })),
+                )
+                .child(sans(400, 12.).text_color(ink.muted).child(words))
+                .into_any_element()
+        });
+        let grid = div().flex().flex_wrap().gap(px(8.)).children(tiles);
+        let verbs = buttons([
+            ink::button(
+                "programs-back",
+                "Back",
+                Kind::Secondary,
+                self.on_founding(Founding::back),
+                false,
+                &ink,
+            ),
+            ink::button(
+                "found-network",
+                "Found network",
+                Kind::Primary,
+                self.on_founding(Founding::found),
+                Press::busy(state.busy),
+                &ink,
+            ),
+        ]);
+        let body = [
+            Some(lead("programs-lead", "Every program here is in the founding. Leave one off now and add it later by a vote.", &ink).into_any_element()),
+            Some(grid.into_any_element()),
+            Some(note("programs-system", "Always on: programs, valset, identity, blobs, awaits, halo, scheduler, access, ownership, egress. The network does not run without them.", ink.muted).into_any_element()),
+            self.founding_error(cx, &ink),
+            Some(verbs.into_any_element()),
+        ];
+        self.frame(
+            LauncherScreen {
+                id: "programs",
+                tight: false,
+                caption: "A node of your own.".into(),
+                back: None,
+                label: "[03 / 05] Programs".into(),
+                headline: "What this network runs".into(),
+                lead: None,
+                body: body.into_iter().flatten().collect(),
+            },
+            window,
+            cx,
+        )
+    }
+
+    pub(super) fn start(&self, window: &mut Window, cx: &App) -> AnyElement {
+        let ink = Ink::of(self.prefs.read(cx).get().dark());
+        let state = self.founding.read(cx).get();
+        let card = |start: Start, title: &'static str, words: &'static str| {
+            let picked = state.start == start;
+            let pick = self.on_founding(move |founding, cx| founding.pick_start(start, cx));
+            div()
+                .id(SharedString::from(format!("start/{title}")))
+                .flex_1()
+                .p(px(16.))
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .border_1()
+                .border_color(if picked { ink.ink } else { ink.line })
+                .cursor_pointer()
+                .on_click(move |_, _, cx| pick(cx))
+                .child(sans(500, 15.).child(title))
+                .child(sans(400, 13.).text_color(ink.muted).child(words))
+                .into_any_element()
+        };
+        let cards = div().flex().gap(px(8.)).children([
+            card(Start::Team, "Built-in agents", "Three agents that work as a team, made now. Work starts at once, and each turn spends model calls."),
+            card(Start::Barebones, "Barebones", "No agents. For people who chat, share files and use forge, or who want to build their own agent from scratch. No model calls at all. Make agents any time under Agents."),
+        ]);
+        let mut body = vec![cards.into_any_element()];
+        if state.start == Start::Team {
+            let team = [
+                ("chief", "The one you talk to. Turns what you ask into jobs, hands them out and tells you when each is done."),
+                ("tech", "Does the work: writes the code and files, runs them, and opens each change."),
+                ("reviewer", "Reads each change before it lands and sends it back when something is wrong."),
+            ]
+            .map(|(name, words)| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .py(px(8.))
+                    .border_b_1()
+                    .border_color(ink.line)
+                    .child(sans(500, 15.).child(name))
+                    .child(sans(400, 13.).text_color(ink.muted).child(words))
+                    .into_any_element()
+            });
+            body.push(
+                field(
+                    "start-team-label",
+                    "Your team",
+                    div().flex().flex_col().children(team).into_any_element(),
+                    None,
+                    &ink,
+                )
+                .into_any_element(),
+            );
+            let models = state.models.iter().enumerate().map(|(nth, model)| {
+                let kind = match state.model == Some(nth) {
+                    true => Kind::Primary,
+                    false => Kind::Secondary,
+                };
+                let pick = self.on_founding(move |founding, cx| founding.pick_model(nth, cx));
+                let id = SharedString::from(format!("start-model/{}/{}", model.provider, model.id));
+                ink::button(id, model.name.clone(), kind, pick, false, &ink)
+            });
+            let listed = div().flex().flex_wrap().gap(px(8.)).children(models);
+            body.push(
+                field(
+                    "start-model-label",
+                    "Model for the agents",
+                    listed.into_any_element(),
+                    Some(note("start-model-caption", "The models of the providers you signed in to, as each lists them. Change any agent's model later.", ink.muted).into_any_element()),
+                    &ink,
+                )
+                .into_any_element(),
+            );
+            let local = match state.local {
+                true => Kind::Primary,
+                false => Kind::Secondary,
+            };
+            let toggle = self.on_founding(Founding::toggle_local);
+            let switch = ink::button(
+                "start-local",
+                if state.local { "On" } else { "Off" },
+                local,
+                toggle,
+                false,
+                &ink,
+            );
+            let folder = state.local.then(|| {
+                let typed = Typed {
+                    key: "start-folder",
+                    label: "Folder",
+                    mono: true,
+                    caption: Some(
+                        "Where the agents work, a folder on the computer this node runs on.",
+                    ),
+                };
+                self.typed_field(&self.fields.local_folder, typed, window, cx, &ink)
+            });
+            body.push(
+                field(
+                    "start-local-label",
+                    "Let the agents work on this computer",
+                    buttons([switch]).into_any_element(),
+                    Some(note("start-local-caption", "Agents can read and write files and run commands here, as you, in the folder you choose. Turn it off any time.", ink.muted).into_any_element()),
+                    &ink,
+                )
+                .into_any_element(),
+            );
+            body.extend(folder);
+        }
+        body.extend(self.founding_error(cx, &ink));
+        let windows = self.windows.clone();
+        let session = self.session.entity().clone();
+        let begin = self.with_typed(
+            [&self.fields.local_folder],
+            move |founding, [folder], cx| {
+                let (windows, session) = (windows.clone(), session.clone());
+                let open = move |route: String, cx: &mut App| {
+                    let chain = session.read(cx).get().chain.clone();
+                    let tail: Vec<&str> = route.splitn(3, '/').collect();
+                    if let Some(link) = ducklink::mint(&chain, HARNESS, &tail) {
+                        windows.update(cx, |windows, cx| windows.open_link(&link, None, cx));
+                    }
+                };
+                founding.start(folder, open, cx)
+            },
+        );
+        let unready = state.start == Start::Team && state.model.is_none();
+        body.push(
+            buttons([ink::button(
+                "start-begin",
+                "Start",
+                Kind::Primary,
+                begin,
+                Press::busy(state.busy || unready),
+                &ink,
+            )])
+            .into_any_element(),
+        );
+        self.frame(
+            LauncherScreen {
+                id: "start",
+                tight: false,
+                caption: "A node of your own.".into(),
+                back: None,
+                label: "[05 / 05] Start".into(),
+                headline: "How to start".into(),
+                lead: None,
+                body,
+            },
+            window,
+            cx,
+        )
+    }
+
+    pub(super) fn models(&self, window: &mut Window, cx: &App) -> AnyElement {
+        let ink = Ink::of(self.prefs.read(cx).get().dark());
+        let state = self.founding.read(cx).get();
+        let rows = self.account_rows(state, true, &ink).into_iter();
+        let empty = state
+            .accounts
+            .is_empty()
+            .then(|| lead("models-empty", "No model on this node yet.", &ink).into_any_element());
+        let more = state.more.is_some().then(|| {
+            ink::link_running(
+                "models-more",
+                "More",
+                self.on_founding(Founding::more_models),
+                true,
+                &ink,
+            )
+        });
+        let mut add = vec![
+            tag("models-add", "Add an account", &ink).into_any_element(),
+            self.signs(state, SIGNS.len(), &ink),
+        ];
+        add.extend(self.signing(state, window, cx, &ink));
+        let done = closing(
+            [ink::button(
+                "models-done",
+                "Done",
+                Kind::Secondary,
+                self.on_founding(Founding::leave_models),
+                false,
+                &ink,
+            )],
+            &ink,
+        );
+        let tabs = [(Tab::Models, "Models"), (Tab::Accounts, "Accounts")].map(|(tab, text)| {
+            let kind = match state.tab == tab {
+                true => Kind::Primary,
+                false => Kind::Secondary,
+            };
+            let pick = self.on_founding(move |founding, cx| founding.pick_tab(tab, cx));
+            let id = SharedString::from(format!("models-tab/{text}"));
+            ink::button(id, text, kind, pick, false, &ink)
+        });
+        let shown: Vec<AnyElement> = match state.tab {
+            Tab::Models => self.model_rows(state, &ink),
+            Tab::Accounts => rows.chain(empty).chain(more).chain(add).collect(),
+        };
+        let body = std::iter::once(buttons(tabs).into_any_element())
+            .chain(shown)
+            .chain(self.founding_error(cx, &ink))
+            .chain(std::iter::once(done.into_any_element()))
+            .collect();
+        self.frame(
+            LauncherScreen {
+                id: "models",
+                tight: true,
+                caption: "The models this network reaches, and the sign-ins it reaches them with."
+                    .into(),
+                back: None,
+                label: "Models".into(),
+                headline: match state.tab {
+                    Tab::Models => "Models".into(),
+                    Tab::Accounts => "Accounts".into(),
+                },
+                lead: None,
+                body,
+            },
+            window,
+            cx,
+        )
+    }
+}

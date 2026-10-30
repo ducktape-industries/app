@@ -137,6 +137,8 @@ tempfile.workspace = true
 # the node's client, shared with the phone; a signer is whatever the shell
 # seats (`noded_client::Signer`), so no key crate is named here
 noded-client = { path = "../noded-client" }
+node-seal = { git = "duck://duckpond-725bcad1/forge/core", rev = "88de5d18ca59326a61f5926a84859a657d490a3d", package = "node-seal" }
+borsh-json.workspace = true
 rt = { package = "ducktape-rt", path = "../rt" }
 view-runner = { path = "../view-runner" }
 # an artifact's file read and followed (`runtime/kernel/node/artifact.rs`): the files program's own query and reply
@@ -185,6 +187,10 @@ ducktape-a11y-platform = { path = "../a11y-platform", features = ["test-support"
 # a fake node's changes socket (`runtime/kernel/node/tests.rs`)
 tokio-tungstenite.workspace = true
 blobs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "da1358ecde6d390f65269bcca734ec4acf800e17", package = "blobs" }
+
+# a browser login's way back to this computer (`backend/founding.rs` `came_back`)
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+tokio = { version = "1", features = ["net"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 # test-support: its headless renderer, which `render/tests/picture_pixels.rs`

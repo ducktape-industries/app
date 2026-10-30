@@ -12,6 +12,7 @@
 
 pub mod app_log;
 mod endpoints;
+pub mod founding;
 pub mod identity;
 pub mod join;
 #[cfg_attr(not(feature = "live-client"), allow(dead_code))]

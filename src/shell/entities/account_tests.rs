@@ -29,6 +29,12 @@ fn step(screen: Screen) -> &'static str {
         Screen::Account {
             step: AccountStep::Passkey,
         } => "Account/passkey",
+        Screen::Setup => "Setup",
+        Screen::Found => "Found",
+        Screen::Programs => "Programs",
+        Screen::Start => "Start",
+        Screen::Founding => "Founding",
+        Screen::Models => "Models",
         Screen::Layout => "Layout",
         Screen::Desk => "Desk",
     }

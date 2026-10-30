@@ -5,7 +5,7 @@
 
 use super::Chrome;
 use crate::a11y::Control as _;
-use crate::shell::entities::{Account, Overlay, Popover, Session};
+use crate::shell::entities::{Account, Founding, Overlay, Popover, Session};
 use crate::shell::ink::{Ink, mono, sans, words};
 use crate::shell::status_bar::pulse;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -135,6 +135,15 @@ impl Chrome {
                         )
                     }))
                     .child(copy)
+                    .child({
+                        let founding = self.founding.clone();
+                        self.menu_row(
+                            "node-models",
+                            "Models on this node…",
+                            move |cx| founding.update(cx, Founding::open_models),
+                            ink,
+                        )
+                    })
                     .child(self.menu_row(
                         "node-switch",
                         "Switch node…",
