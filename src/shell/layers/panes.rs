@@ -745,7 +745,7 @@ impl PaneAction {
                 IconName::ArrowDownLeft,
             ),
             Self::Close => ("close", format!("Close {window}"), IconName::X),
-            Self::CopyLink => ("copy-link", format!("Copy link to {label}"), IconName::Copy),
+            Self::CopyLink => ("copy-link", format!("Copy link to {label}"), IconName::Link),
         }
     }
 }
@@ -826,9 +826,13 @@ impl Strip {
     ) -> impl IntoElement {
         let hover = ink.surface;
         let (id, name, glyph) = action.parts(self.rail.read(cx).rows(), program);
+        let tip = SharedString::from(name.clone());
         crate::a11y::keyboard(
             div()
                 .id(SharedString::from(format!("pane/{index}/{id}")))
+                .tooltip(move |window, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                })
                 .control(Role::Button, name)
                 .size(px(28.))
                 .text_color(ink.muted)
