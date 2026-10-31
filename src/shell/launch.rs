@@ -162,18 +162,9 @@ fn booted(
     super::boot::hear(&entities, consent, posted, cx);
     let (tray_windows, tray_item) = (windows.downgrade(), tray.downgrade());
     cx.spawn(async move |cx: &mut AsyncApp| {
-        while let Some(id) = tray_events.next().await {
+        while let Some((id, words)) = tray_events.next().await {
             let Some(pick) = crate::tray::Pick::of(&id) else {
                 continue;
-            };
-            let typing = cx.update(|cx| {
-                let tray = tray_item.upgrade()?;
-                crate::tray::typing(&pick, &tray, cx)
-            });
-            let words = match typing.as_ref().map(crate::tray::typed) {
-                Some(Some(words)) => words,
-                Some(None) => continue,
-                None => String::new(),
             };
             let acted = cx.update(|cx| {
                 let (Some(tray), Some(windows)) = (tray_item.upgrade(), tray_windows.upgrade())

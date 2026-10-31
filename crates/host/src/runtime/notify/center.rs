@@ -81,6 +81,15 @@ pub struct Entry {
     pub answers: Vec<NoticeAnswer>,
     #[serde(default)]
     pub waiting: bool,
+    #[serde(default)]
+    pub ring_until: u64,
+}
+
+fn ringing_until(post: &Notification) -> u64 {
+    match post.kind == NoticeKind::Call && !post.tag.is_empty() {
+        true => post.until,
+        false => 0,
+    }
 }
 
 /// The program the host's own rows are under, and the first part of its
@@ -292,9 +301,19 @@ impl Center {
     /// rings at once, and its timer finds nothing to take down.
     pub fn declined(&mut self, tag: &str) {
         self.until.remove(tag);
+        let rung = self.entries.iter_mut().find(|entry| {
+            entry.ring_until != 0 && format!("{}/{}", entry.program, entry.tag) == tag
+        });
+        if let Some(rung) = rung {
+            rung.ring_until = 0;
+            rung.read = true;
+            self.rev += 1;
+            self.flush();
+        }
     }
 
     fn log(&mut self, program: &str, view: &str, post: Notification, wall: i64) -> bool {
+        let ring_until = ringing_until(&post);
         let twin = self.carried.iter().position(|copy| {
             copy.program == program
                 && copy.tag == post.tag
@@ -307,6 +326,7 @@ impl Center {
                 .iter_mut()
                 .rfind(|entry| entry.program == program && entry.tag == post.tag);
             if let Some(row) = row {
+                row.ring_until = ring_until;
                 row.waiting = post.attention;
                 row.attention = post.attention;
                 row.answers = post.answers;
@@ -331,6 +351,7 @@ impl Center {
                 entry.link = post.link;
                 entry.view = view.to_owned();
                 entry.at = wall;
+                entry.ring_until = ring_until;
                 entry.waiting = post.attention;
                 entry.attention = post.attention;
                 entry.answers = post.answers;
@@ -352,6 +373,7 @@ impl Center {
                     attention: post.attention,
                     answers: post.answers,
                     waiting: post.attention,
+                    ring_until,
                 }
             }
         };
@@ -431,6 +453,10 @@ impl Center {
                     attention: notice.attention,
                     answers: notice.answers.clone(),
                     waiting: notice.attention,
+                    ring_until: match notice.kind == NoticeKind::Call {
+                        true => notice.until,
+                        false => 0,
+                    },
                 };
                 self.carried.push(entry.clone());
                 if self.carried.len() > CARRIED_KEPT {

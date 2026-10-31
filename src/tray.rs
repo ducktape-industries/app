@@ -1,22 +1,23 @@
-//! The status item (macOS): the network, the asks waiting longest with their answers, the latest
-//! notifications, mentions and DMs, Open, Pause notifications and Quit. Elsewhere a no-op that
-//! still answers the shell.
+//! The status item (macOS): a switch for notifications, the network, what needs you (a ringing
+//! call, the asks and review requests waiting longest), what's new and unread, DMs and mentions by
+//! who and where, Open, Pause for and Quit. Elsewhere a no-op that still answers the shell.
 
 use crate::runtime::notify::Entry;
 use crate::shell::entities::{Chain, Entities, Net, SessionState, Windows};
 use ducktape_host::session::Link;
 use futures::channel::mpsc::{UnboundedReceiver, unbounded};
 use gpui_kit::{App, AppContext as _, Context, Entity, Subscription};
+use std::cmp::Reverse;
 
 #[cfg(target_os = "macos")]
 mod native;
 #[cfg(test)]
 mod tests;
 
-const ASKS: usize = 3;
-const NOTICES: usize = 3;
+const SHOWN: usize = 3;
+const NAMED: usize = 3;
 const MESSAGES: &str = "chat";
-const WIDTH: usize = 60;
+const WIDTH: usize = 48;
 const MORNING: i64 = 8 * 3_600;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,25 +111,47 @@ impl Pick {
 }
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Row {
+    pub(crate) label: String,
+    pub(crate) detail: String,
+    pub(crate) symbol: &'static str,
+    pub(crate) trailing: String,
+    pub(crate) key: &'static str,
+    pub(crate) pick: Option<Pick>,
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Item {
-    Row { label: String, pick: Option<Pick> },
-    Menu { label: String, items: Vec<Item> },
+    Switch {
+        label: String,
+        detail: String,
+        on: bool,
+    },
+    Header(String),
+    Row(Row),
+    Menu(Row, Vec<Item>),
+    Field {
+        placeholder: String,
+        pick: Pick,
+    },
     Line,
 }
 
-fn row(label: impl Into<String>, pick: Pick) -> Item {
-    Item::Row {
+fn row(label: impl Into<String>, pick: Pick) -> Row {
+    Row {
         label: label.into(),
         pick: Some(pick),
+        ..Row::default()
     }
 }
 
 fn said(label: impl Into<String>) -> Item {
-    Item::Row {
+    Item::Row(Row {
         label: label.into(),
-        pick: None,
-    }
+        ..Row::default()
+    })
 }
 
 fn clip(text: &str) -> String {
@@ -186,13 +209,34 @@ impl Snapshot {
             (false, true, Link::Disconnected(_)) => "Disconnected".into(),
             (false, true, Link::Connected) => format!("block {}", seen.chain.height),
         };
-        let mut items = vec![network_row(&network, &status, session), Item::Line];
-        items.extend(asks(seen.entries));
-        items.extend(notices(seen));
-        items.push(row("Open Ducktape", Pick::Open));
-        items.push(pause_row(seen.paused_until, seen.now));
+        let now = u64::try_from(seen.now).unwrap_or(0);
+        let mut items = vec![
+            switch(seen.paused_until, now),
+            Item::Line,
+            network_row(&network, &status, session),
+            Item::Line,
+        ];
+        items.extend(needs_you(seen));
+        items.extend(news(seen));
+        items.push(Item::Row(Row {
+            key: "o",
+            ..row("Open Ducktape", Pick::Open)
+        }));
+        items.push(Item::Menu(
+            Row {
+                label: "Pause for".into(),
+                ..Row::default()
+            },
+            vec![
+                Item::Row(row("1 hour", Pick::Pause(Pausing::Hour))),
+                Item::Row(row("Until tomorrow morning", Pick::Pause(Pausing::Morning))),
+            ],
+        ));
         items.push(Item::Line);
-        items.push(row("Quit Ducktape", Pick::Quit));
+        items.push(Item::Row(Row {
+            key: "q",
+            ..row("Quit Ducktape", Pick::Quit)
+        }));
         Self {
             connected: session.connected,
             tooltip: format!("{network} — {status}"),
@@ -202,165 +246,227 @@ impl Snapshot {
     }
 }
 
+fn switch(paused_until: u64, now: u64) -> Item {
+    let detail = match paused_until {
+        until if until <= now => "Notifications on".to_owned(),
+        u64::MAX => "Notifications off".to_owned(),
+        until => match i64::try_from(until) {
+            Ok(until) => format!(
+                "Notifications paused until {}",
+                crate::clock::time_of_day(until)
+            ),
+            Err(_) => "Notifications off".to_owned(),
+        },
+    };
+    Item::Switch {
+        label: "Ducktape".into(),
+        detail,
+        on: paused_until <= now,
+    }
+}
+
 fn network_row(network: &str, status: &str, session: &SessionState) -> Item {
     let mut items: Vec<Item> = session
         .recent_endpoints
         .iter()
         .map(|entry| match entry.url == session.connected_rpc {
             true => said(format!("✓ {}", entry.label())),
-            false => row(entry.label(), Pick::Switch(entry.url.clone())),
+            false => Item::Row(row(entry.label(), Pick::Switch(entry.url.clone()))),
         })
         .collect();
     if items.is_empty() {
         items.push(said("No networks yet"));
     }
-    Item::Menu {
-        label: format!("{network} · {status}"),
+    Item::Menu(
+        Row {
+            label: network.to_owned(),
+            detail: status.to_owned(),
+            symbol: "network",
+            ..Row::default()
+        },
         items,
-    }
+    )
 }
 
-fn ask(entry: &Entry) -> Item {
-    let who = entry.title.split(" asks you").next().unwrap_or_default();
-    let mut items = vec![said(entry.title.clone())];
-    items.extend(wrapped(&entry.body));
-    items.push(Item::Line);
-    for (answer, offered) in entry.answers.iter().enumerate() {
-        items.push(row(
-            offered.label.clone(),
-            Pick::Answer {
-                row: entry.id,
-                answer,
-            },
-        ));
-    }
-    items.push(Item::Line);
-    items.push(row("Open thread", Pick::Row(entry.id)));
-    Item::Menu {
-        label: clip(&format!("{who}: {}", entry.body)),
-        items,
-    }
-}
-
-fn asks(entries: &[Entry]) -> Vec<Item> {
-    let mut waiting: Vec<&Entry> = entries.iter().filter(|entry| entry.waiting).collect();
-    if waiting.is_empty() {
+fn needs_you(seen: &Seen) -> Vec<Item> {
+    let now = u64::try_from(seen.now).unwrap_or(0);
+    let mut ringing: Vec<&Entry> = seen
+        .entries
+        .iter()
+        .filter(|entry| !entry.read && entry.ring_until > now)
+        .collect();
+    ringing.sort_by_key(|entry| Reverse((entry.at, entry.id)));
+    let mut waiting: Vec<&Entry> = seen.entries.iter().filter(|entry| entry.waiting).collect();
+    waiting.sort_by_key(|entry| (entry.at, entry.id));
+    let mut rows = ringing
+        .into_iter()
+        .map(|entry| call(entry, seen.now))
+        .chain(waiting.into_iter().map(|entry| waits(entry, seen.now)))
+        .peekable();
+    if rows.peek().is_none() {
         return Vec::new();
     }
-    waiting.sort_by_key(|entry| (entry.at, entry.id));
-    let mut items = vec![said(format!("Asks · {}", waiting.len()))];
-    items.extend(waiting.iter().take(ASKS).map(|entry| ask(entry)));
-    if waiting.len() > ASKS {
-        let rest = waiting[ASKS..].iter().map(|entry| ask(entry)).collect();
-        items.push(Item::Menu {
-            label: format!("{} more", waiting.len() - ASKS),
-            items: rest,
-        });
+    let mut items = vec![Item::Header("Needs you".into())];
+    items.extend(rows.by_ref().take(SHOWN));
+    let rest: Vec<Item> = rows.collect();
+    if !rest.is_empty() {
+        items.push(Item::Menu(
+            Row {
+                label: format!("{} more", rest.len()),
+                ..Row::default()
+            },
+            rest,
+        ));
     }
     items.push(Item::Line);
     items
 }
 
-fn notices(seen: &Seen) -> Vec<Item> {
-    let message = |entry: &&Entry| entry.program == MESSAGES && !entry.attention && !entry.read;
+fn call(entry: &Entry, now: i64) -> Item {
+    let age = crate::clock::compact_notification_age(entry.at, now);
+    let detail = match entry.body.trim().is_empty() {
+        true => age,
+        false => clip(&format!("{} · {age}", entry.body)),
+    };
+    Item::Row(Row {
+        detail,
+        symbol: "phone.fill",
+        ..row(clip(&entry.title), Pick::Row(entry.id))
+    })
+}
+
+fn waits(entry: &Entry, now: i64) -> Item {
+    let age = crate::clock::compact_notification_age(entry.at, now);
+    let head = Row {
+        detail: clip(&format!("{} · {age}", entry.title)),
+        ..row(clip(&entry.body), Pick::Row(entry.id))
+    };
+    if entry.answers.is_empty() {
+        return Item::Row(Row {
+            symbol: "exclamationmark.bubble",
+            ..head
+        });
+    }
+    let mut items = vec![said(entry.title.clone())];
+    items.extend(wrapped(&entry.body));
+    items.push(Item::Line);
+    for (answer, offered) in entry.answers.iter().enumerate() {
+        let pick = Pick::Answer {
+            row: entry.id,
+            answer,
+        };
+        items.push(match offered.typed {
+            true => Item::Field {
+                placeholder: offered.label.clone(),
+                pick,
+            },
+            false => Item::Row(row(offered.label.clone(), pick)),
+        });
+    }
+    items.push(Item::Line);
+    items.push(Item::Row(row("Open thread", Pick::Row(entry.id))));
+    Item::Menu(
+        Row {
+            symbol: "questionmark.bubble",
+            pick: None,
+            ..head
+        },
+        items,
+    )
+}
+
+fn news(seen: &Seen) -> Vec<Item> {
+    let message = |entry: &Entry| entry.program == MESSAGES && !entry.attention;
     let mut latest: Vec<&Entry> = seen
         .entries
         .iter()
-        .filter(|entry| !entry.waiting && (entry.program != MESSAGES || entry.attention))
+        .filter(|entry| !entry.read && !entry.waiting && entry.ring_until == 0 && !message(entry))
         .collect();
-    latest.sort_by_key(|entry| (!entry.attention || entry.read, -entry.at));
-    let mut items = vec![said("Notifications")];
-    for entry in latest.iter().take(NOTICES) {
-        let dot = if entry.read { "" } else { "● " };
-        let age = crate::clock::compact_notification_age(entry.at, seen.now);
-        items.push(row(
-            format!("{dot}{}  {age}", clip(&entry.title)),
-            Pick::Row(entry.id),
-        ));
+    latest.sort_by_key(|entry| (!entry.attention, Reverse((entry.at, entry.id))));
+    let mut rows: Vec<Item> = latest
+        .into_iter()
+        .take(SHOWN)
+        .map(|entry| {
+            Item::Row(Row {
+                trailing: crate::clock::compact_notification_age(entry.at, seen.now),
+                ..row(clip(&entry.title), Pick::Row(entry.id))
+            })
+        })
+        .collect();
+    let messages: Vec<&Entry> = seen
+        .entries
+        .iter()
+        .filter(|entry| !entry.read && message(entry))
+        .collect();
+    rows.extend(places(&messages, '@', "DMs from", "bubble.left"));
+    rows.extend(places(&messages, '#', "Mentions in", "at"));
+    let mut items = Vec::new();
+    if !rows.is_empty() {
+        items.push(Item::Header("New".into()));
+        items.extend(rows);
     }
-    let messages: Vec<&Entry> = seen.entries.iter().filter(message).collect();
-    if let Some(newest) = messages.iter().max_by_key(|entry| (entry.at, entry.id)) {
-        let direct = messages
-            .iter()
-            .filter(|entry| entry.tag.starts_with('@'))
-            .count();
-        let said = [(messages.len() - direct, "mention"), (direct, "DM")]
-            .into_iter()
-            .filter(|(count, _)| *count > 0)
-            .map(|(count, word)| format!("{count} {word}{}", if count == 1 { "" } else { "s" }))
-            .collect::<Vec<_>>()
-            .join(" · ");
-        items.push(row(said, Pick::Row(newest.id)));
-    }
-    items.push(row(
+    items.push(Item::Row(row(
         match seen.unread {
             0 => "All notifications…".to_owned(),
             unread => format!("All notifications ({unread})…"),
         },
         Pick::Notifications,
-    ));
+    )));
     items.push(Item::Line);
     items
 }
 
-fn pause_row(paused_until: u64, now: i64) -> Item {
-    let paused = paused_until > u64::try_from(now).unwrap_or(0);
-    if !paused {
-        return Item::Menu {
-            label: "Pause notifications".into(),
-            items: vec![
-                row("For 1 hour", Pick::Pause(Pausing::Hour)),
-                row("Until tomorrow morning", Pick::Pause(Pausing::Morning)),
-                row("Until I turn them back on", Pick::Pause(Pausing::Always)),
-            ],
-        };
+fn places(messages: &[&Entry], sigil: char, lead: &str, symbol: &'static str) -> Option<Item> {
+    let mut newest: Vec<&Entry> = messages
+        .iter()
+        .copied()
+        .filter(|entry| entry.tag.starts_with(sigil))
+        .collect();
+    newest.sort_by_key(|entry| Reverse((entry.at, entry.id)));
+    let mut places: Vec<&Entry> = Vec::new();
+    for entry in newest {
+        if !places.iter().any(|place| place.tag == entry.tag) {
+            places.push(entry);
+        }
     }
-    let label = match i64::try_from(paused_until) {
-        Ok(until) => format!(
-            "Notifications paused until {}",
-            crate::clock::time_of_day(until)
-        ),
-        Err(_) => "Notifications paused".to_owned(),
-    };
-    Item::Menu {
-        label,
-        items: vec![row("Resume notifications", Pick::Pause(Pausing::Resume))],
+    if places.is_empty() {
+        return None;
     }
-}
-
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(crate) struct Typing {
-    title: String,
-    question: String,
-    label: String,
+    let name = |entry: &Entry| entry.tag.trim_start_matches('@').to_owned();
+    let mut label = format!(
+        "{lead} {}",
+        places
+            .iter()
+            .take(NAMED)
+            .map(|entry| name(entry))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    if places.len() > NAMED {
+        label.push_str(&format!(" and {} more", places.len() - NAMED));
+    }
+    let items = places
+        .iter()
+        .map(|entry| {
+            Item::Row(Row {
+                detail: clip(&format!("{}: {}", entry.title, entry.body)),
+                ..row(name(entry), Pick::Row(entry.id))
+            })
+        })
+        .collect();
+    Some(Item::Menu(
+        Row {
+            label,
+            symbol,
+            ..Row::default()
+        },
+        items,
+    ))
 }
 
 fn row_of(net: &Net, id: u64, cx: &App) -> Option<Entry> {
     let entries = net.notifications.read(cx).entries();
     entries.into_iter().find(|entry| entry.id == id)
-}
-
-pub(crate) fn typing(pick: &Pick, tray: &Entity<Tray>, cx: &App) -> Option<Typing> {
-    let Pick::Answer { row, answer } = pick else {
-        return None;
-    };
-    let entry = row_of(&tray.read(cx).net, *row, cx)?;
-    let offered = entry.answers.get(*answer).filter(|offered| offered.typed)?;
-    Some(Typing {
-        title: entry.title.clone(),
-        question: entry.body.clone(),
-        label: offered.label.clone(),
-    })
-}
-
-pub(crate) fn typed(typing: &Typing) -> Option<String> {
-    #[cfg(target_os = "macos")]
-    return native::typed(&typing.title, &typing.question, &typing.label);
-    #[cfg(not(target_os = "macos"))]
-    return {
-        let _ = typing;
-        None
-    };
 }
 
 pub(crate) fn picked(
@@ -391,6 +497,9 @@ pub(crate) fn picked(
             let Some(offered) = entry.answers.get(answer) else {
                 return;
             };
+            if offered.typed && words.trim().is_empty() {
+                return;
+            }
             let key = offered.key.clone();
             windows.update(cx, |windows, cx| {
                 windows.answer_notice(&entry, key, words, cx)
@@ -421,7 +530,10 @@ fn follows(net: &Net, cx: &mut Context<Tray>) -> [Subscription; 3] {
     ]
 }
 
-pub(crate) fn init(app: &Entities, cx: &mut App) -> (Entity<Tray>, UnboundedReceiver<String>) {
+pub(crate) fn init(
+    app: &Entities,
+    cx: &mut App,
+) -> (Entity<Tray>, UnboundedReceiver<(String, String)>) {
     let (send, receive) = unbounded();
     crate::runtime::notify::restore_pause();
     #[cfg(target_os = "macos")]

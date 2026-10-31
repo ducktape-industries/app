@@ -31,6 +31,15 @@ fn asked(id: u64, at: i64) -> Entry {
     }
 }
 
+fn ringing(id: u64, at: i64, ring_until: u64) -> Entry {
+    Entry {
+        title: "orthory is calling".into(),
+        body: "Huddle".into(),
+        ring_until,
+        ..entry(id, "chat", &format!("call/{id}"), at)
+    }
+}
+
 fn snapshot(entries: &[Entry], unread: usize, paused_until: u64, now: i64) -> Snapshot {
     let session = SessionState {
         network: "dognet".into(),
@@ -49,7 +58,10 @@ fn snapshot(entries: &[Entry], unread: usize, paused_until: u64, now: i64) -> Sn
 
 fn label(item: &Item) -> &str {
     match item {
-        Item::Row { label, .. } | Item::Menu { label, .. } => label,
+        Item::Row(row) | Item::Menu(row, _) => &row.label,
+        Item::Header(title) => title,
+        Item::Switch { detail, .. } => detail,
+        Item::Field { placeholder, .. } => placeholder,
         Item::Line => "—",
     }
 }
@@ -63,6 +75,12 @@ fn picked<'a>(items: &'a [Item], wanted: &str) -> &'a Item {
         .iter()
         .find(|item| label(item) == wanted)
         .expect(wanted)
+}
+
+fn after<'a>(items: &'a [Item], head: &str, rows: usize) -> Vec<&'a str> {
+    let shown = labels(items);
+    let at = shown.iter().position(|label| *label == head).expect(head);
+    shown[at + 1..at + 1 + rows].to_vec()
 }
 
 #[test]
@@ -85,180 +103,165 @@ fn every_pick_reads_back_from_its_id() {
 }
 
 #[test]
-fn the_three_longest_waiting_asks_show_and_the_rest_fold_under_more() {
+fn a_ringing_call_leads_needs_you_then_the_longest_waiting() {
     let entries: Vec<Entry> = [(1, 50), (2, 10), (3, 40), (4, 20), (5, 30)]
         .map(|(id, at)| asked(id, at))
         .into_iter()
-        .chain([entry(6, "forge", "", 5)])
+        .chain([ringing(7, 60, 200), entry(6, "forge", "", 5)])
         .collect();
     let menu = snapshot(&entries, 0, 0, 100);
-    let shown = labels(&menu.items);
-    let at = shown
-        .iter()
-        .position(|label| *label == "Asks · 5")
-        .expect("the asks' head");
     assert_eq!(
-        shown[at + 1..at + 5],
+        after(&menu.items, "Needs you", 4),
         [
-            "chief: Merge #2 now?",
-            "chief: Merge #4 now?",
-            "chief: Merge #5 now?",
-            "2 more"
+            "orthory is calling",
+            "Merge #2 now?",
+            "Merge #4 now?",
+            "3 more"
         ]
     );
-    let Item::Menu { items: more, .. } = picked(&menu.items, "2 more") else {
+    let Item::Menu(_, more) = picked(&menu.items, "3 more") else {
         panic!("a menu")
     };
     assert_eq!(
         labels(more),
-        ["chief: Merge #3 now?", "chief: Merge #1 now?"]
+        ["Merge #5 now?", "Merge #3 now?", "Merge #1 now?"]
     );
-    let Item::Menu { items: one, .. } = picked(&menu.items, "chief: Merge #2 now?") else {
+    let Item::Menu(head, _) = picked(&menu.items, "Merge #2 now?") else {
         panic!("a menu")
     };
-    let picks: Vec<_> = one
-        .iter()
-        .filter_map(|item| match item {
-            Item::Row {
-                pick: Some(pick), ..
-            } => Some(pick.clone()),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(
-        picks,
-        [
-            Pick::Answer { row: 2, answer: 0 },
-            Pick::Answer { row: 2, answer: 1 },
-            Pick::Answer { row: 2, answer: 2 },
-            Pick::Row(2),
-        ]
-    );
-    assert_eq!(
-        labels(one)[..2],
-        ["chief asks you in #j-779", "Merge #2 now?"]
-    );
+    assert_eq!(head.detail, "chief asks you in #j-779 · 1m");
 }
 
 #[test]
-fn needs_action_comes_first_and_mentions_and_dms_are_one_line() {
-    let mut failed = entry(1, "actions", "run/1", 10);
-    failed.attention = true;
-    let mut passed = entry(2, "actions", "run/2", 50);
-    passed.read = true;
-    let done = entry(3, "board", "j/1", 60);
-    let older = entry(4, "forge", "c/1", 20);
-    let dm = entry(5, "chat", "@ada", 70);
-    let mention = entry(6, "chat", "#general", 80);
-    let mut read_mention = entry(7, "chat", "#general", 5);
-    read_mention.read = true;
-    let entries = [failed, passed, done, older, dm, mention, read_mention];
-    let menu = snapshot(&entries, 5, 0, 100);
-    let shown = labels(&menu.items);
-    let at = shown
-        .iter()
-        .position(|label| *label == "Notifications")
-        .expect("the head");
-    assert_eq!(
-        shown[at + 1..at + 6],
-        [
-            "● row 1  1m",
-            "● row 3  now",
-            "row 2  now",
-            "1 mention · 1 DM",
-            "All notifications (5)…",
-        ]
-    );
-    let Item::Row { pick, .. } = picked(&menu.items, "1 mention · 1 DM") else {
+fn a_call_leaves_the_menu_once_its_ring_is_over() {
+    let entries = [ringing(7, 60, 200)];
+    let over = snapshot(&entries, 1, 0, 300);
+    assert!(!labels(&over.items).contains(&"Needs you"));
+    assert!(!labels(&over.items).contains(&"orthory is calling"));
+    let answered = [Entry {
+        read: true,
+        ..ringing(7, 60, 200)
+    }];
+    assert!(!labels(&snapshot(&answered, 0, 0, 100).items).contains(&"Needs you"));
+    let declined = [Entry {
+        read: true,
+        ring_until: 0,
+        ..ringing(7, 60, 200)
+    }];
+    let shown = labels(&snapshot(&declined, 0, 0, 100).items).join("|");
+    assert!(!shown.contains("orthory is calling"), "{shown}");
+    let menu = snapshot(&[ringing(7, 60, 200)], 1, 0, 100);
+    let Item::Row(call) = picked(&menu.items, "orthory is calling") else {
         panic!("a row")
     };
-    assert_eq!(pick, &Some(Pick::Row(6)), "the newest message opens");
+    assert_eq!(call.detail, "Huddle · now");
+}
+
+#[test]
+fn an_ask_answers_in_place_and_types_in_its_own_field() {
+    let menu = snapshot(&[asked(2, 10)], 0, 0, 100);
+    let Item::Menu(_, one) = picked(&menu.items, "Merge #2 now?") else {
+        panic!("a menu")
+    };
+    assert_eq!(
+        labels(one),
+        [
+            "chief asks you in #j-779",
+            "Merge #2 now?",
+            "—",
+            "Yes",
+            "No",
+            "Answer…",
+            "—",
+            "Open thread"
+        ]
+    );
+    assert_eq!(
+        one[5],
+        Item::Field {
+            placeholder: "Answer…".into(),
+            pick: Pick::Answer { row: 2, answer: 2 },
+        }
+    );
+}
+
+#[test]
+fn new_lists_only_what_is_unread() {
+    let read = Entry {
+        read: true,
+        ..entry(1, "forge", "", 90)
+    };
+    let entries = [
+        read,
+        entry(2, "actions", "", 10),
+        entry(3, "actions", "", 30),
+        entry(4, "actions", "", 20),
+        entry(5, "actions", "", 5),
+    ];
+    let menu = snapshot(&entries, 4, 0, 100);
+    assert_eq!(
+        after(&menu.items, "New", 4),
+        ["row 3", "row 4", "row 2", "All notifications (4)…"]
+    );
     let quiet = snapshot(&[], 0, 0, 100);
+    assert!(!labels(&quiet.items).contains(&"New"));
     assert!(labels(&quiet.items).contains(&"All notifications…"));
-    assert!(
-        !labels(&quiet.items)
-            .iter()
-            .any(|label| label.starts_with("Asks"))
-    );
 }
 
 #[test]
-fn a_pause_reads_until_when_it_ends_and_offers_resume() {
-    let now = crate::clock::local_midnight(1_790_121_600) + 12 * 3_600;
-    let until = Pausing::Hour.until(now);
-    assert_eq!(until, u64::try_from(now + 3_600).unwrap());
-    let morning = Pausing::Morning.until(now);
-    assert_eq!(
-        morning,
-        u64::try_from(crate::clock::local_midnight(now + 86_400) + 8 * 3_600).unwrap()
-    );
-    assert_eq!(Pausing::Always.until(now), u64::MAX);
-    assert_eq!(Pausing::Resume.until(now), 0);
-    let paused = snapshot(&[], 0, until, now);
-    let Item::Menu { items, .. } = picked(&paused.items, "Notifications paused until 13:00") else {
+fn dms_and_mentions_name_who_and_where_while_unread() {
+    let old = Entry {
+        read: true,
+        ..entry(5, "chat", "#old", 90)
+    };
+    let entries = [
+        entry(1, "chat", "@orthory", 40),
+        entry(2, "chat", "@kevin", 30),
+        entry(3, "chat", "#engineering", 20),
+        entry(4, "chat", "#j-738", 50),
+        old,
+    ];
+    let menu = snapshot(&entries, 4, 0, 100);
+    let shown = labels(&menu.items);
+    assert!(shown.contains(&"DMs from orthory, kevin"));
+    assert!(shown.contains(&"Mentions in #j-738, #engineering"));
+    let Item::Menu(_, dms) = picked(&menu.items, "DMs from orthory, kevin") else {
         panic!("a menu")
     };
-    assert_eq!(
-        items,
-        &[row("Resume notifications", Pick::Pause(Pausing::Resume))]
-    );
-    let always = snapshot(&[], 0, u64::MAX, now);
-    picked(&always.items, "Notifications paused");
-    let over = snapshot(&[], 0, until, now + 3_600);
-    picked(&over.items, "Pause notifications");
-}
-
-#[test]
-fn the_network_row_lists_the_networks_and_switches_to_another() {
-    let menu = snapshot(&[], 0, 0, 100);
-    let Item::Menu { label, items } = &menu.items[0] else {
-        panic!("a menu")
+    assert_eq!(labels(dms), ["orthory", "kevin"]);
+    let Item::Row(first) = &dms[0] else {
+        panic!("a row")
     };
-    assert_eq!(label, "dognet · Not connected");
-    assert_eq!(labels(items), ["No networks yet"]);
-    assert!(!menu.connected);
-    assert_eq!(menu.title, None, "the default profile's item has no title");
-    assert!(!labels(&menu.items).contains(&"Appearance"));
-}
-
-#[gpui_kit::test]
-fn the_tray_follows_the_session_and_the_chain(cx: &mut gpui_kit::TestAppContext) {
-    let app = cx.update(|cx| {
-        gpui_kit::init(cx);
-        crate::shell::entities::tests::entities(cx)
-    });
-    let (tray, _) = cx.update(|cx| init(&app, cx));
-    let network = |cx: &mut gpui_kit::TestAppContext| {
-        tray.read_with(cx, |tray, _| {
-            label(&tray.snapshot.clone().expect("drawn at start").items[0]).to_owned()
+    assert_eq!(
+        (first.detail.as_str(), &first.pick),
+        ("row 1: body 1", &Some(Pick::Row(1)))
+    );
+    let read: Vec<Entry> = entries
+        .into_iter()
+        .map(|entry| Entry {
+            read: true,
+            ..entry
         })
+        .collect();
+    let quiet = labels(&snapshot(&read, 0, 0, 100).items).join("|");
+    assert!(!quiet.contains("DMs") && !quiet.contains("Mentions"));
+}
+
+#[test]
+fn the_switch_reads_the_pause() {
+    let on = |paused_until| match snapshot(&[], 0, paused_until, 100).items[0] {
+        Item::Switch { on, .. } => on,
+        _ => panic!("the switch leads"),
     };
-    assert_eq!(network(cx), "No network · Not connected");
-    app.session.update(cx, |session, cx| {
-        session.seed(
-            SessionState {
-                network: "dognet".into(),
-                connected: true,
-                ..SessionState::default()
-            },
-            cx,
-        )
-    });
-    cx.run_until_parked();
+    assert!(on(0));
+    assert!(on(100));
+    assert!(!on(u64::MAX));
+    assert!(!on(200));
     assert_eq!(
-        network(cx),
-        format!("dognet · block {}", Chain::default().height),
-        "the session moved"
+        label(&snapshot(&[], 0, u64::MAX, 100).items[0]),
+        "Notifications off"
     );
-    app.chain.update(cx, |chain, cx| {
-        chain.set(
-            Chain {
-                height: 7,
-                ..Chain::default()
-            },
-            cx,
-        )
-    });
-    cx.run_until_parked();
-    assert_eq!(network(cx), "dognet · block 7", "the chain moved");
+    assert_eq!(Pausing::Hour.until(100), 3_700);
+    assert_eq!(Pausing::Always.until(100), u64::MAX);
+    assert_eq!(Pausing::Resume.until(100), 0);
 }

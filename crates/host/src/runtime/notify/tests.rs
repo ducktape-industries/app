@@ -1263,3 +1263,46 @@ fn a_program_renamed_twice_takes_its_newest_old_ids_word() {
     assert!(super::settings::carried(&mut prefs, &renames));
     assert_eq!(prefs["notify_views"]["owner/third"], "Block");
 }
+
+#[test]
+fn a_call_row_rings_until_its_until_or_a_decline() {
+    let mut center = Center::default();
+    let allowed = settings(Some(Permission::Allow));
+    center.post(
+        &allowed,
+        "chat",
+        "Chat",
+        call("call/1", 100),
+        Instant::now(),
+        3,
+    );
+    center.post(
+        &allowed,
+        "chat",
+        "Chat",
+        post("m", "#room"),
+        Instant::now(),
+        4,
+    );
+    let rung = |center: &Center| {
+        center
+            .entries()
+            .map(|entry| (entry.tag.clone(), entry.ring_until, entry.read))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        rung(&center),
+        [
+            ("#room".to_owned(), 0, false),
+            ("call/1".to_owned(), 100, false)
+        ]
+    );
+    center.declined("chat/call/1");
+    assert_eq!(
+        rung(&center),
+        [
+            ("#room".to_owned(), 0, false),
+            ("call/1".to_owned(), 0, true)
+        ]
+    );
+}

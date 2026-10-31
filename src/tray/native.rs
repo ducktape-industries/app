@@ -1,57 +1,264 @@
-//! The status item itself: tray-icon's menu built from the snapshot's items, relabelled in place
-//! while their shape holds and rebuilt when it moves; a pick goes out as its id.
+//! The status item itself, AppKit's own: an NSStatusItem whose menu is built from the snapshot's
+//! items, updated in place while their shape holds and rebuilt when it moves; a pick goes out as
+//! its id, with the words typed in a field.
 
-use super::{Item, Snapshot};
+use super::{Item, Row, Snapshot};
 use futures::channel::mpsc::UnboundedSender;
-use tray_icon::{
-    Icon, TrayIcon, TrayIconBuilder,
-    menu::{IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu},
+use objc2::rc::Retained;
+use objc2::runtime::{AnyClass, NSObject};
+use objc2::{ClassType, DeclaredClass, declare_class, msg_send, msg_send_id, mutability, sel};
+use objc2_app_kit::{
+    NSBitmapImageRep, NSCellImagePosition, NSColor, NSControlStateValueOff, NSControlStateValueOn,
+    NSDeviceRGBColorSpace, NSFont, NSImage, NSMenu, NSMenuItem, NSMenuItemBadge, NSStatusBar,
+    NSStatusItem, NSSwitch, NSTextField, NSView,
 };
+use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize, NSString};
+use std::cell::RefCell;
 
-const PREFIX: &str = "ducktape-tray/";
+const WIDTH: f64 = 300.;
+const ICON_SIDE: isize = 128;
 
-enum Built {
-    Item(MenuItem),
-    Menu(Submenu, Vec<Built>),
-    Line(PredefinedMenuItem),
+pub(super) struct Ivars {
+    send: UnboundedSender<(String, String)>,
+    ids: RefCell<Vec<String>>,
+    menu: RefCell<Option<Retained<NSMenu>>>,
 }
 
-impl Built {
-    fn handle(&self) -> &dyn IsMenuItem {
-        match self {
-            Built::Item(item) => item,
-            Built::Menu(menu, _) => menu,
-            Built::Line(line) => line,
+declare_class!(
+    struct Target;
+
+    unsafe impl ClassType for Target {
+        type Super = NSObject;
+        type Mutability = mutability::MainThreadOnly;
+        const NAME: &'static str = "DucktapeStatusTarget";
+    }
+
+    impl DeclaredClass for Target {
+        type Ivars = Ivars;
+    }
+
+    unsafe impl Target {
+        #[method(picked:)]
+        fn picked(&self, item: &NSMenuItem) {
+            self.send(unsafe { item.tag() }, String::new());
+        }
+
+        #[method(switched:)]
+        fn switched(&self, switch: &NSSwitch) {
+            let id = match unsafe { switch.state() } == NSControlStateValueOn {
+                true => "pause/resume",
+                false => "pause/always",
+            };
+            let _ = self.ivars().send.unbounded_send((id.to_owned(), String::new()));
+        }
+
+        #[method(answered:)]
+        fn answered(&self, field: &NSTextField) {
+            let words = unsafe { field.stringValue() }.to_string();
+            if words.trim().is_empty() {
+                return;
+            }
+            self.send(unsafe { field.tag() }, words);
+            if let Some(menu) = self.ivars().menu.borrow().as_ref() {
+                unsafe { menu.cancelTracking() };
+            }
+        }
+    }
+);
+
+impl Target {
+    fn new(mtm: MainThreadMarker, send: UnboundedSender<(String, String)>) -> Retained<Self> {
+        let this = mtm.alloc::<Self>().set_ivars(Ivars {
+            send,
+            ids: RefCell::default(),
+            menu: RefCell::default(),
+        });
+        unsafe { msg_send_id![super(this), init] }
+    }
+
+    fn send(&self, tag: isize, words: String) {
+        let id = usize::try_from(tag)
+            .ok()
+            .and_then(|tag| self.ivars().ids.borrow().get(tag).cloned());
+        if let Some(id) = id {
+            let _ = self.ivars().send.unbounded_send((id, words));
+        }
+    }
+
+    fn tag(&self, id: String) -> isize {
+        let mut ids = self.ivars().ids.borrow_mut();
+        ids.push(id);
+        isize::try_from(ids.len() - 1).unwrap_or(-1)
+    }
+}
+
+enum Built {
+    Item(Retained<NSMenuItem>),
+    Menu(Retained<NSMenuItem>, Vec<Built>),
+    Switch(Retained<NSTextField>, Retained<NSSwitch>),
+    Fixed,
+}
+
+fn rect(x: f64, y: f64, width: f64, height: f64) -> NSRect {
+    NSRect::new(NSPoint::new(x, y), NSSize::new(width, height))
+}
+
+fn sonoma() -> bool {
+    AnyClass::get("NSMenuItemBadge").is_some()
+}
+
+fn subtitles() -> bool {
+    NSMenuItem::class().responds_to(sel!(setSubtitle:))
+}
+
+fn item(title: &str, key: &str, mtm: MainThreadMarker) -> Retained<NSMenuItem> {
+    unsafe {
+        NSMenuItem::initWithTitle_action_keyEquivalent(
+            mtm.alloc(),
+            &NSString::from_str(title),
+            None,
+            &NSString::from_str(key),
+        )
+    }
+}
+
+fn words(ns: &NSMenuItem, row: &Row, mtm: MainThreadMarker) {
+    let (subtitled, badged) = (subtitles(), sonoma());
+    let mut title = row.label.clone();
+    if !row.detail.is_empty() && !subtitled {
+        title = format!("{title} — {}", row.detail);
+    }
+    if !row.trailing.is_empty() && !badged {
+        title = format!("{title}  {}", row.trailing);
+    }
+    unsafe {
+        ns.setTitle(&NSString::from_str(&title));
+        if subtitled {
+            let detail = (!row.detail.is_empty()).then(|| NSString::from_str(&row.detail));
+            let _: () = msg_send![ns, setSubtitle: detail.as_deref()];
+        }
+        if badged {
+            let badge = (!row.trailing.is_empty()).then(|| {
+                NSMenuItemBadge::initWithString(mtm.alloc(), &NSString::from_str(&row.trailing))
+            });
+            ns.setBadge(badge.as_deref());
+        }
+        let image = match row.symbol.is_empty() {
+            true => None,
+            false => NSImage::imageWithSystemSymbolName_accessibilityDescription(
+                &NSString::from_str(row.symbol),
+                None,
+            ),
+        };
+        ns.setImage(image.as_deref());
+    }
+}
+
+fn plain(row: &Row, target: &Target, mtm: MainThreadMarker) -> Retained<NSMenuItem> {
+    let ns = item(&row.label, row.key, mtm);
+    unsafe {
+        if let Some(pick) = &row.pick {
+            ns.setTarget(Some(target));
+            ns.setAction(Some(sel!(picked:)));
+            ns.setTag(target.tag(pick.id()));
+        }
+        ns.setEnabled(row.pick.is_some());
+    }
+    words(&ns, row, mtm);
+    ns
+}
+
+fn header(title: &str, mtm: MainThreadMarker) -> Retained<NSMenuItem> {
+    match sonoma() {
+        true => unsafe { NSMenuItem::sectionHeaderWithTitle(&NSString::from_str(title), mtm) },
+        false => {
+            let ns = item(title, "", mtm);
+            unsafe { ns.setEnabled(false) };
+            ns
         }
     }
 }
 
-fn build(items: &[Item]) -> Result<Vec<Built>, String> {
+fn switch_row(
+    label: &str,
+    detail: &str,
+    on: bool,
+    target: &Target,
+    mtm: MainThreadMarker,
+) -> (Retained<NSMenuItem>, Built) {
+    unsafe {
+        let view = NSView::initWithFrame(mtm.alloc(), rect(0., 0., WIDTH, 44.));
+        let title = NSTextField::labelWithString(&NSString::from_str(label), mtm);
+        title.setFont(Some(&NSFont::boldSystemFontOfSize(13.)));
+        title.setFrame(rect(14., 22., WIDTH - 80., 18.));
+        let said = NSTextField::labelWithString(&NSString::from_str(detail), mtm);
+        said.setFont(Some(&NSFont::systemFontOfSize(11.)));
+        said.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        said.setFrame(rect(14., 5., WIDTH - 80., 16.));
+        let switch = NSSwitch::initWithFrame(mtm.alloc(), rect(WIDTH - 56., 11., 42., 22.));
+        switch.setState(match on {
+            true => NSControlStateValueOn,
+            false => NSControlStateValueOff,
+        });
+        switch.setTarget(Some(target));
+        switch.setAction(Some(sel!(switched:)));
+        view.addSubview(&title);
+        view.addSubview(&said);
+        view.addSubview(&switch);
+        let ns = item(label, "", mtm);
+        ns.setView(Some(&view));
+        (ns, Built::Switch(said, switch))
+    }
+}
+
+fn field_row(
+    placeholder: &str,
+    tag: isize,
+    target: &Target,
+    mtm: MainThreadMarker,
+) -> Retained<NSMenuItem> {
+    unsafe {
+        let view = NSView::initWithFrame(mtm.alloc(), rect(0., 0., WIDTH, 30.));
+        let field = NSTextField::initWithFrame(mtm.alloc(), rect(14., 4., WIDTH - 28., 22.));
+        field.setPlaceholderString(Some(&NSString::from_str(placeholder)));
+        field.setTarget(Some(target));
+        field.setAction(Some(sel!(answered:)));
+        field.setTag(tag);
+        view.addSubview(&field);
+        let ns = item(placeholder, "", mtm);
+        ns.setView(Some(&view));
+        ns
+    }
+}
+
+fn build(menu: &NSMenu, items: &[Item], target: &Target, mtm: MainThreadMarker) -> Vec<Built> {
     items
         .iter()
-        .map(|item| {
-            Ok(match item {
-                Item::Row {
-                    label,
-                    pick: Some(pick),
-                } => Built::Item(MenuItem::with_id(
-                    format!("{PREFIX}{}", pick.id()),
-                    label,
-                    true,
-                    None,
-                )),
-                Item::Row { label, pick: None } => Built::Item(MenuItem::new(label, false, None)),
-                Item::Line => Built::Line(PredefinedMenuItem::separator()),
-                Item::Menu { label, items } => {
-                    let children = build(items)?;
-                    let menu = Submenu::new(label, true);
-                    for child in &children {
-                        menu.append(child.handle())
-                            .map_err(|error| error.to_string())?;
-                    }
-                    Built::Menu(menu, children)
+        .map(|entry| {
+            let (ns, built) = match entry {
+                Item::Line => (NSMenuItem::separatorItem(mtm), Built::Fixed),
+                Item::Header(title) => (header(title, mtm), Built::Fixed),
+                Item::Row(row) => {
+                    let ns = plain(row, target, mtm);
+                    (ns.clone(), Built::Item(ns))
                 }
-            })
+                Item::Menu(row, items) => {
+                    let ns = plain(row, target, mtm);
+                    let sub = NSMenu::new(mtm);
+                    unsafe { sub.setAutoenablesItems(false) };
+                    let children = build(&sub, items, target, mtm);
+                    ns.setSubmenu(Some(&sub));
+                    unsafe { ns.setEnabled(true) };
+                    (ns.clone(), Built::Menu(ns, children))
+                }
+                Item::Switch { label, detail, on } => switch_row(label, detail, *on, target, mtm),
+                Item::Field { placeholder, pick } => (
+                    field_row(placeholder, target.tag(pick.id()), target, mtm),
+                    Built::Fixed,
+                ),
+            };
+            menu.addItem(&ns);
+            built
         })
         .collect()
 }
@@ -59,101 +266,97 @@ fn build(items: &[Item]) -> Result<Vec<Built>, String> {
 fn same_shape(old: &[Item], new: &[Item]) -> bool {
     old.len() == new.len()
         && old.iter().zip(new).all(|pair| match pair {
-            (Item::Row { pick: old, .. }, Item::Row { pick: new, .. }) => old == new,
-            (Item::Line, Item::Line) => true,
-            (Item::Menu { items: old, .. }, Item::Menu { items: new, .. }) => same_shape(old, new),
+            (Item::Row(old), Item::Row(new)) => old.pick == new.pick && old.key == new.key,
+            (Item::Menu(_, old), Item::Menu(_, new)) => same_shape(old, new),
+            (Item::Switch { .. }, Item::Switch { .. }) | (Item::Line, Item::Line) => true,
+            (Item::Header(old), Item::Header(new)) => old == new,
+            (Item::Field { pick: old, .. }, Item::Field { pick: new, .. }) => old == new,
             _ => false,
         })
 }
 
-fn relabel(built: &[Built], old: &[Item], new: &[Item]) {
-    for ((built, old), new) in built.iter().zip(old).zip(new) {
-        match (built, old, new) {
-            (Built::Item(row), Item::Row { label: was, .. }, Item::Row { label, .. })
-                if was != label =>
-            {
-                row.set_text(label)
+fn update(built: &[Built], items: &[Item], mtm: MainThreadMarker) {
+    for (built, entry) in built.iter().zip(items) {
+        match (built, entry) {
+            (Built::Item(ns), Item::Row(row)) => words(ns, row, mtm),
+            (Built::Menu(ns, children), Item::Menu(row, items)) => {
+                words(ns, row, mtm);
+                update(children, items, mtm);
             }
-            (
-                Built::Menu(menu, children),
-                Item::Menu {
-                    label: was,
-                    items: old,
-                },
-                Item::Menu { label, items },
-            ) => {
-                if was != label {
-                    menu.set_text(label);
-                }
-                relabel(children, old, items);
-            }
+            (Built::Switch(said, switch), Item::Switch { detail, on, .. }) => unsafe {
+                said.setStringValue(&NSString::from_str(detail));
+                switch.setState(match on {
+                    true => NSControlStateValueOn,
+                    false => NSControlStateValueOff,
+                });
+            },
             _ => {}
         }
     }
 }
 
-#[allow(deprecated)]
-pub(super) fn typed(title: &str, question: &str, label: &str) -> Option<String> {
-    use objc2_app_kit::{NSAlert, NSAlertFirstButtonReturn, NSApplication, NSTextField, NSView};
-    use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize, NSString};
-    let mtm = MainThreadMarker::new()?;
+fn icon(pixels: &[u8], mtm: MainThreadMarker) -> Result<Retained<NSImage>, String> {
+    let bytes = usize::try_from(ICON_SIDE * ICON_SIDE * 4).unwrap_or(0);
+    if pixels.len() != bytes {
+        return Err("the status icon is not 128 × 128 RGBA".into());
+    }
     unsafe {
-        let alert = NSAlert::new(mtm);
-        alert.setMessageText(&NSString::from_str(title));
-        alert.setInformativeText(&NSString::from_str(question));
-        alert.addButtonWithTitle(&NSString::from_str(label.trim_end_matches('…')));
-        alert.addButtonWithTitle(&NSString::from_str("Cancel"));
-        let frame = NSRect::new(NSPoint::new(0., 0.), NSSize::new(320., 24.));
-        let field = NSTextField::initWithFrame(mtm.alloc(), frame);
-        let view: &NSView = &field;
-        alert.setAccessoryView(Some(view));
-        alert.window().setInitialFirstResponder(Some(view));
-        NSApplication::sharedApplication(mtm).activateIgnoringOtherApps(true);
-        let sent = alert.runModal() == NSAlertFirstButtonReturn;
-        let words = field.stringValue().to_string();
-        (sent && !words.trim().is_empty()).then_some(words)
+        let rep = NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
+            mtm.alloc(),
+            std::ptr::null_mut(),
+            ICON_SIDE,
+            ICON_SIDE,
+            8,
+            4,
+            true,
+            false,
+            NSDeviceRGBColorSpace,
+            ICON_SIDE * 4,
+            32,
+        )
+        .ok_or_else(|| "no bitmap for the status icon".to_owned())?;
+        let data = rep.bitmapData();
+        if data.is_null() {
+            return Err("the status icon's bitmap has no data".into());
+        }
+        std::ptr::copy_nonoverlapping(pixels.as_ptr(), data, bytes);
+        let image = NSImage::initWithSize(mtm.alloc(), NSSize::new(18., 18.));
+        image.addRepresentation(&rep);
+        Ok(image)
     }
 }
 
 pub(super) struct StatusItem {
-    tray: TrayIcon,
-    icons: [Icon; 2],
+    item: Retained<NSStatusItem>,
+    target: Retained<Target>,
+    menu: Retained<NSMenu>,
+    icons: [Retained<NSImage>; 2],
     built: Vec<Built>,
+    mtm: MainThreadMarker,
 }
 
 impl StatusItem {
-    pub(super) fn new(send: UnboundedSender<String>) -> Result<Self, String> {
-        if unsafe { libc::pthread_main_np() } == 0 {
-            return Err("not on the main thread".into());
-        }
-        let pixels: [&[u8]; 2] = [
-            include_bytes!("../../assets/tray-offline.rgba"),
-            include_bytes!("../../assets/tray.rgba"),
-        ];
-        let mut icons = pixels
-            .into_iter()
-            .map(|bytes| Icon::from_rgba(bytes.to_vec(), 128, 128));
+    pub(super) fn new(send: UnboundedSender<(String, String)>) -> Result<Self, String> {
+        let mtm = MainThreadMarker::new().ok_or_else(|| "not on the main thread".to_owned())?;
         let icons = [
-            icons.next().unwrap().map_err(|error| error.to_string())?,
-            icons.next().unwrap().map_err(|error| error.to_string())?,
+            icon(include_bytes!("../../assets/tray-offline.rgba"), mtm)?,
+            icon(include_bytes!("../../assets/tray.rgba"), mtm)?,
         ];
-        MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
-            if let Some(id) = event.id.as_ref().strip_prefix(PREFIX) {
-                let _ = send.unbounded_send(id.to_owned());
-            }
-        }));
-        let tray = TrayIconBuilder::new()
-            .with_id("ducktape")
-            .with_icon(icons[0].clone())
-            .with_icon_as_template(false)
-            .with_menu_on_left_click(true)
-            .with_menu(Box::new(Menu::new()))
-            .build()
-            .map_err(|error| error.to_string())?;
+        let target = Target::new(mtm, send);
+        let menu = NSMenu::new(mtm);
+        let item = unsafe {
+            menu.setAutoenablesItems(false);
+            NSStatusBar::systemStatusBar().statusItemWithLength(-1.)
+        };
+        unsafe { item.setMenu(Some(&menu)) };
+        *target.ivars().menu.borrow_mut() = Some(menu.clone());
         Ok(Self {
-            tray,
+            item,
+            target,
+            menu,
             icons,
             built: Vec::new(),
+            mtm,
         })
     }
 
@@ -162,31 +365,29 @@ impl StatusItem {
         previous: Option<&Snapshot>,
         next: &Snapshot,
     ) -> Result<(), String> {
-        if previous.is_none_or(|old| old.connected != next.connected) {
-            self.tray
-                .set_icon(Some(self.icons[usize::from(next.connected)].clone()))
-                .map_err(|error| error.to_string())?;
+        let mtm = self.mtm;
+        let button = unsafe { self.item.button(mtm) }
+            .ok_or_else(|| "the status item has no button".to_owned())?;
+        unsafe {
+            if previous.is_none_or(|old| old.connected != next.connected) {
+                button.setImage(Some(&self.icons[usize::from(next.connected)]));
+                button.setImagePosition(NSCellImagePosition::NSImageLeft);
+            }
+            if previous.is_none_or(|old| old.tooltip != next.tooltip) {
+                button.setToolTip(Some(&NSString::from_str(&next.tooltip)));
+            }
+            if previous.is_none_or(|old| old.title != next.title) {
+                button.setTitle(&NSString::from_str(next.title.as_deref().unwrap_or("")));
+            }
         }
-        if previous.is_none_or(|old| old.tooltip != next.tooltip) {
-            self.tray
-                .set_tooltip(Some(&next.tooltip))
-                .map_err(|error| error.to_string())?;
+        match previous.filter(|old| same_shape(&old.items, &next.items)) {
+            Some(_) => update(&self.built, &next.items, mtm),
+            None => {
+                unsafe { self.menu.removeAllItems() };
+                self.target.ivars().ids.borrow_mut().clear();
+                self.built = build(&self.menu, &next.items, &self.target, mtm);
+            }
         }
-        if previous.is_none_or(|old| old.title != next.title) {
-            self.tray.set_title(next.title.as_deref());
-        }
-        if let Some(old) = previous.filter(|old| same_shape(&old.items, &next.items)) {
-            relabel(&self.built, &old.items, &next.items);
-            return Ok(());
-        }
-        let built = build(&next.items)?;
-        let menu = Menu::new();
-        for row in &built {
-            menu.append(row.handle())
-                .map_err(|error| error.to_string())?;
-        }
-        self.tray.set_menu(Some(Box::new(menu)));
-        self.built = built;
         Ok(())
     }
 }
