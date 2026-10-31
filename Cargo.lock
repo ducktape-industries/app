@@ -3190,6 +3190,7 @@ dependencies = [
  "ducktape-host",
  "ducktape-host-jsc",
  "ducktape-rt",
+ "ducktape-web",
  "futures",
  "gpui-kit",
  "gpui-pre-mobile",

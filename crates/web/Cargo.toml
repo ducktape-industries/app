@@ -8,7 +8,8 @@
 # callers (`src/render/web.rs` says which).
 #
 # A workspace member, so every `--workspace` command builds it. Without
-# feature `cef` it is empty and has no dependencies: a default build
+# feature `cef` or `native` (a phone's own web view, `src/native.rs`) it is
+# empty and has no dependencies: a default build
 # compiles none of CEF and downloads nothing. The app's `web` feature turns
 # `cef` on. With it, from the workspace root:
 #   cargo fmt --all --check
@@ -39,6 +40,7 @@ cef = [
     "dep:gpui_linux",
     "dep:cef-dll-sys",
 ]
+native = ["dep:gpui-kit", "dep:futures", "dep:url"]
 
 [[bin]]
 name = "ducktape-web-helper"
@@ -51,7 +53,7 @@ harness = false
 required-features = ["cef"]
 
 [dependencies]
-gpui-kit = { version = "=0.7.3", optional = true }
+gpui-kit = { version = "=0.7.3", optional = true, default-features = false }
 futures = { workspace = true, optional = true }
 # gpui's `RenderImage` frames are `image` frames
 image = { version = "0.25", default-features = false, optional = true }

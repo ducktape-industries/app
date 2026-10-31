@@ -76,4 +76,16 @@ object Native {
     @JvmStatic external fun keepShows(ticket: Long): Boolean
 
     @JvmStatic external fun editPick(item: Int)
+
+    /** Whether a web piece's page loads [address] (`crates/phone/src/os/android/pages.rs`). */
+    @JvmStatic external fun pageLoads(address: String): Boolean
+
+    /** Where [page] is: [flags] 1 loading, 2 back, 4 forward; [status] -1 not answered yet, 0 failed, else HTTP. */
+    @JvmStatic external fun pageState(page: Long, url: String, title: String, flags: Int, status: Int)
+
+    /** An address [page] leaves the app for. */
+    @JvmStatic external fun pageLeave(page: Long, address: String)
+
+    /** A new window [page] asks for, on a person's press. */
+    @JvmStatic external fun pageNewWindow(page: Long, address: String)
 }

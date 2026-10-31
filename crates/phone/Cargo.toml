@@ -68,10 +68,12 @@ serde.workspace = true
 # the camera and microphone pieces open the phone's own (AVFoundation and
 # the app's audio session, `crates/av`); the usage strings are
 # `phone/ios/Info.plist`'s
-ducktape-host = { path = "../host", default-features = false, features = ["av", "live-client", "sockets"] }
+ducktape-host = { path = "../host", default-features = false, features = ["av", "live-client", "sockets", "web"] }
 # a call's voice I/O, whose life the launcher's CallKit call follows
 ducktape-av = { path = "../av" }
 ducktape-host-jsc = { path = "../host-jsc" }
+# the web pieces' pages, in WKWebViews (`os/ios/pages.rs`, `phone/ios/InlinePages.swift`)
+ducktape-web = { path = "../web", features = ["native"] }
 ducktape-gpui-ios.workspace = true
 # the system's version App settings names (`os::phone`); gpui_ios's own
 # Foundation bindings
@@ -113,7 +115,9 @@ ndk = { version = "0.9", features = ["nativewindow"] }
 # the camera and the microphone (the host's `av`); the glue hands av how
 # the Activity asks for a permission, and `ndk-context` the app's Context,
 # which av's JNI calls and cpal's AAudio host read
-ducktape-host = { path = "../host", features = ["av"] }
+ducktape-host = { path = "../host", features = ["av", "web"] }
+# the web pieces' pages, in WebViews (`os/android/pages.rs`, `Pages.kt`)
+ducktape-web = { path = "../web", features = ["native"] }
 ducktape-av = { path = "../av", features = ["capture"] }
 ndk-context = "0.1"
 

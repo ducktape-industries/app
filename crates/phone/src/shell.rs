@@ -636,9 +636,9 @@ pub struct Root {
     storage: Option<(String, Result<KeyStorage, String>)>,
     /// The title each seat's view gave its window, by its instance.
     titles: BTreeMap<u64, String>,
-    /// What `Seats` was last told: each open program's place, and the seat
-    /// whose view may move the keys.
-    placed: (BTreeMap<u64, Place>, Option<u64>),
+    /// What `Seats` was last told: each open program's place, the seat
+    /// whose view may move the keys, and the seats whose web pages show.
+    placed: (BTreeMap<u64, Place>, Option<u64>, Vec<u64>),
     /// Links that came before the network's program list did, in order.
     waiting: Vec<String>,
     /// A link of another listed network's, its chain and the node the
@@ -1748,10 +1748,24 @@ impl Root {
             .collect();
         let covered = self.sheet.is_some() || self.consent.is_some() || self.alert.is_some();
         let keys = top.filter(|_| !covered);
-        if (&wanted, keys) == (&self.placed.0, self.placed.1) {
+        // a page is the phone's own view over the whole app: it shows only for a program drawn
+        // with nothing of the shell's over it
+        let pages: Vec<u64> = [top, left]
+            .into_iter()
+            .flatten()
+            .filter(|_| !covered)
+            .collect();
+        if (&wanted, keys, &pages) == (&self.placed.0, self.placed.1, &self.placed.2) {
             return;
         }
-        self.placed = (wanted.clone(), keys);
+        let gone: Vec<u64> = self
+            .placed
+            .0
+            .keys()
+            .filter(|instance| !wanted.contains_key(instance))
+            .copied()
+            .collect();
+        self.placed = (wanted.clone(), keys, pages.clone());
         self.titles
             .retain(|instance, _| wanted.contains_key(instance));
         let seats = self.shared.seats.clone();
@@ -1761,7 +1775,16 @@ impl Root {
             for instance in wanted.keys() {
                 if let Some(seat) = seats.read(cx).seat(*instance) {
                     let free = keys == Some(*instance);
-                    seat.update(cx, |seat, cx| seat.set_keys_free(free, cx));
+                    let covered = !pages.contains(instance);
+                    seat.update(cx, |seat, cx| {
+                        seat.set_keys_free(free, cx);
+                        seat.set_web_covered(covered, cx);
+                    });
+                }
+            }
+            for instance in &gone {
+                if let Some(seat) = seats.read(cx).seat(*instance) {
+                    seat.update(cx, |seat, cx| seat.set_web_covered(true, cx));
                 }
             }
             this.update(cx, |root, cx| root.watch_seats(cx))
@@ -4071,7 +4094,8 @@ mod tests {
     /// The window over a phone on a network with an account (the stack, not
     /// the join), its root, through the host's own entities: a link held
     /// until the program list comes, then opened; the program on top placed
-    /// in front with the keys; the capsule's menu withholding them; Back
+    /// in front with the keys and its web pages shown; the capsule's menu withholding the keys
+    /// and covering its pages; Back
     /// closing the sheet, then popping (the seat kept, out of front); a
     /// consent ask refused by Back; a memory warning letting the seat of a
     /// program left go with no draw; leaving the network taking its program
@@ -4127,18 +4151,22 @@ mod tests {
             shared.seats.read_with(cx, |seats, _| seats.seat(instance))
         };
         let placed = |cx: &mut VisualTestContext| {
-            seat(cx)
-                .expect("a seat")
-                .read_with(cx, |seat, _| (seat.in_front(), seat.keys_free()))
+            seat(cx).expect("a seat").read_with(cx, |seat, _| {
+                (seat.in_front(), seat.keys_free(), seat.web_covered())
+            })
         };
-        assert_eq!(placed(cx), (true, true), "on top: in front, the keys its");
+        assert_eq!(
+            placed(cx),
+            (true, true, false),
+            "on top: in front, the keys its, its pages shown"
+        );
 
         root.update(cx, |root, cx| root.capsule_menu(PROGRAM, cx));
         cx.run_until_parked();
         assert_eq!(
             placed(cx),
-            (true, false),
-            "the keys under the capsule's menu"
+            (true, false, true),
+            "the keys and the pages under the capsule's menu"
         );
 
         root.update(cx, |root, cx| root.back(cx));
@@ -4149,22 +4177,22 @@ mod tests {
         );
         assert_eq!(
             placed(cx),
-            (true, true),
-            "the keys back with the sheet gone"
+            (true, true, false),
+            "the keys and the pages back with the sheet gone"
         );
         root.update(cx, |root, cx| root.back(cx));
         cx.run_until_parked();
         assert_eq!(top(&stack, cx), None, "Back did not pop");
         assert_eq!(
             placed(cx),
-            (true, false),
-            "a program sliding off is drawn, in front, without the keys"
+            (true, false, false),
+            "a program sliding off is drawn, in front, without the keys, its pages with it"
         );
         run_out(cx);
         assert_eq!(
             placed(cx),
-            (false, false),
-            "a program left stays seated, out of front"
+            (false, false, true),
+            "a program left stays seated, out of front, its pages hidden"
         );
 
         let words = consent::Words {

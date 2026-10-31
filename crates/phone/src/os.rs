@@ -20,6 +20,7 @@ mod sheets;
 pub mod ios {
     pub(crate) mod artifact;
     pub mod ffi;
+    pub(crate) mod pages;
 
     /// Tells gpui_ios the keyboard a field asks for, which its text view
     /// answers UIKit's `keyboardType` and `isSecureTextEntry` with.
@@ -996,6 +997,10 @@ const NO_STORE: &str = "This build runs on no phone, so it has no key store.";
 )]
 pub(crate) fn start(documents: PathBuf, caches: PathBuf, cx: &mut App) {
     name_client();
+    #[cfg(target_os = "ios")]
+    ios::pages::install();
+    #[cfg(target_os = "android")]
+    android::pages::install();
     match PhoneOs::open(documents, caches) {
         Ok(os) => crate::shell::launch(Arc::new(os), cx),
         Err(error) => {

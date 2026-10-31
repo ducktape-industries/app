@@ -11,6 +11,7 @@
 //! points.
 
 pub mod jni;
+pub(crate) mod pages;
 
 use ducktape_host::contract::{EditMenu, SoftKeyboard};
 use gpui_kit::{Edges, Window, WindowInsets, px};

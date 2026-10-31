@@ -54,3 +54,12 @@ uint8_t ducktape_phone_artifact_serves(const char *address);
 void ducktape_phone_artifact_at(uint64_t ticket, const char *address);
 void ducktape_phone_artifact_link(const char *address);
 void ducktape_phone_artifact_closed(uint64_t ticket);
+
+// The web pieces' pages (`InlinePages.swift`, `crates/phone/src/os/ios/pages.rs`): 1 when a page loads
+// `address`; where page `page` is (`status`: -1 not answered yet, 0 failed, else the HTTP status); an
+// address it leaves the app for; a new window it asks for. Main thread.
+uint8_t ducktape_pages_loads(const char *address);
+void ducktape_pages_state(uint64_t page, const char *url, const char *title, uint8_t loading, uint8_t back,
+                          uint8_t forward, int32_t status);
+void ducktape_pages_leave(uint64_t page, const char *address);
+void ducktape_pages_new_window(uint64_t page, const char *address);

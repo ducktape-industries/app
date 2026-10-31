@@ -136,6 +136,8 @@ pub struct Seat {
     in_front: bool,
     /// Where the pane sits beyond its window (`set_placed`).
     placed: Placed,
+    /// Something of the shell's is drawn over the pane (`set_web_covered`).
+    web_covered: bool,
     tree: Option<Entity<crate::render::ViewTree>>,
     _tree_events: Option<Subscription>,
     _tree_drawn: Option<Subscription>,
@@ -259,6 +261,7 @@ impl Seat {
             body: None,
             in_front: false,
             placed: Placed::default(),
+            web_covered: false,
             tree: None,
             _tree_events: None,
             _tree_drawn: None,
@@ -441,6 +444,18 @@ impl Seat {
         }
     }
 
+    /// The shell says whether anything of its own is drawn over the pane, or the pane is not
+    /// drawn at all: a web piece the OS draws over the window (a phone's) hides then, as gpui's
+    /// own drawing cannot cover it. Nothing else changes.
+    pub fn set_web_covered(&mut self, covered: bool, cx: &mut Context<Self>) {
+        if self.web_covered != covered {
+            self.web_covered = covered;
+            if let Some(tree) = &self.tree {
+                tree.update(cx, |tree, cx| tree.set_web_covered(covered, cx));
+            }
+        }
+    }
+
     /// `PaneLayer` says whether a view here may move the keys (see
     /// `keys_free`); the tree hears it too. Nothing draws from it, so no
     /// notify.
@@ -465,6 +480,11 @@ impl Seat {
     #[cfg(any(test, feature = "test-support"))]
     pub fn placed(&self) -> Placed {
         self.placed
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn web_covered(&self) -> bool {
+        self.web_covered
     }
 
     /// The body its view is laid out in (`place`).
@@ -1179,10 +1199,11 @@ impl Seat {
                 .with_reader(crate::runtime::pictures::PictureReader::on(&self.network))
                 .with_keys_grant(self.keys_free)
         });
-        let hidden = self.placed.hidden;
+        let (hidden, covered) = (self.placed.hidden, self.web_covered);
         tree.update(cx, |tree, cx| {
             tree.set_pictures(pictures);
             tree.set_hidden(hidden, cx);
+            tree.set_web_covered(covered, cx);
         });
         let seat = self.mounted.clone();
         let (drops, alive_drops) = (seat.clone(), alive.clone());

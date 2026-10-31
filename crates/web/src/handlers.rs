@@ -69,7 +69,7 @@ pub(crate) fn context(profile: &Path, fenced: bool) -> Option<RequestContext> {
     let context = request_context_create_context(Some(&settings), gate.as_mut())?;
     if fenced {
         context.register_scheme_handler_factory(
-            Some(&crate::scheme::SCHEME.into()),
+            Some(&crate::SCHEME.into()),
             None,
             Some(&mut crate::scheme::factory()),
         );
@@ -459,7 +459,7 @@ wrap_load_handler! {
             };
             crate::zoom::tell(frame, crate::zoomed());
             let status = u16::try_from(http_status_code).unwrap_or_default();
-            self.shared.state.borrow_mut().loaded = Some(crate::page::Loaded::Answered(status));
+            self.shared.state.borrow_mut().loaded = Some(crate::Loaded::Answered(status));
             self.shared.dirty.set(true);
         }
 
@@ -473,7 +473,7 @@ wrap_load_handler! {
         ) {
             let failed = frame.is_some_and(|frame| frame.is_main() == 1) && error_code != Errorcode::ABORTED;
             if failed {
-                self.shared.state.borrow_mut().loaded = Some(crate::page::Loaded::Failed);
+                self.shared.state.borrow_mut().loaded = Some(crate::Loaded::Failed);
                 self.shared.dirty.set(true);
             }
         }
@@ -551,7 +551,7 @@ wrap_request_handler! {
         ) {
             let mut state = self.shared.state.borrow_mut();
             state.loading = false;
-            state.loaded = Some(crate::page::Loaded::Failed);
+            state.loaded = Some(crate::Loaded::Failed);
             self.shared.dirty.set(true);
         }
 

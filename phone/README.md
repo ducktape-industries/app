@@ -13,7 +13,7 @@ scrolling to its own controls.
 ## The checks a change gets
 
 - **Kotlin:** run `make -C phone android-check` (`compileDebugKotlin` alone, no Rust and no NDK) directly in an ordinary build Pod for changes to `android/`, with its JDK, SDK and Gradle home supplied by the build environment.
-- **Swift:** `make -C phone ios-check` type-checks `App.swift`, `Artifact.swift` and `DeviceKeyStore.swift` against `Phone.h`, and the driver, with `swiftc -typecheck` (seconds; no Rust, XcodeGen or simulator). Nothing runs it on each change or push. It doesn't link, so an `@_cdecl` or `Phone.h` name Rust lacks shows only at `ios-sim` or the TestFlight archive.
+- **Swift:** `make -C phone ios-check` type-checks `App.swift`, `Artifact.swift`, `InlinePages.swift` and `DeviceKeyStore.swift` against `Phone.h`, and the driver, with `swiftc -typecheck` (seconds; no Rust, XcodeGen or simulator). Nothing runs it on each change or push. It doesn't link, so an `@_cdecl` or `Phone.h` name Rust lacks shows only at `ios-sim` or the TestFlight archive.
 
 ## HTTPS links
 
@@ -71,6 +71,16 @@ in WebKit: `ios/Artifact.swift`, its Rust side `crates/phone/src/os/ios/artifact
   script's popup or departure is refused.
 - A script at document start, in every frame, deletes WebRTC's constructors.
 - Back or Escape closes it; a change to the followed file reloads it. Android keeps the link line.
+
+## Web pieces
+
+A view's web piece (`Node::Web`, the Browser view's tabs) draws in the phone's own web view: a WKWebView
+(`ios/InlinePages.swift`, Rust `crates/phone/src/os/ios/pages.rs`) or an Android WebView (`android/.../Pages.kt`,
+`crates/phone/src/os/android/pages.rs`), one per page, laid over the app at the box its piece last painted and hidden
+when the piece is not painted (another tab, a pane away). `crates/web`'s feature `native` owns the page and the rule
+(`ducktape_web::loads`): https, or http on this device; anything else the page asks for goes to the app as a link, so
+a `duck://` page opens in the artifact sheet. A popup a person's tap asks for goes to the view when it takes new
+windows (the Browser opens a tab), else loads in place. On Android a touch that starts on a shown page is the page's.
 
 ## The mac service's driver
 

@@ -71,6 +71,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         surface.holder.addCallback(this)
         surface.setOnApplyWindowInsetsListener { _, insets -> handOn(insets) }
         setContentView(surface)
+        Pages.attach(this)
         if (Build.VERSION.SDK_INT >= 33) {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) {
                 Native.back()
@@ -400,6 +401,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (Pages.takes(event)) return super.dispatchTouchEvent(event)
         if (swiped(event)) return true
         return Native.touch(event.actionMasked, event.actionIndex, pointers(event)) || super.dispatchTouchEvent(event)
     }
@@ -534,6 +536,22 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     }
 
     fun hideEditMenu() = runOnUiThread { editMenu?.finish() }
+
+    /** A web piece's page [page] opens [address] (`crates/phone/src/os/android/pages.rs`, on gm's render thread). */
+    fun pageOpen(page: Long, address: String) = runOnUiThread { Pages.open(page, address) }
+
+    /** [page] shown at its piece's box (gpui's pixels, [scale] to the screen's), or hidden. */
+    fun pagePlace(page: Long, shown: Boolean, x: Float, y: Float, width: Float, height: Float, scale: Float) =
+        runOnUiThread { Pages.place(page, shown, x * scale, y * scale, width * scale, height * scale) }
+
+    /** [page] loads [address] (0), goes back (1), forward (2), reloads (3) or stops (4). */
+    fun pageGo(page: Long, to: Int, address: String) = runOnUiThread { Pages.go(page, to, address) }
+
+    fun pageNewWindowsOut(page: Long, out: Boolean) = runOnUiThread { Pages.newWindowsOut(page, out) }
+
+    fun pageAppearance(dark: Boolean, zoom: Double) = runOnUiThread { Pages.appearance(dark, zoom) }
+
+    fun pageClose(page: Long) = runOnUiThread { Pages.close(page) }
 
     private val editMenuCallback = object : ActionMode.Callback2() {
         override fun onCreateActionMode(mode: ActionMode, menu: Menu) = fill(menu)

@@ -1,6 +1,6 @@
 //! The web pieces (`wire::Node::Web`, `Node::Artifact`) on this host, and every
 //! call the rest of the app makes into the web feature. With feature `web` a
-//! piece is a `ducktape_web::Page` (crates/web, where all of CEF lives), one
+//! piece is a `ducktape_web::Page` (crates/web: CEF, or a phone's own web view), one
 //! per node (an artifact's per node and link), kept from the frame that first has it
 //! to the frame that no longer does; without it a piece is its address as a
 //! link and every https link goes to the system browser. Callers need
@@ -54,10 +54,16 @@ pub(super) struct Pages {
     shut: std::collections::HashSet<Key>,
     #[cfg(feature = "web")]
     hidden: bool,
+    #[cfg(feature = "web")]
+    covered: bool,
 }
 
 #[cfg(feature = "web")]
 impl Pages {
+    fn out_of_sight(&self) -> bool {
+        self.hidden || self.covered
+    }
+
     fn shows(&self, key: &Key, asked: bool) -> bool {
         self.opened.contains(key) || (asked && !self.shut.contains(key))
     }
@@ -208,7 +214,7 @@ impl ViewTree {
         #[cfg(feature = "web")]
         {
             let key = (path, Some(link.clone()));
-            let served = crate::runtime::artifact::serves(link);
+            let served = crate::runtime::artifact::serves(link) && ducktape_web::loads(link);
             let showing = self.webs.shows(&key, *open) && served;
             if showing {
                 let piece = self.page(node, link, None, true, window, cx);
@@ -271,7 +277,7 @@ impl ViewTree {
         if !self.webs.pages.contains_key(&key) {
             let path = self.authored_path.clone();
             let piece = open(address, on_state, follows, self.perf_key, path, window, cx);
-            let hidden = self.webs.hidden;
+            let hidden = self.webs.out_of_sight();
             piece.page.update(cx, |page, _| page.set_hidden(hidden));
             self.webs.pages.insert(key.clone(), piece);
         }
@@ -286,11 +292,35 @@ impl ViewTree {
         #[cfg(feature = "web")]
         if self.webs.hidden != hidden {
             self.webs.hidden = hidden;
-            for piece in self.webs.pages.values() {
-                piece.page.update(cx, |page, _| page.set_hidden(hidden));
-            }
+            self.hide_pages(cx);
         }
         let _ = (hidden, cx);
+    }
+
+    /// [`crate::runtime::seat::Seat::set_web_covered`]: the pages hide while the shell covers
+    /// the pane, and show again as they were.
+    pub(crate) fn set_web_covered(&mut self, covered: bool, cx: &mut gpui_kit::App) {
+        #[cfg(feature = "web")]
+        if self.webs.covered != covered {
+            self.webs.covered = covered;
+            self.hide_pages(cx);
+        }
+        let _ = (covered, cx);
+    }
+
+    #[cfg(feature = "web")]
+    fn hide_pages(&self, cx: &mut gpui_kit::App) {
+        let hidden = self.webs.out_of_sight();
+        for piece in self.webs.pages.values() {
+            piece.page.update(cx, |page, cx| {
+                page.set_hidden(hidden);
+                // shown again: drawn again, so a page the OS draws is placed again, cached
+                // ancestors and all
+                if !hidden {
+                    cx.notify();
+                }
+            });
+        }
     }
 }
 

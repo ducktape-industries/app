@@ -28,25 +28,49 @@
 //!   (`scheme.rs`), never by the web.
 //! - [`shutdown`] after gpui returns: browsers closed, pumped until each has, then CEF.
 //!
-//! Without feature `cef` the crate is empty (`Cargo.toml` says why).
-#![cfg(feature = "cef")]
+//! Feature `native` (a phone, which has no CEF) draws the same [`Page`] with the phone's own web
+//! view instead (`native.rs`). Without either the crate is empty (`Cargo.toml` says why).
+#![cfg(any(feature = "cef", feature = "native"))]
 
+#[cfg(feature = "cef")]
 mod a11y;
+#[cfg(feature = "cef")]
 mod cursor;
-#[cfg(target_os = "linux")]
+#[cfg(all(feature = "cef", target_os = "linux"))]
 mod glib;
+#[cfg(feature = "cef")]
 mod handlers;
+#[cfg(feature = "cef")]
 mod keys;
-#[cfg(target_os = "macos")]
+#[cfg(all(feature = "cef", target_os = "macos"))]
 mod mac;
+#[cfg(feature = "cef")]
 mod menu;
+#[cfg(not(feature = "cef"))]
+mod native;
+#[cfg(feature = "cef")]
 mod page;
+#[cfg(feature = "cef")]
 mod scheme;
+mod served;
+mod state;
+#[cfg(feature = "cef")]
 mod zoom;
 
+#[cfg(feature = "cef")]
 pub use ducktape_artifact_fence::private;
-pub use page::{Leave, Loaded, NewWindow, Page, PageState};
+#[cfg(not(feature = "cef"))]
+pub use native::{
+    Engine, Go, Page, Placed, Told, child, color_scheme, install, serve, shutdown, tell, zoom,
+};
+#[cfg(feature = "cef")]
+pub use page::Page;
+#[cfg(feature = "cef")]
+pub use scheme::serve;
+pub use served::{Answer, Network, SCHEME, Served};
+pub use state::{Leave, Loaded, NewWindow, PageState};
 
+#[cfg(feature = "cef")]
 pub fn color_scheme(dark: bool) {
     ENGINE.with_borrow_mut(|engine| {
         if engine.dark == Some(dark) {
@@ -61,10 +85,12 @@ pub fn color_scheme(dark: bool) {
     });
 }
 
+#[cfg(feature = "cef")]
 fn dark() -> Option<bool> {
     ENGINE.with_borrow(|engine| engine.dark)
 }
 
+#[cfg(feature = "cef")]
 pub fn zoom(factor: f64) {
     use cef::{ImplBrowser as _, ImplBrowserHost as _};
     ENGINE.with_borrow_mut(|engine| {
@@ -88,31 +114,44 @@ pub fn zoom(factor: f64) {
     });
 }
 
+#[cfg(feature = "cef")]
 fn zoomed() -> f64 {
     ENGINE.with_borrow(|engine| engine.zoom).unwrap_or(1.)
 }
-pub use scheme::{Answer, Network, SCHEME, Served, serve};
 
+#[cfg(feature = "cef")]
 use std::cell::RefCell;
+#[cfg(feature = "cef")]
 use std::collections::HashMap;
+#[cfg(feature = "cef")]
 use std::path::{Path, PathBuf};
+#[cfg(feature = "cef")]
 use std::rc::Rc;
+#[cfg(feature = "cef")]
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(feature = "cef")]
 use std::sync::{Mutex, PoisonError};
+#[cfg(feature = "cef")]
 use std::time::{Duration, Instant};
 
+#[cfg(feature = "cef")]
 use futures::channel::mpsc;
+#[cfg(feature = "cef")]
 use futures::{FutureExt as _, StreamExt as _};
+#[cfg(feature = "cef")]
 use gpui_kit::{App, AsyncApp, SharedString, WeakEntity};
 
+#[cfg(feature = "cef")]
 type Wake = Box<dyn Fn(i64) + Send>;
 
+#[cfg(feature = "cef")]
 static PUMP: Mutex<Option<Wake>> = Mutex::new(None);
 /// `on_context_initialized` has run: browsers may be created.
+#[cfg(feature = "cef")]
 static READY: AtomicBool = AtomicBool::new(false);
-#[cfg(target_os = "linux")]
+#[cfg(all(feature = "cef", target_os = "linux"))]
 const GLIB_TURN_EVERY: Option<Duration> = Some(Duration::from_millis(33));
-#[cfg(not(target_os = "linux"))]
+#[cfg(all(feature = "cef", not(target_os = "linux")))]
 const GLIB_TURN_EVERY: Option<Duration> = None;
 
 /// `address`'s origin as an address (`https://host:port/`), when it has
@@ -151,9 +190,15 @@ pub fn loadable(address: &str) -> bool {
     }
 }
 
+pub fn loads(address: &str) -> bool {
+    let duck = url::Url::parse(address).is_ok_and(|url| url.scheme() == SCHEME);
+    loadable(address) && (cfg!(feature = "cef") || !duck)
+}
+
 /// A CEF child process (zygote, renderer, GPU, utility: this binary started
 /// with `--type=...`): runs it and returns its exit code. `None` in the
 /// app's own process, which goes on to start the app.
+#[cfg(feature = "cef")]
 pub fn child() -> Option<i32> {
     if !std::env::args().any(|arg| arg.starts_with("--type=")) {
         return None;
@@ -173,6 +218,7 @@ pub fn child() -> Option<i32> {
 
 /// Closes every browser and shuts CEF down, if a page ever started it.
 /// After gpui's run returns, on the main thread.
+#[cfg(feature = "cef")]
 pub fn shutdown() {
     let pages = ENGINE.with_borrow(|engine| match engine.status {
         Status::Running => Some(engine.pages.clone()),
@@ -216,6 +262,7 @@ pub fn shutdown() {
 }
 
 #[derive(Default)]
+#[cfg(feature = "cef")]
 enum Status {
     #[default]
     Idle,
@@ -228,6 +275,7 @@ enum Status {
 /// The engine, on the main thread: whether CEF runs, the pages it pumps,
 /// one request context (cookies, cache) per profile directory.
 #[derive(Default)]
+#[cfg(feature = "cef")]
 struct Engine {
     status: Status,
     pages: Vec<(WeakEntity<Page>, Rc<page::Shared>)>,
@@ -236,6 +284,7 @@ struct Engine {
     zoom: Option<f64>,
 }
 
+#[cfg(feature = "cef")]
 impl Engine {
     fn drop_closed_pages_and_unused_profiles(&mut self) {
         self.pages.retain(|(page, shared)| {
@@ -254,12 +303,14 @@ impl Engine {
     }
 }
 
+#[cfg(feature = "cef")]
 thread_local! {
     static ENGINE: RefCell<Engine> = RefCell::default();
 }
 
 /// CEF up, once, for a page whose profiles live under `root`: `Ok` while
 /// it runs, else why there is no web view.
+#[cfg(feature = "cef")]
 fn start(root: &Path, cx: &mut App) -> Result<(), SharedString> {
     let status = ENGINE.with_borrow(|engine| match &engine.status {
         Status::Idle => None,
@@ -292,6 +343,7 @@ fn start(root: &Path, cx: &mut App) -> Result<(), SharedString> {
     outcome
 }
 
+#[cfg(feature = "cef")]
 fn initialize(root: &Path) -> Result<(), SharedString> {
     let sandbox = sandbox_helper_installed();
     #[cfg(target_os = "macos")]
@@ -312,7 +364,7 @@ fn initialize(root: &Path) -> Result<(), SharedString> {
 
 /// Linux: the setuid helper CEF's sandbox runs through, beside the binary,
 /// root's with the setuid bit; without it CEF runs with no sandbox.
-#[cfg(target_os = "linux")]
+#[cfg(all(feature = "cef", target_os = "linux"))]
 fn sandbox_helper_installed() -> bool {
     use std::os::unix::fs::MetadataExt as _;
     std::env::current_exe()
@@ -321,11 +373,12 @@ fn sandbox_helper_installed() -> bool {
         .is_ok_and(|helper| helper.uid() == 0 && helper.mode() & 0o4000 != 0)
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(all(feature = "cef", not(target_os = "linux")))]
 fn sandbox_helper_installed() -> bool {
     true
 }
 
+#[cfg(feature = "cef")]
 async fn pump(mut inbox: mpsc::UnboundedReceiver<i64>, cx: &mut AsyncApp) {
     let mut due = Some(Instant::now());
     let mut glib_due = GLIB_TURN_EVERY.map(|every| Instant::now() + every);
@@ -363,6 +416,7 @@ async fn pump(mut inbox: mpsc::UnboundedReceiver<i64>, cx: &mut AsyncApp) {
     }
 }
 
+#[cfg(feature = "cef")]
 fn turn(cx: &mut AsyncApp) -> bool {
     let running = ENGINE.with_borrow(|engine| matches!(engine.status, Status::Running));
     if !running {
@@ -386,6 +440,7 @@ fn turn(cx: &mut AsyncApp) -> bool {
 }
 
 /// Asks the pump for work in `delay_ms` (any thread).
+#[cfg(feature = "cef")]
 fn schedule(delay_ms: i64) {
     let pump = PUMP.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(wake) = pump.as_ref() {
@@ -393,10 +448,12 @@ fn schedule(delay_ms: i64) {
     }
 }
 
+#[cfg(feature = "cef")]
 fn pump_to(wake: Wake) {
     *PUMP.lock().unwrap_or_else(PoisonError::into_inner) = Some(wake);
 }
 
+#[cfg(feature = "cef")]
 fn next_due(due: Option<Instant>, delay_ms: i64, now: Instant) -> Instant {
     match due {
         Some(at) if at <= now => at,
@@ -406,6 +463,7 @@ fn next_due(due: Option<Instant>, delay_ms: i64, now: Instant) -> Instant {
 
 /// The request context of `profile`: its own cookies and cache, made the
 /// first time a page of it opens.
+#[cfg(feature = "cef")]
 fn context(profile: &Path, fenced: bool) -> Option<cef::RequestContext> {
     let profile = profile_dir(profile, fenced);
     ENGINE.with_borrow_mut(|engine| {
@@ -419,11 +477,13 @@ fn context(profile: &Path, fenced: bool) -> Option<cef::RequestContext> {
 }
 
 /// A page joins the pump.
+#[cfg(feature = "cef")]
 fn register(page: WeakEntity<Page>, shared: Rc<page::Shared>) {
     ENGINE.with_borrow_mut(|engine| engine.pages.push((page, shared)));
     schedule(0);
 }
 
+#[cfg(feature = "cef")]
 fn profile_dir(profile: &Path, fenced: bool) -> PathBuf {
     match fenced {
         true => {
@@ -435,9 +495,28 @@ fn profile_dir(profile: &Path, fenced: bool) -> PathBuf {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "cef")))]
+mod native_tests {
+    use super::loads;
+
+    #[test]
+    fn a_phone_page_opens_the_web_and_leaves_duck_to_the_artifact_sheet() {
+        assert!(loads("https://example.com/a"));
+        assert!(loads("http://127.0.0.1:8080/"));
+        assert!(!loads("duck://duckpond-725bcad1/files/shared/a.html"));
+        assert!(!loads("http://example.com/"));
+    }
+}
+
+#[cfg(all(test, feature = "cef"))]
 mod tests {
-    use super::{color_scheme, dark, loadable, next_due, origin};
+    use super::{color_scheme, dark, loadable, loads, next_due, origin};
+
+    #[test]
+    fn a_desktop_page_opens_duck_addresses_too() {
+        assert!(loads("duck://duckpond-725bcad1/files/shared/a.html"));
+        assert!(loads("https://example.com/a"));
+    }
     use std::time::{Duration, Instant};
 
     #[test]

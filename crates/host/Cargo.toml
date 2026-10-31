@@ -52,8 +52,9 @@ sockets = ["dep:tokio-tungstenite"]
 ax-door = ["ui", "dep:ducktape-a11y-platform"]
 # gpui's own frame and input histograms into `GET /perf` (docs/perf.md §3.5)
 perf-deep = ["ui", "gpui-kit/profiler"]
-# the web piece draws pages through CEF (`render/web.rs`, `crates/web`)
-web = ["ui", "dep:ducktape-web", "ducktape-web/cef"]
+# the web piece draws pages (`render/web.rs`, `crates/web`): through CEF on a desktop, through
+# the phone's own web view on a phone
+web = ["ui", "dep:ducktape-web"]
 # the camera and microphone pieces open real devices (`render/av.rs`,
 # `crates/av`)
 av = ["ui", "dep:ducktape-av", "ducktape-av/capture"]
@@ -148,8 +149,6 @@ view-runner = { path = "../view-runner" }
 # an artifact's file read and followed (`runtime/kernel/node/artifact.rs`): the files program's own query and reply
 files = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8e2e467140d28f9be48f051d98293c1daa1095b8", package = "files" }
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
-# feature `web` only: CEF and everything that names it
-ducktape-web = { path = "../web", optional = true }
 # feature `av` only: V4L2, AVFoundation, cpal and everything that names them
 ducktape-av = { path = "../av", optional = true }
 
@@ -165,6 +164,14 @@ tokio-tungstenite = { workspace = true, optional = true }
 quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"], optional = true }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"], optional = true }
 webpki = { package = "rustls-webpki", version = "0.103", default-features = false, features = ["alloc", "ring"], optional = true }
+
+# feature `web` only: CEF and everything that names it on a desktop, the phone's own web view on
+# a phone
+[target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
+ducktape-web = { path = "../web", optional = true, features = ["cef"] }
+
+[target.'cfg(any(target_os = "ios", target_os = "android"))'.dependencies]
+ducktape-web = { path = "../web", optional = true, features = ["native"] }
 
 [dev-dependencies]
 flate2 = "1"

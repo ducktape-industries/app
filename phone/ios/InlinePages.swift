@@ -1,0 +1,194 @@
+// The web pieces' pages: a WKWebView per page over the app's own view, where its piece paints. Rust makes,
+// places and steers each (`crates/phone/src/os/ios/pages.rs`) and says which addresses load (`ducktape_pages_loads`).
+import UIKit
+import WebKit
+
+final class InlinePages: NSObject, WKNavigationDelegate, WKUIDelegate {
+  static let shared = InlinePages()
+  private var views: [UInt64: WKWebView] = [:]
+  private var watching: [UInt64: [NSKeyValueObservation]] = [:]
+  private var statuses: [UInt64: Int32] = [:]
+  private var out: Set<UInt64> = []
+  private var dark = false
+  private var zoom = 1.0
+
+  private static func host() -> UIView? {
+    let windows = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }
+    return windows.first?.rootViewController?.view
+  }
+
+  private static func loads(_ url: URL?) -> Bool {
+    (url?.absoluteString ?? "").withCString { ducktape_pages_loads($0) } != 0
+  }
+
+  func open(_ page: UInt64, _ address: String) {
+    guard views[page] == nil, let url = URL(string: address), let host = InlinePages.host() else { return }
+    let config = WKWebViewConfiguration()
+    config.preferences.javaScriptCanOpenWindowsAutomatically = false
+    let web = WKWebView(frame: .zero, configuration: config)
+    web.isHidden = true
+    web.navigationDelegate = self
+    web.uiDelegate = self
+    web.allowsBackForwardNavigationGestures = true
+    look(web)
+    host.addSubview(web)
+    views[page] = web
+    statuses[page] = -1
+    let tell: (WKWebView) -> Void = { [weak self] web in self?.tell(page, web) }
+    watching[page] = [
+      web.observe(\.url) { web, _ in tell(web) },
+      web.observe(\.title) { web, _ in tell(web) },
+      web.observe(\.isLoading) { web, _ in tell(web) },
+      web.observe(\.canGoBack) { web, _ in tell(web) },
+      web.observe(\.canGoForward) { web, _ in tell(web) },
+    ]
+    web.load(URLRequest(url: url))
+  }
+
+  func place(_ page: UInt64, shown: Bool, _ frame: CGRect) {
+    guard let web = views[page] else { return }
+    web.frame = frame
+    web.isHidden = !shown
+  }
+
+  func go(_ page: UInt64, _ to: UInt8, _ address: String) {
+    guard let web = views[page] else { return }
+    switch to {
+    case 0: if let url = URL(string: address) { web.load(URLRequest(url: url)) }
+    case 1: web.goBack()
+    case 2: web.goForward()
+    case 3: web.reload()
+    default: web.stopLoading()
+    }
+  }
+
+  func newWindowsOut(_ page: UInt64, _ takes: Bool) {
+    if takes { out.insert(page) } else { out.remove(page) }
+  }
+
+  func appearance(dark: Bool, zoom: Double) {
+    self.dark = dark
+    self.zoom = zoom
+    for web in views.values { look(web) }
+  }
+
+  func close(_ page: UInt64) {
+    watching.removeValue(forKey: page)
+    statuses.removeValue(forKey: page)
+    out.remove(page)
+    views.removeValue(forKey: page)?.removeFromSuperview()
+  }
+
+  private func look(_ web: WKWebView) {
+    web.overrideUserInterfaceStyle = dark ? .dark : .light
+    web.pageZoom = zoom
+  }
+
+  private func page(of web: WKWebView) -> UInt64? {
+    views.first { $0.value === web }?.key
+  }
+
+  private func tell(_ page: UInt64, _ web: WKWebView) {
+    let (loading, back, forward) = (web.isLoading ? 1 : 0, web.canGoBack ? 1 : 0, web.canGoForward ? 1 : 0)
+    let status = statuses[page] ?? -1
+    (web.url?.absoluteString ?? "").withCString { url in
+      (web.title ?? "").withCString { title in
+        ducktape_pages_state(page, url, title, UInt8(loading), UInt8(back), UInt8(forward), status)
+      }
+    }
+  }
+
+  private func failed(_ web: WKWebView, _ error: Error) {
+    guard let page = page(of: web), (error as NSError).code != NSURLErrorCancelled else { return }
+    statuses[page] = 0
+    tell(page, web)
+  }
+
+  func webView(
+    _ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+    decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+  ) {
+    let url = action.request.url
+    let main = action.targetFrame?.isMainFrame ?? true
+    guard main, let page = page(of: webView), !InlinePages.loads(url), url?.scheme != "about" else {
+      decisionHandler(.allow)
+      return
+    }
+    decisionHandler(.cancel)
+    (url?.absoluteString ?? "").withCString { ducktape_pages_leave(page, $0) }
+  }
+
+  func webView(
+    _ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
+    decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void
+  ) {
+    if response.isForMainFrame, let page = page(of: webView), let http = response.response as? HTTPURLResponse {
+      statuses[page] = Int32(http.statusCode)
+    }
+    decisionHandler(.allow)
+  }
+
+  func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+    if let page = page(of: webView) { statuses[page] = -1 }
+  }
+
+  func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+    if let page = page(of: webView) { tell(page, webView) }
+  }
+
+  func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+    failed(webView, error)
+  }
+
+  func webView(
+    _ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error
+  ) {
+    failed(webView, error)
+  }
+
+  func webView(
+    _ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction,
+    windowFeatures: WKWindowFeatures
+  ) -> WKWebView? {
+    guard let page = page(of: webView), let url = action.request.url, InlinePages.loads(url) else { return nil }
+    if out.contains(page) {
+      url.absoluteString.withCString { ducktape_pages_new_window(page, $0) }
+    } else {
+      webView.load(action.request)
+    }
+    return nil
+  }
+}
+
+@_cdecl("ducktape_pages_open")
+public func ducktapePagesOpen(_ page: UInt64, _ address: UnsafePointer<CChar>) {
+  let address = String(cString: address)
+  DispatchQueue.main.async { InlinePages.shared.open(page, address) }
+}
+
+@_cdecl("ducktape_pages_place")
+public func ducktapePagesPlace(_ page: UInt64, _ shown: UInt8, _ x: Double, _ y: Double, _ width: Double, _ height: Double) {
+  let frame = CGRect(x: x, y: y, width: width, height: height)
+  DispatchQueue.main.async { InlinePages.shared.place(page, shown: shown != 0, frame) }
+}
+
+@_cdecl("ducktape_pages_go")
+public func ducktapePagesGo(_ page: UInt64, _ to: UInt8, _ address: UnsafePointer<CChar>) {
+  let address = String(cString: address)
+  DispatchQueue.main.async { InlinePages.shared.go(page, to, address) }
+}
+
+@_cdecl("ducktape_pages_new_windows_out")
+public func ducktapePagesNewWindowsOut(_ page: UInt64, _ out: UInt8) {
+  DispatchQueue.main.async { InlinePages.shared.newWindowsOut(page, out != 0) }
+}
+
+@_cdecl("ducktape_pages_appearance")
+public func ducktapePagesAppearance(_ dark: UInt8, _ zoom: Double) {
+  DispatchQueue.main.async { InlinePages.shared.appearance(dark: dark != 0, zoom: zoom) }
+}
+
+@_cdecl("ducktape_pages_close")
+public func ducktapePagesClose(_ page: UInt64) {
+  DispatchQueue.main.async { InlinePages.shared.close(page) }
+}

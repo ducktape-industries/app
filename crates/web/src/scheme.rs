@@ -5,7 +5,7 @@ use cef::*;
 use std::os::raw::c_int;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
-pub const SCHEME: &str = "duck";
+use crate::served::{Network, SCHEME, Served};
 
 pub(crate) const HEIGHT: &str = "ducktape.height";
 
@@ -14,19 +14,6 @@ const TELL: &str = "__ducktapeHeight";
 use ducktape_artifact_fence::CONTENT_SECURITY_POLICY as POLICY;
 
 const WATCH: &str = "(() => { const tell = globalThis.__ducktapeHeight; delete globalThis.__ducktapeHeight; const watch = () => new ResizeObserver(() => tell(Math.ceil(document.documentElement.getBoundingClientRect().height))).observe(document.documentElement); if (document.documentElement) { watch(); } else { document.addEventListener('readystatechange', watch, { once: true }); } })();";
-
-pub struct Served {
-    pub status: u16,
-    pub mime: String,
-    pub body: Vec<u8>,
-}
-
-pub type Answer = Box<dyn FnOnce(Served) + Send>;
-
-pub struct Network {
-    pub read: Box<dyn Fn(String, Answer) + Send + Sync>,
-    pub serves: fn(&str) -> bool,
-}
 
 static NETWORK: OnceLock<Network> = OnceLock::new();
 

@@ -165,7 +165,7 @@ pub(super) fn artifact_card(
         #[cfg(feature = "web")]
         {
             let key = (path.clone(), Some(opened.clone()));
-            let served = crate::runtime::artifact::serves(&opened);
+            let served = crate::runtime::artifact::serves(&opened) && ducktape_web::loads(&opened);
             let available = tree.webs.pages.get(&key).is_none_or(|piece| {
                 let page = piece.page.read(cx);
                 shows_its_page(page.unavailable(), page.state())
