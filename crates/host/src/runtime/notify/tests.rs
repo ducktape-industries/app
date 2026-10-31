@@ -1306,3 +1306,57 @@ fn a_call_row_rings_until_its_until_or_a_decline() {
         ]
     );
 }
+
+#[test]
+fn a_banner_names_its_network_and_its_carried_copy_folds_into_the_programs_row() {
+    let now = Instant::now();
+    let allow = settings(Some(Permission::Allow));
+    let mut center = Center::default();
+    center.open_log("duckpond#725bcad1", None);
+    let (posted, banner) = center.post(
+        &allow,
+        "chat",
+        "Chat",
+        post("chief mentioned you", ""),
+        now,
+        100,
+    );
+    assert_eq!(posted, Delivery::Banner);
+    let banner = banner.unwrap();
+    assert_eq!(banner.title, "chief mentioned you (duckpond)");
+    assert_eq!(
+        center.entries().next().unwrap().title,
+        "chief mentioned you"
+    );
+    assert!(
+        !center.carried(&allow, &banner, 100, false),
+        "its copy logged twice"
+    );
+    assert!(center.carried(&allow, &banner, 200, true));
+    let rows: Vec<_> = center
+        .entries()
+        .map(|entry| (entry.title.clone(), entry.read))
+        .collect();
+    assert_eq!(rows, [("chief mentioned you".to_owned(), true)]);
+}
+
+#[test]
+fn a_program_titled_as_its_network_still_folds_its_carried_copy() {
+    let now = Instant::now();
+    let allow = settings(Some(Permission::Allow));
+    let mut center = Center::default();
+    center.open_log("duckpond#725bcad1", None);
+    let (_, banner) = center.post(&allow, "chat", "Chat", post("duckpond", ""), now, 100);
+    let banner = banner.unwrap();
+    assert_eq!(banner.title, "duckpond (duckpond)");
+    assert!(
+        !center.carried(&allow, &banner, 100, false),
+        "its copy logged twice"
+    );
+    let older = carried("duckpond", "", "");
+    assert!(
+        !center.carried(&allow, &older, 100, false),
+        "an unworded copy logged twice"
+    );
+    assert_eq!(center.entries().count(), 1);
+}

@@ -113,6 +113,30 @@ struct Bucket {
     at: Instant,
 }
 
+fn named(network: &str) -> &str {
+    network.rsplit_once('#').map_or(network, |(label, _)| label)
+}
+
+fn headline(title: &str, network: &str) -> String {
+    match (title.is_empty(), named(network)) {
+        (_, "") => title.to_owned(),
+        (true, name) => name.to_owned(),
+        (false, name) => format!("{title} ({name})"),
+    }
+}
+
+fn program_title<'a>(banner: &'a str, network: &str) -> &'a str {
+    match named(network) {
+        "" => banner,
+        name => banner.strip_suffix(&format!(" ({name})")).unwrap_or(banner),
+    }
+}
+
+fn worded_as(entry: &Entry, banner: &Notice, network: &str) -> bool {
+    let titled = entry.title == banner.title || headline(&entry.title, network) == banner.title;
+    titled && (&entry.body, &entry.link) == (&banner.body, &banner.link)
+}
+
 /// The notification centre: the log of the network in hand, and what the
 /// policy remembers between notices.
 #[derive(Default)]
@@ -148,6 +172,13 @@ pub struct Center {
 pub struct CenterHandle(Arc<Mutex<Center>>);
 
 impl CenterHandle {
+    pub fn of(network: &str) -> Self {
+        Self(Arc::new(Mutex::new(Center {
+            network: network.to_owned(),
+            ..Center::default()
+        })))
+    }
+
     pub fn lock(&self) -> MutexGuard<'_, Center> {
         self.0
             .lock()
@@ -200,7 +231,7 @@ impl Center {
             return (Delivery::Blocked, None);
         }
         let notice = Notice {
-            title: post.title.clone(),
+            title: headline(&post.title, &self.network),
             body: post.body.clone(),
             tag: match post.tag.is_empty() {
                 true => String::new(),
@@ -263,7 +294,7 @@ impl Center {
         let more = self.more.entry(program.to_owned()).or_default();
         *more += 1;
         let more = Notice {
-            title: format!("{more} more from {view}"),
+            title: headline(&format!("{more} more from {view}"), &self.network),
             body: "They're waiting in Notifications.".into(),
             tag: format!("more/{program}"),
             program: program.to_owned(),
@@ -410,9 +441,8 @@ impl Center {
         let Some(tag) = tag else {
             return false;
         };
-        let says = |entry: &Entry| {
-            (&entry.title, &entry.body, &entry.link) == (&notice.title, &notice.body, &notice.link)
-        };
+        let title = program_title(&notice.title, &self.network).to_owned();
+        let says = |entry: &Entry| worded_as(entry, notice, &self.network);
         let row = self.entries.iter().rposition(|entry| {
             entry.program == program && entry.tag == tag && (!tag.is_empty() || says(entry))
         });
@@ -443,7 +473,7 @@ impl Center {
                     id,
                     program: program.to_owned(),
                     view: program.to_owned(),
-                    title: notice.title.clone(),
+                    title: title.clone(),
                     body: notice.body.clone(),
                     tag: tag.to_owned(),
                     link: notice.link.clone(),
@@ -674,9 +704,7 @@ impl Center {
             .tag
             .strip_prefix(&format!("{program}/"))
             .unwrap_or("");
-        let says = |entry: &Entry| {
-            (&entry.title, &entry.body, &entry.link) == (&notice.title, &notice.body, &notice.link)
-        };
+        let says = |entry: &Entry| worded_as(entry, notice, &self.network);
         let row = self
             .entries
             .iter()

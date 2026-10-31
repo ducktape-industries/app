@@ -1588,7 +1588,7 @@ mod tests {
     fn the_burst_summary_is_one_notice_a_program() {
         const MORE: &str = "ef7dad463059cafba2349784b2e003dd96d0edf8052009d9dfdfc17ded4b8d1c";
         let (push, http) = push(&[("apns", "cd34"), ("fcm", "fcm-token")]);
-        let center = ducktape_host::runtime::notify::CenterHandle::default();
+        let center = ducktape_host::runtime::notify::CenterHandle::of("testkit#0a1b2c3d");
         let (at, wall) = (Instant::now(), i64::try_from(now()).unwrap());
         let summaries: Vec<Notice> = (0..crate::BURST + 2)
             .filter_map(|seq| {
@@ -1610,12 +1610,17 @@ mod tests {
             })
             .collect();
         let titles: Vec<_> = summaries.iter().map(|more| more.title.as_str()).collect();
-        assert_eq!(titles, ["1 more from Chat", "2 more from Chat"]);
+        assert_eq!(
+            titles,
+            ["1 more from Chat (testkit)", "2 more from Chat (testkit)"]
+        );
         for (more, priority) in summaries.iter().zip(["10", "5"]) {
             assert!(push.post(more, None));
             let (apns, fcm) = sent(&http);
             assert_eq!(headers(&apns), alert(priority, MORE));
             let body: serde_json::Value = serde_json::from_slice(&apns.body).unwrap();
+            assert_eq!(body["aps"]["alert"]["title"], more.title);
+            assert_eq!(fcm["data"]["title"], more.title);
             assert_eq!(body["aps"]["thread-id"], "more/chat");
             assert_eq!((&body["id"], &body["link"]), (&MORE.into(), &"".into()));
             assert_eq!(fcm["data"]["id"], MORE);

@@ -328,7 +328,7 @@ fn run(network: &Network, config: &Config, data: &Path) -> Result<(), String> {
         Recipient {
             session: tokio::sync::watch::channel(Some(shared_session)).0,
             store: home.join("shared").join("store"),
-            center: CenterHandle::default(),
+            center: CenterHandle::of(&chain),
             settings: Some(settings()),
             banners: Arc::new(Nowhere),
             said: shared_said,
@@ -389,7 +389,7 @@ fn run(network: &Network, config: &Config, data: &Path) -> Result<(), String> {
                 .join("accounts")
                 .join(account.to_string())
                 .join("store");
-            let center = CenterHandle::default();
+            let center = CenterHandle::of(&chain);
             fanned.push((
                 account,
                 Arc::new(Recipient {
