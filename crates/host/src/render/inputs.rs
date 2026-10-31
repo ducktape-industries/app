@@ -285,7 +285,15 @@ impl ViewTree {
             })
             .unwrap_or(field.generation);
         if awaited != *generation {
-            let adopted = field.adopt(*generation, value, tokens, marks, cursor.range(), window, cx);
+            let adopted = field.adopt(
+                *generation,
+                value,
+                tokens,
+                marks,
+                cursor.range(),
+                window,
+                cx,
+            );
             events.extend(adopted);
             events.extend(field.land(window, cx));
         }
@@ -789,13 +797,15 @@ impl Field {
             (Engine::Line(_), Some(Painted::Line(painted))) => painted.set(decorations, cx),
             (Engine::Area(_), Some(Painted::Area(painted))) => painted.set(decorations, cx),
             (Engine::Line(state), _) => {
-                let painted =
-                    state.update(cx, |state, cx| state.create_decorations_collection(decorations, cx));
+                let painted = state.update(cx, |state, cx| {
+                    state.create_decorations_collection(decorations, cx)
+                });
                 self.painted = Some(Painted::Line(painted));
             }
             (Engine::Area(state), _) => {
-                let painted =
-                    state.update(cx, |state, cx| state.create_decorations_collection(decorations, cx));
+                let painted = state.update(cx, |state, cx| {
+                    state.create_decorations_collection(decorations, cx)
+                });
                 self.painted = Some(Painted::Area(painted));
             }
         }
@@ -1053,7 +1063,9 @@ fn on_row(
     let column = caret - before.rfind('\n').map_or(0, |at| at + 1);
     let (row, rows) = engine!(engine, |state| {
         let map = state.read(cx).display_map();
-        let row = map.buffer_pos_to_display_pos(BufferPoint::new(line, column)).row;
+        let row = map
+            .buffer_pos_to_display_pos(BufferPoint::new(line, column))
+            .row;
         (row, map.display_row_count())
     });
     match edge == wire::Edge::FirstRow {
