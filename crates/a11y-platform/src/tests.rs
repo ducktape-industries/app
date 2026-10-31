@@ -97,9 +97,14 @@ fn hands_the_callbacks_and_every_tree_on_to_the_wrapped_window() {
     h.draw();
     let wrapped = h.inner.tree().expect("the wrapped window got a tree");
     assert!(has(&wrapped, "Send 0"));
+    let sorted = |tree: TreeUpdate| {
+        let mut nodes = tree.nodes;
+        nodes.sort_by_key(|(id, _)| id.0);
+        (nodes, tree.tree, tree.focus)
+    };
     assert!(
-        h.a11y.tree() == Some(wrapped),
-        "the wrapper keeps the tree it handed on"
+        h.a11y.tree().map(sorted) == Some(sorted(wrapped)),
+        "the wrapper holds the tree it handed on"
     );
 }
 
@@ -486,5 +491,52 @@ fn a_later_update_still_holds_the_nodes_it_did_not_change() {
     assert!(
         find(&second, "Help") == find(&first, "Help"),
         "the node the change left alone reads as it did"
+    );
+}
+
+struct Shown {
+    shown: bool,
+}
+
+impl Render for Shown {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().when(self.shown, |this| {
+            this.child(
+                div()
+                    .id("panel")
+                    .role(Role::Group)
+                    .aria_label("Panel")
+                    .child(
+                        div()
+                            .id("inside")
+                            .role(Role::Button)
+                            .aria_label("Inside")
+                            .w(px(80.))
+                            .h(px(20.)),
+                    ),
+            )
+        })
+    }
+}
+
+#[test]
+fn a_node_a_later_update_leaves_unreached_goes_with_its_subtree() {
+    let h = active(|_, _| Shown { shown: true });
+    assert!(has(&h.tree(), "Inside"));
+    h.with(|shown, _, cx| {
+        shown.shown = false;
+        cx.notify();
+    });
+    h.draw_unforced();
+    let held = h.tree();
+    assert!(
+        !has(&held, "Panel") && !has(&held, "Inside"),
+        "the panel left with its button"
+    );
+    let built = h.update(|window, _| window.a11y_tree().map(|tree| tree.nodes.len()));
+    assert_eq!(
+        Some(held.nodes.len()),
+        built,
+        "the wrapper holds no node the window's tree lacks"
     );
 }

@@ -1,9 +1,9 @@
 //! A gpui `Platform` that wraps another: each window it opens keeps the accessibility callbacks
-//! gpui gives it and the last tree gpui sends it, hands both on to the wrapped window, and lets
+//! gpui gives it and the tree gpui's updates build, hands both on to the wrapped window, and lets
 //! the host activate, read and act on that tree the way an OS adapter does.
 use std::{
     cell::RefCell,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     ffi::OsString,
     path::{Path, PathBuf},
     rc::{Rc, Weak},
@@ -61,7 +61,7 @@ impl A11yPlatform {
 #[derive(Default)]
 pub struct WindowA11y {
     callbacks: RefCell<Option<Arc<Mutex<A11yCallbacks>>>>,
-    tree: RefCell<Option<accesskit::TreeUpdate>>,
+    tree: RefCell<Option<Held>>,
 }
 
 impl WindowA11y {
@@ -82,11 +82,81 @@ impl WindowA11y {
     }
 
     pub fn tree(&self) -> Option<accesskit::TreeUpdate> {
-        self.tree.borrow().clone()
+        self.tree.borrow().as_ref().map(Held::whole)
     }
 
     fn callbacks(&self) -> Option<Arc<Mutex<A11yCallbacks>>> {
         self.callbacks.borrow().clone()
+    }
+}
+
+struct Held {
+    nodes: HashMap<accesskit::NodeId, accesskit::Node>,
+    tree: Option<accesskit::TreeInfo>,
+    tree_id: accesskit::TreeId,
+    focus: accesskit::NodeId,
+}
+
+impl Held {
+    fn new(update: accesskit::TreeUpdate) -> Self {
+        let mut held = Self {
+            nodes: HashMap::new(),
+            tree: None,
+            tree_id: update.tree_id,
+            focus: update.focus,
+        };
+        held.apply(update);
+        held
+    }
+
+    fn apply(&mut self, update: accesskit::TreeUpdate) {
+        let adopted: HashSet<accesskit::NodeId> = update
+            .nodes
+            .iter()
+            .flat_map(|(_, node)| node.children().iter().copied())
+            .collect();
+        let mut dropped = Vec::new();
+        for (id, node) in update.nodes {
+            if let Some(old) = self.nodes.insert(id, node) {
+                dropped.extend_from_slice(old.children());
+            }
+        }
+        while let Some(id) = dropped.pop() {
+            if adopted.contains(&id) {
+                continue;
+            }
+            if let Some(old) = self.nodes.remove(&id) {
+                dropped.extend_from_slice(old.children());
+            }
+        }
+        if update.tree.is_some() {
+            self.tree = update.tree;
+        }
+        self.tree_id = update.tree_id;
+        self.focus = update.focus;
+    }
+
+    fn whole(&self) -> accesskit::TreeUpdate {
+        let mut nodes = Vec::with_capacity(self.nodes.len());
+        let mut stack: Vec<(accesskit::NodeId, bool)> =
+            self.tree.iter().map(|tree| (tree.root, false)).collect();
+        while let Some((id, below_done)) = stack.pop() {
+            let Some(node) = self.nodes.get(&id) else {
+                continue;
+            };
+            if below_done {
+                nodes.push((id, node.clone()));
+            } else {
+                stack.push((id, true));
+                stack.extend(node.children().iter().rev().map(|child| (*child, false)));
+            }
+        }
+        accesskit::TreeUpdate {
+            nodes,
+            tree: self.tree.clone(),
+            tree_id: self.tree_id,
+            focus: self.focus,
+        }
     }
 }
 
@@ -686,7 +756,12 @@ impl PlatformWindow for A11yWindow {
         self.inner.a11y_init(handed_on(kept));
     }
     fn a11y_tree_update(&self, tree_update: accesskit::TreeUpdate) {
-        *self.a11y.tree.borrow_mut() = Some(tree_update.clone());
+        let mut held = self.a11y.tree.borrow_mut();
+        match held.as_mut() {
+            Some(held) => held.apply(tree_update.clone()),
+            None => *held = Some(Held::new(tree_update.clone())),
+        }
+        drop(held);
         self.inner.a11y_tree_update(tree_update);
     }
     fn a11y_update_window_bounds(&self) {

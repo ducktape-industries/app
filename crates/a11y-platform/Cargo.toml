@@ -1,5 +1,5 @@
 # ducktape-a11y-platform: a gpui `Platform` wrapping another, whose windows keep the
-# accessibility callbacks and the last tree gpui hands them, so the host can activate, read
+# accessibility callbacks and the tree gpui's updates build, so the host can activate, read
 # and act on AccessKit as an OS adapter does; `headless` (feature `test-support`) runs it in tests.
 
 [package]
