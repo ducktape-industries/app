@@ -317,6 +317,7 @@ fn route(method: &str, target: &str, body: &[u8], private: bool) -> Result<Reque
             by_instance: params.get("by") == Some(&"instance"),
         }),
         ("POST", "perf/reset") => Ok(Request::PerfReset),
+        ("GET", "perf/frames") => Ok(Request::PerfFrames),
         ("POST", "motion") => parse(body).map(Request::Motion),
         ("GET", "inspect/tree") => Ok(Request::Inspect(inspect::Ask::Tree(
             params.get("in").map(|scope| scope.to_string()),
@@ -368,6 +369,7 @@ fn route(method: &str, target: &str, body: &[u8], private: bool) -> Result<Reque
                 "GET /audit",
                 "GET /perf",
                 "POST /perf/reset",
+                "GET /perf/frames",
                 "POST /motion",
                 "GET /inspect/tree",
                 "POST /inspect/find",
@@ -554,6 +556,7 @@ fn request(args: &[String]) -> Option<(&'static str, String, String)> {
             ("GET", format!("/perf?{}", query(&["by"])), String::new())
         }
         (Some("perf"), []) if !flags.contains_key("by") => ("POST", "/perf/reset".to_owned(), String::new()),
+        (Some("perf"), ["frames"]) if flags.is_empty() => ("GET", "/perf/frames".to_owned(), String::new()),
         (Some("inspect"), ["tree"]) => ("GET", format!("/inspect/tree?{}", query(&["in"])), String::new()),
         (Some("inspect"), ["find"]) => (
             "POST",
@@ -631,6 +634,12 @@ mod tests {
         };
         assert_eq!(refused.status, 404);
         assert!(refused.body.contains("POST /perf/reset"));
+        assert!(refused.body.contains("GET /perf/frames"));
+        assert_eq!(
+            route("GET", "/perf/frames", b"", false),
+            Ok(Request::PerfFrames)
+        );
+        assert!(route("POST", "/perf/frames", b"", false).is_err());
     }
 
     /// `POST /motion` carries whether to ask for less motion; a body
@@ -669,6 +678,11 @@ mod tests {
             Some(("POST", "/perf/reset".to_owned(), String::new()))
         );
         assert_eq!(request(&words("perf --reset --by instance")), None);
+        assert_eq!(
+            request(&words("perf frames")),
+            Some(("GET", "/perf/frames".to_owned(), String::new()))
+        );
+        assert_eq!(request(&words("perf frames --by instance")), None);
     }
 
     #[test]

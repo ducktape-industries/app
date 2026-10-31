@@ -4,7 +4,7 @@ use futures::StreamExt as _;
 use gpui_kit::accesskit::{
     Action, ActionData, ActionRequest, NodeId, Role, Toggled, TreeId, TreeUpdate,
 };
-use gpui_kit::{AnyWindowHandle, App, AsyncApp, Window};
+use gpui_kit::{AnyWindowHandle, App, AsyncApp, Window, WindowId};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashMap;
@@ -196,6 +196,7 @@ pub enum Request {
     },
     /// `POST /perf/reset`: the registry's counters back to zero.
     PerfReset,
+    PerfFrames,
     /// `POST /motion {"reduce": bool}`: the system's ask for less motion,
     /// set as the OS sets it (`App::set_reduce_motion`), so a walk can hold
     /// the designed animations still and put them back. Once set, gpui no
@@ -577,6 +578,14 @@ async fn answer(request: Request, door: &Door<'_>, seen: &mut Seen, cx: &mut Asy
             perf_reply(by_instance, &windows)
         }
         Request::PerfReset => perf_reset_reply(),
+        Request::PerfFrames => {
+            let names: Vec<(WindowId, String)> = cx
+                .update(|cx| (door.windows)(cx))
+                .into_iter()
+                .map(|(name, _, handle)| (handle.window_id(), name))
+                .collect();
+            perf_frames(&names)
+        }
         Request::Inspect(ask) => inspect::answer(ask, door, cx).await,
         Request::Motion(Motion { reduce }) => {
             cx.update(|cx| cx.set_reduce_motion(reduce));
@@ -667,6 +676,61 @@ fn gpui_perf(window: &Window) -> serde_json::Value {
 #[cfg(not(feature = "perf-deep"))]
 fn gpui_perf(_: &Window) -> serde_json::Value {
     serde_json::Value::Null
+}
+
+#[cfg(feature = "perf-deep")]
+fn perf_frames(names: &[(WindowId, String)]) -> Reply {
+    use gpui_kit::profiler::{FrameEvent, FrameTimingCollector, set_trace_enabled};
+    use std::cell::RefCell;
+    thread_local! {
+        static FRAMES: RefCell<Option<(FrameTimingCollector, Instant)>> = const { RefCell::new(None) };
+    }
+    set_trace_enabled(true);
+    let name = |id: WindowId| {
+        names
+            .iter()
+            .find_map(|(window, name)| (*window == id).then_some(name.as_str()))
+            .unwrap_or_default()
+    };
+    let ms = |duration: Duration| duration.as_secs_f64() * 1000.0;
+    FRAMES.with_borrow_mut(|kept| {
+        let (collector, anchor) =
+            kept.get_or_insert_with(|| (FrameTimingCollector::new(), Instant::now()));
+        let anchor = *anchor;
+        let at = |instant: Instant| ms(instant.saturating_duration_since(anchor));
+        let (mut frames, mut presents) = (Vec::new(), Vec::new());
+        for event in collector.collect_unseen() {
+            match event {
+                FrameEvent::Draw(timing) => frames.push(json!({
+                    "window": name(timing.window_id),
+                    "at_ms": at(timing.draw_start),
+                    "draw_ms": ms(timing.draw_end.saturating_duration_since(timing.draw_start)),
+                    "layout_ms": ms(timing.phases.request_layout),
+                    "prepaint_ms": ms(timing.phases.prepaint),
+                    "paint_ms": ms(timing.phases.paint),
+                    "dirty_ms": timing
+                        .dirty_at
+                        .map(|dirty| ms(timing.draw_start.saturating_duration_since(dirty))),
+                    "invalidations": timing.invalidations,
+                })),
+                FrameEvent::Present(timing) => presents.push(json!({
+                    "window": name(timing.window_id),
+                    "at_ms": at(timing.present_end),
+                    "present_ms": ms(timing.present_duration()),
+                })),
+            }
+        }
+        Reply::ok(json!({
+            "now_ms": at(Instant::now()),
+            "frames": frames,
+            "presents": presents,
+        }))
+    })
+}
+
+#[cfg(not(feature = "perf-deep"))]
+fn perf_frames(_: &[(WindowId, String)]) -> Reply {
+    Reply::new(409, json!({ "error": "frames need a perf-deep build" }))
 }
 
 pub(crate) async fn settled(door: &Door<'_>, until: Option<Instant>, cx: &mut AsyncApp) {

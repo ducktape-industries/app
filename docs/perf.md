@@ -287,11 +287,12 @@ only when on and only when the tree changed.
 
 ### 3.3 The door: `GET /perf`
 
-- Route: `("GET", "perf")` and `("POST", "perf/reset")` in
-  `ax::http::route`, listed in its 404 endpoint list; `Request::Perf` and
-  `Request::PerfReset` in `crates/host/src/ax.rs`; the CLI verb `ducktape-app ax perf
-  [--by instance | --reset]` in `ax::http::request` (`--reset` sends the
-  POST). `POST /perf/reset` clears the
+- Route: `("GET", "perf")`, `("POST", "perf/reset")` and
+  `("GET", "perf/frames")` (§3.5) in `ax::http::route`, listed in its 404
+  endpoint list; `Request::Perf`, `Request::PerfReset` and
+  `Request::PerfFrames` in `crates/host/src/ax.rs`; the CLI verb
+  `ducktape-app ax perf [--by instance | --reset]` and `ax perf frames` in
+  `ax::http::request` (`--reset` sends the POST). `POST /perf/reset` clears the
   counters and samples (the startup marks stay); `GET` never mutates.
 - `POST /key` with `"delta": false` is the one press that reads no tree
   (§4.3), so it leaves `a11y_on` as it found it.
@@ -423,6 +424,19 @@ person sees in what the view may do: they tell one view about every other.
   until it latches the `first_present` startup mark. gpui's histograms
   cover the window's whole life: `POST /perf/reset` does not clear them.
   `cargo build --features perf-deep`; a default build has none of it.
+- **Per-frame times: `GET /perf/frames`** (`ax perf frames`, perf-deep
+  builds only; others answer 409). The first read turns on gpui's frame
+  trace (`profiler::set_trace_enabled`) and starts a collector; each read
+  answers every frame event since the read before: `frames`, one per window
+  draw (`window`, `at_ms` from the first read, `draw_ms`, `layout_ms`,
+  `prepaint_ms`, `paint_ms`, `dirty_ms` from the first invalidation,
+  `invalidations`), and `presents`, one per frame handed to the platform
+  (`window`, `at_ms`, `present_ms`), with `now_ms`. Frames over 16.7 ms and
+  the longest gap between a window's presents are the stutter a histogram
+  hides (J-739); a game stepping once per redraw, as Arcade does, steps once
+  per present. gpui keeps the events in a 16 MiB ring, so a reader that
+  falls far behind loses the oldest; trace collection stays on until the
+  app quits.
 
 ---
 
