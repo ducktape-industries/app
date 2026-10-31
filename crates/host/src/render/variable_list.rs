@@ -62,6 +62,14 @@ impl ViewTree {
             wire::ListAlignment::Bottom => ListAlignment::Bottom,
         };
         let zoom = self.text_scale;
+        let trace = self
+            .perf_key
+            .filter(|_| self.send_trace)
+            .map(|view| ListTrace {
+                view,
+                path: &key,
+                revision: *revision,
+            });
         let mut created = false;
         let list = self.variable_lists.entry(key.clone()).or_insert_with(|| {
             created = true;
@@ -86,12 +94,16 @@ impl ViewTree {
                 remeasured: 0,
             }
         });
+        let previous_revision = list.revision;
         if created {
             for command in commands {
                 scroll(list, command);
             }
+            if let Some(trace) = trace {
+                trace.created(*following_tail, commands, &list.state);
+            }
         } else if list.revision != *revision {
-            apply_commands(list, commands);
+            apply_commands(list, commands, trace);
             list.revision = *revision;
         }
         if list.zoom != zoom {
@@ -99,9 +111,14 @@ impl ViewTree {
             list.zoom = zoom;
         }
         if list.item_count != *item_count {
+            let host_count = list.item_count;
+            let before = offset(&list.state);
             list.state.reset(*item_count);
             list.rows.clear();
             list.item_count = *item_count;
+            if let Some(trace) = trace {
+                trace.count_mismatch(previous_revision, host_count, before, &list.state);
+            }
         }
         let incoming = *range_start..range_start.saturating_add(children.len());
         let mut changed = Vec::new();
@@ -191,6 +208,7 @@ impl ViewTree {
 
 impl ViewTree {
     fn settle_list(&mut self, key: &AuthoredPath, handler: u32, cx: &mut Context<Self>) {
+        let trace_view = self.perf_key.filter(|_| self.send_trace);
         let Some(list) = self.variable_lists.get_mut(key) else {
             return;
         };
@@ -198,6 +216,14 @@ impl ViewTree {
         let now = settled(&list.state, list.alignment);
         if list.reported.as_ref() == Some(&now) {
             return;
+        }
+        if let Some(view) = trace_view {
+            ListTrace {
+                view,
+                path: key,
+                revision: list.revision,
+            }
+            .scroll(&now);
         }
         list.reported = Some(now.clone());
         cx.emit(wire::Event::ListScroll {
@@ -276,6 +302,7 @@ fn request_row(
     let key = key.clone();
     cx.defer(move |cx| {
         let _ = weak.update(cx, |this, cx| {
+            let trace_view = this.perf_key.filter(|_| this.send_trace);
             let Some(list) = this.variable_lists.get_mut(&key) else {
                 return;
             };
@@ -283,6 +310,14 @@ fn request_row(
             let Some(range) = list.requested.take() else {
                 return;
             };
+            if let Some(view) = trace_view {
+                ListTrace {
+                    view,
+                    path: &key,
+                    revision: list.revision,
+                }
+                .request(range.clone());
+            }
             cx.emit(wire::Event::ListRequest {
                 handler,
                 request: wire::ListRequest {
@@ -294,8 +329,14 @@ fn request_row(
     });
 }
 
-fn apply_commands(list: &mut VariableList, commands: &[wire::ListCommand]) {
+fn apply_commands(
+    list: &mut VariableList,
+    commands: &[wire::ListCommand],
+    trace: Option<ListTrace<'_>>,
+) {
     for command in commands {
+        let count_before = list.state.item_count();
+        let before = offset(&list.state);
         match *command {
             wire::ListCommand::Reset { count } => {
                 list.state.reset(count);
@@ -333,5 +374,123 @@ fn apply_commands(list: &mut VariableList, commands: &[wire::ListCommand]) {
             | wire::ListCommand::SetFollowMode { .. }
             | wire::ListCommand::PauseFollowingTail => scroll(list, command),
         }
+        if let Some(trace) = trace {
+            trace.command(command, count_before, before, &list.state);
+        }
+    }
+}
+
+fn offset(state: &ListState) -> wire::ListOffset {
+    let top = state.logical_scroll_top();
+    wire::ListOffset {
+        item_ix: top.item_ix,
+        offset_in_item: f32::from(top.offset_in_item),
+    }
+}
+
+#[derive(Clone, Copy)]
+struct ListTrace<'a> {
+    view: crate::perf::Key,
+    path: &'a AuthoredPath,
+    revision: u64,
+}
+
+impl ListTrace<'_> {
+    fn created(self, following_tail: bool, commands: &[wire::ListCommand], state: &ListState) {
+        let at = offset(state);
+        tracing::debug!(
+            target: "ducktape::send_trace",
+            stage = "list_created",
+            elapsed_us = crate::send_trace::elapsed_us(),
+            view = ?self.view,
+            path = ?self.path,
+            revision = self.revision,
+            count = state.item_count(),
+            following_tail,
+            ?commands,
+            item_ix = at.item_ix,
+            offset_in_item = at.offset_in_item,
+        );
+    }
+
+    fn command(
+        self,
+        command: &wire::ListCommand,
+        count_before: usize,
+        before: wire::ListOffset,
+        state: &ListState,
+    ) {
+        let at = offset(state);
+        tracing::debug!(
+            target: "ducktape::send_trace",
+            stage = "list_command",
+            elapsed_us = crate::send_trace::elapsed_us(),
+            view = ?self.view,
+            path = ?self.path,
+            revision = self.revision,
+            ?command,
+            count_before,
+            count = state.item_count(),
+            item_ix_before = before.item_ix,
+            offset_in_item_before = before.offset_in_item,
+            item_ix = at.item_ix,
+            offset_in_item = at.offset_in_item,
+        );
+    }
+
+    fn count_mismatch(
+        self,
+        previous_revision: u64,
+        host_count: usize,
+        before: wire::ListOffset,
+        state: &ListState,
+    ) {
+        let at = offset(state);
+        tracing::debug!(
+            target: "ducktape::send_trace",
+            stage = "list_count_mismatch",
+            elapsed_us = crate::send_trace::elapsed_us(),
+            view = ?self.view,
+            path = ?self.path,
+            revision = self.revision,
+            previous_revision,
+            host_count,
+            view_count = state.item_count(),
+            item_ix_before = before.item_ix,
+            offset_in_item_before = before.offset_in_item,
+            item_ix = at.item_ix,
+            offset_in_item = at.offset_in_item,
+        );
+    }
+
+    fn scroll(self, scroll: &wire::ListScroll) {
+        tracing::debug!(
+            target: "ducktape::send_trace",
+            stage = "list_scroll",
+            elapsed_us = crate::send_trace::elapsed_us(),
+            view = ?self.view,
+            path = ?self.path,
+            revision = self.revision,
+            visible_start = scroll.visible_start,
+            visible_end = scroll.visible_end,
+            count = scroll.count,
+            is_scrolled = scroll.is_scrolled,
+            is_following_tail = scroll.is_following_tail,
+            item_ix = scroll.offset.item_ix,
+            offset_in_item = scroll.offset.offset_in_item,
+        );
+    }
+
+    fn request(self, rows: std::ops::Range<usize>) {
+        tracing::debug!(
+            target: "ducktape::send_trace",
+            stage = "list_request",
+            elapsed_us = crate::send_trace::elapsed_us(),
+            view = ?self.view,
+            path = ?self.path,
+            revision = self.revision,
+            start = rows.start,
+            end = rows.end,
+        );
     }
 }

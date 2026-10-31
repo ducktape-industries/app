@@ -66,6 +66,16 @@ answer). Neither carries what was asked or answered.
 Program-query and watch answers stay opaque, with no payload or message text
 in the capture.
 
+Each List node writes its own lines, named by the view and the list's
+authored `path`. `list_created` is a list the host starts afresh, with its
+count and the commands it opened with. `list_command` is each Reset, Splice,
+Remeasure or scroll command applied, with the count and the top row
+(`item_ix`, `offset_in_item`) before and after it. `list_count_mismatch` is a
+view count that differs from the host's after the commands, which resets the
+list; it names both counts and the previous revision. `list_scroll` is each
+settled position reported to the view, and `list_request` each range of rows
+the host asks for.
+
 `node_painted` records the authored path of a node whose paint ran inside the
 current clip, its view revision, its declared `style_opacity`, and boolean
 accessibility states. It records paint, not hardware presentation or proof of
