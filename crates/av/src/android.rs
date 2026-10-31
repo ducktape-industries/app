@@ -150,6 +150,7 @@ pub(crate) fn allow(kind: crate::Kind) -> &'static str {
         crate::Kind::Microphone => {
             "Open Settings \u{2192} Permissions \u{2192} Microphone, choose Allow only while using the app, then try again."
         }
+        crate::Kind::Screen => "Choose Start now when Android asks to share your screen.",
     }
 }
 

@@ -212,6 +212,62 @@ pub(crate) struct Rung {
     pub(crate) bitrate: u32,
 }
 
+pub(crate) const SCREEN_RUNGS: [Rung; 3] = [
+    Rung {
+        width: 1920,
+        height: 1080,
+        fps: 10,
+        bitrate: 2_000_000,
+    },
+    Rung {
+        width: 1280,
+        height: 720,
+        fps: 8,
+        bitrate: 1_000_000,
+    },
+    Rung {
+        width: 960,
+        height: 540,
+        fps: 5,
+        bitrate: 500_000,
+    },
+];
+
+/// What a published picture is: a camera's, sent at its rung's size, or a shared screen's,
+/// kept in its own proportions within the rung and never enlarged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PictureKind {
+    /// a camera's picture
+    Camera,
+    /// a shared screen
+    Screen,
+}
+
+impl PictureKind {
+    pub(crate) fn rungs(self) -> &'static [Rung] {
+        match self {
+            Self::Camera => &RUNGS,
+            Self::Screen => &SCREEN_RUNGS,
+        }
+    }
+
+    #[cfg_attr(feature = "browser", allow(dead_code))]
+    pub(crate) fn size(self, rung: Rung, width: u32, height: u32) -> (u32, u32) {
+        let unknown = width == 0 || height == 0;
+        match self {
+            Self::Camera => (rung.width, rung.height),
+            Self::Screen if unknown => (rung.width, rung.height),
+            Self::Screen => {
+                let across = f64::from(rung.width) / f64::from(width);
+                let down = f64::from(rung.height) / f64::from(height);
+                let scale = across.min(down).min(1.0);
+                let side = |pixels: u32| ((f64::from(pixels) * scale) as u32 & !1).max(2);
+                (side(width), side(height))
+            }
+        }
+    }
+}
+
 pub(crate) const RUNGS: [Rung; 3] = [
     Rung {
         width: 640,
@@ -234,20 +290,22 @@ pub(crate) const RUNGS: [Rung; 3] = [
 ];
 
 pub(crate) struct Ladder {
+    rungs: &'static [Rung],
     at: usize,
     clean_since: Instant,
 }
 
 impl Ladder {
-    pub(crate) fn new(now: Instant) -> Self {
+    pub(crate) fn new(now: Instant, kind: PictureKind) -> Self {
         Self {
+            rungs: kind.rungs(),
             at: 0,
             clean_since: now,
         }
     }
 
     pub(crate) fn rung(&self) -> Rung {
-        RUNGS[self.at]
+        self.rungs[self.at]
     }
 
     pub(crate) fn lowered(&self) -> bool {
@@ -256,7 +314,7 @@ impl Ladder {
 
     pub(crate) fn cut(&mut self, now: Instant) -> Option<Rung> {
         self.clean_since = now;
-        if self.at + 1 >= RUNGS.len() {
+        if self.at + 1 >= self.rungs.len() {
             return None;
         }
         self.at += 1;
@@ -445,7 +503,7 @@ mod tests {
     #[test]
     fn the_ladder_steps_down_on_a_cut_and_up_when_clean() {
         let start = Instant::now();
-        let mut ladder = Ladder::new(start);
+        let mut ladder = Ladder::new(start, PictureKind::Camera);
         assert_eq!(ladder.rung(), RUNGS[0]);
         assert!(!ladder.lowered());
         assert_eq!(ladder.cut(start), Some(RUNGS[1]));
@@ -457,5 +515,22 @@ mod tests {
         assert_eq!(ladder.tick(start + CLEAN), None, "the clock restarts");
         assert_eq!(ladder.tick(start + 2 * CLEAN), Some(RUNGS[0]));
         assert_eq!(ladder.tick(start + 3 * CLEAN), None);
+    }
+
+    #[test]
+    fn a_screen_keeps_its_proportions_inside_its_rung() {
+        let top = SCREEN_RUNGS[0];
+        assert_eq!(PictureKind::Screen.size(top, 3024, 1964), (1662, 1080));
+        assert_eq!(PictureKind::Screen.size(top, 2560, 1080), (1920, 810));
+        assert_eq!(
+            PictureKind::Screen.size(top, 1280, 801),
+            (1280, 800),
+            "never enlarged"
+        );
+        assert_eq!(PictureKind::Screen.size(top, 0, 0), (1920, 1080));
+        assert_eq!(PictureKind::Camera.size(RUNGS[0], 1280, 960), (640, 360));
+        let mut ladder = Ladder::new(Instant::now(), PictureKind::Screen);
+        assert_eq!(ladder.rung(), top);
+        assert_eq!(ladder.cut(Instant::now()), Some(SCREEN_RUNGS[1]));
     }
 }

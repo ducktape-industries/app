@@ -267,6 +267,7 @@ struct Piece {
 #[cfg(feature = "av")]
 enum Opened {
     Camera(Entity<ducktape_av::Camera>),
+    Screen(Entity<ducktape_av::Camera>),
     Meter(Entity<ducktape_av::Meter>),
     Refused(ducktape_av::Kind),
 }
@@ -276,6 +277,7 @@ impl Opened {
     fn kind(&self) -> ducktape_av::Kind {
         match self {
             Opened::Camera(_) => ducktape_av::Kind::Camera,
+            Opened::Screen(_) => ducktape_av::Kind::Screen,
             Opened::Meter(_) => ducktape_av::Kind::Microphone,
             Opened::Refused(kind) => *kind,
         }
@@ -290,7 +292,9 @@ impl Media {
             commands::walk_authored_paths(root, None, &mut Vec::new(), &mut |node, path| {
                 if matches!(
                     node,
-                    wire::Node::Camera { .. } | wire::Node::Microphone { .. }
+                    wire::Node::Camera { .. }
+                        | wire::Node::Microphone { .. }
+                        | wire::Node::Screen { .. }
                 ) {
                     kept.insert(path.clone());
                 }
@@ -328,7 +332,14 @@ impl Media {
             })
             .map(|(_, piece)| piece)
             .collect();
-        if open.iter().any(|piece| piece.device == *device) {
+        let open_here = self
+            .pieces
+            .get(path)
+            .is_some_and(|piece| !matches!(piece.opened, Opened::Refused(_)));
+        let screen_not_asked_for = kind == ducktape_av::Kind::Screen && !self.pressed && !open_here;
+        if screen_not_asked_for {
+            Some("A screen is shared only when you press to share it.")
+        } else if open.iter().any(|piece| piece.device == *device) {
             Some("This view has this device open in another piece.")
         } else if open.len() >= MAX_PIECES {
             Some("This view has as many of these open as it may.")
@@ -370,6 +381,24 @@ impl ViewTree {
         let element = {
             let _ = cx;
             placeholder(element, "This build has no camera")
+        };
+        element.into_any_element()
+    }
+
+    pub(super) fn screen(&mut self, node: &wire::Node, cx: &mut Context<Self>) -> AnyElement {
+        let wire::Node::Screen { id, style, .. } = node else {
+            unreachable!()
+        };
+        let element = div()
+            .refine_style(&self.style(*style))
+            .id(native_id(id))
+            .overflow_hidden();
+        #[cfg(feature = "av")]
+        let element = element.children(self.screen_piece(node, cx));
+        #[cfg(not(feature = "av"))]
+        let element = {
+            let _ = cx;
+            placeholder(element, "This build shares no screen")
         };
         element.into_any_element()
     }
@@ -450,7 +479,7 @@ impl ViewTree {
                 None => make(cx),
             };
             let (_state, _release) = match &opened {
-                Opened::Camera(camera) => (
+                Opened::Camera(camera) | Opened::Screen(camera) => (
                     Some(cx.subscribe(camera, move |this, _, state, cx| tell(this, state, cx))),
                     Some(camera.read(cx).release()),
                 ),
@@ -517,11 +546,52 @@ impl ViewTree {
         #[cfg(feature = "call")]
         {
             let (path, live) = (self.authored_path.clone(), self.live.clone());
+            let kind = crate::backend::live::media::PictureKind::Camera;
             self.calls
-                .camera(&path, publish.as_ref(), &camera, live.as_ref(), cx);
+                .camera(&path, publish.as_ref(), &camera, live.as_ref(), kind, cx);
         }
         let _ = publish;
         Some(camera)
+    }
+
+    #[cfg(feature = "av")]
+    fn screen_piece(
+        &mut self,
+        node: &wire::Node,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<ducktape_av::Camera>> {
+        let wire::Node::Screen {
+            object_fit,
+            on_state,
+            publish,
+            ..
+        } = node
+        else {
+            unreachable!()
+        };
+        let fit = || super::pictures::primitive_object_fit(*object_fit);
+        let piece = self.piece(
+            ducktape_av::Kind::Screen,
+            None,
+            false,
+            *on_state,
+            |cx| Opened::Screen(cx.new(|cx| ducktape_av::Camera::screen(fit(), cx))),
+            cx,
+        );
+        let Opened::Screen(screen) = &piece.opened else {
+            return None;
+        };
+        let screen = screen.clone();
+        screen.update(cx, |screen, cx| screen.set_fit(fit(), cx));
+        #[cfg(feature = "call")]
+        {
+            let (path, live) = (self.authored_path.clone(), self.live.clone());
+            let kind = crate::backend::live::media::PictureKind::Screen;
+            self.calls
+                .camera(&path, publish.as_ref(), &screen, live.as_ref(), kind, cx);
+        }
+        let _ = publish;
+        Some(screen)
     }
 
     #[cfg(feature = "av")]
@@ -611,7 +681,7 @@ impl ViewTree {
         let mut meters = Vec::new();
         for piece in self.media.pieces.values() {
             match &piece.opened {
-                Opened::Camera(camera) => cameras.push(camera.clone()),
+                Opened::Camera(camera) | Opened::Screen(camera) => cameras.push(camera.clone()),
                 Opened::Meter(meter) => meters.push(meter.clone()),
                 Opened::Refused(_) => {}
             }
@@ -636,7 +706,10 @@ pub(super) fn told(state: &ducktape_av::State, kind: ducktape_av::Kind) -> wire:
         }
         Status::Busy => (wire::MediaStatus::Busy, String::new()),
         Status::Gone(why) => (wire::MediaStatus::Gone, why.clone()),
-        Status::NoDevice => (wire::MediaStatus::NoDevice, String::new()),
+        Status::NoDevice => match kind {
+            ducktape_av::Kind::Screen => (wire::MediaStatus::Unsupported, String::new()),
+            _ => (wire::MediaStatus::NoDevice, String::new()),
+        },
         Status::Failed(why) => (wire::MediaStatus::Failed, why.clone()),
     };
     let mut detail: String = detail.chars().filter(crate::runtime::plain).collect();

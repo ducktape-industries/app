@@ -21,6 +21,7 @@ pub struct Camera {
     fit: ObjectFit,
     asked: bool,
     told: crate::State,
+    _capture: Option<Task<()>>,
     _poll: Task<()>,
 }
 
@@ -40,6 +41,15 @@ impl Camera {
         feed.wanted.store(true, Ordering::Relaxed);
         backend::start_camera(device, feed.clone());
         Self::on(feed, fit, cx)
+    }
+
+    pub fn screen(fit: ObjectFit, cx: &mut Context<Self>) -> Self {
+        let feed = Arc::new(CameraFeed::default());
+        feed.wanted.store(true, Ordering::Relaxed);
+        let capture = crate::screen::start(feed.clone(), cx);
+        let mut screen = Self::on(feed, fit, cx);
+        screen._capture = capture;
+        screen
     }
 
     fn on(feed: Arc<CameraFeed>, fit: ObjectFit, cx: &mut Context<Self>) -> Self {
@@ -63,6 +73,7 @@ impl Camera {
             fit,
             asked: false,
             told: crate::State::default(),
+            _capture: None,
             _poll,
         }
     }

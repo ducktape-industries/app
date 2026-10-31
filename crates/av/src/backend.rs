@@ -167,6 +167,23 @@ pub(crate) enum Got {
     Picture(Picture),
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) fn start_screen(feed: Arc<CameraFeed>) {
+    #[cfg(target_os = "macos")]
+    use crate::sck::open;
+    #[cfg(target_os = "linux")]
+    use crate::x11::open;
+    let spawned = std::thread::Builder::new()
+        .name("av-screen".into())
+        .spawn(move || match open() {
+            Ok(screen) => stream(screen, &feed),
+            Err(status) => set(&feed.status, status),
+        });
+    if let Err(error) = spawned {
+        tracing_error("screen thread", &error);
+    }
+}
+
 pub(crate) const CAMERA_STOP_POLL_INTERVAL: Duration = Duration::from_millis(100);
 pub(crate) const CAMERA_FRAME_SILENCE_TIMEOUT: Duration = Duration::from_millis(1500);
 pub(crate) const CAMERA_FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(5);

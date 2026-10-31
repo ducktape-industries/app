@@ -56,6 +56,8 @@ extern "C" {
         frame: &Closure<dyn FnMut()>,
         ended: &Closure<dyn FnMut()>,
     ) -> Promise;
+    #[wasm_bindgen(static_method_of = Cam, js_name = openScreen)]
+    fn open_screen(frame: &Closure<dyn FnMut()>, ended: &Closure<dyn FnMut()>) -> Promise;
     #[wasm_bindgen(method, getter)]
     fn label(this: &Cam) -> String;
     #[wasm_bindgen(method)]
@@ -223,6 +225,9 @@ pub fn allow(kind: crate::Kind) -> &'static str {
         crate::Kind::Camera => "Allow the camera for this site in the browser's site settings.",
         crate::Kind::Microphone => {
             "Allow the microphone for this site in the browser's site settings."
+        }
+        crate::Kind::Screen => {
+            "Pick a screen, window or tab when the browser asks, then try again."
         }
     }
 }
@@ -409,12 +414,25 @@ fn camera_of(feed: &Arc<CameraFeed>) -> Option<Cam> {
 }
 
 pub(crate) fn start_camera(device: Option<String>, feed: Arc<CameraFeed>) {
+    start_cam(feed, move |frame, ended| {
+        Cam::open_camera(device, frame, ended)
+    });
+}
+
+pub(crate) fn start_screen(feed: Arc<CameraFeed>) {
+    start_cam(feed, Cam::open_screen);
+}
+
+fn start_cam(
+    feed: Arc<CameraFeed>,
+    open: impl FnOnce(&Closure<dyn FnMut()>, &Closure<dyn FnMut()>) -> Promise + 'static,
+) {
     let slot: Rc<RefCell<Option<CamStream>>> = Rc::new(RefCell::new(None));
     spawn_local(async move {
         let (shown, fed, gone) = (slot.clone(), feed.clone(), feed.clone());
         let frame = Closure::new(move || show(&shown, &fed));
         let ended = Closure::new(move || set(&gone.status, Status::Gone(String::new())));
-        let opened = match JsFuture::from(Cam::open_camera(device, &frame, &ended)).await {
+        let opened = match JsFuture::from(open(&frame, &ended)).await {
             Ok(opened) => opened,
             Err(error) => return set(&feed.status, refused(&error)),
         };

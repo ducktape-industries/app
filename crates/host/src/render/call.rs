@@ -55,6 +55,7 @@ impl Calls {
                     wire::Node::Camera { .. }
                         | wire::Node::Microphone { .. }
                         | wire::Node::Remote { .. }
+                        | wire::Node::Screen { .. }
                 ) {
                     kept.insert(path.clone());
                 }
@@ -156,7 +157,7 @@ mod inner {
     use super::shared::*;
     use super::*;
     use crate::backend::live::media::{
-        AudioNumbering, Chunker, FRESH, Frame, GOP, Ladder, Reassembler, Rung,
+        AudioNumbering, Chunker, FRESH, Frame, GOP, Ladder, PictureKind, Reassembler, Rung,
     };
     use crate::backend::live::{Data, Mode, Object, Pushed, Start};
     use crate::runtime::{HostLive, HostPublication, Subscribed, TrackHeard};
@@ -229,6 +230,7 @@ mod inner {
             publish: Option<&LiveTrack>,
             camera: &Entity<ducktape_av::Camera>,
             live: Option<&HostLive>,
+            kind: PictureKind,
             cx: &mut Context<ViewTree>,
         ) {
             let Some((track, live)) = publish.zip(live) else {
@@ -248,7 +250,7 @@ mod inner {
             let publisher = Publisher::new(track.clone(), camera.entity_id());
             let (standing, stop) = (publisher.standing.clone(), publisher.stop.clone());
             spawn("call-camera", move || {
-                publish_camera(feed, publication, standing, stop);
+                publish_camera(feed, publication, standing, stop, kind);
             });
             self.publishers.insert(path.clone(), publisher);
             self.ensure_poll(cx);
@@ -586,9 +588,10 @@ mod inner {
         mut publication: HostPublication,
         standing: Arc<Mutex<Standing>>,
         stop: Arc<AtomicBool>,
+        kind: PictureKind,
     ) {
         let started = Instant::now();
-        let mut ladder = Ladder::new(started);
+        let mut ladder = Ladder::new(started, kind);
         let mut encoder = match encoder_at(ladder.rung()) {
             Ok(encoder) => Some(encoder),
             Err(why) => {
@@ -605,6 +608,8 @@ mod inner {
         let mut up = false;
         let mut want_key = false;
         let mut next_frame = started;
+        let mut last: Option<ducktape_av::Picture> = None;
+        let mut shape = (0u32, 0u32);
         while !stop.load(Ordering::Relaxed) {
             while let Some(heard) = publication.heard() {
                 let mut word = lock(&standing);
@@ -632,7 +637,7 @@ mod inner {
             if let Some(rung) = ladder.tick(now)
                 && let Some(encoder) = &mut encoder
             {
-                apply(encoder, rung);
+                apply(encoder, rung, kind.size(rung, shape.0, shape.1));
                 lock(&standing).detail = less(&ladder);
             }
             if next_frame > now {
@@ -640,21 +645,36 @@ mod inner {
                 continue;
             }
             next_frame = now + Duration::from_millis(1000 / u64::from(ladder.rung().fps));
-            let picture = feed.tap.lock().expect("feed tap").take();
-            let (Some(encoder), Some(mut picture)) = (&mut encoder, picture) else {
+            let taken = feed.tap.lock().expect("feed tap").take();
+            let fresh = taken.is_some();
+            if let Some(mut picture) = taken {
+                if feed.mirror.load(Ordering::Relaxed) {
+                    picture.flip_horizontal();
+                }
+                last = Some(picture);
+            }
+            let (Some(encoder), Some(picture)) = (&mut encoder, &last) else {
                 continue;
             };
             if !up || subscribers == 0 {
+                continue;
+            }
+            let sends = fresh || want_key;
+            if !sends {
+                continue;
+            }
+            shape = (picture.width, picture.height);
+            let rung = ladder.rung();
+            let (width, height) = kind.size(rung, picture.width, picture.height);
+            if let Err(error) = encoder.set_size(width, height, rung.fps) {
+                tracing::warn!(target: "ducktape::call", %error, "a picture's size did not take");
                 continue;
             }
             if want_key || chunker.age(now).is_some_and(|age| age > GOP) {
                 encoder.keyframe();
                 want_key = false;
             }
-            if feed.mirror.load(Ordering::Relaxed) {
-                picture.flip_horizontal();
-            }
-            let packet = match encoder.encode(&picture, now - started) {
+            let packet = match encoder.encode(picture, now - started) {
                 Ok(Some(packet)) => packet,
                 Ok(None) => continue,
                 Err(error) => {
@@ -687,7 +707,7 @@ mod inner {
                         tap(&mut sent, format_args!("cut"));
                         chunker.cut();
                         if let Some(rung) = ladder.cut(now) {
-                            apply(encoder, rung);
+                            apply(encoder, rung, kind.size(rung, shape.0, shape.1));
                         }
                         want_key = true;
                         lock(&standing).detail = less(&ladder);
@@ -704,8 +724,8 @@ mod inner {
         VideoEncoder::new(rung.width, rung.height, rung.bitrate, rung.fps)
     }
 
-    fn apply(encoder: &mut VideoEncoder, rung: Rung) {
-        let _ = encoder.set_size(rung.width, rung.height, rung.fps);
+    fn apply(encoder: &mut VideoEncoder, rung: Rung, (width, height): (u32, u32)) {
+        let _ = encoder.set_size(width, height, rung.fps);
         let _ = encoder.set_bitrate(rung.bitrate);
     }
 

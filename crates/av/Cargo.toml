@@ -43,7 +43,7 @@ publish = false
 
 [features]
 capture = [
-    "dep:gpui-kit", "dep:cpal", "dep:image", "dep:libc", "dep:tracing",
+    "dep:gpui-kit", "dep:objc2-screen-capture-kit", "dep:x11rb", "dep:cpal", "dep:image", "dep:libc", "dep:tracing",
     "dep:objc2", "dep:block2", "dep:objc2-foundation", "dep:objc2-av-foundation",
     "dep:objc2-core-media", "dep:objc2-core-video", "dep:dispatch2", "dep:objc2-core-audio",
     "dep:objc2-avf-audio",
@@ -101,9 +101,11 @@ js-sys = { version = "0.3", optional = true }
 # a speaking voice's moments: a browser has no std Instant
 web-time = { version = "1", optional = true }
 
-# Linux: the V4L2 calls (open, ioctl, mmap, poll), with our own few structs
+# Linux: the V4L2 calls (open, ioctl, mmap, poll), with our own few structs; a shared
+# screen read off the X display (pure Rust, already in the app's graph)
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = { workspace = true, optional = true }
+x11rb = { version = "0.13", optional = true }
 pulseaudio = { version = "0.3", optional = true }
 # a call's picture: Cisco's prebuilt OpenH264 (the one build Cisco's
 # AVC/H.264 patent licence covers), fetched by the app onto this device
@@ -122,7 +124,7 @@ objc2 = { version = "0.6", optional = true }
 block2 = { version = "0.6", optional = true }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSString", "NSArray", "NSDictionary", "NSError", "NSNotification", "NSObject", "NSOperation", "NSValue"], optional = true }
 objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "dispatch2", "objc2-core-media", "AVCaptureDevice", "AVCaptureInput", "AVCaptureOutputBase", "AVCaptureSession", "AVCaptureSessionPreset", "AVCaptureVideoDataOutput", "AVError", "AVMediaFormat"], optional = true }
-objc2-core-media = { version = "0.3", default-features = false, features = ["std", "objc2-core-video", "CMSampleBuffer"], optional = true }
+objc2-core-media = { version = "0.3", default-features = false, features = ["std", "objc2-core-video", "CMSampleBuffer", "CMTime"], optional = true }
 objc2-core-video = { version = "0.3", default-features = false, features = ["std", "CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVReturn"], optional = true }
 dispatch2 = { version = "0.3", default-features = false, features = ["std", "objc2"], optional = true }
 # a call's picture: VideoToolbox's H.264 (Apple's licence), the frames as
@@ -130,9 +132,11 @@ dispatch2 = { version = "0.3", default-features = false, features = ["std", "obj
 objc2-video-toolbox = { version = "0.3", default-features = false, features = ["std", "VTBase", "VTSession", "VTErrors", "VTCompressionSession", "VTCompressionProperties", "VTDecompressionSession", "VTDecompressionProperties", "objc2", "objc2-core-media", "objc2-core-video"], optional = true }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFArray", "CFDictionary", "CFNumber", "CFString"], optional = true }
 
-# macOS: what a microphone or speaker is, its transport and data source
+# macOS: what a microphone or speaker is, its transport and data source; a shared screen
+# through a ScreenCaptureKit stream of ours (paced, sized, and told when the system stops it)
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-core-audio = { version = "0.3", default-features = false, features = ["std", "AudioHardware"], optional = true }
+objc2-screen-capture-kit = { version = "0.3", default-features = false, features = ["std", "block2", "dispatch2", "objc2-core-graphics", "objc2-core-media", "SCShareableContent", "SCStream"], optional = true }
 
 # iOS: the app's audio session (a call's category, its routes, its
 # interruptions), which cpal's one audio unit plays through

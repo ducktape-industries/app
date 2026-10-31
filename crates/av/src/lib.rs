@@ -92,6 +92,9 @@ mod meter;
 pub mod mixer;
 #[cfg(target_os = "linux")]
 mod pulse;
+#[cfg(target_os = "macos")]
+mod sck;
+mod screen;
 mod sound;
 #[cfg(target_os = "linux")]
 mod v4l2;
@@ -99,6 +102,8 @@ mod v4l2;
 pub mod voice;
 #[cfg(target_family = "wasm")]
 pub mod web;
+#[cfg(target_os = "linux")]
+mod x11;
 
 #[cfg(target_family = "wasm")]
 use web as backend;
@@ -183,11 +188,13 @@ pub fn play_sound_file(
     backend::play_streamed(output, rate, move || sound.next_samples(), stopped)
 }
 
-/// A camera or a microphone, as a person is told how to allow it.
+/// A camera, a microphone or a shared screen, as a person is told how to allow it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Camera,
     Microphone,
+    /// the screen shared into a call
+    Screen,
 }
 
 /// How a person allows `kind` once this system refused it

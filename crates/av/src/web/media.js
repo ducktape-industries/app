@@ -139,6 +139,20 @@ export class Cam {
         height: { ideal: 480 },
       },
     });
+    return Cam.playing(stream, frame, ended);
+  }
+
+  static async openScreen(frame, ended) {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+      throw new DOMException("This browser shares no screen.", "NotFoundError");
+    }
+    const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+    const cam = await Cam.playing(stream, frame, ended);
+    cam.fit = true;
+    return cam;
+  }
+
+  static async playing(stream, frame, ended) {
     const video = document.createElement("video");
     video.muted = true;
     video.playsInline = true;
@@ -157,6 +171,7 @@ export class Cam {
     this.canvas = new OffscreenCanvas(1, 1);
     this.paint = this.canvas.getContext("2d", { willReadFrequently: true });
     this.encoders = new Set();
+    this.fit = false;
     this.open = true;
     const next = () => {
       if (!this.open) return;
@@ -335,27 +350,49 @@ export class VideoSend {
 
   key() {
     this.keyed = -Infinity;
+    this.last = -Infinity;
+    this.offer(this.cam.video);
   }
 
   at(width, height, bitrate, fps) {
     if (this.encoder.state === "closed") return false;
-    this.rung = { width, height, every: 1000 / fps };
+    this.box = { width, height, bitrate, fps };
+    this.configure(this.size(this.cam.width(), this.cam.height()));
+    return true;
+  }
+
+  size(width, height) {
+    const box = this.box;
+    if (!this.cam.fit || !width || !height) return { width: box.width, height: box.height };
+    const scale = Math.min(box.width / width, box.height / height, 1);
+    return {
+      width: Math.max(2, Math.floor(width * scale) & ~1),
+      height: Math.max(2, Math.floor(height * scale) & ~1),
+    };
+  }
+
+  configure({ width, height }) {
+    const box = this.box;
+    this.rung = { width, height, every: 1000 / box.fps };
     this.canvas.width = width;
     this.canvas.height = height;
     this.encoder.configure({
       codec: AVC,
       width,
       height,
-      bitrate,
-      framerate: fps,
+      bitrate: box.bitrate,
+      framerate: box.fps,
       latencyMode: "realtime",
       avc: { format: "annexb" },
     });
     this.keyed = -Infinity;
-    return true;
   }
 
   offer(video) {
+    if (this.rung && this.cam.fit && this.encoder.state === "configured") {
+      const wanted = this.size(video.videoWidth, video.videoHeight);
+      if (wanted.width !== this.rung.width || wanted.height !== this.rung.height) this.configure(wanted);
+    }
     const rung = this.rung;
     if (!rung || !this.sending || this.encoder.state !== "configured" || this.encoder.encodeQueueSize > 0) return;
     const now = performance.now();

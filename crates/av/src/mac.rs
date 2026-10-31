@@ -124,14 +124,31 @@ fn property(
 }
 
 pub(crate) fn settings_page(kind: crate::Kind) -> Option<&'static str> {
-    Some(match kind {
+    match kind {
         crate::Kind::Camera => {
-            "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera"
+            Some("x-apple.systempreferences:com.apple.preference.security?Privacy_Camera")
         }
         crate::Kind::Microphone => {
-            "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
+            Some("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")
         }
-    })
+        crate::Kind::Screen => None,
+    }
+}
+
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGPreflightScreenCaptureAccess() -> bool;
+    fn CGRequestScreenCaptureAccess() -> bool;
+}
+
+pub(crate) fn screen_allowed() -> bool {
+    // SAFETY: CoreGraphics' screen recording permission calls, no arguments, macOS 10.15 on
+    let allowed = unsafe { CGPreflightScreenCaptureAccess() };
+    if !allowed {
+        // SAFETY: as above; asks the person once, through System Settings
+        unsafe { CGRequestScreenCaptureAccess() };
+    }
+    allowed
 }
 
 pub(crate) fn allow(kind: crate::Kind) -> &'static str {
@@ -141,6 +158,9 @@ pub(crate) fn allow(kind: crate::Kind) -> &'static str {
         }
         crate::Kind::Microphone => {
             "Open System Settings \u{2192} Privacy & Security \u{2192} Microphone, turn Ducktape on, then try again."
+        }
+        crate::Kind::Screen => {
+            "Open System Settings \u{2192} Privacy & Security \u{2192} Screen & System Audio Recording, turn Ducktape on, then reopen Ducktape."
         }
     }
 }

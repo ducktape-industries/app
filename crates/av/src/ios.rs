@@ -65,6 +65,7 @@ pub(crate) fn allow(kind: crate::Kind) -> &'static str {
     match kind {
         crate::Kind::Camera => "Open Settings, turn Camera on, then try again.",
         crate::Kind::Microphone => "Open Settings, turn Microphone on, then try again.",
+        crate::Kind::Screen => "Allow screen recording for Ducktape, then try again.",
     }
 }
 

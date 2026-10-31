@@ -681,7 +681,6 @@ impl ViewTree {
             // drawn as nothing (view-wire's `Node::Unknown` contract); the
             // view logs each once when its frame lands (`runtime::view::unknowns`)
             Node::Unknown { .. } => div().into_any_element(),
-            Node::Screen { .. } => div().into_any_element(),
             Node::UniformList { .. } => self.uniform_list(node, window, cx),
             Node::List { .. } => self.variable_list(node, window, cx),
             Node::Container(view_wire::ContainerNode { .. }) => self.container(node, window, cx),
@@ -698,6 +697,7 @@ impl ViewTree {
             Node::Anchored { .. } => self.anchored(node, window, cx),
             Node::Web { .. } => self.web(node, window, cx),
             Node::Camera { .. } => self.camera(node, cx),
+            Node::Screen { .. } => self.screen(node, cx),
             Node::Microphone { .. } => self.microphone(node, window, cx),
             Node::Remote { .. } => self.remote(node, cx),
             Node::Artifact { .. } => self.artifact(node, window, cx),

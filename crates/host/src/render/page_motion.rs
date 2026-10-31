@@ -127,6 +127,7 @@ impl ViewTree {
             if let wire::Node::Camera { id, style, .. }
             | wire::Node::Microphone { id, style, .. }
             | wire::Node::Web { id, style, .. }
+            | wire::Node::Screen { id, style, .. }
             | wire::Node::Artifact { id, style, .. } = node
             {
                 *node = wire::Node::Container(view_wire::ContainerNode {

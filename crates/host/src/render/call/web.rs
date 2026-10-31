@@ -12,7 +12,7 @@ use rt::time::Instant;
 use super::shared::*;
 use super::*;
 use crate::backend::live::media::{
-    AUDIO_GROUP, AudioNumbering, Chunker, FRESH, Frame, GOP, Ladder, Reassembler, Rung,
+    AUDIO_GROUP, AudioNumbering, Chunker, FRESH, Frame, GOP, Ladder, PictureKind, Reassembler, Rung,
 };
 use crate::backend::live::{Data, Mode, Object, Pushed, Start};
 use crate::runtime::{HostLive, HostPublication, HostSubscription, Subscribed, TrackHeard};
@@ -303,6 +303,7 @@ impl Calls {
         publish: Option<&LiveTrack>,
         camera: &Entity<ducktape_av::Camera>,
         live: Option<&HostLive>,
+        kind: PictureKind,
         cx: &mut Context<ViewTree>,
     ) {
         let Some((track, live)) = publish.zip(live) else {
@@ -325,7 +326,7 @@ impl Calls {
             sender: None,
             unsupported: false,
             chunker: Chunker::default(),
-            ladder: Ladder::new(Instant::now()),
+            ladder: Ladder::new(Instant::now(), kind),
             subscribers: 0,
             up: false,
         };

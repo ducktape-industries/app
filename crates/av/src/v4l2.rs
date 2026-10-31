@@ -172,6 +172,7 @@ pub(crate) fn allow(kind: crate::Kind) -> &'static str {
         crate::Kind::Microphone => {
             "Check the device's permissions (or your desktop's sound settings), then try again."
         }
+        crate::Kind::Screen => "Allow screen sharing in your desktop's settings, then try again.",
     }
 }
 
