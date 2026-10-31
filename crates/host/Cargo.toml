@@ -151,6 +151,9 @@ tempfile.workspace = true
 # the node's client, shared with the phone; a signer is whatever the shell
 # seats (`noded_client::Signer`), so no key crate is named here
 noded-client = { path = "../noded-client" }
+# a session's state track, each object checked against its leader node's key (`runtime/kernel/session.rs`):
+# a verifier only, holding no key, so the host stays key-blind (tools/dep-gate.sh row 1)
+ed25519-dalek = "2.2"
 node-seal = { git = "duck://duckpond-725bcad1/forge/core", rev = "88de5d18ca59326a61f5926a84859a657d490a3d", package = "node-seal" }
 borsh-json.workspace = true
 rt = { package = "ducktape-rt", path = "../rt" }

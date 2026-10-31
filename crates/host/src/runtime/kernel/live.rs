@@ -63,6 +63,7 @@ use wire::methods::{
 #[derive(Default)]
 pub(in crate::runtime) struct Tracks {
     publications: Vec<Publication>,
+    pub(super) sessions: Vec<super::session::Controller>,
 }
 
 struct Publication {
@@ -139,7 +140,7 @@ fn close(networks: &[Arc<crate::runtime::Network>]) -> impl Future<Output = ()> 
     }
 }
 
-fn stamp_room(chain: &str, program: &str, room: &str) -> Result<String, String> {
+pub(super) fn stamp_room(chain: &str, program: &str, room: &str) -> Result<String, String> {
     let namespace = format!("{chain}/{program}/{room}");
     let room_holds = !room.is_empty() && room.chars().all(|c| plain(&c));
     if !room_holds || namespace.len() > live_wire::MAX_NAMESPACE {
@@ -180,7 +181,7 @@ fn stamped(view: &mut View, id: u64, track: &LiveTrack) -> Option<Track> {
     }
 }
 
-fn ready(view: &mut View, id: u64) -> Option<Arc<dyn Session>> {
+pub(super) fn ready(view: &mut View, id: u64) -> Option<Arc<dyn Session>> {
     connected(view, id)?;
     let session = view.connection.live.clone();
     if session.is_none() {

@@ -3067,6 +3067,7 @@ dependencies = [
  "ducktape-rt",
  "ducktape-voice-call",
  "ducktape-web",
+ "ed25519-dalek",
  "files",
  "flate2",
  "futures",

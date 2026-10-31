@@ -414,6 +414,15 @@ pub fn allows(capability: Capability) -> &'static str {
     }
 }
 
+static HOST_CLOCK_ORIGIN: std::sync::OnceLock<rt::time::Instant> = std::sync::OnceLock::new();
+
+/// Microseconds on the host's one clock since its first reading: what an event's and an
+/// object's `at_micros` are told on.
+pub(crate) fn host_clock_micros(now: rt::time::Instant) -> u64 {
+    let origin = *HOST_CLOCK_ORIGIN.get_or_init(|| now);
+    u64::try_from(now.saturating_duration_since(origin).as_micros()).unwrap_or(u64::MAX)
+}
+
 /// The narrowest `program`'s view is laid out, in px, once one of its seats
 /// holds it drawn or compiled; `None` while it loads, failed, or has none.
 pub fn min_width(program: &str, instance: Option<u64>) -> Option<f32> {

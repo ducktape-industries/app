@@ -62,6 +62,7 @@ pub(super) mod live;
 mod node;
 mod perf;
 mod random;
+mod session;
 #[cfg(feature = "sockets")]
 pub(super) mod socket;
 #[cfg(all(feature = "call", not(feature = "browser")))]
@@ -581,6 +582,9 @@ pub(super) fn answer(
         (Capability::Live, "send") => live::send(view, id, payload),
         (Capability::Live, "subscribe") => live::subscribe(view, id, payload),
         (Capability::Live, "tracks") => live::tracks(view, id, payload),
+        // a room's session through the connected node (`session.rs`)
+        (Capability::Session, "watch") => session::watch(view, id, payload, props),
+        (Capability::Session, "send") => session::send(view, id, payload),
         #[cfg(feature = "sockets")]
         (Capability::Socket, "open") => socket::open(view, id, payload),
         #[cfg(feature = "sockets")]
