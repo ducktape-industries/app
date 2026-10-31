@@ -2350,8 +2350,18 @@ fn a_death_under_a_kept_snapshot_is_taken_up_where_it_lands(cx: &mut TestAppCont
             panic!("not seated");
         };
         assert!(view.fault.is_none() && !view.ticking() && !locked.owned);
-        assert_eq!(view.ticks, ticks);
+        assert_eq!(
+            view.ticks,
+            ticks + 1,
+            "the revived page was not asked for its tree whole at once"
+        );
     }
+    let resynced: Vec<wire::Event> = wire::decode(pump.ticked().last().expect("a tick")).unwrap();
+    assert_eq!(
+        resynced.first(),
+        Some(&wire::Event::Resync),
+        "the revived page's next tick patches the dead page's tree"
+    );
     pump.at_once();
     assert_eq!(
         next_tick_kinds(&seat, &mounted, &pump, &mut native),
@@ -2364,11 +2374,11 @@ fn a_death_under_a_kept_snapshot_is_taken_up_where_it_lands(cx: &mut TestAppCont
     };
     crate::contract::testing::snapshot_every_for_test(None);
     assert_eq!(view.fault, None);
-    assert_eq!(view.ticks, ticks + 1);
+    assert_eq!(view.ticks, ticks + 2);
     assert_eq!(
         wire::encode(&view.frame.root),
-        wire::encode(&keyed("four").root),
-        "the replay left the view where it was: tick 4 draws the fourth tree"
+        wire::encode(&keyed("five").root),
+        "the replay left the view where it was: tick 5 draws the fifth tree"
     );
 }
 
@@ -2433,8 +2443,18 @@ fn a_death_in_the_background_under_a_kept_snapshot_is_taken_up_in_front(cx: &mut
             panic!("not seated");
         };
         assert!(view.fault.is_none() && view.parked.is_none() && !locked.owned);
-        assert_eq!(view.ticks, ticks);
+        assert_eq!(
+            view.ticks,
+            ticks + 1,
+            "the revived page was not asked for its tree whole at once"
+        );
     }
+    let resynced: Vec<wire::Event> = wire::decode(pump.ticked().last().expect("a tick")).unwrap();
+    assert_eq!(
+        resynced.first(),
+        Some(&wire::Event::Resync),
+        "the revived page's next tick patches the dead page's tree"
+    );
     assert_eq!(
         next_tick_kinds(&seat, &mounted, &pump, &mut native),
         ["Frame"],
@@ -2445,11 +2465,11 @@ fn a_death_in_the_background_under_a_kept_snapshot_is_taken_up_in_front(cx: &mut
     let Slot::Ready(view) = &locked.slot else {
         panic!("not seated");
     };
-    assert_eq!(view.ticks, ticks + 1);
+    assert_eq!(view.ticks, ticks + 2);
     assert_eq!(
         wire::encode(&view.frame.root),
-        wire::encode(&keyed("four").root),
-        "the replay left the view where it was: tick 4 draws the fourth tree"
+        wire::encode(&keyed("five").root),
+        "the replay left the view where it was: tick 5 draws the fifth tree"
     );
 }
 
@@ -3193,5 +3213,49 @@ fn a_page_revived_from_a_kept_snapshot_hears_the_hosts_facts_first(cx: &mut Test
         facts
             .iter()
             .any(|event| matches!(event, wire::Event::Viewport { .. }))
+    );
+}
+
+#[gpui_kit::test]
+fn a_page_revived_with_a_tick_in_flight_sends_that_tick_whole(cx: &mut TestAppContext) {
+    use super::first_frame_tests::frames_wat;
+    const PROGRAM: &str = "deferred-keep-resync";
+    crate::contract::testing::snapshot_every_for_test(Some(Duration::from_secs(3600)));
+    let runner = DeferredRunner::default();
+    let pump = runner.pump.clone();
+    let runner: Arc<dyn ViewRunner> = Arc::new(runner);
+    let code = crate::runtime::view::prepared_on_for_test(&runner, frames_wat(&five_trees()));
+    crate::runtime::seat_code_on_for_test(&runner, PROGRAM, 320, code);
+    let (seat, _, mut native) = open(cx, PROGRAM, false);
+    draw_now(&mut native);
+    subscribe_props(&seat, &native);
+    nudge(&seat, b"a", &mut native);
+    draw_now(&mut native);
+    crate::contract::testing::snapshot_every_for_test(Some(Duration::ZERO));
+    native.update(|_, cx| seat.update(cx, |seat, cx| seat.turn(cx)));
+    native.run_until_parked();
+    crate::contract::testing::snapshot_every_for_test(Some(Duration::from_secs(3600)));
+    nudge(&seat, b"b", &mut native);
+    draw_now(&mut native);
+    pump.ticked();
+    pump.hold();
+    nudge(&seat, b"c", &mut native);
+    assert_eq!(pump.held_kinds(), ["Frame"]);
+    assert_eq!(pump.ticked().len(), 1);
+    assert_eq!(pump.die(), 1);
+    native.run_until_parked();
+    crate::contract::testing::snapshot_every_for_test(None);
+    let ticked = pump.ticked();
+    assert_eq!(ticked.len(), 2, "the kept tick and the one in flight");
+    let replayed: Vec<wire::Event> = wire::decode(&ticked[0]).unwrap();
+    assert!(
+        !replayed.contains(&wire::Event::Resync),
+        "a replayed tick's frame is discarded: it needs no whole tree"
+    );
+    let begun: Vec<wire::Event> = wire::decode(&ticked[1]).unwrap();
+    assert_eq!(
+        begun.first(),
+        Some(&wire::Event::Resync),
+        "the tick begun again on the revived page patches the dead page's tree"
     );
 }

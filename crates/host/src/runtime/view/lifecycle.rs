@@ -421,7 +421,7 @@ impl View {
         let (replayed, last) = match in_flight {
             true => {
                 let (last, replayed) = batches.split_last().ok_or("no tick to replay")?;
-                (replayed, Some(last))
+                (replayed, Some(told_first(vec![wire::Event::Resync], last)?))
             }
             false => (&batches[..], None),
         };
@@ -447,10 +447,13 @@ impl View {
         let view = drawn(&mut locked, alive).map_err(|failure| failure.to_string())?;
         std::mem::replace(&mut view.running, running).stop();
         view.landing = landing.clone();
+        if last.is_none() {
+            untold.insert(0, wire::Event::Resync);
+        }
         untold.append(&mut view.pending);
         view.pending = untold;
         if let Some(last) = last {
-            view.running.begin_tick(last.clone());
+            view.running.begin_tick(last);
         }
         Ok(landing)
     }
