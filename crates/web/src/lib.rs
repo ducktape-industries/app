@@ -286,19 +286,13 @@ struct Engine {
 
 #[cfg(feature = "cef")]
 impl Engine {
-    fn drop_closed_pages_and_unused_profiles(&mut self) {
+    fn drop_closed_pages(&mut self) {
         self.pages.retain(|(page, shared)| {
             let stays = shared.open() || (!shared.started() && page.upgrade().is_some());
             if !stays {
                 shared.forget();
             }
             stays
-        });
-        let pages = &self.pages;
-        self.contexts.retain(|profile, _| {
-            pages
-                .iter()
-                .any(|(_, shared)| shared.profile_dir() == *profile)
         });
     }
 }
@@ -426,7 +420,7 @@ fn turn(cx: &mut AsyncApp) -> bool {
     glib::turn();
     cef::do_message_loop_work();
     let pages = ENGINE.with_borrow_mut(|engine| {
-        engine.drop_closed_pages_and_unused_profiles();
+        engine.drop_closed_pages();
         engine.pages.clone()
     });
     let ready = READY.load(Ordering::SeqCst);

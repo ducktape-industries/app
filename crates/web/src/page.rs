@@ -70,10 +70,6 @@ impl Shared {
         self.made.get()
     }
 
-    pub(crate) fn profile_dir(&self) -> PathBuf {
-        crate::profile_dir(&self.profile, self.fenced)
-    }
-
     /// A browser was made and has not closed.
     pub(crate) fn open(&self) -> bool {
         self.made.get() && !self.closed.get()
