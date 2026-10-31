@@ -18,7 +18,7 @@ pub(crate) struct Screen {
     next: Instant,
 }
 
-pub(crate) fn open() -> Result<Screen, Status> {
+pub(crate) fn open(_: &std::sync::Arc<crate::feed::CameraFeed>) -> Result<Screen, Status> {
     let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
     if wayland {
         return Err(Status::NoDevice);

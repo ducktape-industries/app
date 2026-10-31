@@ -564,18 +564,21 @@ impl ViewTree {
             object_fit,
             on_state,
             publish,
+            audio,
             ..
         } = node
         else {
             unreachable!()
         };
+        let audio = audio.as_ref().filter(|_| ducktape_av::SCREEN_SOUND);
+        let sound = audio.is_some();
         let fit = || super::pictures::primitive_object_fit(*object_fit);
         let piece = self.piece(
             ducktape_av::Kind::Screen,
             None,
-            false,
+            sound,
             *on_state,
-            |cx| Opened::Screen(cx.new(|cx| ducktape_av::Camera::screen(fit(), cx))),
+            |cx| Opened::Screen(cx.new(|cx| ducktape_av::Camera::screen(fit(), sound, cx))),
             cx,
         );
         let Opened::Screen(screen) = &piece.opened else {
@@ -589,6 +592,7 @@ impl ViewTree {
             let kind = crate::backend::live::media::PictureKind::Screen;
             self.calls
                 .camera(&path, publish.as_ref(), &screen, live.as_ref(), kind, cx);
+            self.calls.sound(&path, audio, &screen, live.as_ref(), cx);
         }
         let _ = publish;
         Some(screen)
@@ -730,6 +734,7 @@ pub(super) fn told(state: &ducktape_av::State, kind: ducktape_av::Kind) -> wire:
         opens_settings,
         monitor_stopped: state.monitor_stopped,
         track: Default::default(),
+        audio: Default::default(),
     }
 }
 

@@ -129,6 +129,8 @@ pub use backend::{
 #[cfg(feature = "call")]
 pub use backend::{CameraFeed, MicFeed, Picture};
 pub use camera::Camera;
+
+pub const SCREEN_SOUND: bool = cfg!(any(target_os = "macos", target_family = "wasm"));
 pub use meter::Meter;
 #[cfg(feature = "call")]
 pub use meter::Speaking;

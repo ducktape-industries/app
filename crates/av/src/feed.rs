@@ -3,7 +3,7 @@
 //! one go. A backend (backend.rs, in a browser web.rs) fills them.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 
 /// One camera, microphone or speaker: `id` opens it, `name` is shown.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -124,6 +124,57 @@ pub struct CameraFeed {
     /// piece is not drawn.
     pub tap: Mutex<Option<Picture>>,
     pub tapped: AtomicBool,
+    pub sound: Sound,
+}
+
+pub const SOUND_FRAME: usize = 960;
+const SOUND_QUEUE: usize = 50;
+
+#[derive(Default)]
+pub struct Sound {
+    pub wanted: AtomicBool,
+    held: Mutex<Heard>,
+}
+
+#[derive(Default)]
+struct Heard {
+    pending: Vec<f32>,
+    reader: Option<mpsc::SyncSender<Vec<f32>>>,
+}
+
+impl Sound {
+    pub fn hear(&self) -> mpsc::Receiver<Vec<f32>> {
+        let (reader, heard) = mpsc::sync_channel(SOUND_QUEUE);
+        let mut held = self.held.lock().expect("feed sound");
+        held.pending.clear();
+        held.reader = Some(reader);
+        heard
+    }
+
+    #[cfg_attr(
+        not(any(target_os = "macos", target_family = "wasm", test)),
+        allow(dead_code)
+    )]
+    pub(crate) fn push(&self, samples: &[f32]) {
+        let mut held = self.held.lock().expect("feed sound");
+        let Heard { pending, reader } = &mut *held;
+        let Some(tell) = reader.as_ref() else {
+            return;
+        };
+        pending.extend_from_slice(samples);
+        let mut gone = false;
+        while pending.len() >= SOUND_FRAME && !gone {
+            let frame = pending.drain(..SOUND_FRAME).collect();
+            gone = matches!(
+                tell.try_send(frame),
+                Err(mpsc::TrySendError::Disconnected(_))
+            );
+        }
+        if gone {
+            pending.clear();
+            *reader = None;
+        }
+    }
 }
 
 /// What a microphone's thread leaves for its piece, and what it asks.
@@ -262,4 +313,30 @@ pub(crate) fn chime(rate: u32) -> Vec<f32> {
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod sound_tests {
+    use super::{SOUND_FRAME, Sound};
+
+    #[test]
+    fn sound_reaches_its_reader_a_whole_frame_at_a_time() {
+        let sound = Sound::default();
+        sound.push(&[1.0; SOUND_FRAME]);
+        let heard = sound.hear();
+        sound.push(&[0.5; SOUND_FRAME + 10]);
+        assert_eq!(heard.try_recv().map(|frame| frame.len()), Ok(SOUND_FRAME));
+        assert!(heard.try_recv().is_err(), "a part frame waits");
+        sound.push(&[0.25; SOUND_FRAME - 10]);
+        let frame = heard.try_recv().expect("the rest makes a frame");
+        assert_eq!((frame[0], frame[SOUND_FRAME - 1]), (0.5, 0.25));
+    }
+
+    #[test]
+    fn a_reader_gone_lets_the_sound_go() {
+        let sound = Sound::default();
+        drop(sound.hear());
+        sound.push(&[0.0; SOUND_FRAME * 2]);
+        assert!(sound.held.lock().unwrap().reader.is_none());
+    }
 }

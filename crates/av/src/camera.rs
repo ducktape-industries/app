@@ -43,9 +43,10 @@ impl Camera {
         Self::on(feed, fit, cx)
     }
 
-    pub fn screen(fit: ObjectFit, cx: &mut Context<Self>) -> Self {
+    pub fn screen(fit: ObjectFit, sound: bool, cx: &mut Context<Self>) -> Self {
         let feed = Arc::new(CameraFeed::default());
         feed.wanted.store(true, Ordering::Relaxed);
+        feed.sound.wanted.store(sound, Ordering::Relaxed);
         let capture = crate::screen::start(feed.clone(), cx);
         let mut screen = Self::on(feed, fit, cx);
         screen._capture = capture;

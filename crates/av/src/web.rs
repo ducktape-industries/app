@@ -57,7 +57,12 @@ extern "C" {
         ended: &Closure<dyn FnMut()>,
     ) -> Promise;
     #[wasm_bindgen(static_method_of = Cam, js_name = openScreen)]
-    fn open_screen(frame: &Closure<dyn FnMut()>, ended: &Closure<dyn FnMut()>) -> Promise;
+    fn open_screen(
+        frame: &Closure<dyn FnMut()>,
+        ended: &Closure<dyn FnMut()>,
+        with_sound: bool,
+        sound: &Closure<dyn FnMut(Float32Array)>,
+    ) -> Promise;
     #[wasm_bindgen(method, getter)]
     fn label(this: &Cam) -> String;
     #[wasm_bindgen(method)]
@@ -392,6 +397,7 @@ struct CamStream {
     cam: Cam,
     _frame: Closure<dyn FnMut()>,
     _ended: Closure<dyn FnMut()>,
+    _sound: Closure<dyn FnMut(Float32Array)>,
 }
 
 impl Drop for CamStream {
@@ -414,25 +420,35 @@ fn camera_of(feed: &Arc<CameraFeed>) -> Option<Cam> {
 }
 
 pub(crate) fn start_camera(device: Option<String>, feed: Arc<CameraFeed>) {
-    start_cam(feed, move |frame, ended| {
+    start_cam(feed, move |frame, ended, _| {
         Cam::open_camera(device, frame, ended)
     });
 }
 
 pub(crate) fn start_screen(feed: Arc<CameraFeed>) {
-    start_cam(feed, Cam::open_screen);
+    let with_sound = feed.sound.wanted.load(Ordering::Relaxed);
+    start_cam(feed, move |frame, ended, sound| {
+        Cam::open_screen(frame, ended, with_sound, sound)
+    });
 }
 
 fn start_cam(
     feed: Arc<CameraFeed>,
-    open: impl FnOnce(&Closure<dyn FnMut()>, &Closure<dyn FnMut()>) -> Promise + 'static,
+    open: impl FnOnce(
+        &Closure<dyn FnMut()>,
+        &Closure<dyn FnMut()>,
+        &Closure<dyn FnMut(Float32Array)>,
+    ) -> Promise
+    + 'static,
 ) {
     let slot: Rc<RefCell<Option<CamStream>>> = Rc::new(RefCell::new(None));
     spawn_local(async move {
         let (shown, fed, gone) = (slot.clone(), feed.clone(), feed.clone());
         let frame = Closure::new(move || show(&shown, &fed));
         let ended = Closure::new(move || set(&gone.status, Status::Gone(String::new())));
-        let opened = match JsFuture::from(open(&frame, &ended)).await {
+        let heard = feed.clone();
+        let sound = Closure::new(move |samples: Float32Array| heard.sound.push(&samples.to_vec()));
+        let opened = match JsFuture::from(open(&frame, &ended, &sound)).await {
             Ok(opened) => opened,
             Err(error) => return set(&feed.status, refused(&error)),
         };
@@ -443,6 +459,7 @@ fn start_cam(
             cam,
             _frame: frame,
             _ended: ended,
+            _sound: sound,
         };
         match feed.stop.load(Ordering::Relaxed) {
             true => stopped(&feed, stream),

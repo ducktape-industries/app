@@ -27,6 +27,7 @@ pub(in crate::render) struct Publisher {
     output: Option<String>,
     standing: Arc<Mutex<Standing>>,
     told: Standing,
+    sound: Option<Sounding>,
     sends: Sends,
 }
 
@@ -37,6 +38,9 @@ enum Sends {
 
 impl Publisher {
     pub(super) fn adorn(&self, state: &mut wire::MediaState) {
+        if let Some(sound) = &self.sound {
+            state.audio = sound.track_state();
+        }
         let standing = lock(&self.standing);
         state.track = standing.track.clone();
         if standing.unsupported {
@@ -204,6 +208,56 @@ impl Sending {
     }
 }
 
+struct Sounding {
+    track: LiveTrack,
+    heard: std::sync::mpsc::Receiver<Vec<f32>>,
+    sending: Rc<RefCell<Sending>>,
+    encoder: Option<VoiceSender>,
+    told: Standing,
+}
+
+impl Sounding {
+    fn new(track: &LiveTrack, feed: &CameraFeed, live: &HostLive) -> Self {
+        let sending = Rc::new(RefCell::new(Sending {
+            publication: live.publish(track, Mode::Datagram, VOICE_PRIORITY),
+            standing: Arc::default(),
+            numbering: AudioNumbering::default(),
+            up: false,
+        }));
+        let packets = Rc::downgrade(&sending);
+        let encoder = VoiceSender::new(VOICE_BITRATE, move |packet| {
+            if let Some(sending) = packets.upgrade() {
+                sending.borrow_mut().packet(packet);
+            }
+        });
+        Self {
+            track: track.clone(),
+            heard: feed.sound.hear(),
+            sending,
+            encoder: encoder.ok(),
+            told: Standing::default(),
+        }
+    }
+
+    fn moved(&mut self) -> bool {
+        self.sending.borrow_mut().heard();
+        let up = self.sending.borrow().up;
+        while let Ok(frame) = self.heard.try_recv() {
+            if let (Some(encoder), true) = (&self.encoder, up) {
+                let _ = encoder.encode(&frame);
+            }
+        }
+        let now = lock(&self.sending.borrow().standing).clone();
+        let moved = now != self.told;
+        self.told = now;
+        moved
+    }
+
+    fn track_state(&self) -> wire::TrackState {
+        lock(&self.sending.borrow().standing).track.clone()
+    }
+}
+
 impl Voicing {
     fn mute(this: &Rc<RefCell<Self>>, muted: bool) {
         let mut held = this.borrow_mut();
@@ -336,10 +390,30 @@ impl Calls {
             output: None,
             standing,
             told: Standing::default(),
+            sound: None,
             sends: Sends::Picture(Rc::new(RefCell::new(picturing))),
         };
         self.publishers.insert(path.clone(), publisher);
         self.ensure_poll(cx);
+    }
+
+    pub(in crate::render) fn sound(
+        &mut self,
+        path: &AuthoredPath,
+        audio: Option<&LiveTrack>,
+        screen: &Entity<ducktape_av::Camera>,
+        live: Option<&HostLive>,
+        cx: &mut Context<ViewTree>,
+    ) {
+        let Some(publisher) = self.publishers.get_mut(path) else {
+            return;
+        };
+        if publisher.sound.as_ref().map(|sound| &sound.track) == audio {
+            return;
+        }
+        publisher.sound = audio
+            .zip(live)
+            .map(|(audio, live)| Sounding::new(audio, screen.read(cx).feed(), live));
     }
 
     pub(in crate::render) fn microphone(
@@ -412,6 +486,7 @@ impl Calls {
             output: output.clone(),
             standing,
             told: Standing::default(),
+            sound: None,
             sends: Sends::Voice(voicing),
         };
         self.publishers.insert(path.clone(), publisher);
@@ -510,8 +585,9 @@ impl ViewTree {
                     }
                 }
             }
+            let sound = publisher.sound.as_mut().is_some_and(Sounding::moved);
             let standing = lock(&publisher.standing).clone();
-            if standing == publisher.told {
+            if standing == publisher.told && !sound {
                 continue;
             }
             publisher.told = standing;

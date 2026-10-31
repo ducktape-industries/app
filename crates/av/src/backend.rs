@@ -175,7 +175,7 @@ pub(crate) fn start_screen(feed: Arc<CameraFeed>) {
     use crate::x11::open;
     let spawned = std::thread::Builder::new()
         .name("av-screen".into())
-        .spawn(move || match open() {
+        .spawn(move || match open(&feed) {
             Ok(screen) => stream(screen, &feed),
             Err(status) => set(&feed.status, status),
         });

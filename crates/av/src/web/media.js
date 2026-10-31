@@ -142,13 +142,26 @@ export class Cam {
     return Cam.playing(stream, frame, ended);
   }
 
-  static async openScreen(frame, ended) {
+  static async openScreen(frame, ended, withSound, sound) {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
       throw new DOMException("This browser shares no screen.", "NotFoundError");
     }
-    const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+    const stream = await navigator.mediaDevices.getDisplayMedia({
+      video: true,
+      audio: withSound && { restrictOwnAudio: true },
+      systemAudio: "exclude",
+    });
     const cam = await Cam.playing(stream, frame, ended);
     cam.fit = true;
+    const heard = stream.getAudioTracks()[0];
+    if (heard) {
+      const context = audio();
+      await tap(context);
+      cam.sound = context.createMediaStreamSource(new MediaStream([heard]));
+      cam.tap = new AudioWorkletNode(context, "ducktape-tap", { numberOfOutputs: 0 });
+      cam.tap.port.onmessage = (event) => sound(event.data);
+      cam.sound.connect(cam.tap);
+    }
     return cam;
   }
 
@@ -173,6 +186,8 @@ export class Cam {
     this.encoders = new Set();
     this.fit = false;
     this.open = true;
+    this.sound = null;
+    this.tap = null;
     const next = () => {
       if (!this.open) return;
       this.encoders.forEach((encoder) => encoder.offer(this.video));
@@ -196,6 +211,10 @@ export class Cam {
 
   close() {
     this.open = false;
+    if (this.tap) {
+      this.tap.port.onmessage = null;
+      this.sound.disconnect();
+    }
     this.encoders.forEach((encoder) => encoder.close());
     this.stream.getTracks().forEach((track) => track.stop());
     this.video.srcObject = null;

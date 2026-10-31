@@ -161,7 +161,7 @@ mod inner {
     };
     use crate::backend::live::{Data, Mode, Object, Pushed, Start};
     use crate::runtime::{HostLive, HostPublication, Subscribed, TrackHeard};
-    use ducktape_av::codec::{AudioEncoder, VideoDecoder, VideoEncoder};
+    use ducktape_av::codec::{AudioEncoder, FRAME, VideoDecoder, VideoEncoder};
     use ducktape_av::{CameraFeed, MicFeed, Speaking, Status, voice};
     use view_wire::methods::LiveTrack;
 
@@ -175,6 +175,29 @@ mod inner {
         told: Standing,
         muted: Arc<AtomicBool>,
         stop: Arc<AtomicBool>,
+        sound: Option<Sounding>,
+    }
+
+    struct Sounding {
+        track: LiveTrack,
+        standing: Arc<Mutex<Standing>>,
+        told: Standing,
+        stop: Arc<AtomicBool>,
+    }
+
+    impl Drop for Sounding {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::Relaxed);
+        }
+    }
+
+    impl Sounding {
+        fn moved(&mut self) -> bool {
+            let now = lock(&self.standing).clone();
+            let moved = now != self.told;
+            self.told = now;
+            moved
+        }
     }
 
     impl Drop for Publisher {
@@ -185,6 +208,9 @@ mod inner {
 
     impl Publisher {
         pub(super) fn adorn(&self, state: &mut wire::MediaState) {
+            if let Some(sound) = &self.sound {
+                state.audio = lock(&sound.standing).track.clone();
+            }
             let standing = lock(&self.standing);
             state.track = standing.track.clone();
             if standing.unsupported {
@@ -254,6 +280,39 @@ mod inner {
             });
             self.publishers.insert(path.clone(), publisher);
             self.ensure_poll(cx);
+        }
+
+        pub(in crate::render) fn sound(
+            &mut self,
+            path: &AuthoredPath,
+            audio: Option<&LiveTrack>,
+            screen: &Entity<ducktape_av::Camera>,
+            live: Option<&HostLive>,
+            cx: &mut Context<ViewTree>,
+        ) {
+            let Some(publisher) = self.publishers.get_mut(path) else {
+                return;
+            };
+            if publisher.sound.as_ref().map(|sound| &sound.track) == audio {
+                return;
+            }
+            publisher.sound = None;
+            let (Some(audio), Some(live)) = (audio, live) else {
+                return;
+            };
+            let sound = Sounding {
+                track: audio.clone(),
+                standing: Arc::default(),
+                told: Standing::default(),
+                stop: Arc::new(AtomicBool::new(false)),
+            };
+            let heard = screen.read(cx).feed().sound.hear();
+            let publication = live.publish(audio, Mode::Datagram, VOICE_PRIORITY);
+            let (standing, stop) = (sound.standing.clone(), sound.stop.clone());
+            spawn("call-sound", move || {
+                publish_sound(heard, publication, standing, stop);
+            });
+            publisher.sound = Some(sound);
         }
 
         pub(in crate::render) fn microphone(
@@ -343,6 +402,7 @@ mod inner {
                 told: Standing::default(),
                 muted: Arc::new(AtomicBool::new(false)),
                 stop: Arc::new(AtomicBool::new(false)),
+                sound: None,
             }
         }
     }
@@ -415,7 +475,8 @@ mod inner {
             let mut events = Vec::new();
             for (path, publisher) in &mut self.calls.publishers {
                 let standing = lock(&publisher.standing).clone();
-                if standing == publisher.told {
+                let sound = publisher.sound.as_mut().is_some_and(Sounding::moved);
+                if standing == publisher.told && !sound {
                     continue;
                 }
                 publisher.told = standing;
@@ -797,6 +858,52 @@ mod inner {
                     }
                 },
                 Pushed::Closed => break,
+            }
+        }
+    }
+
+    fn publish_sound(
+        heard: std::sync::mpsc::Receiver<Vec<f32>>,
+        mut publication: HostPublication,
+        standing: Arc<Mutex<Standing>>,
+        stop: Arc<AtomicBool>,
+    ) {
+        let mut encoder = AudioEncoder::new(VOICE_BITRATE).ok();
+        let mut numbering = AudioNumbering::default();
+        let mut up = false;
+        while !stop.load(Ordering::Relaxed) {
+            while let Some(told) = publication.heard() {
+                up = matches!(told, TrackHeard::Up { .. });
+                lock(&standing).track = told;
+            }
+            let frame = match heard.recv_timeout(MIC_WAIT) {
+                Ok(frame) => frame,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            };
+            let (Some(encoder), true, Ok(pcm)) = (
+                &mut encoder,
+                up,
+                <&[f32; FRAME]>::try_from(frame.as_slice()),
+            ) else {
+                continue;
+            };
+            let body = match encoder.encode(pcm) {
+                Ok(body) => body,
+                Err(error) => {
+                    tracing::warn!(target: "ducktape::call", %error, "a sound frame did not encode");
+                    continue;
+                }
+            };
+            let (group, object) = numbering.next();
+            let pushed = publication.push(Object {
+                group,
+                object,
+                body,
+                end: false,
+            });
+            if matches!(pushed, Pushed::Closed) {
+                break;
             }
         }
     }

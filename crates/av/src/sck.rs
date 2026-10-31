@@ -1,6 +1,7 @@
 //! macOS: the main display through a ScreenCaptureKit stream of ours, as a shared screen's
-//! pictures: at most SCREEN_FPS a second, at the display's size in points, and Gone when the
-//! system stops the stream.
+//! pictures, at most SCREEN_FPS a second at the display's size in points, and when asked the
+//! sound the Mac plays, none of ours; Gone when the system stops the stream.
+use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
@@ -9,7 +10,7 @@ use block2::RcBlock;
 use dispatch2::{DispatchQueue, DispatchRetained};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, NSObjectProtocol, ProtocolObject};
-use objc2::{AllocAnyThread, DefinedClass, define_class, msg_send};
+use objc2::{AllocAnyThread, DefinedClass, define_class, msg_send, sel};
 use objc2_core_media::{CMSampleBuffer, CMTime, CMTimeFlags};
 use objc2_core_video::kCVPixelFormatType_32BGRA;
 use objc2_foundation::{NSArray, NSError, NSObject};
@@ -19,6 +20,7 @@ use objc2_screen_capture_kit::{
 };
 
 use crate::backend::{Got, Source, Status};
+use crate::feed::CameraFeed;
 use crate::screen::SCREEN_FPS;
 
 #[link(name = "CoreGraphics", kind = "framework")]
@@ -26,9 +28,24 @@ unsafe extern "C" {
     fn CGMainDisplayID() -> u32;
 }
 
+#[link(name = "CoreMedia", kind = "framework")]
+unsafe extern "C" {
+    fn CMSampleBufferGetDataBuffer(buffer: &CMSampleBuffer) -> *mut c_void;
+    fn CMBlockBufferGetDataLength(block: *mut c_void) -> usize;
+    fn CMBlockBufferCopyDataBytes(
+        block: *mut c_void,
+        offset: usize,
+        length: usize,
+        into: *mut c_void,
+    ) -> i32;
+}
+
+const SOUND_RATE: isize = 48_000;
+
 struct Frames {
     tell: mpsc::Sender<Result<Got, Status>>,
     wanted: Arc<AtomicBool>,
+    sound: Option<Arc<CameraFeed>>,
 }
 
 define_class!(
@@ -43,7 +60,17 @@ define_class!(
     unsafe impl SCStreamOutput for Output {
         #[unsafe(method(stream:didOutputSampleBuffer:ofType:))]
         fn frame(&self, _: &SCStream, buffer: &CMSampleBuffer, kind: SCStreamOutputType) {
-            let Frames { tell, wanted } = self.ivars();
+            let Frames {
+                tell,
+                wanted,
+                sound,
+            } = self.ivars();
+            if kind == SCStreamOutputType::Audio {
+                if let Some(feed) = sound {
+                    heard(feed, buffer);
+                }
+                return;
+            }
             if kind != SCStreamOutputType::Screen {
                 return;
             }
@@ -71,6 +98,24 @@ impl Output {
         let this = Self::alloc().set_ivars(frames);
         // SAFETY: NSObject's init
         unsafe { msg_send![super(this), init] }
+    }
+}
+
+fn heard(feed: &CameraFeed, buffer: &CMSampleBuffer) {
+    // SAFETY: the block the system lends with this buffer, not retained, read while the buffer is
+    let block = unsafe { CMSampleBufferGetDataBuffer(buffer) };
+    if block.is_null() {
+        return;
+    }
+    // SAFETY: as above
+    let length = unsafe { CMBlockBufferGetDataLength(block) };
+    let mut samples = vec![0f32; length / size_of::<f32>()];
+    let bytes = samples.len() * size_of::<f32>();
+    // SAFETY: as above, into `samples`, which holds `bytes`
+    let copied =
+        unsafe { CMBlockBufferCopyDataBytes(block, 0, bytes, samples.as_mut_ptr().cast()) };
+    if copied == 0 {
+        feed.sound.push(&samples);
     }
 }
 
@@ -117,7 +162,7 @@ pub(crate) struct Screen {
     _queue: DispatchRetained<DispatchQueue>,
 }
 
-pub(crate) fn open() -> Result<Screen, Status> {
+pub(crate) fn open(feed: &Arc<CameraFeed>) -> Result<Screen, Status> {
     if AnyClass::get(c"SCStream").is_none() {
         return Err(Status::NoDevice);
     }
@@ -127,9 +172,16 @@ pub(crate) fn open() -> Result<Screen, Status> {
     let display = main_display()?;
     let (tell, frames) = mpsc::channel();
     let wanted = Arc::new(AtomicBool::new(false));
+    let sound = feed
+        .sound
+        .wanted
+        .load(Ordering::Relaxed)
+        .then(|| feed.clone());
+    let asked = sound.is_some();
     let output = Output::new(Frames {
         tell,
         wanted: wanted.clone(),
+        sound,
     });
     let queue = DispatchQueue::new("industries.ducktape.screen", None);
     let failed =
@@ -151,6 +203,13 @@ pub(crate) fn open() -> Result<Screen, Status> {
             flags: CMTimeFlags::Valid,
             epoch: 0,
         });
+        let hears = asked && configuration.respondsToSelector(sel!(setCapturesAudio:));
+        if hears {
+            configuration.setCapturesAudio(true);
+            configuration.setExcludesCurrentProcessAudio(true);
+            configuration.setSampleRate(SOUND_RATE);
+            configuration.setChannelCount(1);
+        }
         let stream = SCStream::initWithFilter_configuration_delegate(
             SCStream::alloc(),
             &filter,
@@ -164,6 +223,15 @@ pub(crate) fn open() -> Result<Screen, Status> {
                 Some(&queue),
             )
             .map_err(failed)?;
+        if hears {
+            stream
+                .addStreamOutput_type_sampleHandlerQueue_error(
+                    ProtocolObject::from_ref(&*output),
+                    SCStreamOutputType::Audio,
+                    Some(&queue),
+                )
+                .map_err(failed)?;
+        }
         stream
     };
     let (started, start) = mpsc::channel();
