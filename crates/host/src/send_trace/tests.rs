@@ -46,7 +46,7 @@ const KEY: Key = Key::View {
 fn a_submission_receipt_links_the_request_and_frame_without_its_output() {
     let ((), log) = capture(|| {
         let mut requests = Requests::default();
-        requests.request(KEY, 3, 41, "op.submit");
+        requests.request(KEY, 3, 41, "op.submit", &[]);
         let reply = methods::Submitted::Applied {
             frame: [9; 32],
             until: noded_client::wire::ANCHOR_WINDOW,
@@ -81,7 +81,7 @@ fn a_refused_prediction_is_distinct_from_a_lost_submission_answer() {
     assert_eq!(doubt.outcome, "unknown");
     let ((), log) = capture(|| {
         let mut requests = Requests::default();
-        requests.request(KEY, 3, 41, "op.submit");
+        requests.request(KEY, 3, 41, "op.submit", &[]);
         let refusal = methods::Submitted::Refused {
             frame: [1; 32],
             until: noded_client::wire::ANCHOR_WINDOW,
@@ -96,7 +96,7 @@ fn a_refused_prediction_is_distinct_from_a_lost_submission_answer() {
 #[test]
 fn streaming_replies_keep_their_request_until_completion_or_cancellation() {
     let mut requests = Requests::default();
-    requests.request(KEY, 3, 41, "program.changes");
+    requests.request(KEY, 3, 41, "program.changes", &[]);
     let reply = Some(methods::Change {
         height: 19,
         keys: vec![b"private key".to_vec()],
@@ -107,7 +107,7 @@ fn streaming_replies_keep_their_request_until_completion_or_cancellation() {
     assert!(requests.calls.contains_key(&41));
     requests.cancel(41);
     assert!(requests.calls.is_empty());
-    requests.request(KEY, 4, 41, "chain.heads");
+    requests.request(KEY, 4, 41, "chain.heads", &[]);
     let reply = methods::Head {
         height: 20,
         time: 1000,
@@ -123,15 +123,35 @@ fn streaming_replies_keep_their_request_until_completion_or_cancellation() {
 fn program_replies_are_opaque_and_unknown_method_names_are_not_logged() {
     let ((), log) = capture(|| {
         let mut requests = Requests::default();
-        requests.request(KEY, 3, 41, "program.query");
+        requests.request(KEY, 3, 41, "program.query", &[]);
         requests.reply(41, &Ok(b"private message text".to_vec()), true);
-        requests.request(KEY, 3, 42, "private unknown method");
+        requests.request(KEY, 3, 42, "private unknown method", &[]);
         requests.reply(42, &Ok(b"more private text".to_vec()), true);
         assert!(requests.calls.is_empty());
     });
     assert!(log.contains("request_id=41"));
     assert!(!log.contains("private"));
     assert!(!log.contains("request_id=42"));
+}
+
+#[test]
+fn a_read_names_its_program_and_ask_and_a_watch_whether_it_moved() {
+    let call = methods::Call {
+        target: "chat".into(),
+        body: vec![23, 7, 7],
+    };
+    let ((), log) = capture(|| {
+        let mut requests = Requests::default();
+        requests.request(KEY, 3, 41, "program.watch", &methods::encode(&call));
+        requests.reply(41, &Ok(vec![1, 9, 9, 9]), false);
+        requests.reply(41, &Ok(vec![0]), false);
+        let files = methods::encode(&"files".to_owned());
+        requests.request(KEY, 3, 42, "program.changes", &files);
+    });
+    assert!(log.contains("program=Some(\"chat\") ask=Some(23)"), "{log}");
+    assert!(log.contains("bytes=Some(4) moved=Some(false)"), "{log}");
+    assert!(log.contains("bytes=Some(1) moved=Some(true)"), "{log}");
+    assert!(log.contains("program=Some(\"files\")"), "{log}");
 }
 
 #[test]

@@ -31,9 +31,10 @@ impl Replies {
         revision: u64,
         id: u64,
         kind: &str,
+        payload: &[u8],
     ) {
         if let Some(mut trace) = self.trace() {
-            trace.request(key, revision, id, kind);
+            trace.request(key, revision, id, kind, payload);
         }
     }
 

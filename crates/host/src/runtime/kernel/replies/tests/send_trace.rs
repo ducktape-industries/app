@@ -21,7 +21,7 @@ fn a_preconfirmation_is_traced_when_queued_before_the_view_drains_it() {
             trace: Some(Mutex::default()),
             ..Default::default()
         };
-        replies.trace_request(KEY, 3, 41, "op.submit");
+        replies.trace_request(KEY, 3, 41, "op.submit", &[]);
         assert!(replies.answer(&Claim::default(), 41, receipt(), true));
         assert_eq!(replies.events.lock().unwrap().len(), 1);
     });
@@ -37,8 +37,8 @@ fn batched_and_unclaimed_answers_have_the_same_capture_boundary() {
             trace: Some(Mutex::default()),
             ..Default::default()
         };
-        replies.trace_request(KEY, 3, 41, "op.submit");
-        replies.trace_request(KEY, 3, 42, "op.submit");
+        replies.trace_request(KEY, 3, 41, "op.submit", &[]);
+        replies.trace_request(KEY, 3, 42, "op.submit", &[]);
         let claim = Claim::default();
         assert_eq!(replies.items([(&claim, 41, receipt(), true)]), [true]);
         replies.item(42, receipt(), true);
@@ -60,7 +60,7 @@ fn a_disabled_reply_queue_keeps_its_answers_and_emits_no_capture() {
             trace: None,
             ..Default::default()
         };
-        replies.trace_request(KEY, 3, 41, "op.submit");
+        replies.trace_request(KEY, 3, 41, "op.submit", &[]);
         replies.item(41, receipt(), true);
         let mut events = Vec::new();
         assert_eq!(replies.drain_into(&mut events), 1);

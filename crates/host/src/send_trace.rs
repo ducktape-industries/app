@@ -89,10 +89,11 @@ pub(crate) struct Requests {
 }
 
 impl Requests {
-    pub(crate) fn request(&mut self, key: Key, revision: u64, id: u64, kind: &str) {
+    pub(crate) fn request(&mut self, key: Key, revision: u64, id: u64, kind: &str, payload: &[u8]) {
         let Some(kind) = Kind::of(kind) else {
             return;
         };
+        let (program, ask) = asked(kind, payload);
         self.calls.insert(
             id,
             Call {
@@ -109,6 +110,8 @@ impl Requests {
             revision,
             request_id = id,
             ?kind,
+            ?program,
+            ?ask,
         );
     }
 
@@ -150,6 +153,8 @@ impl Requests {
             outcome = details.outcome,
             frame_id = ?details.frame,
             height = ?details.height,
+            bytes = ?details.bytes,
+            moved = ?details.moved,
             done,
         );
     }
@@ -160,6 +165,19 @@ struct Details {
     outcome: &'static str,
     frame: Option<String>,
     height: Option<u64>,
+    bytes: Option<usize>,
+    moved: Option<bool>,
+}
+
+fn asked(kind: Kind, payload: &[u8]) -> (Option<String>, Option<u8>) {
+    match kind {
+        Kind::Query | Kind::Watch => match methods::decode::<methods::Call>(payload) {
+            Ok(call) => (Some(call.target), call.body.first().copied()),
+            Err(_) => (None, None),
+        },
+        Kind::Changes => (methods::decode::<String>(payload).ok(), None),
+        Kind::Submit | Kind::Heads | Kind::Id => (None, None),
+    }
 }
 
 fn details(kind: Kind, result: &Result<Vec<u8>, view_wire::Error>) -> Details {
@@ -168,6 +186,8 @@ fn details(kind: Kind, result: &Result<Vec<u8>, view_wire::Error>) -> Details {
         outcome: "ok",
         frame: None,
         height: None,
+        bytes: None,
+        moved: None,
     };
     let Ok(bytes) = result else {
         details.outcome = "error";
@@ -188,7 +208,16 @@ fn details(kind: Kind, result: &Result<Vec<u8>, view_wire::Error>) -> Details {
                 .map(|change| change.height);
             details
         }
-        Kind::Query | Kind::Watch | Kind::Id => details,
+        Kind::Query => {
+            details.bytes = Some(bytes.len());
+            details
+        }
+        Kind::Watch => {
+            details.bytes = Some(bytes.len());
+            details.moved = Some(bytes.first() == Some(&0));
+            details
+        }
+        Kind::Id => details,
     }
 }
 
@@ -198,6 +227,8 @@ fn submission(bytes: &[u8]) -> Details {
         outcome: "unread",
         frame: None,
         height: None,
+        bytes: None,
+        moved: None,
     };
     let Ok(submitted) = methods::decode::<methods::Submitted>(bytes) else {
         return details;

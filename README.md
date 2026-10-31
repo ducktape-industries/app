@@ -58,6 +58,11 @@ only the input kind and handler route, never typed characters or field text.
 `preconfirmation` adds the submitted `frame_id` and whether the node predicted
 applied or refused; `submission_in_doubt` is not a preconfirmation. Heads and
 program-change replies carry their confirmed block `height` when decoded.
+A `program.query` or `program.watch` request names its `program` and `ask`, the
+index of its variant in that program's `Query` enum, and a `program.changes`
+request names its `program`. Their replies carry the answer's size in `bytes`,
+and a watch's says whether it `moved` (the node asked for a read in place of an
+answer). Neither carries what was asked or answered.
 Program-query and watch answers stay opaque, with no payload or message text
 in the capture.
 

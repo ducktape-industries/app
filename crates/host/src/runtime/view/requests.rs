@@ -210,8 +210,13 @@ impl View {
     /// only this side has — `host.widget`, `host.session` answered from the
     /// props the app holds, `host.log` — and anything else is refused.
     pub fn answer(&mut self, request: wire::Request, props: &Option<Vec<u8>>) {
-        self.replies
-            .trace_request(self.perf_key(), self.frame_rev, request.id, &request.kind);
+        self.replies.trace_request(
+            self.perf_key(),
+            self.frame_rev,
+            request.id,
+            &request.kind,
+            &request.payload,
+        );
         let wire::Request { id, kind, payload } = request;
         let Some((capability, operation)) = Capability::of_kind(&kind) else {
             self.refuse(
