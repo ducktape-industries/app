@@ -75,6 +75,7 @@ pub(in crate::shell) fn chrome_inset(layout: crate::backend::Layout, sidebar: f3
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Row {
+    Group(&'static str),
     Program(&'static str),
     Window(u64),
 }
@@ -1046,6 +1047,7 @@ mod tests {
                 label: "Folded".into(),
                 icon: icon.into(),
                 tint: view_wire::manifest::Tint::None,
+                group: None,
                 description: String::new(),
                 note: None,
                 empty: false,

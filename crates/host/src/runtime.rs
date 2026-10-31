@@ -297,6 +297,7 @@ pub struct Listing {
     pub name: String,
     pub icon: String,
     pub tint: Tint,
+    pub group: Option<String>,
     pub description: String,
     pub min_width: u32,
     pub width: Option<u32>,
@@ -318,6 +319,7 @@ fn manifest_of(bytes: &[u8]) -> Listing {
             width: manifest.width,
             capabilities: manifest.capabilities,
             hosts: view_wire::manifest::read_hosts(bytes),
+            group: view_wire::manifest::read_group(bytes),
             wire: manifest.wire_id,
         })
         .unwrap_or_default()
@@ -335,6 +337,7 @@ pub fn listing(program: &str) -> Option<Listing> {
                 name: $held.name.clone(),
                 icon: $held.icon.clone(),
                 tint: $held.tint,
+                group: $held.group.clone(),
                 description: $held.description.clone(),
                 min_width: $held.min_width,
                 width: $held.width,
@@ -587,6 +590,17 @@ pub fn seat_listed_for_test(program: &'static str, name: &str, compiling: bool) 
             false => Slot::Listed(listing),
         },
     );
+}
+
+/// `program`'s seat with its manifest read: named `name`, in `group`.
+#[cfg(any(test, feature = "test-support"))]
+pub fn seat_grouped_for_test(program: &'static str, name: &str, group: &str) {
+    let listing = Box::new(Listing {
+        name: name.into(),
+        group: Some(group.into()),
+        ..Default::default()
+    });
+    seat_slot_for_test(program, Slot::Listed(listing));
 }
 
 /// `program`'s seat holding the network's word that it ships no view.

@@ -561,6 +561,7 @@ pub struct RailRow {
     /// phone's Home (the desktop rail draws none). `Tint::None` until the
     /// manifest is read, and for a view that declares none.
     pub tint: Tint,
+    pub group: Option<String>,
     /// The manifest's description (Home's tile and product page); empty
     /// until the manifest is read.
     pub description: String,
@@ -678,11 +679,18 @@ impl Roster {
                     ),
                     _ => Default::default(),
                 };
+                let group = match seat.as_ref().map(|seat| &seat.slot) {
+                    Some(Slot::Ready(view)) => view.group.clone(),
+                    Some(Slot::Compiled(view)) => view.group.clone(),
+                    Some(Slot::Listed(listing) | Slot::Compiling(listing)) => listing.group.clone(),
+                    _ => None,
+                };
                 RailRow {
                     program,
                     label,
                     icon,
                     tint,
+                    group,
                     description,
                     note,
                     empty,
@@ -1044,6 +1052,7 @@ mod local_link_tests {
             label: "Preferences".into(),
             icon: String::new(),
             tint: Tint::None,
+            group: None,
             description: String::new(),
             note: None,
             empty: false,
@@ -1085,6 +1094,7 @@ mod local_link_tests {
             label: "Preferences".into(),
             icon: String::new(),
             tint: Tint::None,
+            group: None,
             description: String::new(),
             note: None,
             empty: false,
@@ -1105,6 +1115,7 @@ mod local_link_tests {
             label: "Shown".into(),
             icon: String::new(),
             tint: Tint::None,
+            group: None,
             description: String::new(),
             note: Some("Loading"),
             empty: false,
@@ -1151,6 +1162,7 @@ mod local_link_tests {
             label: "Preferences".into(),
             icon: String::new(),
             tint: Tint::None,
+            group: None,
             description: String::new(),
             note: None,
             empty: false,
@@ -1187,6 +1199,7 @@ mod local_link_tests {
             label: "Preferences".into(),
             icon: String::new(),
             tint: Tint::None,
+            group: None,
             description: String::new(),
             note: None,
             empty: false,

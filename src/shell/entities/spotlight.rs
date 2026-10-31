@@ -77,7 +77,7 @@ impl SpotlightState {
                 row(
                     "Programs",
                     listed.label.clone(),
-                    "Open".into(),
+                    listed.group.clone().unwrap_or_else(|| "Open".into()),
                     Spot::Open(listed.program),
                 )
             })

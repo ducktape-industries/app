@@ -34,6 +34,7 @@ mod about;
 mod account;
 mod approve;
 mod debug;
+mod group;
 mod home;
 mod join;
 mod look;
@@ -551,6 +552,7 @@ enum Page {
     Root(Tab),
     Program(&'static str, u64),
     About(&'static str),
+    Group(&'static str),
 }
 
 impl Page {
@@ -570,13 +572,16 @@ impl Page {
             Page::About(program) => {
                 format!("screen::about/{}", ducktape_host::runtime::slug(program)).into()
             }
+            Page::Group(group) => {
+                format!("screen::group/{}", ducktape_host::runtime::slug(group)).into()
+            }
         }
     }
 
     fn instance(self) -> Option<u64> {
         match self {
             Page::Program(_, instance) => Some(instance),
-            Page::Root(_) | Page::About(_) => None,
+            Page::Root(_) | Page::About(_) | Page::Group(_) => None,
         }
     }
 
@@ -590,7 +595,7 @@ impl Page {
 
     /// One of the shell's own pages, pushed over the stack.
     fn pushed(self) -> bool {
-        matches!(self, Page::About(_))
+        matches!(self, Page::About(_) | Page::Group(_))
     }
 }
 
@@ -922,6 +927,10 @@ impl Root {
         self.push_page(Page::About(program), cx);
     }
 
+    fn show_group(&mut self, group: &'static str, cx: &mut Context<Self>) {
+        self.push_page(Page::Group(group), cx);
+    }
+
     /// Where this phone's key is kept, read from the store for the keyring
     /// in hand when it is not the one last read (Expo reads it once per
     /// keyring); none with no keyring.
@@ -1011,6 +1020,9 @@ impl Root {
     fn page(&self, cx: &App) -> Page {
         let listed = |page: &&Page| match page {
             Page::About(program) => home::row_of(&self.shared, program, cx).is_some(),
+            Page::Group(group) => home::listed(&self.shared, cx)
+                .iter()
+                .any(|row| row.group.as_deref() == Some(*group)),
             _ => true,
         };
         if let Some(&page) = self.pages.last().filter(listed) {
@@ -2162,6 +2174,16 @@ impl Root {
                     about::page(&row, listing, palette, cx)
                 });
                 let body = safe().flex().flex_col().pb(edges.bottom).children(page);
+                (layer.child(body), edges.bottom + px(look::gap::LG))
+            }
+            Page::Group(group) => {
+                let members: Vec<_> = home::listed(&self.shared, cx)
+                    .into_iter()
+                    .filter(|row| row.group.as_deref() == Some(group) && !row.pending)
+                    .collect();
+                let badges = self.shared.rail.read(cx).badges().clone();
+                let page = group::page(group, &members, &badges, palette, window, cx);
+                let body = safe().flex().flex_col().pb(edges.bottom).child(page);
                 (layer.child(body), edges.bottom + px(look::gap::LG))
             }
             Page::Program(program, instance) => {
@@ -3561,6 +3583,48 @@ mod tests {
             Some(TAPPED),
             "the tap did not open the program at lift"
         );
+    }
+
+    /// A view group is one tile on Home, in its first view's place; it opens
+    /// a page of the group's views, each opening its view, and Back leaves
+    /// the page for Home.
+    #[gpui_kit::test]
+    fn a_group_is_one_tile_on_home_that_opens_a_page_of_its_views(cx: &mut TestAppContext) {
+        use ducktape_host::runtime::{seat_grouped_for_test, seat_listed_for_test};
+        let (root, stack, cx) = phone(cx);
+        let shared = root.read_with(cx, |root, _| root.shared.clone());
+        let (nodes, chat, compute) = (
+            "phone-group-nodes",
+            "phone-group-chat",
+            "phone-group-compute",
+        );
+        seat_grouped_for_test(nodes, "Nodes", "Monitor");
+        seat_listed_for_test(chat, "Chat", false);
+        seat_grouped_for_test(compute, "Compute", "Monitor");
+        shared.rail.update(cx, |rail, cx| {
+            rail.read_off(Roster::listing(&[nodes, chat, compute]), cx)
+        });
+        run_out(cx);
+        let group: &'static str =
+            format!("home/group/{}", ducktape_host::runtime::slug("Monitor")).leak();
+        assert!(cx.debug_bounds("home/phone-group-chat").is_some());
+        assert!(
+            cx.debug_bounds("home/phone-group-nodes").is_none(),
+            "a grouped view's own tile on Home"
+        );
+        click(group, cx);
+        assert!(cx.debug_bounds("group/phone-group-nodes").is_some());
+        assert!(cx.debug_bounds("group/phone-group-compute").is_some());
+        assert!(cx.debug_bounds("group/phone-group-chat").is_none());
+        root.update(cx, |root, cx| root.back(cx));
+        run_out(cx);
+        assert!(
+            cx.debug_bounds(group).is_some(),
+            "Back left the group for Home"
+        );
+        click(group, cx);
+        click("group/phone-group-compute", cx);
+        assert_eq!(top(&stack, cx), Some(compute));
     }
 
     /// Home over a roster read: while the programs' bytes are read the

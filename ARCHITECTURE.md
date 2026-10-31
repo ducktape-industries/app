@@ -1004,7 +1004,14 @@ House words, and where one word means several things.
   `ui/layout.rs`. `split` adds a pane.
 - **rail / RailRow** — the roster-ordered program list the menu bar shows
   as tabs and the sidebar as rows, each program's windows under it (the
-  desk's, then its pop-outs')
+  desk's, then its pop-outs'). A view whose manifest names a group
+  (`RailRow::group`, view-wire's `manifest::group`) is listed in the
+  sidebar under that group's row (`rail-group/<group>`), which opens and
+  closes on a click and is kept closed in prefs.json (`closed_groups`); a
+  closed group still lists its views with a window open. A phone's Home
+  shows the group as one tile opening a page of its views (`Page::Group`,
+  `crates/phone/src/shell/group.rs`), and Search names a grouped view's
+  group beside it
   (`Roster::rail`, read into `entities::Rail` once per change the roster's
   channel reports). The name is from an older side rail and survives in
   AX ids (`rail/<program>`, `rail/<program>/<instance>`, `rail-search`) that

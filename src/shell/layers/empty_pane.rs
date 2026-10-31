@@ -656,6 +656,7 @@ mod tests {
             label: label.into(),
             icon: String::new(),
             tint: view_wire::manifest::Tint::None,
+            group: None,
             description: String::new(),
             note: None,
             empty,

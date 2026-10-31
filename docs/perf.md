@@ -385,8 +385,8 @@ person sees in what the view may do: they tell one view about every other.
 - `perf.record` (`()` → `bool`) holds the counters on while the view holds
   the subscription (`perf::watch`, a `Watching` in `View::record_holds`):
   the switch is on while `perf::switch` says so or any hold is held, and a
-  view's holds go with its cancel or with the view. Monitor's This app page
-  holds it while shown, so its figures need neither `DUCKTAPE_PERF=1` nor
+  view's holds go with its cancel or with the view. The This app view
+  (programs-lab `this-app-view`) holds it while open, so its figures need neither `DUCKTAPE_PERF=1` nor
   Debug mode.
 
 ### 3.5 Deep dives (dev only)

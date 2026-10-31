@@ -769,6 +769,7 @@ fn an_old_manifest_naming_targets_still_loads() {
             name: "Old".into(),
             icon: String::new(),
             tint: view_wire::manifest::Tint::Teal,
+            group: None,
             description: "From before.".into(),
             min_width: 480,
             width: None,
@@ -777,6 +778,17 @@ fn an_old_manifest_naming_targets_still_loads() {
             wire: "0123abcd".into(),
         }
     );
+}
+
+#[test]
+fn a_manifest_names_the_group_the_app_lists_it_in() {
+    let text = "ducktape.view.manifest\nNodes\n\nchain,\n480\n20\n\nicons/server.svg\nblue\n\n\n13\nMonitor";
+    let view = module(&[("ducktape.view.manifest", text.as_bytes())]);
+    let listing = crate::runtime::manifest_of(&view);
+    assert_eq!(listing.group.as_deref(), Some("Monitor"));
+    let ungrouped = text.strip_suffix("\nMonitor").unwrap();
+    let view = module(&[("ducktape.view.manifest", ungrouped.as_bytes())]);
+    assert_eq!(crate::runtime::manifest_of(&view).group, None);
 }
 
 #[test]

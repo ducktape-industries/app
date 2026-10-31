@@ -41,16 +41,18 @@ struct Entry {
     label: String,
     kind: Kind,
     away: Option<WindowKey>,
+    member: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Kind {
+    Group { open: bool },
     Program { head: bool, alone: Option<u64> },
     Window,
     Loose,
 }
 
-fn index(rows: &[RailRow], open: &[Listed]) -> Vec<Entry> {
+fn index(rows: &[RailRow], open: &[Listed], closed: &[String]) -> Vec<Entry> {
     let mut untitled: Vec<&'static str> = Vec::new();
     let mut said = |label: &str, window: &Listed| {
         let ordinal = window.title.is_none().then(|| {
@@ -61,7 +63,21 @@ fn index(rows: &[RailRow], open: &[Listed]) -> Vec<Entry> {
     };
     let mut entries = Vec::new();
     let rows: Vec<&RailRow> = rows.iter().filter(|row| !row.empty).collect();
-    for row in &rows {
+    for shown in grouped(&rows, open, closed) {
+        let (row, member) = match shown {
+            Shown::Group(group, is_open) => {
+                entries.push(Entry {
+                    row: Row::Group(crate::runtime::intern(group)),
+                    program: "",
+                    label: group.to_owned(),
+                    kind: Kind::Group { open: is_open },
+                    away: None,
+                    member: false,
+                });
+                continue;
+            }
+            Shown::Program(row, member) => (row, member),
+        };
         let label = tab_label(row);
         let windows: Vec<&Listed> = open.iter().filter(|it| it.program == row.program).collect();
         let head = windows.len() > 1
@@ -77,6 +93,7 @@ fn index(rows: &[RailRow], open: &[Listed]) -> Vec<Entry> {
                 alone: windows.first().filter(|_| !head).map(|it| it.instance),
             },
             away: None,
+            member,
         });
         if head {
             for window in windows {
@@ -86,6 +103,7 @@ fn index(rows: &[RailRow], open: &[Listed]) -> Vec<Entry> {
                     label: said(&label, window),
                     kind: Kind::Window,
                     away: window.away,
+                    member,
                 });
             }
         }
@@ -107,9 +125,40 @@ fn index(rows: &[RailRow], open: &[Listed]) -> Vec<Entry> {
             label: said(label, window),
             kind: Kind::Loose,
             away: window.away,
+            member: false,
         });
     }
     entries
+}
+
+enum Shown<'a> {
+    Group(&'a str, bool),
+    Program(&'a RailRow, bool),
+}
+
+fn grouped<'a>(rows: &[&'a RailRow], open: &[Listed], closed: &[String]) -> Vec<Shown<'a>> {
+    let mut shown = Vec::new();
+    let mut groups: Vec<&'a str> = Vec::new();
+    for &row in rows {
+        let Some(group) = row.group.as_deref() else {
+            shown.push(Shown::Program(row, false));
+            continue;
+        };
+        if groups.contains(&group) {
+            continue;
+        }
+        groups.push(group);
+        let is_open = !closed.iter().any(|it| it == group);
+        shown.push(Shown::Group(group, is_open));
+        for &member in rows.iter().filter(|it| it.group.as_deref() == Some(group)) {
+            let has_windows = open.iter().any(|it| it.program == member.program);
+            let listed = is_open || has_windows;
+            if listed {
+                shown.push(Shown::Program(member, true));
+            }
+        }
+    }
+    shown
 }
 
 impl Entry {
@@ -118,6 +167,7 @@ impl Entry {
     /// and `rail-new/<instance>` for Help, Memory and an empty window.
     fn id(&self) -> SharedString {
         let id = match (self.row, self.program) {
+            (Row::Group(group), _) => format!("rail-group/{}", crate::runtime::slug(group)),
             (Row::Program(program), _) => format!("rail/{}", crate::runtime::slug(program)),
             (Row::Window(instance), layout::HELP) => format!("rail-help/{instance}"),
             (Row::Window(instance), layout::MEMORY) => format!("rail-memory/{instance}"),
@@ -260,7 +310,8 @@ impl Chrome {
     }
 
     fn list(&self, bar: &Bar, ink: &Ink, cx: &mut Context<Self>) -> Stateful<Div> {
-        let entries = index(&bar.rows, &bar.listed);
+        let closed = self.prefs.read(cx).get().closed_groups.clone();
+        let entries = index(&bar.rows, &bar.listed, &closed);
         let keys: Vec<Row> = entries.iter().map(|entry| entry.row).collect();
         let active = self
             .rail_cursor
@@ -274,6 +325,7 @@ impl Chrome {
             }
             let stop = (n == active).then_some(&self.stop);
             rows.push(match entry.kind {
+                Kind::Group { open } => self.group_row(entry, open, stop, ink),
                 Kind::Program { head, .. } => self.program_row(entry, head, stop, bar, ink, cx),
                 Kind::Window | Kind::Loose => self.window_row(entry, stop, bar, ink),
             });
@@ -343,7 +395,7 @@ impl Chrome {
         .flex()
         .items_center()
         .gap(px(8.))
-        .pl(px(14.))
+        .pl(px(if entry.member { 28. } else { 14. }))
         .cursor_pointer()
         .text_color(match open {
             true => ink.ink,
@@ -432,6 +484,51 @@ impl Chrome {
             .into_any_element()
     }
 
+    fn group_row(
+        &self,
+        entry: &Entry,
+        open: bool,
+        stop: Option<&FocusHandle>,
+        ink: &Ink,
+    ) -> AnyElement {
+        let Row::Group(group) = entry.row else {
+            return div().into_any_element();
+        };
+        let prefs = self.prefs.entity().clone();
+        let chevron = match open {
+            true => gpui_kit::assets::IconName::ChevronDown,
+            false => gpui_kit::assets::IconName::ChevronRight,
+        };
+        crate::a11y::roving_item(sans(500, 13.).id(entry.id()), stop, ink.ink)
+            .control(Role::Button, SharedString::from(entry.label.clone()))
+            .aria_expanded(open)
+            .h(px(30.))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .pl(px(14.))
+            .pr(px(8.))
+            .cursor_pointer()
+            .text_color(ink.ink)
+            .on_click(move |_, _, cx| {
+                prefs.update(cx, |prefs, cx| prefs.toggle_group(group, cx));
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(entry.label.clone()),
+            )
+            .child(
+                gpui_kit::component::Icon::new(chevron)
+                    .size(px(14.))
+                    .text_color(ink.muted),
+            )
+            .into_any_element()
+    }
+
     fn window_row(
         &self,
         entry: &Entry,
@@ -451,7 +548,11 @@ impl Chrome {
             .flex_shrink_0()
             .flex()
             .items_center()
-            .pl(px(if under { 28. } else { 14. }))
+            .pl(px(match (under, entry.member) {
+                (true, true) => 42.,
+                (true, false) => 28.,
+                (false, _) => 14.,
+            }))
             .pr(px(8.))
             .cursor_pointer()
             .text_color(ink.ink)
@@ -508,6 +609,7 @@ mod tests {
             label: label.into(),
             icon: String::new(),
             tint: view_wire::manifest::Tint::None,
+            group: None,
             description: String::new(),
             note: None,
             empty: false,
@@ -529,10 +631,12 @@ mod tests {
         entries
             .iter()
             .map(|entry| {
-                let indent = match entry.kind {
-                    Kind::Program { .. } => 0,
-                    Kind::Window => 1,
-                    Kind::Loose => 2,
+                let indent = match (entry.kind, entry.member) {
+                    (Kind::Program { .. }, false) => 0,
+                    (Kind::Window, _) => 1,
+                    (Kind::Loose, _) => 2,
+                    (Kind::Group { .. }, _) => 3,
+                    (Kind::Program { .. }, true) => 4,
                 };
                 (indent, entry.label.as_str(), entry.row)
             })
@@ -574,7 +678,7 @@ mod tests {
             window("gone", 10, None),
         ];
         assert_eq!(
-            said(&index(&rows, &open)),
+            said(&index(&rows, &open, &[])),
             [
                 (0, "Nodes", Row::Program("nodes")),
                 (0, "Members", Row::Program("members")),
@@ -592,7 +696,7 @@ mod tests {
                 (2, "gone", Row::Window(10)),
             ]
         );
-        let kinds: Vec<Kind> = index(&rows, &open)
+        let kinds: Vec<Kind> = index(&rows, &open, &[])
             .iter()
             .filter(|entry| matches!(entry.row, Row::Program(_)))
             .map(|entry| entry.kind)
@@ -625,8 +729,44 @@ mod tests {
         );
         let open = [window("forge", 4, None)];
         assert_eq!(
-            said(&index(&rows[3..4], &open)),
+            said(&index(&rows[3..4], &open, &[])),
             [(0, "Forge", Row::Program("forge"))]
+        );
+    }
+
+    #[test]
+    fn a_group_lists_its_views_under_it_and_closed_lists_those_with_windows() {
+        let grouped = |program, label| RailRow {
+            group: Some("Monitor".into()),
+            ..row(program, label)
+        };
+        let rows = [
+            row("chat", "Chat"),
+            grouped("valset", "Nodes"),
+            row("files", "Files"),
+            grouped("resources", "Compute"),
+            grouped("explorer", "Explorer"),
+        ];
+        let open = [window("valset", 1, None), window("chat", 2, None)];
+        assert_eq!(
+            said(&index(&rows, &open, &[])),
+            [
+                (0, "Chat", Row::Program("chat")),
+                (3, "Monitor", Row::Group("Monitor")),
+                (4, "Nodes", Row::Program("valset")),
+                (4, "Compute", Row::Program("resources")),
+                (4, "Explorer", Row::Program("explorer")),
+                (0, "Files", Row::Program("files")),
+            ]
+        );
+        assert_eq!(
+            said(&index(&rows, &open, &["Monitor".to_owned()])),
+            [
+                (0, "Chat", Row::Program("chat")),
+                (3, "Monitor", Row::Group("Monitor")),
+                (4, "Nodes", Row::Program("valset")),
+                (0, "Files", Row::Program("files")),
+            ]
         );
     }
 
@@ -643,7 +783,7 @@ mod tests {
             away(window("forge", 3, None), 8),
             away(window("gone", 4, None), 9),
         ];
-        let entries = index(&rows, &open);
+        let entries = index(&rows, &open, &[]);
         assert_eq!(
             said(&entries),
             [

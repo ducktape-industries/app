@@ -394,7 +394,7 @@ fn sections<'a>(
     (new, rows.iter().collect())
 }
 
-fn tile(
+pub(super) fn tile(
     row: &RailRow,
     section: &'static str,
     news: bool,
@@ -492,21 +492,36 @@ pub fn home(
         .filter(|row| answers(row, &query))
         .collect();
     let badges: BTreeMap<&'static str, i64> = shared.rail.read(cx).badges().clone();
-    let grid = |rows: &[&RailRow], section: &'static str, cx: &mut Context<Root>| {
-        let tiles: Vec<_> = rows
-            .iter()
-            .map(|row| {
-                let news = badges.get(row.program).is_some_and(|count| *count > 0);
-                tile(row, section, news, palette, window, cx)
-            })
-            .collect();
-        div()
-            .flex()
-            .flex_wrap()
-            .px(px(look::gap::SM))
-            .py(px(look::gap::LG))
-            .children(tiles)
-    };
+    let grid =
+        |rows: &[&RailRow], section: &'static str, grouping: bool, cx: &mut Context<Root>| {
+            let mut tiles: Vec<Stateful<Div>> = Vec::new();
+            let mut groups: Vec<&str> = Vec::new();
+            for &row in rows {
+                match row.group.as_deref().filter(|_| grouping) {
+                    Some(group) if groups.contains(&group) => {}
+                    Some(group) => {
+                        groups.push(group);
+                        let members: Vec<&RailRow> = rows
+                            .iter()
+                            .copied()
+                            .filter(|it| it.group.as_deref() == Some(group))
+                            .collect();
+                        let group = ducktape_host::runtime::intern(group);
+                        tiles.push(super::group::tile(group, &members, palette, cx));
+                    }
+                    None => {
+                        let news = badges.get(row.program).is_some_and(|count| *count > 0);
+                        tiles.push(tile(row, section, news, palette, window, cx));
+                    }
+                }
+            }
+            div()
+                .flex()
+                .flex_wrap()
+                .px(px(look::gap::SM))
+                .py(px(look::gap::LG))
+                .children(tiles)
+        };
     let (new, every) = sections(&rows, &badges);
     let mut body = div().id("home").flex_1().min_h_0().overflow_y_scroll();
     if filtering {
@@ -515,11 +530,11 @@ pub fn home(
     if !new.is_empty() {
         body = body
             .child(section_head("New", palette))
-            .child(grid(&new, "new", cx));
+            .child(grid(&new, "new", false, cx));
     }
     body = body.child(section_head(ON_THIS_NETWORK, palette));
     let body = if !rows.is_empty() || !loading {
-        body.child(grid(&every, "home", cx))
+        body.child(grid(&every, "home", query.is_empty(), cx))
     } else {
         body.child(
             look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
@@ -1160,6 +1175,7 @@ mod tests {
             label: label.into(),
             icon: String::new(),
             tint: Tint::None,
+            group: None,
             description: String::new(),
             note,
             empty: false,
