@@ -260,6 +260,7 @@ pub(super) enum Slot {
 pub(super) struct ViewCode {
     pub(super) runner: Arc<dyn ViewRunner>,
     pub(super) blob: Option<abi::BlobId>,
+    pub(super) components: Option<Arc<crate::backend::views::Components>>,
     pub(super) hash: [u8; 32],
     pub(super) _hold: Arc<dyn std::any::Any + Send + Sync>,
     pub(super) name: String,
@@ -279,6 +280,7 @@ impl ViewCode {
         Box::new(ViewCode {
             runner: crate::contract::runner().clone(),
             blob: None,
+            components: None,
             hash: [0; 32],
             _hold: Arc::new(()),
             name: name.into(),
@@ -295,12 +297,21 @@ impl ViewCode {
 }
 
 impl Slot {
-    pub(super) fn startable(&self, code: Option<(abi::BlobId, bool)>) -> bool {
+    pub(super) fn startable(
+        &self,
+        code: Option<(abi::BlobId, bool)>,
+        components: &Option<Arc<crate::backend::views::Components>>,
+    ) -> bool {
         let Slot::Compiled(view) = self else {
             return false;
         };
-        let same_code = view.blob == code.map(|(blob, _)| blob);
-        view.blob.is_some() && same_code
+        let same_blob = view.blob.is_some() && view.blob == code.map(|(blob, _)| blob);
+        let same_source = match (&view.components, components) {
+            (Some(held), Some(asked)) => Arc::ptr_eq(held, asked),
+            (None, None) => true,
+            _ => false,
+        };
+        same_blob && same_source
     }
 
     pub(super) fn loading(&self) -> bool {
@@ -416,7 +427,7 @@ pub(super) fn mounted(
     let asked = asks_now(snapshot.client.is_some(), code.is_some(), listed)
         || view_override(program).is_some();
     let compiled = matches!(locked.slot, Slot::Compiled(_));
-    let here = locked.slot.startable(code);
+    let here = locked.slot.startable(code, &snapshot.components);
     let reading = !first && matches!(locked.slot, Slot::Loading | Slot::Fetching { .. });
     let load = (first && asked || compiled || reading).then(|| {
         locked.rev = snapshot.rev;
@@ -431,9 +442,9 @@ pub(super) fn mounted(
     drop(locked);
     drop(registry);
     match load {
-        Some(load) if here => {
-            load.land(|load, timing| View::start(load.program, load.code, &load.seat, timing))
-        }
+        Some(load) if here => load.land(|load, timing| {
+            View::start(load.program, load.code, &load.seat, &load.asked_of, timing)
+        }),
         Some(load) => queue(load),
         None => {}
     }
@@ -645,6 +656,33 @@ async fn read_every(loads: Vec<Load>) -> Vec<(Load, Read, LoadTiming)> {
     let Some(client) = asked.first().map(|asked| asked.4.clone()) else {
         return read;
     };
+    if let Some(components) = asked
+        .first()
+        .and_then(|entry| entry.0.asked_of.components.clone())
+    {
+        let codes = asked
+            .iter()
+            .map(|entry| (entry.2, entry.3))
+            .collect::<Vec<_>>();
+        components
+            .read(
+                &codes,
+                crate::backend::views::Component::View,
+                |(code, bare), view| {
+                    let theirs = asked
+                        .extract_if(.., |entry| entry.2 == code && entry.3 == bare)
+                        .collect::<Vec<_>>();
+                    for (load, mut timing, ..) in theirs {
+                        let done = caught(&load, &mut timing, |load, timing| {
+                            read_listing(load, timing, view.clone())
+                        });
+                        read.push((load, done.unwrap_or_else(Read::Failed), timing));
+                    }
+                },
+            )
+            .await;
+        return read;
+    }
     let mut codes = Vec::new();
     for asked in &asked {
         if !codes.contains(&asked.2) {

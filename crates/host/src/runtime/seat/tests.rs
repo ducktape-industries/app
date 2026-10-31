@@ -442,6 +442,7 @@ struct Held {
     asked: usize,
     let_go: usize,
     blob_requests: usize,
+    ranges_asked: Vec<(abi::BlobId, u64, u64)>,
     blobs_asked: Vec<Vec<abi::BlobId>>,
     released: bool,
     roles_asked: usize,
@@ -534,6 +535,7 @@ impl FakeNode {
         });
         FakeNode {
             asked_of: Connection {
+                components: None,
                 client: Some(crate::backend::RpcClient::new(format!("http://{address}"))),
                 network: network.into(),
                 chain: format!("{network}#0"),
@@ -547,6 +549,11 @@ impl FakeNode {
     }
 
     /// The blobs held now, and the most ever held at once.
+    pub(in crate::runtime) fn component_reads(&self) -> (usize, Vec<(abi::BlobId, u64, u64)>) {
+        let held = self.held.lock().unwrap();
+        (held.blob_requests, held.ranges_asked.clone())
+    }
+
     pub(in crate::runtime) fn held(&self) -> (usize, usize) {
         let held = self.held.lock().unwrap();
         (held.now, held.most)
@@ -624,6 +631,29 @@ fn answer(
                 programs: answers.programs.clone(),
                 views: answers.views.clone(),
             },
+            ::programs::Query::Sections { .. } => {
+                ::programs::Reply::Sections(::programs::PageResponse {
+                    height: 1,
+                    next: None,
+                    items: answers
+                        .programs
+                        .iter()
+                        .map(|entry| {
+                            let layout = answers
+                                .blobs
+                                .iter()
+                                .find(|(id, _)| *id == entry.code)
+                                .map(|(_, framed)| section_layout(framed))
+                                .unwrap_or(::programs::SectionLayout::Unread("not held".into()));
+                            ::programs::Sectioned {
+                                program: entry.program.clone(),
+                                code: entry.code,
+                                layout,
+                            }
+                        })
+                        .collect(),
+                })
+            }
             ::programs::Query::Roles => {
                 held.lock().unwrap().roles_asked += 1;
                 match &answers.roles {
@@ -666,6 +696,24 @@ fn answer(
         };
         return respond(&mut stream, "200 OK", &abi::encode(&abi::encode(&reply)));
     }
+    if line.starts_with("POST /v1/blobs/ranges ") {
+        let ranges: Vec<(abi::BlobId, u64, u64)> = abi::decode(&body).unwrap();
+        held.lock().unwrap().ranges_asked.extend_from_slice(&ranges);
+        let mut reply = (ranges.len() as u32).to_le_bytes().to_vec();
+        for (code, offset, len) in ranges {
+            match answers.blobs.iter().find(|(id, _)| *id == code) {
+                Some((_, framed)) => {
+                    let start = framed.iter().position(|byte| *byte == 0).unwrap() + 1;
+                    reply.push(1);
+                    reply.extend_from_slice(
+                        &framed[start + offset as usize..start + (offset + len) as usize],
+                    );
+                }
+                None => reply.push(0),
+            }
+        }
+        return respond(&mut stream, "200 OK", &reply);
+    }
     if line.starts_with("POST /v1/blobs ") {
         return stream_blobs(stream, &body, answers, held, changed);
     }
@@ -677,6 +725,29 @@ fn answer(
     respond(&mut stream, "404 Not Found", b"gone");
     held.lock().unwrap().now -= 1;
     changed.notify_all();
+}
+
+fn section_layout(framed: &[u8]) -> ::programs::SectionLayout {
+    let start = framed.iter().position(|byte| *byte == 0).unwrap() + 1;
+    let body = &framed[start..];
+    if !body.starts_with(b"\0asm\x01\0\0\0") {
+        return ::programs::SectionLayout::NoModule;
+    }
+    let mut sections = Vec::new();
+    for payload in wasmparser::Parser::new(0).parse_all(body) {
+        match payload {
+            Ok(wasmparser::Payload::CustomSection(section)) => {
+                sections.push(::programs::CodeSection {
+                    name: section.name().into(),
+                    offset: section.data_offset() as u64,
+                    len: section.data().len() as u64,
+                })
+            }
+            Ok(_) => {}
+            Err(error) => return ::programs::SectionLayout::Unread(error.to_string()),
+        }
+    }
+    ::programs::SectionLayout::Module(sections)
 }
 
 fn hold_blob(held: &Mutex<Held>, changed: &std::sync::Condvar) {
@@ -780,6 +851,7 @@ impl ProgramsNode {
         let (running, scheduled) = codes.recv().unwrap();
         ProgramsNode {
             asked_of: Connection {
+                components: None,
                 client: Some(crate::backend::RpcClient::new(format!("http://{address}"))),
                 network: "fake-network".into(),
                 chain: "fake-network#0".into(),
@@ -1588,7 +1660,7 @@ fn a_claimed_seat_starts_the_code_it_compiled() {
         Slot::Compiled(view) => view.clone(),
         _ => panic!("the preload did not land compiled"),
     };
-    assert!(lock(&seat).slot.startable(Some((code, true))));
+    assert!(lock(&seat).slot.startable(Some((code, true)), &None));
     let claim = |instance| {
         let mut locked = lock(&seat);
         locked.instance = instance;
@@ -1601,7 +1673,9 @@ fn a_claimed_seat_starts_the_code_it_compiled() {
         }
     };
     // as `mounted` claims it, on the claiming thread, which then starts it
-    claim(7).land(|load, timing| View::start(load.program, load.code, &load.seat, timing));
+    claim(7).land(|load, timing| {
+        View::start(load.program, load.code, &load.seat, &load.asked_of, timing)
+    });
     start_parked(&seat, "quick-view");
     assert!(
         matches!(&lock(&seat).slot, Slot::Ready(view) if view.name == "Quick" && view.instance == 7),
@@ -1735,22 +1809,25 @@ fn a_seat_is_startable_only_compiled_out_of_the_blob_asked_for() {
             ..*ViewCode::for_test("View", "", 320)
         }))
     };
-    assert!(compiled(Some(one)).startable(Some((one, false))));
+    assert!(compiled(Some(one)).startable(Some((one, false)), &None));
     assert!(
-        !compiled(Some(one)).startable(Some((other, false))),
+        !compiled(Some(one)).startable(Some((other, false)), &None),
         "another blob"
     );
     assert!(
-        !compiled(Some(one)).startable(None),
+        !compiled(Some(one)).startable(None, &None),
         "a blob the roster no longer lists"
     );
-    assert!(!compiled(None).startable(None), "the developer's override");
     assert!(
-        !compiled(None).startable(Some((one, false))),
+        !compiled(None).startable(None, &None),
         "the developer's override"
     );
     assert!(
-        !Slot::Loading.startable(Some((one, false))),
+        !compiled(None).startable(Some((one, false)), &None),
+        "the developer's override"
+    );
+    assert!(
+        !Slot::Loading.startable(Some((one, false)), &None),
         "not compiled yet"
     );
 }
@@ -1902,4 +1979,34 @@ fn a_view_started_on_another_networks_seat_is_on_that_network() {
         "it is on the network in hand"
     );
     assert!(!view.connection.stale());
+}
+
+#[test]
+fn compiled_seats_cannot_cross_their_node_or_verification_source() {
+    let code = blob_id(b"compiled-source");
+    let client = crate::backend::RpcClient::new("http://same-node");
+    let trusted = Arc::new(crate::backend::views::Components::new(
+        client.clone(),
+        "source-chain",
+        false,
+    ));
+    let verified = Arc::new(crate::backend::views::Components::new(
+        client,
+        "source-chain",
+        true,
+    ));
+    let other = Arc::new(crate::backend::views::Components::new(
+        crate::backend::RpcClient::new("http://other-node"),
+        "source-chain",
+        false,
+    ));
+    let compiled = Slot::Compiled(Box::new(ViewCode {
+        blob: Some(code),
+        components: Some(trusted.clone()),
+        ..*ViewCode::for_test("View", "", 320)
+    }));
+    assert!(compiled.startable(Some((code, false)), &Some(trusted)));
+    assert!(!compiled.startable(Some((code, false)), &Some(verified)));
+    assert!(!compiled.startable(Some((code, false)), &Some(other)));
+    assert!(!compiled.startable(Some((code, false)), &None));
 }

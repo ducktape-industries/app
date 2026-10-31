@@ -25,6 +25,8 @@ pub struct SessionState {
     pub reconnecting: bool,
     /// The node the views are on.
     pub connected_rpc: String,
+    pub verify_everything: bool,
+    pub join_verify: bool,
     pub network: String,
     /// The chain id `duck://` links carry, `<network>#<salt>`
     /// ([`ducklink::ChainId`]); the network's name alone when its genesis
@@ -44,6 +46,19 @@ pub struct SessionState {
     pub error: String,
 }
 
+fn verification_at(recent: &[backend::RecentEndpoint], origin: &str) -> bool {
+    recent
+        .iter()
+        .find(|entry| entry.url == origin)
+        .and_then(|entry| {
+            entry.genesis.map(|genesis| {
+                let chain = crate::runtime::chain_named(&entry.network, &genesis);
+                backend::load_verification(&chain, origin)
+            })
+        })
+        .unwrap_or(false)
+}
+
 impl SessionState {
     /// The state at launch: the nodes reached before, the last of them in
     /// the address field (or the default node).
@@ -54,6 +69,7 @@ impl SessionState {
             .map(|entry| entry.url.clone())
             .unwrap_or_else(|| noded_client::endpoint::DEFAULT_ENDPOINT.to_owned());
         Self {
+            join_verify: verification_at(&recent, &endpoint),
             endpoint,
             recent_endpoints: recent,
             ..Self::default()
@@ -105,6 +121,8 @@ pub struct Session {
     confirming: bool,
     hands_runtime: bool,
     hands_notifiers: bool,
+    join_choice: Option<(String, bool)>,
+    attempt_choice: Option<bool>,
 }
 
 impl EventEmitter<SessionEvent> for Session {}
@@ -143,6 +161,8 @@ impl Session {
             confirming: false,
             hands_runtime: true,
             hands_notifiers: true,
+            join_choice: None,
+            attempt_choice: None,
         }
     }
 
@@ -334,12 +354,103 @@ impl Session {
         })
     }
 
+    pub fn set_join_verification(&mut self, verified: bool, cx: &mut Context<Self>) {
+        if let Some(origin) = noded_client::endpoint::endpoint_origin(&self.state.endpoint) {
+            self.join_choice = Some((origin, verified));
+            self.edit(|state| state.join_verify = verified, cx);
+        }
+    }
+
+    pub fn set_verification(&mut self, verified: bool, cx: &mut Context<Self>) {
+        if !self.state.connected {
+            return;
+        }
+        if self.state.verify_everything == verified {
+            return;
+        }
+        let chain = self.state.chain.clone();
+        let origin = self.state.connected_rpc.clone();
+        if !backend::save_verification(&chain, &origin, verified) {
+            cx.emit(SessionEvent::Toast(
+                "Could not save verification setting".into(),
+            ));
+            return;
+        }
+        match &mut self.join_choice {
+            Some((node, choice)) if node == &origin => *choice = verified,
+            _ => {}
+        }
+        self.edit(
+            |state| {
+                state.verify_everything = verified;
+                if noded_client::endpoint::endpoint_origin(&state.endpoint).as_ref()
+                    == Some(&origin)
+                {
+                    state.join_verify = verified;
+                }
+            },
+            cx,
+        );
+        let client = backend::rpc_client(origin);
+        let network = self.state.network.clone();
+        self.hand_runtime(&client, &network, &chain, cx);
+    }
+
+    fn prepare_verification(&mut self, chain: &str, origin: &str, cx: &mut Context<Self>) -> bool {
+        let saved = self
+            .attempt_choice
+            .is_none_or(|verified| backend::save_verification(chain, origin, verified));
+        if !saved {
+            self.edit(
+                |state| {
+                    state.connecting = false;
+                    state.reaching.clear();
+                },
+                cx,
+            );
+            self.connect_failed(
+                origin.to_owned(),
+                "Could not save verification setting".into(),
+                cx,
+            );
+            return false;
+        }
+        let verified = backend::load_verification(chain, origin);
+        self.edit(
+            |state| {
+                state.verify_everything = verified;
+                if noded_client::endpoint::endpoint_origin(&state.endpoint).as_deref()
+                    == Some(origin)
+                {
+                    state.join_verify = verified;
+                }
+            },
+            cx,
+        );
+        true
+    }
+
     /// The address as typed. A new address makes the last failure's
     /// sentence stale: it named a node this attempt is not about.
     pub fn set_endpoint(&mut self, text: String, cx: &mut Context<Self>) {
         let _timed = timed();
+        let origin = noded_client::endpoint::endpoint_origin(&text);
+        let previous = noded_client::endpoint::endpoint_origin(&self.state.endpoint);
+        let changed = match (&origin, &previous) {
+            (Some(next), Some(previous)) => next != previous,
+            _ => text != self.state.endpoint,
+        };
+        let verify = if changed {
+            self.join_choice = None;
+            origin
+                .as_ref()
+                .is_some_and(|origin| verification_at(&self.state.recent_endpoints, origin))
+        } else {
+            self.state.join_verify
+        };
         self.edit(
             |state| {
+                state.join_verify = verify;
                 state.endpoint = text;
                 state.endpoint_error.clear();
                 state.error.clear();
@@ -384,6 +495,11 @@ impl Session {
         if let Some(elapsed) = crate::perf::startup_elapsed() {
             tracing::info!(target: "ducktape::perf", since_start_ms = elapsed.as_secs_f64() * 1000.0, "join_start");
         }
+        self.attempt_choice = self
+            .join_choice
+            .as_ref()
+            .filter(|(node, _)| node == &origin)
+            .map(|(_, verified)| *verified);
         self.edit(
             |state| {
                 state.endpoint = origin.clone();
@@ -400,6 +516,9 @@ impl Session {
                 .find(|entry| entry.url == origin)
         {
             self.presume(&origin, saved, cx);
+        }
+        if !self.state.connecting {
+            return;
         }
         let work = source();
         self.connect = Some(spawn_on_runtime(cx, work, move |this, answer, cx| {
@@ -424,6 +543,9 @@ impl Session {
         let chain = crate::runtime::chain_named(&saved.network, &genesis);
         let network = saved.network.clone();
         let client = backend::rpc_client(origin.to_owned());
+        if !self.prepare_verification(&chain, client.endpoint(), cx) {
+            return;
+        }
         self.account.update(cx, |account, cx| {
             account.take_up(keyring, client.clone(), network.clone(), cx)
         });
@@ -541,6 +663,10 @@ impl Session {
         let chain = crate::runtime::chain_of(&status);
         let network = status.network.clone();
         let client = backend::rpc_client(origin.clone());
+        if !self.prepare_verification(&chain, client.endpoint(), cx) {
+            return;
+        }
+        self.attempt_choice = None;
         let left = self.account.update(cx, |account, cx| {
             account.take_up(keyring, client.clone(), network.clone(), cx)
         });
@@ -937,9 +1063,12 @@ impl Session {
         cx: &mut Context<Self>,
     ) {
         crate::runtime::take_up(&self.center, &chain);
+        let verified = backend::load_verification(&chain, &origin);
         self.edit(
             |state| {
                 state.endpoint = origin.clone();
+                state.verify_everything = verified;
+                state.join_verify = verified;
                 state.connected_rpc = origin.clone();
                 state.network = status.network.clone();
                 state.chain = chain.clone();
@@ -980,5 +1109,54 @@ fn refuses(error: &noded_client::Error) -> bool {
         Error::Refused(_) | Error::Decode(_) => true,
         Error::Failed { status, .. } => (400..500).contains(status),
         Error::Unreachable(_) | Error::Transport(_) => false,
+    }
+}
+
+#[cfg(test)]
+mod verification_tests {
+    use super::*;
+    use gpui_kit::TestAppContext;
+
+    #[gpui_kit::test]
+    fn join_verification_stays_with_its_attempt_and_only_changes_its_saved_node(
+        cx: &mut TestAppContext,
+    ) {
+        let session = cx.update(super::super::tests::session);
+        let chain = "verification-attempt-test#one";
+        let origin = "http://127.0.0.1:1";
+        let other = "http://127.0.0.1:2";
+        let (source, _) = super::super::tests::source(|_| {
+            Err(noded_client::Error::Unreachable("test status".into()))
+        });
+        session.update(cx, |session, cx| {
+            session.set_endpoint(origin.into(), cx);
+            assert!(!session.get().join_verify);
+            session.set_join_verification(true, cx);
+            session.set_endpoint(format!("{origin}/"), cx);
+            assert!(session.get().join_verify);
+            session.connect_through(origin.into(), source, cx);
+            session.set_endpoint(other.into(), cx);
+            session.set_join_verification(false, cx);
+            assert_eq!(session.attempt_choice, Some(true));
+            assert!(session.prepare_verification(chain, origin, cx));
+            session.connect = None;
+            assert!(session.get().verify_everything);
+            assert!(!session.get().join_verify);
+            assert!(backend::load_verification(chain, origin));
+            assert!(!backend::load_verification(chain, other));
+            session.edit(
+                |state| {
+                    state.connecting = false;
+                    state.reaching.clear();
+                    state.connected = true;
+                    state.connected_rpc = origin.into();
+                    state.chain = chain.into();
+                },
+                cx,
+            );
+            session.set_verification(false, cx);
+            assert!(!backend::load_verification(chain, origin));
+            assert!(!session.get().verify_everything);
+        });
     }
 }

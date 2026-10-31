@@ -51,8 +51,14 @@ fn a_set_answers_on_its_own_node_and_a_connect_leaves_it_running() {
     let _serial = serial();
     let program = "notifier-tests-followed";
     allow(program);
-    let blob = blob_carrying(&notifier_posting("Followed", "notify,", &mention()));
-    let (_node, chain, followed) = followed("followed-net", program, &blob);
+    let notifier = notifier_posting("Followed", "notify,", &mention());
+    let blob = blob_carrying(&notifier);
+    let (node, chain, followed) = followed("followed-net", program, &blob);
+    let (whole, ranges) = node.component_reads();
+    assert_eq!(whole, 0);
+    assert_eq!(ranges.len(), 1);
+    assert_eq!(ranges[0].0, blob_id(&blob));
+    assert_eq!(ranges[0].2, notifier.len() as u64);
     let set = &followed.0;
     let center = set.recipient().center.clone();
     posted(&chain, program, 1);
@@ -286,4 +292,39 @@ fn a_set_reads_its_log_off_the_following_thread() {
         largest < 64 << 10,
         "the following thread asked for {largest} bytes at once"
     );
+}
+
+#[test]
+fn a_followed_node_with_full_verification_never_uses_raw_sections() {
+    let _serial = serial();
+    let program = "verified-follow-test";
+    allow(program);
+    let blob = blob_carrying(&notifier_posting(
+        "Verified followed",
+        "notify,",
+        &mention(),
+    ));
+    let node = FakeNode::on(
+        "verified-follow-net",
+        vec![::programs::Entry {
+            program: program.into(),
+            code: blob_id(&blob),
+            params: Vec::new(),
+        }],
+        vec![blob],
+    );
+    let client = node.asked_of.client.as_ref().unwrap();
+    let chain = chain_of(&handle().block_on(client.status()).unwrap());
+    assert!(crate::backend::save_verification(
+        &chain,
+        client.endpoint(),
+        true
+    ));
+    let _followed = handle()
+        .block_on(follow(client.endpoint().to_owned()))
+        .unwrap();
+    posted(&chain, program, 1);
+    let (whole, ranges) = node.component_reads();
+    assert_eq!(whole, 1);
+    assert!(ranges.is_empty());
 }

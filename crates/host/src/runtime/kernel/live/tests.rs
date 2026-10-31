@@ -37,6 +37,7 @@ fn fake_connection(
     refusing: Vec<wire::Error>,
 ) -> super::super::super::Connection {
     super::super::super::Connection {
+        components: None,
         client: Some(RpcClient::new("http://127.0.0.1:1")),
         network: "net".into(),
         chain: "net#1".into(),
