@@ -851,6 +851,15 @@ impl Windows {
         }
     }
 
+    pub(crate) fn show_add_device(&mut self, cx: &mut Context<Self>) {
+        self.raise_console(cx);
+        if let Some(own) = self.console_own() {
+            let (overlays, account) = (own.overlays.clone(), own.net.account.clone());
+            overlays.update(cx, |overlays, cx| overlays.open(Overlay::Approve, cx));
+            account.update(cx, |account, cx| account.approve_open(cx));
+        }
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn show_notifications(&mut self, cx: &mut Context<Self>) {
         self.raise_console(cx);

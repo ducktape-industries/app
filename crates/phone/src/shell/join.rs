@@ -389,6 +389,7 @@ impl Join {
             .child(
                 field(
                     &self.node,
+                    url_keyboard(),
                     "join/node",
                     "Node address",
                     true,
@@ -677,6 +678,7 @@ impl Join {
             .child(
                 field(
                     &self.name,
+                    Keyboard::default(),
                     "join/name",
                     "Account name",
                     false,
@@ -938,8 +940,10 @@ fn header(session: &SessionState, palette: Palette, cx: &Context<Join>) -> Div {
     )
 }
 
+#[allow(clippy::too_many_arguments, reason = "one field, every join step")]
 pub(super) fn field(
     input: &Entity<InputState>,
+    keys: Keyboard,
     id: &'static str,
     label: &'static str,
     mono: bool,
@@ -968,6 +972,7 @@ pub(super) fn field(
         .child(
             div()
                 .id(id)
+                .debug_selector(move || id.to_owned())
                 .control(Role::Group, label)
                 .min_h(px(look::CONTROL))
                 .flex()
@@ -977,7 +982,11 @@ pub(super) fn field(
                 .border_color(edge)
                 .bg(palette.background())
                 .on_click(move |_, window, cx| {
-                    focus.update(cx, |input, cx| input.focus(window, cx));
+                    if focus.read(cx).focus_handle(cx).is_focused(window) {
+                        keyboard(window, Some(keys));
+                    } else {
+                        focus.update(cx, |input, cx| input.focus(window, cx));
+                    }
                 })
                 .child(
                     Input::new(input)
@@ -1182,6 +1191,26 @@ pub(super) mod tests {
             .update(cx, |account, cx| account.resolved(ORIGIN, &key, None, cx));
         cx.run_until_parked();
         (join, shared, cx)
+    }
+
+    #[gpui_kit::test]
+    fn a_tap_on_the_focused_address_brings_its_keyboard_back(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        cx.update(gpui_kit::init);
+        let shared = cx.update(|cx| Shared::for_test(Default::default(), Default::default(), cx));
+        let (join, cx) = cx.add_window_view(|window, cx| Join::new(shared.clone(), window, cx));
+        cx.run_until_parked();
+        let focused = cx.update(|window, cx| {
+            let node = join.read(cx).node.read(cx);
+            node.focus_handle(cx).is_focused(window)
+        });
+        assert!(focused, "the address is not in hand on the first sign-in");
+        ducktape_host::contract::testing::keyboards_asked_for_test();
+        press(cx, "join/node");
+        assert_eq!(
+            ducktape_host::contract::testing::keyboards_asked_for_test(),
+            [SoftKeyboard::Show(url_keyboard())]
+        );
     }
 
     fn press(cx: &mut VisualTestContext, id: &'static str) {

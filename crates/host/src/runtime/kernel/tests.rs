@@ -687,6 +687,30 @@ fn host_show_brings_up_the_readers_account_on_a_press() {
     );
 }
 
+#[test]
+fn host_show_brings_up_add_a_device_only_for_a_reader_with_an_account() {
+    let show = |id| wire::Request {
+        id,
+        kind: "host.show".into(),
+        payload: methods::encode(&methods::Place::AddDevice),
+    };
+    let reader = |account| {
+        Some(methods::encode(&methods::Session {
+            account,
+            ..Default::default()
+        }))
+    };
+    let mut view = view();
+    view.answer(show(1), &reader(Some(5)));
+    assert_eq!(refusal_code(&mut view).as_deref(), Some("needs_gesture"));
+    view.activation = Some(Instant::now());
+    view.answer(show(2), &reader(None));
+    assert_eq!(refusal_code(&mut view).as_deref(), Some("unknown_request"));
+    view.answer(show(3), &reader(Some(5)));
+    assert_eq!(refusal_code(&mut view), None);
+    assert_eq!(view.intents, [Intent::Show(methods::Place::AddDevice)]);
+}
+
 /// `host.show` brings up a refused camera's or microphone's system
 /// settings only where this host has that page (macOS's, with av), and
 /// only at a press or key, taken by the ask; where it has none the place

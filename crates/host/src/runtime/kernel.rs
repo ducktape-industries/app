@@ -473,7 +473,7 @@ pub(super) fn answer(
         // (`render/av.rs`); a place this host does not know does not decode
         (Capability::Host, "show") => {
             match methods::decode::<methods::Place>(payload) {
-                Ok(methods::Place::Account)
+                Ok(methods::Place::Account | methods::Place::AddDevice)
                     if props
                         .as_deref()
                         .and_then(|props| methods::decode::<methods::Session>(props).ok())

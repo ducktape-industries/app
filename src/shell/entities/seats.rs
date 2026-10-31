@@ -176,6 +176,9 @@ impl DeskSeats {
             SeatsEvent::Show(_, _, view_wire::methods::Place::Account) => {
                 windows.update(cx, |windows, cx| windows.show_account(cx));
             }
+            SeatsEvent::Show(_, _, view_wire::methods::Place::AddDevice) => {
+                windows.update(cx, |windows, cx| windows.show_add_device(cx));
+            }
             SeatsEvent::Show(
                 _,
                 _,

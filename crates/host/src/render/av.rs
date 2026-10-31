@@ -30,7 +30,7 @@ use view_wire::methods::{self, refusal};
 pub fn settings_page(place: view_wire::methods::Place) -> Option<&'static str> {
     #[cfg(feature = "av")]
     return match place {
-        methods::Place::Account => None,
+        methods::Place::Account | methods::Place::AddDevice => None,
         methods::Place::CameraSettings => ducktape_av::settings_page(ducktape_av::Kind::Camera),
         methods::Place::MicrophoneSettings => {
             ducktape_av::settings_page(ducktape_av::Kind::Microphone)

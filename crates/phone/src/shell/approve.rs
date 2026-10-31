@@ -117,6 +117,7 @@ pub fn content(
             .child(
                 join::field(
                     code,
+                    Default::default(),
                     "approve/code",
                     "Code",
                     true,

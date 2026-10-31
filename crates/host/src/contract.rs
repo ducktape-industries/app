@@ -871,8 +871,9 @@ pub mod testing {
             .collect()
     }
 
-    #[cfg(all(test, feature = "ui"))]
-    pub(crate) fn keyboards_asked_for_test() -> Vec<SoftKeyboard> {
+    /// The keyboards this test thread's fields asked the OS for since the last read.
+    #[cfg(feature = "ui")]
+    pub fn keyboards_asked_for_test() -> Vec<SoftKeyboard> {
         SOFT_KEYBOARD.take()
     }
 

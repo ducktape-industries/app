@@ -731,9 +731,11 @@ impl Root {
             }),
             cx.observe(&stack, |_, _, cx| cx.notify()),
             cx.observe(&shared.seats, |root, _, cx| root.watch_seats(cx)),
-            cx.subscribe(&shared.seats, |root, _, event: &SeatsEvent, cx| {
-                root.seats_said(event, cx)
-            }),
+            cx.subscribe_in(
+                &shared.seats,
+                window,
+                |root, _, event: &SeatsEvent, window, cx| root.seats_said(event, window, cx),
+            ),
             // an approval landed: Add a device goes, as the desktop's dialog
             // closes; the host's notice says so (the `Toast` entity's)
             cx.subscribe(
@@ -1693,7 +1695,7 @@ impl Root {
     }
 
     /// What a seat asked of the window: its title, or a link to open.
-    fn seats_said(&mut self, event: &SeatsEvent, cx: &mut Context<Self>) {
+    fn seats_said(&mut self, event: &SeatsEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             SeatsEvent::Title(instance, title) => {
                 self.titles.insert(*instance, title.clone());
@@ -1706,6 +1708,9 @@ impl Root {
             // the reader's account: the Account tab, as from a header's avatar
             SeatsEvent::Show(_, _, view_wire::methods::Place::Account) => {
                 self.go_to(Tab::Account, cx)
+            }
+            SeatsEvent::Show(_, _, view_wire::methods::Place::AddDevice) => {
+                self.show_approve(window, cx)
             }
             // a refused camera's or microphone's system settings, where this
             // host has that page (`render/av.rs`: none without `av`); the
@@ -2943,13 +2948,22 @@ mod tests {
         root.update(cx, |root, cx| _ = root.open(PROGRAM, cx));
         run_out(cx);
         let asked = SeatsEvent::Show(PROGRAM, 0, view_wire::methods::Place::Account);
-        root.update(cx, |root, cx| root.seats_said(&asked, cx));
+        cx.update(|window, cx| root.update(cx, |root, cx| root.seats_said(&asked, window, cx)));
         run_out(cx);
         assert_eq!(shown(cx), account, "a view's avatar");
         let open = stack.read_with(cx, |stack, _| {
             (stack.top(), stack.instance(PROGRAM).is_some())
         });
         assert_eq!(open, (None, true), "the program was not left open");
+    }
+
+    #[gpui_kit::test]
+    fn a_views_add_a_device_opens_the_add_a_device_sheet(cx: &mut TestAppContext) {
+        let (root, _, cx) = phone(cx);
+        let asked = SeatsEvent::Show(PROGRAM, 0, view_wire::methods::Place::AddDevice);
+        cx.update(|window, cx| root.update(cx, |root, cx| root.seats_said(&asked, window, cx)));
+        run_out(cx);
+        assert_eq!(sheet_up(&root, cx), (Some(Sheet::AddDevice), false));
     }
 
     /// Add a device asks for the code, Next and Cancel under it, until the
@@ -3844,7 +3858,7 @@ mod tests {
         run_out(cx);
         let link = format!("duck://{LINKED}/room/7");
         let asked = SeatsEvent::OpenWindow("phone-link-window-view", 0, link);
-        root.update(cx, |root, cx| root.seats_said(&asked, cx));
+        cx.update(|window, cx| root.update(cx, |root, cx| root.seats_said(&asked, window, cx)));
         run_out(cx);
         assert_eq!(top(&stack, cx), Some(LINKED));
         let instance = stack.read_with(cx, |stack, _| stack.instance(LINKED));
@@ -3871,7 +3885,7 @@ mod tests {
         run_out(cx);
         let link = format!("duck://{LINKED}/room/7");
         let asked = SeatsEvent::OpenPane(LINKED, first, link, true);
-        root.update(cx, |root, cx| root.seats_said(&asked, cx));
+        cx.update(|window, cx| root.update(cx, |root, cx| root.seats_said(&asked, window, cx)));
         run_out(cx);
         let (top, under) = stack.read_with(cx, |stack, _| (stack.top_seat(), stack.under_seat()));
         let Some((LINKED, second)) = top else {
@@ -5070,9 +5084,11 @@ mod tests {
         run_out(cx);
         let chat = root.update(cx, |root, cx| root.open(CHAT, cx));
         run_out(cx);
-        root.update(cx, |root, cx| {
-            root.seats_said(&SeatsEvent::Showing(chat, "general".into()), cx);
-            root.seats_said(&SeatsEvent::Showing(files, "home/tech".into()), cx);
+        cx.update(|window, cx| {
+            root.update(cx, |root, cx| {
+                root.seats_said(&SeatsEvent::Showing(chat, "general".into()), window, cx);
+                root.seats_said(&SeatsEvent::Showing(files, "home/tech".into()), window, cx);
+            })
         });
         cx.run_until_parked();
         assert_eq!(
