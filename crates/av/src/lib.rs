@@ -90,6 +90,8 @@ mod mac;
 mod meter;
 #[cfg(all(feature = "call", not(target_family = "wasm")))]
 pub mod mixer;
+#[cfg(target_os = "android")]
+mod projection;
 #[cfg(target_os = "linux")]
 mod pulse;
 #[cfg(target_os = "macos")]
@@ -129,6 +131,8 @@ pub use backend::{
 #[cfg(feature = "call")]
 pub use backend::{CameraFeed, MicFeed, Picture};
 pub use camera::Camera;
+#[cfg(target_os = "android")]
+pub use projection::{Projector, projects_through, screen_stopped};
 
 pub const SCREEN_SOUND: bool = cfg!(any(target_os = "macos", target_family = "wasm"));
 pub use meter::Meter;

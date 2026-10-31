@@ -21,6 +21,7 @@
 //! - `ime(session, kind, text, start, end)`: the Activity's `InputConnection`
 //!   (gm's `GpuiInputActivity` contract, gm `android/host.rs` `ime_event`).
 //! - `memoryWarning()`: `onTrimMemory` at a level that is memory pressure.
+//! - `screenStopped()`: the person or the system ended a huddle's screen share.
 //! - `link(url)`: a `duck://` or `ducktape://` intent's data.
 //! - `pushToken(kind, token)`: this device's push token (`fcm`), for the
 //!   device registry; empty when withdrawn.
@@ -42,6 +43,9 @@
 //! `MainActivity.systemBars(dark)` on gm's render thread, and
 //! `MainActivity.ask(permission)` (blocking until the person answers) and
 //! `MainActivity.openSettings(page)` on a camera's or a microphone's thread,
+//! `MainActivity.shareScreen()` (blocking until the person answers),
+//! `MainActivity.projectScreen(surface, width, height, dpi)` and
+//! `MainActivity.stopScreen()` on a shared screen's thread,
 //! `MainActivity.pickFiles(multiple)` and `MainActivity.keepFile(path)`
 //! (each blocking until the person answers) on a thread of their own,
 //! `MainActivity.banner(payload)` on the host's banner queue's, and
@@ -87,6 +91,11 @@ pub extern "system" fn Java_industries_ducktape_mobile_Native_create<'caller>(
             tracing::error!(target: "ducktape::phone", %error, "no Context for the camera and the microphone");
         }
         ducktape_av::asks_through(ask);
+        ducktape_av::projects_through(ducktape_av::Projector {
+            consent: share_screen,
+            project: project_screen,
+            stop: stop_screen,
+        });
         host::on_open_window(|_, cx| crate::shell::open_window(cx));
         #[cfg(feature = "ax-door")]
         host::wrap_platform(ducktape_host::ax::wrap);
@@ -322,6 +331,15 @@ pub extern "system" fn Java_industries_ducktape_mobile_Native_ime<'caller>(
     .resolve::<Policy>();
 }
 
+/// `Native.screenStopped`: the person or the system ended the screen's projection.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_industries_ducktape_mobile_Native_screenStopped(
+    _: EnvUnowned<'_>,
+    _: JClass<'_>,
+) {
+    ducktape_av::screen_stopped();
+}
+
 /// `Native.memoryWarning`: the OS asked the app to give memory back.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_industries_ducktape_mobile_Native_memoryWarning(
@@ -504,6 +522,87 @@ fn ask(permission: &str) -> bool {
         tracing::error!(target: "ducktape::phone", %error, "the permission was not asked");
         false
     })
+}
+
+fn share_screen() -> Option<[i32; 3]> {
+    let shared = gpui_mobile::android::jni::with_env(|env| {
+        let activity = gpui_mobile::android::jni::activity(env)?;
+        let display = env
+            .call_method(
+                &activity,
+                jni::jni_str!("shareScreen"),
+                jni::jni_sig!("()[I"),
+                &[],
+            )
+            .and_then(|display| display.l())
+            .map_err(|error| {
+                env.exception_clear();
+                error.to_string()
+            })?;
+        if display.is_null() {
+            return Ok(None);
+        }
+        // SAFETY: the `int[]` the method returned, a local reference alive for this call
+        let display = unsafe { jni::objects::JIntArray::from_raw(env, display.as_raw()) };
+        let mut size = [0; 3];
+        display
+            .get_region(env, 0, &mut size)
+            .map_err(|error| error.to_string())?;
+        Ok(Some(size))
+    });
+    shared.unwrap_or_else(|error| {
+        tracing::error!(target: "ducktape::phone", %error, "the screen was not shared");
+        None
+    })
+}
+
+fn project_screen(
+    env: &mut Env<'_>,
+    surface: &JObject<'_>,
+    [width, height, dpi]: [i32; 3],
+) -> bool {
+    let projected = gpui_mobile::android::jni::activity(env).and_then(|activity| {
+        env.call_method(
+            &activity,
+            jni::jni_str!("projectScreen"),
+            jni::jni_sig!("(Landroid/view/Surface;III)Z"),
+            &[
+                JValue::Object(surface),
+                JValue::Int(width),
+                JValue::Int(height),
+                JValue::Int(dpi),
+            ],
+        )
+        .and_then(|projected| projected.z())
+        .map_err(|error| {
+            env.exception_clear();
+            error.to_string()
+        })
+    });
+    projected.unwrap_or_else(|error| {
+        tracing::error!(target: "ducktape::phone", %error, "the screen was not mirrored");
+        false
+    })
+}
+
+fn stop_screen() {
+    let stopped = gpui_mobile::android::jni::with_env(|env| {
+        let activity = gpui_mobile::android::jni::activity(env)?;
+        env.call_method(
+            &activity,
+            jni::jni_str!("stopScreen"),
+            jni::jni_sig!("()V"),
+            &[],
+        )
+        .map(drop)
+        .map_err(|error| {
+            env.exception_clear();
+            error.to_string()
+        })
+    });
+    if let Err(error) = stopped {
+        tracing::error!(target: "ducktape::phone", %error, "the screen share did not stop");
+    }
 }
 
 /// The system's open-document dialog, through the Activity

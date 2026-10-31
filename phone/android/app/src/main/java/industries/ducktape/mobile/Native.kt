@@ -46,6 +46,9 @@ object Native {
     /** The OS asked the app to give memory back (`onTrimMemory`). */
     @JvmStatic external fun memoryWarning()
 
+    /** The person or the system ended a huddle's screen share ([Screen]). */
+    @JvmStatic external fun screenStopped()
+
     /** A `duck://` or `ducktape://` link an intent carried. */
     @JvmStatic external fun link(url: String)
 

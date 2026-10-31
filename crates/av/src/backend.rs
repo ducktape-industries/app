@@ -167,8 +167,10 @@ pub(crate) enum Got {
     Picture(Picture),
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
 pub(crate) fn start_screen(feed: Arc<CameraFeed>) {
+    #[cfg(target_os = "android")]
+    use crate::projection::open;
     #[cfg(target_os = "macos")]
     use crate::sck::open;
     #[cfg(target_os = "linux")]

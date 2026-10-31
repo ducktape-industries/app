@@ -8,6 +8,9 @@
     <!-- the ring (Ring.kt): a call's notification, and its screen over a locked phone -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <!-- a huddle's shared screen (Screen.kt): the projection lives in a foreground service -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
 
     <uses-feature android:name="android.hardware.vulkan.version" android:required="false" android:version="0x00400003" />
     <uses-feature android:glEsVersion="0x00030000" android:required="true" />
@@ -74,5 +77,9 @@
                 <action android:name="com.google.firebase.MESSAGING_EVENT" />
             </intent-filter>
         </service>
+        <service
+            android:name=".Screen$Holder"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
     </application>
 </manifest>

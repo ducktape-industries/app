@@ -46,7 +46,7 @@ use crate::backend::{
 #[link(name = "camera2ndk")]
 unsafe extern "C" {}
 
-fn with_attached_jni_env_and_app_context<T>(
+pub(crate) fn with_attached_jni_env_and_app_context<T>(
     call: impl FnOnce(&mut jni::Env, &JObject) -> jni::errors::Result<T>,
 ) -> Result<T, String> {
     let context = ndk_context::android_context();

@@ -45,6 +45,7 @@ pub fn insets(window: &Window) -> WindowInsets {
             bottom: points(&IME),
             ..Edges::default()
         },
+        ..window.insets()
     }
 }
 

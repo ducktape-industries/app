@@ -1,23 +1,26 @@
 //! A shared screen as a camera's pictures: the main display, captured by ScreenCaptureKit on
-//! macOS, read off the X display on Linux, or picked in the browser, left in a camera feed for
-//! the piece that draws it and a call's encoder.
+//! macOS, read off the X display on Linux, mirrored by MediaProjection on Android, or picked in
+//! the browser, left in a camera feed for the piece that draws it and a call's encoder.
 use std::sync::Arc;
 
 use gpui_kit::*;
 
 use crate::feed::CameraFeed;
-#[cfg(any(target_os = "ios", target_os = "android"))]
+#[cfg(target_os = "ios")]
 use crate::feed::Status;
 
-#[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
+#[cfg_attr(
+    not(any(target_os = "linux", target_os = "macos", target_os = "android")),
+    allow(dead_code)
+)]
 pub(crate) const SCREEN_FPS: u32 = 10;
 
-#[cfg(any(target_os = "ios", target_os = "android"))]
+#[cfg(target_os = "ios")]
 fn set(feed: &CameraFeed, status: Status) {
     feed.status.lock().expect("feed status").0 = status;
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
 pub(crate) fn start(feed: Arc<CameraFeed>, _: &mut Context<crate::Camera>) -> Option<Task<()>> {
     crate::backend::start_screen(feed);
     None
@@ -29,13 +32,12 @@ pub(crate) fn start(feed: Arc<CameraFeed>, _: &mut Context<crate::Camera>) -> Op
     None
 }
 
-#[cfg(any(target_os = "ios", target_os = "android"))]
+#[cfg(target_os = "ios")]
 pub(crate) fn start(feed: Arc<CameraFeed>, _: &mut Context<crate::Camera>) -> Option<Task<()>> {
     set(&feed, Status::NoDevice);
     None
 }
 
-/// `width` by `height` pixels of blue, green, red and one unused byte each, as a picture.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) fn bgra_of(width: u32, height: u32, bgrx: &[u8]) -> Option<crate::feed::Picture> {
     let pixels = width as usize * height as usize;
@@ -54,9 +56,44 @@ pub(crate) fn bgra_of(width: u32, height: u32, bgrx: &[u8]) -> Option<crate::fee
     })
 }
 
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn rgba_rows_to_bgra(
+    rgba: &[u8],
+    row: usize,
+    width: u32,
+    height: u32,
+) -> Option<crate::feed::Picture> {
+    let (across, down) = (width as usize, height as usize);
+    let line = across * 4;
+    if across == 0 || down == 0 || row < line || rgba.len() < row * (down - 1) + line {
+        return None;
+    }
+    let mut bgra = Vec::with_capacity(line * down);
+    for rows in rgba.chunks(row).take(down) {
+        for pixel in rows[..line].chunks_exact(4) {
+            bgra.extend_from_slice(&[pixel[2], pixel[1], pixel[0], 255]);
+        }
+    }
+    Some(crate::feed::Picture {
+        width,
+        height,
+        bgra,
+    })
+}
+
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn points(width: i32, height: i32, dpi: i32, point_dpi: i32) -> Option<(i32, i32)> {
+    if width <= 0 || height <= 0 || dpi <= 0 {
+        return None;
+    }
+    let scale = |pixels: i32| (i64::from(pixels) * i64::from(point_dpi) / i64::from(dpi)) as i32;
+    let even = |side: i32| (side & !1).max(2);
+    Some((even(scale(width)), even(scale(height))))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::bgra_of;
+    use super::{bgra_of, points, rgba_rows_to_bgra};
 
     #[test]
     fn a_pixel_keeps_its_colour_and_is_opaque() {
@@ -68,5 +105,26 @@ mod tests {
     fn a_frame_short_of_its_size_is_no_picture() {
         assert_eq!(bgra_of(2, 1, &[0; 4]), None);
         assert_eq!(bgra_of(0, 1, &[]), None);
+    }
+
+    #[test]
+    fn rgba_rows_lose_their_padding_and_swap_red_and_blue() {
+        let rows = [1, 2, 3, 0, 9, 9, 9, 9, 4, 5, 6, 0];
+        let picture = rgba_rows_to_bgra(&rows, 8, 1, 2).unwrap();
+        assert_eq!(picture.bgra, [3, 2, 1, 255, 6, 5, 4, 255]);
+    }
+
+    #[test]
+    fn rgba_rows_short_of_the_picture_are_none() {
+        assert_eq!(rgba_rows_to_bgra(&[0; 11], 8, 1, 2), None);
+        assert_eq!(rgba_rows_to_bgra(&[0; 16], 4, 2, 2), None);
+        assert_eq!(rgba_rows_to_bgra(&[], 4, 0, 1), None);
+    }
+
+    #[test]
+    fn a_display_in_points_is_even_and_never_empty() {
+        assert_eq!(points(1080, 2400, 420, 160), Some((410, 914)));
+        assert_eq!(points(1, 1, 640, 160), Some((2, 2)));
+        assert_eq!(points(1080, 2400, 0, 160), None);
     }
 }

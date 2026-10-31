@@ -7,7 +7,9 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.Point
 import android.graphics.Rect
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -23,6 +25,7 @@ import android.view.KeyEvent
 import android.view.Menu
 import android.view.MenuItem
 import android.view.MotionEvent
+import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.VelocityTracker
@@ -207,6 +210,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             asked?.offer(false)
             picked?.offer(emptyArray())
             kept?.offer(false)
+            Screen.started?.offer(false)
         }
         super.onDestroy()
     }
@@ -257,6 +261,37 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             return answer.take().also { picked = null }.takeIf { it.isNotEmpty() }
         }
     }
+
+    /**
+     * A huddle's screen share (`jni.rs` `share_screen`), on the screen's own thread, never the UI one: the system's
+     * consent, then the projection held ([Screen]); the display's width and height in pixels and its density, null
+     * when the person declined. Blocks until the person answers.
+     */
+    fun shareScreen(): IntArray? {
+        synchronized(sharing) {
+            if (isFinishing || isDestroyed) return null
+            val answer = ArrayBlockingQueue<Boolean>(1)
+            Screen.started = answer
+            runOnUiThread {
+                val manager = getSystemService(MediaProjectionManager::class.java)
+                startActivityForResult(manager.createScreenCaptureIntent(), SHARE)
+            }
+            if (!answer.take().also { Screen.started = null }) return null
+            val size = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                windowManager.maximumWindowMetrics.bounds.let { Point(it.width(), it.height()) }
+            } else {
+                Point().also { @Suppress("DEPRECATION") windowManager.defaultDisplay.getRealSize(it) }
+            }
+            return intArrayOf(size.x, size.y, resources.displayMetrics.densityDpi)
+        }
+    }
+
+    /** The held projection mirrored onto [surface] (`jni.rs` `project_screen`). */
+    fun projectScreen(surface: Surface, width: Int, height: Int, dpi: Int): Boolean =
+        Screen.project(surface, width, height, dpi)
+
+    /** The share's end (`jni.rs` `stop_screen`): the mirror, the projection and its service let go. */
+    fun stopScreen() = Screen.stop(applicationContext)
 
     private var imageGallery: ImageGallery? = null
 
@@ -338,6 +373,14 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                 val copies = if (result == RESULT_OK && data != null) copies(data) else emptyArray()
                 picked?.offer(copies)
             }.start()
+            SHARE -> if (result == RESULT_OK && data != null) {
+                val holder = Intent(this, Screen.Holder::class.java)
+                    .putExtra(Screen.RESULT, result)
+                    .putExtra(Screen.CONSENT, data)
+                runCatching { startForegroundService(holder) }.onFailure { Screen.started?.offer(false) }
+            } else {
+                Screen.started?.offer(false)
+            }
             // the viewer closed: the picture was shown
             VIEW -> kept?.offer(true)
             KEEP -> Thread {
@@ -782,6 +825,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         const val PICK = 7101
         const val KEEP = 7102
         const val VIEW = 7103
+        const val SHARE = 7104
+        val sharing = Any()
         val picking = Any()
         val keeping = Any()
         @Volatile
