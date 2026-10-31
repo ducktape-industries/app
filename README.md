@@ -118,8 +118,12 @@ tar xzf /tmp/ducktape.tar.gz -C /Applications
 open /Applications/Ducktape.app
 ```
 
-The signed DMG, an output of the release run's `macos-sign` check, works too, but a
-browser download is quarantined: after dragging it to `/Applications`, run
+From a browser, download
+`https://dl.ducktape.industries/app/Ducktape-macos-aarch64.tar.gz`, which always
+holds the newest stable release (`Ducktape-nightly-macos-aarch64.tar.gz` the
+newest nightly; `https://dl.ducktape.industries/app/index.html` lists both
+channels with each archive's sha256). Open it, drag `Ducktape.app` to
+`/Applications`, and since a browser download is quarantined, run
 `xattr -dr com.apple.quarantine /Applications/Ducktape.app` once.
 
 **Linux (x86_64).** Needs `jq`, and at runtime `libxcb1`,
@@ -173,6 +177,10 @@ echo "$sha  /tmp/ducktape.tar.gz" | sha256sum -c
 mkdir -p /tmp/ducktape && tar xzf /tmp/ducktape.tar.gz -C /tmp/ducktape
 /tmp/ducktape/ducktape-app install
 ```
+
+The newest Linux archive is also always at
+`https://dl.ducktape.industries/app/Ducktape-linux-x86_64.tar.gz`
+(`Ducktape-nightly-linux-x86_64.tar.gz` for nightly).
 
 ## What the app does
 

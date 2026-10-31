@@ -107,11 +107,17 @@ log("curl")
 mirrored = os.environ.get("STUB_MIRRORED")
 if mirrored is None:
     sys.exit(22)
-print(json.dumps({"manifest": json.dumps({"sequence": int(mirrored)}), "signature": "00"}))
+if "-fsI" in sys.argv:
+    sys.exit(22 if os.environ.get("STUB_NO_ALIASES") else 0)
+artifacts = {"macos-aarch64": {"sha256": "ab" * 32, "size": 1}}
+print(json.dumps({"manifest": json.dumps({"sequence": int(mirrored), "artifacts": artifacts}), "signature": "00"}))
 """,
     "aws": """
 log("aws")
 args = sys.argv[1:]
+fails_to = os.environ.get("STUB_AWS_FAILS_TO")
+if fails_to and args[:2] == ["s3", "cp"] and args[3].endswith(fails_to):
+    sys.exit(1)
 if args[:2] == ["s3api", "get-object"]:
     fails = os.environ.get("STUB_BUCKET_FAILS")
     held = os.environ.get("STUB_BUCKET_RELEASE")
@@ -164,7 +170,7 @@ class Rig:
         root = self.root
         self.repo = root / "repo"
         (self.repo / "ops" / "signer").mkdir(parents=True)
-        for tool in ("developer-id.sh", "release-manifest.sh", "r2-mirror.sh", "ducktape-mirror.sh", "testflight.sh"):
+        for tool in ("developer-id.sh", "release-manifest.sh", "r2-mirror.sh", "download-page.py", "ducktape-mirror.sh", "testflight.sh"):
             shutil.copy(HERE / tool, self.repo / "ops" / "signer" / tool)
             (self.repo / "ops" / "signer" / tool).chmod(0o755)
         sign = self.repo / "ops" / "sign-app-macos.sh"
@@ -391,14 +397,30 @@ class Mirror(unittest.TestCase):
         ran = self.rig.run("r2-mirror.sh", SIGNER_ENV_CHANNEL="nightly")
         self.assertEqual(ran.returncode, 0, said(ran))
         uploads = self.rig.entries("aws")
-        names = [Path(entry["argv"][2]).name for entry in uploads]
-        self.assertEqual(names, order, "the names and order publish-release printed, the channel file last")
+        self.assertEqual(len(uploads), 6, "the release, each archive under its stable name, the page")
+        release = [uploads[0], uploads[1], uploads[5]]
+        names = [Path(entry["argv"][2]).name for entry in release]
+        self.assertEqual(names, order, "the names and order publish-release printed, the channel file last of all")
         for entry, platform in zip(uploads, ["linux", "macos-sign"]):
             handed = next((self.rig.inputs / platform).glob("*.tar.gz")).read_bytes()
             self.assertEqual(Path(entry["argv"][2]).read_bytes(), handed)
-        sent = Path(uploads[2]["argv"][2]).read_text()
+        sent = Path(uploads[5]["argv"][2]).read_text()
         self.assertEqual(sent, (self.rig.inputs / "publish" / "nightly.json").read_text(), "the signed channel file, byte for byte")
-        for entry in uploads:
+        for entry, platform in zip(uploads[2:4], ["linux", "macos-sign"]):
+            argv = entry["argv"]
+            handed = next((self.rig.inputs / platform).glob("*.tar.gz")).read_bytes()
+            self.assertEqual(Path(argv[2]).read_bytes(), handed, "the archive itself, uploaded again")
+            self.assertEqual(argv[argv.index("--cache-control") + 1], "public, max-age=60", "a name that moves is never immutable")
+        aliases = [entry["argv"][3] for entry in uploads[2:4]]
+        self.assertEqual(aliases, ["s3://ducktape-bucket/app/Ducktape-nightly-linux-x86_64.tar.gz",
+                                   "s3://ducktape-bucket/app/Ducktape-nightly-macos-aarch64.tar.gz"])
+        page = uploads[4]["argv"]
+        self.assertEqual(page[3], "s3://ducktape-bucket/app/index.html")
+        self.assertEqual(page[page.index("--content-type") + 1], "text/html; charset=utf-8")
+        text = Path(page[2]).read_text()
+        self.assertIn('href="Ducktape-nightly-macos-aarch64.tar.gz"', text)
+        self.assertNotIn("<h2>Stable", text, "a channel the mirror does not answer is left out")
+        for entry in release:
             argv = entry["argv"]
             cache = argv[argv.index("--cache-control") + 1]
             immutable = "public, max-age=31536000, immutable"
@@ -422,7 +444,39 @@ class Mirror(unittest.TestCase):
         self.rig.published("stable")
         ran = self.rig.run("r2-mirror.sh", SIGNER_ENV_CHANNEL="stable", STUB_MIRRORED="1792499999")
         self.assertEqual(ran.returncode, 0, said(ran))
-        self.assertEqual(len(self.rig.entries("aws")), 3)
+        self.assertEqual(len(self.rig.entries("aws")), 6)
+
+    def test_stable_names_its_newest_archives_and_lists_both_channels(self):
+        order = self.rig.published("stable")
+        ran = self.rig.run("r2-mirror.sh", SIGNER_ENV_CHANNEL="stable", STUB_MIRRORED="1792499999")
+        self.assertEqual(ran.returncode, 0, said(ran))
+        uploads = self.rig.entries("aws")
+        copies = [(Path(entry["argv"][2]).name, entry["argv"][3]) for entry in uploads[2:4]]
+        self.assertEqual(copies, [(order[0], "s3://ducktape-bucket/app/Ducktape-linux-x86_64.tar.gz"),
+                                  (order[1], "s3://ducktape-bucket/app/Ducktape-macos-aarch64.tar.gz")])
+        self.assertEqual(uploads[5]["argv"][3], "s3://ducktape-bucket/app/stable.json", "the channel file last of all")
+        text = Path(uploads[4]["argv"][2]).read_text()
+        manifest = json.loads(json.loads((self.rig.inputs / "publish" / "stable.json").read_text())["manifest"])
+        self.assertIn('href="Ducktape-macos-aarch64.tar.gz"', text)
+        self.assertIn('href="Ducktape-linux-x86_64.tar.gz"', text)
+        self.assertIn(manifest["artifacts"]["macos-aarch64"]["sha256"], text)
+        self.assertIn("<h2>Nightly", text, "the other channel, as the mirror holds it")
+        self.assertIn('href="Ducktape-nightly-macos-aarch64.tar.gz"', text)
+
+    def test_the_page_leaves_out_a_channel_whose_stable_names_are_not_there_yet(self):
+        self.rig.published("stable")
+        ran = self.rig.run("r2-mirror.sh", SIGNER_ENV_CHANNEL="stable", STUB_MIRRORED="1792499999", STUB_NO_ALIASES="1")
+        self.assertEqual(ran.returncode, 0, said(ran))
+        text = Path(self.rig.entries("aws")[4]["argv"][2]).read_text()
+        self.assertIn("<h2>Stable", text)
+        self.assertNotIn("<h2>Nightly", text, "no button that would answer 404")
+
+    def test_a_failed_upload_leaves_the_channel_file_unsent_so_a_rerun_mirrors_it_all(self):
+        self.rig.published("stable")
+        ran = self.rig.run("r2-mirror.sh", SIGNER_ENV_CHANNEL="stable", STUB_MIRRORED="1792499999", STUB_AWS_FAILS_TO="index.html")
+        self.assertNotEqual(ran.returncode, 0)
+        sent = [entry["argv"][3] for entry in self.rig.entries("aws")]
+        self.assertFalse(any(dest.endswith("stable.json") for dest in sent), "the mirror still publishes the older release, so it is mirrored again")
 
     def test_a_channel_file_naming_other_archives_mirrors_nothing(self):
         self.rig.published("stable")
