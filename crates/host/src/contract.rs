@@ -369,7 +369,8 @@ pub enum EditAction {
 /// Constants per OS.
 #[derive(Clone, Copy, Debug)]
 pub struct OsFacts {
-    /// Whether a view's key claims read the Command key as the primary
+    /// Whether a view's key claims, and every `secondary` key the host
+    /// reads (`render::key_os`), take the Command key as the primary
     /// modifier (macOS) or Control (everywhere else).
     pub mac_modifiers: bool,
     /// What `getrusage`'s `ru_maxrss` counts in: bytes on macOS, kibibytes

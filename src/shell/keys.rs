@@ -20,6 +20,14 @@ use crate::ui::layout::Side;
 use ducktape_host::session::TextSize;
 use gpui_kit::{Action, Context, KeyBinding, KeyContext, Menu, MenuItem};
 
+pub(crate) fn os() -> gpui_kit::OperatingSystem {
+    if cfg!(target_os = "macos") {
+        gpui_kit::OperatingSystem::Mac
+    } else {
+        gpui_kit::OperatingSystem::Linux
+    }
+}
+
 macro_rules! secondary {
     ($key:literal) => {
         if cfg!(target_os = "macos") {
@@ -204,7 +212,7 @@ impl WindowRoot {
     }
 
     pub(super) fn key_context(&self, cx: &gpui_kit::App) -> KeyContext {
-        let mut context = KeyContext::new_with_defaults(ducktape_host::render::key_os());
+        let mut context = KeyContext::new_with_defaults(os());
         context.add(CONTEXT);
         let console = self.kind == WindowKind::Console;
         let on_desk = console && self.on_desk(cx);
@@ -322,9 +330,7 @@ mod tests {
                 .iter()
                 .map(|context| KeyContext::parse(context).unwrap())
                 .collect();
-            let keystroke =
-                gpui_kit::Keystroke::parse_with_os(stroke, ducktape_host::render::key_os())
-                    .unwrap();
+            let keystroke = gpui_kit::Keystroke::parse_with_os(stroke, super::os()).unwrap();
             let (bindings, _) = keymap.bindings_for_input(&[keystroke], &stack);
             bindings
                 .first()

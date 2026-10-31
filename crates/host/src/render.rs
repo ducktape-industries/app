@@ -25,10 +25,8 @@ use view_wire as wire;
 pub const GRAB: f32 = 5.;
 
 pub fn key_os() -> gpui_kit::OperatingSystem {
-    if cfg!(target_os = "macos") {
+    if crate::contract::os().facts().mac_modifiers {
         gpui_kit::OperatingSystem::Mac
-    } else if cfg!(target_os = "windows") {
-        gpui_kit::OperatingSystem::Windows
     } else {
         gpui_kit::OperatingSystem::Linux
     }

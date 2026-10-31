@@ -421,7 +421,7 @@ pub(super) fn key(native: &mut VisualTestContext, stroke: &str) {
     native.update(|window, cx| {
         draw(window, cx);
         let keystroke =
-            gpui_kit::Keystroke::parse_with_os(stroke, ducktape_host::render::key_os()).unwrap();
+            gpui_kit::Keystroke::parse_with_os(stroke, crate::shell::keys::os()).unwrap();
         window.dispatch_keystroke(keystroke, cx);
         draw(window, cx);
     });
