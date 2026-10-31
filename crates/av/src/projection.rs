@@ -10,7 +10,7 @@ use ndk::media::image_reader::{AcquireResult, Image, ImageFormat, ImageReader};
 
 use crate::backend::{Got, Picture, Source, Status};
 use crate::feed::CameraFeed;
-use crate::screen::{SCREEN_FPS, points, rgba_rows_to_bgra};
+use crate::screen::{SCREEN_FPS, points, rows_to_bgra};
 
 #[link(name = "nativewindow")]
 unsafe extern "C" {}
@@ -135,5 +135,5 @@ fn picture(image: &Image) -> Option<Picture> {
     let width = u32::try_from(image.width().ok()?).ok()?;
     let height = u32::try_from(image.height().ok()?).ok()?;
     let row = usize::try_from(image.plane_row_stride(0).ok()?).ok()?;
-    rgba_rows_to_bgra(image.plane_data(0).ok()?, row, width, height)
+    rows_to_bgra(image.plane_data(0).ok()?, row, width, height, true)
 }

@@ -167,8 +167,15 @@ pub(crate) enum Got {
     Picture(Picture),
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
+#[cfg(any(
+    target_os = "linux",
+    target_os = "macos",
+    target_os = "android",
+    target_os = "ios"
+))]
 pub(crate) fn start_screen(feed: Arc<CameraFeed>) {
+    #[cfg(target_os = "ios")]
+    use crate::broadcast::open;
     #[cfg(target_os = "android")]
     use crate::projection::open;
     #[cfg(target_os = "macos")]
@@ -177,12 +184,28 @@ pub(crate) fn start_screen(feed: Arc<CameraFeed>) {
     use crate::x11::open;
     let spawned = std::thread::Builder::new()
         .name("av-screen".into())
-        .spawn(move || match open(&feed) {
-            Ok(screen) => stream(screen, &feed),
-            Err(status) => set(&feed.status, status),
+        .spawn(move || {
+            #[cfg(target_os = "linux")]
+            if crate::wayland::session() {
+                return shared(crate::wayland::open(&feed), &feed);
+            }
+            shared(open(&feed), &feed)
         });
     if let Err(error) = spawned {
         tracing_error("screen thread", &error);
+    }
+}
+
+#[cfg(any(
+    target_os = "linux",
+    target_os = "macos",
+    target_os = "android",
+    target_os = "ios"
+))]
+fn shared(opened: Result<impl Source, Status>, feed: &CameraFeed) {
+    match opened {
+        Ok(screen) => stream(screen, feed),
+        Err(status) => set(&feed.status, status),
     }
 }
 

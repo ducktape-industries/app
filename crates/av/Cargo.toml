@@ -48,6 +48,7 @@ capture = [
     "dep:objc2-core-media", "dep:objc2-core-video", "dep:dispatch2", "dep:objc2-core-audio",
     "dep:objc2-avf-audio",
     "dep:jni", "dep:ndk", "dep:ndk-context", "dep:ndk-sys", "dep:pulseaudio",
+    "dep:ashpd", "dep:futures-channel", "dep:futures-lite", "dep:libloading",
     "dep:symphonia",
     "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-time",
 ]
@@ -106,6 +107,12 @@ web-time = { version = "1", optional = true }
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = { workspace = true, optional = true }
 x11rb = { version = "0.13", optional = true }
+# under Wayland, the ScreenCast portal over D-Bus (pure Rust, already in the app's graph through
+# gpui) and the PipeWire stream it hands over, libpipewire loaded at run time
+ashpd = { version = "0.13", default-features = false, features = ["async-io", "screencast"], optional = true }
+futures-channel = { version = "0.3", optional = true }
+futures-lite = { version = "2", optional = true }
+libloading = { version = "0.8", optional = true }
 pulseaudio = { version = "0.3", optional = true }
 # a call's picture: Cisco's prebuilt OpenH264 (the one build Cisco's
 # AVC/H.264 patent licence covers), fetched by the app onto this device

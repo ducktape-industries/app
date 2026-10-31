@@ -1,5 +1,5 @@
 //! Linux: the X display's root window, read whole a few times a second as a shared screen's
-//! pictures. A Wayland session's screen is the compositor's to give: none is read there.
+//! pictures. A Wayland session's screen is the portal's (`wayland.rs`).
 use std::time::{Duration, Instant};
 
 use x11rb::connection::Connection as _;
@@ -19,10 +19,6 @@ pub(crate) struct Screen {
 }
 
 pub(crate) fn open(_: &std::sync::Arc<crate::feed::CameraFeed>) -> Result<Screen, Status> {
-    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
-    if wayland {
-        return Err(Status::NoDevice);
-    }
     let (connection, number) = x11rb::connect(None).map_err(|_| Status::NoDevice)?;
     let screen = connection
         .setup()

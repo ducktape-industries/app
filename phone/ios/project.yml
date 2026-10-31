@@ -19,9 +19,11 @@ targets:
       testTargets:
         - DucktapeDriver
     dependencies:
-      # a notice's own answers (AskContent) and the Live Activity of what waits on you (DeskActivity)
+      # a notice's own answers (AskContent), the Live Activity of what waits on you (DeskActivity) and a huddle's
+      # shared screen (Broadcast)
       - target: AskContent
       - target: DeskActivity
+      - target: Broadcast
     sources:
       - App.swift
       - Artifact.swift
@@ -81,6 +83,21 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: industries.ducktape.mobile.DeskActivity
         INFOPLIST_FILE: DeskActivity/Info.plist
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
+  Broadcast:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "15.0"
+    sources:
+      - path: Broadcast
+        excludes:
+          - Info.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: industries.ducktape.mobile.Broadcast
+        INFOPLIST_FILE: Broadcast/Info.plist
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"

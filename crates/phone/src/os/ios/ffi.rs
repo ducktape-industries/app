@@ -71,6 +71,18 @@ unsafe extern "C" {
 }
 
 unsafe extern "C" {
+    fn ducktape_phone_broadcast(port: u16, token: *mut u8) -> u8;
+}
+
+fn broadcast(port: u16) -> Option<[u8; ducktape_av::BROADCAST_TOKEN]> {
+    let mut token = [0; ducktape_av::BROADCAST_TOKEN];
+    // SAFETY: a Swift `@_cdecl` entry writing BROADCAST_TOKEN bytes to `token`; any thread but the main one (it
+    // waits on the main queue)
+    let offered = unsafe { ducktape_phone_broadcast(port, token.as_mut_ptr()) };
+    (offered != 0).then_some(token)
+}
+
+unsafe extern "C" {
     fn ducktape_phone_preview(paths: *const c_char, selected: u32, ticket: u64);
     fn ducktape_phone_pick(multiple: u8, ticket: u64);
     fn ducktape_phone_keep(path: *const c_char, ticket: u64);
@@ -240,6 +252,7 @@ pub unsafe extern "C" fn ducktape_phone_main(documents: *const c_char, caches: *
     };
     #[cfg(feature = "call")]
     ducktape_av::voice::on_life(call_voice);
+    ducktape_av::broadcasts_through(ducktape_av::Broadcaster { pick: broadcast });
     let platform = ducktape_gpui_ios::IosPlatform::new();
     platform.on_remote_notification_token(Box::new(|token| match token {
         Ok(token) => {

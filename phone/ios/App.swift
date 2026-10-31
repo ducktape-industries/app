@@ -6,6 +6,7 @@ import Foundation
 import PhotosUI
 import PushKit
 import QuickLook
+import ReplayKit
 import UIKit
 import UniformTypeIdentifiers
 import UserNotifications
@@ -745,6 +746,46 @@ final class Files: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerDel
 
   /// Quick Look says nothing of what its share button did: shown is kept.
   func previewControllerDidDismiss(_ controller: QLPreviewController) { kept(true, nil) }
+}
+
+/// Rust's screen share (`crates/phone/src/os/ios/ffi.rs` `broadcast`, `crates/av/src/broadcast.rs`): a fresh token,
+/// written to `token`, and `port`, left for the broadcast extension (`Broadcast/SampleHandler.swift`) on the named
+/// pasteboard only this team's apps read; then the system's picker of the extension, opened as its own button would.
+/// 0 when no token could be made. Any thread but the main one.
+@_cdecl("ducktape_phone_broadcast")
+public func ducktapePhoneBroadcast(_ port: UInt16, _ token: UnsafeMutablePointer<UInt8>) -> UInt8 {
+  var secret = [UInt8](repeating: 0, count: 16)
+  guard SecRandomCopyBytes(kSecRandomDefault, secret.count, &secret) == errSecSuccess else { return 0 }
+  let left = DispatchQueue.main.sync { Broadcast.leave(secret + [UInt8(port & 0xff), UInt8(port >> 8)]) }
+  guard left else { return 0 }
+  for (at, byte) in secret.enumerated() { token[at] = byte }
+  DispatchQueue.main.async { Broadcast.pick() }
+  return 1
+}
+
+enum Broadcast {
+  static let board = UIPasteboard.Name("industries.ducktape.mobile.broadcast")
+  static let kind = "industries.ducktape.mobile.broadcast.share"
+  static var picker: RPSystemBroadcastPickerView?
+
+  static func leave(_ share: [UInt8]) -> Bool {
+    guard let pasteboard = UIPasteboard(name: board, create: true) else { return false }
+    pasteboard.setData(Data(share), forPasteboardType: kind)
+    return true
+  }
+
+  static func pick() {
+    picker?.removeFromSuperview()
+    let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+    guard let window else { return }
+    let shown = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+    shown.preferredExtension = "industries.ducktape.mobile.Broadcast"
+    shown.showsMicrophoneButton = false
+    shown.alpha = 0.01
+    window.addSubview(shown)
+    picker = shown
+    shown.subviews.compactMap { $0 as? UIButton }.first?.sendActions(for: .allTouchEvents)
+  }
 }
 
 /// Rust's pick (`crates/phone/src/os/ios/ffi.rs` `pick`), answered on `ducktape_phone_picked`. Any thread.

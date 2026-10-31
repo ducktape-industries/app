@@ -73,6 +73,8 @@ mod android_rules;
 mod apple;
 #[cfg(not(target_family = "wasm"))]
 mod backend;
+#[cfg(any(target_os = "ios", all(test, not(target_family = "wasm"))))]
+mod broadcast;
 mod camera;
 #[cfg(all(feature = "call", not(target_family = "wasm")))]
 pub mod codec;
@@ -102,6 +104,8 @@ mod sound;
 mod v4l2;
 #[cfg(all(feature = "call", not(target_family = "wasm")))]
 pub mod voice;
+#[cfg(target_os = "linux")]
+mod wayland;
 #[cfg(target_family = "wasm")]
 pub mod web;
 #[cfg(target_os = "linux")]
@@ -130,6 +134,8 @@ pub use backend::{
 };
 #[cfg(feature = "call")]
 pub use backend::{CameraFeed, MicFeed, Picture};
+#[cfg(target_os = "ios")]
+pub use broadcast::{Broadcaster, TOKEN as BROADCAST_TOKEN, broadcasts_through};
 pub use camera::Camera;
 #[cfg(target_os = "android")]
 pub use projection::{Projector, projects_through, screen_stopped};
