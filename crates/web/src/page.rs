@@ -65,6 +65,7 @@ pub(crate) struct Shared {
     bridge: RefCell<crate::socket::Bridge>,
     /// The served prefixes and address the browser was asked for with.
     asked: RefCell<(Vec<String>, String)>,
+    pub(crate) sent: RefCell<Option<String>>,
     /// Browsers given up for a new one (their serves changed): closing,
     /// and nothing they say is the page's any more.
     retired: RefCell<Vec<std::os::raw::c_int>>,
@@ -87,6 +88,16 @@ impl Shared {
         };
         self.sockets.borrow_mut().extend(heard);
         self.dirty.set(true);
+    }
+
+    pub(crate) fn unsent(&self, url: &str) {
+        let parsed = |address: &str| url::Url::parse(address).ok();
+        let ended = parsed(url);
+        let mut sent = self.sent.borrow_mut();
+        let was_sent = ended.is_some() && sent.as_deref().and_then(parsed) == ended;
+        if was_sent {
+            sent.take();
+        }
     }
 
     /// Whether `browser` is the page's own, not one given up for a new one.
@@ -401,6 +412,7 @@ impl Page {
             sockets: RefCell::default(),
             bridge: RefCell::default(),
             asked: RefCell::default(),
+            sent: RefCell::default(),
             retired: RefCell::default(),
         });
         if unavailable.is_none() {
@@ -476,7 +488,10 @@ impl Page {
             .as_ref()
             .and_then(|b| b.main_frame())
         {
-            Some(frame) => frame.load_url(Some(&url.into())),
+            Some(frame) => {
+                frame.load_url(Some(&url.into()));
+                *self.shared.sent.borrow_mut() = Some(url.to_owned());
+            }
             None => {
                 *self.shared.pending.borrow_mut() = Some(url.to_owned());
                 crate::schedule(0);
@@ -497,9 +512,12 @@ impl Page {
         *self.shared.serves.borrow_mut() = prefixes;
         let browser = self.shared.browser.borrow_mut().take();
         if let Some(browser) = browser {
-            let address = (browser.main_frame())
-                .map(|frame| cef::CefString::from(&frame.url()).to_string())
-                .unwrap_or_default();
+            let sent = self.shared.sent.borrow_mut().take();
+            let address = sent.unwrap_or_else(|| {
+                (browser.main_frame())
+                    .map(|frame| cef::CefString::from(&frame.url()).to_string())
+                    .unwrap_or_default()
+            });
             self.shared.remake(browser, address);
         }
     }

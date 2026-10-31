@@ -32,10 +32,7 @@ pub(crate) fn initialize(sandbox: bool, root: &Path) -> bool {
         windowless_rendering_enabled: 1,
         external_message_pump: 1,
         root_cache_path: root.to_string_lossy().as_ref().into(),
-        log_severity: match std::env::var_os("DUCKTAPE_WEB_CONSOLE") {
-            Some(_) => LogSeverity::INFO,
-            None => LogSeverity::WARNING,
-        },
+        log_severity: LogSeverity::WARNING,
         // a SIGTERM is the app's: CEF's own handler exits before teardown
         disable_signal_handlers: 1,
         #[cfg(target_os = "macos")]
@@ -312,13 +309,6 @@ wrap_render_handler! {
             let length = width as usize * height as usize * 4;
             // SAFETY: CEF passes a width x height BGRA buffer, valid for this call
             let bytes = unsafe { std::slice::from_raw_parts(buffer, length) }.to_vec();
-            if type_ != PaintElementType::POPUP
-                && let Some(dir) = std::env::var_os("DUCKTAPE_WEB_DUMP")
-            {
-                let dir = std::path::PathBuf::from(dir);
-                let _ = std::fs::write(dir.join("frame.bgra"), &bytes);
-                let _ = std::fs::write(dir.join("frame.size"), format!("{width}x{height}"));
-            }
             let Some(pixels) = image::ImageBuffer::from_raw(width as u32, height as u32, bytes) else {
                 return;
             };
@@ -347,6 +337,7 @@ wrap_display_handler! {
         ) {
             if frame.is_some_and(|frame| frame.is_main() == 1) {
                 self.shared.state.borrow_mut().url = url.map(CefString::to_string).unwrap_or_default();
+                self.shared.sent.borrow_mut().take();
                 self.shared.refused.borrow_mut().take();
                 self.shared.dirty.set(true);
             }
@@ -485,9 +476,14 @@ wrap_load_handler! {
             frame: Option<&mut Frame>,
             error_code: Errorcode,
             _error_text: Option<&CefString>,
-            _failed_url: Option<&CefString>,
+            failed_url: Option<&CefString>,
         ) {
-            let failed = frame.is_some_and(|frame| frame.is_main() == 1) && error_code != Errorcode::ABORTED;
+            let main = frame.is_some_and(|frame| frame.is_main() == 1);
+            if main {
+                let failed_url = failed_url.map(CefString::to_string).unwrap_or_default();
+                self.shared.unsent(&failed_url);
+            }
+            let failed = main && error_code != Errorcode::ABORTED;
             if failed {
                 self.shared.state.borrow_mut().loaded = Some(crate::Loaded::Failed);
                 self.shared.dirty.set(true);
@@ -595,6 +591,7 @@ wrap_request_handler! {
             let moves = self.shared.fenced && !direct && !reload && crate::scheme::ours(&url);
             let leaves = !held && (crate::scheme::leaves(&url) || crosses || moves);
             if leaves {
+                self.shared.unsent(&url);
                 *self.shared.leave.borrow_mut() = Some(url);
                 self.shared.dirty.set(true);
                 return 1;
@@ -609,6 +606,7 @@ wrap_request_handler! {
                 (false, true) => crate::page::Refusal::Unclicked,
                 (false, false) => crate::page::Refusal::Unloadable,
             };
+            self.shared.unsent(&url);
             *self.shared.refused.borrow_mut() = Some((url, refusal));
             self.shared.dirty.set(true);
             1
