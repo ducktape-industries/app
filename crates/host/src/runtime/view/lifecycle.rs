@@ -725,6 +725,7 @@ impl View {
             hash,
             connection,
             activation: _,
+            held: _,
             undeclared_logged: _,
             unknown_logged: _,
             running,
@@ -1092,6 +1093,7 @@ impl View {
         Ok(Self {
             connection,
             activation: None,
+            held: Default::default(),
             program,
             instance,
             name: String::new(),

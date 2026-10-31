@@ -92,8 +92,8 @@ path = "tests/artifact_row/finished.rs"
 [dependencies]
 # without gpui-kit's `multithreaded`, which a browser build cannot take on stable; the app and
 # the phone name gpui-kit with it
-gpui-kit = { version = "=0.7.3", optional = true, default-features = false }
-gpui-base = { version = "=0.7.3", optional = true }
+gpui-kit = { version = "=0.8.1", optional = true, default-features = false }
+gpui-base = { version = "=0.8.1", optional = true }
 ducktape-a11y-platform = { path = "../a11y-platform", optional = true }
 unicode-segmentation = "1"
 futures.workspace = true
@@ -105,7 +105,7 @@ sha2.workspace = true
 identity.workspace = true
 # feature `passkey` only: a passkey's answer read and checked, and the frame it signs
 # (`backend/passkey.rs`)
-keyscheme = { git = "duck://duckpond-725bcad1/forge/core", rev = "b22e7d0647a5067ed0da88b34f9c2d3c918bd77a", package = "keyscheme", optional = true }
+keyscheme = { git = "duck://duckpond-725bcad1/forge/core", rev = "64cbe07f5df990fd648ade15f9ab2d44155d1603", package = "keyscheme", optional = true }
 # feature `light` only
 light = { git = "duck://duckpond-725bcad1/forge/core", rev = "683c274452217851968a41a0967384c03b5a6721", package = "light", optional = true }
 base64.workspace = true
@@ -113,8 +113,8 @@ base64.workspace = true
 blob.workspace = true
 # a notifier's answers and turn (`view_wire::notifier`); the tests' borsh too
 borsh.workspace = true
-programs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8e2e467140d28f9be48f051d98293c1daa1095b8", package = "programs" }
-chat = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8e2e467140d28f9be48f051d98293c1daa1095b8", package = "chat" }
+programs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "2ccfe9ef0073bacc95eec24b50407542599896c5", package = "programs" }
+chat = { git = "duck://duckpond-725bcad1/forge/programs", rev = "2ccfe9ef0073bacc95eec24b50407542599896c5", package = "chat" }
 rand.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -156,7 +156,7 @@ borsh-json.workspace = true
 rt = { package = "ducktape-rt", path = "../rt" }
 view-runner = { path = "../view-runner" }
 # an artifact's file read and followed (`runtime/kernel/node/artifact.rs`): the files program's own query and reply
-files = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8e2e467140d28f9be48f051d98293c1daa1095b8", package = "files" }
+files = { git = "duck://duckpond-725bcad1/forge/programs", rev = "2ccfe9ef0073bacc95eec24b50407542599896c5", package = "files" }
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 # feature `av` only: V4L2, AVFoundation, cpal and everything that names them
 ducktape-av = { path = "../av", optional = true }
@@ -193,22 +193,22 @@ tokio = { version = "1", features = ["net", "test-util"] }
 # `backend/live/client.rs`'s test node: a self-signed certificate of an ed25519 key, as halo makes its own
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
 # the live tests' node: its key's verifier, as the handshake pins it
-keyscheme = { git = "duck://duckpond-725bcad1/forge/core", rev = "b22e7d0647a5067ed0da88b34f9c2d3c918bd77a", package = "keyscheme", features = ["testkit"] }
+keyscheme = { git = "duck://duckpond-725bcad1/forge/core", rev = "64cbe07f5df990fd648ade15f9ab2d44155d1603", package = "keyscheme", features = ["testkit"] }
 # the passkey tests' keys and signatures
 p256 = "0.13"
 # the consent card's words for a validators' vote
-valset = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8e2e467140d28f9be48f051d98293c1daa1095b8", package = "valset" }
+valset = { git = "duck://duckpond-725bcad1/forge/programs", rev = "2ccfe9ef0073bacc95eec24b50407542599896c5", package = "valset" }
 # the tests' keys: commonware's ed25519, through noded-client's impl
 commonware-cryptography.workspace = true
 commonware-codec.workspace = true
 noded-client = { path = "../noded-client", features = ["commonware"] }
 # hand-written wasm for the describe method's hostile-section tests
 wat = "1"
-gpui-kit = { version = "=0.7.3", features = ["test-support"] }
+gpui-kit = { version = "=0.8.1", features = ["test-support"] }
 ducktape-a11y-platform = { path = "../a11y-platform", features = ["test-support"] }
 # a fake node's changes socket (`runtime/kernel/node/tests.rs`)
 tokio-tungstenite.workspace = true
-blobs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8e2e467140d28f9be48f051d98293c1daa1095b8", package = "blobs" }
+blobs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "2ccfe9ef0073bacc95eec24b50407542599896c5", package = "blobs" }
 
 # a browser login's way back to this computer (`backend/founding.rs` `came_back`)
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
@@ -217,4 +217,4 @@ tokio = { version = "1", features = ["net"] }
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 # test-support: its headless renderer, which `render/tests/picture_pixels.rs`
 # reads pixels back from.
-gpui-wgpu = { package = "gpui-pre-wgpu", version = "=0.3.9", features = ["test-support"] }
+gpui-wgpu = { package = "gpui-pre-wgpu", version = "=0.3.10", features = ["test-support"] }

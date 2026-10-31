@@ -70,7 +70,7 @@ const UNDO: &str = if cfg!(target_os = "macos") {
     "ctrl-z"
 };
 
-fn pressed(native: &mut gpui_kit::VisualTestContext, keys: &[&str]) {
+fn pressed(native: &mut gpui_kit::VisualTestContext, keys: &[&'static str]) {
     native.update(|window, cx| {
         for key in keys {
             window.dispatch_keystroke(Keystroke::parse(key).unwrap(), cx);
@@ -530,7 +530,7 @@ fn a_key_in_a_native_editor_activates_the_view_and_escape_does_not(
     focus(&tree, &mut native, &path);
     let (events, _subscription) = emitted(&tree, &mut native);
     tree.read_with(&native, |tree, _| tree.take_activation());
-    let press = |native: &mut gpui_kit::VisualTestContext, key: &str| {
+    let press = |native: &mut gpui_kit::VisualTestContext, key: &'static str| {
         native.update(|window, cx| {
             window.dispatch_keystroke(gpui_kit::Keystroke::parse(key).unwrap(), cx);
             crate::render::draw_frame(window, cx);

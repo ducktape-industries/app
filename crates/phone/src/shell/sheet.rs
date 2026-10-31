@@ -21,7 +21,7 @@ use ducktape_host::a11y::Control as _;
 use ducktape_host::motion::{self, Tween};
 use gpui_kit::{
     AnyElement, App, Context, Div, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, Role, ScrollWheelEvent, SharedString, Stateful,
+    ParentElement as _, Pixels, Role, ScrollEvent, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, TouchPhase, canvas, div, px, svg,
 };
 use rt::time::Instant;
@@ -139,12 +139,12 @@ pub fn frame(
     }
     if at.drags {
         let pan = |begins| {
-            cx.listener(move |root: &mut Root, event: &ScrollWheelEvent, _, cx| {
+            cx.listener(move |root: &mut Root, event: &ScrollEvent, _, cx| {
                 root.sheet_panned(event, begins, cx)
             })
         };
-        panel = panel.on_scroll_wheel(pan(true));
-        scrim = scrim.on_scroll_wheel(pan(false));
+        panel = panel.on_scroll(pan(true));
+        scrim = scrim.on_scroll(pan(false));
     }
     scrim = scrim
         .occlude()
@@ -272,7 +272,7 @@ impl Drag {
 impl Root {
     pub(super) fn sheet_panned(
         &mut self,
-        event: &ScrollWheelEvent,
+        event: &ScrollEvent,
         begins: bool,
         cx: &mut Context<Self>,
     ) {

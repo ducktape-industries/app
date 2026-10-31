@@ -1071,6 +1071,53 @@ fn a_readers_press_on_a_link_opens_it_once() {
 }
 
 #[test]
+fn a_link_pressed_holding_the_secondary_key_opens_in_a_new_pane() {
+    let room = "duck://chat/room/7";
+    let open = |id, kind: &str| wire::Request {
+        id,
+        kind: kind.into(),
+        payload: methods::encode(&room.to_owned()),
+    };
+    let secondary = crate::runtime::Holding {
+        secondary: true,
+        shift: false,
+    };
+    let mut view = view();
+    for (id, held, kind) in [
+        (1, Default::default(), "link.open"),
+        (2, secondary, "link.open"),
+        (
+            3,
+            crate::runtime::Holding {
+                shift: true,
+                ..secondary
+            },
+            "link.open",
+        ),
+        (4, Default::default(), "link.pane"),
+    ] {
+        view.activation = Some(Instant::now());
+        view.held = held;
+        view.answer(open(id, kind), &None);
+        assert_eq!(refusal_code(&mut view), None, "{kind} {id}");
+    }
+    assert_eq!(
+        view.intents,
+        [
+            Intent::OpenLink(room.into()),
+            Intent::OpenPaneBehind(room.into()),
+            Intent::OpenPaneInFront(room.into()),
+            Intent::OpenPaneInFront(room.into()),
+        ]
+    );
+    view.answer(open(5, "link.pane"), &None);
+    assert_eq!(
+        refusal_code(&mut view).as_deref(),
+        Some(refusal::NEEDS_GESTURE)
+    );
+}
+
+#[test]
 fn link_window_asks_for_a_window_on_a_press_and_is_refused_without_one() {
     let window = |id, link: &str| wire::Request {
         id,

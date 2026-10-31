@@ -767,6 +767,7 @@ impl Seat {
             && let Some(at) = tree.read(cx).take_activation()
         {
             view.activation = Some(at);
+            view.held = tree.read(cx).take_held();
         }
         *props = self.props.clone();
         let ticks = view.ticks;

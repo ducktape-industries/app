@@ -86,7 +86,7 @@ pub struct KeptOpen {
 #[derive(Debug)]
 pub struct Stack {
     tab: Tab,
-    pushed: Vec<&'static str>,
+    pushed: Vec<u64>,
     open: Vec<Opened>,
     next: u64,
     showing: BTreeMap<&'static str, String>,
@@ -112,12 +112,36 @@ impl Stack {
 
     /// The program on top, `None` at a tab root.
     pub fn top(&self) -> Option<&'static str> {
+        self.top_seat().map(|(program, _)| program)
+    }
+
+    /// The seat on top, `None` at a tab root.
+    pub fn top_instance(&self) -> Option<u64> {
         self.pushed.last().copied()
+    }
+
+    /// The program on top and its seat.
+    pub fn top_seat(&self) -> Option<(&'static str, u64)> {
+        let instance = self.top_instance()?;
+        Some((self.program_of(instance)?, instance))
+    }
+
+    /// The program under the top one and its seat.
+    pub fn under_seat(&self) -> Option<(&'static str, u64)> {
+        let instance = *self.pushed.iter().rev().nth(1)?;
+        Some((self.program_of(instance)?, instance))
+    }
+
+    fn program_of(&self, instance: u64) -> Option<&'static str> {
+        self.open
+            .iter()
+            .find(|opened| opened.instance == instance)
+            .map(|opened| opened.program)
     }
 
     /// The program under the top one, `None` when the top one is on a root.
     pub fn under(&self) -> Option<&'static str> {
-        self.pushed.iter().rev().nth(1).copied()
+        self.under_seat().map(|(program, _)| program)
     }
 
     /// Every program opened, the latest first.
@@ -144,45 +168,83 @@ impl Stack {
     /// was left in after): a program already on top is not pushed twice.
     /// Its seat instance.
     pub fn push(&mut self, program: &'static str) -> u64 {
+        self.settle();
         let instance = match self
             .open
             .iter()
             .position(|opened| opened.program == program)
         {
-            Some(at) => {
-                let mut opened = self.open.remove(at);
-                opened.left = None;
-                opened.seated = true;
-                self.open.insert(0, opened);
-                opened.instance
-            }
-            None => {
-                let instance = self.next;
-                self.next += 1;
-                self.open.insert(
-                    0,
-                    Opened {
-                        program,
-                        instance,
-                        left: None,
-                        seated: true,
-                    },
-                );
-                instance
-            }
+            Some(at) => self.bring_forward(at),
+            None => self.seat_new(program),
         };
-        if self.top() != Some(program) {
-            self.pushed.push(program);
+        if self.top_instance() != Some(instance) {
+            self.pushed.push(instance);
         }
         instance
+    }
+
+    /// A new seat of `program` on top, over whatever seat it has already.
+    pub fn push_new(&mut self, program: &'static str) -> u64 {
+        self.settle();
+        let instance = self.seat_new(program);
+        self.pushed.push(instance);
+        instance
+    }
+
+    fn bring_forward(&mut self, at: usize) -> u64 {
+        let mut opened = self.open.remove(at);
+        opened.left = None;
+        opened.seated = true;
+        self.open.insert(0, opened);
+        opened.instance
+    }
+
+    fn seat_new(&mut self, program: &'static str) -> u64 {
+        let instance = self.next;
+        self.next += 1;
+        let opened = Opened {
+            program,
+            instance,
+            left: None,
+            seated: true,
+        };
+        self.open.insert(0, opened);
+        instance
+    }
+
+    fn settle(&mut self) {
+        let pushed = self.pushed.clone();
+        let mut kept: Vec<&'static str> = pushed
+            .iter()
+            .filter_map(|instance| self.program_of(*instance))
+            .collect();
+        self.open.retain(|opened| {
+            if pushed.contains(&opened.instance) {
+                return true;
+            }
+            let first = !kept.contains(&opened.program);
+            if first {
+                kept.push(opened.program);
+            }
+            first
+        });
     }
 
     /// Back: the top program goes (its seat kept); at a root other than
     /// Home, Home; at Home, nothing, and `false` says so (the OS then does
     /// what it does there).
     pub fn back(&mut self, now: Instant) -> bool {
-        if let Some(program) = self.pushed.pop() {
-            self.left(program, now);
+        if let Some(instance) = self.pushed.pop() {
+            self.left(instance, now);
+            match self.pushed.last().copied() {
+                Some(top) => {
+                    let at = self.open.iter().position(|opened| opened.instance == top);
+                    if let Some(at) = at {
+                        self.bring_forward(at);
+                    }
+                }
+                None => self.settle(),
+            }
             return true;
         }
         if self.tab != Tab::Home {
@@ -195,7 +257,9 @@ impl Stack {
     /// `program` closed from Open: its seat goes, and it stays on Home.
     pub fn close(&mut self, program: &str) {
         self.open.retain(|opened| opened.program != program);
-        self.pushed.retain(|pushed| *pushed != program);
+        let open = &self.open;
+        self.pushed
+            .retain(|pushed| open.iter().any(|opened| opened.instance == *pushed));
         self.showing.remove(program);
     }
 
@@ -204,7 +268,7 @@ impl Stack {
     pub fn trim(&mut self) {
         let pushed = &self.pushed;
         self.open
-            .retain(|opened| !opened.seated || pushed.contains(&opened.program));
+            .retain(|opened| !opened.seated || pushed.contains(&opened.instance));
         let open = &self.open;
         self.showing
             .retain(|program, _| open.iter().any(|opened| opened.program == *program));
@@ -255,11 +319,16 @@ impl Stack {
         });
         Kept {
             tab: self.tab,
-            pushed: self
-                .pushed
-                .iter()
-                .map(|program| (*program).to_owned())
-                .collect(),
+            pushed: {
+                let mut pushed: Vec<String> = self
+                    .pushed
+                    .iter()
+                    .filter_map(|instance| self.program_of(*instance))
+                    .map(str::to_owned)
+                    .collect();
+                pushed.dedup();
+                pushed
+            },
             open: open.collect(),
         }
     }
@@ -296,11 +365,11 @@ impl Stack {
             }
         }
         self.tab = kept.tab;
-        let open = &self.open;
-        self.pushed = pushed
+        let pushed: Vec<u64> = pushed
             .into_iter()
-            .filter(|program| open.iter().any(|opened| opened.program == *program))
+            .filter_map(|program| self.instance(program))
             .collect();
+        self.pushed = pushed;
         let seated = self.open.iter().filter(|opened| opened.seated);
         seated
             .filter_map(|opened| {
@@ -311,19 +380,20 @@ impl Stack {
     }
 
     fn leave_all(&mut self, now: Instant) {
-        for program in std::mem::take(&mut self.pushed) {
-            self.left(program, now);
+        for instance in std::mem::take(&mut self.pushed) {
+            self.left(instance, now);
         }
+        self.settle();
     }
 
-    fn left(&mut self, program: &str, now: Instant) {
-        if self.pushed.contains(&program) {
+    fn left(&mut self, instance: u64, now: Instant) {
+        if self.pushed.contains(&instance) {
             return;
         }
         if let Some(opened) = self
             .open
             .iter_mut()
-            .find(|opened| opened.program == program)
+            .find(|opened| opened.instance == instance)
         {
             opened.left = Some(now);
         }
@@ -333,6 +403,25 @@ impl Stack {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_seat_of_a_program_goes_over_it_and_back_returns_to_the_first() {
+        let now = Instant::now();
+        let mut stack = Stack::default();
+        let first = stack.push("chat");
+        let second = stack.push_new("chat");
+        assert_ne!(first, second);
+        assert_eq!(stack.top_seat(), Some(("chat", second)));
+        assert_eq!(stack.under_seat(), Some(("chat", first)));
+        assert!(stack.back(now));
+        assert_eq!(stack.top_seat(), Some(("chat", first)));
+        assert_eq!(stack.instance("chat"), Some(first));
+        stack.push("forge");
+        let open: Vec<_> = stack.open().iter().map(|it| it.instance).collect();
+        assert_eq!(open.len(), 2, "the second seat stayed once left: {open:?}");
+        assert!(open.contains(&first));
+        assert_eq!(stack.kept().pushed, ["chat", "forge"]);
+    }
 
     #[test]
     fn back_pops_then_goes_home_then_stops() {

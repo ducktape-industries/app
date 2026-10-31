@@ -164,6 +164,11 @@ impl DeskSeats {
                     windows.open_link_window(link, Some((program, *instance)), cx)
                 });
             }
+            SeatsEvent::OpenPane(program, instance, link, in_front) => {
+                windows.update(cx, |windows, cx| {
+                    windows.open_link_pane(link, Some((program, *instance)), *in_front, cx)
+                });
+            }
             SeatsEvent::Canvas(_, instance, link) => {
                 let beside = holding(&windows, *instance, cx);
                 windows.update(cx, |windows, cx| windows.open_canvas(beside, link, cx));

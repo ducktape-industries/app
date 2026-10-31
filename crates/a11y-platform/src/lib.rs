@@ -16,7 +16,7 @@ use gpui::{
     BackgroundExecutor, Bounds, Capslock, ClipboardItem, ClipboardReadError, CursorStyle,
     Decorations, DispatchEventResult, ExternalDragPayload, ForegroundExecutor, GpuSpecs,
     GraphicalEnvironment, Keymap, Menu, MenuItem, Modifiers, OwnedMenu, PathPromptOptions, Pixels,
-    Platform, PlatformAtlas, PlatformDisplay, PlatformGestures, PlatformInput,
+    Platform, PlatformAtlas, PlatformDisplay, PlatformGestures, PlatformInfo, PlatformInput,
     PlatformInputHandler, PlatformKeyboardLayout, PlatformKeyboardMapper, PlatformTextSystem,
     PlatformWindow, Point, PromptButton, PromptLevel, RequestFrameOptions, ResizeEdge, Scene,
     ScreenCaptureSource, Size, SystemNotification, SystemNotificationResponse, SystemWindowTab,
@@ -428,6 +428,9 @@ impl Platform for A11yPlatform {
     }
     fn delete_credentials(&self, url: &str) -> Task<anyhow::Result<()>> {
         self.inner.delete_credentials(url)
+    }
+    fn platform_info(&self) -> PlatformInfo {
+        self.inner.platform_info()
     }
     fn keyboard_layout(&self) -> Box<dyn PlatformKeyboardLayout> {
         self.inner.keyboard_layout()

@@ -166,7 +166,7 @@ fn a_key_activates_the_view_and_escape_does_not(cx: &mut gpui_kit::TestAppContex
         crate::render::draw_frame(window, cx);
         window.focus_next(cx);
     });
-    let press = |native: &mut gpui_kit::VisualTestContext, key: &str| {
+    let press = |native: &mut gpui_kit::VisualTestContext, key: &'static str| {
         native.update(|window, cx| {
             window.dispatch_keystroke(gpui_kit::Keystroke::parse(key).unwrap(), cx);
         });

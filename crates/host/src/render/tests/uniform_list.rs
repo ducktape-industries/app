@@ -400,7 +400,7 @@ fn the_wheel_over_the_bars_gutter_scrolls_the_list(cx: &mut gpui_kit::TestAppCon
     let tree = window.root(cx).unwrap();
     let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
     native.update(crate::render::draw_frame);
-    native.simulate_event(gpui_kit::ScrollWheelEvent {
+    native.simulate_event(gpui_kit::ScrollEvent {
         position: point(px(232.), px(48.)),
         delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-240.))),
         ..Default::default()
@@ -447,7 +447,7 @@ fn the_wheel_over_the_bars_gutter_reaches_the_page_as_over_the_rows(
             crate::render::draw_frame(window, cx);
             crate::render::draw_frame(window, cx);
         });
-        native.simulate_event(gpui_kit::ScrollWheelEvent {
+        native.simulate_event(gpui_kit::ScrollEvent {
             position: point(px(x), px(48.)),
             delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-50.))),
             ..Default::default()

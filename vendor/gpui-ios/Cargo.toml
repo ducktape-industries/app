@@ -3,7 +3,7 @@ edition = "2024"
 name = "ducktape-gpui-ios"
 version = "0.3.9"
 publish = false
-description = "Zed's `gpui_ios` crate (zed@a47f721832, #63068) on the gpui-pre 0.3.9 snapshot, with ducktape's changes (README.ducktape.md)"
+description = "Zed's `gpui_ios` crate (zed@a47f721832, #63068) on the gpui-pre 0.3.10 snapshot, with ducktape's changes (README.ducktape.md)"
 readme = "README.ducktape.md"
 license = "Apache-2.0"
 repository = "https://github.com/zed-industries/zed"
@@ -29,7 +29,7 @@ path = "tests/text_input.rs"
 harness = false
 
 [dependencies.gpui]
-version = "=0.3.9"
+version = "=0.3.10"
 default-features = false
 package = "gpui-pre"
 
@@ -50,7 +50,7 @@ version = "0.6"
 version = "0.3.34"
 
 [target.'cfg(target_os = "ios")'.dependencies.gpui_apple]
-version = "=0.3.9"
+version = "=0.3.10"
 features = ["font-kit"]
 package = "gpui-pre-apple"
 

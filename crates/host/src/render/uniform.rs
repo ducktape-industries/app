@@ -137,7 +137,7 @@ pub(super) fn beside_its_bar(
         .w(gpui_kit::component::scroll::Scrollbar::width())
         .flex_none()
         .relative()
-        .on_scroll_wheel(move |event, window, cx| {
+        .on_scroll(move |event, window, cx| {
             let delta = event.delta.pixel_delta(window.line_height());
             let offset = wheel.offset();
             wheel.set_offset(point(offset.x, offset.y + delta.y));

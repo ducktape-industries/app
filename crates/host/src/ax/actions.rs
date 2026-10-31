@@ -39,9 +39,10 @@ pub(super) fn press_keys(
     keys: &str,
     text: &str,
 ) -> Result<(), String> {
+    let os = crate::render::key_os();
     let strokes = keys
         .split_whitespace()
-        .map(|key| gpui_kit::Keystroke::parse(key).map_err(|error| error.to_string()))
+        .map(|key| gpui_kit::Keystroke::parse_with_os(key, os).map_err(|error| error.to_string()))
         .collect::<Result<Vec<_>, _>>()?;
     for stroke in strokes {
         window.dispatch_keystroke(stroke.clone(), cx);
@@ -136,6 +137,7 @@ pub(super) struct Shortcut {
 
 pub(super) fn shortcuts(window: &Window, cx: &App) -> Vec<Shortcut> {
     let focus = window.focused(cx);
+    let os = crate::render::key_os();
     let mut out: Vec<Shortcut> = Vec::new();
     for action in window.available_actions(cx) {
         let bindings = match &focus {
@@ -146,7 +148,7 @@ pub(super) fn shortcuts(window: &Window, cx: &App) -> Vec<Shortcut> {
             let keys = binding
                 .keystrokes()
                 .iter()
-                .map(|key| key.unparse())
+                .map(|key| key.unparse(os))
                 .collect::<Vec<_>>()
                 .join(" ");
             let shortcut = Shortcut {

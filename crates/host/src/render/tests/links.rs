@@ -3,7 +3,7 @@
 use super::*;
 use ducktape_a11y_platform::headless::Harness;
 
-fn press(native: &mut Harness<ViewTree>, stroke: &str) -> Option<String> {
+fn press(native: &mut Harness<ViewTree>, stroke: &'static str) -> Option<String> {
     native.update(|window, cx| {
         match stroke {
             "tab" => window.focus_next(cx),

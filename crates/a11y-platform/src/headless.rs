@@ -17,12 +17,13 @@ use gpui::{
     BackgroundExecutor, Bounds, Capslock, ClipboardItem, Context, CursorStyle, DevicePixels,
     DispatchEventResult, DisplayId, DummyKeyboardMapper, Entity, EntityId, ForegroundExecutor,
     Global, GpuSpecs, GpuiBorrow, InputEvent, Keymap, Keystroke, Menu, MenuItem, Modifiers,
-    NoopTextSystem, PathPromptOptions, Pixels, Platform, PlatformAtlas, PlatformDisplay,
-    PlatformInput, PlatformInputHandler, PlatformKeyboardLayout, PlatformKeyboardMapper,
-    PlatformTextSystem, PlatformWindow, Point, PromptButton, PromptLevel, Render,
-    RequestFrameOptions, Reservation, Scene, Size, Task, TestDispatcher, ThermalState, TileId,
-    Window, WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowControlArea,
-    WindowHandle, WindowOptions, WindowParams, WindowVisibility, accesskit, px,
+    NoopTextSystem, OperatingSystem, PathPromptOptions, Pixels, Platform, PlatformAtlas,
+    PlatformDisplay, PlatformInfo, PlatformInput, PlatformInputHandler, PlatformKeyboardLayout,
+    PlatformKeyboardMapper, PlatformTarget, PlatformTextSystem, PlatformWindow, Point,
+    PromptButton, PromptLevel, Render, RequestFrameOptions, Reservation, Scene, Size, Task,
+    TestDispatcher, ThermalState, TileId, Window, WindowAppearance, WindowBackgroundAppearance,
+    WindowBounds, WindowControlArea, WindowHandle, WindowOptions, WindowParams, WindowVisibility,
+    accesskit, px,
 };
 use raw_window_handle::{
     DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, WindowHandle as RawWindowHandle,
@@ -238,7 +239,8 @@ impl<V: Render + 'static> Harness<V> {
     }
 
     fn type_key(&self, keystroke: &str) {
-        let keystroke = Keystroke::parse(keystroke).expect("a keystroke gpui parses");
+        let keystroke =
+            Keystroke::parse_with_os(keystroke, host_os()).expect("a keystroke gpui parses");
         self.update(|window, cx| window.dispatch_keystroke(keystroke, cx));
     }
 
@@ -404,6 +406,16 @@ impl PlatformKeyboardLayout for HeadlessLayout {
     }
 }
 
+fn host_os() -> OperatingSystem {
+    if cfg!(target_os = "macos") {
+        OperatingSystem::Mac
+    } else if cfg!(target_os = "windows") {
+        OperatingSystem::Windows
+    } else {
+        OperatingSystem::Linux
+    }
+}
+
 impl Platform for HeadlessPlatform {
     fn background_executor(&self) -> BackgroundExecutor {
         self.background.clone()
@@ -532,6 +544,12 @@ impl Platform for HeadlessPlatform {
     }
     fn delete_credentials(&self, _: &str) -> Task<Result<()>> {
         Task::ready(Ok(()))
+    }
+    fn platform_info(&self) -> PlatformInfo {
+        PlatformInfo {
+            os: host_os(),
+            target: PlatformTarget::Native,
+        }
     }
     fn keyboard_layout(&self) -> Box<dyn PlatformKeyboardLayout> {
         Box::new(HeadlessLayout)

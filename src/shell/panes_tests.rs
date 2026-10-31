@@ -420,7 +420,9 @@ fn tab_on_a_filled_desk_never_reaches_the_window_it_covers(cx: &mut TestAppConte
 pub(super) fn key(native: &mut VisualTestContext, stroke: &str) {
     native.update(|window, cx| {
         draw(window, cx);
-        window.dispatch_keystroke(gpui_kit::Keystroke::parse(stroke).unwrap(), cx);
+        let keystroke =
+            gpui_kit::Keystroke::parse_with_os(stroke, ducktape_host::render::key_os()).unwrap();
+        window.dispatch_keystroke(keystroke, cx);
         draw(window, cx);
     });
 }

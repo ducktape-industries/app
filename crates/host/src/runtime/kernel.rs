@@ -25,7 +25,12 @@ pub(super) type Answer = Result<Vec<u8>, wire::Error>;
 // The kinds this host answers (`host.methods`): every method but those its
 // build or its platform has none of, the ones `answer` hands back as
 // unknown (`return false`) where they are.
-const NOT_HOSTED_YET: [&str; 2] = [methods::NotifyNeeds::KIND, methods::VaultCall::KIND];
+const NOT_HOSTED_YET: [&str; 4] = [
+    methods::NotifyNeeds::KIND,
+    methods::VaultCall::KIND,
+    methods::SessionWatch::KIND,
+    methods::SessionSendInput::KIND,
+];
 
 fn hosted(floats: bool, fanned: bool) -> Vec<String> {
     let floating = ["host.float", "host.unfloat", "host.placement"];
@@ -443,8 +448,16 @@ pub(super) fn answer(
         (Capability::Program, "watch") => watch(view, id, payload),
         (Capability::Chain, "heads") => heads(view, id, payload),
         (Capability::Link, "open") => {
-            open_link(view, id, payload, methods::LinkOpen::KIND, Intent::OpenLink)
+            let opened = opened_by(std::mem::take(&mut view.held));
+            open_link(view, id, payload, methods::LinkOpen::KIND, opened)
         }
+        (Capability::Link, "pane") => open_link(
+            view,
+            id,
+            payload,
+            methods::LinkPane::KIND,
+            Intent::OpenPaneInFront,
+        ),
         (Capability::Link, "window") => open_link(
             view,
             id,
@@ -651,6 +664,14 @@ pub fn plain(c: &char) -> bool {
 /// display it opens on.
 fn floatable(float: &methods::Float) -> bool {
     (1..=float.width).contains(&float.min_width) && (1..=float.height).contains(&float.min_height)
+}
+
+fn opened_by(held: super::Holding) -> fn(String) -> Intent {
+    match (held.secondary, held.shift) {
+        (false, _) => Intent::OpenLink,
+        (true, false) => Intent::OpenPaneBehind,
+        (true, true) => Intent::OpenPaneInFront,
+    }
 }
 
 fn open_link(

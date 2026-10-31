@@ -682,7 +682,7 @@ impl Render for Page {
                     host.send_mouse_move_event(Some(&mouse), 1);
                 }
             }))
-            .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _, _| {
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, _, _| {
                 if let Some(host) = this.shared.host() {
                     let delta = event.delta.pixel_delta(px(40.));
                     let mouse = this.mouse(event.position, flags(&event.modifiers, None));

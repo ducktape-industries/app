@@ -61,13 +61,13 @@ fn activate(native: &mut VisualTestContext) {
     });
 }
 
-fn press(native: &mut VisualTestContext, key: &str) {
+fn press(native: &mut VisualTestContext, key: &'static str) {
     native.update(|window, cx| {
         window.dispatch_keystroke(Keystroke::parse(key).unwrap(), cx);
     });
 }
 
-fn release(native: &mut VisualTestContext, key: &str) {
+fn release(native: &mut VisualTestContext, key: &'static str) {
     let keystroke = Keystroke::parse(key).unwrap();
     native.update(|window, cx| {
         window.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke }), cx);

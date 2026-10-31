@@ -74,7 +74,7 @@ use seat::{
     Load, LoadTiming, Loaded, Mounted, Registry, Slot, Unloaded, ViewCode, log_source, registry,
     view_override,
 };
-pub use view::Touched;
+pub use view::{Holding, Touched};
 use view::{Redraw, View};
 
 #[cfg(test)]
@@ -150,6 +150,8 @@ pub enum Intent {
     /// `link.open`: a link it pressed.
     OpenLink(String),
     OpenWindow(String),
+    OpenPaneBehind(String),
+    OpenPaneInFront(String),
     /// An artifact to open as a canvas: its page in a pane of its own.
     Canvas(String),
     /// `host.show`: one of the host's own places, asked for by a press in
@@ -405,6 +407,9 @@ pub fn allows(capability: Capability) -> &'static str {
         }
         Capability::Recipient => {
             "on a server that carries many people's notices, tells each their own, reading only as each"
+        }
+        Capability::Session => {
+            "reads its rooms' live sessions and sends them what you do there, through the node"
         }
     }
 }

@@ -134,6 +134,7 @@ struct Floated {
 enum Opens {
     Desk(Option<(&'static str, u64)>),
     Window,
+    Pane(Option<(&'static str, u64)>, bool),
 }
 
 impl Windows {
@@ -1384,6 +1385,16 @@ impl Windows {
         self.open_link_into(link, opens, cx);
     }
 
+    pub(crate) fn open_link_pane(
+        &mut self,
+        link: &str,
+        from: Option<(&'static str, u64)>,
+        in_front: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_link_into(link, Opens::Pane(from, in_front), cx);
+    }
+
     pub(crate) fn started(&mut self, launch: crate::shell::Launch, cx: &mut Context<Self>) {
         self.starting = launch.activation;
         self.activate_starting(cx);
@@ -1556,6 +1567,34 @@ impl Windows {
         match opens {
             Opens::Desk(from) => self.open_seat(program, route, from, cx),
             Opens::Window => self.open_window_seat(program, route, cx),
+            Opens::Pane(from, in_front) => self.open_pane_seat(program, route, from, in_front, cx),
+        }
+    }
+
+    fn open_pane_seat(
+        &mut self,
+        program: &'static str,
+        route: Option<String>,
+        from: Option<(&'static str, u64)>,
+        in_front: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let beside = from.map(|(_, instance)| instance);
+        let key = beside
+            .and_then(|instance| self.pane_of(instance, cx))
+            .map(|(key, _, _)| key)
+            .or(self.console);
+        let Some(own) = key.and_then(|key| self.by_window.get(&key)) else {
+            return;
+        };
+        let (desk, net) = (own.desk.clone(), own.net.clone());
+        if in_front && self.active != Some(program) {
+            self.active = Some(program);
+            cx.notify();
+        }
+        let instance = desk.update(cx, |desk, cx| desk.open_new(program, beside, in_front, cx));
+        if let Some(route) = route {
+            crate::runtime::route_to(&net.network, program, instance, route);
         }
     }
 

@@ -6,7 +6,7 @@ use super::{AuthoredPath, ViewTree};
 use gpui_kit::{
     App, Context, DispatchPhase, FocusHandle, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke,
     LongPressEvent, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseExitEvent,
-    MouseMoveEvent, MousePressureEvent, MouseUpEvent, PinchEvent, ScrollWheelEvent,
+    MouseMoveEvent, MousePressureEvent, MouseUpEvent, PinchEvent, ScrollEvent,
     StatefulInteractiveElement, Subscription, TouchPhase, Window,
 };
 use std::sync::Arc;
@@ -195,14 +195,13 @@ fn apply_mouse<E: StatefulInteractiveElement>(
         }));
     }
     if let Some(handler) = interactivity.on_scroll_wheel {
-        element =
-            element.on_scroll_wheel(cx.listener(move |_, event: &ScrollWheelEvent, _, cx| {
-                cx.emit(wire::Event::ScrollWheel {
-                    handler,
-                    phase: wire::DispatchPhase::Bubble,
-                    event: event.into(),
-                });
-            }));
+        element = element.on_scroll(cx.listener(move |_, event: &ScrollEvent, _, cx| {
+            cx.emit(wire::Event::ScrollWheel {
+                handler,
+                phase: wire::DispatchPhase::Bubble,
+                event: event.into(),
+            });
+        }));
     }
     if let Some(handler) = interactivity.on_pinch {
         element = element.on_pinch(cx.listener(move |_, event: &PinchEvent, _, cx| {
@@ -229,7 +228,7 @@ fn apply_mouse<E: StatefulInteractiveElement>(
 /// Escape does not (the web's user-activation rule: a dismissal grants nothing).
 fn mark_key(tree: &ViewTree, event: &KeyDownEvent) {
     if event.keystroke.key != "escape" {
-        tree.activate();
+        tree.activate_holding(event.keystroke.modifiers);
     }
 }
 
@@ -332,10 +331,11 @@ fn apply_keyboard<E: StatefulInteractiveElement>(
     // listeners (and gpui's keyboard click, which notes Enter and Space
     // first) have heard them, as gpui's `cx.stop_propagation()` in them
     // would; the sanitizer refused a frame with a key gpui cannot read
+    let os = super::key_os();
     let keys: Vec<Keystroke> = interactivity
         .consumes_keys
         .iter()
-        .filter_map(|key| Keystroke::parse(key).ok())
+        .filter_map(|key| Keystroke::parse_with_os(key, os).ok())
         .collect();
     if !keys.is_empty() {
         element = element.on_key_down(move |event: &KeyDownEvent, _, cx| {

@@ -5,7 +5,7 @@ use super::*;
 use gpui_kit::{
     DispatchPhase, EntityId, Global, Hitbox, HitboxBehavior, InputEvent as _, LongPressEvent,
     MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, ScrollDelta,
-    ScrollWheelEvent, TextLayout, TouchPhase, WeakEntity, WindowId,
+    ScrollEvent, TextLayout, TouchPhase, WeakEntity, WindowId,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -1033,7 +1033,7 @@ fn apply(router: &Rc<RefCell<Router>>, effects: Effects, window: &mut Window, cx
     }
     if let Some((position, past)) = effects.scroll {
         window.defer(cx, move |window, cx| {
-            let wheel = ScrollWheelEvent {
+            let wheel = ScrollEvent {
                 position,
                 delta: ScrollDelta::Pixels(point(-past.x, -past.y)),
                 ..Default::default()
@@ -1087,7 +1087,7 @@ fn listen(router: &Rc<RefCell<Router>>, window: &mut Window) {
         }
     });
     let wheeled = router.clone();
-    window.on_mouse_event(move |_: &ScrollWheelEvent, phase, window, cx| {
+    window.on_mouse_event(move |_: &ScrollEvent, phase, window, cx| {
         if phase == DispatchPhase::Capture {
             route(&wheeled, Input::Wheel, window, cx);
         }

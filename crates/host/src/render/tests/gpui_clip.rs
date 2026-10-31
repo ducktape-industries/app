@@ -126,7 +126,7 @@ fn an_anchored_popup_fits_its_slot_not_the_window(cx: &mut gpui_kit::TestAppCont
 fn a_tooltip_and_a_popup_on_a_scrolled_lists_last_row_draw_whole(
     cx: &mut gpui_kit::TestAppContext,
 ) {
-    use gpui_kit::{ScrollDelta, ScrollWheelEvent};
+    use gpui_kit::{ScrollDelta, ScrollEvent};
     const MAGENTA: u32 = 0xff00ff;
     struct Pane {
         tree: Entity<ViewTree>,
@@ -214,7 +214,7 @@ fn a_tooltip_and_a_popup_on_a_scrolled_lists_last_row_draw_whole(
         });
         let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         native.update(crate::render::draw_frame);
-        native.simulate_event(ScrollWheelEvent {
+        native.simulate_event(ScrollEvent {
             position: point(px(20.), px(50.)),
             delta: ScrollDelta::Pixels(point(px(0.), px(-40.))),
             ..Default::default()

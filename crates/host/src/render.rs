@@ -24,6 +24,16 @@ use view_wire as wire;
 /// into the gap around it.
 pub const GRAB: f32 = 5.;
 
+pub fn key_os() -> gpui_kit::OperatingSystem {
+    if cfg!(target_os = "macos") {
+        gpui_kit::OperatingSystem::Mac
+    } else if cfg!(target_os = "windows") {
+        gpui_kit::OperatingSystem::Windows
+    } else {
+        gpui_kit::OperatingSystem::Linux
+    }
+}
+
 static HOST_CLOCK_ORIGIN: std::sync::OnceLock<rt::time::Instant> = std::sync::OnceLock::new();
 
 pub(crate) fn host_clock_micros(now: rt::time::Instant) -> u64 {
@@ -428,6 +438,7 @@ pub struct ViewTree {
     /// (`activate`): the view's transient activation, which the seat takes
     /// to its view on the next turn.
     activation: std::cell::Cell<Option<rt::time::Instant>>,
+    held: std::cell::Cell<crate::runtime::Holding>,
     /// Whether the view whose tree this is may move the keys
     /// (`Seat::keys_free`, mirrored here): a dialog that opens in it takes
     /// the keyboard only then.
@@ -486,6 +497,7 @@ impl ViewTree {
         let places = boundary::places(&root);
         Self {
             activation: Default::default(),
+            held: Default::default(),
             keys_grant: false,
             root,
             styles,

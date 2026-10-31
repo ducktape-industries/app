@@ -549,7 +549,7 @@ fn open_door(cx: &mut App) {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Page {
     Root(Tab),
-    Program(&'static str),
+    Program(&'static str, u64),
     About(&'static str),
 }
 
@@ -562,20 +562,29 @@ impl Page {
             Page::Root(Tab::Open) => "screen::open".into(),
             Page::Root(Tab::Notifications) => "screen::notifications".into(),
             Page::Root(Tab::Account) => "screen::account".into(),
-            Page::Program(program) => {
-                format!("screen::program/{}", ducktape_host::runtime::slug(program)).into()
-            }
+            Page::Program(program, instance) => format!(
+                "screen::program/{}/{instance}",
+                ducktape_host::runtime::slug(program)
+            )
+            .into(),
             Page::About(program) => {
                 format!("screen::about/{}", ducktape_host::runtime::slug(program)).into()
             }
         }
     }
 
-    /// The program seated full screen on it, if any.
-    fn program(self) -> Option<&'static str> {
+    fn instance(self) -> Option<u64> {
         match self {
-            Page::Program(program) => Some(program),
+            Page::Program(_, instance) => Some(instance),
             Page::Root(_) | Page::About(_) => None,
+        }
+    }
+
+    #[cfg(test)]
+    fn unseated(self) -> Page {
+        match self {
+            Page::Program(program, _) => Page::Program(program, 0),
+            page => page,
         }
     }
 
@@ -875,6 +884,19 @@ impl Root {
         instance
     }
 
+    fn open_new(&mut self, program: &'static str, cx: &mut Context<Self>) -> u64 {
+        self.set_sheet(None, cx);
+        let from = self.page(cx);
+        self.pages.clear();
+        let instance = self.stack.update(cx, |stack, cx| {
+            let instance = stack.push_new(program);
+            cx.notify();
+            instance
+        });
+        self.moved(from, false, cx);
+        instance
+    }
+
     /// One of the shell's own pages pushed over the screen, the sheet it
     /// came from closed.
     fn push_page(&mut self, page: Page, cx: &mut Context<Self>) {
@@ -993,7 +1015,10 @@ impl Root {
             return page;
         }
         let stack = self.stack.read(cx);
-        stack.top().map_or(Page::Root(stack.tab()), Page::Program)
+        let root = Page::Root(stack.tab());
+        stack
+            .top_seat()
+            .map_or(root, |(program, instance)| Page::Program(program, instance))
     }
 
     /// The screen a pop would show: the page under the shell's page on
@@ -1003,10 +1028,16 @@ impl Root {
         let root = Page::Root(stack.tab());
         if self.page(cx).pushed() {
             let below = self.pages.len().checked_sub(2).map(|at| self.pages[at]);
-            return Some(below.unwrap_or_else(|| stack.top().map_or(root, Page::Program)));
+            let top = stack
+                .top_seat()
+                .map(|(program, instance)| Page::Program(program, instance));
+            return Some(below.unwrap_or_else(|| top.unwrap_or(root)));
         }
         stack.top()?;
-        Some(stack.under().map_or(root, Page::Program))
+        let under = stack
+            .under_seat()
+            .map(|(program, instance)| Page::Program(program, instance));
+        Some(under.unwrap_or(root))
     }
 
     /// The stack went from `from` to the screen it shows now, by a push, or
@@ -1471,7 +1502,7 @@ impl Root {
     /// The seat of the program on top.
     fn top_seat(&self, cx: &App) -> Option<Entity<ducktape_host::runtime::Seat>> {
         let stack = self.stack.read(cx);
-        let instance = stack.instance(stack.top()?)?;
+        let instance = stack.top_instance()?;
         self.shared.seats.read(cx).seat(instance)
     }
 
@@ -1564,6 +1595,10 @@ impl Root {
     /// once the switch lands; with none listed it is said and not opened,
     /// as the Expo app says it.
     fn open_link(&mut self, link: &str, cx: &mut Context<Self>) {
+        self.open_link_as(link, false, cx);
+    }
+
+    fn open_link_as(&mut self, link: &str, new_seat: bool, cx: &mut Context<Self>) {
         let chain = self.shared.session.read(cx).get().chain.clone();
         if let Some((other, node)) = self.elsewhere(link, &chain, cx) {
             self.shared
@@ -1583,7 +1618,10 @@ impl Root {
                 route,
                 notice,
             } => {
-                let instance = self.open(program, cx);
+                let instance = match new_seat {
+                    true => self.open_new(program, cx),
+                    false => self.open(program, cx),
+                };
                 if let Some(route) = route {
                     ducktape_host::runtime::route_to(
                         ducktape_host::runtime::in_hand(),
@@ -1664,6 +1702,7 @@ impl Root {
             SeatsEvent::OpenLink(_, _, link)
             | SeatsEvent::OpenWindow(_, _, link)
             | SeatsEvent::Canvas(_, _, link) => self.open_link(link, cx),
+            SeatsEvent::OpenPane(_, _, link, _) => self.open_link_as(link, true, cx),
             // the reader's account: the Account tab, as from a header's avatar
             SeatsEvent::Show(_, _, view_wire::methods::Place::Account) => {
                 self.go_to(Tab::Account, cx)
@@ -1723,14 +1762,10 @@ impl Root {
             (None, Some(_)) => self.under(cx),
             (None, None) => None,
         }
-        .and_then(Page::program);
+        .and_then(Page::instance);
         let stack = self.stack.read(cx);
-        let left = left.and_then(|program| stack.instance(program));
         // the shell's pages cover the program on top
-        let top = stack
-            .top()
-            .and_then(|program| stack.instance(program))
-            .filter(|_| self.pages.is_empty());
+        let top = stack.top_instance().filter(|_| self.pages.is_empty());
         let wanted: BTreeMap<u64, Place> = stack
             .open()
             .iter()
@@ -2118,9 +2153,8 @@ impl Root {
                 let body = safe().flex().flex_col().pb(edges.bottom).children(page);
                 (layer.child(body), edges.bottom + px(look::gap::LG))
             }
-            Page::Program(program) => {
-                let instance = self.stack.read(cx).instance(program);
-                let seat = instance.and_then(|instance| self.shared.seats.read(cx).seat(instance));
+            Page::Program(program, instance) => {
+                let seat = self.shared.seats.read(cx).seat(instance);
                 let row = home::row_of(&self.shared, program, cx);
                 let body = running::body(seat.as_ref(), row.as_ref(), palette, cx);
                 let capsule = running::capsule(program, edges.top, edges.right, palette, cx);
@@ -2500,7 +2534,9 @@ mod tests {
 
     /// The stack's move under way: the page it left, whether it pops.
     fn moving(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<(Page, bool)> {
-        root.read_with(cx, |root, _| root.moving.map(|it| (it.left, it.pop)))
+        root.read_with(cx, |root, _| {
+            root.moving.map(|it| (it.left.unseated(), it.pop))
+        })
     }
 
     /// A program opened from Home slides in over it, asking for frames only
@@ -2549,7 +2585,7 @@ mod tests {
         // Back: the program slides off and Home lands exactly where it was
         root.update(cx, |root, cx| root.back(cx));
         cx.run_until_parked();
-        assert_eq!(moving(&root, cx), Some((Page::Program(PROGRAM), true)));
+        assert_eq!(moving(&root, cx), Some((Page::Program(PROGRAM, 0), true)));
         cx.executor()
             .advance_clock(motion::idiom().push.duration / 4);
         frames(cx);
@@ -2568,7 +2604,7 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(
             moving(&root, cx),
-            Some((Page::Program("phone-root-second"), false))
+            Some((Page::Program("phone-root-second", 0), false))
         );
         run_out(cx);
 
@@ -2577,7 +2613,7 @@ mod tests {
         assert_eq!(top(&stack, cx), Some("phone-root-second"));
         assert_eq!(
             moving(&root, cx),
-            Some((Page::Program("phone-root-third"), true)),
+            Some((Page::Program("phone-root-third", 0), true)),
             "Back did not slide the program off"
         );
         run_out(cx);
@@ -2588,7 +2624,7 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(
             moving(&root, cx),
-            Some((Page::Program("phone-root-second"), true))
+            Some((Page::Program("phone-root-second", 0), true))
         );
         run_out(cx);
 
@@ -2639,11 +2675,12 @@ mod tests {
         root.update(cx, |root, cx| root.back(cx));
         cx.run_until_parked();
         let off = root.read_with(cx, |root, _| {
-            root.moving.map(|it| (it.left, it.pop, it.tween.from))
+            root.moving
+                .map(|it| (it.left.unseated(), it.pop, it.tween.from))
         });
         assert_eq!(
             off,
-            Some((Page::Program(PROGRAM), true, 0.5)),
+            Some((Page::Program(PROGRAM, 0), true, 0.5)),
             "Back from a drag"
         );
         assert_eq!(top(&stack, cx), None);
@@ -2671,11 +2708,12 @@ mod tests {
         root.update(cx, |root, cx| root.back(cx));
         cx.run_until_parked();
         let back = root.read_with(cx, |root, _| {
-            root.moving.map(|it| (it.left, it.pop, it.tween.from))
+            root.moving
+                .map(|it| (it.left.unseated(), it.pop, it.tween.from))
         });
         assert_eq!(
             back,
-            Some((Page::Program(PROGRAM), true, 1. - pushed)),
+            Some((Page::Program(PROGRAM, 0), true, 1. - pushed)),
             "Back during a push jumped"
         );
         run_out(cx);
@@ -2812,14 +2850,15 @@ mod tests {
     /// began (10 under the panel's top edge), the first past the touch
     /// slop, each drawn and `gap` apart, then its release.
     fn pan(steps: &[f32], gap: std::time::Duration, cx: &mut VisualTestContext) {
-        use gpui_kit::{ScrollDelta, ScrollWheelEvent, TouchPhase};
+        use gpui_kit::{ScrollDelta, ScrollEvent, ScrollSource, TouchPhase};
         let panel = cx.debug_bounds("sheet").expect("a sheet up");
         let at = point(panel.center().x, panel.top() + px(10.));
-        let event = |step: f32, touch_phase| ScrollWheelEvent {
+        let event = |step: f32, touch_phase| ScrollEvent {
             position: at,
             delta: ScrollDelta::Pixels(point(px(0.), px(step))),
             modifiers: gpui_kit::Modifiers::none(),
             touch_phase,
+            source: ScrollSource::Touch,
         };
         for (at, &step) in steps.iter().enumerate() {
             let phase = match at {
@@ -3099,11 +3138,12 @@ mod tests {
         let at = cx.debug_bounds("sheet").expect("the sheet");
         let start = point(at.center().x, at.top() + px(10.));
         let step = |step: f32, touch_phase, cx: &mut VisualTestContext| {
-            cx.simulate_event(gpui_kit::ScrollWheelEvent {
+            cx.simulate_event(gpui_kit::ScrollEvent {
                 position: start,
                 delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(step))),
                 modifiers: gpui_kit::Modifiers::none(),
                 touch_phase,
+                source: gpui_kit::ScrollSource::Touch,
             });
             frames(cx);
         };
@@ -3815,6 +3855,40 @@ mod tests {
             ducktape_host::runtime::take_route(ducktape_host::runtime::in_hand(), LINKED, instance)
                 .as_deref(),
             Some("room/7")
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_views_link_pane_goes_over_it_in_a_seat_of_its_own(cx: &mut TestAppContext) {
+        const LINKED: &str = "phone-link-pane-target";
+        let (root, stack, cx) = phone(cx);
+        let shared = root.read_with(cx, |root, _| root.shared.clone());
+        shared
+            .rail
+            .update(cx, |rail, cx| rail.read_off(Roster::listing(&[LINKED]), cx));
+        run_out(cx);
+        let first = root.update(cx, |root, cx| root.open(LINKED, cx));
+        run_out(cx);
+        let link = format!("duck://{LINKED}/room/7");
+        let asked = SeatsEvent::OpenPane(LINKED, first, link, true);
+        root.update(cx, |root, cx| root.seats_said(&asked, cx));
+        run_out(cx);
+        let (top, under) = stack.read_with(cx, |stack, _| (stack.top_seat(), stack.under_seat()));
+        let Some((LINKED, second)) = top else {
+            panic!("no seat of its own on top: {top:?}");
+        };
+        assert_ne!(second, first);
+        assert_eq!(under, Some((LINKED, first)));
+        assert_eq!(
+            ducktape_host::runtime::take_route(ducktape_host::runtime::in_hand(), LINKED, second)
+                .as_deref(),
+            Some("room/7")
+        );
+        root.update(cx, |root, cx| root.back(cx));
+        run_out(cx);
+        assert_eq!(
+            stack.read_with(cx, |stack, _| stack.top_seat()),
+            Some((LINKED, first))
         );
     }
 

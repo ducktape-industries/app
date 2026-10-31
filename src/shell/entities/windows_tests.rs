@@ -510,6 +510,50 @@ fn a_views_link_window_opens_its_target_in_a_window_of_its_own(cx: &mut TestAppC
     );
 }
 
+#[gpui_kit::test]
+fn a_views_link_pane_opens_beside_it_behind_or_in_front(cx: &mut TestAppContext) {
+    use crate::runtime::{Intent, intent_for_test};
+    const PROGRAM: &str = "link-pane-view";
+    let (app, console, _, mut native, instance) = floating_console(PROGRAM, cx);
+    let roster = crate::runtime::Roster::listing(&[PROGRAM]);
+    app.rail
+        .update(&mut native, |rail, cx| rail.read_off(roster, cx));
+    let link = format!("duck://{PROGRAM}/room/7");
+    let panes = |native: &VisualTestContext| {
+        desk_of(&app, console, native).read_with(native, |desk, _| {
+            let layout = desk.get();
+            let panes: Vec<u64> = layout.panes.iter().map(|pane| pane.instance).collect();
+            let focused = panes[layout.focused];
+            (panes, focused)
+        })
+    };
+    intent_for_test(PROGRAM, instance, Intent::OpenPaneBehind(link.clone()));
+    turn(&app, &mut native);
+    let (behind, focused) = panes(&native);
+    let [asking, opened] = behind.as_slice() else {
+        panic!("one pane beside the view: {behind:?}");
+    };
+    assert_eq!(*asking, instance);
+    assert_eq!(focused, instance, "the pane behind took the focus");
+    assert_eq!(
+        crate::runtime::take_route(crate::runtime::in_hand(), PROGRAM, *opened).as_deref(),
+        Some("room/7")
+    );
+    intent_for_test(PROGRAM, instance, Intent::OpenPaneInFront(link));
+    turn(&app, &mut native);
+    let (in_front, focused) = panes(&native);
+    assert_eq!(in_front.len(), 3, "{in_front:?}");
+    assert_eq!(in_front[0], instance);
+    assert_eq!(
+        focused, in_front[1],
+        "the pane in front did not take the focus"
+    );
+    assert_eq!(
+        crate::runtime::take_route(crate::runtime::in_hand(), PROGRAM, in_front[1]).as_deref(),
+        Some("room/7")
+    );
+}
+
 /// The same link notice while it is up is not shown again, so a view
 /// repeating a bad link cannot keep the notice up past its time.
 #[gpui_kit::test]

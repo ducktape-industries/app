@@ -629,7 +629,7 @@ fn wheel_frame(native: &mut gpui_kit::VisualTestContext, up: &[f32]) {
     native.update(|window, cx| {
         for up in up {
             window.dispatch_event(
-                gpui_kit::ScrollWheelEvent {
+                gpui_kit::ScrollEvent {
                     position: point(px(200.), px(LIST_HEIGHT / 2.)),
                     delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(*up))),
                     ..Default::default()

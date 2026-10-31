@@ -119,6 +119,18 @@ impl ViewTree {
     /// a native field or editor, assistive technology's press. Nothing a
     /// view sends, no timer, no answer, no hover or scroll comes here.
     pub fn activate(&self) {
+        self.activate_holding(gpui_kit::Modifiers::default());
+    }
+
+    pub fn activate_holding(&self, held: gpui_kit::Modifiers) {
+        self.held.set(crate::runtime::Holding {
+            secondary: if matches!(crate::render::key_os(), gpui_kit::OperatingSystem::Mac) {
+                held.platform
+            } else {
+                held.control
+            },
+            shift: held.shift,
+        });
         self.activation.set(Some(rt::time::Instant::now()));
         if let Some(key) = self.perf_key {
             crate::perf::count(key, "activations", 1);
@@ -128,6 +140,10 @@ impl ViewTree {
     /// The activation, taken: the seat moves it to the view.
     pub fn take_activation(&self) -> Option<rt::time::Instant> {
         self.activation.take()
+    }
+
+    pub fn take_held(&self) -> crate::runtime::Holding {
+        self.held.take()
     }
 
     /// See `keys_grant`: the seat mirrors its `keys_free` here.

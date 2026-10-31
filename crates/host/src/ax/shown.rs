@@ -6,7 +6,8 @@ use crate::render::AuthoredPath;
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, Bounds, Element, ElementId, EntityId, Global,
     GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId, Modifiers,
-    Pixels, PlatformInput, Point, ScrollDelta, ScrollWheelEvent, TouchPhase, Window, point,
+    Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent, ScrollSource, TouchPhase, Window,
+    point,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -109,11 +110,12 @@ pub fn view(tree: EntityId, path: &[ElementIdWire], cx: &App) -> Option<Shown> {
 
 pub fn wheel(at: Point<Pixels>, by: Point<Pixels>, window: &mut Window, cx: &mut App) {
     window.dispatch_event(
-        PlatformInput::ScrollWheel(ScrollWheelEvent {
+        PlatformInput::Scroll(ScrollEvent {
             position: at,
             delta: ScrollDelta::Pixels(by),
             modifiers: Modifiers::default(),
             touch_phase: TouchPhase::Moved,
+            source: ScrollSource::Pointer,
         }),
         cx,
     );

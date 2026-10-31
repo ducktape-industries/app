@@ -203,7 +203,7 @@ fn scrolled_beside_the_divider(x: f32, cx: &mut gpui_kit::TestAppContext) -> usi
     events.borrow_mut().clear();
     let at = point(px(x), px(40.));
     native.simulate_mouse_move(at, None, Default::default());
-    native.simulate_event(gpui_kit::ScrollWheelEvent {
+    native.simulate_event(gpui_kit::ScrollEvent {
         position: at,
         delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(60.))),
         ..Default::default()

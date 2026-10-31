@@ -377,6 +377,35 @@ impl Layout {
         self.panes[index].showing = Some(showing);
     }
 
+    pub(crate) fn open_new(
+        &mut self,
+        program: &'static str,
+        beside: Option<u64>,
+        in_front: bool,
+    ) -> u64 {
+        let asking = beside
+            .and_then(|instance| self.panes.iter().position(|pane| pane.instance == instance));
+        let index = match (asking, self.panes.is_empty()) {
+            (_, true) => 0,
+            (Some(at), false) => at + 1,
+            (None, false) => self.focused + 1,
+        };
+        let pane = Pane::new(program);
+        let instance = pane.instance;
+        self.panes.insert(index, pane);
+        let shifted = self.panes.len() > 1 && index <= self.focused;
+        let kept = self.focused + usize::from(shifted);
+        self.raise(index);
+        match in_front {
+            true => self.focused = index,
+            false => {
+                self.focused = kept;
+                self.raise(kept);
+            }
+        }
+        instance
+    }
+
     pub(crate) fn focus(&mut self, index: usize) -> bool {
         if index >= self.panes.len() {
             return false;

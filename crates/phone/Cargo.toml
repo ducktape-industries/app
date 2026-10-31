@@ -95,11 +95,11 @@ mach2 = "0.6"
 ducktape-host = { path = "../host", features = ["wasmtime"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-gpui-kit = "=0.7.3"
+gpui-kit = "=0.8.1"
 ducktape-host = { path = "../host", default-features = false, features = ["live-client", "sockets"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-gpui-kit = { version = "=0.7.3", default-features = false, features = ["component"] }
+gpui-kit = { version = "=0.8.1", default-features = false, features = ["component"] }
 ducktape-host = { path = "../host", default-features = false, features = ["ui"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
@@ -123,7 +123,7 @@ ndk-context = "0.1"
 
 [dev-dependencies]
 ducktape-host = { path = "../host", features = ["test-support", "ax-door"] }
-gpui-kit = { version = "=0.7.3", features = ["test-support"] }
+gpui-kit = { version = "=0.8.1", features = ["test-support"] }
 ducktape-a11y-platform = { path = "../a11y-platform", features = ["test-support"] }
 tempfile.workspace = true
 

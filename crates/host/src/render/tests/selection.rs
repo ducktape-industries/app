@@ -835,8 +835,8 @@ fn under_a_tip_layer_a_drag_selects_through_gpui_base_not_the_router(
     native.simulate_mouse_move(to, Some(MouseButton::Left), Default::default());
     native.update(crate::render::draw_frame);
     native.simulate_mouse_up(to, MouseButton::Left, Default::default());
+    native.update(crate::render::draw_frame);
     let (router, base) = native.update(|window, cx| {
-        crate::render::draw_frame(window, cx);
         let router = crate::render::pointer::selected_text(window, cx);
         let base = gpui_kit::base::TextSelection::selected_text(window, cx).to_string();
         (router, base)

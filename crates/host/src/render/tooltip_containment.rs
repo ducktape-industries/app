@@ -20,9 +20,11 @@ pub(super) fn build(
     cx.new(|cx| {
         let subscription = cx.subscribe(&child, move |_, source, event: &wire::Event, cx| {
             let activation = source.read(cx).take_activation();
+            let held = source.read(cx).take_held();
             let _ = parent.update(cx, |parent, cx| {
                 if let Some(at) = activation {
                     parent.activation.set(Some(at));
+                    parent.held.set(held);
                 }
                 cx.emit(event.clone());
             });

@@ -68,6 +68,21 @@ impl Desk {
         self.moved(|layout| layout.open_beside(program, showing), cx);
     }
 
+    pub(crate) fn open_new(
+        &mut self,
+        program: &'static str,
+        beside: Option<u64>,
+        in_front: bool,
+        cx: &mut Context<Self>,
+    ) -> u64 {
+        let mut opened = 0;
+        self.moved(
+            |layout| opened = layout.open_new(program, beside, in_front),
+            cx,
+        );
+        opened
+    }
+
     pub(crate) fn focus(&mut self, index: usize, cx: &mut Context<Self>) {
         self.moved(|layout| _ = layout.focus(index), cx);
     }

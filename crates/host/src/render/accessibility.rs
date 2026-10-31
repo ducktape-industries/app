@@ -430,7 +430,7 @@ impl ViewTree {
                     {
                         return;
                     }
-                    this.activate();
+                    this.activate_holding(window.modifiers());
                     cx.emit(wire::Event::Click {
                         handler,
                         event: event.into(),

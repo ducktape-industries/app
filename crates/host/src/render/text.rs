@@ -145,7 +145,8 @@ impl Element for RichParagraph {
                 state.handle.set_fallback_copy_text(text.to_string(), cx);
                 *active.borrow_mut() = Some(state.handle.clone());
                 if joins {
-                    state.handle.register(registration(), window, cx);
+                    let joined = registration().with_rendered_element(&state.handle, window, cx);
+                    state.handle.register(joined, window, cx);
                 }
                 ((), state)
             })

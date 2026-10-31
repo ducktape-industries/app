@@ -75,6 +75,12 @@ pub(super) enum Snapshot {
     Refused(String),
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Holding {
+    pub secondary: bool,
+    pub shift: bool,
+}
+
 /// One instantiated view: its wasm store and exports, the last frame it
 /// sent, and everything the host keeps on its behalf between ticks — the
 /// events owed to it, its pictures, and the
@@ -94,6 +100,7 @@ pub(super) struct View {
     /// `ACTIVATION_EXPIRY`; a gated call (`link.open`, the clipboard) takes
     /// it, so one input admits one call (`take_activation`).
     pub activation: Option<rt::time::Instant>,
+    pub held: Holding,
     pub program: &'static str,
     /// The seat entity showing this seat (`Seat.instance`;
     /// 0 for a preloaded seat no tab has claimed): with `program`, the key

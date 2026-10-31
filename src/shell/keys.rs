@@ -20,6 +20,16 @@ use crate::ui::layout::Side;
 use ducktape_host::session::TextSize;
 use gpui_kit::{Action, Context, KeyBinding, KeyContext, Menu, MenuItem};
 
+macro_rules! secondary {
+    ($key:literal) => {
+        if cfg!(target_os = "macos") {
+            concat!("cmd-", $key)
+        } else {
+            concat!("ctrl-", $key)
+        }
+    };
+}
+
 gpui_kit::actions!(
     desk,
     [
@@ -82,27 +92,31 @@ pub(super) const MENU: &str = "menu";
 pub(crate) fn bind(cx: &mut gpui_kit::App) {
     const DESK: Option<&str> = Some("Ducktape && desk");
     let mut bindings = vec![
-        KeyBinding::new("secondary-q", Quit, None),
-        KeyBinding::new("secondary-n", NewWindow, DESK),
-        KeyBinding::new("secondary-/", OpenHelp, DESK),
-        KeyBinding::new("secondary-w", CloseWindow, Some(CONTEXT)),
-        KeyBinding::new("secondary-shift-enter", FillPane, DESK),
-        KeyBinding::new("secondary-shift-m", HoldPane, DESK),
-        KeyBinding::new("secondary-`", CycleForward, DESK),
-        KeyBinding::new("secondary-~", CycleForward, DESK),
-        KeyBinding::new("secondary-shift-`", CycleBack, DESK),
-        KeyBinding::new("secondary-shift-~", CycleBack, DESK),
+        KeyBinding::new(secondary!("q"), Quit, None),
+        KeyBinding::new(secondary!("n"), NewWindow, DESK),
+        KeyBinding::new(secondary!("/"), OpenHelp, DESK),
+        KeyBinding::new(secondary!("w"), CloseWindow, Some(CONTEXT)),
+        KeyBinding::new(secondary!("shift-enter"), FillPane, DESK),
+        KeyBinding::new(secondary!("shift-m"), HoldPane, DESK),
+        KeyBinding::new(secondary!("`"), CycleForward, DESK),
+        KeyBinding::new(secondary!("~"), CycleForward, DESK),
+        KeyBinding::new(secondary!("shift-`"), CycleBack, DESK),
+        KeyBinding::new(secondary!("shift-~"), CycleBack, DESK),
         KeyBinding::new("ctrl-tab", CycleForward, DESK),
         KeyBinding::new("ctrl-shift-tab", CycleBack, DESK),
-        KeyBinding::new("secondary-k", ToggleSpotlight, Some("Ducktape && on_desk")),
-        KeyBinding::new("secondary-,", OpenSettings, Some(CONTEXT)),
+        KeyBinding::new(
+            secondary!("k"),
+            ToggleSpotlight,
+            Some("Ducktape && on_desk"),
+        ),
+        KeyBinding::new(secondary!(","), OpenSettings, Some(CONTEXT)),
         KeyBinding::new("escape", CloseOverlay, Some("Ducktape && overlay")),
         KeyBinding::new("tab", MenuTab, Some(MENU)),
         KeyBinding::new("shift-tab", MenuTabBack, Some(MENU)),
-        KeyBinding::new("secondary-=", TextLarger, None),
-        KeyBinding::new("secondary-+", TextLarger, None),
-        KeyBinding::new("secondary--", TextSmaller, None),
-        KeyBinding::new("secondary-0", TextReset, None),
+        KeyBinding::new(secondary!("="), TextLarger, None),
+        KeyBinding::new(secondary!("+"), TextLarger, None),
+        KeyBinding::new(secondary!("-"), TextSmaller, None),
+        KeyBinding::new(secondary!("0"), TextReset, None),
     ];
     for (stroke, side) in snap_keys() {
         bindings.push(KeyBinding::new(stroke, SnapPane(side), DESK));
@@ -112,7 +126,7 @@ pub(crate) fn bind(cx: &mut gpui_kit::App) {
     }
     if super::windows::can_keep_above(cx) {
         bindings.push(KeyBinding::new(
-            "secondary-shift-t",
+            secondary!("shift-t"),
             KeepOnTop,
             Some(CONTEXT),
         ));
@@ -124,12 +138,19 @@ pub(crate) fn bind(cx: &mut gpui_kit::App) {
             Some(super::layers::CONTEXT),
         ));
     }
-    for nth in 1..=9 {
-        bindings.push(KeyBinding::new(
-            &format!("secondary-{nth}"),
-            FocusPane(nth - 1),
-            DESK,
-        ));
+    let panes = [
+        secondary!("1"),
+        secondary!("2"),
+        secondary!("3"),
+        secondary!("4"),
+        secondary!("5"),
+        secondary!("6"),
+        secondary!("7"),
+        secondary!("8"),
+        secondary!("9"),
+    ];
+    for (nth, stroke) in panes.into_iter().enumerate() {
+        bindings.push(KeyBinding::new(stroke, FocusPane(nth), DESK));
     }
     cx.bind_keys(bindings);
 }
@@ -183,7 +204,7 @@ impl WindowRoot {
     }
 
     pub(super) fn key_context(&self, cx: &gpui_kit::App) -> KeyContext {
-        let mut context = KeyContext::new_with_defaults();
+        let mut context = KeyContext::new_with_defaults(ducktape_host::render::key_os());
         context.add(CONTEXT);
         let console = self.kind == WindowKind::Console;
         let on_desk = console && self.on_desk(cx);
@@ -301,8 +322,10 @@ mod tests {
                 .iter()
                 .map(|context| KeyContext::parse(context).unwrap())
                 .collect();
-            let (bindings, _) =
-                keymap.bindings_for_input(&[gpui_kit::Keystroke::parse(stroke).unwrap()], &stack);
+            let keystroke =
+                gpui_kit::Keystroke::parse_with_os(stroke, ducktape_host::render::key_os())
+                    .unwrap();
+            let (bindings, _) = keymap.bindings_for_input(&[keystroke], &stack);
             bindings
                 .first()
                 .map(|binding| binding.action().name().to_owned())
