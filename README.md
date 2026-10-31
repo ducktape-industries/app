@@ -86,7 +86,9 @@ app's disk footprint or the bytes remaining on a resumed download.
 For nightly, read `nightly.json` instead of `stable.json` below.
 
 Default desktop builds and releases carry the web view (CEF), which draws web
-pages and artifacts in place. Chromium’s normal GPU selection is enabled; the
+pages and artifacts in place. A download a web page starts (never an artifact) saves to `~/Downloads`
+(a taken name gets ` (1)` before its extension), shows its progress across the
+foot of the page, and is shown in Finder once saved. Chromium’s normal GPU selection is enabled; the
 embedded page still reaches GPUI through an off-screen pixel buffer.
 
 Artifacts start as one keyboard-accessible card with a document icon,

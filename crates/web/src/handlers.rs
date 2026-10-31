@@ -613,17 +613,63 @@ wrap_request_handler! {
 }
 
 wrap_download_handler! {
-    struct PageDownload;
+    struct PageDownload {
+        shared: Rc<Shared>,
+    }
 
     impl DownloadHandler {
-        // no downloads
         fn can_download(
             &self,
             _browser: Option<&mut Browser>,
             _url: Option<&CefString>,
             _request_method: Option<&CefString>,
         ) -> c_int {
-            0
+            c_int::from(crate::downloads::may_download(self.shared.fenced))
+        }
+
+        fn on_before_download(
+            &self,
+            _browser: Option<&mut Browser>,
+            download_item: Option<&mut DownloadItem>,
+            suggested_name: Option<&CefString>,
+            callback: Option<&mut BeforeDownloadCallback>,
+        ) -> c_int {
+            let (Some(item), Some(callback)) = (download_item, callback) else {
+                return 0;
+            };
+            let folder = crate::downloads::folder();
+            let _ = std::fs::create_dir_all(&folder);
+            let suggested = suggested_name.map(CefString::to_string).unwrap_or_default();
+            let path = self
+                .shared
+                .downloads
+                .borrow_mut()
+                .begin(item.id(), &folder, &suggested);
+            let path = path.to_string_lossy().into_owned();
+            callback.cont(Some(&path.as_str().into()), 0);
+            self.shared.dirty.set(true);
+            1
+        }
+
+        fn on_download_updated(
+            &self,
+            _browser: Option<&mut Browser>,
+            download_item: Option<&mut DownloadItem>,
+            _callback: Option<&mut DownloadItemCallback>,
+        ) {
+            let Some(item) = download_item else {
+                return;
+            };
+            let told = crate::downloads::Told {
+                id: item.id(),
+                received: item.received_bytes(),
+                total: item.total_bytes(),
+                complete: item.is_complete() == 1,
+                stopped: item.is_canceled() == 1 || item.is_interrupted() == 1,
+            };
+            if self.shared.downloads.borrow_mut().update(told) {
+                self.shared.dirty.set(true);
+            }
         }
     }
 }
@@ -726,7 +772,7 @@ wrap_client! {
         }
 
         fn download_handler(&self) -> Option<DownloadHandler> {
-            Some(PageDownload::new())
+            Some(PageDownload::new(self.shared.clone()))
         }
 
         fn permission_handler(&self) -> Option<PermissionHandler> {

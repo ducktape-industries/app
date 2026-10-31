@@ -22,8 +22,9 @@
 //!   frame, its state and its browser after the work returns.
 //! - every page loads only what [`loadable`] allows, its own navigations
 //!   included; a popup opens in its page, or goes to the owner as a [`NewWindow`] when the
-//!   owner takes them and a press or key asked for it; downloads and permission prompts are
-//!   refused.
+//!   owner takes them and a press or key asked for it; permission prompts are refused. A web
+//!   page's download (never an artifact's) saves to `~/Downloads` (`downloads.rs`), its progress
+//!   drawn over the page's foot, and the file is shown in the file manager (Finder) once saved.
 //! - a `duck://` address is answered by what the app hands [`serve`]
 //!   (`scheme.rs`), never by the web.
 //! - [`shutdown`] after gpui returns: browsers closed, pumped until each has, then CEF.
@@ -36,6 +37,8 @@
 mod a11y;
 #[cfg(feature = "cef")]
 mod cursor;
+#[cfg(feature = "cef")]
+mod downloads;
 #[cfg(all(feature = "cef", target_os = "linux"))]
 mod glib;
 #[cfg(feature = "cef")]

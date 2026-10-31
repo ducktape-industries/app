@@ -56,6 +56,7 @@ pub(crate) struct Shared {
     pub(crate) redirect: RefCell<Option<String>>,
     pub(crate) redirect_gestured: Cell<bool>,
     pub(crate) leave: RefCell<Option<String>>,
+    pub(crate) downloads: RefCell<crate::downloads::Downloads>,
     /// The page's accessibility tree, while the app's accessibility is on.
     pub(crate) a11y: crate::a11y::Accessibility,
     pub(crate) fenced: bool,
@@ -140,6 +141,100 @@ impl Shared {
     }
 }
 
+/// The page's downloads across its foot, newest last: each one's name, how far it has got,
+/// and once it ended a way to show it in the file manager and to put its row away.
+fn downloads_bar(rows: &[crate::downloads::Download], cx: &mut Context<Page>) -> AnyElement {
+    let shows_in = match cfg!(target_os = "macos") {
+        true => "Show in Finder",
+        false => "Show in folder",
+    };
+    let rows = rows.iter().map(|row| {
+        let id = u64::from(row.id);
+        let said = row.progress.said();
+        let fraction = row.progress.fraction();
+        let saved = row.progress == crate::downloads::Progress::Saved;
+        let ended = row.progress.ended();
+        let path = row.path.clone();
+        let dismissed = row.id;
+        div()
+            .id(("web-download", id))
+            .role(Role::Status)
+            .aria_label(format!("{}: {said}", row.name))
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(div().flex_1().min_w_0().truncate().child(row.name.clone()))
+            .child(
+                div()
+                    .w(px(120.))
+                    .h(px(4.))
+                    .rounded_sm()
+                    .bg(rgb(0xd8d8d8))
+                    .when_some(fraction, |track, fraction| {
+                        track.child(
+                            div()
+                                .h_full()
+                                .rounded_sm()
+                                .w(relative(fraction))
+                                .bg(rgb(0x2f6fde)),
+                        )
+                    }),
+            )
+            .child(div().text_color(rgb(0x555555)).child(said))
+            .when(saved, |row| {
+                row.child(
+                    div()
+                        .id(("web-download-show", id))
+                        .role(Role::Button)
+                        .aria_label(shows_in)
+                        .cursor_pointer()
+                        .text_color(rgb(0x2f6fde))
+                        .on_click(
+                            cx.listener(move |_, _: &ClickEvent, _, cx| cx.reveal_path(&path)),
+                        )
+                        .child(shows_in),
+                )
+            })
+            .when(ended, |row| {
+                row.child(
+                    div()
+                        .id(("web-download-dismiss", id))
+                        .role(Role::Button)
+                        .aria_label("Dismiss")
+                        .cursor_pointer()
+                        .px_1()
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.shared.downloads.borrow_mut().dismiss(dismissed);
+                            cx.notify();
+                        }))
+                        .child("×"),
+                )
+            })
+    });
+    let rows: Vec<_> = rows.collect();
+    div()
+        .id("web-downloads")
+        .absolute()
+        .bottom_0()
+        .left_0()
+        .right_0()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .px_2()
+        .py_1()
+        .text_sm()
+        .bg(rgb(0xf2f2f2))
+        .text_color(rgb(0x222222))
+        .border_t_1()
+        .border_color(rgb(0xd0d0d0))
+        .cursor_default()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .children(rows)
+        .into_any_element()
+}
+
 /// One browser drawn into gpui, under one profile (cookies, cache). Made
 /// with the address it opens; moved with [`Page::load`], [`Page::back`],
 /// [`Page::forward`], [`Page::reload`] and [`Page::stop`]; emits its
@@ -200,6 +295,7 @@ impl Page {
             redirect: RefCell::default(),
             redirect_gestured: Cell::default(),
             leave: RefCell::default(),
+            downloads: RefCell::default(),
             a11y: Default::default(),
             fenced: crate::scheme::ours(url),
         });
@@ -374,6 +470,10 @@ impl Page {
         let leave = self.shared.leave.borrow_mut().take();
         if let Some(url) = leave {
             cx.emit(Leave(url));
+        }
+        let saved = self.shared.downloads.borrow_mut().take_saved();
+        for path in saved {
+            cx.reveal_path(&path);
         }
         let state = self.shared.state.borrow().clone();
         if state != self.told {
@@ -631,6 +731,8 @@ impl Render for Page {
         let popup = self.popup_shown.clone().zip(self.shared.popup_rect.get());
         let refused = self.shared.refused.borrow().clone();
         let title = self.shared.state.borrow().title.clone();
+        let downloads = self.shared.downloads.borrow().rows().to_vec();
+        let download_bar = (!downloads.is_empty()).then(|| downloads_bar(&downloads, cx));
         // the context menu sits beside the page, not in it: the page's node
         // lists only the page's own tree to assistive technology, and keys
         // pressed in the menu do not bubble into the page
@@ -739,7 +841,8 @@ impl Render for Page {
                         .text_color(rgb(0x5c4400))
                         .child(notice),
                 )
-            });
+            })
+            .children(download_bar);
         div()
             .size_full()
             .child(page)
