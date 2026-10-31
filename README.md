@@ -334,7 +334,10 @@ The last two are the Vulkan driver a machine with no GPU draws with (a
 container, a CI runner): with no driver the app opens no window and says so
 only in `~/.local/state/ducktape/app.log`. On macOS, the build needs Xcode, CMake and Ninja.
 `ops/cef-tools-macos.sh <dir>` fetches the pinned CMake and Ninja used by the
-release build and prints their binary directories for `PATH`.
+release build from `https://dl.ducktape.industries/tools/` (CMake 3.31.6's
+`cmake-3.31.6-macos-universal.tar.gz` and Ninja 1.12.1's `ninja-mac.zip`, kept as
+`ninja-1.12.1-mac.zip`), checks each by sha256, skips a download `<dir>` already
+holds, and prints their binary directories for `PATH`.
 
 CEF is included without extra feature flags. To build the desktop without CEF
 while retaining calls, use `--no-default-features --features av,call`; web and

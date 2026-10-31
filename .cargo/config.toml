@@ -1,4 +1,4 @@
 # fetch git dependencies with the git CLI, not libgit2: only the CLI runs git-remote-duck for their
-# duck:// URLs, and the url.insteadOf rewrites a GitHub runner sets.
+# duck:// URLs.
 [net]
 git-fetch-with-cli = true
