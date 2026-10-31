@@ -120,7 +120,7 @@ fn every_onboarding_transition(cx: &mut TestAppContext) {
     }
     fn phrase(cx: &mut TestAppContext) -> (Entity<Account>, Entity<Slice<Screen>>) {
         let (account, screen) = desk(cx);
-        account.update(cx, sign_in::recovery_key_start);
+        account.update(cx, Account::recovery_key_make);
         (account, screen)
     }
     fn quiz(cx: &mut TestAppContext) -> (Entity<Account>, Entity<Slice<Screen>>) {
@@ -366,7 +366,7 @@ fn every_onboarding_transition(cx: &mut TestAppContext) {
         (
             "not words",
             recover,
-            |a, cx| sign_in::recover_submit(a, "not a phrase".into(), cx),
+            |a, cx| a.recover_with("not a phrase".into(), cx),
             "Recover",
         ),
         ("recovered", recover, |a, cx| a.joined(Ok(()), cx), "Desk"),
@@ -379,7 +379,7 @@ fn every_onboarding_transition(cx: &mut TestAppContext) {
         (
             "recovery key from the menu",
             desk,
-            |a, cx| sign_in::recovery_key_start(a, cx),
+            |a, cx| a.recovery_key_make(cx),
             "Phrase",
         ),
         (
@@ -398,7 +398,7 @@ fn every_onboarding_transition(cx: &mut TestAppContext) {
         (
             "wrong words",
             quiz,
-            |a, cx| sign_in::phrase_check(a, ["x".into(), "y".into(), "z".into()], cx),
+            |a, cx| a.recovery_key_confirm(["x".into(), "y".into(), "z".into()], cx),
             "Phrase/quiz",
         ),
         (
@@ -610,7 +610,7 @@ fn leaving_a_step_drops_its_call_and_frees_the_next_try(cx: &mut TestAppContext)
     fn quiz(cx: &mut TestAppContext) -> (Entity<Account>, Entity<Slice<Screen>>) {
         let (account, screen) = desk(cx);
         account.update(cx, |account, cx| {
-            sign_in::recovery_key_start(account, cx);
+            account.recovery_key_make(cx);
             account.phrase_written_down(cx);
         });
         (account, screen)

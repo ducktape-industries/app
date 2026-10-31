@@ -1,6 +1,7 @@
 //! The app's own keys: gpui actions, bound in one table under key contexts
 //! the windows set, and the same actions in the macOS menu bar. `secondary`
-//! is ⌘ on a Mac and Ctrl elsewhere.
+//! is ⌘ on a Mac and Ctrl elsewhere; in a page on a Mac, whose ⌘ the web
+//! platform hands on as Control, the keys the browser keeps go on ⌃.
 //!
 //! What decides where a key goes is the key context of the focused element
 //! and its parents: a window's root says what it is (`Ducktape`, `console`),
@@ -21,21 +22,68 @@ use ducktape_host::session::TextSize;
 use gpui_kit::{Action, Context, KeyBinding, KeyContext, Menu, MenuItem};
 
 pub(crate) fn os() -> gpui_kit::OperatingSystem {
-    if cfg!(target_os = "macos") {
-        gpui_kit::OperatingSystem::Mac
-    } else {
-        gpui_kit::OperatingSystem::Linux
+    match mac() {
+        true => gpui_kit::OperatingSystem::Mac,
+        false => gpui_kit::OperatingSystem::Linux,
     }
 }
 
-macro_rules! secondary {
-    ($key:literal) => {
-        if cfg!(target_os = "macos") {
-            concat!("cmd-", $key)
-        } else {
-            concat!("ctrl-", $key)
-        }
-    };
+pub(crate) fn mac() -> bool {
+    ducktape_host::contract::os().facts().mac_modifiers
+}
+
+pub(crate) fn mac_labels() -> bool {
+    mac() || on_a_mac_page()
+}
+
+#[cfg(target_arch = "wasm32")]
+fn on_a_mac_page() -> bool {
+    web_sys::window()
+        .and_then(|page| page.navigator().platform().ok())
+        .is_some_and(|platform| platform.starts_with("Mac"))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn on_a_mac_page() -> bool {
+    false
+}
+
+pub(crate) fn primary_modifier() -> &'static str {
+    match mac() {
+        true => "cmd",
+        false => "ctrl",
+    }
+}
+
+pub(crate) fn browser_kept_modifier() -> &'static str {
+    match (cfg!(target_arch = "wasm32"), on_a_mac_page()) {
+        (false, _) => primary_modifier(),
+        (true, true) => "cmd",
+        (true, false) => "alt",
+    }
+}
+
+pub(crate) fn held_label(kept: bool) -> &'static str {
+    match (mac_labels(), kept && cfg!(target_arch = "wasm32")) {
+        (true, false) => "⌘",
+        (true, true) => "⌃",
+        (false, false) => "Ctrl ",
+        (false, true) => "Alt ",
+    }
+}
+
+pub(crate) fn kept_by_a_browser(key: &str) -> bool {
+    BROWSER_KEPT.contains(&key)
+}
+
+const BROWSER_KEPT: [&str; 12] = ["N", "W", "`", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
+
+fn secondary(key: &str) -> &'static str {
+    format!("{}-{key}", primary_modifier()).leak()
+}
+
+fn kept(key: &str) -> &'static str {
+    format!("{}-{key}", browser_kept_modifier()).leak()
 }
 
 gpui_kit::actions!(
@@ -84,12 +132,20 @@ pub(super) const SNAP_CTRL_ALT: [(&str, Side); 4] = [
     ("ctrl-alt-j", Side::Bottom),
 ];
 
+pub(super) const SNAP_MAC_PAGE: [(&str, Side); 4] = [
+    ("ctrl-shift-left", Side::Left),
+    ("ctrl-shift-right", Side::Right),
+    ("ctrl-shift-up", Side::Top),
+    ("ctrl-shift-down", Side::Bottom),
+];
+
 pub(super) const FILL_CTRL_ALT: &str = "ctrl-alt-enter";
 
 pub(super) fn snap_keys() -> [(&'static str, Side); 4] {
-    match cfg!(target_os = "macos") {
-        true => SNAP_CMD,
-        false => SNAP_CTRL_ALT,
+    match (mac(), on_a_mac_page()) {
+        (true, _) => SNAP_CMD,
+        (false, true) => SNAP_MAC_PAGE,
+        (false, false) => SNAP_CTRL_ALT,
     }
 }
 
@@ -100,41 +156,39 @@ pub(super) const MENU: &str = "menu";
 pub(crate) fn bind(cx: &mut gpui_kit::App) {
     const DESK: Option<&str> = Some("Ducktape && desk");
     let mut bindings = vec![
-        KeyBinding::new(secondary!("q"), Quit, None),
-        KeyBinding::new(secondary!("n"), NewWindow, DESK),
-        KeyBinding::new(secondary!("/"), OpenHelp, DESK),
-        KeyBinding::new(secondary!("w"), CloseWindow, Some(CONTEXT)),
-        KeyBinding::new(secondary!("shift-enter"), FillPane, DESK),
-        KeyBinding::new(secondary!("shift-m"), HoldPane, DESK),
-        KeyBinding::new(secondary!("`"), CycleForward, DESK),
-        KeyBinding::new(secondary!("~"), CycleForward, DESK),
-        KeyBinding::new(secondary!("shift-`"), CycleBack, DESK),
-        KeyBinding::new(secondary!("shift-~"), CycleBack, DESK),
+        KeyBinding::new(kept("n"), NewWindow, DESK),
+        KeyBinding::new(secondary("/"), OpenHelp, DESK),
+        KeyBinding::new(kept("w"), CloseWindow, Some(CONTEXT)),
+        KeyBinding::new(secondary("shift-enter"), FillPane, DESK),
+        KeyBinding::new(secondary("shift-m"), HoldPane, DESK),
+        KeyBinding::new(kept("`"), CycleForward, DESK),
+        KeyBinding::new(kept("~"), CycleForward, DESK),
+        KeyBinding::new(kept("shift-`"), CycleBack, DESK),
+        KeyBinding::new(kept("shift-~"), CycleBack, DESK),
         KeyBinding::new("ctrl-tab", CycleForward, DESK),
         KeyBinding::new("ctrl-shift-tab", CycleBack, DESK),
-        KeyBinding::new(
-            secondary!("k"),
-            ToggleSpotlight,
-            Some("Ducktape && on_desk"),
-        ),
-        KeyBinding::new(secondary!(","), OpenSettings, Some(CONTEXT)),
+        KeyBinding::new(secondary("k"), ToggleSpotlight, Some("Ducktape && on_desk")),
+        KeyBinding::new(secondary(","), OpenSettings, Some(CONTEXT)),
         KeyBinding::new("escape", CloseOverlay, Some("Ducktape && overlay")),
         KeyBinding::new("tab", MenuTab, Some(MENU)),
         KeyBinding::new("shift-tab", MenuTabBack, Some(MENU)),
-        KeyBinding::new(secondary!("="), TextLarger, None),
-        KeyBinding::new(secondary!("+"), TextLarger, None),
-        KeyBinding::new(secondary!("-"), TextSmaller, None),
-        KeyBinding::new(secondary!("0"), TextReset, None),
+        KeyBinding::new(secondary("="), TextLarger, None),
+        KeyBinding::new(secondary("+"), TextLarger, None),
+        KeyBinding::new(secondary("-"), TextSmaller, None),
+        KeyBinding::new(secondary("0"), TextReset, None),
     ];
+    if !cfg!(target_arch = "wasm32") {
+        bindings.push(KeyBinding::new(secondary("q"), Quit, None));
+    }
     for (stroke, side) in snap_keys() {
         bindings.push(KeyBinding::new(stroke, SnapPane(side), DESK));
     }
-    if !cfg!(target_os = "macos") {
+    if !mac_labels() {
         bindings.push(KeyBinding::new(FILL_CTRL_ALT, FillPane, DESK));
     }
     if super::windows::can_keep_above(cx) {
         bindings.push(KeyBinding::new(
-            secondary!("shift-t"),
+            secondary("shift-t"),
             KeepOnTop,
             Some(CONTEXT),
         ));
@@ -146,19 +200,12 @@ pub(crate) fn bind(cx: &mut gpui_kit::App) {
             Some(super::layers::CONTEXT),
         ));
     }
-    let panes = [
-        secondary!("1"),
-        secondary!("2"),
-        secondary!("3"),
-        secondary!("4"),
-        secondary!("5"),
-        secondary!("6"),
-        secondary!("7"),
-        secondary!("8"),
-        secondary!("9"),
-    ];
-    for (nth, stroke) in panes.into_iter().enumerate() {
-        bindings.push(KeyBinding::new(stroke, FocusPane(nth), DESK));
+    for nth in 0..9 {
+        bindings.push(KeyBinding::new(
+            kept(&(nth + 1).to_string()),
+            FocusPane(nth),
+            DESK,
+        ));
     }
     cx.bind_keys(bindings);
 }

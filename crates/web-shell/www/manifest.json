@@ -1,0 +1,8 @@
+{
+  "name": "Ducktape",
+  "short_name": "Ducktape",
+  "start_url": "/app/",
+  "scope": "/app/",
+  "display": "standalone",
+  "icons": [{ "src": "/app/icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}

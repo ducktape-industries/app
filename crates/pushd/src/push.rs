@@ -41,6 +41,12 @@
 //! push to each `activity-start` token as the first comes, updated on each
 //! `activity` token as one comes or goes (how many, the oldest's title, body
 //! and link), ended as the last goes, wherever the notice itself went.
+//!
+//! A browser's subscription (`web`, [`WebPush`]) takes each notice and call as one Web Push
+//! sealed to it, `{kind, tag, group, title, body, link}`: `tag` the page's own banner's
+//! (`<chain>/<id>`), so either replaces the other, `group` the notice's tag. The page's service
+//! worker shows every push (a browser revokes a subscription whose pushes show nothing), so a
+//! withdraw goes to no browser: an open page takes a withdrawn notice down itself.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -55,6 +61,7 @@ use ring::signature::{self, EcdsaKeyPair, RsaKeyPair};
 use crate::Log;
 use crate::attend::Desks;
 use crate::registry::Devices;
+use crate::web_push::WebPush;
 
 /// `[apns]` in pushd.toml: the team's APNs auth key, kept out of any repo.
 #[derive(Clone, Debug, serde::Deserialize)]
@@ -86,7 +93,7 @@ pub struct FcmConfig {
 pub struct Request {
     pub url: String,
     pub headers: Vec<(&'static str, String)>,
-    pub body: String,
+    pub body: Vec<u8>,
     /// The device's row it goes to, by kind and token: the one dropped when
     /// the answer says the token is gone. None for a request to no device.
     pub device: Option<(&'static str, String)>,
@@ -102,7 +109,8 @@ pub trait Http: Send + Sync {
 /// request gives up in bounded time: the channel's sends run one after
 /// another in the account's queue, and one stuck connection would hold
 /// every later ring past its `until`. Idle HTTP/2 connections are pinged,
-/// so a dead one is found before a ring waits on it.
+/// so a dead one is found before a ring waits on it. No redirect is
+/// followed: a push goes to the server its token names, or nowhere.
 pub struct Client(reqwest::Client);
 
 impl Client {
@@ -117,6 +125,7 @@ impl Client {
             .http2_keep_alive_interval(Duration::from_secs(30))
             .http2_keep_alive_timeout(Duration::from_secs(10))
             .http2_keep_alive_while_idle(true)
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .map(Self)
             .map_err(|error| format!("no HTTP client: {error}"))
@@ -208,7 +217,7 @@ impl Apns {
         Request {
             url: format!("{}/3/device/{token}", self.host(env)),
             headers,
-            body: body.to_string(),
+            body: body.to_string().into_bytes(),
             device: Some((kind, token.to_owned())),
         }
     }
@@ -293,7 +302,8 @@ impl Fcm {
                 )],
                 body: format!(
                     "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion={assertion}"
-                ),
+                )
+                .into_bytes(),
                 device: None,
             })?;
             #[derive(serde::Deserialize)]
@@ -326,7 +336,7 @@ fn kept(
     Ok(made)
 }
 
-fn jwt(
+pub(crate) fn jwt(
     header: &serde_json::Value,
     claims: &serde_json::Value,
     sign: impl FnOnce(&[u8]) -> Result<Vec<u8>, String>,
@@ -341,7 +351,7 @@ fn jwt(
     Ok(format!("{signing}.{}", url.encode(signature)))
 }
 
-fn der(pem: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn der(pem: &str) -> Result<Vec<u8>, String> {
     let body: String = pem
         .lines()
         .filter(|line| !line.starts_with("-----"))
@@ -375,6 +385,7 @@ pub struct Push {
     pub devices: Arc<Devices>,
     pub apns: Option<Arc<Apns>>,
     pub fcm: Option<Arc<Fcm>>,
+    pub web: Option<Arc<WebPush>>,
     pub http: Arc<dyn Http>,
     /// The network's desks: a focused one takes a notice before the phones.
     pub desks: Arc<Desks>,
@@ -423,6 +434,7 @@ impl Push {
             devices,
             apns,
             fcm,
+            web: None,
             http,
             desks: Arc::default(),
             standing: Mutex::default(),
@@ -433,6 +445,11 @@ impl Push {
     /// The channel, routing to `desks` too.
     pub fn with_desks(self, desks: Arc<Desks>) -> Self {
         Self { desks, ..self }
+    }
+
+    /// The channel, sealing to browsers' subscriptions with `web`'s key too.
+    pub fn with_web(self, web: Option<Arc<WebPush>>) -> Self {
+        Self { web, ..self }
     }
 
     fn tokens(&self, kind: &str) -> Vec<(String, String)> {
@@ -588,6 +605,8 @@ impl Push {
             }));
         }
         requests.extend(self.fcm(strings(&payload), Some(&call.tag), call.until, now, "high"));
+        let web = self.web_payload(call, "call");
+        requests.extend(self.web(&web, call.until, now, "high"));
         requests
     }
 
@@ -642,6 +661,14 @@ impl Push {
             serde_json::Value::Object(data(notice)).to_string().len()
         }));
         requests.extend(self.fcm(data, None, notice.until, now, "high"));
+        let web = |notice: &Notice| {
+            let mut web = self.web_payload(notice, "notice");
+            web["quiet"] = quiet.into();
+            web
+        };
+        let sealed = |notice: &Notice| web(notice).to_string().len() + crate::web_push::OVERHEAD;
+        let web = web(&fitted(notice, sealed));
+        requests.extend(self.web(&web, notice.until, now, "high"));
         requests
     }
 
@@ -712,9 +739,45 @@ impl Push {
                     body: serde_json::json!({
                         "message": { "token": token, "data": data, "android": android },
                     })
-                    .to_string(),
+                    .to_string()
+                    .into_bytes(),
                     device: Some(("fcm", token.clone())),
                 }
+            })
+            .collect()
+    }
+
+    fn web_payload(&self, notice: &Notice, kind: &str) -> serde_json::Value {
+        serde_json::json!({
+            "kind": kind,
+            "tag": format!("{}/{}", notice.chain, notice.os_id()),
+            "group": notice.tag,
+            "title": notice.title,
+            "body": notice.body,
+            "link": notice.link,
+        })
+    }
+
+    fn web(
+        &self,
+        payload: &serde_json::Value,
+        until: u64,
+        now: u64,
+        urgency: &str,
+    ) -> Vec<Request> {
+        let Some(web) = self.web.as_deref() else {
+            return Vec::new();
+        };
+        let ttl = match until {
+            0 => WEB_PUSH_KEPT,
+            until => until.saturating_sub(now),
+        };
+        self.tokens("web")
+            .iter()
+            .filter_map(|(token, _)| {
+                web.request(token, payload, (ttl, urgency), now)
+                    .map_err(|error| tracing::warn!(target: "pushd", %error, "no web push"))
+                    .ok()
             })
             .collect()
     }
@@ -723,9 +786,9 @@ impl Push {
         let mut taken = false;
         for request in requests {
             match self.http.send(&request) {
-                Ok((200, _)) => taken = true,
+                Ok((200..=299, _)) => taken = true,
                 Ok((status, body)) => {
-                    let to = request_url_with_redacted_device_token(&request.url);
+                    let to = logged(&request);
                     match &request.device {
                         Some((kind, token)) if gone(kind, status, &body) => {
                             match self.devices.drop_token(kind, token) {
@@ -739,7 +802,7 @@ impl Push {
                     }
                 }
                 Err(error) => {
-                    let to = request_url_with_redacted_device_token(&request.url);
+                    let to = logged(&request);
                     tracing::warn!(target: "pushd", to, %error, "push not sent")
                 }
             }
@@ -762,6 +825,7 @@ fn gone(kind: &str, status: u16, body: &str) -> bool {
             .into_iter()
             .flatten()
             .any(|detail| detail["errorCode"] == "UNREGISTERED"),
+        "web" => matches!(status, 404 | 410),
         _ => {
             status == 410
                 || matches!(
@@ -773,6 +837,10 @@ fn gone(kind: &str, status: u16, body: &str) -> bool {
 }
 
 const MAX_PUSH_PAYLOAD_BYTES: usize = 4096;
+
+/// How long a push service keeps a notice with no `until` for a browser that is away: FCM's
+/// longest, four weeks.
+const WEB_PUSH_KEPT: u64 = 28 * 24 * 60 * 60;
 
 fn fitted(notice: &Notice, size: impl Fn(&Notice) -> usize) -> Notice {
     let words: [fn(&mut Notice) -> &mut String; 2] =
@@ -810,6 +878,16 @@ fn strings(payload: &serde_json::Value) -> serde_json::Map<String, serde_json::V
             (key.clone(), serde_json::Value::String(text))
         })
         .collect()
+}
+
+fn logged(request: &Request) -> String {
+    match &request.device {
+        Some(("web", _)) => {
+            let origin: Vec<&str> = request.url.split('/').take(3).collect();
+            format!("{}/…", origin.join("/"))
+        }
+        _ => request_url_with_redacted_device_token(&request.url),
+    }
 }
 
 fn request_url_with_redacted_device_token(url: &str) -> String {
@@ -1021,7 +1099,7 @@ mod tests {
         );
         assert_eq!(header(apns, "apns-expiration"), until.to_string());
         assert_eq!(header(apns, "apns-collapse-id"), "huddle/call/c1");
-        let body: serde_json::Value = serde_json::from_str(&apns.body).unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&apns.body).unwrap();
         assert_eq!(
             body,
             serde_json::json!({
@@ -1053,7 +1131,11 @@ mod tests {
             .expect("the provider token verifies with the key");
 
         assert_eq!(oauth.url, "https://oauth2.googleapis.com/token");
-        let assertion = oauth.body.split_once("&assertion=").unwrap().1;
+        let assertion = std::str::from_utf8(&oauth.body)
+            .unwrap()
+            .split_once("&assertion=")
+            .unwrap()
+            .1;
         let claims = assertion.split('.').nth(1).unwrap();
         let claims: serde_json::Value =
             serde_json::from_slice(&url.decode(claims).unwrap()).unwrap();
@@ -1068,7 +1150,7 @@ mod tests {
             "https://fcm.googleapis.com/v1/projects/ducktape-test/messages:send"
         );
         assert_eq!(header(fcm, "authorization"), "Bearer ya29.test");
-        let message: serde_json::Value = serde_json::from_str(&fcm.body).unwrap();
+        let message: serde_json::Value = serde_json::from_slice(&fcm.body).unwrap();
         let message = &message["message"];
         assert_eq!(message["token"], "fcm-token");
         assert_eq!(message["android"]["priority"], "high");
@@ -1128,7 +1210,7 @@ mod tests {
             .iter()
             .find(|request| request.url.contains("messages:send"));
         let fcm: serde_json::Value =
-            serde_json::from_str(&fcm.expect("an FCM message").body).unwrap();
+            serde_json::from_slice(&fcm.expect("an FCM message").body).unwrap();
         assert_eq!(fcm["message"]["android"]["priority"], "high");
         assert_eq!(
             (
@@ -1150,13 +1232,13 @@ mod tests {
         assert_eq!(apns.url, "https://api.push.apple.com/3/device/cd34");
         assert_eq!(header(apns, "apns-push-type"), "background");
         assert_eq!(header(apns, "apns-topic"), "industries.ducktape.mobile");
-        let body: serde_json::Value = serde_json::from_str(&apns.body).unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&apns.body).unwrap();
         assert_eq!(body["aps"]["content-available"], 1);
         assert_eq!(
             (&body["kind"], &body["tag"]),
             (&"withdraw".into(), &"huddle/call/c1".into())
         );
-        let fcm: serde_json::Value = serde_json::from_str(&sent.last().unwrap().body).unwrap();
+        let fcm: serde_json::Value = serde_json::from_slice(&sent.last().unwrap().body).unwrap();
         assert_eq!(
             fcm["message"]["data"],
             serde_json::json!({ "kind": "withdraw", "tag": "huddle/call/c1" })
@@ -1259,7 +1341,7 @@ mod tests {
         assert_eq!(header(apns[0], "apns-priority"), "10");
         assert_eq!(header(apns[0], "apns-collapse-id"), SEVEN);
         assert_eq!(header(apns[0], "apns-expiration"), "");
-        let body: serde_json::Value = serde_json::from_str(&apns[0].body).unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&apns[0].body).unwrap();
         assert_eq!(body["aps"]["alert"]["title"], "ada mentioned you");
         assert_eq!(body["aps"]["alert"]["body"], "hey @bob");
         assert_eq!(body["aps"]["sound"], SOUND);
@@ -1270,7 +1352,7 @@ mod tests {
         let fcm = sent
             .iter()
             .find(|request| request.url.contains("messages:send"));
-        let fcm: serde_json::Value = serde_json::from_str(&fcm.unwrap().body).unwrap();
+        let fcm: serde_json::Value = serde_json::from_slice(&fcm.unwrap().body).unwrap();
         assert_eq!(fcm["message"]["android"]["priority"], "high");
         assert!(fcm["message"]["android"].get("ttl").is_none());
         assert!(fcm["message"]["android"].get("collapse_key").is_none());
@@ -1286,12 +1368,12 @@ mod tests {
             .find(|request| request.url.contains("/3/device/"))
             .unwrap();
         assert_eq!(header(apns, "apns-priority"), "5");
-        let body: serde_json::Value = serde_json::from_str(&apns.body).unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&apns.body).unwrap();
         assert!(body["aps"].get("sound").is_none(), "{body}");
         let fcm = sent
             .iter()
             .find(|request| request.url.contains("messages:send"));
-        let fcm: serde_json::Value = serde_json::from_str(&fcm.unwrap().body).unwrap();
+        let fcm: serde_json::Value = serde_json::from_slice(&fcm.unwrap().body).unwrap();
         assert_eq!(fcm["message"]["data"]["quiet"], "1");
 
         http.0.lock().unwrap().clear();
@@ -1306,7 +1388,7 @@ mod tests {
         let fcm = sent
             .iter()
             .find(|request| request.url.contains("messages:send"));
-        let fcm: serde_json::Value = serde_json::from_str(&fcm.unwrap().body).unwrap();
+        let fcm: serde_json::Value = serde_json::from_slice(&fcm.unwrap().body).unwrap();
         assert_eq!(fcm["message"]["data"]["kind"], "withdraw");
         assert!(fcm["message"]["data"].get("end").is_none());
 
@@ -1352,7 +1434,7 @@ mod tests {
         else {
             panic!("one alert and one message: {sent:#?}");
         };
-        let message: serde_json::Value = serde_json::from_str(&message.body).unwrap();
+        let message: serde_json::Value = serde_json::from_slice(&message.body).unwrap();
         (alert.clone(), message["message"].clone())
     }
 
@@ -1407,7 +1489,7 @@ mod tests {
         let body_to = |token: &str| -> serde_json::Value {
             let to = format!("/3/device/{token}");
             let request = (sent.iter()).find(|request| request.url.ends_with(&to));
-            serde_json::from_str(&request.expect("a push to the token").body).unwrap()
+            serde_json::from_slice(&request.expect("a push to the token").body).unwrap()
         };
         let alert = body_to("cd34");
         assert_eq!(alert["aps"]["interruption-level"], "time-sensitive");
@@ -1426,7 +1508,7 @@ mod tests {
         let sent = std::mem::take(&mut *http.0.lock().unwrap());
         let ended = (sent.iter()).find(|request| request.url.ends_with("/3/device/ab78"));
         let ended: serde_json::Value =
-            serde_json::from_str(&ended.expect("the activity ends").body).unwrap();
+            serde_json::from_slice(&ended.expect("the activity ends").body).unwrap();
         assert_eq!(ended["aps"]["event"], "end");
         assert_eq!(ended["aps"]["content-state"]["count"], 0);
     }
@@ -1450,7 +1532,7 @@ mod tests {
             "{}",
             started.body.len()
         );
-        let body: serde_json::Value = serde_json::from_str(&started.body).unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&started.body).unwrap();
         assert_eq!(body["aps"]["content-state"]["count"], 1);
     }
 
@@ -1472,7 +1554,7 @@ mod tests {
                 body["aps"]["sound"] = SOUND.into();
             }
             assert_eq!(
-                serde_json::from_str::<serde_json::Value>(&apns.body).unwrap(),
+                serde_json::from_slice::<serde_json::Value>(&apns.body).unwrap(),
                 body
             );
             let mut data = serde_json::Value::Object(strings(&carried(&notice, id)));
@@ -1496,7 +1578,7 @@ mod tests {
         push.post(&message(7), None);
         let (apns, fcm) = sent(&http);
         assert_eq!(headers(&apns), alert("5", SEVEN));
-        let body: serde_json::Value = serde_json::from_str(&apns.body).unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&apns.body).unwrap();
         assert_eq!(body["id"], SEVEN);
         assert_eq!(fcm["data"]["id"], SEVEN);
         assert_eq!(fcm["data"]["quiet"], "1");
@@ -1533,7 +1615,7 @@ mod tests {
             assert!(push.post(more, None));
             let (apns, fcm) = sent(&http);
             assert_eq!(headers(&apns), alert(priority, MORE));
-            let body: serde_json::Value = serde_json::from_str(&apns.body).unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&apns.body).unwrap();
             assert_eq!(body["aps"]["thread-id"], "more/chat");
             assert_eq!((&body["id"], &body["link"]), (&MORE.into(), &"".into()));
             assert_eq!(fcm["data"]["id"], MORE);
@@ -1561,12 +1643,12 @@ mod tests {
             ]
         );
         assert_eq!(
-            serde_json::from_str::<serde_json::Value>(&apns.body).unwrap(),
+            serde_json::from_slice::<serde_json::Value>(&apns.body).unwrap(),
             serde_json::json!({
                 "aps": { "content-available": 1 }, "kind": "withdraw", "tag": "chat/#general",
             })
         );
-        let fcm: serde_json::Value = serde_json::from_str(&fcm.body).unwrap();
+        let fcm: serde_json::Value = serde_json::from_slice(&fcm.body).unwrap();
         assert_eq!(
             fcm["message"],
             serde_json::json!({
@@ -1645,7 +1727,7 @@ mod tests {
             panic!("one alert: {sent:#?}");
         };
         assert_eq!(header(apns, "apns-priority"), "10");
-        let body: serde_json::Value = serde_json::from_str(&apns.body).unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&apns.body).unwrap();
         assert_eq!(body["aps"]["sound"], SOUND);
     }
 
@@ -1660,7 +1742,7 @@ mod tests {
         let (apns, fcm) = sent(&http);
         let id = long.os_id();
         assert_eq!(apns.body.len(), 4093);
-        let alert: serde_json::Value = serde_json::from_str(&apns.body).unwrap();
+        let alert: serde_json::Value = serde_json::from_slice(&apns.body).unwrap();
         let body = alert["body"].as_str().unwrap();
         assert!(body.ends_with('…'), "{body}");
         assert!(long.body.starts_with(body.trim_end_matches('…')));
@@ -1683,14 +1765,14 @@ mod tests {
         assert!(push.post(&longer, None));
         let (apns, fcm) = sent(&http);
         assert_eq!(apns.body.len(), 4095);
-        let alert: serde_json::Value = serde_json::from_str(&apns.body).unwrap();
+        let alert: serde_json::Value = serde_json::from_slice(&apns.body).unwrap();
         assert_eq!(alert["body"], "");
         assert!(alert["title"].as_str().unwrap().ends_with("t…"));
         assert_eq!(serde_json::to_string(&fcm["data"]).unwrap().len(), 4096);
 
         assert!(push.post(&message(3), None));
         let (apns, _) = sent(&http);
-        let alert: serde_json::Value = serde_json::from_str(&apns.body).unwrap();
+        let alert: serde_json::Value = serde_json::from_slice(&apns.body).unwrap();
         assert_eq!(alert["body"], "hey @bob");
 
         let ring = Notice {
@@ -1699,7 +1781,7 @@ mod tests {
         };
         assert!(push.post(&ring, None));
         let sent = std::mem::take(&mut *http.0.lock().unwrap());
-        let message: serde_json::Value = serde_json::from_str(&sent[0].body).unwrap();
+        let message: serde_json::Value = serde_json::from_slice(&sent[0].body).unwrap();
         assert_eq!(message["message"]["data"]["body"], ring.body);
     }
 
@@ -1873,6 +1955,40 @@ mod tests {
         desks.pause(2, 1);
         assert!(push.post(&notice, None));
         assert_eq!(sent(&http), 1, "a pause that ended held a notice");
+    }
+
+    #[test]
+    fn a_browser_takes_a_notice_sealed_and_its_withdraw_by_the_notices_tag() {
+        let token = crate::web_push::subscription("https://fcm.googleapis.com/fcm/send/abc");
+        let (push, http) = push(&[("web", &token)]);
+        let push = push.with_web(Some(Arc::new(crate::web_push::made())));
+        let notice = Notice {
+            title: "ada".into(),
+            body: "hey @bob".into(),
+            tag: "room/1".into(),
+            program: "chat".into(),
+            link: "duck://testkit-0a1b2c3d/chat/room/1".into(),
+            chain: CHAIN.into(),
+            ..Notice::default()
+        };
+        assert!(push.post(&notice, None));
+        let sent = http.0.lock().unwrap().clone();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].url, "https://fcm.googleapis.com/fcm/send/abc");
+        assert_eq!(sent[0].device, Some(("web", token.clone())));
+        assert!(
+            sent[0]
+                .headers
+                .contains(&("content-encoding", "aes128gcm".into()))
+        );
+        assert_eq!(logged(&sent[0]), "https://fcm.googleapis.com/…");
+        push.withdraw(CHAIN, "room/1");
+        assert_eq!(
+            http.0.lock().unwrap().len(),
+            1,
+            "a withdraw went to a browser"
+        );
+        assert!(gone("web", 410, "") && gone("web", 404, "") && !gone("web", 429, ""));
     }
 
     #[test]

@@ -1,6 +1,7 @@
-# ducktape-voice-call: one WebRTC voice call (str0m, sans-IO) driven on a thread of its own: Opus
-# audio both ways and one text data channel, the offer made here and the answer handed in. The
-# caller brings the sound; the host's `voice.*` methods are its one caller.
+# ducktape-voice-call: one WebRTC voice call, Opus audio both ways and one text data channel, the
+# offer made here and the answer handed in: natively str0m (sans-IO) driven on a thread of its own,
+# the caller bringing the sound; in a browser the page's own RTCPeerConnection, microphone and
+# speaker. The host's `voice.*` methods are its one caller.
 
 [package]
 name = "ducktape-voice-call"
@@ -9,6 +10,39 @@ version.workspace = true
 publish = false
 
 [dependencies]
-# its DTLS on the aws-lc-rs the app already builds, on every target
+tokio = { version = "1", features = ["sync"] }
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+# its DTLS on the aws-lc-rs the app already builds, on every native target
 str0m = { version = "0.24.1", default-features = false, features = ["aws-lc-rs"] }
 tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+js-sys = "0.3"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = [
+    "DomException",
+    "HtmlAudioElement",
+    "HtmlMediaElement",
+    "MediaDevices",
+    "MediaStream",
+    "MediaStreamConstraints",
+    "MediaStreamTrack",
+    "MessageEvent",
+    "Navigator",
+    "RtcDataChannel",
+    "RtcDataChannelState",
+    "RtcIceConnectionState",
+    "RtcIceGatheringState",
+    "RtcPeerConnection",
+    "RtcRtpSender",
+    "RtcRtpTransceiver",
+    "RtcRtpTransceiverDirection",
+    "RtcRtpTransceiverInit",
+    "RtcSdpType",
+    "RtcSessionDescription",
+    "RtcSessionDescriptionInit",
+    "RtcTrackEvent",
+    "Window",
+] }

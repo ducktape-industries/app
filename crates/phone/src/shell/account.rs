@@ -110,6 +110,7 @@ pub fn tab(
             root.open(program, cx);
         }))
     });
+    let on_an_account = me.is_some();
     let add = me.map(|_| {
         let said = "Approve a new device by the code it shows.";
         let add = row(
@@ -275,6 +276,7 @@ pub fn tab(
                 .overflow_y_scroll()
                 .children(program)
                 .children(add)
+                .children(make_a_recovery_key(on_an_account, palette, cx))
                 .child(about::section("This phone", None, palette))
                 .child(phone)
                 .child(storage)
@@ -374,6 +376,37 @@ pub(super) fn toggle(on: bool, palette: Palette) -> Div {
                 .rounded(px(9.))
                 .bg(palette.background()),
         )
+}
+
+#[cfg(feature = "recovery")]
+fn make_a_recovery_key(
+    on_an_account: bool,
+    palette: Palette,
+    cx: &mut Context<Root>,
+) -> Option<Stateful<Div>> {
+    on_an_account.then(|| {
+        let said = "24 words on paper, that add a device when no other is at hand.";
+        row(
+            "account/recovery-key",
+            "icons/key-round.svg",
+            "Make a recovery key",
+            Some(caption(said, palette)),
+            palette,
+        )
+        .control(Role::Button, "Make a recovery key")
+        .active(|style| style.opacity(look::PRESSED))
+        .child(chevron(palette))
+        .on_click(cx.listener(|root, _, _, cx| {
+            root.shared
+                .account
+                .update(cx, |account, cx| account.recovery_key_make(cx))
+        }))
+    })
+}
+
+#[cfg(not(feature = "recovery"))]
+fn make_a_recovery_key(_: bool, _: Palette, _: &mut Context<Root>) -> Option<Stateful<Div>> {
+    None
 }
 
 fn chevron(palette: Palette) -> gpui_kit::Svg {

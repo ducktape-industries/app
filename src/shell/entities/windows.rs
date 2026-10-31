@@ -575,6 +575,11 @@ impl Windows {
         let entities = self.entities(&net, cx);
         let this = cx.entity();
         cx.defer(move |cx| {
+            #[cfg(target_arch = "wasm32")]
+            if !this.read(cx).handles.is_empty() {
+                let chain = entities.session.read(cx).get().chain.clone();
+                return this.update(cx, |this, cx| this.open_in_a_tab(key, &chain, cx));
+            }
             let mut opened_view = None;
             let (root_entities, windows) = (entities.clone(), this.clone());
             let closing = this.downgrade();
@@ -642,6 +647,22 @@ impl Windows {
                 }
             }
         });
+    }
+
+    /// A page has one window: a second (a new window, a pane popped out) opens as a tab of its
+    /// own on what it shows, the pane's link or the desk, and leaves this page.
+    #[cfg(target_arch = "wasm32")]
+    fn open_in_a_tab(&mut self, key: WindowKey, chain: &str, cx: &mut Context<Self>) {
+        let link = self.by_window.get(&key).and_then(|own| {
+            let desk = own.desk.read(cx).get();
+            desk.panes.iter().find_map(|pane| pane.link(chain))
+        });
+        let shown = link
+            .as_deref()
+            .and_then(|link| link.strip_prefix("duck://"));
+        let page = format!("/app/{}", shown.unwrap_or_default());
+        ducktape_host::contract::os().open_web_page(&page);
+        self.closed(key, cx);
     }
 
     /// Window `key` gains or loses the front: the front moves, the keys
@@ -1553,16 +1574,22 @@ impl Windows {
     }
 
     /// A notification centre row picked: its link opened, else its view's
-    /// seat brought forward; one of the host's, Settings › Updates.
+    /// seat brought forward; one of the host's update notices (`update…`),
+    /// Settings › Updates or, in a page, the newer page.
     pub(crate) fn open_notice(&mut self, entry: &Entry, cx: &mut Context<Self>) {
-        // the host's own rows are its update notices: Settings › Updates,
-        // as their banner opens
-        if entry.host() {
-            self.open_settings(Some(SettingsPage::Updates), cx);
-        } else if !entry.link.is_empty() {
-            self.open_link(&entry.link, None, cx);
-        } else if self.home.rail.read(cx).lists(&entry.program) {
-            self.open_seat(crate::runtime::intern(&entry.program), None, None, cx);
+        let update = entry.host().then(|| entry.tag.starts_with("update"));
+        match update {
+            Some(true) => {
+                if !ducktape_host::contract::os().take_update() {
+                    self.open_settings(Some(SettingsPage::Updates), cx);
+                }
+            }
+            Some(false) => {}
+            None if !entry.link.is_empty() => self.open_link(&entry.link, None, cx),
+            None if self.home.rail.read(cx).lists(&entry.program) => {
+                self.open_seat(crate::runtime::intern(&entry.program), None, None, cx)
+            }
+            None => {}
         }
     }
 
@@ -1742,7 +1769,11 @@ impl Windows {
                             .update(cx, |notifications, cx| _ = notifications.refresh(cx));
                         self.open_link(&url, None, cx);
                     }
-                    Opened::Updates => self.open_settings(Some(SettingsPage::Updates), cx),
+                    Opened::Updates => {
+                        if !ducktape_host::contract::os().take_update() {
+                            self.open_settings(Some(SettingsPage::Updates), cx)
+                        }
+                    }
                 }
             }
             #[cfg(not(target_arch = "wasm32"))]

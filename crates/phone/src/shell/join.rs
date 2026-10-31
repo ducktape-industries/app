@@ -23,6 +23,9 @@ use gpui_kit::{
 use rt::time::SystemTime;
 use std::time::Duration;
 
+#[cfg(feature = "recovery")]
+mod recovery;
+
 /// What the join shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
@@ -32,12 +35,19 @@ pub enum Step {
     Name,
     /// This phone's code, waiting for a device on the account.
     Code,
+    /// A recovery key's 24 words typed, to add this device.
+    #[cfg(feature = "recovery")]
+    Recover,
+    /// A new recovery key's words to write down, then three of them asked back.
+    #[cfg(feature = "recovery")]
+    Phrase,
 }
 
 /// The join step `screen` shows on a phone; `None` for the desk. The
 /// desktop's own steps (the layout question, which a phone's one layout
-/// never asks, and the recovery key's) never come up on a phone and draw as
-/// the address; the passkey's as the name, which says it is waiting.
+/// never asks, and without feature `recovery` the recovery key's) never come
+/// up on a phone and draw as the address; the passkey's as the name, which
+/// says it is waiting.
 pub fn step(screen: Screen) -> Option<Step> {
     match screen {
         Screen::Desk => None,
@@ -45,10 +55,14 @@ pub fn step(screen: Screen) -> Option<Step> {
             step: AccountStep::Link,
         } => Some(Step::Code),
         Screen::Account { .. } => Some(Step::Name),
+        #[cfg(feature = "recovery")]
+        Screen::Recover => Some(Step::Recover),
+        #[cfg(feature = "recovery")]
+        Screen::Phrase { .. } => Some(Step::Phrase),
+        #[cfg(not(feature = "recovery"))]
+        Screen::Phrase { .. } | Screen::Recover => Some(Step::Node),
         Screen::Connect
         | Screen::Unlock { .. }
-        | Screen::Phrase { .. }
-        | Screen::Recover
         | Screen::Setup
         | Screen::Found
         | Screen::Programs
@@ -84,6 +98,8 @@ pub struct Join {
     pub(super) scroll: ScrollHandle,
     code: Option<(String, SystemTime)>,
     tick: Option<Task<()>>,
+    #[cfg(feature = "recovery")]
+    recovery: recovery::Fields,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -151,6 +167,8 @@ impl Join {
             scroll: ScrollHandle::new(),
             code: None,
             tick: None,
+            #[cfg(feature = "recovery")]
+            recovery: recovery::Fields::new(window, cx),
             _subscriptions: subscriptions,
         };
         join.screen_moved(window, cx);
@@ -231,6 +249,10 @@ impl Join {
     /// wait and any failure with it; the name step leaves the network
     /// ([`Join::leave`]).
     pub fn back(&mut self, cx: &mut Context<Self>) {
+        #[cfg(feature = "recovery")]
+        if self.recovery_back(cx) {
+            return;
+        }
         if self.shown(cx) != Some(Step::Code) {
             return self.leave(cx);
         }
@@ -325,6 +347,8 @@ impl Join {
         } else {
             self.tick = None;
         }
+        #[cfg(feature = "recovery")]
+        self.recovery_moved(window, cx);
         cx.notify();
     }
 
@@ -737,6 +761,8 @@ impl Join {
             .child(about::section(joining, None, palette))
             .child(add)
             .children(use_a_passkey);
+        #[cfg(feature = "recovery")]
+        let body = body.child(self.use_a_recovery_key(palette, cx));
         div()
             .flex_1()
             .min_h_0()
@@ -913,6 +939,10 @@ impl Render for Join {
         match self.shown(cx) {
             Some(Step::Code) => self.code_step(cx),
             Some(Step::Name) => self.name_step(window, cx),
+            #[cfg(feature = "recovery")]
+            Some(Step::Recover) => self.recover_step(window, cx),
+            #[cfg(feature = "recovery")]
+            Some(Step::Phrase) => self.phrase_step(window, cx),
             Some(Step::Node) | None => self.node_step(window, cx),
         }
     }
@@ -945,12 +975,13 @@ pub(super) fn field(
     input: &Entity<InputState>,
     keys: Keyboard,
     id: &'static str,
-    label: &'static str,
+    label: impl Into<SharedString>,
     mono: bool,
     focused: bool,
     problem: bool,
     palette: Palette,
 ) -> Div {
+    let label: SharedString = label.into();
     let (edge, thick) = match (problem, focused) {
         (true, _) => (palette.danger(), 2.),
         (false, true) => (palette.foreground(), 2.),
@@ -967,7 +998,7 @@ pub(super) fn field(
         .child(
             look::text(look::CAPTION, FontWeight::NORMAL, palette.muted())
                 .mb(px(look::gap::XS))
-                .child(label),
+                .child(label.clone()),
         )
         .child(
             div()

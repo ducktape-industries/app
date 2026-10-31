@@ -7,7 +7,7 @@ mod files;
 mod key;
 mod passkeys;
 
-pub use banners::{ask_on_first_gesture, hear};
+pub use banners::{ask_on_first_gesture, hear, permission};
 use ducktape_host::contract::{
     Banners, Dirs, Files, KeyLevel, KeyRefusal, KeyStorage, Limits, MintInvite, OsFacts,
     OsServices, Passkeys, Preload, Secrets,
@@ -118,6 +118,10 @@ impl OsServices for WebOs {
 
     fn passkeys(&self) -> Option<&dyn Passkeys> {
         Some(&passkeys::WebPasskeys)
+    }
+
+    fn take_update(&self) -> bool {
+        crate::node::page().location().reload().is_ok()
     }
 
     fn facts(&self) -> OsFacts {

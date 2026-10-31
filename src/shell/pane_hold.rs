@@ -22,7 +22,7 @@ pub(super) struct Holding {
 }
 
 pub(super) fn hold_words(rail: &[crate::runtime::RailRow], program: &str) -> String {
-    let (size, keep) = match cfg!(target_os = "macos") {
+    let (size, keep) = match super::keys::mac_labels() {
         true => ("Option", "Return"),
         false => ("Alt", "Enter"),
     };
@@ -33,7 +33,7 @@ pub(super) fn hold_words(rail: &[crate::runtime::RailRow], program: &str) -> Str
 }
 
 pub(super) fn keep_key() -> &'static str {
-    match cfg!(target_os = "macos") {
+    match super::keys::mac_labels() {
         true => "Return",
         false => "Enter",
     }

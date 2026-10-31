@@ -5,7 +5,9 @@
 //! namespace, the preimage) to `POST /v1/devices`. It is taken when:
 //! - its kind is `voip`, `apns`, `activity-start` or `activity` (each with
 //!   an APNs `env`, its token hex; the last two a Live Activity's push to
-//!   start and its updates) or `fcm` (no env);
+//!   start and its updates), `fcm` (no env) or `web` (no env; its token a
+//!   browser's push subscription, `web_push.rs`, an https endpoint on a
+//!   named host);
 //! - its `at` is within [`AT_WINDOW_MS`] of now AND newer than the `at`
 //!   kept for that key and kind: an old message replayed (a stale token
 //!   put back after a rotation, a leave undone) changes nothing, whatever
@@ -277,27 +279,35 @@ pub fn reader_key(seed: &str) -> Result<ed25519::PrivateKey, Refused> {
 pub fn checked(registration: &Registration, now: u64) -> Result<[u8; 32], Refused> {
     match (registration.kind.as_str(), registration.env.as_str()) {
         ("voip" | "apns" | "activity" | "activity-start", "production" | "sandbox")
-        | ("fcm", "") => {}
+        | ("fcm" | "web", "") => {}
         ("voip" | "apns" | "activity" | "activity-start", _) => {
             return Err(bad("an APNs token's env is production or sandbox"));
         }
-        ("fcm", _) => return Err(bad("an fcm token has no env")),
+        ("fcm" | "web", _) => return Err(bad("an fcm or web token has no env")),
         _ => {
             return Err(bad(
-                "a token's kind is voip, apns, activity, activity-start or fcm",
+                "a token's kind is voip, apns, activity, activity-start, fcm or web",
             ));
         }
     }
-    if registration.token.len() > 512 || registration.chain.len() > 128 {
+    let most = match registration.kind.as_str() {
+        "web" => BODY_LIMIT,
+        _ => 512,
+    };
+    if registration.token.len() > most || registration.chain.len() > 128 {
         return Err(bad("a token is at most 512 bytes, a chain 128"));
     }
-    if registration.kind != "fcm"
-        && !registration
-            .token
-            .bytes()
-            .all(|byte| byte.is_ascii_hexdigit())
-    {
-        return Err(bad("an APNs token is hex"));
+    let token = &registration.token;
+    match registration.kind.as_str() {
+        "fcm" => {}
+        "web" if token.is_empty() => {}
+        "web" => {
+            crate::web_push::Subscription::parse(token).map_err(bad)?;
+        }
+        _ if !token.bytes().all(|byte| byte.is_ascii_hexdigit()) => {
+            return Err(bad("an APNs token is hex"));
+        }
+        _ => {}
     }
     if !registration.reader.is_empty() {
         reader_key(&registration.reader)?;

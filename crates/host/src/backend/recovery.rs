@@ -1,9 +1,6 @@
-//! A recovery key: an extra key on the account whose only copy is its 24
-//! words on paper. Made from a device already on the account (this device
-//! consents to it); typed on a new device, it consents to that device's
-//! key. A phrase a password-locked key was minted with (before keys moved
-//! into the OS) is such a key already. The other way onto an account
-//! without a passkey, another device, is the host's `backend::join`.
+//! A recovery key: an extra key on the account whose only copy is its 24 words on paper. Made from a device
+//! already on the account (this device consents to it); typed on a new device, it consents to that device's key.
+//! A phrase a password-locked key was minted with is such a key already.
 
 use commonware_codec::DecodeExt as _;
 use commonware_cryptography::{Signer as _, ed25519};
@@ -14,8 +11,12 @@ use noded_client::wire::{Frame, salt};
 use super::identity::submit_seated;
 use super::{RpcClient, anchor, query_signer, seated_key, seated_sign};
 
-pub(crate) fn new_recovery_phrase() -> String {
+pub fn new_recovery_phrase() -> String {
     keystore::userkey::mnemonic_of_seed(&rand::random::<[u8; 32]>())
+}
+
+pub fn is_a_recovery_phrase(phrase: &str) -> bool {
+    keystore::userkey::seed_of_mnemonic(phrase).is_ok()
 }
 
 fn key_of_phrase(phrase: &str) -> Result<ed25519::PrivateKey, String> {
@@ -44,7 +45,7 @@ async fn account_of(
     }
 }
 
-pub(crate) async fn add_recovery_key(
+pub async fn add_recovery_key(
     client: &RpcClient,
     network: &str,
     phrase: &str,
@@ -97,7 +98,7 @@ pub(crate) async fn add_recovery_key(
     submit(client, frame.encode()).await.map(drop)
 }
 
-pub(crate) async fn join_with_recovery_key(
+pub async fn join_with_recovery_key(
     client: &RpcClient,
     network: &str,
     phrase: &str,
@@ -121,7 +122,7 @@ pub(crate) async fn join_with_recovery_key(
     let proof = recovery.sign(CONSENT_NAMESPACE, &admission.preimage());
     let add = Op::AddKey {
         scheme: abi::Scheme::Ed25519,
-        label: Some(crate::os::DEVICE_LABEL.into()),
+        label: Some(crate::contract::os().facts().device_label.into()),
         consent: Consent {
             key: recovery.public_key().as_ref().to_vec(),
             account,
@@ -141,10 +142,12 @@ mod tests {
     fn a_recovery_phrase_makes_one_key_and_fingerprints_are_short() {
         let phrase = new_recovery_phrase();
         assert_eq!(phrase.split_whitespace().count(), 24);
+        assert!(is_a_recovery_phrase(&phrase));
         let a = key_of_phrase(&phrase).unwrap().public_key();
         let b = key_of_phrase(&phrase).unwrap().public_key();
         assert_eq!(a, b);
         assert!(key_of_phrase("not words").is_err());
+        assert!(!is_a_recovery_phrase("not words"));
         assert_eq!(join::fingerprint(a.as_ref()).len(), 9);
     }
 }

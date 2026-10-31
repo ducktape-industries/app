@@ -13,7 +13,7 @@ use wasm_bindgen::prelude::*;
 
 const WEB_SYSTEM_UI_FACE: &[u8] = include_bytes!("../../../assets/fonts/IBMPlexSans-Regular.ttf");
 
-const PAGE_PATH: &str = "/app";
+pub(crate) const PAGE_PATH: &str = "/app";
 
 thread_local! {
     static APP: RefCell<Option<ApplicationHandle>> = const { RefCell::new(None) };
@@ -160,7 +160,7 @@ fn launch(
         runner: Arc::new(ducktape_host_web::WebRunner::new()),
         open: |_, _| {},
     };
-    let (_, inbound) = match crate::os::touch_is_the_primary_pointer() {
+    let (shared, inbound) = match crate::os::touch_is_the_primary_pointer() {
         true => {
             let started = ducktape_phone::shell::started(boot.os, boot.runner, node, cx);
             ducktape_phone::shell::open_window(cx);
@@ -172,14 +172,27 @@ fn launch(
             if let (Some(code), Some(node)) = (setup, node) {
                 set_up_by_the_link(&opened.0, node, code, cx);
             }
+            let registrar = ducktape_phone::push::Registrar::start(opened.0.clone(), cx);
+            cx.set_global(Registered {
+                _registrar: registrar,
+            });
             opened
         }
     };
     crate::os::hear(inbound.clone());
     crate::os::ask_on_first_gesture();
+    crate::push::follow(inbound.clone());
     follow_visibility(inbound);
+    crate::push::tell_of_the_home_screen(&shared, cx);
+    crate::update::follow(shared, cx);
     cx.activate(true);
 }
+
+struct Registered {
+    _registrar: gpui_kit::Entity<ducktape_phone::push::Registrar>,
+}
+
+impl gpui_kit::Global for Registered {}
 
 fn set_up_by_the_link(shared: &Shared, node: String, code: String, cx: &mut App) {
     shared.net.founding.update(cx, |founding, cx| {

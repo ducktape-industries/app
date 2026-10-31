@@ -1,6 +1,6 @@
-//! The desktop's own sign-in steps, driven through `Account`'s callbacks:
-//! the ones that need what only the desktop links (the key crate's
-//! password-locked files and mnemonics). Each has the shape the launcher's fields call
+//! The desktop's own sign-in step, driven through `Account`'s callbacks:
+//! the one that needs what only the desktop links (the key crate's
+//! password-locked files). It has the shape the launcher's fields call
 //! (`fn(&mut Account, [String,] &mut Context<Account>)`), beside
 //! `Account`'s own methods.
 
@@ -32,35 +32,5 @@ pub(crate) fn unlock(account: &mut Account, password: String, cx: &mut Context<A
         Ok(pubkey) => account.unlocked(pubkey, cx),
         Err(error) => account.unlock_failed(error, cx),
     });
-    account.begin_call(call, cx);
-}
-
-pub(crate) fn recovery_key_start(account: &mut Account, cx: &mut Context<Account>) {
-    account.recovery_key_start(backend::recovery::new_recovery_phrase().into(), cx);
-}
-
-pub(crate) fn phrase_check(account: &mut Account, answers: [String; 3], cx: &mut Context<Account>) {
-    let Some(phrase) = account.phrase_check(answers, cx) else {
-        return;
-    };
-    let (client, network) = (account.client(), account.network().to_owned());
-    let work = async move { backend::recovery::add_recovery_key(&client, &network, &phrase).await };
-    let call = spawn_on_runtime(cx, work, |account, added, cx| {
-        account.recovery_key_added(added, cx)
-    });
-    account.begin_call(call, cx);
-}
-
-pub(crate) fn recover_submit(account: &mut Account, phrase: String, cx: &mut Context<Account>) {
-    let Some(phrase) = account.recover_submit(phrase, cx) else {
-        return;
-    };
-    if keystore::userkey::seed_of_mnemonic(&phrase).is_err() {
-        return account.fail("Those words aren't a recovery key — check each one.", cx);
-    }
-    let (client, network) = (account.client(), account.network().to_owned());
-    let work =
-        async move { backend::recovery::join_with_recovery_key(&client, &network, &phrase).await };
-    let call = spawn_on_runtime(cx, work, |account, joined, cx| account.joined(joined, cx));
     account.begin_call(call, cx);
 }

@@ -45,8 +45,9 @@ live-client = [
     "dep:webpki",
     "dep:tokio-tungstenite",
 ]
-# `socket.open` and `socket.send`: a view's websocket to a host its manifest lists. Without it
-# the host answers neither (a browser).
+# `socket.open` and `socket.send`: a view's websocket to a host its manifest lists, natively over
+# tungstenite and with `browser` over the page's own WebSocket (`rt::socket`). Without it the host
+# answers neither.
 sockets = ["dep:tokio-tungstenite"]
 # the AX test door (`src/ax`): kit and qa builds, and every test
 ax-door = ["ui", "dep:ducktape-a11y-platform"]
@@ -61,8 +62,8 @@ av = ["ui", "dep:ducktape-av", "ducktape-av/capture"]
 # calls: a camera or microphone piece that publishes into a live track,
 # and a remote piece that plays one (`render/call.rs`, `crates/av`'s
 # `call`: codecs, the echo-cancelled voice I/O, the mixer; with `browser`
-# the page's, `render/call/web.rs`), and without it a view's voice call
-# (`voice.*`, ducktape-voice-call)
+# the page's, `render/call/web.rs`), and a view's voice call (`voice.*`,
+# ducktape-voice-call: str0m on a thread natively, the page's WebRTC with `browser`)
 call = ["av", "ducktape-av/call", "dep:ducktape-voice-call"]
 # the host runs in a browser page, which the web shell's wasm target table
 # turns on: the live lane over the page's websocket alone, and the devices,
@@ -72,6 +73,9 @@ browser = []
 # checking the frame it signs: the desktop and the web shell, which offer passkeys. Off by
 # default, so the host stays key-blind (tools/dep-gate.sh row 1)
 passkey = ["dep:keyscheme"]
+# a recovery key made, or typed to join an account (`backend/recovery.rs`, keystore's BIP39 words and
+# the ed25519 key they hold): the desktop and the web shell. Off by default for the same reason
+recovery = ["dep:keystore", "dep:commonware-cryptography", "dep:commonware-codec", "noded-client/commonware"]
 # light mode: the roster read from the chain's proofs (`backend/light.rs`, core's `light`): the
 # web shell. Off by default for the same reason
 light = ["dep:light"]
@@ -106,6 +110,10 @@ identity.workspace = true
 # feature `passkey` only: a passkey's answer read and checked, and the frame it signs
 # (`backend/passkey.rs`)
 keyscheme = { git = "duck://duckpond-725bcad1/forge/core", rev = "64cbe07f5df990fd648ade15f9ab2d44155d1603", package = "keyscheme", optional = true }
+# feature `recovery` only: the words, and the key they hold signing the frame that joins
+keystore = { workspace = true, optional = true }
+commonware-cryptography = { workspace = true, optional = true }
+commonware-codec = { workspace = true, optional = true }
 # feature `light` only
 light = { git = "duck://duckpond-725bcad1/forge/core", rev = "683c274452217851968a41a0967384c03b5a6721", package = "light", optional = true }
 base64.workspace = true
@@ -161,6 +169,8 @@ view-runner = { path = "../view-runner" }
 # an artifact's file read and followed (`runtime/kernel/node/artifact.rs`): the files program's own query and reply
 files = { git = "duck://duckpond-725bcad1/forge/programs", rev = "52d3a983d230038a6a98376b6614d0614b00b4f7", package = "files" }
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+# feature `call` only: a view's voice call (`runtime/kernel/voice.rs`, in a browser `voice_page.rs`)
+ducktape-voice-call = { path = "../voice-call", optional = true }
 # feature `av` only: V4L2, AVFoundation, cpal and everything that names them
 ducktape-av = { path = "../av", optional = true }
 
@@ -170,8 +180,6 @@ ducktape-av = { path = "../av", optional = true }
 # takes the page's own websocket (noded-client).
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 tokio = { version = "1", features = ["net"] }
-# a view's voice call (`runtime/kernel/voice.rs`): WebRTC on a thread of its own
-ducktape-voice-call = { path = "../voice-call", optional = true }
 tokio-tungstenite = { workspace = true, optional = true }
 quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"], optional = true }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"], optional = true }

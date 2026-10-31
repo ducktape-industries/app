@@ -136,6 +136,13 @@ pub trait OsServices: Send + Sync + 'static {
     fn passkeys(&self) -> Option<&dyn Passkeys> {
         None
     }
+    /// The host's update notice picked (its row or its banner): the newest
+    /// build runs in place of this one where the shell takes it at a word (a
+    /// page loads itself again), and `true`. `false`, the default: the app's
+    /// own updater says how (the desktop's Settings › Updates).
+    fn take_update(&self) -> bool {
+        false
+    }
     /// The process's memory as the OS counts it, and with `regions` its
     /// breakdown by region; `None` where the shell reads none.
     fn memory(&self, _regions: bool) -> Option<crate::memory::OsMemory> {

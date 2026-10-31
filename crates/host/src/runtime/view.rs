@@ -248,7 +248,7 @@ pub(super) struct View {
     pub tracks: kernel::live::Tracks,
     #[cfg(feature = "sockets")]
     pub sockets: kernel::socket::Sockets,
-    #[cfg(all(feature = "call", not(feature = "browser")))]
+    #[cfg(feature = "call")]
     pub voice_calls: kernel::voice::Calls,
     pub hosts: Vec<String>,
     /// Pending host requests and subscriptions, each owned by this view

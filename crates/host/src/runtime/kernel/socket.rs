@@ -3,12 +3,18 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use futures::{SinkExt as _, StreamExt as _};
+use futures::{Sink, SinkExt as _, Stream, StreamExt as _};
+#[cfg(not(feature = "browser"))]
 use tokio::io::{AsyncRead, AsyncWrite};
+#[cfg(not(feature = "browser"))]
 use tokio_tungstenite::WebSocketStream;
+#[cfg(not(feature = "browser"))]
 use tokio_tungstenite::tungstenite::Message;
+#[cfg(not(feature = "browser"))]
 use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
+#[cfg(not(feature = "browser"))]
 use tokio_tungstenite::tungstenite::http::HeaderValue;
+#[cfg(not(feature = "browser"))]
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 
 use super::node::{Items, spawn_host_subscription, spawn_reply};
@@ -71,22 +77,8 @@ pub(super) fn open(view: &mut View, id: u64, payload: &[u8]) {
         if let Err(refused) = asking.yes().await {
             return items.last(refused);
         }
-        let request = match request(&ask) {
-            Ok(request) => request,
-            Err(refused) => return items.last(refused),
-        };
-        match tokio_tungstenite::connect_async(request).await {
-            Ok((socket, response)) => {
-                let protocol = response
-                    .headers()
-                    .get("sec-websocket-protocol")
-                    .and_then(|chosen| chosen.to_str().ok())
-                    .map(str::to_owned);
-                if let Some(last) = relay(socket, &mut items, protocol, outgoing, metered).await {
-                    items.end(last);
-                }
-            }
-            Err(error) => items.last(host_fault(error)),
+        if let Some(last) = carry(&ask, &mut items, outgoing, metered).await {
+            items.end(last);
         }
     });
 }
@@ -130,6 +122,7 @@ fn listed(url: &str, hosts: &[String]) -> Result<(), wire::Error> {
     }
 }
 
+#[cfg(not(feature = "browser"))]
 fn request(
     ask: &methods::SocketOpen,
 ) -> Result<tokio_tungstenite::tungstenite::handshake::client::Request, wire::Error> {
@@ -235,6 +228,7 @@ fn said(item: &methods::SocketItem) -> Answer {
     Ok(methods::encode(item))
 }
 
+#[cfg(not(feature = "browser"))]
 fn closed(frame: Option<CloseFrame<'_>>) -> methods::SocketItem {
     match frame {
         Some(frame) => methods::SocketItem::Closed {
@@ -248,15 +242,108 @@ fn closed(frame: Option<CloseFrame<'_>>) -> methods::SocketItem {
     }
 }
 
-async fn relay<S, O>(
+#[cfg(not(feature = "browser"))]
+async fn carry<O: Out>(
+    ask: &methods::SocketOpen,
+    out: &mut O,
+    outgoing: Said,
+    metered: crate::perf::Key,
+) -> Option<Answer> {
+    let request = match request(ask) {
+        Ok(request) => request,
+        Err(refused) => return Some(Err(refused)),
+    };
+    match tokio_tungstenite::connect_async(request).await {
+        Ok((socket, response)) => {
+            let protocol = response
+                .headers()
+                .get("sec-websocket-protocol")
+                .and_then(|chosen| chosen.to_str().ok())
+                .map(str::to_owned);
+            relay_tungstenite(socket, out, protocol, outgoing, metered).await
+        }
+        Err(error) => Some(Err(host_fault(error))),
+    }
+}
+
+#[cfg(not(feature = "browser"))]
+async fn relay_tungstenite<S, O>(
     socket: WebSocketStream<S>,
+    out: &mut O,
+    protocol: Option<String>,
+    outgoing: Said,
+    metered: crate::perf::Key,
+) -> Option<Answer>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send,
+    O: Out,
+{
+    let (sink, stream) = socket.split();
+    let sink = sink.with(|body: Vec<u8>| {
+        std::future::ready(Ok::<_, tokio_tungstenite::tungstenite::Error>(
+            Message::Binary(body),
+        ))
+    });
+    let heard = stream.filter_map(|message| {
+        std::future::ready(match message {
+            Ok(Message::Binary(body)) => Some(Ok(methods::SocketItem::Binary(body))),
+            Ok(Message::Text(text)) => Some(Ok(methods::SocketItem::Text(text))),
+            Ok(Message::Close(frame)) => Some(Ok(closed(frame))),
+            Ok(_) => None,
+            Err(error) => Some(Err(error)),
+        })
+    });
+    relay(sink, heard, out, protocol, outgoing, metered).await
+}
+
+#[cfg(feature = "browser")]
+async fn carry<O: Out>(
+    ask: &methods::SocketOpen,
+    out: &mut O,
+    outgoing: Said,
+    metered: crate::perf::Key,
+) -> Option<Answer> {
+    let socket = match rt::socket::Socket::open(&ask.url, &ask.protocols).await {
+        Ok(socket) => socket,
+        Err(error) => return Some(Err(host_fault(error))),
+    };
+    let protocol = socket.protocol();
+    let sink = futures::sink::unfold(socket.sender(), |sender, body: Vec<u8>| async move {
+        sender.send(&body).map(|()| sender)
+    });
+    let heard = socket.map(|heard| {
+        Ok::<_, String>(match heard {
+            rt::socket::Heard::Binary(body) => methods::SocketItem::Binary(body),
+            rt::socket::Heard::Text(text) => methods::SocketItem::Text(text),
+            rt::socket::Heard::Closed { code, reason } => {
+                methods::SocketItem::Closed { code, reason }
+            }
+        })
+    });
+    relay(
+        std::pin::pin!(sink),
+        heard,
+        out,
+        protocol,
+        outgoing,
+        metered,
+    )
+    .await
+}
+
+async fn relay<K, H, F, O>(
+    mut sink: K,
+    mut heard: H,
     out: &mut O,
     protocol: Option<String>,
     mut outgoing: Said,
     metered: crate::perf::Key,
 ) -> Option<Answer>
 where
-    S: AsyncRead + AsyncWrite + Unpin + Send,
+    K: Sink<Vec<u8>> + Unpin,
+    K::Error: std::fmt::Display,
+    H: Stream<Item = Result<methods::SocketItem, F>> + Unpin,
+    F: std::fmt::Display,
     O: Out,
 {
     if !out
@@ -265,20 +352,13 @@ where
     {
         return None;
     }
-    let (mut sink, mut stream) = socket.split();
     let heard = async {
         loop {
-            let item = match stream.next().await {
-                Some(Ok(Message::Binary(body))) => {
-                    crate::perf::count(metered, "socket.received_bytes", body.len() as u64);
-                    methods::SocketItem::Binary(body)
+            let item = match heard.next().await {
+                Some(Ok(closed @ methods::SocketItem::Closed { .. })) => {
+                    return Some(said(&closed));
                 }
-                Some(Ok(Message::Text(text))) => {
-                    crate::perf::count(metered, "socket.received_bytes", text.len() as u64);
-                    methods::SocketItem::Text(text)
-                }
-                Some(Ok(Message::Close(frame))) => return Some(said(&closed(frame))),
-                Some(Ok(_)) => continue,
+                Some(Ok(item)) => item,
                 Some(Err(error)) => return Some(Err(host_fault(error))),
                 None => {
                     return Some(said(&methods::SocketItem::Closed {
@@ -287,6 +367,7 @@ where
                     }));
                 }
             };
+            crate::perf::count(metered, "socket.received_bytes", received_bytes(&item));
             if !out.item(said(&item)).await {
                 return None;
             }
@@ -295,14 +376,22 @@ where
     let sent = async {
         while let Some((body, tell)) = outgoing.recv().await {
             crate::perf::count(metered, "socket.sent_bytes", body.len() as u64);
-            let sent = sink.send(Message::Binary(body)).await;
+            let sent = sink.send(body).await;
             let _ = tell.send(sent.map(|()| methods::encode(&())).map_err(host_fault));
         }
         std::future::pending::<Option<Answer>>().await
     };
-    tokio::select! {
-        last = heard => last,
-        last = sent => last,
+    futures::future::select(std::pin::pin!(heard), std::pin::pin!(sent))
+        .await
+        .factor_first()
+        .0
+}
+
+fn received_bytes(item: &methods::SocketItem) -> u64 {
+    match item {
+        methods::SocketItem::Binary(body) => body.len() as u64,
+        methods::SocketItem::Text(text) => text.len() as u64,
+        methods::SocketItem::Opened { .. } | methods::SocketItem::Closed { .. } => 0,
     }
 }
 
@@ -462,7 +551,7 @@ mod tests {
         let (said, outgoing) = tokio::sync::mpsc::unbounded_channel();
         let (items, mut heard) = tokio::sync::mpsc::unbounded_channel();
         let relayed = tokio::spawn(async move {
-            relay(
+            relay_tungstenite(
                 socket,
                 &mut Heard(items),
                 Some("binary".into()),

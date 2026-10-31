@@ -156,9 +156,9 @@ impl LauncherLayer {
                 typed,
                 |this: &mut Self, cx| {
                     let answers = this.answers(cx);
-                    this.account.entity().update(cx, |account, cx| {
-                        crate::shell::sign_in::phrase_check(account, answers, cx)
-                    });
+                    this.account
+                        .entity()
+                        .update(cx, |account, cx| account.recovery_key_confirm(answers, cx));
                 },
                 window,
                 cx,
@@ -200,10 +200,7 @@ impl LauncherLayer {
                 "24 words, separated by spaces",
                 false,
                 typed,
-                enter(
-                    |fields| &fields.restore,
-                    crate::shell::sign_in::recover_submit,
-                ),
+                enter(|fields| &fields.restore, Account::recover_with),
                 window,
                 cx,
             ),
@@ -324,9 +321,7 @@ impl LauncherLayer {
         let words: [_; 3] = std::array::from_fn(|nth| self.fields.words[nth].state.clone());
         move |cx| {
             let answers = std::array::from_fn(|nth| words[nth].read(cx).value().to_string());
-            account.update(cx, |account, cx| {
-                crate::shell::sign_in::phrase_check(account, answers, cx)
-            })
+            account.update(cx, |account, cx| account.recovery_key_confirm(answers, cx))
         }
     }
 

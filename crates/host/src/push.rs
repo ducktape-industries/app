@@ -5,7 +5,7 @@
 //!
 //! A [`Registration`] names the chain, the account, the key the device
 //! holds on that account, which kind of token it is (`voip`, `apns`,
-//! `fcm`) and the token itself (empty: the device is leaving). It is signed
+//! `fcm`, `web`) and the token itself (empty: the device is leaving). It is signed
 //! by that key over [`NAMESPACE`] and [`Registration::preimage`], the way a
 //! frame to the node is (`noded_client::Signer::sign`, commonware's
 //! `union_unique` framing). The server accepts it when the signature
@@ -70,13 +70,15 @@ pub struct Registration {
     pub key: String,
     /// `voip` (an iPhone's PushKit token, for a call), `apns` (its
     /// remote-notification token, for a notice and a withdraw), `fcm` (an
-    /// Android phone's Firebase token, for everything).
+    /// Android phone's Firebase token, for everything), `web` (a browser's
+    /// push subscription, for everything).
     pub kind: String,
-    /// The OS's token, hex for APNs; empty when the device is leaving.
+    /// The OS's token, hex for APNs, a subscription's JSON for `web`; empty
+    /// when the device is leaving.
     pub token: String,
     /// `production` or `sandbox`: which of Apple's servers takes an APNs
     /// token (a build signed for development gets sandbox tokens); empty
-    /// for `fcm`.
+    /// for `fcm` and `web`.
     pub env: String,
     /// When it was signed, unix milliseconds.
     pub at: u64,

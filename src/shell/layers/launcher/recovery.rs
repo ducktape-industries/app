@@ -53,7 +53,7 @@ impl LauncherLayer {
                     false => "Add this device",
                 },
                 Kind::Primary,
-                self.with_field(&self.fields.restore, crate::shell::sign_in::recover_submit),
+                self.with_field(&self.fields.restore, Account::recover_with),
                 Press::busy(account.busy),
                 &ink,
             )]));

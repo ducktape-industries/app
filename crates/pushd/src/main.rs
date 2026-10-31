@@ -28,9 +28,10 @@
 //! an APNs VoIP push and an FCM high-priority message, a notice as an APNs
 //! alert and an FCM message the app shows, a withdraw as a background push
 //! and a `withdraw` message; every notice is also one JSON line on stdout
-//! (`log`), as is each badge that moved. The APNs auth key and the Firebase
-//! service account are files pushd.toml names (`[apns]`, `[fcm]`), never in
-//! a repo; without them a notice is logged only.
+//! (`log`), as is each badge that moved. A browser's subscription takes each
+//! as a Web Push (`web_push.rs`). The APNs auth key, the Firebase service
+//! account and the VAPID key are files pushd.toml names (`[apns]`, `[fcm]`,
+//! `[web_push]`), never in a repo; without them a notice is logged only.
 //!
 //! A desk (the desktop app, open) attends over the door (`attend.rs`): while
 //! one of the account's desks is in front, a notice goes down its connection
@@ -68,9 +69,11 @@ use ducktape_host::runtime::{self, Answered, Carried, Fanout, Intent, Recipient}
 mod attend;
 mod push;
 mod registry;
+mod web_push;
 use attend::Desks;
 use push::{Apns, ApnsConfig, Fcm, FcmConfig, Push};
 use registry::{Devices, Door, Followed};
+use web_push::{WebPush, WebPushConfig};
 
 const STATUS_EVERY: Duration = Duration::from_secs(2);
 
@@ -83,6 +86,7 @@ struct Config {
     listen: Option<String>,
     apns: Option<ApnsConfig>,
     fcm: Option<FcmConfig>,
+    web_push: Option<WebPushConfig>,
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -245,7 +249,7 @@ fn supervise(config: &Path, data: &Path, networks: &[Network]) -> Result<(), Str
     }
 }
 
-type Credentials = (Option<Arc<Apns>>, Option<Arc<Fcm>>);
+type Credentials = (Option<Arc<Apns>>, Option<Arc<Fcm>>, Option<Arc<WebPush>>);
 
 fn credentials(config: &Config) -> Result<Credentials, String> {
     let apns = config
@@ -260,11 +264,17 @@ fn credentials(config: &Config) -> Result<Credentials, String> {
         .map(Fcm::load)
         .transpose()?
         .map(Arc::new);
-    Ok((apns, fcm))
+    let web = config
+        .web_push
+        .as_ref()
+        .map(WebPush::load)
+        .transpose()?
+        .map(Arc::new);
+    Ok((apns, fcm, web))
 }
 
 fn run(network: &Network, config: &Config, data: &Path) -> Result<(), String> {
-    let (apns, fcm) = credentials(config)?;
+    let (apns, fcm, web) = credentials(config)?;
     let http: Arc<dyn push::Http> = Arc::new(push::Client::new()?);
     let home = data.join(&network.name);
     contract::install(Arc::new(Headless::new(&home)?));
@@ -365,7 +375,8 @@ fn run(network: &Network, config: &Config, data: &Path) -> Result<(), String> {
                     (apns.clone(), fcm.clone()),
                     http.clone(),
                 )
-                .with_desks(desks.clone()),
+                .with_desks(desks.clone())
+                .with_web(web.clone()),
             );
             pushes
                 .lock()
@@ -433,7 +444,7 @@ fn run(network: &Network, config: &Config, data: &Path) -> Result<(), String> {
 }
 
 fn probe(config: &Config) -> Result<(), String> {
-    let (apns, fcm) = credentials(config)?;
+    let (apns, fcm, _) = credentials(config)?;
     let http: Arc<dyn push::Http> = Arc::new(push::Client::new()?);
     let devices = Arc::new(Devices::default());
     let row = |kind: &str, token: &str, env: &str| registry::Row {

@@ -126,23 +126,14 @@ impl LauncherLayer {
                             true,
                             &ink,
                         ))
-                        .children(
-                            (!cfg!(target_arch = "wasm32"))
-                                .then(|| {
-                                    [
-                                        ink::note("join-or", "or", ink.muted).into_any_element(),
-                                        link_running(
-                                            "recover",
-                                            "a recovery key",
-                                            self.on_account(Account::recover_show),
-                                            true,
-                                            &ink,
-                                        ),
-                                    ]
-                                })
-                                .into_iter()
-                                .flatten(),
-                        )
+                        .child(ink::note("join-or", "or", ink.muted))
+                        .child(link_running(
+                            "recover",
+                            "a recovery key",
+                            self.on_account(Account::recover_show),
+                            true,
+                            &ink,
+                        ))
                         .into_any_element(),
                 ),
             ]

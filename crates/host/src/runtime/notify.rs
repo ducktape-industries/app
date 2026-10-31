@@ -54,7 +54,7 @@ use super::notifier::Recipient;
 use super::wire::methods::{self, Capability, Delivery, Notification, refusal};
 use super::{Intent, View};
 
-#[cfg(feature = "sockets")]
+#[cfg(all(feature = "sockets", not(feature = "browser")))]
 pub mod attend;
 mod center;
 mod settings;
@@ -81,7 +81,7 @@ pub fn restore_pause() -> u64 {
 
 fn paused(until: u64) {
     center().lock().paused_until = until;
-    #[cfg(feature = "sockets")]
+    #[cfg(all(feature = "sockets", not(feature = "browser")))]
     attend::paused(until);
 }
 
@@ -318,6 +318,8 @@ pub enum Click {
     Row { chain: String, row: u64 },
     /// Settings › Updates: the host's own update notice.
     Updates,
+    /// A pushed notice's own `duck://` link: a browser's push, whose row is no centre's here.
+    Link(String),
 }
 
 /// What a click asks the shell to open.
@@ -383,6 +385,7 @@ fn opened(click: Click) -> Option<Opened> {
             }
         }
         Click::Updates => Opened::Updates,
+        Click::Link(link) => Opened::Link(link),
     })
 }
 
@@ -473,9 +476,9 @@ pub fn row_opened(chain: &str, entry: &Entry) {
 /// Whether the push server routes `chain`'s notices for this device, so
 /// its own run of the notifiers raises no banner.
 fn carried_by_the_push_server(chain: &str) -> bool {
-    #[cfg(feature = "sockets")]
+    #[cfg(all(feature = "sockets", not(feature = "browser")))]
     return attend::carries(chain);
-    #[cfg(not(feature = "sockets"))]
+    #[cfg(not(all(feature = "sockets", not(feature = "browser"))))]
     {
         let _ = chain;
         false

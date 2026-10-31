@@ -44,6 +44,8 @@ tracing.workspace = true
 # Google's token endpoint take are signed with ring, already in the graph
 reqwest = { workspace = true, features = ["http2"] }
 ring = "0.17"
+# a browser's Web Push sealed (src/web_push.rs): RFC 8291, the crate a Telegram web-push path shares
+ducktape-web-push = { path = "../web-push" }
 base64.workspace = true
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 

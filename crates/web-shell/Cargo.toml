@@ -12,10 +12,10 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [target.'cfg(target_family = "wasm")'.dependencies]
-ducktape-host = { path = "../host", default-features = false, features = ["ui", "live-client", "call", "browser", "passkey", "light"] }
+ducktape-host = { path = "../host", default-features = false, features = ["ui", "live-client", "sockets", "call", "browser", "passkey", "recovery", "light"] }
 ducktape-host-web = { path = "../host-web" }
 ducktape-app = { path = "../..", default-features = false }
-ducktape-phone = { path = "../phone", default-features = false }
+ducktape-phone = { path = "../phone", default-features = false, features = ["recovery"] }
 noded-client = { path = "../noded-client", features = ["commonware"] }
 ducklink.workspace = true
 gpui-kit = { version = "=0.8.1", default-features = false, features = ["component"] }
@@ -31,7 +31,7 @@ serde_json.workspace = true
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
-web-sys = { version = "0.3", features = ["Blob", "BlobPropertyBag", "BroadcastChannel", "console", "Crypto", "CryptoKey", "DataTransfer", "DataTransferItemList", "CryptoKeyPair", "Document", "DomException", "DomStringList", "Element", "Event", "EventTarget", "File", "FileList", "HtmlAnchorElement", "HtmlElement", "HtmlInputElement", "IdbDatabase", "IdbFactory", "IdbObjectStore", "IdbOpenDbRequest", "IdbRequest", "IdbTransaction", "IdbTransactionMode", "Location", "MediaQueryList", "MessageEvent", "Navigator", "Node", "Notification", "NotificationOptions", "NotificationPermission", "ReadableStream", "ReadableStreamDefaultReader", "Response", "SubtleCrypto", "Url", "UrlSearchParams", "VisibilityState", "Window"] }
+web-sys = { version = "0.3", features = ["Blob", "BlobPropertyBag", "BroadcastChannel", "console", "Crypto", "CryptoKey", "DataTransfer", "DataTransferItemList", "CryptoKeyPair", "Document", "DomException", "DomStringList", "Element", "Event", "EventTarget", "File", "FileList", "HtmlAnchorElement", "HtmlElement", "HtmlInputElement", "IdbDatabase", "IdbFactory", "IdbObjectStore", "IdbOpenDbRequest", "IdbRequest", "IdbTransaction", "IdbTransactionMode", "Location", "MediaQueryList", "MessageEvent", "Navigator", "Node", "Notification", "NotificationOptions", "NotificationPermission", "PushManager", "PushSubscription", "PushSubscriptionOptionsInit", "ReadableStream", "ReadableStreamDefaultReader", "RequestCache", "RequestInit", "Response", "ServiceWorkerContainer", "ServiceWorkerRegistration", "SubtleCrypto", "Url", "UrlSearchParams", "VisibilityState", "Window"] }
 console_error_panic_hook = "0.1"
 
 [target.'cfg(target_family = "wasm")'.dev-dependencies]

@@ -2,8 +2,7 @@
 //! host core's shared half (`ducktape_host::backend`, re-exported whole):
 //! this device's per-network key in the OS store ([`device_key`]) and the
 //! key directory it falls back to ([`key_dir`]); a passkey's touch
-//! ([`auth_page`] through [`loopback`]) and a recovery key
-//! ([`recovery`]) onto an account; invites minted with the key of the node
+//! ([`auth_page`] through [`loopback`]) onto an account; invites minted with the key of the node
 //! this machine runs ([`invite`]); the desktop's own directories
 //! ([`app_dirs`]: the platform rule behind `Dirs`); with feature `call`,
 //! Cisco's OpenH264 binary fetched onto this machine ([`openh264`]);
@@ -23,8 +22,6 @@ mod key_dir;
 mod loopback;
 #[cfg(all(feature = "call", target_os = "linux"))]
 pub(crate) mod openh264;
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) mod recovery;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod secrets;
 #[cfg(not(target_arch = "wasm32"))]

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds the web page from this tree into $1 (default target/web/page), and $1.sha256 listing every file it holds: the
 # shell with the `web` profile for wasm32, wasm-bindgen's page glue (the lock's version, installed when missing), wasm-opt
-# -Oz, the page, and a brotli and a gzip copy beside each file. It compiles on a build node; ops/web/image.sh packages it.
+# -Oz, the page, its service worker, manifest and icon, and a brotli and a gzip copy beside each file. It compiles on a build node; ops/web/image.sh packages it.
 set -eu
 PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
 export PATH
@@ -30,6 +30,7 @@ script=ducktape_web_shell.$(sha256sum "$out/ducktape_web_shell.js" | cut -c1-16)
 mv "$out/ducktape_web_shell.js" "$out/$script"
 sed "s#/ducktape_web_shell\.js#/$script#" crates/web-shell/www/index.html > "$out/index.html"
 grep -q "/$script" "$out/index.html"
+cp crates/web-shell/www/sw.js crates/web-shell/www/manifest.json assets/icon.svg "$out/"
 grep -q "$wasm" "$out/$script"
 find "$out" -type f ! -name '*.br' ! -name '*.gz' | while read -r file; do
   brotli --best --keep "$file"

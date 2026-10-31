@@ -95,6 +95,7 @@ pub(super) fn open(view: &mut View, id: u64, payload: &[u8]) {
                         methods::VoiceItem::Connected
                     }
                     Heard::Event(event) => methods::VoiceItem::Event(event),
+                    Heard::Microphone(problem) => methods::VoiceItem::Microphone { problem },
                     Heard::Closed(reason) => methods::VoiceItem::Closed { reason },
                 };
                 if queued.send(item).is_err() {

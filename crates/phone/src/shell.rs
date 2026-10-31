@@ -1566,6 +1566,12 @@ impl Root {
             return;
         };
         withdraw_shown([&entry]);
+        if entry.host() {
+            if entry.tag.starts_with("update") {
+                ducktape_host::contract::os().take_update();
+            }
+            return;
+        }
         let link = match entry.link.is_empty() {
             true => format!("duck://{}", entry.program),
             false => entry.link,

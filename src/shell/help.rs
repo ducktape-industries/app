@@ -97,7 +97,7 @@ pub(super) fn help_view(
                  move it ({} sizes it).",
             chord_label("⇧↩"),
             chord_label("⇧M"),
-            match cfg!(target_os = "macos") {
+            match super::keys::mac_labels() {
                 true => "⌥",
                 false => "Alt",
             }
@@ -237,14 +237,14 @@ pub(super) fn help_view(
 }
 
 fn snap_label() -> String {
-    match cfg!(target_os = "macos") {
+    match super::keys::mac_labels() {
         true => "⌘⇧←→↑↓".to_owned(),
         false => "Ctrl Alt H L K J".to_owned(),
     }
 }
 
 fn text_size_label() -> String {
-    match cfg!(target_os = "macos") {
+    match super::keys::mac_labels() {
         true => "⌘= ⌘- ⌘0".to_owned(),
         false => "Ctrl = - 0".to_owned(),
     }

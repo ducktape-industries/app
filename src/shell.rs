@@ -94,15 +94,16 @@ pub(crate) enum WindowKind {
 }
 
 pub(crate) fn chord_label(key: &str) -> String {
-    let mac = cfg!(target_os = "macos");
+    let mac = keys::mac_labels();
     let (shift, key) = match key.strip_prefix('⇧') {
         Some(key) => (true, key),
         None => (false, key),
     };
+    let held = keys::held_label(keys::kept_by_a_browser(key));
     match (mac, shift) {
-        (true, false) => format!("⌘{key}"),
-        (true, true) => format!("⌘⇧{key}"),
-        (false, false) => format!("Ctrl {key}"),
-        (false, true) => format!("Ctrl Shift {}", key.replace('↩', "Enter")),
+        (true, false) => format!("{held}{key}"),
+        (true, true) => format!("{held}⇧{key}"),
+        (false, false) => format!("{held}{key}"),
+        (false, true) => format!("{held}Shift {}", key.replace('↩', "Enter")),
     }
 }

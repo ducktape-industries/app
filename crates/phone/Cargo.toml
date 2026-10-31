@@ -31,6 +31,9 @@ ax-door = ["ducktape-host/ax-door"]
 # I/O); on, as the desktop's default is
 default = ["call"]
 call = ["ducktape-host/call", "ducktape-av/call"]
+# a recovery key on the account step and the Account tab (the host's `recovery`): the web shell's
+# touch screen
+recovery = ["ducktape-host/recovery"]
 
 [dependencies]
 ducktape-artifact-fence.workspace = true

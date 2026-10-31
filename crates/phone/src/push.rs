@@ -142,7 +142,7 @@ pub fn plan(
             kind: kind.to_owned(),
             token: token.to_owned(),
             env: match kind {
-                "fcm" => String::new(),
+                "fcm" | "web" => String::new(),
                 _ => env.to_owned(),
             },
             keyring: network.keyring.clone(),

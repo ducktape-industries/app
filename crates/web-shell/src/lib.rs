@@ -11,6 +11,10 @@ mod node;
 mod os;
 #[cfg(target_family = "wasm")]
 mod page;
+#[cfg(target_family = "wasm")]
+mod push;
+#[cfg(target_family = "wasm")]
+mod update;
 
 #[cfg(target_family = "wasm")]
 pub use page::run;

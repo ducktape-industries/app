@@ -515,8 +515,7 @@ impl Account {
         self.edit(|state| state.account = Some(account), cx);
     }
 
-    /// "Make a recovery key…": its words (made by the shell's own step, which
-    /// holds the key crate), to write down.
+    /// "Make a recovery key…": its words, to write down.
     pub fn recovery_key_start(&mut self, phrase: Secret, cx: &mut Context<Self>) {
         let _timed = timed();
         self.clear_error(cx);
@@ -543,7 +542,7 @@ impl Account {
         self.clear_error(cx);
     }
 
-    /// The words typed back, checked: the phrase, for the shell's own step
+    /// The words typed back, checked: the phrase, for `recovery_key_confirm`
     /// to put the key it makes onto the account (`recovery_key_added`
     /// lands it); `None` when they do not match, the step saying so.
     pub fn phrase_check(&mut self, answers: [String; 3], cx: &mut Context<Self>) -> Option<Secret> {
@@ -621,8 +620,8 @@ impl Account {
         self.clear_error(cx);
     }
 
-    /// The 24 words typed, folded to what BIP39 checks: for the shell's own
-    /// step to join this device to the account they hold (`joined` lands
+    /// The 24 words typed, folded to what BIP39 checks: for `recover_with`
+    /// to join this device to the account they hold (`joined` lands
     /// it); `None` off the Recover step or with a call out.
     pub fn recover_submit(&mut self, phrase: String, cx: &mut Context<Self>) -> Option<Secret> {
         let _timed = timed();
@@ -633,6 +632,41 @@ impl Account {
         Some(zeroize::Zeroizing::new(
             normalize_bip39_case_and_whitespace(&phrase),
         ))
+    }
+
+    #[cfg(feature = "recovery")]
+    pub fn recovery_key_make(&mut self, cx: &mut Context<Self>) {
+        self.recovery_key_start(backend::recovery::new_recovery_phrase().into(), cx);
+    }
+
+    #[cfg(feature = "recovery")]
+    pub fn recovery_key_confirm(&mut self, answers: [String; 3], cx: &mut Context<Self>) {
+        let Some(phrase) = self.phrase_check(answers, cx) else {
+            return;
+        };
+        let (client, network) = (self.client(), self.network.clone());
+        let work =
+            async move { backend::recovery::add_recovery_key(&client, &network, &phrase).await };
+        let call = spawn_on_runtime(cx, work, |this, added, cx| {
+            this.recovery_key_added(added, cx)
+        });
+        self.begin_call(call, cx);
+    }
+
+    #[cfg(feature = "recovery")]
+    pub fn recover_with(&mut self, phrase: String, cx: &mut Context<Self>) {
+        let Some(phrase) = self.recover_submit(phrase, cx) else {
+            return;
+        };
+        if !backend::recovery::is_a_recovery_phrase(&phrase) {
+            return self.fail("Those words aren't a recovery key — check each one.", cx);
+        }
+        let (client, network) = (self.client(), self.network.clone());
+        let work = async move {
+            backend::recovery::join_with_recovery_key(&client, &network, &phrase).await
+        };
+        let call = spawn_on_runtime(cx, work, |this, joined, cx| this.joined(joined, cx));
+        self.begin_call(call, cx);
     }
 
     /// "From another device": a code shown, and a wait for one on the

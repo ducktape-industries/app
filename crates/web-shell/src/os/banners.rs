@@ -27,7 +27,7 @@ pub fn hear(inbound: Inbound) {
     let _ = INBOUND.set(inbound);
 }
 
-fn permission() -> Option<NotificationPermission> {
+pub fn permission() -> Option<NotificationPermission> {
     let page = crate::node::page();
     js_sys::Reflect::has(page.as_ref(), &"Notification".into())
         .unwrap_or(false)
@@ -43,9 +43,19 @@ pub fn ask_on_first_gesture() {
     };
     let asked = Cell::new(false);
     let ask = Closure::<dyn Fn()>::new(move || {
-        if !asked.replace(true) && permission() == Some(NotificationPermission::Default) {
-            let _ = Notification::request_permission();
+        if asked.replace(true) {
+            return;
         }
+        if permission() != Some(NotificationPermission::Default) {
+            return;
+        }
+        let Ok(answered) = Notification::request_permission() else {
+            return;
+        };
+        wasm_bindgen_futures::spawn_local(async move {
+            let _ = wasm_bindgen_futures::JsFuture::from(answered).await;
+            crate::push::subscribe_as_allowed();
+        });
     });
     for gesture in ["click", "keydown"] {
         let listened = document.add_event_listener_with_callback_and_bool(
@@ -96,6 +106,7 @@ impl Banners for WebBanners {
     }
 
     fn withdraw(&self, chain: &str, tag: &str) {
+        crate::push::withdraw(tag);
         STANDING.with(|standing| {
             standing.borrow_mut().retain(|_, kept| {
                 let withdrawn = kept.chain == chain && kept.tag == tag;

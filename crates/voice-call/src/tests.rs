@@ -135,6 +135,7 @@ async fn a_call_answered_by_a_peer_on_this_machine_carries_text_and_audio_both_w
                     call.send("hello from the app".into()).await.unwrap();
                 }
                 Heard::Event(text) => app_heard.push(text),
+                Heard::Microphone(problem) => panic!("the call's microphone: {problem}"),
                 Heard::Closed(reason) => panic!("the call closed: {reason}"),
             },
             received = socket.recv_from(&mut buffer) => {
