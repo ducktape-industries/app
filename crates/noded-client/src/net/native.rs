@@ -179,11 +179,32 @@ fn plain(headers: &reqwest::header::HeaderMap) -> bool {
 
 impl From<reqwest::Error> for Error {
     fn from(error: reqwest::Error) -> Self {
-        match error.is_connect() {
-            true => Error::Unreachable(error.to_string()),
-            false => Error::Transport(with_causes(&error)),
+        match (error.is_connect(), no_way_out(&error)) {
+            (true, true) => Error::Offline(error.to_string()),
+            (true, false) => Error::Unreachable(error.to_string()),
+            (false, _) => Error::Transport(with_causes(&error)),
         }
     }
+}
+
+fn no_way_out(error: &reqwest::Error) -> bool {
+    use std::io::ErrorKind::{HostUnreachable, NetworkDown, NetworkUnreachable};
+    let mut cause = std::error::Error::source(error);
+    while let Some(inner) = cause {
+        let unrouted = inner.downcast_ref::<std::io::Error>().is_some_and(|io| {
+            matches!(
+                io.kind(),
+                NetworkUnreachable | NetworkDown | HostUnreachable
+            )
+        });
+        let unresolved = inner.to_string() == "dns error";
+        let found = unrouted || unresolved;
+        if found {
+            return true;
+        }
+        cause = inner.source();
+    }
+    false
 }
 
 fn with_causes(error: &reqwest::Error) -> String {

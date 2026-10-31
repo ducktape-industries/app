@@ -4,6 +4,7 @@
 
 use crate::runtime::notify::Entry;
 use crate::shell::entities::{Chain, Entities, Net, SessionState, Windows};
+use ducktape_host::session::Link;
 use futures::channel::mpsc::{UnboundedReceiver, unbounded};
 use gpui_kit::{App, AppContext as _, Context, Entity, Subscription};
 
@@ -178,11 +179,12 @@ impl Snapshot {
             true => "No network".to_owned(),
             false => session.network.clone(),
         };
-        let status = match (session.connecting, session.connected, session.reconnecting) {
+        let status = match (session.connecting, session.connected, &session.link) {
             (true, _, _) => format!("Reaching {}…", session.reaching),
             (false, false, _) => "Not connected".into(),
-            (false, true, true) => "Reconnecting…".into(),
-            (false, true, false) => format!("block {}", seen.chain.height),
+            (false, true, Link::Reconnecting) => "Reconnecting…".into(),
+            (false, true, Link::Disconnected(_)) => "Disconnected".into(),
+            (false, true, Link::Connected) => format!("block {}", seen.chain.height),
         };
         let mut items = vec![network_row(&network, &status, session), Item::Line];
         items.extend(asks(seen.entries));

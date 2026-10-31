@@ -198,7 +198,7 @@ impl Pushing<'_> {
         loop {
             let lost = match self.opened(&mut away, &mut block_time_ms).await {
                 Ok(lost) => lost,
-                Err(error) if node_refuses(&error) => {
+                Err(error) if error.refused_by_the_node() => {
                     tracing::debug!(target: "ducktape::app", %error, program = self.program,
                         "changes stream not opened");
                     return self.end(refused(error));

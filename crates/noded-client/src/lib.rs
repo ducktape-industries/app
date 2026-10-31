@@ -114,6 +114,9 @@ pub enum Error {
     /// the transport failed after the request may have gone out: whether
     /// the node acted on it is not known
     Transport(String),
+    /// no connection was made because this device found no way out: no
+    /// network, no route, or no name lookup
+    Offline(String),
     /// the body did not decode as the type asked for
     Decode(Refusal),
 }
@@ -125,7 +128,21 @@ impl std::fmt::Display for Error {
                 write!(f, "{}: {}", refusal.reason, refusal.sentence)
             }
             Error::Failed { status, sentence } => write!(f, "node answered {status}: {sentence}"),
-            Error::Unreachable(sentence) | Error::Transport(sentence) => write!(f, "{sentence}"),
+            Error::Unreachable(sentence)
+            | Error::Transport(sentence)
+            | Error::Offline(sentence) => {
+                write!(f, "{sentence}")
+            }
+        }
+    }
+}
+
+impl Error {
+    pub fn refused_by_the_node(&self) -> bool {
+        match self {
+            Error::Refused(_) | Error::Decode(_) => true,
+            Error::Failed { status, .. } => (400..500).contains(status),
+            Error::Unreachable(_) | Error::Transport(_) | Error::Offline(_) => false,
         }
     }
 }
@@ -482,17 +499,33 @@ impl Client {
     }
 
     pub async fn answering(&self, block_time_ms: Option<u64>) -> Result<u64> {
-        loop {
-            let error = match self.status().await {
-                Ok(status) => return Ok(status.block_time_ms),
-                Err(error) => error,
-            };
-            let Some(block_time_ms) = block_time_ms else {
-                return Err(error);
-            };
-            tracing::debug!(target: "ducktape::app", %error, "status not answered");
-            rt::time::sleep(Duration::from_millis(block_time_ms / 2)).await;
+        let mut tries = std::pin::pin!(self.tries_until_answered(block_time_ms));
+        let mut missed = None;
+        while let Some(tried) = tries.next().await {
+            match tried {
+                Ok(answered) => return Ok(answered),
+                Err(error) => {
+                    tracing::debug!(target: "ducktape::app", %error, "status not answered");
+                    missed = Some(error);
+                }
+            }
         }
+        Err(missed.unwrap_or_else(|| Error::Transport("no status was asked".into())))
+    }
+
+    pub fn tries_until_answered(
+        &self,
+        block_time_ms: Option<u64>,
+    ) -> impl Stream<Item = Result<u64>> + '_ {
+        futures::stream::unfold(Some(None), move |pace: Option<Option<u64>>| async move {
+            if let Some(ms) = pace? {
+                rt::time::sleep(Duration::from_millis(ms / 2)).await;
+            }
+            match self.status().await {
+                Ok(status) => Some((Ok(status.block_time_ms), None)),
+                Err(error) => Some((Err(error), block_time_ms.map(Some))),
+            }
+        })
     }
 
     async fn follow<T: BorshDeserialize>(

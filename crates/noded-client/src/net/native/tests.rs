@@ -176,3 +176,18 @@ async fn a_watch_whose_node_goes_silent_ends_as_lost() {
     let _ = hold.send(());
     served.await.unwrap();
 }
+
+#[tokio::test]
+async fn a_name_that_does_not_resolve_is_this_device_offline() {
+    let missed = crate::Client::new("http://ducktape.invalid").status().await;
+    assert!(matches!(missed, Err(Error::Offline(_))), "{missed:?}");
+}
+
+#[tokio::test]
+async fn a_port_nothing_listens_on_is_the_node_away() {
+    let (listener, _) = listening().await;
+    let at = listener.local_addr().unwrap();
+    drop(listener);
+    let missed = crate::Client::new(format!("http://{at}")).status().await;
+    assert!(matches!(missed, Err(Error::Unreachable(_))), "{missed:?}");
+}

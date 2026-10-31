@@ -8,6 +8,7 @@ use crate::a11y::Control as _;
 use crate::shell::entities::{Account, Founding, Overlay, Popover, Session};
 use crate::shell::ink::{Ink, mono, sans, words};
 use crate::shell::status_bar::pulse;
+use ducktape_host::session::Link;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -18,15 +19,10 @@ impl Chrome {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let breath = pulse(
-            !self.session.read(cx).get().reconnecting,
-            self.prefs.read(cx).get().motion,
-            ink,
-            window,
-            cx,
-        );
+        let link = self.session.read(cx).get().link.clone();
+        let breath = pulse(&link, self.prefs.read(cx).get().motion, ink, window, cx);
         let (session, chain) = (self.session.read(cx).get(), self.chain.read(cx));
-        let ok = !session.reconnecting;
+        let ok = session.link == Link::Connected;
         let host = noded_client::endpoint::host_of(&session.connected_rpc).to_owned();
         let now = crate::runtime::notify::wall();
         let (block_age, heard_age) = (now - chain.block_seen, now - chain.heard);
@@ -104,9 +100,10 @@ impl Chrome {
                             .gap(px(2.))
                             .child(sans(500, 15.).child(words(
                                 "sync",
-                                match ok {
-                                    true => "In sync",
-                                    false => "Not answering",
+                                match &session.link {
+                                    Link::Connected => "In sync",
+                                    Link::Reconnecting => "Reconnecting",
+                                    Link::Disconnected(_) => "Disconnected",
                                 },
                             )))
                             .child(

@@ -192,6 +192,10 @@ impl Net {
         }
         let window =
             web_sys::window().ok_or_else(|| Error::Transport("no window to fetch from".into()))?;
+        let offline = !window.navigator().on_line();
+        if offline {
+            return Err(Error::Offline("this device is offline".into()));
+        }
         let fetched = JsFuture::from(window.fetch_with_request(&request));
         let fetched = match self.deadlines {
             Some((connect, idle)) => match rt::time::timeout(connect + idle, fetched).await {

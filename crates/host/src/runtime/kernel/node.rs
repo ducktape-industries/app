@@ -861,18 +861,6 @@ fn joined<K: std::hash::Hash + Eq, T: Clone, S>(
     (feed, slot)
 }
 
-/// Whether the node itself turned the changes socket down (its refusal, or
-/// a 4xx), rather than not being reached: a 5xx is a proxy or a node that
-/// is away, and the socket is opened again.
-fn node_refuses(error: &noded_client::Error) -> bool {
-    use noded_client::Error;
-    match error {
-        Error::Refused(_) | Error::Decode(_) => true,
-        Error::Failed { status, .. } => (400..500).contains(status),
-        Error::Unreachable(_) | Error::Transport(_) => false,
-    }
-}
-
 pub(super) fn heads(view: &mut View, id: u64, payload: &[u8]) {
     if !payload.is_empty() {
         view.refuse(
@@ -940,7 +928,7 @@ async fn heads_socket(client: RpcClient, followers: Followers<Answer>) {
                 }
                 "the socket closed".to_owned()
             }
-            Err(error) if node_refuses(&error) => {
+            Err(error) if error.refused_by_the_node() => {
                 tracing::debug!(target: "ducktape::app", %error, "heads stream not opened");
                 end(&followers, Err(refused(error)));
                 return;
@@ -1085,7 +1073,11 @@ async fn submitted(node: Node, target: String, payload: Vec<u8>, claim: Claim) -
                 refusal: wire::Error::new(refusal.reason, refusal.sentence),
             },
         },
-        Err(error @ (noded_client::Error::Refused(_) | noded_client::Error::Unreachable(_))) => {
+        Err(
+            error @ (noded_client::Error::Refused(_)
+            | noded_client::Error::Unreachable(_)
+            | noded_client::Error::Offline(_)),
+        ) => {
             return Err(refused(error));
         }
         Err(

@@ -48,7 +48,7 @@ fn every_shell_status_and_alert_is_live_with_its_words_as_name_and_value(cx: &mu
             "On a device already signed in",
         ),
         ("desk-toast", Role::Status, "Copied"),
-        ("desk-reconnecting", Role::Status, "testkit isn't answering"),
+        ("desk-disconnected", Role::Status, "testkit is disconnected"),
         ("desk-asking", Role::Group, "gate-asking wants to show"),
     ];
     let mut failures = Vec::new();
@@ -82,4 +82,22 @@ fn every_shell_status_and_alert_is_live_with_its_words_as_name_and_value(cx: &mu
         }
     }
     assert!(failures.is_empty(), "\n{}\n", failures.join("\n"));
+}
+
+#[gpui_kit::test]
+fn a_reconnecting_node_says_so_on_its_button_and_announces_nothing(cx: &mut TestAppContext) {
+    let (_, _, build) = gate::matrix()
+        .into_iter()
+        .find(|(screen, _, _)| *screen == "desk-reconnecting")
+        .expect("the gate draws a reconnecting desk");
+    let (_view, mut native) = open(build(), cx);
+    let (nodes, said) = native.update(|window, cx| (draw(window, cx), announced(window)));
+    assert!(said.is_empty(), "a reconnecting node announced {said:?}");
+    let breath = nodes
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|node| node["id"] == "shell:rail-connection")
+        .map(|node| node["name"].clone());
+    assert_eq!(breath, Some("Node: reconnecting".into()));
 }

@@ -493,7 +493,9 @@ async fn submit(
     let receipt = match client.preconfirm(frame.encode()).await {
         Ok(receipt) => receipt,
         Err(noded_client::Error::Refused(refusal)) => return Err(Failure::Refused(refusal)),
-        Err(error @ noded_client::Error::Unreachable(_)) => return Err(Failure::Unsent(error)),
+        Err(error @ (noded_client::Error::Unreachable(_) | noded_client::Error::Offline(_))) => {
+            return Err(Failure::Unsent(error));
+        }
         Err(
             error @ (noded_client::Error::Transport(_)
             | noded_client::Error::Failed { .. }

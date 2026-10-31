@@ -49,7 +49,7 @@ tokio-tungstenite.workspace = true
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
-web-sys = { version = "0.3", features = ["AbortController", "AbortSignal", "BinaryType", "Blob", "CloseEvent", "Headers", "MessageEvent", "ReadableStream", "Request", "RequestInit", "RequestRedirect", "Response", "WebSocket", "Window"] }
+web-sys = { version = "0.3", features = ["AbortController", "AbortSignal", "BinaryType", "Blob", "CloseEvent", "Headers", "MessageEvent", "Navigator", "ReadableStream", "Request", "RequestInit", "RequestRedirect", "Response", "WebSocket", "Window"] }
 wasm-streams = "0.4"
 getrandom = { version = "0.2", features = ["js"] }
 

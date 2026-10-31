@@ -494,8 +494,11 @@ draws nothing.
   before it notifies: the endpoint being typed and the recent ones, the
   node reached (`connected_rpc`, `network`, `chain`, `other_chain`),
   `connecting` and the node it reaches for (`reaching`: the address the
-  attempt was started with, not the field's text), `reconnecting`, the
-  failure under the address field. The
+  attempt was started with, not the field's text), `link` (`Link`:
+  `Connected`; `Reconnecting` through a restart, a refused connection or a
+  proxy's 5xx; `Disconnected` when the node refuses this app, the device is
+  offline, or the heads socket ended until Retry, decided by `Link::after`
+  from the error), the failure under the address field. The
   entity owns the connect attempt and the status poll as `Task`s (dropping
   one cancels it: a new attempt drops the last, disconnect drops both), a
   `StatusSource` (a closure answering `/v1/status`; `Session::status_source`
@@ -662,8 +665,8 @@ Connect ─► /v1/status ─► contract check ─► keyring::bind ─► devi
    `ducklink::ChainId::of(network, genesis)`, `runtime::connected` starts
    the roster read, `Account::open_device_key` and `Account::resolve` run
    in parallel, and the status poll starts: every `STATUS_EVERY` on the
-   executor's timer, one unanswered poll reads reconnecting, one
-   answer recovers.
+   executor's timer, an unanswered poll reads as `Link::after` its error
+   says, one answer recovers.
 2. **Device key** (`backend/device_key.rs`, `Account::open_device_key`).
    `DesktopOs::device_key` runs `device_key::open(keyring, legacy)` on the
    blocking pool (`rt::task::blocking`; the phone's `PhoneOs` opens its

@@ -2,13 +2,14 @@
 //! itself and the window's root, never the bar. Uncached (a frame per
 //! pulse is its whole job), 12×12 absolute at `DotSlot`, where the bar's
 //! node button laid its empty well out (`Chrome` commits it after each
-//! frame). Green while the node answers, red while it does not; an 8px
-//! still disc with motion off.
+//! frame). Green while the node answers, grey while it reconnects, red
+//! while disconnected; an 8px still disc with motion off.
 
 use super::super::WindowKey;
 use super::super::entities::{DotSlot, Entities, Observed, Prefs, Session, Slice, WindowEntities};
 use super::super::ink::Ink;
 use super::super::status_bar::pulse;
+use ducktape_host::session::Link;
 use gpui_kit::{Context, IntoElement, ParentElement as _, Render, Styled as _, Window, div};
 
 pub(in crate::shell) struct StatusDot {
@@ -42,12 +43,21 @@ impl Render for StatusDot {
         };
         let session = self.session.read(cx).get();
         let prefs = self.prefs.read(cx).get();
-        let ok = session.connecting || !session.reconnecting;
+        let link = match session.connecting {
+            true => Link::Connected,
+            false => session.link.clone(),
+        };
         div()
             .absolute()
             .left(slot.origin.x)
             .top(slot.origin.y)
             .size(slot.size.width)
-            .child(pulse(ok, prefs.motion, &Ink::of(prefs.dark()), window, cx))
+            .child(pulse(
+                &link,
+                prefs.motion,
+                &Ink::of(prefs.dark()),
+                window,
+                cx,
+            ))
     }
 }

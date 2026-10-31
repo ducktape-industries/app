@@ -21,8 +21,7 @@ pub struct SessionState {
     /// The node that attempt reaches for: the address it was started
     /// with, whatever is typed since. Empty when none is out.
     pub reaching: String,
-    /// Connected, but the last status poll went unanswered.
-    pub reconnecting: bool,
+    pub link: Link,
     /// The node the views are on.
     pub connected_rpc: String,
     pub verify_everything: bool,
@@ -44,6 +43,32 @@ pub struct SessionState {
     /// cleared by the next keystroke or try. shell/windows.rs also parks a
     /// pop-out that would not open here, so it is only seen on that screen.
     pub error: String,
+}
+
+/// How the node in hand answers, as the shell says it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Link {
+    /// It answers, or no node is in hand.
+    #[default]
+    Connected,
+    /// It went away as a restart, a refused connection or its proxy's 5xx does: reached for again.
+    Reconnecting,
+    /// It refuses this app, this device is offline, or nothing reaches for it until Retry: why.
+    Disconnected(String),
+}
+
+const OFFLINE: &str = "this device is offline";
+
+const STOPPED: &str = "it stopped answering";
+
+impl Link {
+    pub fn after(error: &noded_client::Error) -> Self {
+        match error {
+            noded_client::Error::Offline(_) => Self::Disconnected(OFFLINE.into()),
+            error if error.refused_by_the_node() => Self::Disconnected(error.to_string()),
+            _ => Self::Reconnecting,
+        }
+    }
 }
 
 fn verification_at(recent: &[backend::RecentEndpoint], origin: &str) -> bool {
@@ -337,15 +362,29 @@ impl Session {
                         }
                         Err(error) => error,
                     };
-                    let refused = refuses(&lost);
+                    let refused = lost.refused_by_the_node();
                     let unheard = tell.send(Err(lost)).await.is_err();
                     let ends = unheard || refused;
                     if ends {
                         return;
                     }
-                    match client.answering(block_time_ms).await {
-                        Ok(answered) => block_time_ms = Some(answered),
-                        Err(_) => return,
+                    let mut tries = std::pin::pin!(client.tries_until_answered(block_time_ms));
+                    loop {
+                        match tries.next().await {
+                            Some(Ok(answered)) => {
+                                block_time_ms = Some(answered);
+                                break;
+                            }
+                            Some(Err(missed)) => {
+                                let refused = missed.refused_by_the_node();
+                                let unheard = tell.send(Err(missed)).await.is_err();
+                                let ends = unheard || refused;
+                                if ends {
+                                    return;
+                                }
+                            }
+                            None => return,
+                        }
                     }
                 }
             };
@@ -556,7 +595,7 @@ impl Session {
                 state.chain = chain.clone();
                 state.other_chain = other_chain;
                 state.connected = true;
-                state.reconnecting = false;
+                state.link = Link::Connected;
             },
             cx,
         );
@@ -572,9 +611,14 @@ impl Session {
         self.confirming = true;
     }
 
-    fn unconfirmed(&mut self, source: StatusSource, error: String, cx: &mut Context<Self>) {
+    fn unconfirmed(
+        &mut self,
+        source: StatusSource,
+        error: noded_client::Error,
+        cx: &mut Context<Self>,
+    ) {
         tracing::debug!(target: "ducktape::app", %error, "status not answered");
-        self.edit(|state| state.reconnecting = true, cx);
+        self.edit(|state| state.link = Link::after(&error), cx);
         if self.follow.is_none() {
             self.source = Some(source);
             self.start_follow(false, cx);
@@ -600,7 +644,7 @@ impl Session {
         self.edit(
             |state| {
                 state.recent_endpoints = backend::recent_endpoints();
-                state.reconnecting = false;
+                state.link = Link::Connected;
             },
             cx,
         );
@@ -634,7 +678,7 @@ impl Session {
                 return self.unreadable(origin, refusal.sentence, cx);
             }
             Err(error) if self.confirming => {
-                return self.unconfirmed(source, error.to_string(), cx);
+                return self.unconfirmed(source, error, cx);
             }
             Err(error) => return self.connect_failed(origin, error.to_string(), cx),
         };
@@ -686,7 +730,7 @@ impl Session {
                 state.chain = chain.clone();
                 state.other_chain = other_chain;
                 state.connected = true;
-                state.reconnecting = false;
+                state.link = Link::Connected;
             },
             cx,
         );
@@ -750,7 +794,7 @@ impl Session {
                 }
             }
             Ok(status) => {
-                self.edit(|state| state.reconnecting = false, cx);
+                self.edit(|state| state.link = Link::Connected, cx);
                 let moved =
                     i64::try_from(status.height).unwrap_or(-1) != self.chain.read(cx).height;
                 self.apply_status(&status, cx);
@@ -771,7 +815,7 @@ impl Session {
             }
             Err(error) => {
                 tracing::debug!(target: "ducktape::app", %error, "status not answered");
-                self.edit(|state| state.reconnecting = state.connected, cx);
+                self.lost(Link::after(&error), cx);
             }
         }
     }
@@ -810,20 +854,19 @@ impl Session {
             while let Some(item) = on_runtime(heard.next()).await {
                 let told = this.update(cx, |this, cx| match item {
                     Ok(head) => this.head_heard(head, cx),
-                    Err(error) => this.heads_lost(error.to_string(), cx),
+                    Err(error) => this.heads_lost(error, cx),
                 });
                 if told.is_err() {
                     return;
                 }
             }
-            let ended = "the heads socket ended".to_owned();
-            let _ = this.update(cx, |this, cx| this.heads_lost(ended, cx));
+            let _ = this.update(cx, |this, cx| this.heads_ended(cx));
         }));
     }
 
     fn head_heard(&mut self, head: noded_client::wire::Head, cx: &mut Context<Self>) {
-        let was_lost = self.state.reconnecting;
-        self.edit(|state| state.reconnecting = false, cx);
+        let was_lost = self.state.link != Link::Connected;
+        self.edit(|state| state.link = Link::Connected, cx);
         let height = i64::try_from(head.height).unwrap_or(-1);
         let now = notify::wall();
         let moved = self.chain.update(cx, |chain, cx| {
@@ -860,9 +903,24 @@ impl Session {
         }
     }
 
-    fn heads_lost(&mut self, error: String, cx: &mut Context<Self>) {
+    fn heads_lost(&mut self, error: noded_client::Error, cx: &mut Context<Self>) {
         tracing::debug!(target: "ducktape::app", %error, "heads not heard");
-        self.edit(|state| state.reconnecting = state.connected, cx);
+        self.lost(Link::after(&error), cx);
+    }
+
+    fn heads_ended(&mut self, cx: &mut Context<Self>) {
+        let why = match &self.state.link {
+            Link::Disconnected(why) => why.clone(),
+            _ => STOPPED.to_owned(),
+        };
+        self.lost(Link::Disconnected(why), cx);
+    }
+
+    fn lost(&mut self, link: Link, cx: &mut Context<Self>) {
+        let in_hand = self.state.connected;
+        if in_hand {
+            self.edit(|state| state.link = link, cx);
+        }
     }
 
     pub fn node_watched(&mut self, open: bool, cx: &mut Context<Self>) {
@@ -974,7 +1032,7 @@ impl Session {
                 state.connected = false;
                 state.connecting = false;
                 state.reaching.clear();
-                state.reconnecting = false;
+                state.link = Link::Connected;
                 state.connected_rpc.clear();
                 state.network.clear();
                 state.chain.clear();
@@ -1100,15 +1158,6 @@ impl Session {
         self.seed(state, cx);
         self.source = Some(source);
         self.start_follow(false, cx);
-    }
-}
-
-fn refuses(error: &noded_client::Error) -> bool {
-    use noded_client::Error;
-    match error {
-        Error::Refused(_) | Error::Decode(_) => true,
-        Error::Failed { status, .. } => (400..500).contains(status),
-        Error::Unreachable(_) | Error::Transport(_) => false,
     }
 }
 

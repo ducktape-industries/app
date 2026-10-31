@@ -241,7 +241,17 @@ pub(super) fn matrix() -> Vec<(&'static str, bool, Build)> {
             false,
             plain(|| {
                 let mut seed = desk();
-                seed.session.reconnecting = true;
+                seed.session.link = ducktape_host::session::Link::Reconnecting;
+                seed
+            }),
+        ),
+        (
+            "desk-disconnected",
+            false,
+            plain(|| {
+                let mut seed = desk();
+                seed.session.link =
+                    ducktape_host::session::Link::Disconnected("this device is offline".into());
                 seed
             }),
         ),

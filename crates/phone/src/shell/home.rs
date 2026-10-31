@@ -13,7 +13,7 @@ use super::stack::{Opened, Tab};
 use ducktape_host::a11y::Control as _;
 use ducktape_host::runtime::notify::{Entry, wall};
 use ducktape_host::runtime::{Prep, RailRow};
-use ducktape_host::session::Shared;
+use ducktape_host::session::{Link, Shared};
 use gpui_kit::component::RoleOverride;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::{
@@ -156,10 +156,12 @@ fn root_header(title: String, caption: String, palette: Palette) -> Div {
 
 pub(super) fn caption(shared: &Shared, on: String, cx: &App) -> String {
     let session = shared.session.read(cx).get();
-    if session.connected && session.reconnecting {
-        format!("{} · reconnecting", session.network)
-    } else if session.connected {
-        on
+    if session.connected {
+        match &session.link {
+            Link::Connected => on,
+            Link::Reconnecting => format!("{} · reconnecting", session.network),
+            Link::Disconnected(_) => format!("{} · disconnected", session.network),
+        }
     } else if session.connecting {
         format!("Connecting to {}…", session.reaching)
     } else if !session.error.is_empty() {

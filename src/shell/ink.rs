@@ -438,8 +438,9 @@ mod tests {
                 ("the focus ring on a filled button", inverted, ink.ink),
                 ("a chosen pane's frame, a switch on", ink.ink, ink.bg),
                 ("the node's dot, in sync", ink.ok, ink.bg),
+                ("the node's dot, reconnecting", ink.muted, ink.bg),
                 (
-                    "the node's dot, not answering; a failed tab",
+                    "the node's dot, disconnected; a failed tab",
                     ink.danger,
                     ink.bg,
                 ),

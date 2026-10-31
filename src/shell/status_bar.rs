@@ -1,20 +1,20 @@
-//! `pulse`, the node's status dot: the bar's breath (`layers::StatusDot`),
-//! the node menu's and the reconnecting footer's (`layers::ToastView`).
+//! `pulse`, the node's status dot as a breath: green while it answers, grey at the same calm
+//! breath while it reconnects, red and quick while disconnected; the bar's (`layers::StatusDot`),
+//! the node menu's and the disconnected footer's (`layers::ToastView`).
 
-/// The node, as a breath (the canvas's `.pulse`): 5px to 11px and back
-/// over 2s, green to its soft tone, while it answers; red, 5px to 9px over
-/// 0.8s while it does not. An 8px dot when motion is off or its window is behind.
 pub(super) fn pulse(
-    ok: bool,
+    link: &ducktape_host::session::Link,
     moving: bool,
     ink: &super::ink::Ink,
     window: &gpui_kit::Window,
     cx: &mut gpui_kit::App,
 ) -> gpui_kit::AnyElement {
+    use ducktape_host::session::Link;
     use gpui_kit::*;
-    let (color, soft, period, big) = match ok {
-        true => (ink.ok, ink.ok_soft, 2000, 11.),
-        false => (ink.danger, ink.danger, 800, 9.),
+    let (color, soft, period, big) = match link {
+        Link::Connected => (ink.ok, ink.ok_soft, 2000, 11.),
+        Link::Reconnecting => (ink.muted, ink.line, 2000, 11.),
+        Link::Disconnected(_) => (ink.danger, ink.danger, 800, 9.),
     };
     let dot = div().rounded_full().flex_shrink_0();
     let well = div()

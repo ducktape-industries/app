@@ -28,6 +28,7 @@ use super::super::{
 };
 use crate::a11y::Control as _;
 use crate::a11y::Named as _;
+use ducktape_host::session::Link;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -450,7 +451,7 @@ struct Bar {
     dark: bool,
     network: String,
     connecting: bool,
-    reconnecting: bool,
+    link: Link,
     height: i64,
     unread: usize,
     unlocked: bool,
@@ -647,10 +648,11 @@ impl Chrome {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> (Stateful<Div>, Option<AnyElement>) {
-        let said = match (bar.connecting, bar.reconnecting) {
+        let said = match (bar.connecting, &bar.link) {
             (true, _) => "Node: switching",
-            (_, true) => "Node: not answering",
-            (false, false) => "Node: in sync",
+            (false, Link::Connected) => "Node: in sync",
+            (false, Link::Reconnecting) => "Node: reconnecting",
+            (false, Link::Disconnected(_)) => "Node: disconnected",
         };
         let open = bar.open == Some(Overlay::Menu(Popover::Node));
         let well = {
@@ -821,7 +823,7 @@ impl Render for Chrome {
                 dark: prefs.dark(),
                 network: session.network.clone(),
                 connecting: session.connecting,
-                reconnecting: session.reconnecting,
+                link: session.link.clone(),
                 height: self.chain.read(cx).height,
                 unread: self.notifications.read(cx).unread(),
                 unlocked: !account.signer_key.is_empty(),

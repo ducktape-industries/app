@@ -1,5 +1,5 @@
-//! The bar at the window's foot, launcher and desk alike: the node not
-//! answering (until it does) and a passing toast. A cached layer of its
+//! The bar at the window's foot, launcher and desk alike: the node
+//! disconnected (until it answers) and a passing toast. A cached layer of its
 //! own over `Toast`, `Session` and `Prefs`, laid over the whole window and
 //! transparent to the pointer outside its boxes (no `occlude`, no listener
 //! outside them); the root draws it deferred over an open menu, as it
@@ -10,6 +10,7 @@ use super::super::entities::{Entities, Observed, Prefs, Screen, Session, Slice, 
 use super::super::ink::{Ink, Kind, Press, button, sans, tall};
 use super::super::status_bar::pulse;
 use crate::a11y::Named as _;
+use ducktape_host::session::Link;
 use gpui_kit::*;
 
 pub(in crate::shell) struct ToastView {
@@ -35,18 +36,23 @@ impl ToastView {
 impl Render for ToastView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::perf::count(crate::perf::Key::Window(self.key), "renders.toast", 1);
-        let (reconnecting, network) = {
+        let (link, network) = {
             let session = self.session.read(cx).get();
-            (session.reconnecting, session.network.clone())
+            (session.link.clone(), session.network.clone())
         };
         let (dark, motion) = {
             let prefs = self.prefs.read(cx).get();
             (prefs.dark(), prefs.motion)
         };
-        let lost = reconnecting && *self.screen.read(cx).get() != Screen::Connect;
+        let shown = *self.screen.read(cx).get() != Screen::Connect;
+        let why = match link {
+            Link::Disconnected(why) if shown => Some(why),
+            _ => None,
+        };
         let toast = self.toast.read(cx).get().clone();
         let layer = div().absolute().inset_0().size_full();
-        if !lost && toast.is_empty() {
+        let quiet = why.is_none() && toast.is_empty();
+        if quiet {
             return layer;
         }
         let ink = Ink::of(dark);
@@ -68,14 +74,14 @@ impl Render for ToastView {
                 .shadow_lg()
         };
         let text = |said: String| sans(400, 14.).flex_1().min_w_0().child(said);
-        let lost = lost.then(|| {
-            let said = format!("{} isn't answering. What you write stays here.", network);
+        let lost = why.map(|why| {
+            let said = format!("{network} is disconnected: {why}. What you write stays here.");
             crate::a11y::live(
-                bar("reconnecting").role_named_by_id(Role::Status),
+                bar("disconnected").role_named_by_id(Role::Status),
                 gpui_kit::accesskit::Live::Polite,
                 said.clone(),
             )
-            .child(pulse(false, motion, &ink, window, cx))
+            .child(pulse(&Link::Disconnected(why), motion, &ink, window, cx))
             .child(text(said))
             .child(button(
                 "reconnect",

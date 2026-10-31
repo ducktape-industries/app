@@ -30,7 +30,7 @@ pub use founding::{
 pub use hand::Hand;
 #[cfg(any(test, feature = "test-support"))]
 pub use node::{HeadsSource, StatusSource};
-pub use node::{Session, SessionEvent, SessionState};
+pub use node::{Link, Session, SessionEvent, SessionState};
 pub use notifications::{Notifications, permission};
 pub use prefs::{DYNAMIC_TYPE_BODY, Prefs, TextSize, text_scale};
 pub use rail::{Opening, Rail};
@@ -308,9 +308,12 @@ pub mod tests {
         }
 
         pub fn lose(&self) {
-            let lost = noded_client::Error::Transport("the socket closed".into());
+            self.fail(noded_client::Error::Transport("the socket closed".into()));
+        }
+
+        pub fn fail(&self, error: noded_client::Error) {
             if let Some(feed) = self.feed.borrow().as_ref() {
-                let _ = feed.unbounded_send(Err(lost));
+                let _ = feed.unbounded_send(Err(error));
             }
         }
 

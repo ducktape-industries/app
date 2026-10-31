@@ -8,7 +8,7 @@
 //! already reached (`Session::seed_connected`); the take-up itself is
 //! `Account::take_up`'s row in account_tests.rs and the kit's.
 use super::tests::{Heads, heads, notifies, session, source, status};
-use super::{AccountStep, Screen, Session, SessionEvent, SessionState};
+use super::{AccountStep, Link, Screen, Session, SessionEvent, SessionState};
 use crate::backend::NodeStatus;
 use gpui_kit::{Entity, Subscription, TestAppContext};
 use std::cell::{Cell, RefCell};
@@ -222,13 +222,17 @@ fn a_lost_node_reads_answering_at_its_next_head_which_asks_its_status(cx: &mut T
     heads.lose();
     cx.run_until_parked();
     let lost = state(&session, cx);
-    assert!(lost.reconnecting, "a lost socket left the node answering");
+    assert_eq!(
+        lost.link,
+        Link::Reconnecting,
+        "a lost socket read other than reconnecting"
+    );
     assert!(lost.connected, "a lost node is still the node in hand");
     assert_eq!(asked.get(), 0, "the loss asked a status");
     heads.send(8);
     cx.run_until_parked();
     assert!(
-        !state(&session, cx).reconnecting,
+        state(&session, cx).link == Link::Connected,
         "a head did not read the node back"
     );
     assert_eq!(asked.get(), 1, "the head after a loss asked no status");
@@ -401,7 +405,7 @@ fn a_saved_network_lands_on_the_desk_before_its_node_answers(cx: &mut TestAppCon
     );
     cx.run_until_parked();
     let confirmed = state(&session, cx);
-    assert!(confirmed.connected && !confirmed.connecting && !confirmed.reconnecting);
+    assert!(confirmed.connected && !confirmed.connecting && confirmed.link == Link::Connected);
     assert_eq!(
         chain(&session, cx).read_with(cx, |chain, _| chain.height),
         7
@@ -436,7 +440,10 @@ fn a_saved_network_whose_node_does_not_answer_stays_on_the_desk(cx: &mut TestApp
     });
     cx.run_until_parked();
     let lost = state(&session, cx);
-    assert!(lost.connected && lost.reconnecting, "{lost:?}");
+    assert!(
+        lost.connected && lost.link == Link::Reconnecting,
+        "{lost:?}"
+    );
     assert!(
         lost.error.is_empty(),
         "a saved network's miss was said as a failure"
@@ -445,7 +452,7 @@ fn a_saved_network_whose_node_does_not_answer_stays_on_the_desk(cx: &mut TestApp
     heads.send(7);
     cx.run_until_parked();
     assert!(
-        !state(&session, cx).reconnecting,
+        state(&session, cx).link == Link::Connected,
         "a head did not read the node answering"
     );
     assert_eq!(asked.get(), 2, "the head asked no status to confirm");
@@ -476,7 +483,7 @@ fn a_saved_node_on_another_contract_is_left_saying_so(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     let left = state(&session, cx);
-    assert!(!left.connected && !left.reconnecting, "{left:?}");
+    assert!(!left.connected && left.link == Link::Connected, "{left:?}");
     assert!(
         left.error
             .starts_with("testkit (127.0.0.1:16): this node speaks contract"),
@@ -502,7 +509,7 @@ fn a_node_that_moves_to_another_contract_is_left_saying_so(cx: &mut TestAppConte
     heads.send(8);
     cx.run_until_parked();
     let left = state(&session, cx);
-    assert!(!left.connected && !left.reconnecting, "{left:?}");
+    assert!(!left.connected && left.link == Link::Connected, "{left:?}");
     assert!(
         left.error.contains("this node speaks contract"),
         "{}",
@@ -666,12 +673,13 @@ fn a_heads_socket_that_ends_reads_the_node_lost_until_retry_opens_it_again(
     heads.send(7);
     cx.run_until_parked();
     assert_eq!(height(&session, cx), 7, "a head moved no height");
-    assert!(!state(&session, cx).reconnecting);
+    assert_eq!(state(&session, cx).link, Link::Connected);
     heads.cut();
     cx.run_until_parked();
-    assert!(
-        state(&session, cx).reconnecting,
-        "a socket that ended left the node answering"
+    assert_eq!(
+        state(&session, cx).link,
+        Link::Disconnected("it stopped answering".into()),
+        "a socket that ended is not reached for again until Retry"
     );
     assert_eq!(asked.get(), 0, "the loss asked a status");
     session.update(cx, |session, cx| session.poll_now(cx));
@@ -685,7 +693,7 @@ fn a_heads_socket_that_ends_reads_the_node_lost_until_retry_opens_it_again(
     heads.send(9);
     cx.run_until_parked();
     let back = state(&session, cx);
-    assert!(back.connected && !back.reconnecting, "{back:?}");
+    assert!(back.connected && back.link == Link::Connected, "{back:?}");
     assert_eq!(height(&session, cx), 9);
 }
 
@@ -699,8 +707,66 @@ fn a_status_that_fails_while_heads_arrive_leaves_the_node_answering(cx: &mut Tes
         cx.run_until_parked();
     }
     assert!(
-        !state(&session, cx).reconnecting,
+        state(&session, cx).link == Link::Connected,
         "a status read judged the node lost while its heads came"
     );
     assert_eq!(height(&session, cx), 8);
+}
+
+#[gpui_kit::test]
+fn a_restart_a_refused_connection_and_a_proxys_502_read_reconnecting(cx: &mut TestAppContext) {
+    let (session, _, heads) = following(|_| Ok(testnet(7)), cx);
+    heads.send(7);
+    cx.run_until_parked();
+    let away = [
+        noded_client::Error::Transport("the heads socket closed".into()),
+        noded_client::Error::Unreachable("connection refused".into()),
+        noded_client::Error::Failed {
+            status: 502,
+            sentence: noded_client::NOT_A_NODE.into(),
+        },
+    ];
+    for error in away {
+        let said = error.to_string();
+        heads.fail(error);
+        cx.run_until_parked();
+        assert_eq!(state(&session, cx).link, Link::Reconnecting, "{said}");
+        heads.send(8);
+        cx.run_until_parked();
+        assert_eq!(
+            state(&session, cx).link,
+            Link::Connected,
+            "a head after {said}"
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn a_node_that_refuses_this_app_or_a_device_offline_reads_disconnected(cx: &mut TestAppContext) {
+    let (session, _, heads) = following(|_| Ok(testnet(7)), cx);
+    heads.send(7);
+    cx.run_until_parked();
+    heads.fail(noded_client::Error::Failed {
+        status: 403,
+        sentence: "forbidden".into(),
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        state(&session, cx).link,
+        Link::Disconnected("node answered 403: forbidden".into())
+    );
+    heads.send(8);
+    cx.run_until_parked();
+    assert_eq!(state(&session, cx).link, Link::Connected);
+    heads.fail(noded_client::Error::Offline("dns error".into()));
+    cx.run_until_parked();
+    let offline = Link::Disconnected("this device is offline".into());
+    assert_eq!(state(&session, cx).link, offline);
+    assert!(
+        state(&session, cx).connected,
+        "offline left the network in hand"
+    );
+    heads.cut();
+    cx.run_until_parked();
+    assert_eq!(state(&session, cx).link, offline, "its end lost why");
 }
