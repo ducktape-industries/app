@@ -4736,7 +4736,7 @@ dependencies = [
 [[package]]
 name = "gpui-kit"
 version = "0.7.3"
-source = "git+duck://duckpond-725bcad1/forge/gpui-pre?rev=88dcacbec51220290227ad2e95240a259660798c#88dcacbec51220290227ad2e95240a259660798c"
+source = "git+duck://duckpond-725bcad1/forge/gpui-pre?rev=1b35e3f1383943cb5531d60a28ed11cc18106a06#1b35e3f1383943cb5531d60a28ed11cc18106a06"
 dependencies = [
  "gpui-base",
  "gpui-component",
@@ -4767,7 +4767,7 @@ dependencies = [
 [[package]]
 name = "gpui-pre"
 version = "0.3.9"
-source = "git+duck://duckpond-725bcad1/forge/gpui-pre?rev=88dcacbec51220290227ad2e95240a259660798c#88dcacbec51220290227ad2e95240a259660798c"
+source = "git+duck://duckpond-725bcad1/forge/gpui-pre?rev=1b35e3f1383943cb5531d60a28ed11cc18106a06#1b35e3f1383943cb5531d60a28ed11cc18106a06"
 dependencies = [
  "accesskit 0.25.1",
  "anyhow",
@@ -4921,7 +4921,7 @@ dependencies = [
 [[package]]
 name = "gpui-pre-linux"
 version = "0.3.9"
-source = "git+duck://duckpond-725bcad1/forge/gpui-pre?rev=88dcacbec51220290227ad2e95240a259660798c#88dcacbec51220290227ad2e95240a259660798c"
+source = "git+duck://duckpond-725bcad1/forge/gpui-pre?rev=1b35e3f1383943cb5531d60a28ed11cc18106a06#1b35e3f1383943cb5531d60a28ed11cc18106a06"
 dependencies = [
  "accesskit 0.25.1",
  "accesskit_unix 0.24.0",
@@ -5016,7 +5016,7 @@ dependencies = [
 [[package]]
 name = "gpui-pre-mobile"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/gpui-pre?rev=88dcacbec51220290227ad2e95240a259660798c#88dcacbec51220290227ad2e95240a259660798c"
+source = "git+duck://duckpond-725bcad1/forge/gpui-pre?rev=1b35e3f1383943cb5531d60a28ed11cc18106a06#1b35e3f1383943cb5531d60a28ed11cc18106a06"
 dependencies = [
  "accesskit_android",
  "android-activity",
@@ -5125,7 +5125,7 @@ dependencies = [
 [[package]]
 name = "gpui-pre-scheduler"
 version = "0.3.9"
-source = "git+duck://duckpond-725bcad1/forge/gpui-pre?rev=88dcacbec51220290227ad2e95240a259660798c#88dcacbec51220290227ad2e95240a259660798c"
+source = "git+duck://duckpond-725bcad1/forge/gpui-pre?rev=1b35e3f1383943cb5531d60a28ed11cc18106a06#1b35e3f1383943cb5531d60a28ed11cc18106a06"
 dependencies = [
  "async-task",
  "backtrace",
@@ -5175,7 +5175,7 @@ dependencies = [
 [[package]]
 name = "gpui-pre-web"
 version = "0.3.9"
-source = "git+duck://duckpond-725bcad1/forge/gpui-pre?rev=88dcacbec51220290227ad2e95240a259660798c#88dcacbec51220290227ad2e95240a259660798c"
+source = "git+duck://duckpond-725bcad1/forge/gpui-pre?rev=1b35e3f1383943cb5531d60a28ed11cc18106a06#1b35e3f1383943cb5531d60a28ed11cc18106a06"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -5204,7 +5204,7 @@ dependencies = [
 [[package]]
 name = "gpui-pre-wgpu"
 version = "0.3.9"
-source = "git+duck://duckpond-725bcad1/forge/gpui-pre?rev=88dcacbec51220290227ad2e95240a259660798c#88dcacbec51220290227ad2e95240a259660798c"
+source = "git+duck://duckpond-725bcad1/forge/gpui-pre?rev=1b35e3f1383943cb5531d60a28ed11cc18106a06#1b35e3f1383943cb5531d60a28ed11cc18106a06"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -13675,7 +13675,7 @@ dependencies = [
 [[package]]
 name = "zed-xim"
 version = "0.4.0-zed"
-source = "git+duck://duckpond-725bcad1/forge/gpui-pre?rev=88dcacbec51220290227ad2e95240a259660798c#88dcacbec51220290227ad2e95240a259660798c"
+source = "git+duck://duckpond-725bcad1/forge/gpui-pre?rev=1b35e3f1383943cb5531d60a28ed11cc18106a06#1b35e3f1383943cb5531d60a28ed11cc18106a06"
 dependencies = [
  "ahash",
  "hashbrown 0.14.5",
