@@ -56,6 +56,8 @@ mod page;
 #[cfg(feature = "cef")]
 mod scheme;
 mod served;
+#[cfg(feature = "cef")]
+mod socket;
 mod state;
 #[cfg(feature = "cef")]
 mod zoom;
@@ -71,7 +73,7 @@ pub use page::Page;
 #[cfg(feature = "cef")]
 pub use scheme::serve;
 pub use served::{Answer, Network, SCHEME, Served};
-pub use state::{Leave, Loaded, NewWindow, PageState};
+pub use state::{Heard, Leave, Loaded, NewWindow, PageState, SocketHeard};
 
 #[cfg(feature = "cef")]
 pub fn color_scheme(dark: bool) {

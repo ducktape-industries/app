@@ -81,8 +81,11 @@ struct Piece {
     revision: u64,
     on_state: std::rc::Rc<std::cell::Cell<Option<u32>>>,
     on_open: std::rc::Rc<std::cell::Cell<Option<u32>>>,
+    on_socket: std::rc::Rc<std::cell::Cell<Option<u32>>>,
+    serves: Vec<String>,
     height: std::rc::Rc<std::cell::Cell<Option<u32>>>,
     _state: Subscription,
+    _sockets: Subscription,
     _leave: Subscription,
     _new_window: Subscription,
     _follow: Option<(crate::runtime::artifact::Following, gpui_kit::Task<()>)>,
@@ -120,6 +123,8 @@ impl ViewTree {
             commands,
             on_state,
             on_open,
+            serves,
+            on_socket,
             ..
         } = node
         else {
@@ -129,6 +134,11 @@ impl ViewTree {
         {
             let piece = self.page(node, url, *on_state, false, window, cx);
             piece.on_open.set(*on_open);
+            piece.on_socket.set(*on_socket);
+            if piece.serves != *serves {
+                piece.serves.clone_from(serves);
+                piece.page.update(cx, |page, _| page.serve(serves.clone()));
+            }
             let takes_new_windows = on_open.is_some();
             piece
                 .page
@@ -143,9 +153,11 @@ impl ViewTree {
                             wire::WebCommand::Forward => page.forward(),
                             wire::WebCommand::Reload => page.reload(),
                             wire::WebCommand::Stop => page.stop(),
-                            wire::WebCommand::SocketAccept(_)
-                            | wire::WebCommand::SocketSend { .. }
-                            | wire::WebCommand::SocketClose(_) => {}
+                            wire::WebCommand::SocketAccept(socket) => page.accept(*socket),
+                            wire::WebCommand::SocketSend { socket, text } => {
+                                page.send(*socket, text)
+                            }
+                            wire::WebCommand::SocketClose(socket) => page.close(*socket),
                         }
                     }
                 });
@@ -161,7 +173,9 @@ impl ViewTree {
                     .into_any_element();
             }
         }
-        let _ = (window, style, revision, commands, on_state, on_open);
+        let _ = (
+            window, style, revision, commands, on_state, on_open, serves, on_socket,
+        );
         link_line(id, url, self.author_of(&native_id(id)), cx)
     }
 
@@ -337,6 +351,23 @@ fn open(
             }
         },
     );
+    let on_socket = std::rc::Rc::new(std::cell::Cell::new(None));
+    let socket_route = on_socket.clone();
+    let sockets = cx.subscribe(&page, move |_, _, heard: &ducktape_web::SocketHeard, cx| {
+        let Some(handler) = socket_route.get() else {
+            return;
+        };
+        let event = match &heard.heard {
+            ducktape_web::Heard::Opened(url) => wire::SocketEvent::Opened { url: url.clone() },
+            ducktape_web::Heard::Text(text) => wire::SocketEvent::Text(text.clone()),
+            ducktape_web::Heard::Closed => wire::SocketEvent::Closed,
+        };
+        cx.emit(wire::Event::WebSocket {
+            handler,
+            socket: heard.socket,
+            event,
+        });
+    });
     let leave = cx.subscribe(&page, |_, _, leave: &ducktape_web::Leave, cx| {
         cx.emit(Opened(leave.0.clone()))
     });
@@ -357,8 +388,11 @@ fn open(
         revision: 0,
         on_state: route,
         on_open: opens,
+        on_socket,
+        serves: Vec::new(),
         height,
         _state: state,
+        _sockets: sockets,
         _leave: leave,
         _new_window: new_window,
         _follow: follow,

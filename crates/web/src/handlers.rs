@@ -32,7 +32,10 @@ pub(crate) fn initialize(sandbox: bool, root: &Path) -> bool {
         windowless_rendering_enabled: 1,
         external_message_pump: 1,
         root_cache_path: root.to_string_lossy().as_ref().into(),
-        log_severity: LogSeverity::WARNING,
+        log_severity: match std::env::var_os("DUCKTAPE_WEB_CONSOLE") {
+            Some(_) => LogSeverity::INFO,
+            None => LogSeverity::WARNING,
+        },
         // a SIGTERM is the app's: CEF's own handler exits before teardown
         disable_signal_handlers: 1,
         #[cfg(target_os = "macos")]
@@ -130,12 +133,13 @@ pub(crate) fn create(shared: &Rc<Shared>, url: &str, context: Option<RequestCont
         shared.clone(),
     );
     let mut context = context;
+    let mut extra_info = crate::socket::extra_info(&shared.serves.borrow());
     browser_host_create_browser(
         Some(&window_info),
         Some(&mut client),
         Some(&url.into()),
         Some(&settings),
-        None,
+        extra_info.as_mut(),
         context.as_mut(),
     ) == 1
 }
@@ -308,6 +312,13 @@ wrap_render_handler! {
             let length = width as usize * height as usize * 4;
             // SAFETY: CEF passes a width x height BGRA buffer, valid for this call
             let bytes = unsafe { std::slice::from_raw_parts(buffer, length) }.to_vec();
+            if type_ != PaintElementType::POPUP
+                && let Some(dir) = std::env::var_os("DUCKTAPE_WEB_DUMP")
+            {
+                let dir = std::path::PathBuf::from(dir);
+                let _ = std::fs::write(dir.join("frame.bgra"), &bytes);
+                let _ = std::fs::write(dir.join("frame.size"), format!("{width}x{height}"));
+            }
             let Some(pixels) = image::ImageBuffer::from_raw(width as u32, height as u32, bytes) else {
                 return;
             };
@@ -390,11 +401,17 @@ wrap_life_span_handler! {
         }
 
         fn on_after_created(&self, browser: Option<&mut Browser>) {
-            *self.shared.browser.borrow_mut() = browser.map(|browser| browser.clone());
             if self.shared.closing.get() {
+                *self.shared.browser.borrow_mut() = browser.map(|browser| browser.clone());
                 if let Some(host) = self.shared.host() {
                     host.close_browser(1);
                 }
+                return;
+            }
+            if let Some(browser) = browser {
+                self.shared.arrived(browser.clone());
+            }
+            if self.shared.browser.borrow().is_none() {
                 return;
             }
             if let (Some(dark), Some(host)) = (crate::dark(), self.shared.host()) {
@@ -407,8 +424,8 @@ wrap_life_span_handler! {
             self.shared.dirty.set(true);
         }
 
-        fn on_before_close(&self, _browser: Option<&mut Browser>) {
-            self.shared.closed.set(true);
+        fn on_before_close(&self, browser: Option<&mut Browser>) {
+            self.shared.ended(browser.map(|browser| &*browser));
         }
     }
 }
@@ -724,7 +741,7 @@ wrap_client! {
     impl Client {
         fn on_process_message_received(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             _frame: Option<&mut Frame>,
             _source_process: ProcessId,
             message: Option<&mut ProcessMessage>,
@@ -732,7 +749,14 @@ wrap_client! {
             let Some(message) = message else {
                 return 0;
             };
-            if CefString::from(&message.name()).to_string() != crate::scheme::HEIGHT {
+            let name = CefString::from(&message.name()).to_string();
+            if name == crate::socket::MESSAGE {
+                if self.shared.current(browser.map(|browser| &*browser)) {
+                    self.shared.heard(crate::socket::received(message));
+                }
+                return 1;
+            }
+            if name != crate::scheme::HEIGHT {
                 return 0;
             }
             let Some(arguments) = message.argument_list() else {

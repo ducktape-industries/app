@@ -187,15 +187,41 @@ wrap_render_process_handler! {
     struct PageScript;
 
     impl RenderProcessHandler {
+        fn on_browser_created(
+            &self,
+            browser: Option<&mut Browser>,
+            extra_info: Option<&mut DictionaryValue>,
+        ) {
+            crate::socket::remember(browser, extra_info);
+        }
+
+        fn on_browser_destroyed(&self, browser: Option<&mut Browser>) {
+            crate::socket::forget(browser);
+        }
+
+        fn on_context_released(
+            &self,
+            browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            _context: Option<&mut V8Context>,
+        ) {
+            if let (Some(browser), Some(frame)) = (browser, frame) {
+                crate::socket::released(browser, frame);
+            }
+        }
+
         fn on_context_created(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             frame: Option<&mut Frame>,
             context: Option<&mut V8Context>,
         ) {
             let (Some(frame), Some(context)) = (frame, context) else {
                 return;
             };
+            if let Some(browser) = browser {
+                crate::socket::created(browser, frame, context);
+            }
             let address = CefString::from(&frame.url()).to_string();
             if frame.is_main() != 1 || !address.starts_with("duck://") {
                 return;

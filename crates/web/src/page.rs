@@ -60,9 +60,108 @@ pub(crate) struct Shared {
     /// The page's accessibility tree, while the app's accessibility is on.
     pub(crate) a11y: crate::a11y::Accessibility,
     pub(crate) fenced: bool,
+    pub(crate) serves: RefCell<Vec<String>>,
+    sockets: RefCell<Vec<crate::SocketHeard>>,
+    bridge: RefCell<crate::socket::Bridge>,
+    /// The served prefixes and address the browser was asked for with.
+    asked: RefCell<(Vec<String>, String)>,
+    /// Browsers given up for a new one (their serves changed): closing,
+    /// and nothing they say is the page's any more.
+    retired: RefCell<Vec<std::os::raw::c_int>>,
 }
 
 impl Shared {
+    pub(crate) fn heard(&self, received: Option<crate::socket::Received>) {
+        use crate::socket::Received;
+        let heard = match received {
+            Some(Received::One {
+                token,
+                socket,
+                heard,
+            }) => (self.bridge.borrow_mut().heard(token, socket, heard))
+                .into_iter()
+                .collect(),
+            Some(Received::Gone(token)) => self.bridge.borrow_mut().gone(&token),
+            Some(Received::Context) => self.bridge.borrow_mut().began(),
+            None => Vec::new(),
+        };
+        self.sockets.borrow_mut().extend(heard);
+        self.dirty.set(true);
+    }
+
+    /// Whether `browser` is the page's own, not one given up for a new one.
+    pub(crate) fn current(&self, browser: Option<&cef::Browser>) -> bool {
+        let id = browser.map(|browser| browser.identifier());
+        !id.is_some_and(|id| self.retired.borrow().contains(&id))
+    }
+
+    /// `browser` came: the page's, unless the serves changed while it was
+    /// being made, when it is given up for one made with them.
+    pub(crate) fn arrived(&self, browser: cef::Browser) {
+        let asked = self.asked.borrow().clone();
+        if asked.0 != *self.serves.borrow() {
+            self.remake(browser, asked.1);
+            return;
+        }
+        *self.browser.borrow_mut() = Some(browser);
+    }
+
+    /// `browser` closed: the page's own closing closes the page.
+    pub(crate) fn ended(&self, browser: Option<&cef::Browser>) {
+        let id = browser.map(|browser| browser.identifier());
+        let mut retired = self.retired.borrow_mut();
+        if let Some(at) = id.and_then(|id| retired.iter().position(|old| *old == id)) {
+            retired.remove(at);
+            return;
+        }
+        self.closed.set(true);
+    }
+
+    /// Gives `browser` up for a new one made with the page's served prefixes
+    /// now, opening the address asked for since or else `address`: a
+    /// renderer only ever learns its browser's list as it is made, so a
+    /// changed list is a new browser, never a told one. Its sockets close.
+    fn remake(&self, browser: cef::Browser, address: String) {
+        self.retired.borrow_mut().push(browser.identifier());
+        let address = if address.is_empty() {
+            self.asked.borrow().1.clone()
+        } else {
+            address
+        };
+        let mut pending = self.pending.borrow_mut();
+        if pending.is_none() && !address.is_empty() {
+            *pending = Some(address);
+        }
+        drop(pending);
+        self.made.set(false);
+        let closed = self.bridge.borrow_mut().began();
+        self.sockets.borrow_mut().extend(closed);
+        if let Some(host) = browser.host() {
+            host.close_browser(1);
+        }
+        self.dirty.set(true);
+    }
+
+    /// Runs `function` on the socket the page knows as `socket`, in its own
+    /// document, if it is still open there.
+    fn command(&self, function: &str, socket: u32, text: Option<&str>, closing: bool) {
+        let to = if closing {
+            self.bridge.borrow_mut().close(socket)
+        } else {
+            self.bridge.borrow().to(socket)
+        };
+        if let Some((token, own)) = to {
+            self.run(&crate::socket::call(function, &token, own, text));
+        }
+    }
+
+    fn run(&self, code: &str) {
+        let frame = self.browser.borrow().as_ref().and_then(|b| b.main_frame());
+        if let Some(frame) = frame {
+            frame.execute_java_script(Some(&code.into()), None, 0);
+        }
+    }
+
     pub(crate) fn host(&self) -> Option<cef::BrowserHost> {
         self.browser.borrow().as_ref()?.host()
     }
@@ -130,6 +229,7 @@ impl Shared {
         let Some(url) = pending() else {
             return;
         };
+        *self.asked.borrow_mut() = (self.serves.borrow().clone(), url.clone());
         self.made.set(crate::handlers::create(
             self,
             &url,
@@ -263,6 +363,8 @@ impl EventEmitter<Leave> for Page {}
 
 impl EventEmitter<NewWindow> for Page {}
 
+impl EventEmitter<crate::SocketHeard> for Page {}
+
 impl Page {
     /// A page opening `url`, its cookies and cache in `profile`. Every
     /// profile directory sits in one parent, CEF's root cache, which the
@@ -295,6 +397,11 @@ impl Page {
             downloads: RefCell::default(),
             a11y: Default::default(),
             fenced: crate::scheme::ours(url),
+            serves: RefCell::default(),
+            sockets: RefCell::default(),
+            bridge: RefCell::default(),
+            asked: RefCell::default(),
+            retired: RefCell::default(),
         });
         if unavailable.is_none() {
             crate::register(cx.weak_entity(), shared.clone());
@@ -376,6 +483,37 @@ impl Page {
             }
         }
         cx.notify();
+    }
+
+    /// The WebSocket addresses this page's owner serves, by prefix: a
+    /// socket the page opens to one is the owner's, not the network's. A
+    /// change after the page's browser was made makes it a new browser with
+    /// the new list, at the address asked for next or else the one it is at,
+    /// and closes the sockets the old one had.
+    pub fn serve(&mut self, prefixes: Vec<String>) {
+        if *self.shared.serves.borrow() == prefixes {
+            return;
+        }
+        *self.shared.serves.borrow_mut() = prefixes;
+        let browser = self.shared.browser.borrow_mut().take();
+        if let Some(browser) = browser {
+            let address = (browser.main_frame())
+                .map(|frame| cef::CefString::from(&frame.url()).to_string())
+                .unwrap_or_default();
+            self.shared.remake(browser, address);
+        }
+    }
+
+    pub fn accept(&self, socket: u32) {
+        self.shared.command("accept", socket, None, false);
+    }
+
+    pub fn send(&self, socket: u32, text: &str) {
+        self.shared.command("message", socket, Some(text), false);
+    }
+
+    pub fn close(&self, socket: u32) {
+        self.shared.command("close", socket, None, true);
     }
 
     pub fn back(&self) {
@@ -467,6 +605,10 @@ impl Page {
         let leave = self.shared.leave.borrow_mut().take();
         if let Some(url) = leave {
             cx.emit(Leave(url));
+        }
+        let sockets = std::mem::take(&mut *self.shared.sockets.borrow_mut());
+        for heard in sockets {
+            cx.emit(heard);
         }
         let saved = self.shared.downloads.borrow_mut().take_saved();
         for path in saved {

@@ -135,6 +135,7 @@ pub struct Page {
 impl EventEmitter<PageState> for Page {}
 impl EventEmitter<Leave> for Page {}
 impl EventEmitter<NewWindow> for Page {}
+impl EventEmitter<crate::SocketHeard> for Page {}
 
 impl Page {
     pub fn new(url: &str, _profile: PathBuf, _window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -215,6 +216,14 @@ impl Page {
             engine.new_windows_out(self.id, out);
         }
     }
+
+    pub fn serve(&mut self, _prefixes: Vec<String>) {}
+
+    pub fn accept(&self, _socket: u32) {}
+
+    pub fn send(&self, _socket: u32, _text: &str) {}
+
+    pub fn close(&self, _socket: u32) {}
 
     fn heard(&mut self, told: Told, cx: &mut Context<Self>) {
         match told {
