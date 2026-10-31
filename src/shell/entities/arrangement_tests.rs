@@ -191,17 +191,17 @@ fn a_restart_opens_the_windows_it_quit_with(cx_a: &mut TestAppContext, cx_b: &mu
 }
 
 #[gpui_kit::test]
-fn canvases_popped_out_come_back_after_a_restart(
+fn artifact_windows_popped_out_come_back_after_a_restart(
     cx_a: &mut TestAppContext,
     cx_b: &mut TestAppContext,
 ) {
-    const CANVASES: &str = "canvases#0d0d0d0d";
-    let canvas = crate::ui::layout::CANVAS;
+    const ARTIFACTS: &str = "artifacts#0d0d0d0d";
+    let artifact = crate::ui::layout::ARTIFACT;
     let links = [
         "duck://testkit-0a1b2c3d/files/shared/design/system.html",
         "duck://testkit-0a1b2c3d/files/shared/design/chat.html",
     ];
-    let (before, console) = launched(CANVASES, cx_a);
+    let (before, console) = launched(ARTIFACTS, cx_a);
     let desk = desk_of(&before, console, cx_a);
     desk.update(cx_a, |desk, cx| {
         desk.resize(DESK, cx);
@@ -211,7 +211,7 @@ fn canvases_popped_out_come_back_after_a_restart(
         let beside = Some(desk.clone());
         before
             .windows
-            .update(cx_a, |windows, cx| windows.open_canvas(beside, link, cx));
+            .update(cx_a, |windows, cx| windows.open_artifact(beside, link, cx));
         cx_a.run_until_parked();
         before
             .windows
@@ -238,7 +238,7 @@ fn canvases_popped_out_come_back_after_a_restart(
     };
     let mut both: Vec<_> = links
         .iter()
-        .map(|link| vec![(canvas, Some((*link).to_owned()))])
+        .map(|link| vec![(artifact, Some((*link).to_owned()))])
         .collect();
     both.sort();
     assert_eq!(popped(&before, console, cx_a), both);
@@ -250,11 +250,11 @@ fn canvases_popped_out_come_back_after_a_restart(
     }
     close(&before, console, cx_a);
 
-    let (after, console) = launched(CANVASES, cx_b);
+    let (after, console) = launched(ARTIFACTS, cx_b);
     assert_eq!(
         popped(&after, console, cx_b),
         both,
-        "both canvases came back"
+        "both artifact windows came back"
     );
 }
 

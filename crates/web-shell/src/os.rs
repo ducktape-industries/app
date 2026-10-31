@@ -1,6 +1,7 @@
 //! The browser's services: kept files in IndexedDB, a WebCrypto device key, the page's banners, its file dialogs, its
 //! passkey touch, and a throwaway key that signs queries.
 
+mod artifacts;
 mod banners;
 pub mod disk;
 mod files;
@@ -9,8 +10,8 @@ mod passkeys;
 
 pub use banners::{ask_on_first_gesture, hear, permission};
 use ducktape_host::contract::{
-    Banners, Dirs, Files, KeyLevel, KeyRefusal, KeyStorage, Limits, MintInvite, OsFacts,
-    OsServices, Passkeys, Preload, Secrets,
+    ArtifactFrames, Artifacts, Banners, Dirs, Files, KeyLevel, KeyRefusal, KeyStorage, Limits,
+    MintInvite, OsFacts, OsServices, Passkeys, Preload, Secrets,
 };
 use ducktape_host::runtime::Answered;
 use std::path::PathBuf;
@@ -114,6 +115,14 @@ impl OsServices for WebOs {
     }
     fn files(&self) -> Option<&dyn Files> {
         Some(&files::WebFiles)
+    }
+
+    fn artifacts(&self) -> Option<&dyn Artifacts> {
+        touch_is_the_primary_pointer().then_some(&artifacts::WebArtifacts as &dyn Artifacts)
+    }
+
+    fn artifact_frames(&self) -> Option<&dyn ArtifactFrames> {
+        (!touch_is_the_primary_pointer()).then_some(&artifacts::WebArtifacts as &dyn ArtifactFrames)
     }
 
     fn passkeys(&self) -> Option<&dyn Passkeys> {

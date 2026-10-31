@@ -1,4 +1,4 @@
-//! What the Canvas window's files show: the pages this window opened, and the folder of the
+//! What the Artifact window's files show: the pages this window opened, and the folder of the
 //! page it opened first as a tree, each folder listed a page at a time once it is opened.
 
 use ducktape_host::runtime::artifact::{Entry, Listed};

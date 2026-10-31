@@ -116,7 +116,7 @@ fn index(rows: &[RailRow], open: &[Listed], closed: &[String]) -> Vec<Entry> {
             layout::EMPTY => "New window",
             layout::HELP => "Help",
             layout::MEMORY => "Memory",
-            layout::CANVAS => "Canvas",
+            layout::ARTIFACT => "Artifact",
             program => crate::runtime::named(program),
         };
         entries.push(Entry {
@@ -171,7 +171,7 @@ impl Entry {
             (Row::Program(program), _) => format!("rail/{}", crate::runtime::slug(program)),
             (Row::Window(instance), layout::HELP) => format!("rail-help/{instance}"),
             (Row::Window(instance), layout::MEMORY) => format!("rail-memory/{instance}"),
-            (Row::Window(instance), layout::CANVAS) => format!("rail-canvas/{instance}"),
+            (Row::Window(instance), layout::ARTIFACT) => format!("rail-artifact/{instance}"),
             (Row::Window(instance), layout::EMPTY) => format!("rail-new/{instance}"),
             (Row::Window(instance), program) => {
                 format!("rail/{}/{instance}", crate::runtime::slug(program))

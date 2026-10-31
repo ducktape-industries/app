@@ -132,6 +132,10 @@ pub trait OsServices: Send + Sync + 'static {
     fn artifacts(&self) -> Option<&dyn Artifacts> {
         None
     }
+    /// The shell's own frames for an artifact page in a pane, where the host draws no page itself (a browser).
+    fn artifact_frames(&self) -> Option<&dyn ArtifactFrames> {
+        None
+    }
     /// The shell's passkey touch; `None`, the default, where it runs none.
     fn passkeys(&self) -> Option<&dyn Passkeys> {
         None
@@ -207,6 +211,20 @@ pub trait Files: Send + Sync {
 pub trait Artifacts: Send + Sync {
     /// Shows the page at `address` until the person goes back.
     fn show(&self, address: &str);
+}
+
+/// A shell's frames for artifact pages ([`OsServices::artifact_frames`]).
+pub trait ArtifactFrames: Send + Sync {
+    /// A frame showing the page at `address`, hidden until placed; dropped, it closes.
+    fn open(&self, address: &str) -> Box<dyn ArtifactFrame>;
+}
+
+/// One artifact page a shell frames.
+pub trait ArtifactFrame {
+    /// Shows it over `[x, y, width, height]` of the window, in logical pixels, or hides it with `None`.
+    fn place(&self, bounds: Option<[f32; 4]>);
+    /// Loads its page again.
+    fn reload(&self);
 }
 
 /// A shell's passkey touch ([`OsServices::passkeys`]): one WebAuthn ceremony on the auth page's RP ID a call

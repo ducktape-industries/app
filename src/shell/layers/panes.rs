@@ -21,7 +21,7 @@ use super::super::{
     PaneMessage, WindowKey, WindowKind, WindowRoot, chord_label, layout, pane_drag, pane_hold,
     panes, theme,
 };
-use super::{CanvasPane, EmptyPane, HelpPane, MemoryPane};
+use super::{ArtifactPane, EmptyPane, HelpPane, MemoryPane};
 use crate::a11y::Control as _;
 use crate::a11y::Named as _;
 use crate::runtime::Seat;
@@ -222,9 +222,9 @@ impl PaneLayer {
                     None if program == layout::MEMORY => {
                         Body::Memory(cx.new(|_| MemoryPane::new(&app, key)))
                     }
-                    None if program == layout::CANVAS => {
-                        Body::Canvas(cx.new(|cx| CanvasPane::new(&app, &desk, key, instance, cx)))
-                    }
+                    None if program == layout::ARTIFACT => Body::Artifact(
+                        cx.new(|cx| ArtifactPane::new(&app, &desk, key, instance, cx)),
+                    ),
                     None if pane.is_view() => Body::Missing,
                     None => Body::Empty(cx.new(|cx| {
                         EmptyPane::window(
@@ -406,7 +406,7 @@ enum Body {
     Empty(Entity<EmptyPane>),
     Help(Entity<HelpPane>),
     Memory(Entity<MemoryPane>),
-    Canvas(Entity<super::CanvasPane>),
+    Artifact(Entity<super::ArtifactPane>),
     /// A view pane whose seat is not there yet: nothing, until `Seats` says.
     Missing,
 }
@@ -477,7 +477,7 @@ impl PaneView {
                 .cached(StyleRefinement::default().size_full())
                 .into_any_element(),
             Body::Memory(memory) => AnyView::from(memory.clone()).into_any_element(),
-            Body::Canvas(canvas) => AnyView::from(canvas.clone()).into_any_element(),
+            Body::Artifact(artifact) => AnyView::from(artifact.clone()).into_any_element(),
             Body::Missing => div().size_full().into_any_element(),
         }
     }

@@ -1736,7 +1736,7 @@ fn a_first_launch_ends_its_startup_as_its_console_maps(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
-fn an_artifact_opens_as_a_canvas_beside_the_conversation_and_a_second_takes_its_place(
+fn an_artifact_opens_in_its_window_beside_the_conversation_and_a_second_takes_its_place(
     cx: &mut TestAppContext,
 ) {
     let (app, key) = console(cx);
@@ -1753,29 +1753,29 @@ fn an_artifact_opens_as_a_canvas_beside_the_conversation_and_a_second_takes_its_
             (panes, layout.focused)
         })
     };
-    let canvas = crate::ui::layout::CANVAS;
+    let artifact = crate::ui::layout::ARTIFACT;
     let beside = Some(desk_of(&app, key, cx));
     app.windows
-        .update(cx, |windows, cx| windows.open_canvas(beside, first, cx));
+        .update(cx, |windows, cx| windows.open_artifact(beside, first, cx));
     cx.run_until_parked();
-    let opened = vec![("chat", None), (canvas, Some(first.to_owned()))];
+    let opened = vec![("chat", None), (artifact, Some(first.to_owned()))];
     assert_eq!(desk(cx), (opened, 1));
     desk_of(&app, key, cx).update(cx, |desk, cx| desk.focus(0, cx));
     app.windows
-        .update(cx, |windows, cx| windows.open_canvas(None, second, cx));
+        .update(cx, |windows, cx| windows.open_artifact(None, second, cx));
     cx.run_until_parked();
-    let replaced = vec![("chat", None), (canvas, Some(second.to_owned()))];
+    let replaced = vec![("chat", None), (artifact, Some(second.to_owned()))];
     assert_eq!(desk(cx), (replaced, 1));
 }
 
 #[gpui_kit::test]
-fn a_canvas_pops_out_and_back_in_with_its_page(cx: &mut TestAppContext) {
+fn an_artifact_window_pops_out_and_back_in_with_its_page(cx: &mut TestAppContext) {
     let (app, console) = console(cx);
-    let canvas = crate::ui::layout::CANVAS;
+    let artifact = crate::ui::layout::ARTIFACT;
     let link = "duck://testkit-0a1b2c3d/files/shared/design/system.html";
     let beside = Some(desk_of(&app, console, cx));
     app.windows
-        .update(cx, |windows, cx| windows.open_canvas(beside, link, cx));
+        .update(cx, |windows, cx| windows.open_artifact(beside, link, cx));
     cx.run_until_parked();
     app.windows.update(cx, |windows, cx| {
         windows.pop_out(console, 1, None, None, cx)
@@ -1791,7 +1791,7 @@ fn a_canvas_pops_out_and_back_in_with_its_page(cx: &mut TestAppContext) {
             .collect();
         shown
     });
-    assert_eq!(popped_panes, [(canvas, Some(link.to_owned()))]);
+    assert_eq!(popped_panes, [(artifact, Some(link.to_owned()))]);
     app.windows
         .update(cx, |windows, cx| windows.pop_in(popped_key, cx));
     cx.run_until_parked();
@@ -1803,6 +1803,6 @@ fn a_canvas_pops_out_and_back_in_with_its_page(cx: &mut TestAppContext) {
             .collect();
         shown
     });
-    assert_eq!(home, [("chat", None), (canvas, Some(link.to_owned()))]);
+    assert_eq!(home, [("chat", None), (artifact, Some(link.to_owned()))]);
     assert_eq!(window_count(&app, cx), 1);
 }

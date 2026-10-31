@@ -17,8 +17,8 @@ pub(in crate::shell) fn label(rail: &[crate::runtime::RailRow], program: &str) -
     if program == layout::MEMORY {
         return "Memory".to_owned();
     }
-    if program == layout::CANVAS {
-        return "Canvas".to_owned();
+    if program == layout::ARTIFACT {
+        return "Artifact".to_owned();
     }
     rail.iter()
         .find(|row| row.program == program)

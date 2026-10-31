@@ -37,33 +37,3 @@ fn unnamed_sources_do_not_turn_hashes_or_bad_links_into_titles() {
         ("Artifact".into(), "Artifact".into())
     );
 }
-
-#[cfg(feature = "web")]
-#[test]
-fn an_open_card_survives_its_frame_but_not_replacement_or_removal() {
-    use super::super::{Pages, commands, key};
-    use crate::render::plain_style;
-    use view_wire as wire;
-
-    let artifact = |link: &str| wire::Node::Artifact {
-        id: wire::ElementIdWire::Name("card".into()),
-        link: link.into(),
-        style: plain_style(),
-        open: false,
-    };
-    let first = artifact("duck://testnet-0a1b2c3d/files/one.html");
-    let mut pages = Pages::default();
-    commands::walk_authored_paths(&first, None, &mut Vec::new(), &mut |node, path| {
-        pages.opened.extend(key(path, node));
-    });
-    assert_eq!(pages.opened.len(), 1);
-    pages.retain(&first);
-    assert_eq!(pages.opened.len(), 1);
-    pages.retain(&artifact("duck://testnet-0a1b2c3d/files/two.html"));
-    assert!(pages.opened.is_empty());
-    commands::walk_authored_paths(&first, None, &mut Vec::new(), &mut |node, path| {
-        pages.opened.extend(key(path, node));
-    });
-    pages.retain(&wire::Node::Space);
-    assert!(pages.opened.is_empty());
-}

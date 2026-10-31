@@ -152,8 +152,8 @@ pub enum Intent {
     OpenWindow(String),
     OpenPaneBehind(String),
     OpenPaneInFront(String),
-    /// An artifact to open as a canvas: its page in a pane of its own.
-    Canvas(String),
+    /// An artifact to open in the Artifact window: its page in a pane of its own.
+    OpenArtifact(String),
     /// `host.show`: one of the host's own places, asked for by a press in
     /// the view; how it looks is each shell's (the desktop's account menu,
     /// the phone's account sheet).

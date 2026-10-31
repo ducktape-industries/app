@@ -2321,7 +2321,7 @@ fn a_pane_is_hidden_under_a_filled_pane_and_in_a_hidden_window(cx: &mut TestAppC
 
 #[test]
 fn a_panes_link_names_its_program_and_the_route_its_view_shows() {
-    use crate::ui::layout::{CANVAS, EMPTY, Pane};
+    use crate::ui::layout::{ARTIFACT, EMPTY, Pane};
     let chain = "testkit#0a1b2c3d";
     let link = |program: &'static str, showing: Option<&str>| {
         let mut pane = Pane::new(program);
@@ -2353,9 +2353,9 @@ fn a_panes_link_names_its_program_and_the_route_its_view_shows() {
         ducklink::Link::parse(&review).expect("it parses").tail,
         ["forge:web:3", "42"]
     );
-    let canvas = "duck://testkit-0a1b2c3d/files/shared/design/system.html";
-    assert_eq!(link(CANVAS, Some(canvas)).as_deref(), Some(canvas));
-    assert_eq!(link(CANVAS, None), None);
+    let artifact = "duck://testkit-0a1b2c3d/files/shared/design/system.html";
+    assert_eq!(link(ARTIFACT, Some(artifact)).as_deref(), Some(artifact));
+    assert_eq!(link(ARTIFACT, None), None);
     assert_eq!(link(EMPTY, Some("x")), None);
 }
 

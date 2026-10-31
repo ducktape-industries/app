@@ -34,7 +34,6 @@ pub(super) fn artifact_card(
     id: &wire::ElementIdWire,
     link: &str,
     author: Option<String>,
-    path: AuthoredPath,
     cx: &mut Context<ViewTree>,
 ) -> AnyElement {
     let (title, source) = label(link);
@@ -69,7 +68,7 @@ pub(super) fn artifact_card(
         None => card,
     };
     let card = card
-        .w_full()
+        .max_w_full()
         .min_w_0()
         .flex()
         .items_center()
@@ -103,7 +102,7 @@ pub(super) fn artifact_card(
         .child(
             div()
                 .min_w_0()
-                .flex_1()
+                .flex_initial()
                 .flex()
                 .flex_col()
                 .gap(px(design::spacing::XXS as f32))
@@ -121,39 +120,7 @@ pub(super) fn artifact_card(
                         .child(source),
                 ),
         );
-    #[cfg(feature = "web")]
-    let card = {
-        let offers_canvas = !touch && crate::runtime::artifact::serves(link);
-        match offers_canvas {
-            true => {
-                let canvas = link.to_owned();
-                let opens = cx.listener(move |_, _: &gpui_kit::ClickEvent, _, cx| {
-                    cx.stop_propagation();
-                    cx.emit(Canvas(canvas.clone()));
-                });
-                let button = div()
-                    .id("open-as-canvas")
-                    .control(gpui_kit::Role::Button, "Open as canvas")
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .min_w(px(design::height::HIT as f32))
-                    .min_h(px(design::height::HIT as f32))
-                    .cursor_pointer()
-                    .on_click(opens)
-                    .child(
-                        gpui_kit::component::Icon::default()
-                            .path("icons/panel-right.svg")
-                            .size(px(icon as f32))
-                            .text_color(muted),
-                    );
-                card.child(crate::a11y::keyboard(button, crate::a11y::ink(cx)))
-            }
-            false => card,
-        }
-    };
-    let card = card.on_click(cx.listener(move |tree, _: &gpui_kit::ClickEvent, _, cx| {
+    let card = card.on_click(cx.listener(move |_, _: &gpui_kit::ClickEvent, _, cx| {
         let shown = shown_in_its_sheet(
             &opened,
             crate::contract::os().artifacts(),
@@ -162,25 +129,24 @@ pub(super) fn artifact_card(
         if shown {
             return;
         }
-        #[cfg(feature = "web")]
-        {
-            let key = (path.clone(), Some(opened.clone()));
-            let served = crate::runtime::artifact::serves(&opened) && ducktape_web::loads(&opened);
-            let available = tree.webs.pages.get(&key).is_none_or(|piece| {
-                let page = piece.page.read(cx);
-                shows_its_page(page.unavailable(), page.state())
-            });
-            let inline = served && available;
-            if inline {
-                tree.touch(&path, cx);
-                tree.webs.open_inline(key);
-                return;
-            }
+        let opens_in_its_window =
+            crate::runtime::artifact::serves(&opened) && opens_in_a_window(&opened);
+        match opens_in_its_window {
+            true => cx.emit(OpenArtifact(opened.clone())),
+            false => cx.emit(Opened(opened.clone())),
         }
-        let _ = (tree, &path);
-        cx.emit(Opened(opened.clone()));
     }));
     crate::a11y::keyboard(card, crate::a11y::ink(cx)).into_any_element()
+}
+
+#[cfg(feature = "web")]
+fn opens_in_a_window(link: &str) -> bool {
+    ducktape_web::loads(link)
+}
+
+#[cfg(not(feature = "web"))]
+fn opens_in_a_window(_: &str) -> bool {
+    crate::contract::os().artifact_frames().is_some()
 }
 
 #[cfg(test)]

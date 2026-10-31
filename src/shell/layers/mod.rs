@@ -1,7 +1,7 @@
 //! The layers one OS window stacks: each a view of its own over the
 //! shell's entities, cached where it can be.
 
-mod canvas_pane;
+mod artifact_pane;
 mod chrome;
 #[cfg(test)]
 mod chrome_tests;
@@ -20,7 +20,7 @@ mod root_tests;
 pub(super) mod tests;
 mod toast;
 
-pub(super) use canvas_pane::CanvasPane;
+pub(super) use artifact_pane::ArtifactPane;
 #[cfg(test)]
 pub(super) use chrome::SIDEBAR;
 pub(super) use chrome::{BAR, Chrome, Inset, chrome_inset, sidebar_width, tab_label};

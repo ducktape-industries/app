@@ -1362,7 +1362,7 @@ impl Windows {
         }
     }
 
-    pub(crate) fn open_canvas(
+    pub(crate) fn open_artifact(
         &mut self,
         beside: Option<Entity<Desk>>,
         link: &str,
@@ -1372,7 +1372,7 @@ impl Windows {
         let desk = beside.or_else(|| self.console_own().map(|own| own.desk.clone()));
         if let Some(desk) = desk {
             desk.update(cx, |desk, cx| {
-                desk.open_beside(layout::CANVAS, link.to_owned(), cx)
+                desk.open_beside(layout::ARTIFACT, link.to_owned(), cx)
             });
         }
     }
@@ -2209,7 +2209,7 @@ impl Windows {
                     else {
                         continue;
                     };
-                    if program != layout::CANVAS && self.shows_program(program, cx) {
+                    if program != layout::ARTIFACT && self.shows_program(program, cx) {
                         continue;
                     }
                     let kind = WindowKind::View { program };

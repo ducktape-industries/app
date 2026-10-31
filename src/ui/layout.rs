@@ -43,11 +43,11 @@ impl Frame {
 pub(crate) const EMPTY: &str = "";
 pub(crate) const HELP: &str = "ducktape:help";
 pub(crate) const MEMORY: &str = "ducktape:memory";
-pub(crate) const CANVAS: &str = "ducktape:canvas";
+pub(crate) const ARTIFACT: &str = "ducktape:canvas";
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Pane {
-    /// The program shown, or [`EMPTY`] / [`HELP`] / [`MEMORY`] / [`CANVAS`]: `is_view`
+    /// The program shown, or [`EMPTY`] / [`HELP`] / [`MEMORY`] / [`ARTIFACT`]: `is_view`
     /// tells them apart.
     pub(crate) program: &'static str,
     pub(crate) instance: u64,
@@ -78,20 +78,20 @@ impl Pane {
 
     /// A program's view is in it: not empty, not the app's help or memory.
     pub(crate) fn is_view(&self) -> bool {
-        !matches!(self.program, EMPTY | HELP | MEMORY | CANVAS)
+        !matches!(self.program, EMPTY | HELP | MEMORY | ARTIFACT)
     }
 
     pub(crate) fn pops_out(&self) -> bool {
-        self.is_view() || self.program == CANVAS
+        self.is_view() || self.program == ARTIFACT
     }
 
     pub(crate) fn links(&self) -> bool {
-        self.is_view() || (self.program == CANVAS && self.showing.is_some())
+        self.is_view() || (self.program == ARTIFACT && self.showing.is_some())
     }
 
     pub(crate) fn link(&self, chain: &str) -> Option<String> {
         let showing = self.showing.as_deref().filter(|route| !route.is_empty());
-        if self.program == CANVAS {
+        if self.program == ARTIFACT {
             return showing.map(str::to_owned);
         }
         if !self.is_view() {

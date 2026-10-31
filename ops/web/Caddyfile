@@ -4,6 +4,7 @@
 }
 
 (page) {
+	respond /artifact/* 404
 	@page {
 		not path /v1/* /config.json
 		file {path} /index.html
@@ -17,6 +18,16 @@
 :8080 {
 	root * /srv/web
 	header Cache-Control "no-cache"
+	@artifact expression {host}.startsWith("artifact.")
+	handle @artifact {
+		root * /srv/web/artifact
+		header Content-Security-Policy "default-src 'self' data: blob: 'unsafe-inline'; script-src 'self' data: blob: 'unsafe-inline' 'unsafe-eval' https://cdnjs.cloudflare.com; worker-src 'self' data: blob:; object-src 'none'"
+		@loader not path / /index.html /sw.js
+		respond @loader 404
+		file_server {
+			precompressed br gzip
+		}
+	}
 	@landing_config {
 		path /app/config.json
 		header Cf-Worker ducktape.industries
