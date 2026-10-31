@@ -97,6 +97,7 @@ declare_class!(
             let default = &*action == unsafe { UNNotificationDefaultActionIdentifier };
             let click = row.and_then(|row| match row.as_str() {
                 UPDATES => Some(Click::Updates),
+                link if link.starts_with("duck://") => Some(Click::Link(link.to_owned())),
                 row => row.parse::<u64>().ok().map(|row| Click::Row {
                     chain: chain.clone(),
                     row,
@@ -215,6 +216,7 @@ pub(super) fn post(notice: &Notice, click: Option<Click>) -> bool {
             let (opens, chain) = match click {
                 Click::Row { chain, row } => (row.to_string(), chain.as_str()),
                 Click::Updates => (UPDATES.to_string(), ""),
+                Click::Link(link) => (link.clone(), ""),
             };
             let row = NSDictionary::<NSString, NSString>::from_vec(
                 &[&*NSString::from_str(ROW), &*NSString::from_str(CHAIN)],
