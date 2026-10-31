@@ -164,6 +164,18 @@ impl ViewRunner for DeferredRunner {
         self.inner.prepare(hash, code, view_bytes)
     }
 
+    fn holds_again(&self) -> bool {
+        self.inner.holds_again()
+    }
+
+    fn held(
+        &self,
+        hash: [u8; 32],
+        view_bytes: usize,
+    ) -> Option<std::sync::Arc<dyn std::any::Any + Send + Sync>> {
+        self.inner.held(hash, view_bytes)
+    }
+
     fn instantiate(&self, hash: [u8; 32], seat: SeatId, land: Landing) {
         let (inner_land, inner) = Landing::channel();
         self.inner.instantiate(hash, seat, inner_land);

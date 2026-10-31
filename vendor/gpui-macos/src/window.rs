@@ -648,6 +648,7 @@ struct MacWindowState {
     cursor_style: CursorStyle,
     cursor_visible: Arc<AtomicBool>,
     frame_source: Option<WindowFrameSource>,
+    frame_wanted: bool,
     renderer: renderer::Renderer,
     request_frame_callback: Option<Box<dyn FnMut(RequestFrameOptions)>>,
     event_callback: Option<Box<dyn FnMut(PlatformInput) -> gpui::DispatchEventResult>>,
@@ -829,16 +830,45 @@ impl MacWindowState {
             // AppKit can temporarily report no screen while displays are being reconfigured.
             return;
         };
-        let data = self.native_view.as_ptr() as *mut c_void;
-        self.frame_source
-            .get_or_insert_with(|| WindowFrameSource::new(data, step))
-            .start(display_id)
-            .log_err();
+        self.frame_source().start(display_id).log_err();
     }
 
     fn stop_display_link(&mut self) {
         if let Some(frame_source) = self.frame_source.as_mut() {
             frame_source.stop();
+        }
+    }
+
+    fn frame_source(&mut self) -> &mut WindowFrameSource {
+        let data = self.native_view.as_ptr() as *mut c_void;
+        self.frame_source
+            .get_or_insert_with(|| WindowFrameSource::new(data, step))
+    }
+
+    fn want_frame(&mut self) {
+        self.frame_wanted = true;
+        if self
+            .frame_source
+            .as_ref()
+            .is_some_and(WindowFrameSource::is_paused)
+        {
+            self.start_display_link();
+        }
+    }
+
+    fn settle_display_link(&mut self) {
+        let running = self
+            .frame_source
+            .as_ref()
+            .is_some_and(WindowFrameSource::is_running);
+        match (self.frame_wanted, running) {
+            (true, false) => self.start_display_link(),
+            (false, _) => {
+                if let Some(frame_source) = self.frame_source.as_mut() {
+                    frame_source.pause();
+                }
+            }
+            (true, true) => {}
         }
     }
 
@@ -1076,6 +1106,7 @@ impl MacWindow {
                 cursor_style: CursorStyle::Arrow,
                 cursor_visible,
                 frame_source: None,
+                frame_wanted: false,
                 renderer: renderer::new_renderer(
                     renderer_context,
                     native_window as *mut _,
@@ -2000,6 +2031,14 @@ impl PlatformWindow for MacWindow {
 
     fn on_request_frame(&self, callback: Box<dyn FnMut(RequestFrameOptions)>) {
         self.0.as_ref().lock().request_frame_callback = Some(callback);
+    }
+
+    fn frame_waker(&self) -> Option<Rc<dyn Fn()>> {
+        Some(Rc::new(self.0.as_ref().lock().frame_source().waker()))
+    }
+
+    fn schedule_frame(&self) {
+        self.0.as_ref().lock().want_frame();
     }
 
     fn on_input(&self, callback: Box<dyn FnMut(PlatformInput) -> gpui::DispatchEventResult>) {
@@ -3461,6 +3500,7 @@ extern "C" fn step(view: *mut c_void) {
     let mut lock = window_state.lock();
 
     if let Some(mut callback) = lock.request_frame_callback.take() {
+        lock.frame_wanted = false;
         let (signal_at, signal_source) = lock
             .frame_source
             .as_ref()
@@ -3475,7 +3515,9 @@ extern "C" fn step(view: *mut c_void) {
             signal_source,
             ..Default::default()
         });
-        window_state.lock().request_frame_callback = Some(callback);
+        let mut lock = window_state.lock();
+        lock.request_frame_callback = Some(callback);
+        lock.settle_display_link();
     }
 }
 

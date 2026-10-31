@@ -1660,7 +1660,10 @@ fn a_claimed_seat_starts_the_code_it_compiled() {
         Slot::Compiled(view) => view.clone(),
         _ => panic!("the preload did not land compiled"),
     };
-    assert!(lock(&seat).slot.startable(Some((code, true)), &None));
+    assert!(
+        matches!(&lock(&seat).slot, Slot::Compiled(view) if view.held.is_none()),
+        "the preload holds its code"
+    );
     let claim = |instance| {
         let mut locked = lock(&seat);
         locked.instance = instance;

@@ -1342,7 +1342,6 @@ impl Seat {
 
 impl Drop for Seat {
     fn drop(&mut self) {
-        // back as the program's preloaded seat, its code kept (`let_go`)
         let_go(&self.network, self.program, self.instance);
         // a route its view never read goes with it: no seat takes its key again
         _ = take_route(&self.network, self.program, self.instance);

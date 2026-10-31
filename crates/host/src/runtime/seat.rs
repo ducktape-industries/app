@@ -125,10 +125,10 @@ impl Mounted {
         }
         match &mut self.slot {
             Slot::Ready(view) => match view.code.take() {
-                Some(code) => self.slot = Slot::Compiled(code),
+                Some(code) => self.slot = Slot::Compiled(code.unheld()),
                 None => return false,
             },
-            Slot::Compiled(_) => {}
+            Slot::Compiled(code) => code.let_go(),
             _ => return false,
         }
         self.instance = 0;
@@ -219,6 +219,56 @@ mod rekey_tests {
     }
 
     #[test]
+    fn a_seat_its_pane_left_keeps_its_listing_and_lets_its_code_go() {
+        let mut view = crate::runtime::kernel::tests::view();
+        let code = ViewCode::for_test("Telegram", "", 480);
+        let module = Arc::downgrade(code.held.as_ref().expect("a running view holds its code"));
+        view.code = Some(code);
+        let seat = Mounted::seat();
+        let mut locked = lock(&seat);
+        locked.slot = Slot::Ready(Box::new(view));
+        assert!(locked.step_back());
+        let Slot::Compiled(listed) = &locked.slot else {
+            panic!("the seat kept no listing");
+        };
+        assert_eq!(listed.name, "Telegram");
+        assert!(listed.held.is_none());
+        assert!(
+            module.upgrade().is_none(),
+            "the compiled code is still held"
+        );
+    }
+
+    #[test]
+    fn a_seat_its_pane_left_before_its_start_lets_its_code_go() {
+        let code = ViewCode::for_test("Telegram", "", 480);
+        let module = Arc::downgrade(code.held.as_ref().expect("a claimed seat holds its code"));
+        let seat = Mounted::seat();
+        let mut locked = lock(&seat);
+        locked.slot = Slot::Compiled(code);
+        assert!(locked.step_back());
+        let Slot::Compiled(listed) = &locked.slot else {
+            panic!("the seat kept no listing");
+        };
+        assert!(listed.held.is_none());
+        assert!(
+            module.upgrade().is_none(),
+            "the compiled code is still held"
+        );
+    }
+
+    #[test]
+    fn code_no_one_holds_is_not_started_in_place() {
+        let blob = ::abi::BlobId::Sha256([7; 32]);
+        let mut code = ViewCode::for_test("Telegram", "", 480);
+        code.blob = Some(blob);
+        let held = Slot::Compiled(code.clone());
+        assert!(held.startable(Some((blob, false)), &None));
+        let unheld = Slot::Compiled(code.unheld());
+        assert!(!unheld.startable(Some((blob, false)), &None));
+    }
+
+    #[test]
     fn a_key_change_restarts_from_the_update_waiting_to_swap_in() {
         let mut view = crate::runtime::kernel::tests::view();
         view.code = Some(ViewCode::for_test("Telegram", "", 480));
@@ -262,7 +312,7 @@ pub(super) struct ViewCode {
     pub(super) blob: Option<abi::BlobId>,
     pub(super) components: Option<Arc<crate::backend::views::Components>>,
     pub(super) hash: [u8; 32],
-    pub(super) _hold: Arc<dyn std::any::Any + Send + Sync>,
+    pub(super) held: Option<Arc<dyn std::any::Any + Send + Sync>>,
     pub(super) name: String,
     pub(super) icon: String,
     pub(super) tint: Tint,
@@ -283,7 +333,7 @@ impl ViewCode {
             blob: None,
             components: None,
             hash: [0; 32],
-            _hold: Arc::new(()),
+            held: Some(Arc::new(())),
             name: name.into(),
             icon: icon.into(),
             tint: Tint::None,
@@ -295,6 +345,19 @@ impl ViewCode {
             hosts: Vec::new(),
             wire: view_wire::WIRE_LEVEL.to_string(),
         })
+    }
+}
+
+impl ViewCode {
+    pub(super) fn unheld(mut self: Box<Self>) -> Box<Self> {
+        self.let_go();
+        self
+    }
+
+    fn let_go(&mut self) {
+        if self.runner.holds_again() {
+            self.held = None;
+        }
     }
 }
 
@@ -313,7 +376,8 @@ impl Slot {
             (None, None) => true,
             _ => false,
         };
-        same_blob && same_source
+        let code_held = view.held.is_some();
+        code_held && same_blob && same_source
     }
 
     pub(super) fn loading(&self) -> bool {
@@ -409,6 +473,26 @@ pub(super) fn let_go(network: &Network, program: &'static str, instance: u64) {
     }
 }
 
+pub(super) fn hold_code(mounted: &Arc<Mutex<Mounted>>) {
+    let unheld = match &lock(mounted).slot {
+        Slot::Compiled(view) if view.held.is_none() => Some((view.runner.clone(), view.hash)),
+        _ => None,
+    };
+    let Some((runner, hash)) = unheld else {
+        return;
+    };
+    let Some(hold) = runner.held(hash, View::view_bytes()) else {
+        return;
+    };
+    let mut locked = lock(mounted);
+    let Slot::Compiled(view) = &mut locked.slot else {
+        return;
+    };
+    if view.hash == hash {
+        view.held = Some(hold);
+    }
+}
+
 pub(super) fn mounted(
     network: &Network,
     program: &'static str,
@@ -429,7 +513,7 @@ pub(super) fn mounted(
     let asked = asks_now(snapshot.client.is_some(), code.is_some(), listed)
         || view_override(program).is_some();
     let compiled = matches!(locked.slot, Slot::Compiled(_));
-    let here = locked.slot.startable(code, &snapshot.components);
+    let components = snapshot.components.clone();
     let reading = !first && matches!(locked.slot, Slot::Loading | Slot::Fetching { .. });
     let load = (first && asked || compiled || reading).then(|| {
         locked.rev = snapshot.rev;
@@ -443,6 +527,10 @@ pub(super) fn mounted(
     });
     drop(locked);
     drop(registry);
+    if compiled {
+        hold_code(&seat);
+    }
+    let here = lock(&seat).slot.startable(code, &components);
     match load {
         Some(load) if here => load.land(|load, timing| {
             View::start(load.program, load.code, &load.seat, &load.asked_of, timing)
@@ -969,7 +1057,8 @@ fn install(
             *slot = Slot::Empty;
         }
         Loaded::Compiled(view) => {
-            *slot = Slot::Compiled(view);
+            let listed = if *instance == 0 { view.unheld() } else { view };
+            *slot = Slot::Compiled(listed);
             return true;
         }
         Loaded::Seat { code, shown } => {

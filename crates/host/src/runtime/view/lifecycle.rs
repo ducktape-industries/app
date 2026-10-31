@@ -104,6 +104,9 @@ impl View {
         };
         // compiled for this pane's seat out of this very blob: started as it
         // is. A seat no pane holds is never started, however often it loads
+        if instance != 0 {
+            super::super::seat::hold_code(mounted);
+        }
         let startable = instance != 0 && lock(mounted).slot.startable(code, &asked_of.components);
         if startable {
             return Self::start(program, code, mounted, asked_of, timing);
@@ -266,6 +269,7 @@ impl View {
         asked_of: &Connection,
         timing: &mut LoadTiming,
     ) -> Result<Loaded, Unloaded> {
+        super::super::seat::hold_code(mounted);
         let view = {
             let locked = lock(mounted);
             match &locked.slot {
@@ -1049,12 +1053,14 @@ impl View {
             use sha2::Digest as _;
             sha2::Sha256::digest(bytes).into()
         };
-        let view_bytes =
-            usize::try_from(crate::backend::memory_bounds().view_bytes).unwrap_or(usize::MAX);
         let prepared = runner
-            .prepare(hash, code, view_bytes)
+            .prepare(hash, code, Self::view_bytes())
             .map_err(|failure| Failure::Refused(format!("{shown}: {failure}")))?;
         Ok((hash, prepared))
+    }
+
+    pub fn view_bytes() -> usize {
+        usize::try_from(crate::backend::memory_bounds().view_bytes).unwrap_or(usize::MAX)
     }
 
     /// [`Self::seated`] for a seat no pane holds, taken at once: a test's,
@@ -1325,7 +1331,7 @@ fn view_code(
         blob,
         components: None,
         hash,
-        _hold: hold,
+        held: Some(hold),
         name: listing.name,
         icon: listing.icon,
         tint: listing.tint,

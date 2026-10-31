@@ -193,15 +193,18 @@ roster ─► blob ─► ducktape.view ─► compile ─► seat ─► tick �
    pane. `Seat::new` claims
    seat `(program, 0)` or makes a new one and subscribes to its `wake`.
    A preloaded seat (instance 0, no pane) stops at the compiled code:
-   `Compiled(ViewCode)` keeps the code, the blob it came out of and the
-   manifest (name, icon and minimum width, which the rail and the layout
-   read), and no instance exists and no `init` runs for a program nobody
-   opened. The pane that claims it starts that code (`View::start`:
-   instantiate and `init`, nothing fetched or compiled again) right in
-   `seat::mounted` on the window thread, when the blob is still the one
-   the roster lists; any other claim is queued as a load. A seat claimed
-   while its preload is on the way gets its load once the preload lands,
-   and that load starts the code the same way.
+   `Compiled(ViewCode)` keeps the blob it came out of and the manifest
+   (name, icon and minimum width, which the rail and the layout read)
+   and, on a runner that holds code again (`ViewRunner::holds_again`:
+   wasmtime with its code cache), lets the module go (`ViewCode::unheld`),
+   as a seat its last pane left does (`let_go`): no instance exists, no
+   `init` runs and no compiled code is held for a program nobody has
+   open. The pane that claims it maps the module back from the code
+   cache on the claiming thread (`seat::hold_code`, `ViewRunner::held`)
+   and starts it at once (`View::start`: instantiate and `init`, nothing
+   fetched or compiled again); with that file gone it is queued as a
+   load. A seat claimed while its preload is on the way keeps the module
+   that preload made, and the pane starts it once the preload lands.
    `View::instantiate` builds a store whose `ViewLimits`
    (`view/abi.rs`, a wasmtime `ResourceLimiter`) charges linear memory and
    table elements against the device's `memory.view_bytes` setting

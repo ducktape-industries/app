@@ -62,7 +62,10 @@ use scheduler::Instant;
 use std::{
     collections::{BTreeMap, btree_map},
     ffi::c_void,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -295,6 +298,7 @@ pub struct WindowFrameSource {
     frame_requests: DispatchRetained<DispatchSource>,
     registration: Option<(CGDirectDisplayID, SubscriberId)>,
     signal: Arc<PlatformFrameSignal>,
+    paused: Arc<AtomicBool>,
 }
 
 impl WindowFrameSource {
@@ -317,6 +321,7 @@ impl WindowFrameSource {
             frame_requests,
             registration: None,
             signal: Arc::new(PlatformFrameSignal::new()),
+            paused: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -332,11 +337,36 @@ impl WindowFrameSource {
         self.signal.take()
     }
 
+    pub fn is_running(&self) -> bool {
+        self.registration.is_some()
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.paused.load(Ordering::Acquire)
+    }
+
+    pub fn pause(&mut self) {
+        let idle = self.is_running() || self.is_paused();
+        self.stop();
+        self.paused.store(idle, Ordering::Release);
+    }
+
+    pub fn waker(&self) -> impl Fn() + 'static {
+        let frame_requests = self.frame_requests.clone();
+        let paused = self.paused.clone();
+        move || {
+            if paused.load(Ordering::Acquire) {
+                frame_requests.merge_data(1);
+            }
+        }
+    }
+
     pub fn stop(&mut self) {
         if let Some((display_id, subscriber_id)) = self.registration.take() {
             unsubscribe(display_id, subscriber_id);
         }
         self.signal.take();
+        self.paused.store(false, Ordering::Release);
     }
 }
 

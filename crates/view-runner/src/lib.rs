@@ -21,6 +21,16 @@ pub trait ViewRunner: Send + Sync + 'static {
     fn code_memory(&self) -> Vec<HeldCode> {
         Vec::new()
     }
+    fn holds_again(&self) -> bool {
+        false
+    }
+    fn held(
+        &self,
+        _hash: [u8; 32],
+        _view_bytes: usize,
+    ) -> Option<Arc<dyn std::any::Any + Send + Sync>> {
+        None
+    }
 }
 
 #[derive(Clone, Copy, Debug)]

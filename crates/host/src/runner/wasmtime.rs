@@ -431,6 +431,34 @@ impl ViewRunner for WasmtimeRunner {
         })
     }
 
+    fn holds_again(&self) -> bool {
+        self.compiler.dir.is_some()
+    }
+
+    fn held(
+        &self,
+        hash: [u8; 32],
+        view_bytes: usize,
+    ) -> Option<Arc<dyn std::any::Any + Send + Sync>> {
+        let dir = self.compiler.dir.as_ref()?;
+        let kept = lock(&self.code)
+            .get(&hash)
+            .and_then(|(module, _)| module.upgrade());
+        if let Some(module) = kept {
+            return Some(module);
+        }
+        let file = code_file(dir, &hash, self.compiler.settings);
+        let module = mapped(&self.compiler.engine, &file)?;
+        let mut kept = lock(&self.code);
+        kept.retain(|_, (module, _)| module.strong_count() > 0);
+        let module = match kept.get(&hash).and_then(|(module, _)| module.upgrade()) {
+            Some(first) => first,
+            None => Arc::new(module),
+        };
+        kept.insert(hash, (Arc::downgrade(&module), view_bytes));
+        Some(module)
+    }
+
     fn instantiate(&self, hash: [u8; 32], seat: SeatId, land: Landing) {
         let landed = match self.instance(hash, seat, &land) {
             Ok(instance) => Landed::Seated(Box::new(instance)),
