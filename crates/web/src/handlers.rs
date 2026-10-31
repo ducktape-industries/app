@@ -220,7 +220,6 @@ wrap_app! {
         ) {
             let Some(line) = command_line else { return };
             line.append_switch(Some(&"noerrdialogs".into()));
-            line.append_switch(Some(&"process-per-site".into()));
         }
 
         fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {

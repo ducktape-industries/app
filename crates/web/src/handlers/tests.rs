@@ -11,6 +11,5 @@ fn chromium_processes_keep_gpu_available() {
         assert_eq!(line.has_switch(Some(&"disable-gpu-compositing".into())), 0);
         assert_eq!(line.has_switch(Some(&"existing-switch".into())), 1);
         assert_eq!(line.has_switch(Some(&"noerrdialogs".into())), 1);
-        assert_eq!(line.has_switch(Some(&"process-per-site".into())), 1);
     }
 }
