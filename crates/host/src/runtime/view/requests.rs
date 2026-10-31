@@ -599,6 +599,8 @@ mod tests {
             revision: 0,
             tokens: Default::default(),
             claims: Default::default(),
+            marks: Default::default(),
+            edge_claims: Default::default(),
             options: Default::default(),
             placeholder: String::new(),
             secure: false,

@@ -2087,6 +2087,8 @@ fn a_pane_picked_in_spotlight_hands_the_keys_by_its_first_frame(cx: &mut TestApp
         revision: 0,
         tokens: Default::default(),
         claims: Default::default(),
+        marks: Default::default(),
+        edge_claims: Default::default(),
         placeholder: String::new(),
         value: String::new(),
         on_change: Some(1),

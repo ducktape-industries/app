@@ -145,6 +145,8 @@ fn input(label: &str, secure: bool, disabled: bool) -> wire::Node {
         revision: 0,
         tokens: Default::default(),
         claims: Default::default(),
+        marks: Default::default(),
+        edge_claims: Default::default(),
         placeholder: "Type here".into(),
         secure,
         on_change: Some(1),
@@ -171,6 +173,8 @@ fn area(
         revision: 0,
         tokens: Default::default(),
         claims: Default::default(),
+        marks: Default::default(),
+        edge_claims: Default::default(),
         options: Box::new(wire::InputOptions {
             label: label.map(str::to_owned).unwrap_or_default(),
             ..Default::default()

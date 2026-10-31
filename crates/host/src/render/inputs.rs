@@ -11,7 +11,10 @@
 use super::*;
 use crate::render::native_id;
 use crate::text_input::TextInput;
-use gpui_kit::base::input::{InlineToken, InputContent, Textarea, TextareaState};
+use gpui_kit::base::input::{
+    BufferPoint, InlineToken, InputContent, TextDecoration, TextDecorationCollection, Textarea,
+    TextareaState,
+};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{Edges, EntityInputHandler as _, Keystroke};
@@ -57,7 +60,36 @@ impl Contract {
 
 enum Deferred {
     Replace(wire::WidgetCommand),
-    Adopt(u64, String, Vec<wire::TextToken>, Range<usize>),
+    Adopt(
+        u64,
+        String,
+        Vec<wire::TextToken>,
+        Vec<wire::TextMark>,
+        Range<usize>,
+    ),
+}
+
+enum Painted {
+    Line(TextDecorationCollection<gpui_kit::base::input::InputMode>),
+    Area(TextDecorationCollection<gpui_kit::base::input::TextareaMode>),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct MarkColors {
+    code: Hsla,
+    link: Hsla,
+    comment: Hsla,
+}
+
+impl MarkColors {
+    fn of(cx: &App) -> Self {
+        let theme = cx.theme();
+        Self {
+            code: theme.muted,
+            link: theme.link,
+            comment: theme.warning,
+        }
+    }
 }
 
 enum Made {
@@ -73,6 +105,11 @@ pub(super) struct Field {
     on_key: Option<u32>,
     on_submit: Option<u32>,
     claims: Box<[wire::KeyClaim]>,
+    edge_claims: Box<[wire::EdgeClaim]>,
+    marks: Vec<wire::TextMark>,
+    view_marks: Box<[wire::TextMark]>,
+    painted: Option<Painted>,
+    colors: MarkColors,
     generation: u64,
     text: String,
     cursor: wire::TextRange,
@@ -121,6 +158,8 @@ impl ViewTree {
             on_key,
             on_submit,
             style,
+            marks,
+            edge_claims,
         } = node
         else {
             unreachable!()
@@ -192,6 +231,11 @@ impl ViewTree {
                 on_key: *on_key,
                 on_submit: *on_submit,
                 claims: claims.clone(),
+                edge_claims: edge_claims.clone(),
+                marks: marks.to_vec(),
+                view_marks: marks.clone(),
+                painted: None,
+                colors: MarkColors::of(cx),
                 generation: *generation,
                 text: String::new(),
                 cursor: Default::default(),
@@ -215,6 +259,7 @@ impl ViewTree {
                 None => (cursor.range(), false),
             };
             field.install(value, tokens, selection, window, cx);
+            field.paint_marks(cx);
             field.text = value.clone();
             field.cursor = field.read(window, cx).1;
             if focused {
@@ -228,6 +273,7 @@ impl ViewTree {
         field.on_key = *on_key;
         field.on_submit = *on_submit;
         field.claims.clone_from(claims);
+        field.edge_claims.clone_from(edge_claims);
         let mut events = Vec::new();
         let awaited = field
             .deferred
@@ -239,8 +285,20 @@ impl ViewTree {
             })
             .unwrap_or(field.generation);
         if awaited != *generation {
-            events.extend(field.adopt(*generation, value, tokens, cursor.range(), window, cx));
+            let adopted = field.adopt(*generation, value, tokens, marks, cursor.range(), window, cx);
+            events.extend(adopted);
             events.extend(field.land(window, cx));
+        }
+        if field.view_marks != *marks {
+            field.view_marks.clone_from(marks);
+            let on_this_document = field.generation == *generation;
+            if on_this_document {
+                field.restyle(marks, *revision, cx);
+            }
+            field.hold_marks(*generation, marks);
+        }
+        if field.colors != MarkColors::of(cx) {
+            field.paint_marks(cx);
         }
         if field.placeholder != *placeholder {
             field.placeholder.clone_from(placeholder);
@@ -606,11 +664,13 @@ impl Field {
         }));
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn adopt(
         &mut self,
         generation: u64,
         value: &str,
         tokens: &[wire::TextToken],
+        marks: &[wire::TextMark],
         cursor: Range<usize>,
         window: &mut Window,
         cx: &mut App,
@@ -620,15 +680,29 @@ impl Field {
                 generation,
                 value.to_owned(),
                 tokens.to_vec(),
+                marks.to_vec(),
                 cursor,
             ));
             return None;
         }
         self.generation = generation;
         self.install(value, tokens, cursor, window, cx);
+        self.marks = marks.to_vec();
+        self.paint_marks(cx);
         self.log.clear();
         self.settle(Made::Adopted, window, cx)
             .and_then(|(event, _)| event)
+    }
+
+    fn hold_marks(&mut self, generation: u64, marks: &[wire::TextMark]) {
+        for deferred in &mut self.deferred {
+            match deferred {
+                Deferred::Adopt(awaited, _, _, held, _) if *awaited == generation => {
+                    *held = marks.to_vec();
+                }
+                _ => {}
+            }
+        }
     }
 
     pub(super) fn frame(&mut self, revision: u64, queued: Option<u64>) {
@@ -666,6 +740,8 @@ impl Field {
             };
             if let Some(edit) = edit {
                 self.log.push((self.revision, edit));
+                self.marks = wire::carry_marks(&self.marks, [edit]);
+                self.paint_marks(cx);
             }
             self.text.clone_from(&text);
         }
@@ -681,9 +757,73 @@ impl Field {
                 cursor,
                 preedit,
                 tokens,
+                marks: Some(self.marks.clone()),
             },
         });
         Some((event, changed))
+    }
+
+    fn restyle(&mut self, marks: &[wire::TextMark], revision: u64, cx: &mut App) {
+        let since = self
+            .log
+            .iter()
+            .filter(|(at, _)| *at > revision)
+            .map(|(_, edit)| *edit);
+        self.marks = wire::carry_marks(marks, since);
+        self.paint_marks(cx);
+    }
+
+    fn paint_marks(&mut self, cx: &mut App) {
+        let colors = MarkColors::of(cx);
+        self.colors = colors;
+        let decorations: Vec<TextDecoration> = self
+            .marks
+            .iter()
+            .map(|mark| TextDecoration::new(mark.range.range(), mark_style(&mark.mark, colors)))
+            .collect();
+        let nothing_drawn = decorations.is_empty() & self.painted.is_none();
+        if nothing_drawn {
+            return;
+        }
+        match (self.engine.clone(), &self.painted) {
+            (Engine::Line(_), Some(Painted::Line(painted))) => painted.set(decorations, cx),
+            (Engine::Area(_), Some(Painted::Area(painted))) => painted.set(decorations, cx),
+            (Engine::Line(state), _) => {
+                let painted =
+                    state.update(cx, |state, cx| state.create_decorations_collection(decorations, cx));
+                self.painted = Some(Painted::Line(painted));
+            }
+            (Engine::Area(state), _) => {
+                let painted =
+                    state.update(cx, |state, cx| state.create_decorations_collection(decorations, cx));
+                self.painted = Some(Painted::Area(painted));
+            }
+        }
+    }
+
+    fn edge_claimed(&self, key: &wire::keyboard::KeyState, cx: &mut App) -> bool {
+        let mac = crate::contract::os().facts().mac_modifiers;
+        let mut matching = self
+            .edge_claims
+            .iter()
+            .filter(|edge| edge.claim.matches(key, mac))
+            .peekable();
+        if matching.peek().is_none() {
+            return false;
+        }
+        let (text, cursor) = engine!(&self.engine, |state| {
+            let state = state.read(cx);
+            (
+                state.value().to_string(),
+                wire::TextRange::from(state.selected_range()),
+            )
+        });
+        let engine = &self.engine;
+        matching.any(|claim| {
+            claim.holds(&text, cursor, |edge| {
+                on_row(engine, &text, cursor, edge, cx)
+            })
+        })
     }
 
     fn land(&mut self, window: &mut Window, cx: &mut App) -> Vec<wire::Event> {
@@ -694,8 +834,8 @@ impl Field {
             .into_iter()
             .filter_map(|deferred| match deferred {
                 Deferred::Replace(command) => self.ask(command, window, cx),
-                Deferred::Adopt(generation, value, tokens, cursor) => {
-                    self.adopt(generation, &value, &tokens, cursor, window, cx)
+                Deferred::Adopt(generation, value, tokens, marks, cursor) => {
+                    self.adopt(generation, &value, &tokens, &marks, cursor, window, cx)
                 }
             })
             .collect()
@@ -807,12 +947,15 @@ impl Field {
             && !keystroke.modifiers.function;
         let leaving = released && plain_tab;
         let key = wire::keyboard::KeyState::from(keystroke);
+        let by_claim = self
+            .claims
+            .iter()
+            .any(|claim| claim.matches(&key, crate::contract::os().facts().mac_modifiers));
+        let by_edge = !by_claim && self.on_key.is_some() && self.edge_claimed(&key, cx);
+        let claimed = by_claim | by_edge;
         if !leaving
             && let Some(handler) = self.on_key
-            && self
-                .claims
-                .iter()
-                .any(|claim| claim.matches(&key, crate::contract::os().facts().mac_modifiers))
+            && claimed
         {
             return Pressed::Claimed(wire::Event::KeyDown {
                 handler,
@@ -855,6 +998,67 @@ impl Field {
             state.set_selected_range(moved, cx);
         });
         true
+    }
+}
+
+fn mark_style(mark: &wire::Mark, colors: MarkColors) -> gpui_kit::HighlightStyle {
+    let line = |color| gpui_kit::UnderlineStyle {
+        thickness: px(1.),
+        color: Some(color),
+        wavy: false,
+    };
+    match mark {
+        wire::Mark::Strong => gpui_kit::HighlightStyle {
+            font_weight: Some(gpui_kit::FontWeight::BOLD),
+            ..Default::default()
+        },
+        wire::Mark::Emphasis => gpui_kit::HighlightStyle {
+            font_style: Some(gpui_kit::FontStyle::Italic),
+            ..Default::default()
+        },
+        wire::Mark::Code => gpui_kit::HighlightStyle {
+            background_color: Some(colors.code),
+            ..Default::default()
+        },
+        wire::Mark::Strikethrough => gpui_kit::HighlightStyle {
+            strikethrough: Some(gpui_kit::StrikethroughStyle {
+                thickness: px(1.),
+                color: None,
+            }),
+            ..Default::default()
+        },
+        wire::Mark::Link(_) => gpui_kit::HighlightStyle {
+            color: Some(colors.link),
+            underline: Some(line(colors.link.opacity(0.5))),
+            ..Default::default()
+        },
+        wire::Mark::Comment { chosen } => gpui_kit::HighlightStyle {
+            background_color: Some(colors.comment.opacity(if *chosen { 0.4 } else { 0.18 })),
+            underline: Some(line(colors.comment)),
+            ..Default::default()
+        },
+    }
+}
+
+fn on_row(
+    engine: &Engine,
+    text: &str,
+    cursor: wire::TextRange,
+    edge: wire::Edge,
+    cx: &mut App,
+) -> bool {
+    let caret = (cursor.end as usize).min(text.len());
+    let before = &text[..caret];
+    let line = before.matches('\n').count();
+    let column = caret - before.rfind('\n').map_or(0, |at| at + 1);
+    let (row, rows) = engine!(engine, |state| {
+        let map = state.read(cx).display_map();
+        let row = map.buffer_pos_to_display_pos(BufferPoint::new(line, column)).row;
+        (row, map.display_row_count())
+    });
+    match edge == wire::Edge::FirstRow {
+        true => row == 0,
+        false => row + 1 >= rows,
     }
 }
 

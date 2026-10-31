@@ -33,6 +33,8 @@ fn chat_shaped_field() -> wire::Node {
         revision: 0,
         tokens: Default::default(),
         claims: Default::default(),
+        marks: Default::default(),
+        edge_claims: Default::default(),
         options: Box::new(wire::InputOptions {
             label: "Message #general".into(),
             ..Default::default()
