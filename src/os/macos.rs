@@ -17,8 +17,8 @@ use objc2_user_notifications::{
 };
 
 /// The userInfo key a banner carries what a click opens under (its centre
-/// row's id, or [`UPDATES`]): macOS does not hand `targetContentIdentifier`
-/// back in a click's response.
+/// row's id, [`UPDATES`], or a pushed notice's `duck://` link): macOS does
+/// not hand `targetContentIdentifier` back in a click's response.
 const ROW: &str = "row";
 /// The userInfo key a banner carries its chain under: the row is that
 /// chain's, and a decline goes to that chain's centre.
