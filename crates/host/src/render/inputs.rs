@@ -364,6 +364,7 @@ impl ViewTree {
         }
         let focus = engine!(&engine, |state| state.read(cx).focus_handle(cx));
         let focused = focus.is_focused(window) && !options.disabled;
+        let ringed = focused && !options.caret_only;
         let set_value = {
             let tree = cx.entity().downgrade();
             let path = path.clone();
@@ -400,7 +401,7 @@ impl ViewTree {
                 if *secure {
                     input = input.content_type(InputContentType::Password);
                 }
-                let input = crate::a11y::around_field(input, focused, crate::a11y::ink(cx));
+                let input = crate::a11y::around_field(input, ringed, crate::a11y::ink(cx));
                 let field = crate::a11y::text_field(
                     native_id(id),
                     &focus,
@@ -449,7 +450,7 @@ impl ViewTree {
                 let mut element = div().relative().id(host_id("field"));
                 *element.style() = (*style).clone();
                 let element =
-                    crate::a11y::around_field(element, focused, crate::a11y::ink(cx)).child(words);
+                    crate::a11y::around_field(element, ringed, crate::a11y::ink(cx)).child(words);
                 #[cfg(any(test, feature = "test-support"))]
                 let element = {
                     use gpui_kit::test::TestSupportExt as _;
