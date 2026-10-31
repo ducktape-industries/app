@@ -1,25 +1,27 @@
-//! macOS: the main display through a ScreenCaptureKit stream of ours, as a shared screen's
-//! pictures, at most SCREEN_FPS a second at the display's size in points, and when asked the
-//! sound the Mac plays, none of ours; Gone when the system stops the stream.
+//! macOS: the display, window or app the person picks in the system's sharing picker (macOS 14 on;
+//! before it the main display) through a ScreenCaptureKit stream of ours, at most SCREEN_FPS a
+//! second at its size in points, and when asked the Mac's sound, none of ours; Gone when it stops.
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::mpsc::RecvTimeoutError;
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::Duration;
 
 use block2::RcBlock;
 use dispatch2::{DispatchQueue, DispatchRetained};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, NSObjectProtocol, ProtocolObject};
-use objc2::{AllocAnyThread, DefinedClass, define_class, msg_send, sel};
+use objc2::{AllocAnyThread, DefinedClass, Message, define_class, msg_send, sel};
 use objc2_core_media::{CMSampleBuffer, CMTime, CMTimeFlags};
 use objc2_core_video::kCVPixelFormatType_32BGRA;
 use objc2_foundation::{NSArray, NSError, NSObject};
 use objc2_screen_capture_kit::{
-    SCContentFilter, SCDisplay, SCShareableContent, SCStream, SCStreamConfiguration,
-    SCStreamDelegate, SCStreamOutput, SCStreamOutputType, SCWindow,
+    SCContentFilter, SCContentSharingPicker, SCContentSharingPickerObserver, SCDisplay,
+    SCShareableContent, SCStream, SCStreamConfiguration, SCStreamDelegate, SCStreamOutput,
+    SCStreamOutputType, SCWindow,
 };
 
-use crate::backend::{Got, Source, Status};
+use crate::backend::{CAMERA_STOP_POLL_INTERVAL, Got, Source, Status};
 use crate::feed::CameraFeed;
 use crate::screen::SCREEN_FPS;
 
@@ -101,6 +103,179 @@ impl Output {
     }
 }
 
+type Picked = Result<Retained<SCContentFilter>, Status>;
+
+struct Picks {
+    first: Mutex<Option<mpsc::Sender<Picked>>>,
+    stream: Mutex<Option<Retained<SCStream>>>,
+    hears: AtomicBool,
+}
+
+impl Picks {
+    fn answer(&self, picked: Picked) -> bool {
+        let first = self
+            .first
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        first.map(|tell| tell.send(picked)).is_some()
+    }
+
+    fn repicked(&self, filter: &SCContentFilter) {
+        let stream = self.stream.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(stream) = stream.as_ref() else {
+            return;
+        };
+        // SAFETY: the filter the picker lends for this call, read only
+        let size = unsafe { filter.contentRect() }.size;
+        let hears = self.hears.load(Ordering::Relaxed);
+        let configuration = configure(points(size.width), points(size.height), hears);
+        // SAFETY: ScreenCaptureKit's documented calls on the stream this share runs
+        unsafe {
+            stream.updateConfiguration_completionHandler(&configuration, None);
+            stream.updateContentFilter_completionHandler(filter, None);
+        }
+    }
+}
+
+define_class!(
+    // SAFETY: NSObject has no subclassing requirements, and `Picker` does not implement `Drop`.
+    #[unsafe(super(NSObject))]
+    #[name = "DucktapeScreenPicker"]
+    #[ivars = Picks]
+    struct Picker;
+
+    unsafe impl NSObjectProtocol for Picker {}
+
+    unsafe impl SCContentSharingPickerObserver for Picker {
+        #[unsafe(method(contentSharingPicker:didCancelForStream:))]
+        fn cancelled(&self, _: &SCContentSharingPicker, _: Option<&SCStream>) {
+            self.ivars().answer(Err(Status::Gone(String::new())));
+        }
+
+        #[unsafe(method(contentSharingPicker:didUpdateWithFilter:forStream:))]
+        fn picked(
+            &self,
+            _: &SCContentSharingPicker,
+            filter: &SCContentFilter,
+            _: Option<&SCStream>,
+        ) {
+            let picks = self.ivars();
+            if !picks.answer(Ok(filter.retain())) {
+                picks.repicked(filter);
+            }
+        }
+
+        #[unsafe(method(contentSharingPickerStartDidFailWithError:))]
+        fn failed(&self, error: &NSError) {
+            let why = error.localizedDescription().to_string();
+            self.ivars().answer(Err(Status::Failed(why)));
+        }
+    }
+);
+
+impl Picker {
+    fn new(picks: Picks) -> Retained<Self> {
+        let this = Self::alloc().set_ivars(picks);
+        // SAFETY: NSObject's init
+        unsafe { msg_send![super(this), init] }
+    }
+}
+
+struct Handed(Retained<Picker>);
+
+// SAFETY: the observer is only retained, released and handed to the picker, each thread-safe;
+// its ivars are behind mutexes and an atomic
+unsafe impl Send for Handed {}
+
+impl Handed {
+    fn observer(self) -> Retained<Picker> {
+        self.0
+    }
+}
+
+struct Picking(Option<Retained<Picker>>);
+
+impl Drop for Picking {
+    fn drop(&mut self) {
+        let Some(observer) = self.0.take() else {
+            return;
+        };
+        let gone = Handed(observer);
+        DispatchQueue::main().exec_async(move || {
+            let observer = gone.observer();
+            // SAFETY: ScreenCaptureKit's shared picker, on the main queue
+            unsafe {
+                let picker = SCContentSharingPicker::sharedPicker();
+                picker.removeObserver(ProtocolObject::from_ref(&*observer));
+                picker.setActive(false);
+            }
+        });
+    }
+}
+
+fn points(side: f64) -> usize {
+    side.round().max(1.) as usize
+}
+
+fn configure(width: usize, height: usize, hears: bool) -> Retained<SCStreamConfiguration> {
+    // SAFETY: a configuration of ours, set before a stream reads it
+    unsafe {
+        let configuration = SCStreamConfiguration::new();
+        configuration.setWidth(width.max(1));
+        configuration.setHeight(height.max(1));
+        configuration.setPixelFormat(kCVPixelFormatType_32BGRA);
+        configuration.setMinimumFrameInterval(CMTime {
+            value: 1,
+            timescale: SCREEN_FPS as i32,
+            flags: CMTimeFlags::Valid,
+            epoch: 0,
+        });
+        if hears {
+            configuration.setCapturesAudio(true);
+            configuration.setExcludesCurrentProcessAudio(true);
+            configuration.setSampleRate(SOUND_RATE);
+            configuration.setChannelCount(1);
+        }
+        configuration
+    }
+}
+
+fn pick(stop: &AtomicBool) -> Result<(Picking, Option<Retained<SCContentFilter>>), Status> {
+    if AnyClass::get(c"SCContentSharingPicker").is_none() {
+        return Ok((Picking(None), None));
+    }
+    let (tell, picks) = mpsc::channel();
+    let observer = Picker::new(Picks {
+        first: Mutex::new(Some(tell)),
+        stream: Mutex::new(None),
+        hears: AtomicBool::new(false),
+    });
+    let shown = Handed(observer.clone());
+    DispatchQueue::main().exec_async(move || {
+        let observer = shown.observer();
+        // SAFETY: ScreenCaptureKit's shared picker, on the main queue; it keeps the observer
+        unsafe {
+            let picker = SCContentSharingPicker::sharedPicker();
+            picker.setActive(true);
+            picker.addObserver(ProtocolObject::from_ref(&*observer));
+            picker.present();
+        }
+    });
+    let picked = loop {
+        if stop.load(Ordering::Relaxed) {
+            break Err(Status::Gone(String::new()));
+        }
+        match picks.recv_timeout(CAMERA_STOP_POLL_INTERVAL) {
+            Ok(picked) => break picked,
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break Err(Status::Gone(String::new())),
+        }
+    };
+    let picking = Picking(Some(observer));
+    Ok((picking, Some(picked?)))
+}
+
 fn heard(feed: &CameraFeed, buffer: &CMSampleBuffer) {
     // SAFETY: the block the system lends with this buffer, not retained, read while the buffer is
     let block = unsafe { CMSampleBufferGetDataBuffer(buffer) };
@@ -160,16 +335,37 @@ pub(crate) struct Screen {
     shown: bool,
     _output: Retained<Output>,
     _queue: DispatchRetained<DispatchQueue>,
+    _picking: Picking,
 }
 
 pub(crate) fn open(feed: &Arc<CameraFeed>) -> Result<Screen, Status> {
     if AnyClass::get(c"SCStream").is_none() {
         return Err(Status::NoDevice);
     }
-    if !crate::platform::screen_allowed() {
-        return Err(Status::Denied);
-    }
-    let display = main_display()?;
+    let (picking, picked) = pick(&feed.stop)?;
+    let (filter, width, height) = match picked {
+        Some(filter) => {
+            // SAFETY: the picked filter's size in points, read only
+            let size = unsafe { filter.contentRect() }.size;
+            (filter, points(size.width), points(size.height))
+        }
+        None => {
+            if !crate::platform::screen_allowed() {
+                return Err(Status::Denied);
+            }
+            let display = main_display()?;
+            // SAFETY: ScreenCaptureKit's documented call and the display's size, read only
+            let (filter, width, height) = unsafe {
+                let filter = SCContentFilter::initWithDisplay_excludingWindows(
+                    SCContentFilter::alloc(),
+                    &display,
+                    &NSArray::<SCWindow>::new(),
+                );
+                (filter, display.width() as usize, display.height() as usize)
+            };
+            (filter, width, height)
+        }
+    };
     let (tell, frames) = mpsc::channel();
     let wanted = Arc::new(AtomicBool::new(false));
     let sound = feed
@@ -187,29 +383,11 @@ pub(crate) fn open(feed: &Arc<CameraFeed>) -> Result<Screen, Status> {
     let failed =
         |error: Retained<NSError>| Status::Failed(error.localizedDescription().to_string());
     // SAFETY: ScreenCaptureKit's documented calls, on this thread of ours (none needs the main one)
+    // SAFETY: whether this macOS captures sound, asked of a configuration of ours
+    let hears = asked
+        && unsafe { SCStreamConfiguration::new().respondsToSelector(sel!(setCapturesAudio:)) };
+    let configuration = configure(width, height, hears);
     let stream = unsafe {
-        let filter = SCContentFilter::initWithDisplay_excludingWindows(
-            SCContentFilter::alloc(),
-            &display,
-            &NSArray::<SCWindow>::new(),
-        );
-        let configuration = SCStreamConfiguration::new();
-        configuration.setWidth(display.width().max(1) as usize);
-        configuration.setHeight(display.height().max(1) as usize);
-        configuration.setPixelFormat(kCVPixelFormatType_32BGRA);
-        configuration.setMinimumFrameInterval(CMTime {
-            value: 1,
-            timescale: SCREEN_FPS as i32,
-            flags: CMTimeFlags::Valid,
-            epoch: 0,
-        });
-        let hears = asked && configuration.respondsToSelector(sel!(setCapturesAudio:));
-        if hears {
-            configuration.setCapturesAudio(true);
-            configuration.setExcludesCurrentProcessAudio(true);
-            configuration.setSampleRate(SOUND_RATE);
-            configuration.setChannelCount(1);
-        }
         let stream = SCStream::initWithFilter_configuration_delegate(
             SCStream::alloc(),
             &filter,
@@ -234,6 +412,11 @@ pub(crate) fn open(feed: &Arc<CameraFeed>) -> Result<Screen, Status> {
         }
         stream
     };
+    if let Some(observer) = &picking.0 {
+        let picks = observer.ivars();
+        *picks.stream.lock().unwrap_or_else(PoisonError::into_inner) = Some(stream.clone());
+        picks.hears.store(hears, Ordering::Relaxed);
+    }
     let (started, start) = mpsc::channel();
     let handler = RcBlock::new(move |error: *mut NSError| {
         // SAFETY: the error the system lends for this call, if any
@@ -250,6 +433,7 @@ pub(crate) fn open(feed: &Arc<CameraFeed>) -> Result<Screen, Status> {
             shown: false,
             _output: output,
             _queue: queue,
+            _picking: picking,
         }),
         Ok(Some(why)) => Err(Status::Failed(why)),
         Err(_) => Err(Status::Failed(

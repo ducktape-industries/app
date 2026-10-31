@@ -143,7 +143,7 @@ objc2-core-foundation = { version = "0.3", default-features = false, features = 
 # through a ScreenCaptureKit stream of ours (paced, sized, and told when the system stops it)
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-core-audio = { version = "0.3", default-features = false, features = ["std", "AudioHardware"], optional = true }
-objc2-screen-capture-kit = { version = "0.3", default-features = false, features = ["std", "block2", "dispatch2", "objc2-core-graphics", "objc2-core-media", "SCShareableContent", "SCStream"], optional = true }
+objc2-screen-capture-kit = { version = "0.3", default-features = false, features = ["std", "block2", "dispatch2", "objc2-core-foundation", "objc2-core-graphics", "objc2-core-media", "SCContentSharingPicker", "SCShareableContent", "SCStream"], optional = true }
 
 # iOS: the app's audio session (a call's category, its routes, its
 # interruptions), which cpal's one audio unit plays through
