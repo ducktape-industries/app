@@ -30,6 +30,7 @@ publish = false
 cef = [
     "dep:cef",
     "dep:gpui-kit",
+    "gpui-kit/default",
     "dep:futures",
     "dep:image",
     "dep:url",
