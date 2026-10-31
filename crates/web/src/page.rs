@@ -71,16 +71,13 @@ impl Shared {
         self.made.get()
     }
 
-    pub(crate) fn profile_dir(&self) -> PathBuf {
-        crate::profile_dir(&self.profile, self.fenced)
-    }
-
-    pub(crate) fn settling(&self) -> bool {
-        crate::settling(
+    pub(crate) fn wants_turns(&self) -> bool {
+        crate::wants_turns(
             self.made.get(),
             self.browser.borrow().is_some(),
             self.closing.get(),
             self.closed.get(),
+            self.hidden.get(),
         )
     }
 
