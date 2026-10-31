@@ -251,7 +251,14 @@ impl ViewTree {
                             .map(|(index, row)| {
                                 row.map(|row| {
                                     tree.next_row = Some((index + 1, count));
-                                    tree.in_row(&orders, index, |tree| tree.node(&row, window, cx))
+                                    let row = tree
+                                        .in_row(&orders, index, |tree| tree.node(&row, window, cx));
+                                    div()
+                                        .w_full()
+                                        .flex()
+                                        .flex_col()
+                                        .child(row)
+                                        .into_any_element()
                                 })
                                 .unwrap_or_else(|| {
                                     div().h(px(PLACEHOLDER_HEIGHT)).into_any_element()

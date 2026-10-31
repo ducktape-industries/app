@@ -235,6 +235,39 @@ fn uniform_list_click_uses_native_identity_and_records_user_activation(
 }
 
 #[gpui_kit::test]
+fn a_row_that_names_no_width_spans_the_list(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    let mut node = uniform_node("uniform-span", 3, 0..3);
+    let wire::Node::UniformList { children, .. } = &mut node else {
+        unreachable!()
+    };
+    *children = (0..3)
+        .map(|index| {
+            container_with_style(
+                &format!("uniform-span/row:{index}"),
+                div().flex().h(px(24.)).style().clone(),
+                [text(&format!("uniform-span/label:{index}"), "Row")],
+            )
+        })
+        .collect();
+    let window = cx.open_window(size(px(240.), px(96.)), |_, _| ViewTree::new(node));
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    native.update(|window, cx| {
+        crate::render::draw_frame(window, cx);
+        crate::render::draw_frame(window, cx);
+    });
+    native.run_until_parked();
+    let row = native.update(|window, _| {
+        window
+            .within("uniform-span")
+            .find("uniform-span/row:0")
+            .bounds()
+    });
+    assert_eq!(row.left(), px(0.));
+    assert_eq!(row.right(), px(240. - 16.));
+}
+
+#[gpui_kit::test]
 fn a_focus_on_a_uniform_list_is_refused(cx: &mut gpui_kit::TestAppContext) {
     cx.update(gpui_kit::init);
     let node = uniform_node("rows", 4, 0..4);

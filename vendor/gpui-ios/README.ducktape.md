@@ -24,8 +24,9 @@ was (its one symlink, `LICENSE-APACHE`, copied as the file it named); the commit
   `ios::set_keyboard(Keyboard { kind, secure })` (`KeyboardKind` -> `UIKeyboardType`; zed answers
   `Default` and not secure always), and a change while the keyboard is up reloads it. The core's
   `TextInputConfiguration` is read only for the fields published gpui has (autocorrect, autocapitalize,
-  suggestions, input action). The harness test asserts the default, the told keyboard, and that telling
-  the same one again reloads nothing.
+  suggestions, input action). `inlinePredictionType` is `No` for every field: the keyboard's predictions
+  stay in its suggestion bar and land only when tapped, never typed ahead into the field. The harness
+  test asserts the default, the told keyboard, and that telling the same one again reloads nothing.
 - `tests/text_input.rs`: it includes `src/ios/text_input.rs` by path, so it imports the crate's `Keyboard`
   and `KeyboardKind` at its root, where that file's `use crate::{Keyboard, KeyboardKind}` finds them.
 - `src/ios/window.rs`, `src/ios/application.rs`: the display link is demand-driven. `IosWindow`

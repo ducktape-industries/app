@@ -304,8 +304,7 @@ define_class!(
         }
         #[unsafe(method(inlinePredictionType))]
         fn inline_prediction_type(&self) -> UITextInlinePredictionType {
-            let secure = self.ivars().keyboard.get().secure;
-            if self.ivars().configuration.borrow().suggestions && !secure { UITextInlinePredictionType::Yes } else { UITextInlinePredictionType::No }
+            UITextInlinePredictionType::No
         }
         #[unsafe(method(smartQuotesType))]
         fn smart_quotes_type(&self) -> UITextSmartQuotesType {
@@ -1076,7 +1075,7 @@ pub(super) mod tests {
         assert_eq!(view.keyboardType(), UIKeyboardType::Default);
         assert!(!view.isSecureTextEntry());
         assert_eq!(view.autocorrectionType(), UITextAutocorrectionType::Yes);
-        assert_eq!(view.inlinePredictionType(), UITextInlinePredictionType::Yes);
+        assert_eq!(view.inlinePredictionType(), UITextInlinePredictionType::No);
         assert_eq!(view.smartQuotesType(), UITextSmartQuotesType::Yes);
         assert_eq!(view.smartDashesType(), UITextSmartDashesType::Yes);
         assert_eq!(
