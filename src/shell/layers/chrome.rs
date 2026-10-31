@@ -427,6 +427,7 @@ impl Chrome {
             Popover::Node => ("node-status", "Node status"),
             Popover::Account => ("account-menu", "Account"),
             Popover::Notifications => ("notifications", "Notifications"),
+            Popover::Group(group) => ("group-menu", group),
         };
         let room = self.menu_room(window, cx);
         let body = div()
@@ -775,6 +776,7 @@ impl Chrome {
                     Popover::Node => "node-status",
                     Popover::Account => "account-menu",
                     Popover::Notifications => "notifications",
+                    Popover::Group(_) => "group-menu",
                 };
                 Some(self.backdrop(id, Overlay::Menu(which), window, cx))
             }
@@ -858,7 +860,7 @@ impl Chrome {
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
             bar.network.hash(&mut hasher);
             for row in &bar.rows {
-                (row.program, &row.label, row.note, row.empty).hash(&mut hasher);
+                (row.program, &row.label, row.note, row.empty, &row.group).hash(&mut hasher);
             }
             (bar.unlocked, &bar.account).hash(&mut hasher);
             hasher.finish()
@@ -888,17 +890,27 @@ impl Chrome {
         self.bar_drawn = drawn;
 
         let stop = self.stop.clone();
-        let rows = bar.rows.iter().filter(|row| !row.empty);
-        let listed: Vec<&'static str> = rows.clone().map(|row| row.program).collect();
+        let rows: Vec<&crate::runtime::RailRow> =
+            bar.rows.iter().filter(|row| !row.empty).collect();
+        let shelf = shelf(&rows);
+        let listed: Vec<Row> = shelf.iter().map(Tab::row).collect();
         let active = self
             .rail_cursor
             .into_iter()
             .chain(bar.focused.map(Row::Program))
-            .find_map(|at| listed.iter().position(|it| Row::Program(it) == at))
+            .find_map(|at| shelf.iter().position(|tab| tab.holds(at)))
             .unwrap_or_default();
-        let tabs: Vec<_> = rows
+        let tabs: Vec<AnyElement> = shelf
+            .iter()
             .enumerate()
-            .map(|(n, row)| {
+            .map(|(n, tab)| {
+                let row = match tab {
+                    Tab::Group(group, members) => {
+                        let roving = (n == active).then_some(&stop);
+                        return self.group_tab(group, members, roving, &bar, narrow, ink, cx);
+                    }
+                    Tab::Program(row) => *row,
+                };
                 let program = row.program;
                 let selected = bar.focused == Some(program);
                 let badge = self.rail.read(cx).badge(program);
@@ -964,6 +976,7 @@ impl Chrome {
                                 .child(badge.to_string()),
                         )
                     })
+                    .into_any_element()
             })
             .collect();
         let titlebar = theme::traffic_lights(window);
@@ -992,9 +1005,9 @@ impl Chrome {
                     accesskit::Orientation::Horizontal,
                     [active, listed.len()],
                     move |to, _, cx| {
-                        let program = listed[to];
+                        let row = listed[to];
                         let _ = moved.update(cx, |this, cx| {
-                            this.rail_cursor = Some(Row::Program(program));
+                            this.rail_cursor = Some(row);
                             cx.notify();
                         });
                     },
@@ -1023,6 +1036,178 @@ impl Chrome {
     }
 }
 
+impl Chrome {
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "one tab, its menu and the bar it reads"
+    )]
+    fn group_tab(
+        &self,
+        group: &'static str,
+        members: &[&crate::runtime::RailRow],
+        roving: Option<&FocusHandle>,
+        bar: &Bar,
+        narrow: bool,
+        ink: &Ink,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let menu = Overlay::Menu(Popover::Group(group));
+        let open = bar.open == Some(menu);
+        let badge: i64 = members
+            .iter()
+            .map(|row| self.rail.read(cx).badge(row.program))
+            .sum();
+        let selected = members.iter().any(|row| bar.focused == Some(row.program));
+        let lit = selected
+            || members
+                .iter()
+                .any(|row| bar.listed.iter().any(|it| it.program == row.program));
+        let name = match badge {
+            ..=0 => group.to_owned(),
+            count => format!("{group}, {count} unread"),
+        };
+        let shown = match narrow {
+            false => group.to_owned(),
+            true => group.chars().next().map(String::from).unwrap_or_default(),
+        };
+        let (hover, surface, muted) = (ink.ink, ink.surface, ink.muted);
+        let toggle = self.toggle(menu);
+        let tab = crate::a11y::Patch::default()
+            .has_popup(accesskit::HasPopup::Menu)
+            .on(crate::a11y::roving_item(
+                sans(400, 13.).id(SharedString::from(format!(
+                    "rail-group/{}",
+                    crate::runtime::slug(group)
+                ))),
+                roving,
+                ink.ink,
+            )
+            .control(Role::Tab, SharedString::from(name))
+            .aria_selected(selected)
+            .aria_expanded(open)
+            .h(px(BAR))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .px(px(10.))
+            .cursor_pointer()
+            .text_color(match lit {
+                true => ink.ink,
+                false => ink.muted,
+            })
+            .when(open, |tab| tab.bg(surface))
+            .hover(move |style| style.text_color(hover))
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                toggle(cx);
+            }))
+            .child(shown)
+            .child(div().text_color(muted).child("⌄"))
+            .when(badge > 0, |tab| {
+                tab.child(mono(400, 12.).text_color(muted).child(badge.to_string()))
+            });
+        let menu = open.then(|| self.group_menu(group, members, ink, cx));
+        Self::footed(tab, menu).into_any_element()
+    }
+
+    fn group_menu(
+        &self,
+        group: &'static str,
+        members: &[&crate::runtime::RailRow],
+        ink: &Ink,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let surface = ink.surface;
+        let rows: Vec<_> = members
+            .iter()
+            .map(|row| {
+                let program = row.program;
+                let label = tab_label(row);
+                let overlays = self.overlays.entity().clone();
+                let desk = self.window.clone();
+                crate::a11y::keyboard(
+                    sans(400, 14.)
+                        .id(SharedString::from(format!(
+                            "group-menu/{}",
+                            crate::runtime::slug(program)
+                        )))
+                        .control(Role::MenuItem, SharedString::from(label.clone()))
+                        .h(px(36.))
+                        .px(px(16.))
+                        .flex()
+                        .items_center()
+                        .cursor_pointer()
+                        .hover(move |style| style.bg(surface))
+                        .on_click(move |event: &ClickEvent, window, cx| {
+                            cx.stop_propagation();
+                            overlays.update(cx, |overlays, cx| {
+                                overlays.close(Overlay::Menu(Popover::Group(group)), cx)
+                            });
+                            let _ = desk.update(cx, |desk, cx| match event.modifiers().shift {
+                                true => desk.pane_message(PaneMessage::Select(program), window, cx),
+                                false => desk.open_view(program, window, cx),
+                            });
+                        })
+                        .child(label),
+                    ink.ink,
+                )
+            })
+            .collect();
+        self.hanging(
+            "group-menu",
+            Role::Menu,
+            group,
+            Anchor::TopLeft,
+            240.,
+            div().py(px(4.)).children(rows),
+            ink,
+            cx,
+        )
+    }
+}
+
+enum Tab<'a> {
+    Program(&'a crate::runtime::RailRow),
+    Group(&'static str, Vec<&'a crate::runtime::RailRow>),
+}
+
+impl Tab<'_> {
+    fn row(&self) -> Row {
+        match self {
+            Tab::Program(row) => Row::Program(row.program),
+            Tab::Group(group, _) => Row::Group(group),
+        }
+    }
+
+    fn holds(&self, at: Row) -> bool {
+        match (self, at) {
+            (Tab::Group(_, members), Row::Program(program)) => {
+                members.iter().any(|row| row.program == program)
+            }
+            _ => self.row() == at,
+        }
+    }
+}
+
+fn shelf<'a>(rows: &[&'a crate::runtime::RailRow]) -> Vec<Tab<'a>> {
+    let mut shelf: Vec<Tab<'a>> = Vec::new();
+    for &row in rows {
+        let Some(group) = row.group.as_deref() else {
+            shelf.push(Tab::Program(row));
+            continue;
+        };
+        let at = shelf
+            .iter()
+            .position(|tab| matches!(tab, Tab::Group(name, _) if *name == group));
+        match at.map(|at| &mut shelf[at]) {
+            Some(Tab::Group(_, members)) => members.push(row),
+            _ => shelf.push(Tab::Group(crate::runtime::intern(group), vec![row])),
+        }
+    }
+    shelf
+}
+
 fn folded_icon(row: &crate::runtime::RailRow, assets: &dyn AssetSource) -> Option<SharedString> {
     let bundled = !row.icon.is_empty() && matches!(assets.load(&row.icon), Ok(Some(_)));
     bundled.then(|| row.icon.clone().into())
@@ -1038,6 +1223,52 @@ pub(in crate::shell) fn tab_label(row: &crate::runtime::RailRow) -> String {
 #[cfg(test)]
 mod tests {
     use crate::runtime::RailRow;
+
+    #[test]
+    fn a_group_is_one_tab_where_its_first_view_stood() {
+        let row = |program: &'static str, group: Option<&str>| RailRow {
+            program,
+            label: program.into(),
+            icon: String::new(),
+            tint: view_wire::manifest::Tint::None,
+            group: group.map(Into::into),
+            description: String::new(),
+            note: None,
+            empty: false,
+            pending: false,
+            prep: crate::runtime::Prep::Settled,
+        };
+        let rows = [
+            row("chat", None),
+            row("valset", Some("Monitor")),
+            row("forge", None),
+            row("resources", Some("Monitor")),
+        ];
+        let rows: Vec<&RailRow> = rows.iter().collect();
+        let shelf = super::shelf(&rows);
+        let drawn: Vec<(&str, Vec<&str>)> = shelf
+            .iter()
+            .map(|tab| match tab {
+                super::Tab::Program(row) => (row.program, Vec::new()),
+                super::Tab::Group(group, members) => {
+                    (*group, members.iter().map(|it| it.program).collect())
+                }
+            })
+            .collect();
+        assert_eq!(
+            drawn,
+            vec![
+                ("chat", vec![]),
+                ("Monitor", vec!["valset", "resources"]),
+                ("forge", vec![]),
+            ]
+        );
+        assert!(
+            shelf[1].holds(super::Row::Program("resources")),
+            "a focused view of the group lights its tab"
+        );
+        assert!(!shelf[1].holds(super::Row::Program("chat")));
+    }
 
     #[test]
     fn a_folded_tab_is_the_icon_its_view_declares_or_its_initial() {

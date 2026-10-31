@@ -21,6 +21,7 @@ pub(crate) enum Popover {
     Node,
     Account,
     Notifications,
+    Group(&'static str),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

@@ -1010,7 +1010,7 @@ House words, and where one word means several things.
   closes on a click and is kept closed in prefs.json (`closed_groups`); a
   closed group still lists its views with a window open. A phone's Home
   shows the group as one tile opening a page of its views (`Page::Group`,
-  `crates/phone/src/shell/group.rs`), and Search names a grouped view's
+  `crates/phone/src/shell/group.rs`), the menu bar draws the group as one tab where its first view's tab stood (`rail-group/<group>`), whose menu (`Popover::Group`) lists its views and opens the one picked as its tab would, and Search names a grouped view's
   group beside it
   (`Roster::rail`, read into `entities::Rail` once per change the roster's
   channel reports). The name is from an older side rail and survives in
