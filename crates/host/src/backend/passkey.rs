@@ -4,16 +4,26 @@
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
+#[cfg(feature = "passkey")]
 use identity::{CONSENT_NAMESPACE, Consent, Op, Query, Reply};
+#[cfg(feature = "passkey")]
 use keyscheme::KeyScheme;
+#[cfg(feature = "passkey")]
 use sha2::{Digest as _, Sha256};
 
+#[cfg(feature = "passkey")]
 use noded_client::identity::{account_by_number, admission, ask, submit};
 use noded_client::relay::url_encode;
+#[cfg(feature = "passkey")]
 use noded_client::wire::{Body, FRAME_NAMESPACE, Frame, Tip, salt};
 
+use super::RpcClient;
+#[cfg(feature = "passkey")]
 use super::identity::{create_seated, submit_seated};
-use super::{RpcClient, anchor, query_signer, seated_key, seated_sign};
+#[cfg(feature = "passkey")]
+use super::{anchor, query_signer, seated_key, seated_sign};
+
+const NO_PASSKEYS: &str = "This device can't use passkeys.";
 
 /// One touch of a passkey: a WebAuthn ceremony on the auth page's RP ID.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -112,6 +122,12 @@ impl Answer {
         }))
     }
 
+    #[cfg(not(feature = "passkey"))]
+    fn created(_: Vec<u8>) -> Result<Answer, String> {
+        Err(NO_PASSKEYS.into())
+    }
+
+    #[cfg(feature = "passkey")]
     fn created(key: Vec<u8>) -> Result<Answer, String> {
         match KeyScheme::Secp256r1.pubkey_wellformed(&key) {
             true => Ok(Answer::Created(key)),
@@ -129,6 +145,7 @@ pub struct Assertion {
     pub user_handle: Option<Vec<u8>>,
 }
 
+#[cfg(feature = "passkey")]
 impl Assertion {
     pub fn proof(&self) -> Vec<u8> {
         keyscheme::webauthn_proof(
@@ -179,13 +196,13 @@ fn der_integer(der: &[u8]) -> Option<(Vec<u8>, &[u8])> {
     Some(([vec![0; padding], significant.to_vec()].concat(), rest))
 }
 
+#[cfg(feature = "passkey")]
 async fn touched(touch: Touch) -> Result<Answer, String> {
-    let passkeys = crate::contract::os()
-        .passkeys()
-        .ok_or("This device can't use passkeys.")?;
+    let passkeys = crate::contract::os().passkeys().ok_or(NO_PASSKEYS)?;
     passkeys.touch(touch).await
 }
 
+#[cfg(feature = "passkey")]
 async fn created(touch: Touch) -> Result<Vec<u8>, String> {
     match touched(touch).await? {
         Answer::Created(key) => Ok(key),
@@ -193,6 +210,7 @@ async fn created(touch: Touch) -> Result<Vec<u8>, String> {
     }
 }
 
+#[cfg(feature = "passkey")]
 async fn asserted(challenge: [u8; 32], step: &'static str) -> Result<Assertion, String> {
     match touched(Touch::Get { challenge, step }).await? {
         Answer::Asserted(assertion) => Ok(assertion),
@@ -200,6 +218,17 @@ async fn asserted(challenge: [u8; 32], step: &'static str) -> Result<Assertion, 
     }
 }
 
+#[cfg(not(feature = "passkey"))]
+pub async fn create_account(_: &RpcClient, _: &str, _: &str) -> Result<(), String> {
+    Err(NO_PASSKEYS.into())
+}
+
+#[cfg(not(feature = "passkey"))]
+pub async fn sign_in(_: &RpcClient, _: &str) -> Result<(), String> {
+    Err(NO_PASSKEYS.into())
+}
+
+#[cfg(feature = "passkey")]
 pub async fn create_account(client: &RpcClient, network: &str, name: &str) -> Result<(), String> {
     let device = seated_key(network)
         .await
@@ -260,6 +289,7 @@ pub async fn create_account(client: &RpcClient, network: &str, name: &str) -> Re
     submit(client, frame.encode()).await.map(drop)
 }
 
+#[cfg(feature = "passkey")]
 pub async fn sign_in(client: &RpcClient, network: &str) -> Result<(), String> {
     let hint = asserted(rand::random(), "1/2").await?;
     let number = account_of_handle(network, hint.user_handle.as_deref())?;
@@ -298,6 +328,7 @@ pub async fn sign_in(client: &RpcClient, network: &str) -> Result<(), String> {
     submit_seated(client, network, &add).await.map(drop)
 }
 
+#[cfg(feature = "passkey")]
 fn consenting_key(account: &identity::Account, preimage: &[u8], proof: &[u8]) -> Option<Vec<u8>> {
     account
         .keys()
@@ -307,6 +338,7 @@ fn consenting_key(account: &identity::Account, preimage: &[u8], proof: &[u8]) ->
         .map(|held| held.key.clone())
 }
 
+#[cfg(feature = "passkey")]
 fn passkey_body(pubkey: &[u8], network: &str, anchor: Tip, target: &str, payload: Vec<u8>) -> Body {
     Body {
         scheme: abi::Scheme::Secp256r1,
@@ -320,6 +352,7 @@ fn passkey_body(pubkey: &[u8], network: &str, anchor: Tip, target: &str, payload
     }
 }
 
+#[cfg(feature = "passkey")]
 fn passkey_frame(body: Body, assertion: &Assertion) -> Option<Frame> {
     let proof = assertion.proof();
     KeyScheme::Secp256r1
@@ -327,6 +360,7 @@ fn passkey_frame(body: Body, assertion: &Assertion) -> Option<Frame> {
         .then_some(Frame { body, proof })
 }
 
+#[cfg(feature = "passkey")]
 fn user_handle(network: &str, number: u64) -> [u8; 40] {
     let mut handle = [0; 40];
     handle[..32].copy_from_slice(&network_tag(network));
@@ -334,6 +368,7 @@ fn user_handle(network: &str, number: u64) -> [u8; 40] {
     handle
 }
 
+#[cfg(feature = "passkey")]
 fn network_tag(network: &str) -> [u8; 32] {
     let mut hash = Sha256::new();
     hash.update(b"ducktape:passkey-account:v1\0");
@@ -341,6 +376,7 @@ fn network_tag(network: &str) -> [u8; 32] {
     hash.finalize().into()
 }
 
+#[cfg(feature = "passkey")]
 fn account_of_handle(network: &str, handle: Option<&[u8]>) -> Result<u64, String> {
     let handle = handle
         .and_then(|bytes| <&[u8; 40]>::try_from(bytes).ok())
@@ -355,7 +391,7 @@ fn account_of_handle(network: &str, handle: Option<&[u8]>) -> Result<u64, String
     ))
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "passkey"))]
 mod tests {
     use super::*;
     use identity::Admission;

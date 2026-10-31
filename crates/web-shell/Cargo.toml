@@ -12,7 +12,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [target.'cfg(target_family = "wasm")'.dependencies]
-ducktape-host = { path = "../host", default-features = false, features = ["ui", "live-client", "call", "browser"] }
+ducktape-host = { path = "../host", default-features = false, features = ["ui", "live-client", "call", "browser", "passkey", "light"] }
 ducktape-host-web = { path = "../host-web" }
 ducktape-app = { path = "../..", default-features = false }
 ducktape-phone = { path = "../phone", default-features = false }

@@ -37,7 +37,9 @@ tree() {
 # crates nothing under gpui pulls; at depth 1 for gpui's own platform
 # backends (`gpui-pre-linux`, `gpui-pre-macos`) and its a11y stack's bus
 # (`zbus`, under accesskit on Linux), which gpui-kit carries on those
-# targets and host must not name itself.
+# targets and host must not name itself. The key crates come only with the
+# features the shells that ship them turn on (`passkey`: keyscheme, for the
+# desktop and the web shell; `light`: core's light client, for the web shell).
 host_banned='ducktape-app ducktape-phone ducktape-host-jsc ducktape-updater updater tray-icon keyring commonware-cryptography keystore keyscheme ducktape-home cef ducktape-gpui-ios gpui-pre-mobile jni ndk objc2-web-kit'
 host_direct_banned='gpui-pre-linux gpui-pre-macos zbus'
 for target in x86_64-unknown-linux-gnu aarch64-apple-darwin aarch64-apple-ios aarch64-linux-android wasm32-unknown-unknown; do

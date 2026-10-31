@@ -292,8 +292,8 @@ continues to stream framed full blobs.
 ## Dependency line
 
 `duck://duckpond-725bcad1/forge/programs` (rev `f0e0962a010c8dd96cc512db40e1c0d79ec8913f`): `view-wire`, `program`, `ducklink`, `design`, `describe`, `identity`, `valset`, `programs`, `blobs`, `files`.
-`duck://duckpond-725bcad1/forge/core` (rev `b22e7d0647a5067ed0da88b34f9c2d3c918bd77a`, the rev that programs rev pins): `abi`, `blob`, `keyscheme`, `ducktape-home`, `keystore`, `live-wire`.
-`duck://duckpond-725bcad1/forge/core` (rev `531a90fd5a11279c34bd3a5e6d35b78232dbcd06`): `light`, the light client the host's light mode checks the roster with, with the `abi` and `keyscheme` of that rev, which only it reads.
+`duck://duckpond-725bcad1/forge/core` (rev `b22e7d0647a5067ed0da88b34f9c2d3c918bd77a`, the rev that programs rev pins): `abi`, `blob`, `keyscheme` (ducktape-host's `passkey` feature, which the desktop and the web shell turn on), `ducktape-home`, `keystore`, `live-wire`.
+`duck://duckpond-725bcad1/forge/core` (rev `531a90fd5a11279c34bd3a5e6d35b78232dbcd06`): `light`, the light client the host's light mode checks the roster with (ducktape-host's `light` feature, which the web shell turns on), with the `abi` and `keyscheme` of that rev, which only it reads.
 `duck://duckpond-725bcad1/forge/gpui-pre` (rev `01774a9f8ea7564b7703fdc4c980673069e1ad9b`: the rev that programs rev pins, eef11e96, plus the Android host's `wrap_platform`, which the AX door wraps the phone's platform through): `gpui-pre` and the crates it patches.
 
 The pins are forge's, so a build fetches them with git-remote-duck on `PATH`. `Cargo.toml`'s two `[patch."https://github.com/…"]` tables align core and gpui-pre dependencies arriving through GitHub URLs with those same forge revs, so each crate has one source.
