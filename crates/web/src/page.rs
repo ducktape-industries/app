@@ -70,6 +70,19 @@ impl Shared {
         self.made.get()
     }
 
+    pub(crate) fn profile_dir(&self) -> PathBuf {
+        crate::profile_dir(&self.profile, self.fenced)
+    }
+
+    pub(crate) fn settling(&self) -> bool {
+        crate::settling(
+            self.made.get(),
+            self.browser.borrow().is_some(),
+            self.closing.get(),
+            self.closed.get(),
+        )
+    }
+
     /// A browser was made and has not closed.
     pub(crate) fn open(&self) -> bool {
         self.made.get() && !self.closed.get()

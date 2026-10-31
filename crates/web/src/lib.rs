@@ -153,6 +153,8 @@ static READY: AtomicBool = AtomicBool::new(false);
 const GLIB_TURN_EVERY: Option<Duration> = Some(Duration::from_millis(33));
 #[cfg(all(feature = "cef", not(target_os = "linux")))]
 const GLIB_TURN_EVERY: Option<Duration> = None;
+#[cfg(feature = "cef")]
+const SETTLING_TURN_EVERY: Duration = Duration::from_millis(33);
 
 /// `address`'s origin as an address (`https://host:port/`), when it has
 /// one (not `data:` or `about:`): what a page's address is cut back to when
@@ -286,13 +288,19 @@ struct Engine {
 
 #[cfg(feature = "cef")]
 impl Engine {
-    fn drop_closed_pages(&mut self) {
+    fn drop_closed_pages_and_unused_profiles(&mut self) {
         self.pages.retain(|(page, shared)| {
             let stays = shared.open() || (!shared.started() && page.upgrade().is_some());
             if !stays {
                 shared.forget();
             }
             stays
+        });
+        let pages = &self.pages;
+        self.contexts.retain(|profile, _| {
+            pages
+                .iter()
+                .any(|(_, shared)| shared.profile_dir() == *profile)
         });
     }
 }
@@ -376,6 +384,7 @@ fn sandbox_helper_installed() -> bool {
 async fn pump(mut inbox: mpsc::UnboundedReceiver<i64>, cx: &mut AsyncApp) {
     let mut due = Some(Instant::now());
     let mut glib_due = GLIB_TURN_EVERY.map(|every| Instant::now() + every);
+    let mut settle_due = None;
     loop {
         let now = Instant::now();
         if glib_due.is_some_and(|at| at <= now) {
@@ -383,17 +392,19 @@ async fn pump(mut inbox: mpsc::UnboundedReceiver<i64>, cx: &mut AsyncApp) {
             glib::turn();
             glib_due = GLIB_TURN_EVERY.map(|every| now + every);
         }
-        if due.is_some_and(|at| at <= now) {
-            due = None;
+        let work_due = due.is_some_and(|at| at <= now);
+        let turn_now = work_due || settle_due.is_some_and(|at| at <= now);
+        if turn_now {
+            if work_due {
+                due = None;
+            }
             if !turn(cx) {
                 return;
             }
+            settle_due = a_browser_settles().then(|| Instant::now() + SETTLING_TURN_EVERY);
             continue;
         }
-        let wake = match (due, glib_due) {
-            (Some(work), Some(glib)) => Some(work.min(glib)),
-            (work, glib) => work.or(glib),
-        };
+        let wake = [due, glib_due, settle_due].into_iter().flatten().min();
         let asked = if let Some(at) = wake {
             let wait = at.saturating_duration_since(now);
             let timer = cx.background_executor().timer(wait).fuse();
@@ -420,7 +431,7 @@ fn turn(cx: &mut AsyncApp) -> bool {
     glib::turn();
     cef::do_message_loop_work();
     let pages = ENGINE.with_borrow_mut(|engine| {
-        engine.drop_closed_pages();
+        engine.drop_closed_pages_and_unused_profiles();
         engine.pages.clone()
     });
     let ready = READY.load(Ordering::SeqCst);
@@ -445,6 +456,16 @@ fn schedule(delay_ms: i64) {
 #[cfg(feature = "cef")]
 fn pump_to(wake: Wake) {
     *PUMP.lock().unwrap_or_else(PoisonError::into_inner) = Some(wake);
+}
+
+#[cfg(feature = "cef")]
+fn settling(made: bool, arrived: bool, closing: bool, closed: bool) -> bool {
+    made && !closed && (!arrived || closing)
+}
+
+#[cfg(feature = "cef")]
+fn a_browser_settles() -> bool {
+    ENGINE.with_borrow(|engine| engine.pages.iter().any(|(_, shared)| shared.settling()))
 }
 
 #[cfg(feature = "cef")]
@@ -504,7 +525,16 @@ mod native_tests {
 
 #[cfg(all(test, feature = "cef"))]
 mod tests {
-    use super::{color_scheme, dark, loadable, loads, next_due, origin};
+    use super::{color_scheme, dark, loadable, loads, next_due, origin, settling};
+
+    #[test]
+    fn the_pump_turns_while_a_browser_is_made_or_closed() {
+        assert!(settling(true, false, false, false));
+        assert!(settling(true, true, true, false));
+        assert!(!settling(true, true, false, false));
+        assert!(!settling(true, true, true, true));
+        assert!(!settling(false, false, true, false));
+    }
 
     #[test]
     fn a_desktop_page_opens_duck_addresses_too() {
