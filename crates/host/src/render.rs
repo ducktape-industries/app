@@ -488,7 +488,7 @@ impl ViewTree {
         let Tree { root, styles } = tree.into();
         let page = page_motion::shown(&root);
         let places = boundary::places(&root);
-        Self {
+        let mut tree = Self {
             activation: Default::default(),
             held: Default::default(),
             keys_grant: false,
@@ -557,7 +557,11 @@ impl ViewTree {
             renders: 0,
             #[cfg(test)]
             claimed: Vec::new(),
-        }
+        };
+        let root = std::mem::replace(&mut tree.root, wire::Node::empty());
+        tree.sync_lists(&root);
+        tree.root = root;
+        tree
     }
 
     /// The body the view is laid out in, as its seat told the view: a

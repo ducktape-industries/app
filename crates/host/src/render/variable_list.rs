@@ -37,19 +37,14 @@ impl ViewTree {
         let wire::Node::List {
             id,
             path,
-            item_count,
-            alignment,
-            overdraw,
             sizing,
-            following_tail,
-            revision,
-            commands,
             request_handler,
             scroll_handler,
             range_start,
             style,
             interactivity,
             children,
+            ..
         } = node
         else {
             unreachable!()
@@ -57,68 +52,15 @@ impl ViewTree {
         let orders = self.row_orders((*range_start..).zip(children.iter()));
         let key = path.clone();
         let scope = native_id(id);
-        let native_alignment = match alignment {
-            wire::ListAlignment::Top => ListAlignment::Top,
-            wire::ListAlignment::Bottom => ListAlignment::Bottom,
-        };
         let zoom = self.text_scale;
-        let trace = self
-            .perf_key
-            .filter(|_| self.send_trace)
-            .map(|view| ListTrace {
-                view,
-                path: &key,
-                revision: *revision,
-            });
-        let mut created = false;
-        let list = self.variable_lists.entry(key.clone()).or_insert_with(|| {
-            created = true;
-            let state = ListState::new(*item_count, native_alignment, px(*overdraw));
-            state.set_follow_mode(if *following_tail {
-                FollowMode::Tail
-            } else {
-                FollowMode::Normal
-            });
-            VariableList {
-                state,
-                rows: HashMap::new(),
-                item_count: *item_count,
-                revision: *revision,
-                zoom,
-                requested: None,
-                request_scheduled: false,
-                alignment: native_alignment,
-                reported: None,
-                settle_scheduled: false,
-                #[cfg(test)]
-                remeasured: 0,
-            }
-        });
-        let previous_revision = list.revision;
-        if created {
-            for command in commands {
-                scroll(list, command);
-            }
-            if let Some(trace) = trace {
-                trace.created(*following_tail, commands, &list.state);
-            }
-        } else if list.revision != *revision {
-            apply_commands(list, commands, trace);
-            list.revision = *revision;
-        }
+        self.sync_list(node);
+        let list = self
+            .variable_lists
+            .get_mut(&key)
+            .expect("a list is synced as it is drawn");
         if list.zoom != zoom {
             list.state.remeasure();
             list.zoom = zoom;
-        }
-        if list.item_count != *item_count {
-            let host_count = list.item_count;
-            let before = offset(&list.state);
-            list.state.reset(*item_count);
-            list.rows.clear();
-            list.item_count = *item_count;
-            if let Some(trace) = trace {
-                trace.count_mismatch(previous_revision, host_count, before, &list.state);
-            }
         }
         let incoming = *range_start..range_start.saturating_add(children.len());
         let mut changed = Vec::new();
@@ -207,6 +149,91 @@ impl ViewTree {
 }
 
 impl ViewTree {
+    pub(super) fn sync_lists(&mut self, root: &wire::Node) {
+        let mut lists = vec![root];
+        while let Some(node) = lists.pop() {
+            self.sync_list(node);
+            lists.extend(node.children());
+        }
+    }
+
+    pub(super) fn sync_list(&mut self, node: &wire::Node) {
+        let wire::Node::List {
+            path,
+            item_count,
+            alignment,
+            overdraw,
+            following_tail,
+            revision,
+            commands,
+            ..
+        } = node
+        else {
+            return;
+        };
+        let native_alignment = match alignment {
+            wire::ListAlignment::Top => ListAlignment::Top,
+            wire::ListAlignment::Bottom => ListAlignment::Bottom,
+        };
+        let zoom = self.text_scale;
+        let trace = self
+            .perf_key
+            .filter(|_| self.send_trace)
+            .map(|view| ListTrace {
+                view,
+                path,
+                revision: *revision,
+            });
+        let mut created = false;
+        let list = self.variable_lists.entry(path.clone()).or_insert_with(|| {
+            created = true;
+            let state = ListState::new(*item_count, native_alignment, px(*overdraw));
+            state.set_follow_mode(if *following_tail {
+                FollowMode::Tail
+            } else {
+                FollowMode::Normal
+            });
+            VariableList {
+                state,
+                rows: HashMap::new(),
+                item_count: *item_count,
+                revision: *revision,
+                zoom,
+                requested: None,
+                request_scheduled: false,
+                alignment: native_alignment,
+                reported: None,
+                settle_scheduled: false,
+                #[cfg(test)]
+                remeasured: 0,
+            }
+        });
+        let previous_revision = list.revision;
+        let unapplied = list.revision != *revision;
+        if created {
+            for command in commands {
+                scroll(list, command);
+            }
+            if let Some(trace) = trace {
+                trace.created(*following_tail, commands, &list.state);
+            }
+        } else if unapplied {
+            apply_commands(list, commands, trace);
+            list.revision = *revision;
+        }
+        let count_differs = list.item_count != *item_count;
+        if count_differs {
+            let host_count = list.item_count;
+            let before = offset(&list.state);
+            list.state.reset(*item_count);
+            list.rows.clear();
+            list.item_count = *item_count;
+            if let Some(trace) = trace {
+                trace.count_mismatch(previous_revision, host_count, before, &list.state);
+            }
+        }
+    }
+
     fn settle_list(&mut self, key: &AuthoredPath, handler: u32, cx: &mut Context<Self>) {
         let trace_view = self.perf_key.filter(|_| self.send_trace);
         let Some(list) = self.variable_lists.get_mut(key) else {

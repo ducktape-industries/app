@@ -1218,3 +1218,49 @@ fn a_restarted_view_keeps_its_network() {
         "the restart is on the network in hand"
     );
 }
+
+#[test]
+fn list_commands_of_frames_merged_before_a_draw_reach_the_drawn_tree_once() {
+    let list = |revision: u64, commands: Vec<wire::ListCommand>| wire::Node::List {
+        id: wire::ElementIdWire::Name("rows".into()),
+        path: vec![wire::ElementIdWire::Name("rows".into())],
+        item_count: 3,
+        alignment: wire::ListAlignment::Bottom,
+        overdraw: 0.,
+        sizing: wire::ListSizingBehavior::Auto,
+        following_tail: true,
+        revision,
+        commands,
+        request_handler: 1,
+        scroll_handler: None,
+        range_start: 0,
+        style: wire::StyleId(0),
+        interactivity: None,
+        children: Vec::new(),
+    };
+    let frame = |root| wire::Frame {
+        root: Some(root),
+        ..Default::default()
+    };
+    let splice = |count| wire::ListCommand::Splice {
+        start: 0,
+        end: 0,
+        count,
+    };
+    let mut held = ListCommands::default();
+    held.arrived(list_arrivals(&frame(list(1, vec![splice(1)]))));
+    held.arrived(list_arrivals(&frame(list(2, vec![splice(2)]))));
+    held.arrived(list_arrivals(&frame(list(2, vec![splice(2)]))));
+    let mut drawn = list(2, vec![splice(2)]);
+    held.hand(&mut drawn);
+    let wire::Node::List { commands, .. } = &drawn else {
+        unreachable!()
+    };
+    assert_eq!(commands, &vec![splice(1), splice(2)]);
+    let mut later = list(2, Vec::new());
+    held.hand(&mut later);
+    let wire::Node::List { commands, .. } = &later else {
+        unreachable!()
+    };
+    assert!(commands.is_empty(), "a batch reaches the tree once");
+}

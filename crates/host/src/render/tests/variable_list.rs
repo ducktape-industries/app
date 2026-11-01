@@ -701,6 +701,82 @@ fn a_window_slid_by_two_splices_keeps_a_scrolled_reader_on_their_row(
     assert_eq!(after.offset_in_item, scrolled.offset_in_item);
 }
 
+#[gpui_kit::test]
+fn a_mounted_trees_list_commands_survive_a_replace_before_its_first_draw(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let resting = |commands: Vec<wire::ListCommand>| {
+        let mut node = chat_list(192, keyed_rows(192..256, 60.), 600., 1, commands);
+        if let wire::Node::List { following_tail, .. } = &mut node {
+            *following_tail = false;
+        }
+        node
+    };
+    let top = wire::ListOffset {
+        item_ix: 200,
+        offset_in_item: 0.,
+    };
+    let mounted = resting(vec![wire::ListCommand::ScrollTo(top)]);
+    cx.update(gpui_kit::init);
+    let window = cx.open_window(size(px(400.), px(LIST_HEIGHT)), |_, cx| {
+        Seat(cx.new(|_| ViewTree::new(mounted)))
+    });
+    let tree = window
+        .root(cx)
+        .unwrap()
+        .read_with(cx, |seat, _| seat.0.clone());
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    tree.update(&mut native, |tree, cx| {
+        tree.replace(resting(Vec::new()), &[], cx)
+    });
+    native.update(crate::render::draw_frame);
+    native.run_until_parked();
+    assert_eq!(scroll_top(&tree, &mut native).item_ix, 200);
+}
+
+#[gpui_kit::test]
+fn two_frames_before_one_draw_keep_both_splices_and_the_reader_on_their_row(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let root = chat_list(192, keyed_rows(192..256, 60.), 600., 0, vec![]);
+    let (tree, mut native) = seated(cx, root);
+    for _ in 0..6 {
+        wheel_frame(&mut native, &[125.]);
+    }
+    let scrolled = scroll_top(&tree, &mut native);
+    let older = |added: usize, revision: u64| {
+        let splice = wire::ListCommand::Splice {
+            start: 0,
+            end: 0,
+            count: 8,
+        };
+        let mut node = chat_list(
+            192 + added,
+            keyed_rows(192..256, 60.),
+            600.,
+            revision,
+            vec![splice],
+        );
+        if let wire::Node::List { item_count, .. } = &mut node {
+            *item_count = 256 + added;
+        }
+        node
+    };
+    tree.update(&mut native, |tree, cx| {
+        tree.replace(older(8, 1), &[], cx);
+        tree.replace(older(16, 2), &[], cx);
+    });
+    native.update(crate::render::draw_frame);
+    native.run_until_parked();
+    let after = scroll_top(&tree, &mut native);
+    assert_eq!(
+        after.item_ix,
+        scrolled.item_ix + 16,
+        "the same row, sixteen places down"
+    );
+    assert_eq!(after.offset_in_item, scrolled.offset_in_item);
+}
+
 /// A thread's list as chat-view sends it once every reply is in: top
 /// aligned, following its end, opened on its first row.
 fn following_list(count: usize, revision: u64, commands: Vec<wire::ListCommand>) -> wire::Node {

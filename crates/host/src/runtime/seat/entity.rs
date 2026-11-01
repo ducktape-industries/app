@@ -967,7 +967,8 @@ impl Seat {
                 .as_ref()
                 .is_some_and(|alive| Arc::ptr_eq(alive, &view.alive));
         let fresh = (!same || self.revision != view.frame_rev).then(|| {
-            let (tree, pictures) = view.drawn();
+            let (mut tree, pictures) = view.drawn();
+            view.list_commands.hand(&mut tree.root);
             let touched = view.take_touched().under(0);
             (native_root(tree), pictures, view.frame_rev, touched)
         });

@@ -251,6 +251,7 @@ impl ViewTree {
         self.webs.retain(&root);
         self.media.retain(&root);
         self.calls.retain(&root);
+        self.sync_lists(&root);
         let touched = self.arrived(&mut root, &styles, touched);
         self.root = root;
         self.styles = styles;
