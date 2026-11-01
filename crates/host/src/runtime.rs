@@ -35,6 +35,7 @@ mod secret;
 mod store;
 #[cfg(feature = "web")]
 pub(crate) use store::carried;
+pub mod opens;
 mod view;
 pub mod web;
 

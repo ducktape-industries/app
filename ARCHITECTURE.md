@@ -562,7 +562,9 @@ draws nothing.
   Spotlight or a link asking for a program: a program the desk does not
   show and a pop-out does brings the pop-out forward), `select_view`,
   `open_help` / `help_asked`, `open_link` (read against `Session`'s
-  chain: this chain's link routes its view, another chain's opens the
+  chain: this chain's link routes its view (a files link to a file whose
+  extension a view's manifest `opens` routes that view instead,
+  `runtime::opens`), another chain's opens the
   seat and says why, an unlisted view toasts, a web link goes to the OS;
   the route is for one seat: the one `open_program` brings forward, or,
   for a view's link into its own program, that view's own, with nothing

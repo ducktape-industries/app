@@ -66,7 +66,9 @@ impl Rail {
     /// `chain`, the chain in hand. Each shell opens it its own way (the
     /// desktop's desk, the phone's stack).
     pub fn opening(&self, link: &str, chain: &str) -> Opening {
-        opening(self.parse_link(link), |program| self.lists(program), chain)
+        let lists = |program: &str| self.lists(program);
+        let opener = |path: &str| crate::runtime::opens::view_for(path, lists);
+        opening(self.parse_link(link), lists, opener, chain)
     }
 
     /// Whether the node lists `program`.
@@ -153,12 +155,27 @@ pub enum Opening {
     Nothing(String),
 }
 
-fn opening(parsed: Link, lists: impl Fn(&str) -> bool, chain: &str) -> Opening {
+fn opening(
+    parsed: Link,
+    lists: impl Fn(&str) -> bool,
+    opener: impl Fn(&str) -> Option<&'static str>,
+    chain: &str,
+) -> Opening {
     let seat = |program, route, notice| Opening::Seat {
         program,
         route,
         notice,
     };
+    if let Link::Chain(file) = &parsed
+        && file.program == "files"
+        && file.chain.to_string() == chain
+        && crate::runtime::valid_route(&file.tail.join("/"))
+    {
+        let path = format!("/{}", file.tail.join("/"));
+        if let Some(program) = opener(&path) {
+            return seat(program, Some(path), None);
+        }
+    }
     match parsed {
         Link::View { program, route } => seat(program, route, None),
         Link::Chain(parsed) if !lists(&parsed.program) => {
@@ -200,6 +217,7 @@ mod tests {
             ducklink::Link::parse(&minted).unwrap()
         };
         let here = "testkit#0a1b2c3d";
+        let opening = |parsed, lists, here| super::opening(parsed, lists, |_: &str| None, here);
         assert_eq!(
             opening(
                 Link::Chain(link(here, "chat", &["room", "42"])),
@@ -234,6 +252,50 @@ mod tests {
         assert_eq!(
             opening(Link::Web("https://ducktape.dev".into()), lists, here),
             Opening::Browser("https://ducktape.dev".into())
+        );
+    }
+
+    #[test]
+    fn a_files_link_opens_in_the_view_that_opens_its_extension() {
+        let here = "testkit#0a1b2c3d";
+        let lists = |program: &str| program == "files";
+        let opener = |path: &str| path.ends_with(".grida").then_some("canvas");
+        let files = |chain: &str, tail: &[&str]| {
+            let minted = ducklink::mint(chain, "files", tail).unwrap();
+            Link::Chain(ducklink::Link::parse(&minted).unwrap())
+        };
+        assert_eq!(
+            opening(
+                files(here, &["shared", "grida", "plan.grida"]),
+                lists,
+                opener,
+                here
+            ),
+            Opening::Seat {
+                program: "canvas",
+                route: Some("/shared/grida/plan.grida".into()),
+                notice: None
+            }
+        );
+        assert_eq!(
+            opening(files(here, &["shared", "notes.md"]), lists, opener, here),
+            Opening::Seat {
+                program: "files",
+                route: Some("shared/notes.md".into()),
+                notice: None
+            }
+        );
+        assert_eq!(
+            opening(
+                files("elsewhere#0a1b2c3d", &["a.grida"]),
+                lists,
+                opener,
+                here
+            ),
+            Opening::Elsewhere {
+                program: "files",
+                chain: "elsewhere".into()
+            }
         );
     }
 
