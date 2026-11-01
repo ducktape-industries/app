@@ -985,6 +985,7 @@ impl Windows {
             .collect()
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn show_spotlight(&mut self, cx: &mut Context<Self>) {
         if self.headless() {
             let open = self
