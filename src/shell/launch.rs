@@ -162,7 +162,7 @@ fn booted(
     super::boot::hear(&entities, consent, posted, cx);
     let (tray_windows, tray_item) = (windows.downgrade(), tray.downgrade());
     cx.spawn(async move |cx: &mut AsyncApp| {
-        while let Some((id, words)) = tray_events.next().await {
+        while let Some(id) = tray_events.next().await {
             let Some(pick) = crate::tray::Pick::of(&id) else {
                 continue;
             };
@@ -171,7 +171,7 @@ fn booted(
                 else {
                     return false;
                 };
-                crate::tray::picked(pick, words, &tray, &windows, cx);
+                crate::tray::picked(pick, &tray, &windows, cx);
                 true
             });
             if !acted {

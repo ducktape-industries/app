@@ -891,42 +891,6 @@ impl Windows {
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
-    fn seated(&self, program: &str, cx: &App) -> Option<u64> {
-        self.by_window
-            .values()
-            .filter(|own| own.net == self.home)
-            .find_map(|own| {
-                let desk = own.desk.read(cx).get();
-                let pane = desk.panes.iter().find(|pane| pane.program == program);
-                pane.map(|pane| pane.instance)
-            })
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn answer_notice(
-        &mut self,
-        entry: &Entry,
-        key: String,
-        text: String,
-        cx: &mut Context<Self>,
-    ) {
-        let program = crate::runtime::intern(&entry.program);
-        if self.seated(program, cx).is_none() {
-            self.open_notice(entry, cx);
-        }
-        let Some(instance) = self.seated(program, cx) else {
-            tracing::warn!(target: "ducktape::app", program, tag = %entry.tag, "no seat of the notice's program to answer it");
-            return;
-        };
-        let answered = view_wire::methods::Answered {
-            tag: entry.tag.clone(),
-            key,
-            text,
-        };
-        crate::runtime::answer_to(&self.home.network, program, instance, answered);
-    }
-
     pub(crate) fn raise_console(&mut self, cx: &mut Context<Self>) {
         match self.console {
             Some(key) => self.raise(key, cx),

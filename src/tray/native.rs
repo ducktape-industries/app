@@ -1,27 +1,24 @@
 //! The status item itself, AppKit's own: an NSStatusItem whose menu is built from the snapshot's
 //! items, updated in place while their shape holds and rebuilt when it moves; a pick goes out as
-//! its id, with the words typed in a field.
+//! its id.
 
 use super::{Item, Row, Snapshot};
 use futures::channel::mpsc::UnboundedSender;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, NSObject};
-use objc2::{ClassType, DeclaredClass, declare_class, msg_send, msg_send_id, mutability, sel};
+use objc2::{ClassType, DeclaredClass, declare_class, msg_send_id, mutability, sel};
 use objc2_app_kit::{
-    NSBitmapImageRep, NSCellImagePosition, NSColor, NSControlStateValueOff, NSControlStateValueOn,
-    NSDeviceRGBColorSpace, NSFont, NSImage, NSMenu, NSMenuItem, NSMenuItemBadge, NSStatusBar,
-    NSStatusItem, NSSwitch, NSTextField, NSView,
+    NSBitmapImageRep, NSCellImagePosition, NSControlStateValueOff, NSControlStateValueOn,
+    NSDeviceRGBColorSpace, NSImage, NSMenu, NSMenuItem, NSMenuItemBadge, NSStatusBar, NSStatusItem,
 };
-use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{MainThreadMarker, NSSize, NSString};
 use std::cell::RefCell;
 
-const WIDTH: f64 = 300.;
 const ICON_SIDE: isize = 128;
 
 pub(super) struct Ivars {
-    send: UnboundedSender<(String, String)>,
+    send: UnboundedSender<String>,
     ids: RefCell<Vec<String>>,
-    menu: RefCell<Option<Retained<NSMenu>>>,
 }
 
 declare_class!(
@@ -40,48 +37,26 @@ declare_class!(
     unsafe impl Target {
         #[method(picked:)]
         fn picked(&self, item: &NSMenuItem) {
-            self.send(unsafe { item.tag() }, String::new());
-        }
-
-        #[method(switched:)]
-        fn switched(&self, switch: &NSSwitch) {
-            let id = match unsafe { switch.state() } == NSControlStateValueOn {
-                true => "pause/resume",
-                false => "pause/always",
-            };
-            let _ = self.ivars().send.unbounded_send((id.to_owned(), String::new()));
-        }
-
-        #[method(answered:)]
-        fn answered(&self, field: &NSTextField) {
-            let words = unsafe { field.stringValue() }.to_string();
-            if words.trim().is_empty() {
-                return;
-            }
-            self.send(unsafe { field.tag() }, words);
-            if let Some(menu) = self.ivars().menu.borrow().as_ref() {
-                unsafe { menu.cancelTracking() };
-            }
+            self.send(unsafe { item.tag() });
         }
     }
 );
 
 impl Target {
-    fn new(mtm: MainThreadMarker, send: UnboundedSender<(String, String)>) -> Retained<Self> {
+    fn new(mtm: MainThreadMarker, send: UnboundedSender<String>) -> Retained<Self> {
         let this = mtm.alloc::<Self>().set_ivars(Ivars {
             send,
             ids: RefCell::default(),
-            menu: RefCell::default(),
         });
         unsafe { msg_send_id![super(this), init] }
     }
 
-    fn send(&self, tag: isize, words: String) {
+    fn send(&self, tag: isize) {
         let id = usize::try_from(tag)
             .ok()
             .and_then(|tag| self.ivars().ids.borrow().get(tag).cloned());
         if let Some(id) = id {
-            let _ = self.ivars().send.unbounded_send((id, words));
+            let _ = self.ivars().send.unbounded_send(id);
         }
     }
 
@@ -95,20 +70,11 @@ impl Target {
 enum Built {
     Item(Retained<NSMenuItem>),
     Menu(Retained<NSMenuItem>, Vec<Built>),
-    Switch(Retained<NSTextField>, Retained<NSSwitch>),
     Fixed,
-}
-
-fn rect(x: f64, y: f64, width: f64, height: f64) -> NSRect {
-    NSRect::new(NSPoint::new(x, y), NSSize::new(width, height))
 }
 
 fn sonoma() -> bool {
     AnyClass::get("NSMenuItemBadge").is_some()
-}
-
-fn subtitles() -> bool {
-    NSMenuItem::class().responds_to(sel!(setSubtitle:))
 }
 
 fn item(title: &str, key: &str, mtm: MainThreadMarker) -> Retained<NSMenuItem> {
@@ -123,34 +89,25 @@ fn item(title: &str, key: &str, mtm: MainThreadMarker) -> Retained<NSMenuItem> {
 }
 
 fn words(ns: &NSMenuItem, row: &Row, mtm: MainThreadMarker) {
-    let (subtitled, badged) = (subtitles(), sonoma());
-    let mut title = row.label.clone();
-    if !row.detail.is_empty() && !subtitled {
-        title = format!("{title} — {}", row.detail);
-    }
-    if !row.trailing.is_empty() && !badged {
-        title = format!("{title}  {}", row.trailing);
-    }
+    let badged = sonoma();
+    let title = match (row.trailing.is_empty(), badged) {
+        (false, false) => format!("{}  {}", row.label, row.trailing),
+        _ => row.label.clone(),
+    };
     unsafe {
         ns.setTitle(&NSString::from_str(&title));
-        if subtitled {
-            let detail = (!row.detail.is_empty()).then(|| NSString::from_str(&row.detail));
-            let _: () = msg_send![ns, setSubtitle: detail.as_deref()];
-        }
         if badged {
             let badge = (!row.trailing.is_empty()).then(|| {
                 NSMenuItemBadge::initWithString(mtm.alloc(), &NSString::from_str(&row.trailing))
             });
             ns.setBadge(badge.as_deref());
         }
-        let image = match row.symbol.is_empty() {
-            true => None,
-            false => NSImage::imageWithSystemSymbolName_accessibilityDescription(
-                &NSString::from_str(row.symbol),
-                None,
-            ),
-        };
-        ns.setImage(image.as_deref());
+        let tip = (!row.tip.is_empty()).then(|| NSString::from_str(&row.tip));
+        ns.setToolTip(tip.as_deref());
+        ns.setState(match row.checked {
+            true => NSControlStateValueOn,
+            false => NSControlStateValueOff,
+        });
     }
 }
 
@@ -179,58 +136,6 @@ fn header(title: &str, mtm: MainThreadMarker) -> Retained<NSMenuItem> {
     }
 }
 
-fn switch_row(
-    label: &str,
-    detail: &str,
-    on: bool,
-    target: &Target,
-    mtm: MainThreadMarker,
-) -> (Retained<NSMenuItem>, Built) {
-    unsafe {
-        let view = NSView::initWithFrame(mtm.alloc(), rect(0., 0., WIDTH, 44.));
-        let title = NSTextField::labelWithString(&NSString::from_str(label), mtm);
-        title.setFont(Some(&NSFont::boldSystemFontOfSize(13.)));
-        title.setFrame(rect(14., 22., WIDTH - 80., 18.));
-        let said = NSTextField::labelWithString(&NSString::from_str(detail), mtm);
-        said.setFont(Some(&NSFont::systemFontOfSize(11.)));
-        said.setTextColor(Some(&NSColor::secondaryLabelColor()));
-        said.setFrame(rect(14., 5., WIDTH - 80., 16.));
-        let switch = NSSwitch::initWithFrame(mtm.alloc(), rect(WIDTH - 56., 11., 42., 22.));
-        switch.setState(match on {
-            true => NSControlStateValueOn,
-            false => NSControlStateValueOff,
-        });
-        switch.setTarget(Some(target));
-        switch.setAction(Some(sel!(switched:)));
-        view.addSubview(&title);
-        view.addSubview(&said);
-        view.addSubview(&switch);
-        let ns = item(label, "", mtm);
-        ns.setView(Some(&view));
-        (ns, Built::Switch(said, switch))
-    }
-}
-
-fn field_row(
-    placeholder: &str,
-    tag: isize,
-    target: &Target,
-    mtm: MainThreadMarker,
-) -> Retained<NSMenuItem> {
-    unsafe {
-        let view = NSView::initWithFrame(mtm.alloc(), rect(0., 0., WIDTH, 30.));
-        let field = NSTextField::initWithFrame(mtm.alloc(), rect(14., 4., WIDTH - 28., 22.));
-        field.setPlaceholderString(Some(&NSString::from_str(placeholder)));
-        field.setTarget(Some(target));
-        field.setAction(Some(sel!(answered:)));
-        field.setTag(tag);
-        view.addSubview(&field);
-        let ns = item(placeholder, "", mtm);
-        ns.setView(Some(&view));
-        ns
-    }
-}
-
 fn build(menu: &NSMenu, items: &[Item], target: &Target, mtm: MainThreadMarker) -> Vec<Built> {
     items
         .iter()
@@ -251,11 +156,6 @@ fn build(menu: &NSMenu, items: &[Item], target: &Target, mtm: MainThreadMarker) 
                     unsafe { ns.setEnabled(true) };
                     (ns.clone(), Built::Menu(ns, children))
                 }
-                Item::Switch { label, detail, on } => switch_row(label, detail, *on, target, mtm),
-                Item::Field { placeholder, pick } => (
-                    field_row(placeholder, target.tag(pick.id()), target, mtm),
-                    Built::Fixed,
-                ),
             };
             menu.addItem(&ns);
             built
@@ -268,9 +168,8 @@ fn same_shape(old: &[Item], new: &[Item]) -> bool {
         && old.iter().zip(new).all(|pair| match pair {
             (Item::Row(old), Item::Row(new)) => old.pick == new.pick && old.key == new.key,
             (Item::Menu(_, old), Item::Menu(_, new)) => same_shape(old, new),
-            (Item::Switch { .. }, Item::Switch { .. }) | (Item::Line, Item::Line) => true,
+            (Item::Line, Item::Line) => true,
             (Item::Header(old), Item::Header(new)) => old == new,
-            (Item::Field { pick: old, .. }, Item::Field { pick: new, .. }) => old == new,
             _ => false,
         })
 }
@@ -283,13 +182,6 @@ fn update(built: &[Built], items: &[Item], mtm: MainThreadMarker) {
                 words(ns, row, mtm);
                 update(children, items, mtm);
             }
-            (Built::Switch(said, switch), Item::Switch { detail, on, .. }) => unsafe {
-                said.setStringValue(&NSString::from_str(detail));
-                switch.setState(match on {
-                    true => NSControlStateValueOn,
-                    false => NSControlStateValueOff,
-                });
-            },
             _ => {}
         }
     }
@@ -336,7 +228,7 @@ pub(super) struct StatusItem {
 }
 
 impl StatusItem {
-    pub(super) fn new(send: UnboundedSender<(String, String)>) -> Result<Self, String> {
+    pub(super) fn new(send: UnboundedSender<String>) -> Result<Self, String> {
         let mtm = MainThreadMarker::new().ok_or_else(|| "not on the main thread".to_owned())?;
         let icons = [
             icon(include_bytes!("../../assets/tray-offline.rgba"), mtm)?,
@@ -349,7 +241,6 @@ impl StatusItem {
             NSStatusBar::systemStatusBar().statusItemWithLength(-1.)
         };
         unsafe { item.setMenu(Some(&menu)) };
-        *target.ivars().menu.borrow_mut() = Some(menu.clone());
         Ok(Self {
             item,
             target,
