@@ -667,6 +667,7 @@ impl LauncherLayer {
             div()
                 .id(SharedString::from(format!("start/{title}")))
                 .flex_1()
+                .min_w_0()
                 .p(px(16.))
                 .flex()
                 .flex_col()
@@ -721,7 +722,21 @@ impl LauncherLayer {
                 let id = SharedString::from(format!("start-model/{}/{}", model.provider, model.id));
                 ink::button(id, model.name.clone(), kind, pick, false, &ink)
             });
-            let listed = div().flex().flex_wrap().gap(px(8.)).children(models);
+            let unlisted = match (state.models.is_empty(), state.busy || state.asking) {
+                (false, _) => None,
+                (true, true) => Some(
+                    "Asking the providers you signed in to for their models. They show here as soon as one answers; Barebones starts without them.",
+                ),
+                (true, false) => Some(
+                    "None of the providers you signed in to listed a model. Choose Barebones and make agents later under Agents.",
+                ),
+            };
+            let listed = div()
+                .flex()
+                .flex_wrap()
+                .gap(px(8.))
+                .children(models)
+                .children(unlisted.map(|words| note("start-model-unlisted", words, ink.muted)));
             body.push(
                 field(
                     "start-model-label",

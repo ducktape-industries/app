@@ -76,6 +76,7 @@ pub struct FoundingState {
     pub left_out: Vec<String>,
     pub start: Start,
     pub models: Vec<Offered>,
+    pub asking: bool,
     pub model: Option<usize>,
     pub local: bool,
     pub tab: Tab,
@@ -616,33 +617,53 @@ impl Founding {
             (account.client(), account.network().to_owned())
         };
         let job = async move {
-            let providers = match providers {
-                Some(providers) => providers,
-                None => founding::providers(&client, &network).await?,
-            };
-            let (mut offered, mut failed) = (Vec::new(), None);
-            for provider in providers {
-                let listed = match founding::models(&client, &network, &provider).await {
-                    Ok(listed) => listed,
-                    Err(error) => {
-                        failed.get_or_insert(error);
-                        continue;
-                    }
+            use futures::StreamExt as _;
+            let routes = founding::routes(&client, &network).await?;
+            let providers = providers.unwrap_or_else(|| {
+                routes
+                    .iter()
+                    .map(|(provider, _)| provider.clone())
+                    .collect()
+            });
+            let services: Vec<u64> = (providers.iter())
+                .map(|provider| {
+                    let route = routes.iter().find(|(routed, _)| routed == provider);
+                    route.map_or(0, |(_, services)| *services)
+                })
+                .collect();
+            let unheard = |error: noded_client::Error| error.to_string();
+            let wrote = client.changed_keys(HARNESS).await.map_err(unheard)?;
+            let heads = client.heads_kept(None).await.map_err(unheard)?;
+            let mut heard = futures::stream::select(
+                wrote.map(|change| change.map(|_| Heard::Wrote)),
+                heads.map(|head| head.map(|head| Heard::Head(head.height))),
+            );
+            let (at, mut offered) = offered_by(&client, &network, &providers, true).await?;
+            let asking = Asking::after(at, &services);
+            while offered.is_empty() && !providers.is_empty() {
+                let Some(next) = heard.next().await else {
+                    return Err(
+                        "The node stopped telling new blocks before any model was listed."
+                            .to_owned(),
+                    );
                 };
-                let each = listed.into_iter().map(|(id, name)| Offered {
-                    provider: provider.clone(),
-                    id,
-                    name,
-                });
-                offered.extend(each);
+                match asking.heard(next.map_err(unheard)?) {
+                    Next::Wait => {}
+                    Next::Read => {
+                        offered = offered_by(&client, &network, &providers, false).await?.1
+                    }
+                    Next::Last => {
+                        offered = offered_by(&client, &network, &providers, false).await?.1;
+                        break;
+                    }
+                }
             }
-            match (offered.is_empty(), failed) {
-                (true, Some(error)) => Err(error),
-                _ => Ok::<_, String>(offered),
-            }
+            Ok::<_, String>(offered)
         };
+        self.edit(|state| state.asking = true, cx);
         self.listing = Some(spawn_on_runtime(cx, job, |this, listed, cx| {
             this.listing = None;
+            this.edit(|state| state.asking = false, cx);
             match listed {
                 Ok(models) => {
                     this.edit(
@@ -685,6 +706,8 @@ impl Founding {
         };
         let folder = folder.trim().to_owned();
         let Some((provider, model)) = team.clone().filter(|_| state.local) else {
+            self.listing = None;
+            self.edit(|state| state.asking = false, cx);
             self.account.update(cx, |account, cx| account.show_desk(cx));
             if let Some((provider, model)) = team {
                 open(format!("team/{provider}/{model}"), cx);
@@ -739,7 +762,14 @@ impl Founding {
                 }
                 match served {
                     Ok(()) => {
-                        this.edit(|state| state.busy = false, cx);
+                        this.listing = None;
+                        this.edit(
+                            |state| {
+                                state.busy = false;
+                                state.asking = false;
+                            },
+                            cx,
+                        );
                         this.account.update(cx, |account, cx| account.show_desk(cx));
                         let named: Vec<String> = (this.team.iter().flatten())
                             .map(|(name, account)| format!("{name}={account}"))
@@ -890,9 +920,11 @@ impl Founding {
 
     pub fn leave_models(&mut self, cx: &mut Context<Self>) {
         self.call = None;
+        self.listing = None;
         self.edit(
             |state| {
                 state.busy = false;
+                state.asking = false;
                 state.login = None;
                 state.error.clear();
             },
@@ -1346,6 +1378,77 @@ impl Founding {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Heard {
+    Wrote,
+    Head(u64),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Next {
+    Wait,
+    Read,
+    Last,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Asking {
+    until: u64,
+}
+
+impl Asking {
+    fn after(at: u64, services: &[u64]) -> Self {
+        let longest = services.iter().copied().max().unwrap_or_default();
+        let wait = abi::role::egress::DEFAULT_WAIT.saturating_mul(longest);
+        Self {
+            until: at.saturating_add(wait),
+        }
+    }
+
+    fn heard(self, heard: Heard) -> Next {
+        match heard {
+            Heard::Wrote => Next::Read,
+            Heard::Head(height) if height >= self.until => Next::Last,
+            Heard::Head(_) => Next::Wait,
+        }
+    }
+}
+
+async fn offered_by(
+    client: &crate::backend::RpcClient,
+    network: &str,
+    providers: &[String],
+    ask: bool,
+) -> Result<(u64, Vec<Offered>), String> {
+    let (mut offered, mut failed, mut at) = (Vec::new(), None, 0);
+    for provider in providers {
+        let listed = match ask {
+            true => founding::models(client, network, provider).await,
+            false => founding::listed(client, network, provider).await,
+        };
+        let listed = match listed {
+            Ok((height, listed)) => {
+                at = at.max(height);
+                listed
+            }
+            Err(error) => {
+                failed.get_or_insert(error);
+                continue;
+            }
+        };
+        let each = listed.into_iter().map(|(id, name)| Offered {
+            provider: provider.clone(),
+            id,
+            name,
+        });
+        offered.extend(each);
+    }
+    match (offered.is_empty(), failed) {
+        (true, Some(error)) => Err(error),
+        _ => Ok((at, offered)),
+    }
+}
+
 fn step(title: &str, caption: String, progress: Progress) -> Step {
     Step {
         title: title.to_owned(),
@@ -1364,6 +1467,18 @@ fn now_ms() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::Work;
+
+    #[test]
+    fn asking_reads_on_each_harness_write_and_ends_once_every_service_could_expire() {
+        use super::{Asking, Heard, Next};
+        let wait = abi::role::egress::DEFAULT_WAIT;
+        let asking = Asking::after(100, &[1, 2]);
+        assert_eq!(asking.heard(Heard::Wrote), Next::Read);
+        assert_eq!(asking.heard(Heard::Head(100 + 2 * wait - 1)), Next::Wait);
+        assert_eq!(asking.heard(Heard::Head(100 + 2 * wait)), Next::Last);
+        let unrouted = Asking::after(100, &[]);
+        assert_eq!(unrouted.heard(Heard::Head(100)), Next::Last);
+    }
 
     #[gpui_kit::test]
     fn back_during_a_found_leaves_the_screen_and_keeps_waiting_for_the_node(

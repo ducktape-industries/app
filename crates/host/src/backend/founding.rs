@@ -223,7 +223,7 @@ pub async fn shares(client: &RpcClient, network: &str, service: &str) -> Result<
         .collect())
 }
 
-pub async fn providers(client: &RpcClient, network: &str) -> Result<Vec<String>, String> {
+pub async fn routes(client: &RpcClient, network: &str) -> Result<Vec<(String, u64)>, String> {
     let page = json!({"after": null, "limit": MODELS_PAGE});
     let query = json!({"provider_routes": {"page": page}});
     let reply = queried(client, network, "harness", query)
@@ -232,19 +232,34 @@ pub async fn providers(client: &RpcClient, network: &str) -> Result<Vec<String>,
     let rows = reply
         .pointer("/provider_routes/items")
         .and_then(Value::as_array);
-    let named = |row: &Value| Some(row.get("provider")?.as_str()?.to_owned());
-    Ok(rows.into_iter().flatten().filter_map(named).collect())
+    let routed = |row: &Value| {
+        let provider = row.get("provider")?.as_str()?.to_owned();
+        let services = row.get("services")?.as_array()?;
+        let spelled = services
+            .iter()
+            .filter(|service| service.get("wire").and_then(Value::as_str) != Some("harness"));
+        Some((provider, spelled.count() as u64))
+    };
+    Ok(rows.into_iter().flatten().filter_map(routed).collect())
 }
 
 pub async fn models(
     client: &RpcClient,
     network: &str,
     provider: &str,
-) -> Result<Vec<(String, String)>, String> {
+) -> Result<(u64, Vec<(String, String)>), String> {
     let list = json!({"list_models": {"provider": provider}});
     sent(client, network, "harness", list)
         .await
         .map_err(|refusal| refusal.sentence)?;
+    listed(client, network, provider).await
+}
+
+pub async fn listed(
+    client: &RpcClient,
+    network: &str,
+    provider: &str,
+) -> Result<(u64, Vec<(String, String)>), String> {
     let page = json!({"after": null, "limit": MODELS_PAGE});
     let query = json!({"provider_models": {"provider": provider, "page": page}});
     let reply = queried(client, network, "harness", query)
@@ -253,12 +268,16 @@ pub async fn models(
     let rows = reply
         .pointer("/provider_models/items")
         .and_then(Value::as_array);
+    let height = reply
+        .pointer("/provider_models/height")
+        .and_then(Value::as_u64);
     let named = |row: &Value| {
         let id = row.get("id")?.as_str()?.to_owned();
         let name = row.get("name")?.as_str()?.to_owned();
         Some((id, name))
     };
-    Ok(rows.into_iter().flatten().filter_map(named).collect())
+    let models = rows.into_iter().flatten().filter_map(named).collect();
+    Ok((height.unwrap_or_default(), models))
 }
 
 async fn queried(
