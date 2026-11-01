@@ -615,6 +615,7 @@ impl LauncherLayer {
                 .into_any_element()
         });
         let grid = div().flex().flex_wrap().gap(px(8.)).children(tiles);
+        let found_in_flight = self.founding.read(cx).found_in_flight();
         let verbs = buttons([
             ink::button(
                 "programs-back",
@@ -639,6 +640,7 @@ impl LauncherLayer {
             Some(note("programs-system", "Always on: programs, valset, identity, blobs, awaits, halo, scheduler, access, ownership, egress. The network does not run without them.", ink.muted).into_any_element()),
             self.founding_error(cx, &ink),
             Some(verbs.into_any_element()),
+            found_in_flight.then(|| note("programs-founding", "Founding the network: the node fetches its programs, then founds it. This moves on by itself when the node answers, even if you step back meanwhile.", ink.muted).into_any_element()),
         ];
         self.frame(
             LauncherScreen {

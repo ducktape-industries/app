@@ -254,6 +254,7 @@ pub struct Founding {
     serving: Vec<String>,
     pending: Option<Work>,
     call: Option<Task<()>>,
+    found_call: Option<Task<()>>,
     waiting: Option<Task<()>>,
     catching: Option<Task<()>>,
     listing: Option<Task<()>>,
@@ -285,6 +286,7 @@ impl Founding {
             serving: Vec::new(),
             pending: None,
             call: None,
+            found_call: None,
             waiting: None,
             catching: None,
             listing: None,
@@ -298,6 +300,10 @@ impl Founding {
 
     pub fn get(&self) -> &FoundingState {
         &self.state
+    }
+
+    pub fn found_in_flight(&self) -> bool {
+        self.found_call.is_some()
     }
 
     fn edit(&mut self, edit: impl FnOnce(&mut FoundingState), cx: &mut Context<Self>) -> bool {
@@ -337,6 +343,7 @@ impl Founding {
 
     pub fn open(&mut self, cx: &mut Context<Self>) {
         self.call = None;
+        self.found_call = None;
         self.code = None;
         self.edit(
             |state| {
@@ -349,14 +356,16 @@ impl Founding {
     }
 
     pub fn back(&mut self, cx: &mut Context<Self>) {
-        self.call = None;
-        self.edit(
-            |state| {
-                state.busy = false;
-                state.error.clear();
-            },
-            cx,
-        );
+        if !self.found_in_flight() {
+            self.call = None;
+            self.edit(
+                |state| {
+                    state.busy = false;
+                    state.error.clear();
+                },
+                cx,
+            );
+        }
         match *self.screen.read(cx).get() {
             Screen::Programs => self.show(Screen::Found, cx),
             Screen::Found => {
@@ -517,7 +526,7 @@ impl Founding {
             };
             founding::set_up(&endpoint, &code, &SetupAsk::Found(found)).await
         };
-        self.call = Some(spawn_on_runtime(cx, work, move |this, answer, cx| {
+        self.found_call = Some(spawn_on_runtime(cx, work, move |this, answer, cx| {
             this.founded(network, halo, answer, cx)
         }));
     }
@@ -529,7 +538,7 @@ impl Founding {
         answer: Result<SetupAnswer, String>,
         cx: &mut Context<Self>,
     ) {
-        self.call = None;
+        self.found_call = None;
         match answer {
             Ok(SetupAnswer::Founded { node, seal }) => {
                 self.code = None;
@@ -1355,6 +1364,41 @@ fn now_ms() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::Work;
+
+    #[gpui_kit::test]
+    fn back_during_a_found_leaves_the_screen_and_keeps_waiting_for_the_node(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use super::{Founding, Screen};
+        use gpui_kit::AppContext as _;
+        let session = cx.update(super::super::tests::session);
+        let (_, account, screen) = session.read_with(cx, |session, _| session.parts());
+        let founding = cx.new(|cx| Founding::new(screen.clone(), session.clone(), account, cx));
+        founding.update(cx, |founding, cx| {
+            founding.show(Screen::Programs, cx);
+            founding.begin(cx);
+            founding.found_call = Some(gpui_kit::Task::ready(()));
+            founding.back(cx);
+        });
+        assert_eq!(
+            screen.read_with(cx, |screen, _| *screen.get()),
+            Screen::Found
+        );
+        founding.update(cx, |founding, cx| founding.back(cx));
+        assert_eq!(
+            screen.read_with(cx, |screen, _| *screen.get()),
+            Screen::Setup
+        );
+        founding.read_with(cx, |founding, _| {
+            assert!(founding.found_in_flight());
+            assert!(founding.get().busy);
+        });
+        founding.update(cx, |founding, cx| founding.open(cx));
+        founding.read_with(cx, |founding, _| {
+            assert!(!founding.found_in_flight());
+            assert!(!founding.get().busy);
+        });
+    }
 
     fn walked(services: usize) -> Vec<Work> {
         std::iter::successors(Some(Work::Account), |work| work.next(services, true)).collect()

@@ -86,6 +86,12 @@ impl Callback {
 pub(super) async fn read_request(
     stream: &mut TcpStream,
 ) -> std::io::Result<(String, String, Vec<u8>)> {
+    let mut first = [0u8; 1];
+    stream.peek(&mut first).await?;
+    let opens_with_a_method = first[0].is_ascii_uppercase();
+    if !opens_with_a_method {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
     reader.read_line(&mut line).await?;
@@ -205,6 +211,42 @@ mod tests {
             .await
             .unwrap();
         let key = testkit::passkey_pubkey(&testkit::passkey(3));
+        let result = format!(r#"{{"op":"create","publicKey":"{}"}}"#, B64.encode(&key));
+        let answer = no_redirects()
+            .post(&callback)
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(format!("result={}", url_encode(&result)))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(answer.status(), 303);
+        assert_eq!(waiting.await.unwrap(), Ok(Answer::Created(key)));
+    }
+
+    #[tokio::test]
+    async fn a_tls_hello_is_closed_unanswered_and_the_post_after_it_lands() {
+        let listener = Listener::bind("https://auth.example/").await.unwrap();
+        let callback = listener.callback_url();
+        let address = callback
+            .trim_start_matches("http://")
+            .split('/')
+            .next()
+            .unwrap()
+            .to_owned();
+        let waiting = tokio::spawn(listener.wait());
+        let mut https_first = TcpStream::connect(&address).await.unwrap();
+        https_first
+            .write_all(&[0x16, 0x03, 0x01, 0x00, 0xf4, 0x01, 0x00, 0x00, 0xf0])
+            .await
+            .unwrap();
+        let mut bytes_back = Vec::new();
+        let ended = https_first.read_to_end(&mut bytes_back).await;
+        let answered_nothing = match ended {
+            Ok(read) => read == 0,
+            Err(_) => true,
+        };
+        assert!(answered_nothing);
+        let key = testkit::passkey_pubkey(&testkit::passkey(4));
         let result = format!(r#"{{"op":"create","publicKey":"{}"}}"#, B64.encode(&key));
         let answer = no_redirects()
             .post(&callback)
