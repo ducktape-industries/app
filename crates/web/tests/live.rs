@@ -459,6 +459,7 @@ fn served(address: &str, ports: &[(String, String)]) -> Served {
         status: 200,
         mime: "text/javascript".to_owned(),
         body: text.replace("PORT", port).into_bytes(),
+        location: None,
     };
     match name {
         "shared-worker.js" => script(SHARED_WORKER),
@@ -468,11 +469,13 @@ fn served(address: &str, ports: &[(String, String)]) -> Served {
             status: 200,
             mime: "text/plain".to_owned(),
             body: b"ok".to_vec(),
+            location: None,
         },
         "missing.html" => Served {
             status: 404,
             mime: "text/plain; charset=utf-8".to_owned(),
             body: b"no such file".to_vec(),
+            location: None,
         },
         "outline.html" => Served {
             status: 200,
@@ -480,6 +483,7 @@ fn served(address: &str, ports: &[(String, String)]) -> Served {
             body: OUTLINE
                 .replace("</html>", &format!("{SIZE}</html>"))
                 .into_bytes(),
+            location: None,
         },
         _ => match CASES
             .iter()
@@ -490,6 +494,7 @@ fn served(address: &str, ports: &[(String, String)]) -> Served {
                 status: 404,
                 mime: "text/plain".to_owned(),
                 body: Vec::new(),
+                location: None,
             },
         },
     }
@@ -506,6 +511,7 @@ fn html(script: &str, link: Option<&str>, port: &str) -> Served {
         status: 200,
         mime: "text/html; charset=utf-8".to_owned(),
         body: body.replace("PORT", port).into_bytes(),
+        location: None,
     }
 }
 

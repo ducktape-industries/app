@@ -68,7 +68,12 @@ impl Rail {
     pub fn opening(&self, link: &str, chain: &str) -> Opening {
         let lists = |program: &str| self.lists(program);
         let opener = |path: &str| crate::runtime::opens::view_for(path, lists);
-        opening(self.parse_link(link), lists, opener, chain)
+        let page = crate::runtime::artifact::opens_as_page(link)
+            .then(|| crate::render::web::view_for(link))
+            .flatten()
+            .filter(|browser| lists(browser))
+            .map(|browser| (browser, link.to_owned()));
+        opening(self.parse_link(link), lists, opener, chain, page)
     }
 
     /// Whether the node lists `program`.
@@ -160,12 +165,17 @@ fn opening(
     lists: impl Fn(&str) -> bool,
     opener: impl Fn(&str) -> Option<&'static str>,
     chain: &str,
+    page: Option<(&'static str, String)>,
 ) -> Opening {
     let seat = |program, route, notice| Opening::Seat {
         program,
         route,
         notice,
     };
+    let on_this_chain = matches!(&parsed, Link::Chain(link) if link.chain.to_string() == chain);
+    if let Some((browser, address)) = page.filter(|_| on_this_chain) {
+        return seat(browser, Some(address), None);
+    }
     if let Link::Chain(file) = &parsed
         && file.program == "files"
         && file.chain.to_string() == chain
@@ -217,7 +227,8 @@ mod tests {
             ducklink::Link::parse(&minted).unwrap()
         };
         let here = "testkit#0a1b2c3d";
-        let opening = |parsed, lists, here| super::opening(parsed, lists, |_: &str| None, here);
+        let opening =
+            |parsed, lists, here| super::opening(parsed, lists, |_: &str| None, here, None);
         assert_eq!(
             opening(
                 Link::Chain(link(here, "chat", &["room", "42"])),
@@ -260,6 +271,8 @@ mod tests {
         let here = "testkit#0a1b2c3d";
         let lists = |program: &str| program == "files";
         let opener = |path: &str| path.ends_with(".grida").then_some("canvas");
+        let opening =
+            |parsed, lists, opener, here| super::opening(parsed, lists, opener, here, None);
         let files = |chain: &str, tail: &[&str]| {
             let minted = ducklink::mint(chain, "files", tail).unwrap();
             Link::Chain(ducklink::Link::parse(&minted).unwrap())
@@ -294,6 +307,38 @@ mod tests {
             ),
             Opening::Elsewhere {
                 program: "files",
+                chain: "elsewhere".into()
+            }
+        );
+    }
+
+    #[test]
+    fn a_page_a_service_serves_opens_in_the_browse_view_on_this_chain_only() {
+        let lists = |program: &str| program == "egress";
+        let none = |_: &str| None;
+        let here = "testkit#0a1b2c3d";
+        let minted =
+            |chain: &str| ducklink::mint(chain, "egress", &["share", "index.html"]).unwrap();
+        let parsed = |chain: &str| Link::Chain(ducklink::Link::parse(&minted(chain)).unwrap());
+        let page = |chain: &str| Some(("browser", minted(chain)));
+        assert_eq!(
+            opening(parsed(here), lists, none, here, page(here)),
+            Opening::Seat {
+                program: "browser",
+                route: Some(minted(here)),
+                notice: None
+            }
+        );
+        assert_eq!(
+            opening(
+                parsed("elsewhere#0a1b2c3d"),
+                lists,
+                none,
+                here,
+                page("elsewhere#0a1b2c3d")
+            ),
+            Opening::Elsewhere {
+                program: "egress",
                 chain: "elsewhere".into()
             }
         );

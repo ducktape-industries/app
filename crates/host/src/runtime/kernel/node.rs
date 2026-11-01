@@ -1792,7 +1792,8 @@ pub(super) fn link_read(node: Node, ask: Vec<u8>) -> Answered {
             .roster()
             .roles()
             .and_then(|roles| roles.get(abi::role::EGRESS).map(ToString::to_string));
-        let (service, path) = egress_target(egress.as_deref(), &node.network, &ask.link)?;
+        let chain = node.on.chain().unwrap_or_default();
+        let (service, path) = egress_target(egress.as_deref(), &chain, &ask.link)?;
         let read = noded::ReadAsk {
             path,
             offset: ask.offset,
@@ -1820,29 +1821,31 @@ pub(super) fn link_read(node: Node, ask: Vec<u8>) -> Answered {
 
 pub(super) fn egress_target(
     egress: Option<&str>,
-    network: &str,
+    chain: &str,
     link: &str,
 ) -> Result<(String, String), wire::Error> {
     let unread = || malformed("only an egress link on this network is read off chain");
     let parsed = ducklink::Link::parse(link).map_err(|_| unread())?;
     let names_egress = egress == Some(parsed.program.as_str());
-    let on_this_network = parsed.chain.to_string() == network;
-    let readable = names_egress && on_this_network;
+    let on_this_chain = parsed.chain.to_string() == chain;
+    let readable = names_egress && on_this_chain;
     if !readable {
         return Err(unread());
     }
-    let Some(service) = parsed.tail.first() else {
-        return Err(unread());
-    };
-    let tail: Vec<&str> = parsed.tail.iter().map(String::as_str).collect();
-    let whole = ducklink::mint(network, &parsed.program, &tail).ok_or_else(unread)?;
-    let named = ducklink::mint(network, &parsed.program, &tail[..1]).ok_or_else(unread)?;
-    let path = whole.strip_prefix(&named).ok_or_else(unread)?;
+    egress_route(chain, &parsed.program, &parsed.tail).ok_or_else(unread)
+}
+
+fn egress_route(chain: &str, program: &str, tail: &[String]) -> Option<(String, String)> {
+    let service = tail.first()?;
+    let tail: Vec<&str> = tail.iter().map(String::as_str).collect();
+    let whole = ducklink::mint(chain, program, &tail)?;
+    let named = ducklink::mint(chain, program, &tail[..1])?;
+    let path = whole.strip_prefix(&named)?;
     let path = match path.is_empty() {
         true => "/".to_owned(),
         false => path.to_owned(),
     };
-    Ok((service.clone(), path))
+    Some((service.clone(), path))
 }
 
 pub(super) fn status(node: Node, ask: Vec<u8>) -> Answered {

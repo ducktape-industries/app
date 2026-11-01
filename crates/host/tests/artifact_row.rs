@@ -86,12 +86,14 @@ fn served(address: &str) -> Served {
                 status: 200,
                 mime: "text/html; charset=utf-8".to_owned(),
                 body: page.replace("</html>", &linked).into_bytes(),
+                location: None,
             }
         }
         false => Served {
             status: 404,
             mime: "text/plain".to_owned(),
             body: Vec::new(),
+            location: None,
         },
     }
 }

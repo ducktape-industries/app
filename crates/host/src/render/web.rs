@@ -408,6 +408,7 @@ fn serve_the_network() {
                     status: read.status,
                     mime: read.mime.to_owned(),
                     body: read.body,
+                    location: read.location,
                 })
             })
         }),

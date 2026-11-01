@@ -7,6 +7,7 @@ pub struct Served {
     pub status: u16,
     pub mime: String,
     pub body: Vec<u8>,
+    pub location: Option<String>,
 }
 
 pub type Answer = Box<dyn FnOnce(Served) + Send>;

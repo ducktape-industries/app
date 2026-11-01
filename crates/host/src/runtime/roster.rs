@@ -77,6 +77,12 @@ impl On {
         self.get().is_some_and(|network| network.followed)
     }
 
+    /// The chain its links name (`label#salt`), which the network's own name is not.
+    pub(super) fn chain(&self) -> Option<String> {
+        self.get()
+            .map(|network| network.connection.lock().expect("views rpc").chain.clone())
+    }
+
     pub(super) fn roster(&self) -> Roster {
         self.get()
             .map(|network| network.roster.clone())

@@ -468,7 +468,8 @@ view-only entry, known by its manifest section) and that view's manifest
 as the loader reads it. The bytes stay on the host.
 
 `link.read` (`kernel/node.rs`) reads what an egress link names, off chain:
-`duck://<chain>/egress/<service>/<path>` on the chain in hand, the egress
+`duck://<chain>/egress/<service>/<path>` on the chain in hand (its
+connection's `label#salt`, not the network's bare name), the egress
 being the program the roster's egress role names, becomes a `ReadAsk` the
 seated key (or the reader) signs under `ducktape:egress-read` and posts to
 the node's `/v1/egress/read` (`noded_client::Client::egress_read`, signed
@@ -476,6 +477,17 @@ again at a fresh anchor once when the node says the first went stale). The
 node answers from a service its machine marks shared, and the view gets the
 bytes from the asked offset, the status, type and total, and where the next
 read starts. Any other link is refused `malformed_request`.
+
+An egress link a person opens is a service's own page: `Rail::opening` seats
+the view that declares `browse` on it, as an https link would be, and its web
+pane loads it through the `duck` scheme, whose `artifact::read` asks the same
+route for the whole resource (`Source::Egress`), its type the service's own;
+a read that went from the start to the end answers 200 even where the service
+answered the node's ranges with 206. A link naming only the service
+(`…/egress/<service>`) is answered with a redirect to its folder
+(`…/<service>/`, `Source::Moved`), so a web app a service serves runs there
+with its relative scripts, styles and pictures; nothing outside a shared
+service is read.
 
 ## 5. The app's own state
 

@@ -2551,3 +2551,21 @@ fn an_egress_link_reads_as_its_service_and_path_on_this_network_only() {
     assert!(egress_target(None, here, &photo).is_err());
     assert!(egress_target(Some("egress"), here, "https://example.com/a.png").is_err());
 }
+
+#[test]
+fn a_link_is_read_against_the_chain_its_network_is_on_not_the_networks_name() {
+    let network = crate::runtime::roster::Network::new(false);
+    {
+        let mut connection = network.connection.lock().expect("views rpc");
+        connection.network = "testnet".into();
+        connection.chain = "testnet#0a1b2c3d".into();
+    }
+    let on = crate::runtime::roster::On::of(&network);
+    let photo = ducklink::mint("testnet#0a1b2c3d", "egress", &["photos", "a.png"]).unwrap();
+    let chain = on.chain().unwrap_or_default();
+    assert_eq!(
+        egress_target(Some("egress"), &chain, &photo).unwrap(),
+        ("photos".to_owned(), "/a.png".to_owned())
+    );
+    assert!(egress_target(Some("egress"), "testnet", &photo).is_err());
+}

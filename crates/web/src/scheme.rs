@@ -120,12 +120,15 @@ wrap_resource_handler! {
             &self,
             response: Option<&mut Response>,
             response_length: Option<&mut i64>,
-            _redirect_url: Option<&mut CefString>,
+            redirect_url: Option<&mut CefString>,
         ) {
             let reading = held(&self.reading);
             let Some(served) = &reading.served else {
                 return;
             };
+            if let (Some(location), Some(redirect_url)) = (&served.location, redirect_url) {
+                *redirect_url = location.as_str().into();
+            }
             if let Some(response) = response {
                 response.set_status(c_int::from(served.status));
                 let (media, charset) = media_type(&served.mime);
