@@ -1783,6 +1783,67 @@ pub(super) fn blob_get(node: Node, ask: Vec<u8>) -> Answered {
     })
 }
 
+pub(super) fn link_read(node: Node, ask: Vec<u8>) -> Answered {
+    Box::pin(async move {
+        let ask: methods::LinkAsk =
+            methods::decode(&ask).map_err(|_| malformed("link.read takes a LinkAsk"))?;
+        let egress = node
+            .roster()
+            .roles()
+            .and_then(|roles| roles.get(abi::role::EGRESS).map(ToString::to_string));
+        let (service, path) = egress_target(egress.as_deref(), &node.network, &ask.link)?;
+        let read = noded::ReadAsk {
+            path,
+            offset: ask.offset,
+            limit: ask.limit,
+        };
+        let fetched = node
+            .client
+            .egress_read(&*node.signer(), node.network.as_bytes(), &service, &read)
+            .await
+            .map_err(|asked| match asked {
+                noded_client::Asked::Unsigned(refusal) => {
+                    wire::Error::new(refusal::SESSION_LOCKED, refusal.0)
+                }
+                noded_client::Asked::Node(error) => refused(error),
+            })?;
+        Ok(methods::encode(&methods::LinkContent {
+            status: fetched.status,
+            content_type: fetched.content_type,
+            total: fetched.total,
+            body: fetched.body,
+            next: fetched.next,
+        }))
+    })
+}
+
+pub(super) fn egress_target(
+    egress: Option<&str>,
+    network: &str,
+    link: &str,
+) -> Result<(String, String), wire::Error> {
+    let unread = || malformed("only an egress link on this network is read off chain");
+    let parsed = ducklink::Link::parse(link).map_err(|_| unread())?;
+    let names_egress = egress == Some(parsed.program.as_str());
+    let on_this_network = parsed.chain.to_string() == network;
+    let readable = names_egress && on_this_network;
+    if !readable {
+        return Err(unread());
+    }
+    let Some(service) = parsed.tail.first() else {
+        return Err(unread());
+    };
+    let tail: Vec<&str> = parsed.tail.iter().map(String::as_str).collect();
+    let whole = ducklink::mint(network, &parsed.program, &tail).ok_or_else(unread)?;
+    let named = ducklink::mint(network, &parsed.program, &tail[..1]).ok_or_else(unread)?;
+    let path = whole.strip_prefix(&named).ok_or_else(unread)?;
+    let path = match path.is_empty() {
+        true => "/".to_owned(),
+        false => path.to_owned(),
+    };
+    Ok((service.clone(), path))
+}
+
 pub(super) fn status(node: Node, ask: Vec<u8>) -> Answered {
     Box::pin(async move {
         if !ask.is_empty() {

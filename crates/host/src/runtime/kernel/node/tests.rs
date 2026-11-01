@@ -2528,3 +2528,21 @@ fn a_view_that_takes_nothing_while_two_blocks_come_gets_one_reread_and_the_newes
         "one re-read and the newest answer"
     );
 }
+
+#[test]
+fn an_egress_link_reads_as_its_service_and_path_on_this_network_only() {
+    let here = "testnet#0a1b2c3d";
+    let link = |program: &str, tail: &[&str]| ducklink::mint(here, program, tail).unwrap();
+    let photo = link("egress", &["photos", "trip", "a b.png"]);
+    assert_eq!(
+        egress_target(Some("egress"), here, &photo).unwrap(),
+        ("photos".to_owned(), "/trip/a%20b.png".to_owned())
+    );
+    let root = link("egress", &["photos"]);
+    assert_eq!(egress_target(Some("egress"), here, &root).unwrap().1, "/");
+    let room = link("chat", &["room"]);
+    assert!(egress_target(Some("egress"), here, &room).is_err());
+    assert!(egress_target(Some("egress"), "elsewhere#0a1b2c3d", &photo).is_err());
+    assert!(egress_target(None, here, &photo).is_err());
+    assert!(egress_target(Some("egress"), here, "https://example.com/a.png").is_err());
+}

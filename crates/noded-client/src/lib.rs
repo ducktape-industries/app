@@ -320,6 +320,35 @@ impl Client {
         }
     }
 
+    pub async fn egress_read(
+        &self,
+        signer: &dyn Signer,
+        network: &[u8],
+        service: &str,
+        ask: &wire::ReadAsk,
+    ) -> std::result::Result<wire::Fetched, Asked> {
+        let payload = abi::encode(ask);
+        let anchor = self.anchor().await.map_err(Asked::Node)?;
+        let frame = Frame::egress_read(signer, network, anchor, service, payload.clone())
+            .await
+            .map_err(Asked::Unsigned)?;
+        match self.post_raw(route::EGRESS_READ, frame.encode()).await {
+            Err(Error::Refused(refusal)) if refusal.reason == abi::reason::ANCHOR => {
+                let fresh = self.status().await.map_err(Asked::Node)?.anchor();
+                if fresh == anchor {
+                    return Err(Asked::Node(Error::Refused(refusal)));
+                }
+                let frame = Frame::egress_read(signer, network, fresh, service, payload)
+                    .await
+                    .map_err(Asked::Unsigned)?;
+                self.post_raw(route::EGRESS_READ, frame.encode())
+                    .await
+                    .map_err(Asked::Node)
+            }
+            answer => answer.map_err(Asked::Node),
+        }
+    }
+
     pub async fn ask_frame(
         &self,
         signer: &dyn Signer,

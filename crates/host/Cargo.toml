@@ -121,8 +121,8 @@ base64.workspace = true
 blob.workspace = true
 # a notifier's answers and turn (`view_wire::notifier`); the tests' borsh too
 borsh.workspace = true
-programs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "a1600dcfb6fb0ea973ae4b3b9ad708f096e47745", package = "programs" }
-chat = { git = "duck://duckpond-725bcad1/forge/programs", rev = "a1600dcfb6fb0ea973ae4b3b9ad708f096e47745", package = "chat" }
+programs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8d508945b7a56bd093842728f70d95b649f58bf6", package = "programs" }
+chat = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8d508945b7a56bd093842728f70d95b649f58bf6", package = "chat" }
 rand.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -167,7 +167,7 @@ borsh-json.workspace = true
 rt = { package = "ducktape-rt", path = "../rt" }
 view-runner = { path = "../view-runner" }
 # an artifact's file read and followed (`runtime/kernel/node/artifact.rs`): the files program's own query and reply
-files = { git = "duck://duckpond-725bcad1/forge/programs", rev = "a1600dcfb6fb0ea973ae4b3b9ad708f096e47745", package = "files" }
+files = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8d508945b7a56bd093842728f70d95b649f58bf6", package = "files" }
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 # feature `call` only: a view's voice call (`runtime/kernel/voice.rs`, in a browser `voice_page.rs`)
 ducktape-voice-call = { path = "../voice-call", optional = true }
@@ -208,7 +208,7 @@ keyscheme = { git = "duck://duckpond-725bcad1/forge/core", rev = "64cbe07f5df990
 # the passkey tests' keys and signatures
 p256 = "0.13"
 # the consent card's words for a validators' vote
-valset = { git = "duck://duckpond-725bcad1/forge/programs", rev = "a1600dcfb6fb0ea973ae4b3b9ad708f096e47745", package = "valset" }
+valset = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8d508945b7a56bd093842728f70d95b649f58bf6", package = "valset" }
 # the tests' keys: commonware's ed25519, through noded-client's impl
 commonware-cryptography.workspace = true
 commonware-codec.workspace = true
@@ -219,7 +219,7 @@ gpui-kit = { version = "=0.8.1", features = ["test-support"] }
 ducktape-a11y-platform = { path = "../a11y-platform", features = ["test-support"] }
 # a fake node's changes socket (`runtime/kernel/node/tests.rs`)
 tokio-tungstenite.workspace = true
-blobs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "a1600dcfb6fb0ea973ae4b3b9ad708f096e47745", package = "blobs" }
+blobs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8d508945b7a56bd093842728f70d95b649f58bf6", package = "blobs" }
 
 # a browser login's way back to this computer (`backend/founding.rs` `came_back`)
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

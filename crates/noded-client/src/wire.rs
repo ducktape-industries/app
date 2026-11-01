@@ -22,11 +22,15 @@ pub mod traffic;
 pub const NODE_CONTRACT: u32 = 10;
 pub const FRAME_NAMESPACE: &[u8] = b"ducktape:frame";
 pub const QUERY_NAMESPACE: &[u8] = b"ducktape:query";
+pub const EGRESS_READ_NAMESPACE: &[u8] = b"ducktape:egress-read";
 
 pub mod route {
     pub const STATUS: &str = "/v1/status";
     pub const SUBMIT: &str = "/v1/submit";
     pub const QUERY: &str = "/v1/query";
+    /// An off-chain read of a shared egress service: a frame signed under
+    /// [`super::EGRESS_READ_NAMESPACE`], answered [`super::Fetched`].
+    pub const EGRESS_READ: &str = "/v1/egress/read";
     pub const BLOB_GET: &str = "/v1/blob/get";
     /// A blob upload: a signed blobs-role `Put` and the bytes it names.
     pub const BLOB_PUT: &str = "/v1/blob/put";
@@ -54,6 +58,24 @@ pub mod route {
     pub const WATCH: &str = "/v1/watch";
     pub const SETUP: &str = "/v1/setup";
     pub const MODEL_ACCOUNTS: &str = "/v1/model/accounts";
+}
+
+/// What an off-chain egress read asks of a shared service: the GET's path and a byte range.
+#[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+pub struct ReadAsk {
+    pub path: String,
+    pub offset: u64,
+    pub limit: u64,
+}
+
+/// A shared service's answer to a read: the bytes from the asked offset and where the next read starts.
+#[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+pub struct Fetched {
+    pub status: u16,
+    pub content_type: Option<String>,
+    pub total: Option<u64>,
+    pub body: Vec<u8>,
+    pub next: Option<u64>,
 }
 
 /// The kernel's table of recent blocks (`host::RECENT`): every block
@@ -325,6 +347,25 @@ impl Frame {
             anchor,
             None,
             target,
+            payload,
+        )
+        .await
+    }
+
+    pub async fn egress_read(
+        signer: &dyn Signer,
+        network: &[u8],
+        anchor: Tip,
+        service: &str,
+        payload: Vec<u8>,
+    ) -> Result<Frame, SignError> {
+        Frame::signed(
+            EGRESS_READ_NAMESPACE,
+            signer,
+            network,
+            anchor,
+            None,
+            service,
             payload,
         )
         .await

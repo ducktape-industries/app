@@ -369,7 +369,7 @@ pub fn allows(capability: Capability) -> &'static str {
         Capability::Program => "asks programs questions and follows what they change",
         Capability::Op => "sends operations to the chain in your name",
         Capability::Invite => "mints invites with the node's key",
-        Capability::Link => "opens links: another view, or the browser",
+        Capability::Link => "opens links in a view or the browser; reads duck links as you",
         Capability::Blob => "reads blobs the node holds",
         Capability::Host => "knows the session: who you are, which chain, when it is on screen",
         Capability::Clock => "wakes on a timer",

@@ -467,6 +467,16 @@ a view (its `ducktape.view` section, or the blob itself when it is a
 view-only entry, known by its manifest section) and that view's manifest
 as the loader reads it. The bytes stay on the host.
 
+`link.read` (`kernel/node.rs`) reads what an egress link names, off chain:
+`duck://<chain>/egress/<service>/<path>` on the chain in hand, the egress
+being the program the roster's egress role names, becomes a `ReadAsk` the
+seated key (or the reader) signs under `ducktape:egress-read` and posts to
+the node's `/v1/egress/read` (`noded_client::Client::egress_read`, signed
+again at a fresh anchor once when the node says the first went stale). The
+node answers from a service its machine marks shared, and the view gets the
+bytes from the asked offset, the status, type and total, and where the next
+read starts. Any other link is refused `malformed_request`.
+
 ## 5. The app's own state
 
 The shell's state is a set of entities (the shared ones in
