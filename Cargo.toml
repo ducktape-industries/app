@@ -41,7 +41,7 @@ view-wire = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8aaab539d5
 # `program::is_name`: the one spelling of a program id
 program = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8aaab539d501d7663944468050b4eeeb22fbd7ae", package = "program" }
 ducklink = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8aaab539d501d7663944468050b4eeeb22fbd7ae", package = "ducklink" }
-design = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8aaab539d501d7663944468050b4eeeb22fbd7ae", package = "design" }
+design = { git = "duck://duckpond-725bcad1/forge/programs", rev = "ffab919ec0f3625d19cf9a2538d70911ac673769", package = "design" }
 # `program.describe`: the runner a program's untrusted describe module goes through
 describe = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8aaab539d501d7663944468050b4eeeb22fbd7ae", package = "describe" }
 borsh-json = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8aaab539d501d7663944468050b4eeeb22fbd7ae", package = "borsh-json" }
