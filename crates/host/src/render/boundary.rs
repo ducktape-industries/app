@@ -249,22 +249,13 @@ impl ViewTree {
     }
 
     pub(super) fn touch_all(&self, paths: &[AuthoredPath], cx: &mut Context<Self>) {
-        let mut own = false;
-        let mut owners = HashSet::new();
-        for path in paths {
-            match self.owner_of(path) {
-                Some(boundary) => {
-                    owners.insert(boundary.clone());
-                }
-                None => own = true,
-            }
-        }
+        let owners: HashSet<Entity<Boundary>> = (paths.iter())
+            .filter_map(|path| self.owner_of(path).cloned())
+            .collect();
         for boundary in owners {
             boundary.update(cx, |_, cx| cx.notify());
         }
-        if own {
-            cx.notify();
-        }
+        cx.notify();
     }
 
     pub(super) fn touch_page(&self, cx: &mut Context<Self>) {

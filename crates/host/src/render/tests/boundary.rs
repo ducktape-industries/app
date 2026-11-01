@@ -184,6 +184,28 @@ fn a_patch_outside_every_boundary_draws_none(cx: &mut gpui_kit::TestAppContext) 
 }
 
 #[gpui_kit::test]
+fn every_frame_the_tree_takes_in_draws_the_tree_and_says_so(cx: &mut gpui_kit::TestAppContext) {
+    let (tree, mut native) = seated(cx);
+    let said = std::rc::Rc::new(std::cell::Cell::new(0));
+    let count = said.clone();
+    let _drawn = native.update(|_, cx| {
+        cx.subscribe(&tree, move |_, _: &crate::render::Drawn, _| {
+            count.set(count.get() + 1)
+        })
+    });
+    let (tree_before, before) = counts(&tree, &mut native);
+    let inside = Touched::At(vec![vec![1, 0]]);
+    frame(&tree, page("one", "four", "three"), inside, &mut native);
+    assert_eq!(said.get(), 1, "a patch inside a boundary");
+    let nothing = Touched::At(Vec::new());
+    frame(&tree, page("one", "four", "three"), nothing, &mut native);
+    assert_eq!(said.get(), 2, "a frame that touched nothing");
+    let (tree_after, after) = counts(&tree, &mut native);
+    assert_eq!(tree_after, tree_before + 2);
+    assert_eq!(after, [before[0], before[1] + 1]);
+}
+
+#[gpui_kit::test]
 fn a_whole_frame_draws_the_boundaries_it_changed(cx: &mut gpui_kit::TestAppContext) {
     let (tree, mut native) = seated(cx);
     let (_, before) = counts(&tree, &mut native);
