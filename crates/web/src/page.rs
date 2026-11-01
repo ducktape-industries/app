@@ -1011,6 +1011,28 @@ impl Render for Page {
 /// A `<select>` popup's x, y, width and height in page pixels.
 type PopupRect = (i32, i32, i32, i32);
 
+#[derive(Debug, PartialEq)]
+pub(crate) struct Tell {
+    pub(crate) screen: bool,
+    pub(crate) resize: bool,
+}
+
+/// What CEF is told as the page's box is painted at `now_scale` and
+/// `now_size`: a new scale is a new screen and a redraw, a new size a redraw.
+pub(crate) fn tell(
+    scale: &Cell<f32>,
+    size: &Cell<(i32, i32)>,
+    now_scale: f32,
+    now_size: (i32, i32),
+) -> Tell {
+    let screen = scale.replace(now_scale) != now_scale;
+    let resized = size.replace(now_size) != now_size;
+    Tell {
+        screen,
+        resize: screen || resized,
+    }
+}
+
 /// The page's newest frame (and an open `<select>` popup) into `bounds`;
 /// CEF told of a new size or scale first.
 fn paint(
@@ -1025,16 +1047,12 @@ fn paint(
         bounds.size.width.as_f32().round() as i32,
         bounds.size.height.as_f32().round() as i32,
     );
-    let host = shared.host();
-    if shared.scale.get() != scale {
-        shared.scale.set(scale);
-        if let Some(host) = &host {
+    let told = tell(&shared.scale, &shared.size, scale, logical);
+    if let Some(host) = shared.host() {
+        if told.screen {
             host.notify_screen_info_changed();
         }
-    }
-    if shared.size.get() != logical {
-        shared.size.set(logical);
-        if let Some(host) = &host {
+        if told.resize {
             host.was_resized();
         }
     }
@@ -1167,3 +1185,6 @@ impl EntityInputHandler for Page {
         None
     }
 }
+
+#[cfg(test)]
+mod tests;
