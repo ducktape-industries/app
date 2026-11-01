@@ -206,6 +206,8 @@ pub enum AccountsAnswer {
 pub enum Layer {
     Confirmed,
     Preconfirmed,
+    /// The confirmed state and the predicted frames whose ops flush.
+    Flushed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
@@ -515,6 +517,12 @@ pub enum Pushed {
     Block {
         height: u64,
         root: Root,
+        writes: Vec<(Vec<u8>, Option<Vec<u8>>)>,
+        answers: Vec<(u32, Outcome)>,
+    },
+    /// A predicted frame over block `height` that moved the flushed layer: its keys, no values.
+    Flushed {
+        height: u64,
         writes: Vec<(Vec<u8>, Option<Vec<u8>>)>,
         answers: Vec<(u32, Outcome)>,
     },

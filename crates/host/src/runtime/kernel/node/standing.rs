@@ -348,6 +348,11 @@ impl Pushing<'_> {
                 writes,
                 answers,
                 ..
+            }
+            | Pushed::Flushed {
+                height,
+                writes,
+                answers,
             } => {
                 let change = (!writes.is_empty()).then(|| {
                     let keys = writes.into_iter().map(|(key, _)| key).collect();

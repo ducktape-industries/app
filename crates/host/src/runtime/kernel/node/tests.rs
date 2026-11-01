@@ -2196,7 +2196,7 @@ async fn serve_watch(
                 (false, noded::Pushed::Block { height, root, writes, .. }) => {
                     abi::encode(&noded::Change { height, root, writes })
                 }
-                (false, noded::Pushed::Answer { .. }) => continue,
+                (false, noded::Pushed::Answer { .. } | noded::Pushed::Flushed { .. }) => continue,
             },
             () = cut.notified() => return,
         };

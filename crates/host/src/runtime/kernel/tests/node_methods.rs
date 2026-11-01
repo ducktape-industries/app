@@ -67,7 +67,7 @@ async fn binary_queries_preserve_signed_payloads_raw_replies_and_node_refusals()
     assert_eq!(bodies.len(), 2);
     for body in bodies {
         let query: noded_client::wire::Query = abi::decode(&body).unwrap();
-        assert_eq!(query.layer, backend::Layer::Confirmed);
+        assert_eq!(query.layer, backend::Layer::Flushed);
         let noded_client::wire::Ask::Signed(frame) = query.ask else {
             panic!("an unsigned query");
         };
@@ -93,7 +93,7 @@ async fn binary_queries_preserve_signed_payloads_raw_replies_and_node_refusals()
 }
 
 #[tokio::test]
-async fn a_view_query_reads_what_blocks_wrote_not_the_preconfirmed_overlay() {
+async fn a_view_query_reads_the_flushed_layer_not_the_whole_preconfirmed_overlay() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let node = node::Node {
         client: RpcClient::new(format!("http://{}", listener.local_addr().unwrap())),
@@ -111,12 +111,13 @@ async fn a_view_query_reads_what_blocks_wrote_not_the_preconfirmed_overlay() {
         let state: &[u8] = match asked.layer {
             backend::Layer::Confirmed => b"the frame a block wrote",
             backend::Layer::Preconfirmed => b"a frame no block wrote",
+            backend::Layer::Flushed => b"a flushing frame no block wrote yet",
         };
         respond(&mut stream, "200 OK", &abi::encode(&state.to_vec()));
     });
     let read = query(node, call("harness", b"frames")).await.unwrap();
     server.join().unwrap();
-    assert_eq!(read, b"the frame a block wrote");
+    assert_eq!(read, b"a flushing frame no block wrote yet");
 }
 
 #[tokio::test]

@@ -1012,7 +1012,7 @@ pub(super) fn query(node: Node, ask: Vec<u8>) -> Answered {
         let call = call_of(&ask)?;
         backend::signed_query(
             &node.client,
-            backend::Layer::Confirmed,
+            backend::Layer::Flushed,
             &*node.signer(),
             &node.network,
             &call.target,

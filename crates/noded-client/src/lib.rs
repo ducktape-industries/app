@@ -450,7 +450,7 @@ impl Client {
         program: &str,
     ) -> Result<(Watching, impl Stream<Item = Result<Pushed>> + Unpin)> {
         let base = self.base.replacen("http", "ws", 1);
-        let url = format!("{base}{}/{program}?keys", route::WATCH);
+        let url = format!("{base}{}/{program}?keys&flushed", route::WATCH);
         let probe = self.url(route::STATUS);
         let (sending, socket) = self.http.duplex(&url, &probe, self.idle, self.idle).await?;
         let pushed = socket
@@ -1180,7 +1180,7 @@ mod tests {
             "{refused:?}"
         );
         let (path, asked) = served.await.unwrap();
-        assert_eq!(path, "GET /v1/watch/chat?keys HTTP/1.1");
+        assert_eq!(path, "GET /v1/watch/chat?keys&flushed HTTP/1.1");
         assert_eq!(asked, abi::encode(&ask));
     }
 
