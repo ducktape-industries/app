@@ -113,8 +113,8 @@ else
     fail "$revs gpui-pre fork revs in Cargo.toml"
 fi
 
-# Row 6: one programs rev in every programs entry but design's tokens, which Cargo.toml's sdk-line moves on their own (and the views lock).
-revs=$(grep -E '(github\.com/ducktape-industries|duck://duckpond-725bcad1/forge)/programs"' Cargo.toml crates/*/Cargo.toml | grep -v 'package = "design"' | grep -oE 'rev = "[0-9a-f]+"' | sort -u)
+# Row 6: one programs rev in every programs entry (and the views lock).
+revs=$(grep -E '(github\.com/ducktape-industries|duck://duckpond-725bcad1/forge)/programs"' Cargo.toml crates/*/Cargo.toml | grep -oE 'rev = "[0-9a-f]+"' | sort -u)
 count=$(printf '%s\n' "$revs" | grep -c .)
 if [ "$count" -eq 1 ]; then
     pass "one programs rev across every manifest ($(printf '%s' "$revs" | grep -oE '[0-9a-f]{8}' | head -1))"
