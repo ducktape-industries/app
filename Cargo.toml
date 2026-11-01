@@ -35,13 +35,13 @@ version = "0.1.0"
 
 [workspace.dependencies]
 
-# --- sdk-line: crates/sdk of ducktape-industries/programs (view-wire, program, ducklink, design, describe). Every crate of that repo here and below sits on ONE rev, and the views this app seats are built at that rev. One built at another wire level runs all the same (J-085: each side reads what the other appended; the host sends a view only the events its level reads), and a failure of it names both wires and the node (`View::failure`). Which rev and why is in `git log -- Cargo.toml`. ---
+# --- sdk-line: crates/sdk of ducktape-industries/programs (view-wire, program, ducklink, design, describe). Every crate of that repo here and below sits on ONE rev, and the views this app seats are built at that rev, except `design`: its tokens alone, so it moves on its own when the palette does (J-806 Quiet), ahead of the rest. One built at another wire level runs all the same (J-085: each side reads what the other appended; the host sends a view only the events its level reads), and a failure of it names both wires and the node (`View::failure`). Which rev and why is in `git log -- Cargo.toml`. ---
 abi = { git = "duck://duckpond-725bcad1/forge/core", rev = "64cbe07f5df990fd648ade15f9ab2d44155d1603", package = "abi" }
 view-wire = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8d508945b7a56bd093842728f70d95b649f58bf6", package = "view-wire" }
 # `program::is_name`: the one spelling of a program id
 program = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8d508945b7a56bd093842728f70d95b649f58bf6", package = "program" }
 ducklink = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8d508945b7a56bd093842728f70d95b649f58bf6", package = "ducklink" }
-design = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8d508945b7a56bd093842728f70d95b649f58bf6", package = "design" }
+design = { git = "duck://duckpond-725bcad1/forge/programs", rev = "a83db88352551df9710e3d44a1153e1ceda5952d", package = "design" }
 # `program.describe`: the runner a program's untrusted describe module goes through
 describe = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8d508945b7a56bd093842728f70d95b649f58bf6", package = "describe" }
 borsh-json = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8d508945b7a56bd093842728f70d95b649f58bf6", package = "borsh-json" }

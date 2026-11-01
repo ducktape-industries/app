@@ -1188,7 +1188,7 @@ source = "git+duck://duckpond-725bcad1/forge/programs?rev=8d508945b7a56bd0938427
 dependencies = [
  "abi 0.1.0 (git+duck://duckpond-725bcad1/forge/core?rev=64cbe07f5df990fd648ade15f9ab2d44155d1603)",
  "borsh",
- "design",
+ "design 0.1.0 (git+duck://duckpond-725bcad1/forge/programs?rev=8d508945b7a56bd093842728f70d95b649f58bf6)",
  "program",
  "serde_json",
 ]
@@ -1457,7 +1457,7 @@ dependencies = [
  "attribution",
  "borsh",
  "describe",
- "design",
+ "design 0.1.0 (git+duck://duckpond-725bcad1/forge/programs?rev=8d508945b7a56bd093842728f70d95b649f58bf6)",
  "ducklink",
  "files",
  "identity",
@@ -2637,6 +2637,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "design"
+version = "0.1.0"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=a83db88352551df9710e3d44a1153e1ceda5952d#a83db88352551df9710e3d44a1153e1ceda5952d"
+dependencies = [
+ "abi 0.1.0 (git+duck://duckpond-725bcad1/forge/core?rev=64cbe07f5df990fd648ade15f9ab2d44155d1603)",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2859,7 +2868,7 @@ dependencies = [
  "commonware-codec",
  "commonware-cryptography",
  "core-foundation 0.10.1",
- "design",
+ "design 0.1.0 (git+duck://duckpond-725bcad1/forge/programs?rev=a83db88352551df9710e3d44a1153e1ceda5952d)",
  "ducklink",
  "ducktape-av",
  "ducktape-gpui-linux",
@@ -3048,7 +3057,7 @@ dependencies = [
  "commonware-codec",
  "commonware-cryptography",
  "describe",
- "design",
+ "design 0.1.0 (git+duck://duckpond-725bcad1/forge/programs?rev=a83db88352551df9710e3d44a1153e1ceda5952d)",
  "ducklink",
  "ducktape-a11y-platform",
  "ducktape-av",
@@ -3155,7 +3164,7 @@ dependencies = [
  "android-activity",
  "async-channel",
  "commonware-utils",
- "design",
+ "design 0.1.0 (git+duck://duckpond-725bcad1/forge/programs?rev=a83db88352551df9710e3d44a1153e1ceda5952d)",
  "ducklink",
  "ducktape-a11y-platform",
  "ducktape-artifact-fence",
@@ -5763,7 +5772,7 @@ dependencies = [
  "access",
  "borsh",
  "describe",
- "design",
+ "design 0.1.0 (git+duck://duckpond-725bcad1/forge/programs?rev=8d508945b7a56bd093842728f70d95b649f58bf6)",
  "program",
  "store",
 ]
@@ -7830,7 +7839,7 @@ dependencies = [
  "access",
  "borsh",
  "describe",
- "design",
+ "design 0.1.0 (git+duck://duckpond-725bcad1/forge/programs?rev=8d508945b7a56bd093842728f70d95b649f58bf6)",
  "program",
  "store",
 ]
