@@ -33,11 +33,10 @@ pub fn counts(click: &ClickEvent) -> bool {
 /// Cancel answers no (`answer(false)`), the verb `approved`.
 pub fn sheet(
     asked: Words,
-    dark: bool,
+    palette: design::Palette,
     approved: impl Fn(&mut App) + 'static,
     answer: impl Fn(bool, &mut App) + 'static,
 ) -> Stateful<Div> {
-    let palette = design::palette(dark);
     let card = asked.card;
     let face = |size: f32, line: f32, weight: u16, mono: bool| {
         div()

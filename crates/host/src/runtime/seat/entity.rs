@@ -778,7 +778,10 @@ impl Seat {
             floating: self.placed.float_min.is_some(),
             on_top: self.placed.on_top,
         });
-        view.sync_theme(gpui_kit::component::Theme::global(cx).is_dark());
+        view.sync_theme(
+            gpui_kit::component::Theme::global(cx).is_dark(),
+            crate::theme::chosen(cx),
+        );
         let touch = crate::contract::os().facts().touch_first;
         view.sync_pointer(touch);
         // A manifest's minimum is the narrowest pointer window the view

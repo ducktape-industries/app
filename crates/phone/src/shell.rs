@@ -1913,7 +1913,7 @@ impl Root {
         };
         let approve = answer.clone();
         let approved = move |cx: &mut App| approve(true, cx);
-        let body = consent::sheet(words, palette.dark(), approved, answer);
+        let body = consent::sheet(words, ducktape_host::theme::palette(cx), approved, answer);
         let refuse = Self::refuse_consent;
         sheet::frame("consent", title, body, at, refuse, palette, cx)
     }

@@ -26,13 +26,36 @@ pub fn target_names_mounted_node(root: &wire::Node, target: &[wire::ElementIdWir
     contains(root, None, &mut Vec::new(), target)
 }
 
+pub fn theme_event(dark: bool, look: design::Look, level: u32) -> wire::Event {
+    let reads_the_look = level >= wire::Event::THEME_LOOK_SINCE_LEVEL;
+    if !reads_the_look {
+        return wire::Event::Theme {
+            dark,
+            colours: Vec::new(),
+            strong: None,
+        };
+    }
+    let colours = look
+        .palette(dark)
+        .named()
+        .into_iter()
+        .map(|(name, colour)| (name.to_owned(), colour))
+        .collect();
+    wire::Event::Theme {
+        dark,
+        colours,
+        strong: Some(look.strong() as f32),
+    }
+}
+
 impl View {
-    pub fn sync_theme(&mut self, dark: bool) {
-        if self.theme_dark != Some(dark) {
-            self.theme_dark = Some(dark);
+    pub fn sync_theme(&mut self, dark: bool, look: design::Look) {
+        if self.theme_sent != Some((dark, look)) {
+            self.theme_sent = Some((dark, look));
             self.pending
                 .retain(|event| !matches!(event, wire::Event::Theme { .. }));
-            self.pending.push(wire::Event::Theme { dark });
+            self.pending
+                .push(theme_event(dark, look, super::level(&self.wire)));
         }
     }
 

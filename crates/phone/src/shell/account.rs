@@ -5,15 +5,15 @@
 //! agents and invites: only that program reads them), Add a device (while
 //! this phone holds an account); This phone (the device, its key, where
 //! the key is kept); Network (the one in hand, Switch network…);
-//! Appearance (System, Light or Dark at a press, and debug mode's
+//! Appearance (System, Light or Dark, the look and its tune, and debug mode's
 //! switch); the app's version at the foot. Add a device and Switch network
 //! open as sheets over it (`Sheet::AddDevice`, `Sheet::Switch`). The Expo
 //! dev build's Relay section is not here: a phone build is never one.
 //!
 //! It reads the session (the node, the network), the chain (the network's
 //! founding time), the account (its name, this phone's key), the prefs and
-//! what the key store said for the keyring in hand; it writes two prefs,
-//! the appearance and debug mode (the Expo build had neither: it followed
+//! what the key store said for the keyring in hand; it writes three prefs,
+//! the appearance, the look and debug mode (the Expo build had neither: it followed
 //! the system).
 
 use super::look::{self, Palette};
@@ -22,6 +22,7 @@ use ducktape_host::a11y::Control as _;
 use ducktape_host::backend::Appearance;
 use ducktape_host::contract::{KeyLevel, KeyStorage};
 use ducktape_host::session::Shared;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, Context, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
     Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, div, px, svg,
@@ -287,6 +288,7 @@ pub fn tab(
                 .child(switch)
                 .child(about::section("Appearance", None, palette))
                 .child(appearance(shared, palette, cx))
+                .child(look_rows(shared, palette, cx))
                 .child(debug)
                 .child(version),
         )
@@ -295,56 +297,22 @@ pub fn tab(
 fn appearance(shared: &Shared, palette: Palette, cx: &mut Context<Root>) -> Div {
     let now = shared.prefs.read(cx).get().appearance;
     let choices = [
-        (Appearance::System, "appearance/system", "System"),
-        (Appearance::Light, "appearance/light", "Light"),
-        (Appearance::Dark, "appearance/dark", "Dark"),
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(at, (mode, id, title))| {
-        let chosen = mode == now;
-        let (ink, weight) = match chosen {
-            true => (palette.primary_foreground(), FontWeight::MEDIUM),
-            false => (palette.muted(), FontWeight::NORMAL),
-        };
-        let mut choice = div()
-            .id(id)
-            .control(Role::RadioButton, title)
-            .aria_toggled(chosen.into())
-            .debug_selector(move || id.to_owned())
-            .flex_1()
-            .flex()
-            .items_center()
-            .justify_center()
-            .active(|style| style.opacity(look::PRESSED))
-            .child(look::text(look::SECONDARY, weight, ink).child(title))
-            .on_click(cx.listener(move |root, _, _, cx| {
-                root.shared
-                    .prefs
-                    .update(cx, |prefs, cx| prefs.set_appearance(mode, cx));
-            }));
-        if at > 0 {
-            choice = choice.border_l_1().border_color(palette.border_strong());
-        }
-        if chosen {
-            choice = choice.bg(palette.primary());
-        }
-        choice
-    });
+        (Appearance::System, "System", None),
+        (Appearance::Light, "Light", None),
+        (Appearance::Dark, "Dark", None),
+    ];
+    let set: Set<Appearance> = |root, mode, cx| {
+        root.shared
+            .prefs
+            .update(cx, |prefs, cx| prefs.set_appearance(mode, cx));
+    };
     div()
         .pt(px(look::gap::XXS))
         .pb(px(look::gap::LG))
         .px(px(look::GUTTER))
         .border_b_1()
         .border_color(palette.border())
-        .child(
-            div()
-                .h(px(look::SMALL_BUTTON))
-                .flex()
-                .border_1()
-                .border_color(palette.border_strong())
-                .children(choices),
-        )
+        .child(picker("appearance", now, choices, true, palette, set, cx))
         .child(
             look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
                 .mt(px(look::gap::SM))
@@ -353,6 +321,170 @@ fn appearance(shared: &Shared, palette: Palette, cx: &mut Context<Root>) -> Div 
                     crate::os::SYSTEM
                 )),
         )
+}
+
+type Set<T> = fn(&Root, T, &mut Context<Root>);
+
+fn picker<T: Copy + PartialEq + 'static, const N: usize>(
+    group: &str,
+    now: T,
+    choices: [(T, &'static str, Option<gpui_kit::Hsla>); N],
+    worded: bool,
+    palette: Palette,
+    set: Set<T>,
+    cx: &mut Context<Root>,
+) -> Div {
+    let cells = choices
+        .into_iter()
+        .enumerate()
+        .map(|(at, (value, title, swatch))| {
+            let chosen = value == now;
+            let (ink, weight) = match chosen {
+                true => (palette.primary_foreground(), FontWeight::MEDIUM),
+                false => (palette.muted(), FontWeight::NORMAL),
+            };
+            let id = SharedString::from(format!("{group}/{}", title.to_lowercase()));
+            let selector = id.clone();
+            let mut choice = div()
+                .id(id)
+                .control(Role::RadioButton, title)
+                .aria_toggled(chosen.into())
+                .debug_selector(move || selector.to_string())
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(px(look::gap::XXS))
+                .active(|style| style.opacity(look::PRESSED))
+                .children(swatch.map(|colour| div().size(px(10.)).rounded_full().bg(colour)))
+                .when(worded, |choice| {
+                    choice.child(look::text(look::SECONDARY, weight, ink).child(title))
+                })
+                .on_click(cx.listener(move |root, _, _, cx| set(root, value, cx)));
+            if at > 0 {
+                choice = choice.border_l_1().border_color(palette.border_strong());
+            }
+            if chosen {
+                choice = choice.bg(palette.primary());
+            }
+            choice
+        });
+    div()
+        .h(px(look::SMALL_BUTTON))
+        .flex()
+        .border_1()
+        .border_color(palette.border_strong())
+        .children(cells)
+}
+
+fn look_rows(shared: &Shared, palette: Palette, cx: &mut Context<Root>) -> Div {
+    use design::look::{Accent, Contrast, Emphasis, Greys, Preset};
+    use ducktape_host::theme::hsla;
+    let chosen = shared.prefs.read(cx).get().look;
+    let dark = gpui_kit::component::Theme::global(cx).is_dark();
+    let set: Set<design::Look> = |root, picked, cx| {
+        root.shared
+            .prefs
+            .update(cx, |prefs, cx| prefs.set_look(picked, cx));
+    };
+    let presets = [
+        Preset::Original,
+        Preset::Quiet,
+        Preset::Paper,
+        Preset::Console,
+        Preset::Tiles,
+    ]
+    .map(|preset| {
+        let swatch = Some(hsla(preset.palette(dark).accent));
+        (design::Look { preset, ..chosen }, preset.name(), swatch)
+    });
+    let preset_accent = chosen.preset.palette(dark).accent;
+    let ink_accent = chosen.palette(dark).foreground;
+    let accents = [
+        ("Default", Accent::Preset),
+        ("Ink", Accent::Ink),
+        ("Indigo", Accent::Indigo),
+        ("Terracotta", Accent::Terracotta),
+        ("Green", Accent::Green),
+        ("Blue", Accent::Blue),
+        ("Purple", Accent::Purple),
+    ]
+    .map(|(title, accent)| {
+        let colour = match accent {
+            Accent::Preset => preset_accent,
+            Accent::Ink => ink_accent,
+            _ => accent.color(dark).unwrap_or(preset_accent),
+        };
+        (design::Look { accent, ..chosen }, title, Some(hsla(colour)))
+    });
+    let greys = [
+        ("Warm", Greys::Warm),
+        ("Neutral", Greys::Neutral),
+        ("Cool", Greys::Cool),
+    ]
+    .map(|(title, greys)| (design::Look { greys, ..chosen }, title, None));
+    let contrast = [
+        ("Soft", Contrast::Soft),
+        ("Standard", Contrast::Standard),
+        ("Crisp", Contrast::Crisp),
+    ]
+    .map(|(title, contrast)| (design::Look { contrast, ..chosen }, title, None));
+    let emphasis = [("Regular", Emphasis::Regular), ("Medium", Emphasis::Medium)]
+        .map(|(title, emphasis)| (design::Look { emphasis, ..chosen }, title, None));
+    let row = |label: &'static str, picker: Div| {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(look::gap::XXS))
+            .child(look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted()).child(label))
+            .child(picker)
+    };
+    let is_original = chosen == design::Look::default();
+    let reset_ink = match is_original {
+        true => palette.muted(),
+        false => palette.primary(),
+    };
+    let reset = div()
+        .id("look/reset")
+        .control(Role::Button, "Reset to Original")
+        .debug_selector(|| "look/reset".to_owned())
+        .when(!is_original, |reset| {
+            reset
+                .on_click(cx.listener(move |root, _, _, cx| set(root, design::Look::default(), cx)))
+        })
+        .child(
+            look::text(look::SECONDARY, FontWeight::MEDIUM, reset_ink).child("Reset to Original"),
+        );
+    div()
+        .pt(px(look::gap::XXS))
+        .pb(px(look::gap::LG))
+        .px(px(look::GUTTER))
+        .border_b_1()
+        .border_color(palette.border())
+        .flex()
+        .flex_col()
+        .gap(px(look::gap::LG))
+        .child(row(
+            "Colours",
+            picker("look/preset", chosen, presets, true, palette, set, cx),
+        ))
+        .child(row(
+            "Accent",
+            picker("look/accent", chosen, accents, false, palette, set, cx),
+        ))
+        .child(row(
+            "Greys",
+            picker("look/greys", chosen, greys, true, palette, set, cx),
+        ))
+        .child(row(
+            "Contrast",
+            picker("look/contrast", chosen, contrast, true, palette, set, cx),
+        ))
+        .child(row(
+            "Emphasis",
+            picker("look/emphasis", chosen, emphasis, true, palette, set, cx),
+        ))
+        .child(reset)
 }
 
 pub(super) fn toggle(on: bool, palette: Palette) -> Div {

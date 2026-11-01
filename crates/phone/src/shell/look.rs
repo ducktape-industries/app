@@ -186,27 +186,22 @@ pub fn header(
 /// or under System the system's (`shell::sync_appearance` sets the theme,
 /// which the views and the host's own chrome read too).
 pub fn palette(cx: &App) -> Palette {
-    match gpui_kit::component::Theme::global(cx).is_dark() {
-        true => Palette {
-            colours: &design::DARK,
-            dark: true,
-        },
-        false => Palette {
-            colours: &design::LIGHT,
-            dark: false,
-        },
+    Palette {
+        colours: ducktape_host::theme::palette(cx),
+        dark: gpui_kit::component::Theme::global(cx).is_dark(),
     }
 }
 
 /// One appearance's colours, as gpui takes them.
 #[derive(Clone, Copy)]
 pub struct Palette {
-    colours: &'static design::Palette,
+    colours: design::Palette,
     dark: bool,
 }
 
 impl Palette {
     /// Whether it is the dark appearance's.
+    #[cfg(test)]
     pub fn dark(self) -> bool {
         self.dark
     }
@@ -288,11 +283,11 @@ mod tests {
     use super::*;
 
     const LIGHT: Palette = Palette {
-        colours: &design::LIGHT,
+        colours: design::LIGHT,
         dark: false,
     };
     const DARK: Palette = Palette {
-        colours: &design::DARK,
+        colours: design::DARK,
         dark: true,
     };
 

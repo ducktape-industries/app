@@ -170,7 +170,7 @@ pub(super) struct View {
     /// reader's UTC offset. Each crosses once (`sync_theme`,
     /// `sync_pointer`, `sync_viewport`, `sync_offset`), and a replacement
     /// hears them before its first frame (`seed`).
-    pub theme_dark: Option<bool>,
+    pub theme_sent: Option<(bool, design::Look)>,
     pub touch_sent: Option<bool>,
     pub viewport_sent: Option<(f32, f32)>,
     pub rem_sent: Option<f32>,

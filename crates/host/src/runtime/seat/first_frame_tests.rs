@@ -114,7 +114,7 @@ fn facts(events: &[wire::Event]) -> Facts {
     let mut facts = (None, None, None, None);
     for event in events {
         match event {
-            wire::Event::Theme { dark } => facts.0 = Some(*dark),
+            wire::Event::Theme { dark, .. } => facts.0 = Some(*dark),
             wire::Event::Viewport { width, height, .. } => facts.1 = Some((*width, *height)),
             wire::Event::Offset { minutes } => facts.2 = Some(*minutes),
             wire::Event::Pointer { touch } => facts.3 = Some(*touch),
@@ -239,7 +239,7 @@ fn a_swaps_first_tree_is_drawn_themed_laid_out_and_in_local_time(cx: &mut TestAp
         let Slot::Ready(old) = &locked.slot else {
             panic!("not seated");
         };
-        (old.alive.clone(), old.theme_dark)
+        (old.alive.clone(), old.theme_sent)
     };
     assert!(old_theme.is_some(), "the drawn view heard the theme");
     let program = crate::runtime::view::prepared_for_test(frames_wat(&[full(boxed("card"))]));
@@ -273,7 +273,7 @@ fn a_swaps_first_tree_is_drawn_themed_laid_out_and_in_local_time(cx: &mut TestAp
             fresh.ticks, 1,
             "first_frame ticked it once; the install turn nothing"
         );
-        assert_eq!(fresh.theme_dark, old_theme);
+        assert_eq!(fresh.theme_sent, old_theme);
         assert_eq!(fresh.touch_sent, Some(false));
         assert_eq!(fresh.viewport_sent, Some(WINDOW));
         assert!(
@@ -283,7 +283,7 @@ fn a_swaps_first_tree_is_drawn_themed_laid_out_and_in_local_time(cx: &mut TestAp
         assert_eq!(
             facts(&fresh.ticked_with[0]),
             (
-                old_theme,
+                old_theme.map(|(dark, _)| dark),
                 Some(WINDOW),
                 Some(crate::runtime::kernel::offset_minutes()),
                 Some(false)

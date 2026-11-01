@@ -27,6 +27,7 @@ pub struct Prefs {
     /// switches the counters on at launch when it is.
     pub debug: bool,
     pub text_size: TextSize,
+    pub look: design::Look,
 }
 
 pub const DYNAMIC_TYPE_BODY: [u64; 12] = [14, 15, 16, 17, 19, 21, 23, 28, 33, 40, 47, 53];
@@ -92,6 +93,7 @@ impl Prefs {
             notify: notify::Settings::load(),
             debug: backend::load_debug(),
             text_size: TextSize::of_points(backend::load_text_size()),
+            look: backend::load_look(),
         }
     }
 
@@ -119,6 +121,13 @@ impl Slice<Prefs> {
         let _timed = timed();
         backend::save_appearance(mode);
         self.edit(|prefs| prefs.appearance = mode, cx);
+    }
+
+    pub fn set_look(&mut self, look: design::Look, cx: &mut Context<Self>) {
+        let _timed = timed();
+        backend::save_look(look);
+        crate::theme::choose(look, cx);
+        self.edit(|prefs| prefs.look = look, cx);
     }
 
     pub fn set_motion(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -220,9 +229,11 @@ impl Slice<Prefs> {
                 prefs.notify = loaded.notify;
                 prefs.debug = loaded.debug;
                 prefs.text_size = loaded.text_size;
+                prefs.look = loaded.look;
             },
             cx,
         );
+        crate::theme::choose(loaded.look, cx);
         crate::runtime::set_debug(loaded.debug);
         cx.set_global(loaded.text_size);
         cx.refresh_windows();

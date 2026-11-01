@@ -8,7 +8,7 @@ const REVIVE_TRIES: u32 = 3;
 
 /// The host's facts a drawn view holds for its replacement (`View::ambient`).
 pub struct Ambient {
-    pub theme_dark: Option<bool>,
+    pub theme: Option<(bool, design::Look)>,
     pub touch: Option<bool>,
     pub viewport: Option<(f32, f32, f32)>,
 }
@@ -528,7 +528,7 @@ impl View {
     /// out in, as the seat last told them. The offset is the host's to read at any time.
     fn ambient(&self) -> Ambient {
         Ambient {
-            theme_dark: self.theme_dark,
+            theme: self.theme_sent,
             touch: self.touch_sent,
             viewport: self
                 .viewport_sent
@@ -542,13 +542,13 @@ impl View {
             return Vec::new();
         }
         let Ambient {
-            theme_dark,
+            theme,
             touch,
             viewport,
         } = self.ambient();
         let level = super::level(&self.wire);
-        theme_dark
-            .map(|dark| wire::Event::Theme { dark })
+        theme
+            .map(|(dark, look)| super::requests::theme_event(dark, look, level))
             .into_iter()
             .chain(touch.map(|touch| wire::Event::Pointer { touch }))
             .chain(viewport.map(|(width, height, rem)| wire::Event::Viewport {
@@ -568,8 +568,8 @@ impl View {
     /// tree it draws is themed, laid out to its pane and in the reader's
     /// zone, and the seat's first turn finds nothing to tell it.
     fn seed(&mut self, ambient: Ambient) {
-        if let Some(dark) = ambient.theme_dark {
-            self.sync_theme(dark);
+        if let Some((dark, look)) = ambient.theme {
+            self.sync_theme(dark, look);
         }
         if let Some(touch) = ambient.touch {
             self.sync_pointer(touch);
@@ -745,7 +745,7 @@ impl View {
             kept: _,
             parked: _,
             pending: _,
-            theme_dark: _,
+            theme_sent: _,
             touch_sent: _,
             viewport_sent: _,
             rem_sent: _,
@@ -1134,7 +1134,7 @@ impl View {
             kept: Kept::if_kept(),
             parked: None,
             pending: Vec::new(),
-            theme_dark: None,
+            theme_sent: None,
             touch_sent: None,
             viewport_sent: None,
             rem_sent: None,

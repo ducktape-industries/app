@@ -339,12 +339,20 @@ fn a_view_is_sent_only_the_events_its_wire_level_reads() {
         wire::Event::Unknown {
             what: "Event: later".into(),
         },
-        wire::Event::Theme { dark: true },
+        wire::Event::Theme {
+            dark: true,
+            colours: Vec::new(),
+            strong: None,
+        },
     ];
     view.tick();
     assert_eq!(
         view.ticked_with.last().unwrap(),
-        &[wire::Event::Theme { dark: true }]
+        &[wire::Event::Theme {
+            dark: true,
+            colours: Vec::new(),
+            strong: None
+        }]
     );
 }
 

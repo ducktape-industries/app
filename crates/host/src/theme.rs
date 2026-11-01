@@ -1,27 +1,55 @@
-//! The product theme on gpui-kit: its light and dark configs from the
-//! design crate, the app's font families, scrollbars always shown. The
-//! fonts themselves live in `crate::fonts`; the shell registers them.
+//! The product theme on gpui-kit: its light and dark configs from the look this
+//! device chose (design crate), the app's font families, scrollbars always shown.
+//! The fonts themselves live in `crate::fonts`; the shell registers them.
 
-/// Loads the product theme (once) and makes it the kit's light and dark
-/// theme, then re-applies the current mode.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Chosen(pub design::Look);
+
+impl gpui_kit::Global for Chosen {}
+
+pub fn chosen(cx: &gpui_kit::App) -> design::Look {
+    cx.try_global::<Chosen>()
+        .map(|chosen| chosen.0)
+        .unwrap_or_default()
+}
+
+pub fn choose(look: design::Look, cx: &mut gpui_kit::App) {
+    cx.set_global(Chosen(look));
+    let kit_is_up = cx.has_global::<gpui_kit::component::ThemeRegistry>();
+    if kit_is_up {
+        configure_native_theme(cx);
+        cx.refresh_windows();
+    }
+}
+
 pub fn configure_native_theme(cx: &mut gpui_kit::App) {
     use gpui_kit::component::{Theme, ThemeRegistry};
+    let look = chosen(cx);
+    let light_palette = look.palette(false);
+    let dark_palette = look.palette(true);
+    let keys: Vec<&str> = look.pairs().iter().map(|(_, key)| *key).collect();
+    let keys = keys.join(" ");
+    let light_name = format!("{} {keys}", design::LIGHT_THEME);
+    let dark_name = format!("{} {keys}", design::DARK_THEME);
     let registry = ThemeRegistry::global_mut(cx);
-    let registered = registry.themes().contains_key(design::LIGHT_THEME);
+    let registered = registry.themes().contains_key(light_name.as_str());
     if !registered {
         registry
-            .load_themes_from_str(&design::kit_theme_json())
+            .load_themes_from_str(&design::kit_theme_json(
+                (&light_name, &light_palette),
+                (&dark_name, &dark_palette),
+            ))
             .expect("the product theme parses");
     }
     let light = with_syntax_colors(
-        &registry.themes()[design::LIGHT_THEME],
+        &registry.themes()[light_name.as_str()],
         registry.default_light_theme(),
-        &design::LIGHT,
+        &light_palette,
     );
     let dark = with_syntax_colors(
-        &registry.themes()[design::DARK_THEME],
+        &registry.themes()[dark_name.as_str()],
         registry.default_dark_theme(),
-        &design::DARK,
+        &dark_palette,
     );
     let theme = Theme::global_mut(cx);
     theme.light_theme = light;
@@ -50,16 +78,11 @@ fn hsla_of(color: design::Color) -> gpui_kit::Hsla {
     gpui_kit::Rgba { r, g, b, a }.into()
 }
 
-/// The design palette of the kit theme's current mode: what host chrome
-/// drawn in a view's place (a sheet's handle and hairline) is coloured by.
-pub fn palette(cx: &gpui_kit::App) -> &'static design::Palette {
-    match gpui_kit::component::Theme::global(cx).is_dark() {
-        true => &design::DARK,
-        false => &design::LIGHT,
-    }
+pub fn palette(cx: &gpui_kit::App) -> design::Palette {
+    let dark = gpui_kit::component::Theme::global(cx).is_dark();
+    chosen(cx).palette(dark)
 }
 
-/// A design colour as gpui's.
 pub fn hsla(color: design::Color) -> gpui_kit::Hsla {
     hsla_of(color)
 }
@@ -79,5 +102,34 @@ fn every_bar_stays_shown_through_a_theme_switch(cx: &mut gpui_kit::TestAppContex
         assert_eq!(shown(cx), gpui_base::ScrollbarMode::Always);
         Theme::sync_system_appearance(None, cx);
         assert_eq!(shown(cx), gpui_base::ScrollbarMode::Always);
+    });
+}
+
+#[cfg(test)]
+#[gpui_kit::test]
+fn a_chosen_look_repaints_the_kit_and_the_host_palette(cx: &mut gpui_kit::TestAppContext) {
+    use gpui_kit::component::{Theme, ThemeMode};
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        configure_native_theme(cx);
+        Theme::change(ThemeMode::Light, None, cx);
+        assert_eq!(palette(cx), design::LIGHT);
+        assert_eq!(Theme::global(cx).background, hsla(design::LIGHT.background));
+        let paper = design::Look {
+            preset: design::look::Preset::Paper,
+            ..design::Look::default()
+        };
+        choose(paper, cx);
+        assert_eq!(chosen(cx), paper);
+        assert_eq!(palette(cx), paper.palette(false));
+        assert_eq!(
+            Theme::global(cx).background,
+            hsla(paper.palette(false).background)
+        );
+        Theme::change(ThemeMode::Dark, None, cx);
+        assert_eq!(
+            Theme::global(cx).background,
+            hsla(paper.palette(true).background)
+        );
     });
 }

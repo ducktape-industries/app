@@ -342,13 +342,171 @@ impl OverlayLayer {
         Rc::new(move |cx| prefs.update(cx, |prefs, cx| call(prefs, cx)))
     }
 
+    fn pick_look(&self, look: design::Look) -> Pick {
+        self.on_prefs(move |prefs, cx| prefs.set_look(look, cx))
+    }
+
+    fn look_rows(
+        &mut self,
+        look: design::Look,
+        ink: &Ink,
+        cx: &gpui_kit::App,
+    ) -> Vec<gpui_kit::Div> {
+        use design::look::{Accent, Contrast, Emphasis, Greys, Preset};
+        use ducktape_host::theme::hsla;
+        use gpui_kit::SharedString;
+        let dark = gpui_kit::component::Theme::global(cx).is_dark();
+        let presets = [
+            Preset::Original,
+            Preset::Quiet,
+            Preset::Paper,
+            Preset::Console,
+            Preset::Tiles,
+        ];
+        let preset_choices = presets.map(|preset| {
+            (
+                SharedString::from(preset.name()),
+                look.preset == preset,
+                self.pick_look(design::Look { preset, ..look }),
+            )
+        });
+        let preset_swatches = presets.map(|preset| Some(hsla(preset.palette(dark).accent)));
+        let colours = self.segmented_with(
+            "look/preset",
+            "Colours",
+            preset_choices,
+            preset_swatches,
+            ink,
+            cx,
+        );
+        let accents = [
+            ("Default", Accent::Preset),
+            ("Ink", Accent::Ink),
+            ("Indigo", Accent::Indigo),
+            ("Terracotta", Accent::Terracotta),
+            ("Green", Accent::Green),
+            ("Blue", Accent::Blue),
+            ("Purple", Accent::Purple),
+        ];
+        let preset_accent = look.preset.palette(dark).accent;
+        let ink_accent = look.palette(dark).foreground;
+        let accent_swatches = accents.map(|(_, accent)| {
+            let colour = match accent {
+                Accent::Preset => preset_accent,
+                Accent::Ink => ink_accent,
+                _ => accent.color(dark).unwrap_or(preset_accent),
+            };
+            Some(hsla(colour))
+        });
+        let accent_choices = accents.map(|(label, accent)| {
+            (
+                SharedString::from(label),
+                look.accent == accent,
+                self.pick_look(design::Look { accent, ..look }),
+            )
+        });
+        let accent = self.segmented_with(
+            "look/accent",
+            "Accent",
+            accent_choices,
+            accent_swatches,
+            ink,
+            cx,
+        );
+        let greys = [
+            ("Warm", Greys::Warm),
+            ("Neutral", Greys::Neutral),
+            ("Cool", Greys::Cool),
+        ]
+        .map(|(label, greys)| {
+            (
+                SharedString::from(label),
+                look.greys == greys,
+                self.pick_look(design::Look { greys, ..look }),
+            )
+        });
+        let greys = self.segmented("look/greys", "Greys", greys, ink, cx);
+        let contrast = [
+            ("Soft", Contrast::Soft),
+            ("Standard", Contrast::Standard),
+            ("Crisp", Contrast::Crisp),
+        ]
+        .map(|(label, contrast)| {
+            (
+                SharedString::from(label),
+                look.contrast == contrast,
+                self.pick_look(design::Look { contrast, ..look }),
+            )
+        });
+        let contrast = self.segmented("look/contrast", "Contrast", contrast, ink, cx);
+        let emphasis = [("Regular", Emphasis::Regular), ("Medium", Emphasis::Medium)].map(
+            |(label, emphasis)| {
+                (
+                    SharedString::from(label),
+                    look.emphasis == emphasis,
+                    self.pick_look(design::Look { emphasis, ..look }),
+                )
+            },
+        );
+        let emphasis = self.segmented("look/emphasis", "Emphasis", emphasis, ink, cx);
+        let is_original = look == design::Look::default();
+        let reset = self.pick_look(design::Look::default());
+        let reset = ink::button(
+            "look/reset",
+            "Reset to Original",
+            ink::Kind::Small,
+            move |cx| reset(cx),
+            is_original,
+            ink,
+        );
+        vec![
+            setting(
+                "Colours",
+                "The look every window and program is drawn in.",
+                colours,
+                ink,
+            ),
+            setting(
+                "Accent",
+                "The colour of what is chosen, links and the main button.",
+                accent,
+                ink,
+            ),
+            setting(
+                "Greys",
+                "The tint of backgrounds, lines and text.",
+                greys,
+                ink,
+            ),
+            setting(
+                "Contrast",
+                "How far secondary text and lines stand from the page.",
+                contrast,
+                ink,
+            ),
+            setting(
+                "Emphasis",
+                "The weight of unread rooms and section names.",
+                emphasis,
+                ink,
+            ),
+            setting("Reset", "Back to the original look.", reset, ink),
+        ]
+    }
+
     fn appearance_page(&mut self, ink: &Ink, cx: &gpui_kit::App) -> Vec<gpui_kit::Div> {
         use crate::backend::{Appearance, Layout};
         use gpui_kit::{ParentElement as _, Styled as _};
-        let (appearance, layout, motion) = {
+        let (appearance, layout, motion, look) = {
             let prefs = self.prefs.read(cx).get();
-            (prefs.appearance, prefs.layout_or_default(), prefs.motion)
+            (
+                prefs.appearance,
+                prefs.layout_or_default(),
+                prefs.motion,
+                prefs.look,
+            )
         };
+        let tune = self.look_rows(look, ink, cx);
         let headless = layout == Layout::Headless;
         let theme = self.segmented(
             "theme",
@@ -407,8 +565,9 @@ impl OverlayLayer {
                 theme,
                 ink,
             ),
-            setting("Layout", layout_hint, layout, ink),
         ];
+        page.extend(tune);
+        page.push(setting("Layout", layout_hint, layout, ink));
         if headless {
             page.push(setting(
                 "Launcher shortcut",
@@ -607,6 +766,18 @@ impl OverlayLayer {
         ink: &Ink,
         cx: &gpui_kit::App,
     ) -> gpui_kit::Stateful<gpui_kit::Div> {
+        self.segmented_with(id, name, choices, [None; N], ink, cx)
+    }
+
+    fn segmented_with<const N: usize>(
+        &mut self,
+        id: &str,
+        name: &str,
+        choices: [(gpui_kit::SharedString, bool, Pick); N],
+        swatches: [Option<gpui_kit::Hsla>; N],
+        ink: &Ink,
+        cx: &gpui_kit::App,
+    ) -> gpui_kit::Stateful<gpui_kit::Div> {
         use gpui_kit::*;
         let line = ink.strong;
         let stop = self.stop(id, cx);
@@ -634,31 +805,37 @@ impl OverlayLayer {
         .flex()
         .border_1()
         .border_color(line)
-        .children(choices.into_iter().enumerate().map(|(nth, (label, on))| {
-            let picks = picks.clone();
-            crate::a11y::roving_item(
-                sans(if on { 500 } else { 400 }, 13.)
-                    .id(SharedString::from(format!("{id}/{label}")))
-                    .control(Role::RadioButton, label.clone())
-                    .aria_toggled(on.into())
-                    .h(px(ink::tall(26.)))
-                    .px(px(10.))
-                    .flex()
-                    .items_center()
-                    .cursor_pointer()
-                    .text_color(match on {
-                        true => ink.ink,
-                        false => ink.muted,
-                    })
-                    .when(nth > 0, |cell| cell.border_l_1().border_color(line))
-                    .when(on, |cell| cell.bg(ink.surface))
-                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                    .on_click(move |_, _, cx| picks[nth](cx))
-                    .child(label),
-                (nth == chosen).then_some(&stop),
-                ink.ink,
-            )
-        }))
+        .children(choices.into_iter().zip(swatches).enumerate().map(
+            |(nth, ((label, on), swatch))| {
+                let picks = picks.clone();
+                crate::a11y::roving_item(
+                    sans(if on { 500 } else { 400 }, 13.)
+                        .id(SharedString::from(format!("{id}/{label}")))
+                        .control(Role::RadioButton, label.clone())
+                        .aria_toggled(on.into())
+                        .h(px(ink::tall(26.)))
+                        .px(px(10.))
+                        .flex()
+                        .items_center()
+                        .cursor_pointer()
+                        .text_color(match on {
+                            true => ink.ink,
+                            false => ink.muted,
+                        })
+                        .when(nth > 0, |cell| cell.border_l_1().border_color(line))
+                        .when(on, |cell| cell.bg(ink.surface))
+                        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                        .on_click(move |_, _, cx| picks[nth](cx))
+                        .when_some(swatch, |cell, colour| {
+                            cell.gap(px(6.))
+                                .child(div().size(px(10.)).rounded_full().bg(colour))
+                        })
+                        .child(label),
+                    (nth == chosen).then_some(&stop),
+                    ink.ink,
+                )
+            },
+        ))
     }
 
     #[cfg(not(target_arch = "wasm32"))]

@@ -64,6 +64,8 @@ impl Common {
         let prefs = cx.new(|_| Slice::new(Prefs::load()));
         let text_size = prefs.read(cx).get().text_size;
         cx.set_global(text_size);
+        let look = prefs.read(cx).get().look;
+        crate::theme::choose(look, cx);
         let toast = cx.new(|_| Toast::new());
         let hand = cx.new(|cx| Hand::new(changes, cx));
         Self {

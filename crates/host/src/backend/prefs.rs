@@ -88,6 +88,36 @@ pub fn save_appearance(mode: Appearance) -> bool {
     })
 }
 
+pub fn load_look() -> design::Look {
+    let prefs = read_prefs().unwrap_or_default();
+    let pairs = prefs["look"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(name, key)| Some((name.as_str(), key.as_str()?)));
+    design::Look::from_pairs(pairs)
+}
+
+pub fn save_look(look: design::Look) -> bool {
+    edit_prefs(|prefs| {
+        let is_original = look == design::Look::default();
+        match (is_original, prefs.as_object_mut()) {
+            (true, Some(prefs)) => {
+                prefs.remove("look");
+            }
+            (true, None) => {}
+            (false, _) => {
+                let keys = look
+                    .pairs()
+                    .into_iter()
+                    .map(|(name, key)| (name.to_owned(), serde_json::json!(key)))
+                    .collect();
+                prefs["look"] = serde_json::Value::Object(keys);
+            }
+        }
+    })
+}
+
 /// Where the programs are listed: across the top, down the side, or with no
 /// main window at all, each program in a window of its own. Per device, like
 /// the theme.
@@ -276,6 +306,21 @@ mod tests {
         assert!(save_appearance(Appearance::System));
         assert_eq!(load_appearance(), Appearance::System);
         assert!(read_prefs().unwrap().get("appearance").is_none());
+    }
+
+    #[test]
+    fn the_look_reads_back_as_saved_and_the_original_is_no_key() {
+        assert_eq!(load_look(), design::Look::default());
+        let paper = design::Look {
+            preset: design::look::Preset::Paper,
+            accent: design::look::Accent::Blue,
+            ..design::Look::default()
+        };
+        assert!(save_look(paper));
+        assert_eq!(load_look(), paper);
+        assert!(save_look(design::Look::default()));
+        assert_eq!(load_look(), design::Look::default());
+        assert!(read_prefs().unwrap().get("look").is_none());
     }
 
     #[test]

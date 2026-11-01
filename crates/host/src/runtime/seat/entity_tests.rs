@@ -1739,7 +1739,11 @@ fn a_desktop_tick_lands_inside_its_turn(cx: &mut TestAppContext) {
     let ticks = ticks_of(&seat, &native);
     native.update(|_, cx| {
         match &mut mounted.lock().unwrap().slot {
-            Slot::Ready(view) => view.pending.push(wire::Event::Theme { dark: true }),
+            Slot::Ready(view) => view.pending.push(wire::Event::Theme {
+                dark: true,
+                colours: Vec::new(),
+                strong: None,
+            }),
             _ => panic!("not seated"),
         }
         seat.update(cx, |seat, cx| seat.turn(cx));
@@ -2075,7 +2079,11 @@ fn a_swap_waits_for_a_tick_in_flight_on_the_drawn_view(cx: &mut TestAppContext) 
         // a tree event, as the tree's subscription delivers it, and the turn
         // it asks for, before `swap_in` first runs: a tick begins
         match &mut mounted.lock().unwrap().slot {
-            Slot::Ready(view) => view.pending.push(wire::Event::Theme { dark: true }),
+            Slot::Ready(view) => view.pending.push(wire::Event::Theme {
+                dark: true,
+                colours: Vec::new(),
+                strong: None,
+            }),
             _ => panic!("not seated"),
         }
         seat.update(cx, |seat, cx| seat.turn(cx));
@@ -2161,7 +2169,11 @@ fn next_tick_kinds(
     pump.hold();
     native.update(|_, cx| {
         match &mut mounted.lock().unwrap().slot {
-            Slot::Ready(view) => view.pending.push(wire::Event::Theme { dark: true }),
+            Slot::Ready(view) => view.pending.push(wire::Event::Theme {
+                dark: true,
+                colours: Vec::new(),
+                strong: None,
+            }),
             _ => panic!("not seated"),
         }
         seat.update(cx, |seat, cx| seat.turn(cx));
@@ -2297,7 +2309,11 @@ fn a_refused_kept_snapshot_is_asked_again_after_a_tick(cx: &mut TestAppContext) 
     // a tick: due again after it
     native.update(|_, cx| {
         match &mut mounted.lock().unwrap().slot {
-            Slot::Ready(view) => view.pending.push(wire::Event::Theme { dark: true }),
+            Slot::Ready(view) => view.pending.push(wire::Event::Theme {
+                dark: true,
+                colours: Vec::new(),
+                strong: None,
+            }),
             _ => panic!("not seated"),
         }
         seat.update(cx, |seat, cx| seat.turn(cx));
@@ -3216,7 +3232,11 @@ fn a_page_revived_from_a_kept_snapshot_hears_the_hosts_facts_first(cx: &mut Test
         facts.contains(&wire::Event::Pointer { touch: true }),
         "the revived page was not told it is under a finger: {facts:?}"
     );
-    assert!(facts.contains(&wire::Event::Theme { dark: false }));
+    assert!(
+        facts
+            .iter()
+            .any(|fact| matches!(fact, wire::Event::Theme { dark: false, .. }))
+    );
     assert!(
         facts
             .iter()

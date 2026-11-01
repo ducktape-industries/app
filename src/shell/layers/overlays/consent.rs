@@ -159,10 +159,10 @@ impl OverlayLayer {
         use crate::a11y::Control as _;
         use gpui_kit::component::FocusTrapElement as _;
         let dark = self.prefs.read(cx).get().dark();
-        let palette = design::palette(dark);
+        let palette = ducktape_host::theme::chosen(cx).palette(dark);
         let color = ducktape_host::theme::hsla;
         let title = asked.title;
-        let body = consent::sheet(asked, dark, approved, answer);
+        let body = consent::sheet(asked, palette, approved, answer);
         let handle = div()
             .flex_none()
             .h(px(20.))
