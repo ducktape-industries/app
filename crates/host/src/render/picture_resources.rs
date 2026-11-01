@@ -2,7 +2,7 @@
 //! picture caches in pictures.rs share: the device's picture memory setting
 //! (`backend::memory_bounds`), which also bounds what one decode allocates.
 use super::*;
-use image::ImageDecoder;
+use image::{AnimationDecoder, ImageDecoder};
 
 const ENTRY_BYTES: usize = std::mem::size_of::<(u64, (Arc<RenderImage>, u64))>();
 
@@ -23,7 +23,7 @@ pub(super) fn cache_fits(count: usize, used: usize, additional: usize, budget: u
 }
 
 pub(super) fn decode_image(data: &wire::ImageData) -> Option<RenderImage> {
-    let pixels = match data {
+    let frames = match data {
         wire::ImageData::Resource(_) | wire::ImageData::Refusal(_) | wire::ImageData::Blobs(_) => {
             return None;
         }
@@ -31,37 +31,90 @@ pub(super) fn decode_image(data: &wire::ImageData) -> Option<RenderImage> {
             width,
             height,
             pixels,
-        } => image::RgbaImage::from_raw(*width, *height, pixels.clone())?,
-        wire::ImageData::Encoded(bytes) => encoded(bytes)?,
+        } => vec![image::Frame::new(image::RgbaImage::from_raw(
+            *width,
+            *height,
+            pixels.clone(),
+        )?)],
+        wire::ImageData::Encoded(bytes) => encoded(bytes, None)?,
     };
-    Some(rendered(pixels))
+    Some(rendered(frames))
 }
 
-fn encoded(bytes: &[u8]) -> Option<image::RgbaImage> {
+fn encoded(bytes: &[u8], fit: Option<RasterFit>) -> Option<Vec<image::Frame>> {
     let budget = picture_bytes();
     let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
         .ok()?;
     let mut limits = image::Limits::no_limits();
     limits.max_alloc = Some(budget);
+    if reader.format() == Some(image::ImageFormat::Gif) {
+        return animated(bytes, limits, budget, fit);
+    }
     reader.limits(limits);
     let decoder = reader.into_decoder().ok()?;
     let (width, height) = decoder.dimensions();
     if !rgba_fits(width, height, budget) {
         return None;
     }
-    Some(
-        image::DynamicImage::from_decoder(decoder)
-            .ok()?
-            .into_rgba8(),
-    )
+    let pixels = image::DynamicImage::from_decoder(decoder)
+        .ok()?
+        .into_rgba8();
+    Some(vec![image::Frame::new(fitted(pixels, fit))])
 }
 
-fn rendered(mut pixels: image::RgbaImage) -> RenderImage {
-    for pixel in pixels.pixels_mut() {
-        pixel.0.swap(0, 2);
+fn animated(
+    bytes: &[u8],
+    limits: image::Limits,
+    budget: u64,
+    fit: Option<RasterFit>,
+) -> Option<Vec<image::Frame>> {
+    let mut decoder = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(bytes)).ok()?;
+    decoder.set_limits(limits).ok()?;
+    let (width, height) = decoder.dimensions();
+    if !rgba_fits(width, height, budget) {
+        return None;
     }
-    RenderImage::new(vec![image::Frame::new(pixels)])
+    let mut frames = Vec::new();
+    let mut held_bytes = 0u64;
+    for frame in decoder.into_frames() {
+        let Ok(frame) = frame else {
+            break;
+        };
+        let delay = played_delay(frame.delay());
+        let pixels = fitted(frame.into_buffer(), fit);
+        held_bytes = held_bytes.saturating_add(pixels.as_raw().len() as u64);
+        if held_bytes > budget {
+            frames.truncate(1);
+            break;
+        }
+        frames.push(image::Frame::from_parts(pixels, 0, 0, delay));
+    }
+    (!frames.is_empty()).then_some(frames)
+}
+
+fn played_delay(delay: image::Delay) -> image::Delay {
+    let (numerator, denominator) = delay.numer_denom_ms();
+    let at_most_ten_milliseconds = u64::from(numerator) <= 10 * u64::from(denominator);
+    match at_most_ten_milliseconds {
+        true => image::Delay::from_numer_denom_ms(100, 1),
+        false => delay,
+    }
+}
+
+fn rendered(frames: Vec<image::Frame>) -> RenderImage {
+    let frames: Vec<image::Frame> = frames
+        .into_iter()
+        .map(|frame| {
+            let (left, top, delay) = (frame.left(), frame.top(), frame.delay());
+            let mut pixels = frame.into_buffer();
+            for pixel in pixels.pixels_mut() {
+                pixel.0.swap(0, 2);
+            }
+            image::Frame::from_parts(pixels, left, top, delay)
+        })
+        .collect();
+    RenderImage::new(frames)
 }
 
 /// How a blob picture is decoded, by its object fit, and the device-pixel bound it is decoded within.
@@ -120,7 +173,13 @@ pub(super) fn raster_key(hash: u64, fit: RasterFit) -> u64 {
 }
 
 pub(super) fn decode_fitted(bytes: &[u8], fit: RasterFit) -> Option<RenderImage> {
-    let pixels = encoded(bytes)?;
+    encoded(bytes, Some(fit)).map(rendered)
+}
+
+fn fitted(pixels: image::RgbaImage, fit: Option<RasterFit>) -> image::RgbaImage {
+    let Some(fit) = fit else {
+        return pixels;
+    };
     let (width, height) = pixels.dimensions();
     let ratios = |within: (u32, u32)| {
         (
@@ -139,16 +198,15 @@ pub(super) fn decode_fitted(bytes: &[u8], fit: RasterFit) -> Option<RenderImage>
         }
     };
     if scale >= 1. {
-        return Some(rendered(pixels));
+        return pixels;
     }
     let side = |length: u32| ((f64::from(length) * scale).round() as u32).max(1);
-    let fitted = image::imageops::resize(
+    image::imageops::resize(
         &pixels,
         side(width),
         side(height),
         image::imageops::FilterType::Triangle,
-    );
-    Some(rendered(fitted))
+    )
 }
 
 #[cfg(test)]
@@ -200,6 +258,47 @@ mod resource_limits {
         chunk(b"IDAT", &[0x78, 0x9c, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01]);
         chunk(b"IEND", &[]);
         assert!(decode_image(&wire::ImageData::Encoded(png)).is_none());
+    }
+
+    fn gif(delay_ms: u32) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        let frame = |red: u8| {
+            image::Frame::from_parts(
+                image::RgbaImage::from_pixel(8, 4, image::Rgba([red, 0, 0, 255])),
+                0,
+                0,
+                image::Delay::from_numer_denom_ms(delay_ms, 1),
+            )
+        };
+        image::codecs::gif::GifEncoder::new(&mut bytes)
+            .encode_frames([frame(10), frame(200)])
+            .unwrap();
+        bytes
+    }
+
+    #[test]
+    fn every_frame_of_a_gif_is_decoded_with_its_delay() {
+        let image = decode_image(&wire::ImageData::Encoded(gif(70))).unwrap();
+        assert_eq!(image.frame_count(), 2);
+        assert_eq!(image.delay(1), image::Delay::from_numer_denom_ms(70, 1));
+        assert_ne!(image.as_bytes(0), image.as_bytes(1));
+    }
+
+    #[test]
+    fn a_gif_frame_of_ten_milliseconds_or_less_plays_for_a_tenth_of_a_second() {
+        for delay_ms in [0, 10] {
+            let image = decode_image(&wire::ImageData::Encoded(gif(delay_ms))).unwrap();
+            assert_eq!(image.delay(0), image::Delay::from_numer_denom_ms(100, 1));
+        }
+    }
+
+    #[test]
+    fn a_fitted_gif_keeps_every_frame_each_fitted() {
+        let image = decode_fitted(&gif(70), RasterFit::Inside((4, 4))).unwrap();
+        assert_eq!(image.frame_count(), 2);
+        for frame in 0..2 {
+            assert_eq!(image.as_bytes(frame).unwrap().len(), 4 * 2 * 4);
+        }
     }
 
     #[test]

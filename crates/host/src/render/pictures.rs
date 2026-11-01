@@ -52,11 +52,28 @@ fn with_raster(mut element: Div, image: Arc<RenderImage>, style: &wire::ImageSty
         .grayscale(style.grayscale)
         .object_fit(primitive_object_fit(style.object_fit));
     picture.style().corner_radii = element.style().corner_radii.clone();
-    element.child(picture)
+    element.child(picture.id(host_id("raster")))
+}
+
+fn first_frame(image: &RenderImage) -> Option<RenderImage> {
+    let is_animated = image.frame_count() > 1;
+    if !is_animated {
+        return None;
+    }
+    let size = image.size(0);
+    let pixels = image::RgbaImage::from_raw(
+        u32::try_from(size.width.0).ok()?,
+        u32::try_from(size.height.0).ok()?,
+        image.as_bytes(0)?.to_vec(),
+    )?;
+    Some(RenderImage::new(vec![image::Frame::new(pixels)]))
 }
 
 fn raster_len(image: &RenderImage) -> usize {
-    image.as_bytes(0).map_or(0, <[u8]>::len)
+    (0..image.frame_count())
+        .filter_map(|frame| image.as_bytes(frame))
+        .map(<[u8]>::len)
+        .sum()
 }
 
 impl Rasters {
@@ -103,13 +120,28 @@ impl Rasters {
         let Some(image) = decode_image(data) else {
             return true;
         };
-        let len = raster_len(&image);
-        if !self.make_room(len, window, cx) {
+        let Some(image) = self.fitting(image, window, cx) else {
             return false;
-        }
-        self.bytes += len;
+        };
+        self.bytes += raster_len(&image);
         self.held.insert(hash, (Arc::new(image), self.frame));
         true
+    }
+
+    /// `image` once room is made for it, else an animation's first frame
+    /// alone once room is made for that; `None` when neither fits.
+    fn fitting(
+        &mut self,
+        image: RenderImage,
+        mut window: Option<&mut Window>,
+        cx: &mut App,
+    ) -> Option<RenderImage> {
+        if self.make_room(raster_len(&image), window.as_deref_mut(), cx) {
+            return Some(image);
+        }
+        let still = first_frame(&image)?;
+        self.make_room(raster_len(&still), window, cx)
+            .then_some(still)
     }
 
     /// Evicts the rasters drawn least recently, never one the current frame
@@ -163,13 +195,12 @@ impl Rasters {
     }
 
     fn landed(&mut self, hash: u64, image: RenderImage, cx: &mut App) {
-        let len = raster_len(&image);
-        if !self.make_room(len, None, cx) {
+        let Some(image) = self.fitting(image, None, cx) else {
             self.reading.insert(hash, Reading::Failed);
             return self.log_refusal();
-        }
+        };
         self.reading.remove(&hash);
-        self.bytes += len;
+        self.bytes += raster_len(&image);
         self.held.insert(hash, (Arc::new(image), self.frame));
     }
 
@@ -513,5 +544,58 @@ pub(super) fn primitive_object_fit(fit: wire::ImageObjectFit) -> ObjectFit {
         wire::ImageObjectFit::Cover => ObjectFit::Cover,
         wire::ImageObjectFit::ScaleDown => ObjectFit::ScaleDown,
         wire::ImageObjectFit::None => ObjectFit::None,
+    }
+}
+
+#[cfg(test)]
+mod animation_room {
+    use super::*;
+
+    fn animation(frames: usize) -> RenderImage {
+        let frame = |shade: u8| {
+            image::Frame::new(image::RgbaImage::from_pixel(
+                64,
+                64,
+                image::Rgba([shade, 0, 0, 255]),
+            ))
+        };
+        RenderImage::new((0..frames).map(|at| frame(at as u8)).collect::<Vec<_>>())
+    }
+
+    #[gpui_kit::test]
+    fn an_animation_with_no_room_beside_the_others_is_held_as_its_first_frame(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let one_frame = 64 * 64 * 4;
+        let budget = crate::backend::memory_bounds().picture_bytes as usize;
+        let mut rasters = Rasters {
+            bytes: budget - one_frame - 1024,
+            ..Rasters::default()
+        };
+        cx.update(|cx| rasters.landed(1, animation(3), cx));
+        let held = rasters.get(1).expect("its first frame is held");
+        assert_eq!(held.frame_count(), 1);
+        assert_eq!(held.as_bytes(0), animation(3).as_bytes(0));
+        assert_eq!(rasters.bytes, budget - 1024);
+    }
+
+    #[gpui_kit::test]
+    fn an_animation_with_room_is_held_whole(cx: &mut gpui_kit::TestAppContext) {
+        let mut rasters = Rasters::default();
+        cx.update(|cx| rasters.landed(1, animation(3), cx));
+        assert_eq!(rasters.get(1).expect("held").frame_count(), 3);
+        assert_eq!(rasters.bytes, 3 * 64 * 64 * 4);
+    }
+
+    #[gpui_kit::test]
+    fn a_still_with_no_room_is_refused(cx: &mut gpui_kit::TestAppContext) {
+        let budget = crate::backend::memory_bounds().picture_bytes as usize;
+        let mut rasters = Rasters {
+            bytes: budget,
+            ..Rasters::default()
+        };
+        cx.update(|cx| rasters.landed(1, animation(1), cx));
+        assert!(rasters.get(1).is_none());
+        assert!(matches!(rasters.reading.get(&1), Some(Reading::Failed)));
     }
 }
