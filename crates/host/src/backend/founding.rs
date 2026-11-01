@@ -280,7 +280,7 @@ pub async fn listed(
     Ok((height.unwrap_or_default(), models))
 }
 
-async fn queried(
+pub(crate) async fn queried(
     client: &RpcClient,
     network: &str,
     program: &str,
@@ -363,7 +363,7 @@ async fn sent(
     applied(client, network, program, op).await.map(|_| ())
 }
 
-async fn applied(
+pub(crate) async fn applied(
     client: &RpcClient,
     network: &str,
     program: &str,

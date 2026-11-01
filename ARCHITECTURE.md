@@ -98,7 +98,7 @@ the core free of every shell, OS and key crate.
 | `backend/` (core) | what crosses the process boundary on every host: `noded` client and signed `Frame`, `session` (the seated key, any `noded_client::Signer`), `views`, `prefs`, recent nodes, `app_log` (the app's log: one format and panic hook for every shell, and the phone's file begun at each launch beside the one before), `identity`, `join` (another device), `live` (the live session with the node's relay over core's `live-wire`: QUIC on the node's live port, or the websocket `/v1/live`; one per connection, on `Connection.live`, closed at quit) | async, polled where the caller polls (see below) |
 | `src/os.rs`, `src/backend/` (desktop) | the desktop's `OsServices` (`app_dirs`, the freedesktop / macOS banners, `invite`), `device_key`, `key_dir`, `passkey` through `auth_page` and `loopback`, `recovery`, `send` (`ducktape-app send`: one transaction from the terminal, signed with the device key) | same |
 | `a11y.rs` | role/name/keyboard/state helpers for shell and renderer, plus the class markers the AX door reads | window thread |
-| `ax.rs`, `ax/` | the AX test door: loopback HTTP over the AccessKit tree, its CLI client; built with the `ax-door` feature only | `ax-door` accept thread; answers on the window thread |
+| `ax.rs`, `ax/` | the windows' AccessKit trees, read by the guide (`ax::seen`, feature `guide`, every desktop build) and served by the AX test door: loopback HTTP over them and its CLI client, built with the `ax-door` feature only | `ax-door` accept thread; answers on the window thread |
 | `fonts.rs`, `tray.rs`, `tray/`, `clock.rs` | bundled faces and fallback chains; the status item (`Tray`, an entity observing the home network's `Session`, `Chain` (each block re-reads the ages, the pause and a ring's end), `Account` and `Notifications`, drawn by `tray/native.rs` as AppKit's own NSStatusItem and NSMenu, and on Linux by `tray/linux.rs` as a StatusNotifierItem (ksni, on its own thread, its picks sent back to the window thread), one line a row, clipped, the whole row on hover: you and your network, whose submenu switches networks and opens Other network…, Account…, Settings… and Lock; Needs you (a call still ringing, its row's `ring_until`, then the centre rows still `waiting`, longest first, three shown and the rest behind "N more…"; a row opens its place); Unread (the unread places newest first, a chat thread folded into its room, each named once with its count, four shown); All notifications, Open (in the Headless layout Open… for the launcher and Windows ▸, each open window, raised when picked), Do Not Disturb (`notify::pause`, told to the push server, which holds every device's notices while it lasts), Quit; a profile other than the default one names its network beside the icon); `tray/shortcut.rs`, the launcher's global shortcut (⌥Space on macOS, Super+Space on Linux: a key grab on X11, the GlobalShortcuts portal on Wayland, bound on its own thread; held only in the Headless layout, sent through the tray's picks); wall-clock words | window thread |
 
 Dependencies, top down (an arrow means "calls into"):
@@ -805,9 +805,15 @@ and `shell/layers/launcher/` (screens), `shell/layers/overlays/approve.rs`;
   keystrokes go through `Window::dispatch_keystroke` and other input through the window's
   input callback, and an AT action runs once the dispatcher parks. The host's and the web crate's a11y tests that read the tree
   directly open, activate, read and act through it, and so does the door (`ax::Door::reach`:
-  ax-door builds wrap their platform through `ax::wrap`, Android through gpui-pre-mobile's
+  desktop builds (feature `guide`) wrap their platform through `ax::wrap`, so the guide hears each
+  window's next tree (`WindowA11y::next_tree`), Android through gpui-pre-mobile's
   `wrap_platform`), whose tests run on its `headless::Harness`; shell tests that take a
   snapshot themselves still read gpui-pre's own `Window::a11y_tree` until J-255.
+- **The guide** (`crates/host/src/guide.rs`, `crates/host/src/backend/guide.rs`,
+  `src/shell/guide.rs`, `src/shell/layers/guide_pane.rs`). A person's own agent in a window of
+  its own: it opens a view's window, reads its tree (`ax::seen`, private fields masked), rings one
+  of its nodes and waits for one to show a name, only while the person lets it see; each model turn
+  is sealed on the device to a harness gateway's key and asked through harness `Ask`.
 - **The door** (`crates/host/src/ax.rs`, `crates/host/src/ax/{http,tree,actions}.rs`). Built only
   with the `ax-door` cargo feature (the kit and qa builds); a default build
   has no door and no `ax` client. Off unless

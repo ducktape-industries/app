@@ -49,8 +49,11 @@ live-client = [
 # tungstenite and with `browser` over the page's own WebSocket (`rt::socket`). Without it the host
 # answers neither.
 sockets = ["dep:tokio-tungstenite"]
+# the guide (`src/guide.rs`) reading the windows' trees (`src/ax`) and hearing each window's
+# next tree through the wrapped platform: the desktop app
+guide = ["ui", "dep:ducktape-a11y-platform"]
 # the AX test door (`src/ax`): kit and qa builds, and every test
-ax-door = ["ui", "dep:ducktape-a11y-platform"]
+ax-door = ["guide"]
 # gpui's own frame and input histograms into `GET /perf` (docs/perf.md §3.5)
 perf-deep = ["ui", "gpui-kit/profiler"]
 # the web piece draws pages (`render/web.rs`, `crates/web`): through CEF on a desktop, through
@@ -121,8 +124,10 @@ base64.workspace = true
 blob.workspace = true
 # a notifier's answers and turn (`view_wire::notifier`); the tests' borsh too
 borsh.workspace = true
-programs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "ffab919ec0f3625d19cf9a2538d70911ac673769", package = "programs" }
-chat = { git = "duck://duckpond-725bcad1/forge/programs", rev = "ffab919ec0f3625d19cf9a2538d70911ac673769", package = "chat" }
+programs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "0cae7cd9cb9166c3128b3ddbb8be8f62d3fa203e", package = "programs" }
+chat = { git = "duck://duckpond-725bcad1/forge/programs", rev = "0cae7cd9cb9166c3128b3ddbb8be8f62d3fa203e", package = "chat" }
+# the guide's model turns (`backend/guide.rs`): the harness wire, and a turn sealed to a gateway
+model-wire = { git = "duck://duckpond-725bcad1/forge/programs", rev = "0cae7cd9cb9166c3128b3ddbb8be8f62d3fa203e", package = "model-wire" }
 rand.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -162,12 +167,12 @@ noded-client = { path = "../noded-client" }
 # a session's state track, each object checked against its leader node's key (`runtime/kernel/session.rs`):
 # a verifier only, holding no key, so the host stays key-blind (tools/dep-gate.sh row 1)
 ed25519-dalek = "2.2"
-node-seal = { git = "duck://duckpond-725bcad1/forge/core", rev = "88de5d18ca59326a61f5926a84859a657d490a3d", package = "node-seal" }
+node-seal = { git = "duck://duckpond-725bcad1/forge/core", rev = "09cfd89c47ad2d687bc1a5ddea21b64cdb272f97", package = "node-seal" }
 borsh-json.workspace = true
 rt = { package = "ducktape-rt", path = "../rt" }
 view-runner = { path = "../view-runner" }
 # an artifact's file read and followed (`runtime/kernel/node/artifact.rs`): the files program's own query and reply
-files = { git = "duck://duckpond-725bcad1/forge/programs", rev = "ffab919ec0f3625d19cf9a2538d70911ac673769", package = "files" }
+files = { git = "duck://duckpond-725bcad1/forge/programs", rev = "0cae7cd9cb9166c3128b3ddbb8be8f62d3fa203e", package = "files" }
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 # feature `call` only: a view's voice call (`runtime/kernel/voice.rs`, in a browser `voice_page.rs`)
 ducktape-voice-call = { path = "../voice-call", optional = true }
@@ -208,7 +213,7 @@ keyscheme = { git = "duck://duckpond-725bcad1/forge/core", rev = "64cbe07f5df990
 # the passkey tests' keys and signatures
 p256 = "0.13"
 # the consent card's words for a validators' vote
-valset = { git = "duck://duckpond-725bcad1/forge/programs", rev = "ffab919ec0f3625d19cf9a2538d70911ac673769", package = "valset" }
+valset = { git = "duck://duckpond-725bcad1/forge/programs", rev = "0cae7cd9cb9166c3128b3ddbb8be8f62d3fa203e", package = "valset" }
 # the tests' keys: commonware's ed25519, through noded-client's impl
 commonware-cryptography.workspace = true
 commonware-codec.workspace = true
@@ -219,7 +224,7 @@ gpui-kit = { version = "=0.8.1", features = ["test-support"] }
 ducktape-a11y-platform = { path = "../a11y-platform", features = ["test-support"] }
 # a fake node's changes socket (`runtime/kernel/node/tests.rs`)
 tokio-tungstenite.workspace = true
-blobs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "ffab919ec0f3625d19cf9a2538d70911ac673769", package = "blobs" }
+blobs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "0cae7cd9cb9166c3128b3ddbb8be8f62d3fa203e", package = "blobs" }
 
 # a browser login's way back to this computer (`backend/founding.rs` `came_back`)
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

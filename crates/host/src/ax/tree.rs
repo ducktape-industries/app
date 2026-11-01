@@ -57,6 +57,12 @@ pub struct AxNode {
     pub(super) synthetic: bool,
 }
 
+impl AxNode {
+    pub fn bounds(&self) -> Option<[i32; 4]> {
+        self.bounds
+    }
+}
+
 /// What a node says beyond its role, name, value, states and actions: each
 /// key only when the node has it.
 #[derive(Clone, Debug, Default, Serialize)]

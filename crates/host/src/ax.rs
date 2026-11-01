@@ -299,22 +299,31 @@ pub struct Door<'a> {
     pub stopped: &'a dyn Fn(&App) -> Vec<Stopped>,
 }
 
-#[cfg(feature = "ax-door")]
+#[cfg(feature = "guide")]
 thread_local! {
     static PLATFORM: std::cell::RefCell<Option<Rc<ducktape_a11y_platform::A11yPlatform>>> =
         const { std::cell::RefCell::new(None) };
 }
 
-#[cfg(feature = "ax-door")]
+#[cfg(feature = "guide")]
 pub fn wrap(platform: Rc<dyn gpui_kit::Platform>) -> Rc<dyn gpui_kit::Platform> {
     let wrapped = ducktape_a11y_platform::A11yPlatform::new(platform);
     PLATFORM.with(|kept| kept.replace(Some(wrapped.clone())));
     wrapped
 }
 
-#[cfg(feature = "ax-door")]
+#[cfg(feature = "guide")]
 pub fn reach(window: AnyWindowHandle) -> Option<Rc<WindowA11y>> {
     PLATFORM.with(|kept| kept.borrow().as_ref()?.window(window))
+}
+
+pub fn seen(name: &str, window: &mut Window, cx: &mut App) -> Vec<AxNode> {
+    if !window.is_a11y_active() {
+        window.activate_a11y();
+    }
+    window.draw(cx).clear(cx);
+    let nodes = snapshot(name, window.a11y_tree(), window, true);
+    compact(&nodes).into_iter().cloned().collect()
 }
 
 const POLL: Duration = Duration::from_millis(50);

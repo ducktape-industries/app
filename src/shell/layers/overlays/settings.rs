@@ -596,34 +596,7 @@ impl OverlayLayer {
         flip: Pick,
         ink: &Ink,
     ) -> gpui_kit::AnyElement {
-        use gpui_kit::*;
-        crate::a11y::keyboard(
-            div()
-                .id(id)
-                .control(Role::Switch, name)
-                .aria_toggled(on.into())
-                .w(px(36.))
-                .h(px(20.))
-                .p(px(3.))
-                .flex()
-                .items_center()
-                .when(on, |track| track.justify_end())
-                .cursor_pointer()
-                .rounded_full()
-                .border_1()
-                .border_color(match on {
-                    true => ink.ink,
-                    false => ink.strong,
-                })
-                .when(on, |track| track.bg(ink.ink))
-                .on_click(move |_, _, cx| flip(cx))
-                .child(div().size(px(12.)).rounded_full().bg(match on {
-                    true => ink.bg,
-                    false => ink.muted,
-                })),
-            ink.ring(on),
-        )
-        .into_any_element()
+        ink::switch(id, name, on, move |cx| flip(cx), ink)
     }
 
     fn segmented<const N: usize>(

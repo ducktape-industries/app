@@ -288,6 +288,42 @@ pub(super) fn button_on(
     .into_any_element()
 }
 
+pub(super) fn switch(
+    id: &'static str,
+    name: &'static str,
+    on: bool,
+    flip: impl Fn(&mut App) + 'static,
+    ink: &Ink,
+) -> AnyElement {
+    crate::a11y::keyboard(
+        div()
+            .id(id)
+            .control(Role::Switch, name)
+            .aria_toggled(on.into())
+            .w(px(36.))
+            .h(px(20.))
+            .p(px(3.))
+            .flex()
+            .items_center()
+            .when(on, |track| track.justify_end())
+            .cursor_pointer()
+            .rounded_full()
+            .border_1()
+            .border_color(match on {
+                true => ink.ink,
+                false => ink.strong,
+            })
+            .when(on, |track| track.bg(ink.ink))
+            .on_click(move |_, _, cx| flip(cx))
+            .child(div().size(px(12.)).rounded_full().bg(match on {
+                true => ink.bg,
+                false => ink.muted,
+            })),
+        ink.ring(on),
+    )
+    .into_any_element()
+}
+
 /// `<span role=alert>`: `400 13px/1.5` in danger, read out at once as it
 /// shows.
 pub(super) fn alert(id: &'static str, said: String, ink: &Ink) -> AnyElement {

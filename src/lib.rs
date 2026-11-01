@@ -1,8 +1,6 @@
 // the host core, shared with the phone: `crate::render`, `crate::runtime`,
 // ... name its modules, so the shell reads as it did when they were here
-// the AX test door: in a build with the `ax-door` feature only (kit and qa),
-// and in the tests, which read the trees it reads
-#[cfg(any(test, feature = "ax-door"))]
+#[cfg(not(target_arch = "wasm32"))]
 use ducktape_host::ax;
 use ducktape_host::{a11y, fonts, perf, render, runtime};
 mod backend;

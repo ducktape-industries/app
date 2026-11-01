@@ -47,6 +47,7 @@ use gpui_kit::{App, AppContext as _, Entity};
 pub(crate) struct Entities {
     shared: Shared,
     pub(crate) windows: Entity<Windows>,
+    pub(crate) guide: Entity<crate::shell::guide::Guiding>,
 }
 
 impl std::ops::Deref for Entities {
@@ -62,7 +63,12 @@ impl Entities {
         let windows = cx.new(|cx| Windows::new(shared.common.clone(), shared.net.clone(), cx));
         let desk_seats = cx.new(|cx| DeskSeats::new(&windows, cx));
         windows.update(cx, |windows, _| windows.followed_by(desk_seats));
-        Self { shared, windows }
+        let guide = windows.read(cx).guide().clone();
+        Self {
+            shared,
+            windows,
+            guide,
+        }
     }
 
     #[cfg(test)]

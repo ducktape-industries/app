@@ -456,7 +456,7 @@ fn json_of(metrics: &[&Metric]) -> serde_json::Value {
 }
 
 /// Clears every counter and sample; the startup marks stay.
-#[cfg(any(test, feature = "ax-door", feature = "test-support"))]
+#[cfg(any(test, feature = "guide", feature = "test-support"))]
 pub fn reset() {
     let mut registry = registry();
     registry.metrics.clear();

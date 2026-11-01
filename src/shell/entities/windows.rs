@@ -17,7 +17,7 @@
 //!
 //! What it hears: the session leaving its network (every desk cleared),
 //! a node answering (the console comes forward), a device approved (its
-//! dialog closes), a new account (Help opens), the screen crossing
+//! dialog closes), a new account (Help and the guide open), the screen crossing
 //! (`swap_console`), the appearance chosen (`sync_appearance`), and each
 //! window's activation (`front`, a hold let go, the notification centre
 //! told). A link a banner's click or the passkey page asks for off the
@@ -118,6 +118,7 @@ pub(crate) struct Windows {
     hidden: BTreeSet<WindowKey>,
     asked: Option<Size<Pixels>>,
     compositor_sizes: bool,
+    guide: Entity<crate::shell::guide::Guiding>,
 }
 
 /// A window a view floated its pane into: the program, whose next float
@@ -206,6 +207,10 @@ impl Windows {
             hidden: BTreeSet::new(),
             asked: None,
             compositor_sizes: windows::compositor_sizes(cx),
+            guide: {
+                let windows = cx.weak_entity();
+                cx.new(|cx| crate::shell::guide::Guiding::new(windows, cx))
+            },
         };
         this.hear(&home, cx);
         this
@@ -273,7 +278,11 @@ impl Windows {
 
     fn account_said(&mut self, event: &AccountEvent, cx: &mut Context<Self>) {
         match event {
-            AccountEvent::Welcome => self.open_help(cx),
+            AccountEvent::Welcome => {
+                self.open_help(cx);
+                let guide = self.guide.clone();
+                cx.defer(move |cx| guide.update(cx, |guide, cx| guide.open(cx)));
+            }
             AccountEvent::Approved => {
                 if let Some(own) = self.console_own() {
                     own.overlays
@@ -385,7 +394,16 @@ impl Windows {
         Entities {
             shared: Shared::of(&self.common, net),
             windows: cx.entity(),
+            guide: self.guide.clone(),
         }
+    }
+
+    pub(crate) fn guide(&self) -> &Entity<crate::shell::guide::Guiding> {
+        &self.guide
+    }
+
+    pub(crate) fn home_shared(&self) -> Shared {
+        Shared::of(&self.common, &self.home)
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -1507,6 +1525,42 @@ impl Windows {
         if let Some(own) = self.console_own() {
             own.desk.update(cx, |desk, cx| desk.open(layout::HELP, cx));
         }
+    }
+
+    pub(crate) fn shown(&self, program: &str, cx: &App) -> Option<(WindowKey, AnyWindowHandle)> {
+        let holds = |own: &WindowEntities| {
+            let panes = &own.desk.read(cx).get().panes;
+            panes.iter().any(|pane| {
+                let named = pane.program == program;
+                named || pane.program.rsplit('/').next() == Some(program)
+            })
+        };
+        let holding: Vec<WindowKey> = self
+            .by_window
+            .iter()
+            .filter(|(_, own)| holds(own))
+            .map(|(key, _)| *key)
+            .collect();
+        let popped = holding.iter().find(|key| self.console != Some(**key));
+        let key = popped.or(holding.first())?;
+        Some((*key, *self.handles.get(key)?))
+    }
+
+    pub(crate) fn open_own(
+        &mut self,
+        program: &'static str,
+        at: Bounds<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some((key, _)) = self.shown(program, cx) {
+            self.raise(key, cx);
+            return;
+        }
+        let pane = Pane::new(program);
+        let key = self.open(WindowKind::View { program }, Some(at), None, cx);
+        self.by_window[&key]
+            .desk
+            .update(cx, |desk, cx| desk.popin(pane, cx));
     }
 
     pub(crate) fn open_memory(&mut self, cx: &mut Context<Self>) {

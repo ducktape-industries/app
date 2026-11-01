@@ -27,6 +27,7 @@ pub(crate) use live::Live;
 pub(crate) mod entities;
 mod figure;
 pub(crate) mod follow;
+pub(crate) mod guide;
 mod help;
 pub(crate) use help::chords;
 

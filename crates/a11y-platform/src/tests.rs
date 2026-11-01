@@ -88,6 +88,20 @@ fn activates_reads_and_acts_on_the_tree_through_the_wrapper() {
 }
 
 #[test]
+fn tells_whoever_waits_for_the_next_tree_once_a_frame_sends_it() {
+    let h = Harness::open(|_, _| SendButton { clicks: 0 });
+    assert!(h.a11y.activate());
+    let mut next = h.a11y.next_tree();
+    assert_eq!(next.try_recv(), Ok(None), "told before any frame");
+    h.draw();
+    assert_eq!(
+        next.try_recv(),
+        Ok(Some(())),
+        "the frame's tree was not told"
+    );
+}
+
+#[test]
 fn hands_the_callbacks_and_every_tree_on_to_the_wrapped_window() {
     let h = Harness::open(|_, _| SendButton { clicks: 0 });
     assert!(

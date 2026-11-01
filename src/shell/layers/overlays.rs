@@ -336,6 +336,7 @@ pub(super) fn run(
             .update(cx, |windows, cx| windows.show_notifications(cx)),
         #[cfg(target_arch = "wasm32")]
         Some(Spot::Notifications) => {}
+        Some(Spot::Guide) => app.guide.update(cx, |guide, cx| guide.open(cx)),
         Some(Spot::FillWindow) => {
             if let Some((desk, _)) = framed_pane(cx) {
                 desk.update(cx, |desk, cx| desk.fill(cx));

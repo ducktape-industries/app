@@ -62,6 +62,7 @@ impl A11yPlatform {
 pub struct WindowA11y {
     callbacks: RefCell<Option<Arc<Mutex<A11yCallbacks>>>>,
     tree: RefCell<Option<Held>>,
+    waiting_for_a_tree: RefCell<Vec<oneshot::Sender<()>>>,
 }
 
 impl WindowA11y {
@@ -83,6 +84,12 @@ impl WindowA11y {
 
     pub fn tree(&self) -> Option<accesskit::TreeUpdate> {
         self.tree.borrow().as_ref().map(Held::whole)
+    }
+
+    pub fn next_tree(&self) -> oneshot::Receiver<()> {
+        let (tell, told) = oneshot::channel();
+        self.waiting_for_a_tree.borrow_mut().push(tell);
+        told
     }
 
     fn callbacks(&self) -> Option<Arc<Mutex<A11yCallbacks>>> {
@@ -765,6 +772,9 @@ impl PlatformWindow for A11yWindow {
             None => *held = Some(Held::new(tree_update.clone())),
         }
         drop(held);
+        for waiting in self.a11y.waiting_for_a_tree.take() {
+            let _ = waiting.send(());
+        }
         self.inner.a11y_tree_update(tree_update);
     }
     fn a11y_update_window_bounds(&self) {
