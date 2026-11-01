@@ -106,6 +106,10 @@ impl Shared {
         !id.is_some_and(|id| self.retired.borrow().contains(&id))
     }
 
+    pub(crate) fn leaving(&self, browser: Option<&cef::Browser>) -> bool {
+        self.closing.get() || !self.current(browser)
+    }
+
     /// `browser` came: the page's, unless the serves changed while it was
     /// being made, when it is given up for one made with them.
     pub(crate) fn arrived(&self, browser: cef::Browser) {

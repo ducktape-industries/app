@@ -689,6 +689,30 @@ wrap_download_handler! {
     }
 }
 
+wrap_jsdialog_handler! {
+    struct PageDialog {
+        shared: Rc<Shared>,
+    }
+
+    impl JsdialogHandler {
+        fn on_before_unload_dialog(
+            &self,
+            browser: Option<&mut Browser>,
+            _message_text: Option<&CefString>,
+            _is_reload: c_int,
+            callback: Option<&mut JsdialogCallback>,
+        ) -> c_int {
+            if !self.shared.leaving(browser.map(|browser| &*browser)) {
+                return 0;
+            }
+            if let Some(callback) = callback {
+                callback.cont(1, None);
+            }
+            1
+        }
+    }
+}
+
 wrap_permission_handler! {
     struct PagePermission;
 
@@ -799,6 +823,10 @@ wrap_client! {
 
         fn permission_handler(&self) -> Option<PermissionHandler> {
             Some(PagePermission::new())
+        }
+
+        fn jsdialog_handler(&self) -> Option<JsdialogHandler> {
+            Some(PageDialog::new(self.shared.clone()))
         }
     }
 }
