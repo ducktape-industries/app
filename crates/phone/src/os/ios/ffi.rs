@@ -20,8 +20,8 @@
 //! - `ducktape_phone_notice(payload, at, front, opened) -> shows`: a
 //!   program's notice the OS showed, delivered or opened; for one that
 //!   came in front, whether the OS shows it.
-//! - `ducktape_phone_answer(payload, key, text)`: an answer the person
-//!   picked on a program's notice, the words typed with it.
+//! - `ducktape_phone_answer(payload, key, text) -> taken`: an answer the
+//!   person picked on a program's notice, the words typed with it.
 //! - `ducktape_phone_call_audio(active)`: CallKit's audio session up or down.
 //! - `ducktape_phone_picked(ticket, paths, error)`: the launcher's answer to
 //!   the pick `ticket` ([`pick`]): a JSON array of its copies' paths, null
@@ -403,7 +403,7 @@ pub unsafe extern "C" fn ducktape_phone_answer(
     payload: *const c_char,
     key: *const c_char,
     text: *const c_char,
-) {
+) -> u8 {
     // SAFETY: the caller's contract above.
     let (payload, key, text) = unsafe {
         (
@@ -412,10 +412,14 @@ pub unsafe extern "C" fn ducktape_phone_answer(
             text_from_optional_nul_terminated_pointer(text),
         )
     };
-    match (payload, key) {
+    let taken = match (payload, key) {
         (Some(payload), Some(key)) => crate::os::answer(&payload, key, text.unwrap_or_default()),
-        _ => tracing::error!(target: "ducktape::phone", "an answer on a notice was not UTF-8"),
-    }
+        _ => {
+            tracing::error!(target: "ducktape::phone", "an answer on a notice was not UTF-8");
+            false
+        }
+    };
+    u8::from(taken)
 }
 
 /// CallKit's audio session up (non-zero) or down, a call answered or ended.

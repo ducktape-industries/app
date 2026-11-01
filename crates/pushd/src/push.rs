@@ -38,9 +38,12 @@
 //! in the `attention` category, whose content extension (`AskContent`) makes
 //! the answers its actions. While any such notice stands, the account has one
 //! Live Activity ([`WaitingOnYou`], the app's `DeskActivity`): started by a
-//! push to each `activity-start` token as the first comes, updated on each
-//! `activity` token as one comes or goes (how many, the oldest's title, body
-//! and link), ended as the last goes, wherever the notice itself went.
+//! push to each `activity-start` token as the first comes, its attributes the
+//! network's name and chain, updated on each `activity` token as one comes or
+//! goes (how many, and the oldest's title, body, link, program, tag and picks:
+//! its answers that take no words, the activity's buttons), ended as the last
+//! goes, wherever the notice itself went. A start first ends what the
+//! `activity` tokens still hold: with no notice standing, that is stale.
 //!
 //! A browser's subscription (`web`, [`WebPush`]) takes each notice and call as one Web Push
 //! sealed to it, `{kind, tag, group, title, body, link}`: `tag` the page's own banner's
@@ -505,11 +508,18 @@ impl Push {
             return Vec::new();
         };
         let body = |oldest: &Notice| {
+            let picks: Vec<serde_json::Value> = (oldest.answers.iter())
+                .filter(|answer| !answer.typed)
+                .map(|answer| serde_json::json!({ "key": answer.key, "label": answer.label }))
+                .collect();
             let state = serde_json::json!({
                 "count": count,
                 "title": oldest.title,
                 "body": oldest.body,
                 "link": oldest.link,
+                "program": oldest.program,
+                "tag": oldest.tag,
+                "picks": picks,
             });
             let mut aps = serde_json::json!({
                 "timestamp": now,
@@ -519,7 +529,8 @@ impl Push {
             match event {
                 "start" => {
                     aps["attributes-type"] = LIVE_ACTIVITY_ATTRIBUTES.into();
-                    aps["attributes"] = serde_json::json!({});
+                    aps["attributes"] =
+                        serde_json::json!({ "network": self.log.network, "chain": self.chain });
                     aps["alert"] =
                         serde_json::json!({ "title": oldest.title, "body": oldest.body });
                 }
@@ -559,6 +570,9 @@ impl Push {
             let event = if was_empty { "start" } else { "update" };
             (event, waiting.count_and_oldest())
         };
+        if event == "start" {
+            self.send(self.live_activity("end", (0, Notice::default()), now));
+        }
         self.send(self.live_activity(event, state, now));
     }
 
@@ -1474,11 +1488,18 @@ mod tests {
         ]);
         let ask = Notice {
             attention: true,
-            answers: vec![ducktape_host::runtime::notify::NoticeAnswer {
-                key: "words/1".into(),
-                label: "Answer…".into(),
-                typed: true,
-            }],
+            answers: vec![
+                ducktape_host::runtime::notify::NoticeAnswer {
+                    key: "pick/1/Now".into(),
+                    label: "Now".into(),
+                    typed: false,
+                },
+                ducktape_host::runtime::notify::NoticeAnswer {
+                    key: "words/1".into(),
+                    label: "Answer…".into(),
+                    typed: true,
+                },
+            ],
             tag: "chat/ask/general/1".into(),
             title: "ada asks you in #general".into(),
             body: "Ship it?".into(),
@@ -1495,14 +1516,24 @@ mod tests {
         assert_eq!(alert["aps"]["interruption-level"], "time-sensitive");
         assert_eq!(alert["aps"]["category"], "attention");
         assert_eq!(alert["attention"], true);
-        assert_eq!(alert["answers"][0]["key"], "words/1");
+        assert_eq!(alert["answers"][1]["key"], "words/1");
+        let stale = body_to("ab78");
+        assert_eq!(stale["aps"]["event"], "end");
         let started = body_to("ef56");
         assert_eq!(started["aps"]["event"], "start");
         assert_eq!(started["aps"]["attributes-type"], "DeskAttributes");
-        assert_eq!(started["aps"]["content-state"]["count"], 1);
         assert_eq!(
-            started["aps"]["content-state"]["title"],
-            "ada asks you in #general"
+            started["aps"]["attributes"],
+            serde_json::json!({ "network": "testkit", "chain": CHAIN })
+        );
+        let state = &started["aps"]["content-state"];
+        assert_eq!(state["count"], 1);
+        assert_eq!(state["title"], "ada asks you in #general");
+        assert_eq!(state["program"], "chat");
+        assert_eq!(state["tag"], "chat/ask/general/1");
+        assert_eq!(
+            state["picks"],
+            serde_json::json!([{ "key": "pick/1/Now", "label": "Now" }])
         );
         push.withdraw(CHAIN, &ask.tag);
         let sent = std::mem::take(&mut *http.0.lock().unwrap());

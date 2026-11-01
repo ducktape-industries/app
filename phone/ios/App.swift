@@ -161,6 +161,9 @@ final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNo
   private var answered: (id: UUID, end: String)?
   /// The debug entry's taps (`test`), made with the provider.
   private lazy var calls = CXCallController()
+  /// Answers taken in the background from a notice's action or a Live Activity's button, by the tag of the notice
+  /// they answer: each holds the app awake until that notice is withdrawn (the ask closed) or iOS ends the time.
+  private static var answering: [String: [UIBackgroundTaskIdentifier]] = [:]
 
   func follow() {
     // before launch ends: a tap that launched the app is handed to the delegate set by then
@@ -192,6 +195,9 @@ final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNo
       UNNotificationCategory(identifier: Ring.attention, actions: [], intentIdentifiers: [], options: [])
     ])
     if #available(iOS 17.2, *) { WaitingOnYou.follow() }
+    if #available(iOS 17.0, *) {
+      AnswerAsk.answer = { notice, tag, key in Ring.answer(notice, tag: tag, key: key, typed: "") }
+    }
     if let mode = ProcessInfo.processInfo.environment["DUCKTAPE_RING_TEST"] { test(mode) }
     delivered()
   }
@@ -207,6 +213,9 @@ final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNo
   /// Every notice under pushd's `tag` (each its own notification, the tag in its payload) out of the OS's list,
   /// then `done`. Any thread.
   static func takeDown(_ tag: String, done: @escaping () -> Void = {}) {
+    DispatchQueue.main.async {
+      answering.removeValue(forKey: tag)?.forEach { UIApplication.shared.endBackgroundTask($0) }
+    }
     let center = UNUserNotificationCenter.current()
     center.getDeliveredNotifications { delivered in
       center.removeDeliveredNotifications(
@@ -234,11 +243,26 @@ final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNo
     let payload = response.notification.request.content.userInfo
     guard JSONSerialization.isValidJSONObject(payload),
       let data = try? JSONSerialization.data(withJSONObject: payload),
-      let json = String(data: data, encoding: .utf8)
+      let json = String(data: data, encoding: .utf8),
+      let tag = payload["tag"] as? String
     else { return }
     let typed = (response as? UNTextInputNotificationResponse)?.userText ?? ""
     Ring.hand(response.notification, front: false, opened: true)
-    ducktape_phone_answer(json, response.actionIdentifier, typed)
+    answer(json, tag: tag, key: response.actionIdentifier, typed: typed)
+  }
+
+  /// `notice`'s answer `key` to Rust, on the main thread. Taken, the app stays awake for it (`answering`).
+  static func answer(_ notice: String, tag: String, key: String, typed: String) {
+    var awake = UIBackgroundTaskIdentifier.invalid
+    awake = UIApplication.shared.beginBackgroundTask(withName: "ducktape answer") {
+      answering[tag]?.removeAll { $0 == awake }
+      UIApplication.shared.endBackgroundTask(awake)
+    }
+    guard ducktape_phone_answer(notice, key, typed) != 0 else {
+      UIApplication.shared.endBackgroundTask(awake)
+      return
+    }
+    answering[tag, default: []].append(awake)
   }
 
   /// This phone's own banner of a program's notice (Rust's, the app in front): `payload` as its `userInfo`, so a tap on
@@ -814,7 +838,8 @@ public func ducktapePhonePreview(_ paths: UnsafePointer<CChar>, _ selected: UInt
 }
 
 /// The tokens pushd starts and updates the Live Activity of what waits on you by (`DeskActivity`): the device's push
-/// to start one, and each started one's own, both to Rust for the device registry.
+/// to start one, for every network, and each started one's own, for the network it shows (`activity/<chain>`), both
+/// to Rust for the device registry.
 @available(iOS 17.2, *)
 enum WaitingOnYou {
   static func follow() {
@@ -833,7 +858,7 @@ enum WaitingOnYou {
   private static func follow(_ activity: Activity<DeskAttributes>) {
     Task { @MainActor in
       for await token in activity.pushTokenUpdates {
-        ducktape_phone_push_token("activity", hex(token))
+        ducktape_phone_push_token("activity/\(activity.attributes.chain)", hex(token))
       }
     }
   }

@@ -150,7 +150,7 @@ pub fn plan(
         due.extend(
             tokens
                 .iter()
-                .map(|(kind, token)| wanted(kind, token))
+                .filter_map(|(kind, token)| Some(wanted(&kind_on(kind, &network.chain)?, token)))
                 .filter(|want| {
                     let at = (want.chain.clone(), want.kind.clone());
                     match want.token.is_empty() {
@@ -172,6 +172,15 @@ pub fn plan(
             }),
     );
     due
+}
+
+const ACTIVITY: &str = "activity";
+
+fn kind_on(kind: &str, chain: &str) -> Option<String> {
+    match kind.strip_prefix("activity/") {
+        Some(activitys_chain) => (activitys_chain == chain).then(|| ACTIVITY.to_owned()),
+        None => Some(kind.to_owned()),
+    }
 }
 
 fn unheard(
@@ -755,6 +764,25 @@ mod tests {
         ] {
             assert!(plan(&[idle], &have, "sandbox", &Sent::new(), &Sent::new()).is_empty());
         }
+    }
+
+    #[test]
+    fn an_activitys_token_is_due_only_on_the_chain_it_shows() {
+        let here = [on("a#1", Some(15), "ab"), on("b#2", Some(15), "ab")];
+        let have = tokens(&[("activity/a#1", "t1"), ("activity-start", "s1")]);
+        let due = plan(&here, &have, "production", &Sent::new(), &Sent::new());
+        let mut due: Vec<_> = (due.iter())
+            .map(|want| (want.chain.as_str(), want.kind.as_str(), want.token.as_str()))
+            .collect();
+        due.sort();
+        assert_eq!(
+            due,
+            [
+                ("a#1", "activity", "t1"),
+                ("a#1", "activity-start", "s1"),
+                ("b#2", "activity-start", "s1"),
+            ]
+        );
     }
 
     #[test]

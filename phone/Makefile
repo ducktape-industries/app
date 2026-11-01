@@ -6,7 +6,7 @@
 #   make android-run        installs it and starts it (adb's one device)
 #   make android-check      the Kotlin compile alone (compileDebugKotlin, no Rust, no NDK); GRADLE_FLAGS=--offline as the gate runs it
 #   make ios-sim            the simulator app (on a Mac)
-#   make ios-check          the Swift type-checked alone against Phone.h, the app and the driver (on a Mac; no Rust, no XcodeGen, no simulator)
+#   make ios-check          the Swift type-checked alone against Phone.h: the app, its extensions and the driver (on a Mac; no Rust, no XcodeGen, no simulator)
 #   make ios-driver         the mac service's XCUITest driver, built for testing after ios-sim (on a Mac)
 #   make ios-archive        the App Store archive, ad-hoc signed with its entitlements (on a Mac); BUILD=<n> is its CFBundleVersion
 #
@@ -76,7 +76,12 @@ ios-sim:
 
 ios-check:
 	cd $(ROOT)/phone/ios && xcrun --sdk iphonesimulator swiftc -typecheck -swift-version 5 -target arm64-apple-ios15.0-simulator \
-		-import-objc-header Phone.h App.swift Artifact.swift InlinePages.swift DeviceKeyStore.swift DeskActivity/DeskAttributes.swift
+		-import-objc-header Phone.h App.swift Artifact.swift InlinePages.swift DeviceKeyStore.swift DeskActivity/DeskAttributes.swift \
+		DeskActivity/AnswerAsk.swift
+	cd $(ROOT)/phone/ios && xcrun --sdk iphonesimulator swiftc -typecheck -swift-version 5 -target arm64-apple-ios16.2-simulator \
+		-parse-as-library DeskActivity/*.swift
+	cd $(ROOT)/phone/ios && xcrun --sdk iphonesimulator swiftc -typecheck -swift-version 5 -target arm64-apple-ios15.0-simulator \
+		-parse-as-library AskContent/*.swift
 	cd $(ROOT)/phone/ios && xcrun --sdk iphonesimulator swiftc -typecheck -swift-version 5 -target arm64-apple-ios17.0-simulator \
 		-F "$(IOS_SIM_PLATFORM)/Developer/Library/Frameworks" -I "$(IOS_SIM_PLATFORM)/Developer/usr/lib" Driver/*.swift
 

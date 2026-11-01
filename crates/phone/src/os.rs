@@ -207,11 +207,11 @@ fn answers_by_link() -> std::sync::MutexGuard<'static, AnswersByLink> {
 }
 
 /// An answer the person picked on a program's notice the OS showed: its link opens, and the
-/// answer waits there for that program's seat ([`answer_for`]).
-pub fn answer(payload: &str, key: String, text: String) {
+/// answer waits there for that program's seat ([`answer_for`]). Whether it was taken.
+pub fn answer(payload: &str, key: String, text: String) -> bool {
     let Some(shown) = OsNotice::of(payload, 0, false, true) else {
         tracing::error!(target: "ducktape::phone", "an answer on a notice that is no program's");
-        return;
+        return false;
     };
     let notice = shown.notice;
     let banner_prefix = format!("{}/", notice.program);
@@ -222,6 +222,7 @@ pub fn answer(payload: &str, key: String, text: String) {
     let answered = view_wire::methods::Answered { tag, key, text };
     answers_by_link().insert(notice.link.clone(), (notice.program, answered));
     link(notice.link);
+    true
 }
 
 /// The answer waiting under `link`, handed out once, and only to a seat of the program whose

@@ -19,8 +19,8 @@ targets:
       testTargets:
         - DucktapeDriver
     dependencies:
-      # a notice's own answers (AskContent), the Live Activity of what waits on you (DeskActivity) and a huddle's
-      # shared screen (Broadcast)
+      # a notice's own answers (AskContent), the Live Activity of what waits on you with its picks' intent
+      # (DeskActivity, AnswerAsk run in the app) and a huddle's shared screen (Broadcast)
       - target: AskContent
       - target: DeskActivity
       - target: Broadcast
@@ -30,6 +30,7 @@ targets:
       - InlinePages.swift
       - DeviceKeyStore.swift
       - DeskActivity/DeskAttributes.swift
+      - DeskActivity/AnswerAsk.swift
       - Phone.h
       - Assets.xcassets
       - path: PrivacyInfo.xcprivacy
@@ -51,8 +52,8 @@ targets:
         SWIFT_OBJC_BRIDGING_HEADER: Phone.h
         TARGETED_DEVICE_FAMILY: "1"
         LIBRARY_SEARCH_PATHS: $(PROJECT_DIR)/build/rust/$(PLATFORM_NAME)
-        # ActivityKit is newer than the deployment target: linked weak, used behind #available
-        OTHER_LDFLAGS: $(inherited) -lducktape_phone $(RUST_NATIVE_LIBS) -weak_framework ActivityKit
+        # ActivityKit and AppIntents are newer than the deployment target: linked weak, used behind #available
+        OTHER_LDFLAGS: $(inherited) -lducktape_phone $(RUST_NATIVE_LIBS) -weak_framework ActivityKit -weak_framework AppIntents
         ENABLE_BITCODE: NO
         # the Rust library is built for the Apple-silicon simulator only
         "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
