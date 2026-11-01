@@ -119,6 +119,7 @@ pub(super) fn fake_node(routes: Vec<(&'static str, Mode)>) -> FakeNode {
         network: "test-network".into(),
         on: Default::default(),
     };
+    node.client.heard_capabilities(Default::default());
     let accepted = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let counted = accepted.clone();
     std::thread::spawn(move || {

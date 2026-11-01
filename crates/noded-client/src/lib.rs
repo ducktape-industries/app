@@ -11,6 +11,7 @@
 //! phone's, which never leaves the phone's key store. The sentences the
 //! flows answer are product copy both apps show.
 
+pub mod capabilities;
 pub mod endpoint;
 pub mod fs;
 pub mod health;
@@ -172,6 +173,7 @@ pub struct Client {
     base: String,
     newest: std::sync::Arc<std::sync::Mutex<Option<Tip>>>,
     roles: std::sync::Arc<std::sync::Mutex<Option<abi::Roles>>>,
+    served: std::sync::Arc<std::sync::Mutex<Option<capabilities::Capabilities>>>,
 }
 
 impl Client {
@@ -184,6 +186,7 @@ impl Client {
             base,
             newest: Default::default(),
             roles: Default::default(),
+            served: Default::default(),
         }
     }
 
@@ -477,9 +480,14 @@ impl Client {
     pub async fn watch(
         &self,
         program: &str,
-    ) -> Result<(Watching, impl Stream<Item = Result<Pushed>> + Unpin)> {
+        capabilities: &capabilities::Capabilities,
+    ) -> Result<(Watching, impl Stream<Item = Result<Pushed>> + Unpin + use<>)> {
         let base = self.base.replacen("http", "ws", 1);
-        let url = format!("{base}{}/{program}?keys&flushed", route::WATCH);
+        let url = format!(
+            "{base}{}/{program}{}",
+            route::WATCH,
+            capabilities.watch_query()
+        );
         let probe = self.url(route::STATUS);
         let (sending, socket) = self.http.duplex(&url, &probe, self.idle, self.idle).await?;
         let pushed = socket
@@ -1195,7 +1203,8 @@ mod tests {
             stream.write_all(refused).await.unwrap();
             (line, asked)
         });
-        let (watching, mut heard) = client.watch("chat").await.unwrap();
+        let flushed = capabilities::Capabilities::named(vec![capabilities::FLUSHED.into()]);
+        let (watching, mut heard) = client.watch("chat", &flushed).await.unwrap();
         let ask = Watch::Ask {
             id: 1,
             frame: vec![9],
@@ -1203,7 +1212,7 @@ mod tests {
         assert!(watching.send(&ask));
         assert_eq!(heard.next().await.unwrap().unwrap(), pushed);
         assert!(heard.next().await.is_none(), "the node's close ends it");
-        let refused = client.watch("chat").await.err();
+        let refused = client.watch("chat", &flushed).await.err();
         assert!(
             matches!(refused, Some(Error::Failed { status: 404, .. })),
             "{refused:?}"

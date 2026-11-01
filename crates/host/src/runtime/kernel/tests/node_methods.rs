@@ -19,6 +19,10 @@ pub(super) fn node_server(
         network: "test-network".into(),
         on: Default::default(),
     };
+    node.client
+        .heard_capabilities(noded_client::capabilities::Capabilities::named(vec![
+            noded_client::capabilities::FLUSHED.into(),
+        ]));
     let responses: Vec<(String, Vec<u8>)> = responses
         .into_iter()
         .map(|(status, body)| (status.to_owned(), body))
@@ -92,8 +96,7 @@ async fn binary_queries_preserve_signed_payloads_raw_replies_and_node_refusals()
     }
 }
 
-#[tokio::test]
-async fn a_view_query_reads_the_flushed_layer_not_the_whole_preconfirmed_overlay() {
+async fn read_at_the_layer_its_node_names(named: (&'static str, Vec<u8>)) -> Vec<u8> {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let node = node::Node {
         client: RpcClient::new(format!("http://{}", listener.local_addr().unwrap())),
@@ -106,6 +109,10 @@ async fn a_view_query_reads_the_flushed_layer_not_the_whole_preconfirmed_overlay
     });
     let server = std::thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
+        let (line, _) = read_request(&mut stream);
+        assert_eq!(line.trim(), "GET /v1/capabilities HTTP/1.1");
+        respond(&mut stream, named.0, &named.1);
+        let (mut stream, _) = listener.accept().unwrap();
         let (_, received) = read_request(&mut stream);
         let asked: noded_client::wire::Query = abi::decode(&received).unwrap();
         let state: &[u8] = match asked.layer {
@@ -117,7 +124,24 @@ async fn a_view_query_reads_the_flushed_layer_not_the_whole_preconfirmed_overlay
     });
     let read = query(node, call("harness", b"frames")).await.unwrap();
     server.join().unwrap();
-    assert_eq!(read, b"a flushing frame no block wrote yet");
+    read
+}
+
+#[tokio::test]
+async fn a_view_query_reads_the_flushed_layer_where_its_node_names_it() {
+    let named = abi::encode(&vec![noded_client::capabilities::FLUSHED.to_owned()]);
+    assert_eq!(
+        read_at_the_layer_its_node_names(("200 OK", named)).await,
+        b"a flushing frame no block wrote yet"
+    );
+}
+
+#[tokio::test]
+async fn a_view_query_reads_the_preconfirmed_layer_on_a_node_that_names_no_flushing() {
+    assert_eq!(
+        read_at_the_layer_its_node_names(("404 Not Found", Vec::new())).await,
+        b"a frame no block wrote"
+    );
 }
 
 #[tokio::test]

@@ -167,7 +167,7 @@ async fn a_watch_whose_node_goes_silent_ends_as_lost() {
         let _ = held.await;
     });
     let client = reading_within(&base, IDLE, IDLE);
-    let (_watching, mut pushed) = client.watch("chat").await.unwrap();
+    let (_watching, mut pushed) = client.watch("chat", &Default::default()).await.unwrap();
     let lost = pushed.next().await.map(|pushed| pushed.map(|_| ()));
     assert!(
         matches!(lost, Some(Err(Error::Transport(_)))),

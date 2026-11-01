@@ -2036,6 +2036,7 @@ fn a_followed_query_is_signed_by_the_reader() {
         on: Default::default(),
     };
     node.client.heard(TIP);
+    node.client.heard_capabilities(Default::default());
     handle().block_on(query(node.clone(), ask.clone())).unwrap();
     assert_eq!(signed.recv().unwrap(), seated_key, "the views' own");
     let followed = super::super::super::roster::Network::new(true);
@@ -2130,6 +2131,10 @@ fn watch_node(routed: bool) -> WatchNode {
                 let line = request_line(&stream).await;
                 if line.contains(noded::route::STATUS) {
                     return answer(&mut stream, "200 OK", &abi::encode(&status_at(TIP))).await;
+                }
+                if line.contains(noded::route::CAPABILITIES) {
+                    let named = vec![noded_client::capabilities::FLUSHED.to_owned()];
+                    return answer(&mut stream, "200 OK", &abi::encode(&named)).await;
                 }
                 let watching = line.contains(noded::route::WATCH);
                 let served = line.contains(noded::route::CHANGES) || (watching && routed);

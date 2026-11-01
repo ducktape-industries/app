@@ -26,6 +26,7 @@ pub const EGRESS_READ_NAMESPACE: &[u8] = b"ducktape:egress-read";
 
 pub mod route {
     pub const STATUS: &str = "/v1/status";
+    pub const CAPABILITIES: &str = "/v1/capabilities";
     pub const SUBMIT: &str = "/v1/submit";
     pub const QUERY: &str = "/v1/query";
     /// An off-chain read of a shared egress service: a frame signed under

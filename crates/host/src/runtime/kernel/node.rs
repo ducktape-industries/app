@@ -1010,9 +1010,10 @@ pub(super) fn enveloped(view: &mut View, id: u64, payload: &[u8]) -> Option<meth
 pub(super) fn query(node: Node, ask: Vec<u8>) -> Answered {
     Box::pin(async move {
         let call = call_of(&ask)?;
+        let layer = node.client.known_capabilities().await.read_layer();
         backend::signed_query(
             &node.client,
-            backend::Layer::Flushed,
+            layer,
             &*node.signer(),
             &node.network,
             &call.target,

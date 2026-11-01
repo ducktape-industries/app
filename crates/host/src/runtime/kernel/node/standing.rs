@@ -221,7 +221,8 @@ impl Pushing<'_> {
         away: &mut bool,
         block_time_ms: &mut Option<u64>,
     ) -> noded_client::Result<String> {
-        match self.client.watch(self.program).await {
+        let capabilities = self.client.capabilities().await;
+        match self.client.watch(self.program, &capabilities).await {
             Ok((watching, pushed)) => {
                 self.reopened(away, block_time_ms).await;
                 Ok(self.watched(&watching, pushed).await)
