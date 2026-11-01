@@ -69,6 +69,12 @@ impl ViewTree {
                 this.node(modal, window, cx)
             });
             let content = div()
+                .flex()
+                .flex_col()
+                .min_w_0()
+                .min_h_0()
+                .max_w_full()
+                .max_h_full()
                 .bg(gpui_kit::component::Theme::global(cx)
                     .color_tokens()
                     .surface)

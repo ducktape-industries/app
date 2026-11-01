@@ -85,3 +85,80 @@ fn a_press_outside_a_menu_dismisses_it_and_reaches_nothing_under_it(
     press(&mut native, 210., 160.);
     assert_eq!(heard(&events), [format!("click {ITEM}")], "the item's own");
 }
+
+fn framed(picture: (f32, f32)) -> wire::Node {
+    let bar = |key: &str| {
+        let style = div().w(px(120.)).h(px(40.)).flex_none().style().clone();
+        container_with_style(key, style, [])
+    };
+    let mut bounded = div()
+        .w(px(picture.0))
+        .h(px(picture.1))
+        .min_w_0()
+        .min_h_0()
+        .max_w_full()
+        .max_h_full();
+    let picture = container_with_style("picture", bounded.style().clone(), []);
+    let mut room = div()
+        .min_w_0()
+        .min_h_0()
+        .w_full()
+        .flex()
+        .items_center()
+        .justify_center();
+    let room = container_with_style("room", room.style().clone(), [picture]);
+    let mut frame = div()
+        .min_w_0()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap_2();
+    let frame = container_with_style(
+        "frame",
+        frame.style().clone(),
+        [bar("header"), room, bar("buttons")],
+    );
+    let mut layer = div()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .p(px(24.));
+    let overlay = wire::Node::Overlay {
+        id: named_id("whole"),
+        label: None,
+        on_dismiss: Some(DISMISS),
+        children: vec![container("base", []), frame],
+        style: crate::render::test_style(layer.style().clone()),
+    };
+    sized("root", overlay, Some(fill()), Some(fill()))
+}
+
+#[gpui_kit::test]
+fn a_modal_bigger_than_its_layer_shrinks_into_it(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (right, bottom) = (px(376.5), px(276.5));
+    for picture in [(4000., 1000.), (1000., 4000.), (96., 96.)] {
+        let window = cx.open_window(size(px(400.), px(300.)), |_, _| {
+            ViewTree::new(framed(picture))
+        });
+        let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        native.update(crate::render::draw_frame);
+        let mut bounds = |key: &'static str| native.update(|window, _| window.find(key).bounds());
+        for key in ["frame", "header", "room", "picture", "buttons"] {
+            let drawn = bounds(key);
+            let inside = drawn.left() >= px(23.5)
+                && drawn.top() >= px(23.5)
+                && drawn.right() <= right
+                && drawn.bottom() <= bottom;
+            assert!(inside, "{picture:?}: {key} at {drawn:?} leaves the layer");
+        }
+        let drawn = bounds("picture").size;
+        let own = drawn.width <= px(picture.0) && drawn.height <= px(picture.1);
+        assert!(own, "{picture:?} drawn past its own size: {drawn:?}");
+        if picture.0 < 300. {
+            assert_eq!(drawn, size(px(picture.0), px(picture.1)), "it fits at 1:1");
+        }
+    }
+}
