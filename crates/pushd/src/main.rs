@@ -355,7 +355,7 @@ fn run(network: &Network, config: &Config, data: &Path) -> Result<(), String> {
         pushes
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .retain(|account, _| carried.contains_key(account));
+            .retain(|account, _| wanted.iter().any(|(wanted, ..)| wanted == account));
         let mut fanned = Vec::new();
         for (account, signer, seed) in wanted {
             if carried.contains_key(&account) {
@@ -363,25 +363,28 @@ fn run(network: &Network, config: &Config, data: &Path) -> Result<(), String> {
             }
             let (said, heard) = futures::channel::mpsc::unbounded();
             let session = runtime::props(true, &chain, &signer, Some(account), &network.node_url);
-            let push = Arc::new(
-                Push::new(
-                    Log {
-                        network: network.name.clone(),
-                        account,
-                    },
-                    chain.clone(),
-                    account,
-                    devices.clone(),
-                    (apns.clone(), fcm.clone()),
-                    http.clone(),
-                )
-                .with_desks(desks.clone())
-                .with_web(web.clone()),
-            );
-            pushes
+            let push = pushes
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .insert(account, push.clone());
+                .entry(account)
+                .or_insert_with(|| {
+                    Arc::new(
+                        Push::new(
+                            Log {
+                                network: network.name.clone(),
+                                account,
+                            },
+                            chain.clone(),
+                            account,
+                            devices.clone(),
+                            (apns.clone(), fcm.clone()),
+                            http.clone(),
+                        )
+                        .with_desks(desks.clone())
+                        .with_web(web.clone()),
+                    )
+                })
+                .clone();
             let reader = registry::reader_key(&seed)
                 .ok()
                 .map(|key| Arc::new(key) as Arc<dyn noded_client::Signer>);
