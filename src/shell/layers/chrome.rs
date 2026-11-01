@@ -60,7 +60,7 @@ pub(in crate::shell) fn sidebar_fitted(width: f32, room: f32) -> f32 {
 
 pub(in crate::shell) fn chrome_inset(layout: crate::backend::Layout, sidebar: f32) -> Inset {
     match layout {
-        crate::backend::Layout::MenuBar => Inset {
+        crate::backend::Layout::MenuBar | crate::backend::Layout::Headless => Inset {
             top: BAR,
             left: 0.,
             menus: BAR,
@@ -297,7 +297,7 @@ impl Chrome {
 
     fn menu_room(&self, window: &Window, cx: &App) -> f32 {
         let clear = match self.prefs.read(cx).get().layout_or_default() {
-            crate::backend::Layout::MenuBar => 8.,
+            crate::backend::Layout::MenuBar | crate::backend::Layout::Headless => 8.,
             crate::backend::Layout::Sidebar => 4. + BAR + 4.,
         };
         f32::from(window.viewport_size().height) - self.inset(window, cx).menus - clear - 3.
@@ -379,8 +379,10 @@ impl Chrome {
             }));
         use crate::backend::Layout;
         let (anchor, corner) = match (self.prefs.read(cx).get().layout_or_default(), anchor) {
-            (Layout::MenuBar, Anchor::TopLeft) => (anchor, corner.bottom(px(-5.)).left_0()),
-            (Layout::MenuBar, _) => (anchor, corner.bottom(px(-5.)).right_0()),
+            (Layout::MenuBar | Layout::Headless, Anchor::TopLeft) => {
+                (anchor, corner.bottom(px(-5.)).left_0())
+            }
+            (Layout::MenuBar | Layout::Headless, _) => (anchor, corner.bottom(px(-5.)).right_0()),
             (Layout::Sidebar, Anchor::TopLeft) => (anchor, corner.top_0().right(px(-5.))),
             (Layout::Sidebar, _) => (Anchor::BottomLeft, corner.top(px(-5.)).left_0()),
         };
@@ -840,7 +842,9 @@ impl Render for Chrome {
         };
         let ink = Ink::of(bar.dark);
         match bar.layout {
-            crate::backend::Layout::MenuBar => self.bar(bar, &ink, window, cx),
+            crate::backend::Layout::MenuBar | crate::backend::Layout::Headless => {
+                self.bar(bar, &ink, window, cx)
+            }
             crate::backend::Layout::Sidebar => self.sidebar(bar, &ink, window, cx),
         }
     }

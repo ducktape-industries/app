@@ -8,6 +8,11 @@ use crate::shell::entities::{Overlay, Spot};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+#[cfg(target_os = "macos")]
+const ANOTHER: &str = "⌘↵ another window";
+#[cfg(not(target_os = "macos"))]
+const ANOTHER: &str = "ctrl ↵ another window";
+
 impl OverlayLayer {
     pub(super) fn spotlight(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let ink = Ink::of(self.prefs.read(cx).get().dark());
@@ -21,6 +26,15 @@ impl OverlayLayer {
             .get()
             .pick
             .min(count.saturating_sub(1));
+        let headless = self.app.windows.read(cx).headless();
+        let another = rows
+            .get(pick)
+            .and_then(|row| match row.spot {
+                Spot::Open(program) => Some(Spot::Another(program)),
+                _ => None,
+            })
+            .filter(|_| headless);
+        let (runner, entities) = (self.overlays.entity().clone(), self.app.clone());
         let mut list = div()
             .id("spotlight-rows")
             .control(Role::ListBox, "Results")
@@ -166,9 +180,17 @@ impl OverlayLayer {
                     .h_auto()
                     .self_start()
                     .capture_key_down(move |event: &KeyDownEvent, _, cx| {
-                        let down = match event.keystroke.key.as_str() {
-                            "up" => false,
-                            "down" => true,
+                        let secondary = event.keystroke.modifiers.secondary(cx);
+                        let down = match (event.keystroke.key.as_str(), secondary) {
+                            ("enter", true) => match another.clone() {
+                                Some(spot) => {
+                                    cx.stop_propagation();
+                                    return run(&runner, &entities, Some(spot), cx);
+                                }
+                                None => return,
+                            },
+                            ("up", _) => false,
+                            ("down", _) => true,
                             _ => return,
                         };
                         let to = match down {
@@ -194,6 +216,7 @@ impl OverlayLayer {
                             .text_color(ink.muted)
                             .child("↑↓ move")
                             .child("↵ open")
+                            .when(headless, |footer| footer.child(ANOTHER))
                             .child("esc close"),
                     )
                     .into_any_element()

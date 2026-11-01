@@ -8,8 +8,9 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, NSObject};
 use objc2::{ClassType, DeclaredClass, declare_class, msg_send_id, mutability, sel};
 use objc2_app_kit::{
-    NSBitmapImageRep, NSCellImagePosition, NSControlStateValueOff, NSControlStateValueOn,
-    NSDeviceRGBColorSpace, NSImage, NSMenu, NSMenuItem, NSMenuItemBadge, NSStatusBar, NSStatusItem,
+    NSApplication, NSApplicationActivationPolicy, NSBitmapImageRep, NSCellImagePosition,
+    NSControlStateValueOff, NSControlStateValueOn, NSDeviceRGBColorSpace, NSImage, NSMenu,
+    NSMenuItem, NSMenuItemBadge, NSStatusBar, NSStatusItem,
 };
 use objc2_foundation::{MainThreadMarker, NSSize, NSString};
 use std::cell::RefCell;
@@ -281,4 +282,15 @@ impl StatusItem {
         }
         Ok(())
     }
+}
+
+pub(super) fn dock(shown: bool) {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let policy = match shown {
+        true => NSApplicationActivationPolicy::Regular,
+        false => NSApplicationActivationPolicy::Accessory,
+    };
+    let _ = unsafe { NSApplication::sharedApplication(mtm).setActivationPolicy(policy) };
 }

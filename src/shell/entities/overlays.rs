@@ -47,6 +47,10 @@ pub(crate) enum Spot {
     FillWindow,
     HoldWindow,
     KeepOnTop,
+    Raise(u64),
+    Another(&'static str),
+    Notifications,
+    Account,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -96,6 +96,7 @@ pub(crate) struct Windows {
     launcher: bool,
     /// The appearance the theme was last synced to.
     appearance: crate::backend::Appearance,
+    layout: crate::backend::Layout,
     subscriptions: Vec<Subscription>,
     /// Follows this list and every desk into the shared seats.
     desk_seats: Option<Entity<DeskSeats>>,
@@ -137,17 +138,31 @@ enum Opens {
     Pane(Option<(&'static str, u64)>, bool),
 }
 
+fn quit_mode(layout: crate::backend::Layout) -> gpui_kit::QuitMode {
+    match layout {
+        crate::backend::Layout::Headless => gpui_kit::QuitMode::Explicit,
+        _ => gpui_kit::QuitMode::Default,
+    }
+}
+
 impl Windows {
     pub(crate) fn new(common: Common, home: Net, cx: &mut Context<Self>) -> Self {
         let center = home.notifications.read(cx).center().clone();
         let launcher = *home.screen.read(cx).get() != Screen::Desk;
         let appearance = common.prefs.read(cx).get().appearance;
+        let layout = common.prefs.read(cx).get().layout_or_default();
+        cx.set_quit_mode(quit_mode(layout));
         let subscriptions = vec![
             cx.observe(&common.prefs, |this, prefs, cx| {
                 let appearance = prefs.read(cx).get().appearance;
                 if appearance != this.appearance {
                     this.appearance = appearance;
                     this.sync_appearance(cx);
+                }
+                let layout = prefs.read(cx).get().layout_or_default();
+                if layout != this.layout {
+                    this.layout = layout;
+                    this.layout_moved(cx);
                 }
             }),
             cx.on_app_quit(|this, cx| {
@@ -177,6 +192,7 @@ impl Windows {
             desk_bounds: None,
             launcher,
             appearance,
+            layout,
             subscriptions,
             desk_seats: None,
             switching: None,
@@ -242,7 +258,11 @@ impl Windows {
                 if !self.launcher {
                     self.take_up(cx);
                 }
-                self.raise_console(cx);
+                let headless_desk = self.headless() && !self.launcher;
+                match headless_desk {
+                    true => self.settle_console(cx),
+                    false => self.raise_console(cx),
+                }
                 self.open_switched(cx);
                 self.open_held(cx);
             }
@@ -277,6 +297,52 @@ impl Windows {
         self.swap_console(cx);
         self.open_switched(cx);
         self.open_held(cx);
+        self.settle_console(cx);
+    }
+
+    fn layout_moved(&mut self, cx: &mut Context<Self>) {
+        cx.set_quit_mode(quit_mode(self.layout));
+        let consoleless = !self.headless() && !self.launcher && self.console.is_none();
+        match consoleless {
+            true => self.raise_console(cx),
+            false => self.settle_console(cx),
+        }
+    }
+
+    pub(crate) fn headless(&self) -> bool {
+        self.layout == crate::backend::Layout::Headless
+    }
+
+    fn settle_console(&mut self, cx: &mut Context<Self>) {
+        let on_the_desk = self.headless() && !self.launcher;
+        if !on_the_desk {
+            return;
+        }
+        let Some(console) = self.console else {
+            return;
+        };
+        let programs: Vec<&'static str> = self.by_window.get(&console).map_or(Vec::new(), |own| {
+            let layout = own.desk.read(cx).get();
+            layout.panes.iter().map(|pane| pane.program).collect()
+        });
+        for (index, program) in programs.into_iter().enumerate().rev() {
+            match program == layout::EMPTY {
+                true => {
+                    let desk = self.by_window[&console].desk.clone();
+                    desk.update(cx, |desk, cx| drop(desk.close(index, cx)));
+                }
+                false => drop(self.move_out(console, index, None, None, cx)),
+            }
+        }
+        let Some(own) = self.by_window.get(&console) else {
+            return;
+        };
+        let showing = own.overlays.read(cx).get().is_some();
+        let holding = !own.desk.read(cx).get().panes.is_empty();
+        let empty = !showing && !holding;
+        if empty {
+            self.remove(console, cx);
+        }
     }
 
     fn candidate_moved(&mut self, id: EntityId, session: &Entity<Session>, cx: &mut Context<Self>) {
@@ -479,7 +545,7 @@ impl Windows {
         let (desk, account) = (own.desk.clone(), net.account.clone());
         let mut was = None;
         self.subscriptions
-            .push(cx.observe(&own.overlays, move |_, overlays, cx| {
+            .push(cx.observe(&own.overlays, move |this, overlays, cx| {
                 let open = *overlays.read(cx).get();
                 let before = std::mem::replace(&mut was, open);
                 if before == Some(Overlay::Approve) && open != before {
@@ -500,6 +566,14 @@ impl Windows {
                 }
                 if open.is_some() && desk.read(cx).get().held.is_some() {
                     desk.update(cx, |desk, cx| desk.release(true, cx));
+                }
+                let console_cleared = open.is_none() && this.console == Some(key);
+                if console_cleared {
+                    this.settle_console(cx);
+                }
+                let spotlight_closed = open.is_none() && kind == WindowKind::Spotlight;
+                if spotlight_closed {
+                    this.remove(key, cx);
                 }
             }));
         self.by_window.insert(key, own);
@@ -524,7 +598,7 @@ impl Windows {
             .get(&key)
             .map_or_else(|| self.home.clone(), |own| own.net.clone());
         let title = match kind {
-            WindowKind::Console => "Ducktape".to_owned(),
+            WindowKind::Console | WindowKind::Spotlight => "Ducktape".to_owned(),
             WindowKind::View { program } => {
                 crate::shell::panes::label(net.rail.read(cx).rows(), program)
             }
@@ -538,23 +612,32 @@ impl Windows {
             WindowKind::Console | WindowKind::View { .. } => {
                 size(px(windows::WINDOW_SIZE.0), px(windows::WINDOW_SIZE.1))
             }
+            WindowKind::Spotlight => {
+                size(px(windows::SPOTLIGHT_SIZE.0), px(windows::SPOTLIGHT_SIZE.1))
+            }
         };
+        let spotlight = kind == WindowKind::Spotlight;
         let options = WindowOptions {
             window_bounds: Some(
                 at.unwrap_or_else(|| WindowBounds::Windowed(Bounds::centered(None, extent, cx))),
             ),
-            titlebar: Some(TitlebarOptions {
+            titlebar: (!spotlight).then(|| TitlebarOptions {
                 title: Some(title.into()),
                 appears_transparent: cfg!(target_os = "macos"),
                 traffic_light_position: Some(windows::traffic_lights(kind)),
             }),
-            is_resizable: true,
+            is_resizable: !spotlight,
             // a pop-out goes down to its view's minimum, as it stands when
             // the window opens (there is no setting it later), a float to
             // its own
             window_min_size: Some(min.unwrap_or_else(|| windows::min_size(kind))),
             app_id: Some("dev.ducktape.app".into()),
-            kind: gpui_kit::WindowKind::Normal,
+            kind: match (spotlight, cfg!(target_os = "macos")) {
+                (true, true) => gpui_kit::WindowKind::PopUp,
+                _ => gpui_kit::WindowKind::Normal,
+            },
+            window_decorations: (spotlight && cfg!(target_os = "linux"))
+                .then_some(gpui_kit::WindowDecorations::Client),
             icon: image::RgbaImage::from_raw(
                 128,
                 128,
@@ -706,6 +789,15 @@ impl Windows {
     }
 
     fn activation(&mut self, key: WindowKey, active: bool, cx: &mut Context<Self>) {
+        let left = !active && self.front == Some(key);
+        let spotlight_left = left
+            && self
+                .by_window
+                .get(&key)
+                .is_some_and(|own| own.kind == WindowKind::Spotlight);
+        if spotlight_left {
+            self.remove(key, cx);
+        }
         let front = match active {
             true => Some(key),
             false => self.front.filter(|front| *front != key),
@@ -881,6 +973,42 @@ impl Windows {
         }
     }
 
+    pub(crate) fn titled(&self, cx: &App) -> Vec<(u64, String)> {
+        let rail = self.home.rail.read(cx).rows();
+        self.by_window
+            .iter()
+            .filter(|(key, _)| self.console != Some(**key))
+            .filter_map(|(key, own)| {
+                let program = own.desk.read(cx).get().panes.first()?.program;
+                Some((key.0, crate::shell::panes::label(rail, program)))
+            })
+            .collect()
+    }
+
+    pub(crate) fn show_spotlight(&mut self, cx: &mut Context<Self>) {
+        if self.headless() {
+            let open = self
+                .by_window
+                .iter()
+                .find_map(|(key, own)| (own.kind == WindowKind::Spotlight).then_some(*key));
+            match open {
+                Some(key) => self.raise(key, cx),
+                None => {
+                    let key = self.open(WindowKind::Spotlight, None, None, cx);
+                    self.by_window[&key]
+                        .overlays
+                        .update(cx, |overlays, cx| overlays.open(Overlay::Spotlight, cx));
+                }
+            }
+            return;
+        }
+        self.raise_console(cx);
+        if let Some(own) = self.console_own() {
+            own.overlays
+                .update(cx, |overlays, cx| overlays.open(Overlay::Spotlight, cx));
+        }
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn show_notifications(&mut self, cx: &mut Context<Self>) {
         self.raise_console(cx);
@@ -909,6 +1037,11 @@ impl Windows {
     /// it under a press meant for that. It opens over a bare desk, or once
     /// the open dialog closes (`make_own`'s observer).
     pub(crate) fn sync_consent(&mut self, cx: &mut Context<Self>) {
+        let asking = crate::runtime::consent::front().is_some();
+        let ask_where = asking && self.headless() && !self.launcher && self.console.is_none();
+        if ask_where {
+            self.raise_console(cx);
+        }
         let Some(own) = self.console_own() else {
             return crate::runtime::consent::refuse_all();
         };
@@ -1024,6 +1157,18 @@ impl Windows {
         {
             return None;
         }
+        self.move_out(from, index, at, min, cx)
+    }
+
+    fn move_out(
+        &mut self,
+        from: WindowKey,
+        index: usize,
+        at: Option<Bounds<Pixels>>,
+        min: Option<Size<Pixels>>,
+        cx: &mut Context<Self>,
+    ) -> Option<WindowKey> {
+        let own = self.by_window.get(&from)?;
         let net = own.net.clone();
         let pane = own.desk.update(cx, |desk, cx| desk.close(index, cx))?;
         let min = min.or_else(|| Some(windows::popout_size(pane.program, pane.instance)));
@@ -1308,11 +1453,56 @@ impl Windows {
         self.open_seat(program, None, None, cx);
     }
 
+    pub(crate) fn open_another(&mut self, program: &'static str, cx: &mut Context<Self>) {
+        self.own_window_seat(program, None, true, cx);
+    }
+
+    fn own_window_seat(
+        &mut self,
+        program: &'static str,
+        route: Option<String>,
+        another: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let held = self
+            .by_window
+            .iter()
+            .filter(|(key, _)| self.console != Some(**key))
+            .find_map(|(key, own)| {
+                let layout = own.desk.read(cx).get();
+                let pane = layout.panes.iter().find(|pane| pane.program == program)?;
+                Some((*key, pane.instance))
+            })
+            .filter(|_| !another);
+        let instance = match held {
+            Some((key, instance)) => {
+                self.raise(key, cx);
+                instance
+            }
+            None => {
+                let pane = Pane::new(program);
+                let instance = pane.instance;
+                let key = self.open(WindowKind::View { program }, None, None, cx);
+                self.by_window[&key]
+                    .desk
+                    .update(cx, |desk, cx| desk.popin(pane, cx));
+                instance
+            }
+        };
+        if let Some(route) = route {
+            crate::runtime::route_to(&self.home.network, program, instance, route);
+        }
+    }
+
     /// Help on the desk: into the focused window if it is empty, else
     /// where it already is, else a window of its own. (Whether it greets a
     /// new account is `Account.welcome`.)
     pub(crate) fn open_help(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
+        let on_the_desk = self.headless() && !self.launcher;
+        if on_the_desk {
+            return self.own_window_seat(layout::HELP, None, false, cx);
+        }
         if let Some(own) = self.console_own() {
             own.desk.update(cx, |desk, cx| desk.open(layout::HELP, cx));
         }
@@ -1670,6 +1860,9 @@ impl Windows {
         if self.active != Some(program) {
             self.active = Some(program);
             cx.notify();
+        }
+        if self.headless() {
+            return self.own_window_seat(program, route, false, cx);
         }
         let seat = self
             .console
@@ -2203,7 +2396,7 @@ impl Windows {
         let on_home = self
             .by_window
             .iter()
-            .filter(|(_, own)| own.net == self.home);
+            .filter(|(_, own)| own.net == self.home && own.kind != WindowKind::Spotlight);
         let open = on_home.filter_map(|(key, own)| {
             Some(arrangement::Open {
                 console: self.console == Some(*key),

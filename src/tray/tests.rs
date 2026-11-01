@@ -53,6 +53,8 @@ fn snapshot_as(account: &AccountState, entries: &[Entry], paused_until: u64, now
         paused_until,
         now,
         named: false,
+        headless: false,
+        windows: &[],
     })
 }
 
@@ -102,6 +104,8 @@ fn every_pick_reads_back_from_its_id() {
         Pick::Account,
         Pick::Settings,
         Pick::Lock,
+        Pick::Spotlight,
+        Pick::Window(4),
         Pick::Row(9),
         Pick::Notifications,
         Pick::Pause(Pausing::Hour),
@@ -273,4 +277,33 @@ fn the_first_row_is_you_on_your_network_and_holds_the_account() {
     assert_eq!(head.label, "dognet — Not connected");
     assert!(!labels(inside).contains(&"Lock"));
     assert!(!labels(inside).contains(&"Account…"));
+}
+
+#[test]
+fn headless_offers_open_and_the_open_windows_in_place_of_open_ducktape() {
+    let session = SessionState {
+        network: "dognet".into(),
+        ..SessionState::default()
+    };
+    let windows = [(4, "Chat".to_owned())];
+    let menu = Snapshot::of(&Seen {
+        session: &session,
+        account: &AccountState::default(),
+        entries: &[],
+        paused_until: 0,
+        now: 100,
+        named: false,
+        headless: true,
+        windows: &windows,
+    });
+    assert!(!labels(&menu.items).contains(&"Open Ducktape"));
+    assert_eq!(row_of(&menu.items, "Open…").pick, Some(Pick::Spotlight));
+    let Item::Menu(_, open) = picked(&menu.items, "Windows") else {
+        panic!("a menu")
+    };
+    assert_eq!(labels(open), ["Chat"]);
+    let Item::Row(chat) = &open[0] else {
+        panic!("a row")
+    };
+    assert_eq!(chat.pick, Some(Pick::Window(4)));
 }

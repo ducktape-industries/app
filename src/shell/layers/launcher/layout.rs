@@ -1,5 +1,5 @@
 //! The launcher's last step: where the programs sit on this device, across
-//! the top or down the side, asked once before the desk (`Screen::Layout`).
+//! the top, down the side or each in a window of its own, asked once before the desk (`Screen::Layout`).
 //! The pick stays on the layer until Continue saves it (`Account::layout_chosen`).
 
 use super::super::super::ink::{self, *};
@@ -11,7 +11,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
 
-const CARDS: [(Layout, &str, &str); 2] = [
+const CARDS: [(Layout, &str, &str); 3] = [
     (
         Layout::MenuBar,
         "Menu bar",
@@ -21,6 +21,11 @@ const CARDS: [(Layout, &str, &str); 2] = [
         Layout::Sidebar,
         "Sidebar",
         "Programs down the side, each with its open windows listed under it.",
+    ),
+    (
+        Layout::Headless,
+        "Headless",
+        "No main window. Each program opens in a window of its own; a shortcut or the tray icon finds the rest.",
     ),
 ];
 
@@ -197,6 +202,9 @@ fn thumbnail(layout: Layout, ink: &Ink) -> Div {
             .children([40., 62., 84.].map(|x| at(x, 5., 16., 6.).bg(ink.faint)))
             .child(window_at(28., 32., 110., 78., ink.ink, ink))
             .child(window_at(110., 52., 104., 72., ink.strong, ink)),
+        Layout::Headless => frame
+            .child(window_at(18., 18., 110., 78., ink.ink, ink))
+            .child(window_at(104., 48., 110., 76., ink.strong, ink)),
         Layout::Sidebar => frame
             .child(
                 at(0., 0., 62., 140.)

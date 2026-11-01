@@ -99,7 +99,7 @@ the core free of every shell, OS and key crate.
 | `src/os.rs`, `src/backend/` (desktop) | the desktop's `OsServices` (`app_dirs`, the freedesktop / macOS banners, `invite`), `device_key`, `key_dir`, `passkey` through `auth_page` and `loopback`, `recovery`, `send` (`ducktape-app send`: one transaction from the terminal, signed with the device key) | same |
 | `a11y.rs` | role/name/keyboard/state helpers for shell and renderer, plus the class markers the AX door reads | window thread |
 | `ax.rs`, `ax/` | the AX test door: loopback HTTP over the AccessKit tree, its CLI client; built with the `ax-door` feature only | `ax-door` accept thread; answers on the window thread |
-| `fonts.rs`, `tray.rs`, `tray/`, `clock.rs` | bundled faces and fallback chains; the macOS status item (`Tray`, an entity observing the home network's `Session`, `Chain` (each block re-reads the ages, the pause and a ring's end), `Account` and `Notifications`, drawn by `tray/native.rs` as AppKit's own NSStatusItem and NSMenu, one line a row, clipped, the whole row on hover: you and your network, whose submenu switches networks and opens Other network…, Account…, Settings… and Lock; Needs you (a call still ringing, its row's `ring_until`, then the centre rows still `waiting`, longest first, three shown and the rest behind "N more…"; a row opens its place); Unread (the unread places newest first, a chat thread folded into its room, each named once with its count, four shown); All notifications, Open, Do Not Disturb (`notify::pause`, told to the push server, which holds every device's notices while it lasts), Quit; a profile other than the default one names its network beside the icon); wall-clock words | window thread |
+| `fonts.rs`, `tray.rs`, `tray/`, `clock.rs` | bundled faces and fallback chains; the status item (`Tray`, an entity observing the home network's `Session`, `Chain` (each block re-reads the ages, the pause and a ring's end), `Account` and `Notifications`, drawn by `tray/native.rs` as AppKit's own NSStatusItem and NSMenu, and on Linux by `tray/linux.rs` as a StatusNotifierItem (ksni, on its own thread, its picks sent back to the window thread), one line a row, clipped, the whole row on hover: you and your network, whose submenu switches networks and opens Other network…, Account…, Settings… and Lock; Needs you (a call still ringing, its row's `ring_until`, then the centre rows still `waiting`, longest first, three shown and the rest behind "N more…"; a row opens its place); Unread (the unread places newest first, a chat thread folded into its room, each named once with its count, four shown); All notifications, Open (in the Headless layout Open… for the launcher and Windows ▸, each open window, raised when picked), Do Not Disturb (`notify::pause`, told to the push server, which holds every device's notices while it lasts), Quit; a profile other than the default one names its network beside the icon); `tray/shortcut.rs`, the launcher's global shortcut (⌥Space on macOS, Super+Space on Linux: a key grab on X11, the GlobalShortcuts portal on Wayland, bound on its own thread; held only in the Headless layout, sent through the tray's picks); wall-clock words | window thread |
 
 Dependencies, top down (an arrow means "calls into"):
 
@@ -627,7 +627,18 @@ draws nothing.
   then `Windows::open_link` for each of its arguments), a window closing
   (`Windows::forget_closed`), the AX door (`Windows::served`,
   `Seats::settle`), the Quit action (`Windows::quit`). The entities and
-  the tray live until the app quits.
+  the tray live until the app quits. In the Headless layout
+  (`Windows::headless`) the console shows only until the desk:
+  `Windows::settle_console` pops each of its panes to a window of its own
+  and closes it, `open_seat` opens every program in its own window,
+  `Windows::show_spotlight` opens the launcher as a window of its own
+  (`WindowKind::Spotlight`: a popup on macOS, an undecorated normal window
+  on Linux, gone when it closes or loses focus; its rows
+  lead with the open windows, `Spot::Raise`, and ⌘↵ on a program opens
+  another window of it, `Windows::open_another`), a consent ask raises a
+  console to ask in (`sync_consent`), the app outlives its last window
+  (`QuitMode::Explicit` while headless), and
+  `native::dock` keeps a Dock icon only while a window is open.
 - **Layers.** `layers::WindowRoot` (`layers/root.rs`, one thin uncached
   view per OS window) holds `Entities` (every app-wide entity and
   `Windows`) and lays the window's layers out as siblings. Before the desk
@@ -1016,6 +1027,10 @@ House words, and where one word means several things.
 - **launcher** — every screen before the desk (Connect, key, phrase,
   recover, account), in the console at launcher size, while `Screen` is
   not `Desk`.
+- **layout** — `Prefs`' `Layout`: Menu bar (the chrome across the top),
+  Sidebar (down the left) or Headless (no console once on the desk; every
+  program in its own window, the launcher on a global shortcut, the tray
+  for the rest; macOS and Linux).
 - **desk** — the area beside the chrome (under the menu bar, or right of
   the sidebar) where panes float
   (`ui/layout.rs`); also `Screen::Desk` and the `desk` key context.

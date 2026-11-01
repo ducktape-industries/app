@@ -1806,3 +1806,88 @@ fn an_artifact_window_pops_out_and_back_in_with_its_page(cx: &mut TestAppContext
     assert_eq!(home, [("chat", None), (artifact, Some(link.to_owned()))]);
     assert_eq!(window_count(&app, cx), 1);
 }
+
+#[gpui_kit::test]
+fn headless_puts_each_program_in_a_window_of_its_own_and_closes_the_empty_console(
+    cx: &mut TestAppContext,
+) {
+    let (app, _) = console(cx);
+    app.screen
+        .update(cx, |screen, cx| screen.set(super::Screen::Desk, cx));
+    cx.run_until_parked();
+    app.prefs.update(cx, |prefs, cx| {
+        prefs.set_layout(crate::backend::Layout::Headless, cx)
+    });
+    cx.run_until_parked();
+    let console_left = app.windows.read_with(cx, |windows, _| windows.console());
+    assert_eq!(console_left, None, "the emptied console stayed open");
+    assert_eq!(
+        window_count(&app, cx),
+        1,
+        "chat left for a window of its own"
+    );
+    let pick = |program, cx: &mut TestAppContext| {
+        app.windows
+            .update(cx, |windows, cx| windows.select_view(program, cx));
+        cx.run_until_parked();
+    };
+    pick("files", cx);
+    assert_eq!(window_count(&app, cx), 2);
+    pick("files", cx);
+    assert_eq!(
+        window_count(&app, cx),
+        2,
+        "a program that has a window comes forward, not a second"
+    );
+    assert_eq!(active(&app, cx), Some("files"));
+    app.windows
+        .update(cx, |windows, cx| windows.open_another("files", cx));
+    cx.run_until_parked();
+    assert_eq!(window_count(&app, cx), 3, "⌘↵ opened no second files");
+    app.windows.update(cx, |windows, cx| windows.help_asked(cx));
+    cx.run_until_parked();
+    assert_eq!(window_count(&app, cx), 4, "Help found no window");
+    app.prefs.update(cx, |prefs, cx| {
+        prefs.set_layout(crate::backend::Layout::MenuBar, cx)
+    });
+    cx.run_until_parked();
+    let console_back = app.windows.read_with(cx, |windows, _| windows.console());
+    assert!(console_back.is_some(), "leaving headless left no console");
+}
+
+#[gpui_kit::test]
+fn headless_spotlight_is_a_window_of_its_own_that_goes_once_closed(cx: &mut TestAppContext) {
+    let (app, _) = console(cx);
+    app.screen
+        .update(cx, |screen, cx| screen.set(super::Screen::Desk, cx));
+    app.prefs.update(cx, |prefs, cx| {
+        prefs.set_layout(crate::backend::Layout::Headless, cx)
+    });
+    cx.run_until_parked();
+    let keys = |cx: &TestAppContext| {
+        app.windows.read_with(cx, |windows, _| {
+            windows.by_window().keys().copied().collect::<Vec<_>>()
+        })
+    };
+    let before = keys(cx);
+    app.windows
+        .update(cx, |windows, cx| windows.show_spotlight(cx));
+    cx.run_until_parked();
+    let spotlight = *keys(cx)
+        .iter()
+        .find(|key| !before.contains(key))
+        .expect("a Spotlight window");
+    let overlays = app.windows.read_with(cx, |windows, _| {
+        windows.own(spotlight).unwrap().overlays.clone()
+    });
+    assert_eq!(
+        overlays.read_with(cx, |it, _| *it.get()),
+        Some(Overlay::Spotlight)
+    );
+    overlays.update(cx, |it, cx| it.close(Overlay::Spotlight, cx));
+    cx.run_until_parked();
+    assert_eq!(keys(cx), before, "the closed Spotlight's window stayed");
+    app.prefs.update(cx, |prefs, cx| {
+        prefs.set_layout(crate::backend::Layout::MenuBar, cx)
+    });
+}

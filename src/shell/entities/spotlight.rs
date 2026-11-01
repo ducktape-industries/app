@@ -62,6 +62,7 @@ impl SpotlightState {
         account: &AccountState,
         framed: bool,
         on_top: Option<bool>,
+        open: Option<&[(u64, String)]>,
     ) -> Vec<SpotRow> {
         let row = |group, title: String, meta: String, spot| SpotRow {
             group,
@@ -69,7 +70,7 @@ impl SpotlightState {
             meta,
             spot,
         };
-        let mut rows: Vec<SpotRow> = rail
+        let programs: Vec<SpotRow> = rail
             .rows()
             .iter()
             .filter(|listed| !listed.empty)
@@ -82,6 +83,19 @@ impl SpotlightState {
                 )
             })
             .collect();
+        let mut rows: Vec<SpotRow> = open
+            .unwrap_or_default()
+            .iter()
+            .map(|(key, label)| {
+                row(
+                    "Open windows",
+                    label.clone(),
+                    "open".into(),
+                    Spot::Raise(*key),
+                )
+            })
+            .collect();
+        rows.extend(programs);
         rows.extend(
             session
                 .recent_endpoints
@@ -108,6 +122,20 @@ impl SpotlightState {
             "theme, networks".into(),
             Spot::Settings,
         ));
+        if open.is_some() {
+            rows.push(row(
+                "Actions",
+                "Notifications".into(),
+                "needs you, unread".into(),
+                Spot::Notifications,
+            ));
+            rows.push(row(
+                "Actions",
+                "Account".into(),
+                session.network.clone(),
+                Spot::Account,
+            ));
+        }
         let keyed = !account.signer_key.is_empty();
         if matches!(account.account, Some(None)) && keyed {
             rows.push(row(
@@ -163,6 +191,11 @@ impl SpotlightState {
             String::new(),
             Spot::OtherNetwork,
         ));
+        if open.is_some() {
+            rows.iter_mut()
+                .filter(|row| row.group == "Actions")
+                .for_each(|row| row.group = "Ducktape");
+        }
         let query = self.query.trim().to_lowercase();
         rows.retain(|row| {
             query.is_empty()

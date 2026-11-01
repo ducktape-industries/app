@@ -94,7 +94,8 @@ impl WindowRoot {
         // the dialogs open in the window the app names its console: the
         // console itself, or a `--live` view's window with no bar to hang
         // a menu from
-        let dialogs = console || app.windows.read(cx).console() == Some(key);
+        let dialogs =
+            console || kind == WindowKind::Spotlight || app.windows.read(cx).console() == Some(key);
         let overlay_layer = dialogs.then(|| {
             let (app, menu) = (
                 app.clone(),
@@ -180,11 +181,12 @@ impl WindowRoot {
     }
 
     /// ⌘W closes a window, never the app. A pop-out closes as its pane's ×
-    /// does. The console closes too where the status item reopens it
-    /// (macOS); elsewhere there is no tray to bring it back from, and the
-    /// last window closing would quit — so it minimizes instead.
+    /// does. The console closes too where the app outlives its last window
+    /// (macOS, or the Headless layout); elsewhere the last window closing
+    /// would quit — so it minimizes instead.
     pub(in crate::shell) fn close_by_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match (self.kind, cfg!(target_os = "macos")) {
+        let outlives = cfg!(target_os = "macos") || self.app.windows.read(cx).headless();
+        match (self.kind, outlives) {
             (WindowKind::Console, false) => window.minimize_window(),
             _ => super::super::windows::remove(window.window_handle(), cx),
         }
@@ -265,6 +267,11 @@ impl Render for WindowRoot {
             deferred(AnyView::from(layer_view).cached(layer())).with_priority(HOST_BAND)
         });
         let content = match (launcher, &self.launcher) {
+            _ if self.kind == WindowKind::Spotlight => div()
+                .size_full()
+                .children(overlays)
+                .child(toast)
+                .into_any_element(),
             // The launcher (the sign-in and unlock screens) is drawn
             // uncached, against the spec's cached `size_full` (chief,
             // 2026-09-30): a cached launcher moves the unlock screen's

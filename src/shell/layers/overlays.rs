@@ -157,6 +157,19 @@ impl OverlayLayer {
     }
 
     fn inset(&self, window: &Window, cx: &gpui_kit::App) -> Inset {
+        let alone = self
+            .app
+            .windows
+            .read(cx)
+            .own(self.key)
+            .is_some_and(|own| own.kind == crate::shell::WindowKind::Spotlight);
+        if alone {
+            return Inset {
+                top: 0.,
+                left: 0.,
+                menus: 0.,
+            };
+        }
         match *self.screen.read(cx).get() == Screen::Desk {
             true => {
                 let prefs = self.prefs.read(cx).get();
@@ -243,12 +256,14 @@ impl OverlayLayer {
         let windows = self.app.windows.read(cx);
         let on_top = super::super::windows::can_keep_above(cx)
             .then(|| windows.console().is_some_and(|key| windows.on_top(key)));
+        let open = windows.headless().then(|| windows.titled(cx));
         self.spotlight.read(cx).get().rows(
             self.rail.read(cx),
             self.session.read(cx).get(),
             self.account.read(cx).get(),
             self.framed,
             on_top,
+            open.as_deref(),
         )
     }
 }
@@ -285,7 +300,12 @@ pub(super) fn run(
         layout.panes.get(index)?.frame.map(|_| (desk, index))
     };
     match overlays.update(cx, |overlays, cx| overlays.submit(picked, cx)) {
-        Some(Spot::Settings) => overlays.update(cx, |overlays, cx| overlays.open_settings(cx)),
+        Some(Spot::Settings) => match app.windows.read(cx).headless() {
+            true => app
+                .windows
+                .update(cx, |windows, cx| windows.open_settings(None, cx)),
+            false => overlays.update(cx, |overlays, cx| overlays.open_settings(cx)),
+        },
         Some(Spot::Switch(url)) => app
             .windows
             .update(cx, |windows, cx| windows.switch(url, cx)),
@@ -301,6 +321,21 @@ pub(super) fn run(
             .prefs
             .update(cx, |prefs, cx| prefs.set_appearance(mode, cx)),
         Some(Spot::Help) => app.windows.update(cx, |windows, cx| windows.help_asked(cx)),
+        Some(Spot::Raise(key)) => app.windows.update(cx, |windows, cx| {
+            windows.raise(crate::runtime::WindowKey(key), cx)
+        }),
+        Some(Spot::Another(program)) => app
+            .windows
+            .update(cx, |windows, cx| windows.open_another(program, cx)),
+        Some(Spot::Account) => app
+            .windows
+            .update(cx, |windows, cx| windows.show_account(cx)),
+        #[cfg(not(target_arch = "wasm32"))]
+        Some(Spot::Notifications) => app
+            .windows
+            .update(cx, |windows, cx| windows.show_notifications(cx)),
+        #[cfg(target_arch = "wasm32")]
+        Some(Spot::Notifications) => {}
         Some(Spot::FillWindow) => {
             if let Some((desk, _)) = framed_pane(cx) {
                 desk.update(cx, |desk, cx| desk.fill(cx));

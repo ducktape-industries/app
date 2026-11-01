@@ -88,13 +88,15 @@ pub fn save_appearance(mode: Appearance) -> bool {
     })
 }
 
-/// Where the programs are listed: across the top, or down the side. Per
-/// device, like the theme.
+/// Where the programs are listed: across the top, down the side, or with no
+/// main window at all, each program in a window of its own. Per device, like
+/// the theme.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Layout {
     #[default]
     MenuBar,
     Sidebar,
+    Headless,
 }
 
 /// The layout this device picked; none until the launcher's last step
@@ -103,6 +105,7 @@ pub fn load_layout() -> Option<Layout> {
     match read_prefs().unwrap_or_default()["layout"].as_str() {
         Some("menu_bar") => Some(Layout::MenuBar),
         Some("sidebar") => Some(Layout::Sidebar),
+        Some("headless") => Some(Layout::Headless),
         _ => None,
     }
 }
@@ -111,6 +114,7 @@ pub fn save_layout(layout: Layout) -> bool {
     let word = match layout {
         Layout::MenuBar => "menu_bar",
         Layout::Sidebar => "sidebar",
+        Layout::Headless => "headless",
     };
     edit_prefs(|prefs| prefs["layout"] = serde_json::json!(word))
 }

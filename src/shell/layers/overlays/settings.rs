@@ -344,10 +344,12 @@ impl OverlayLayer {
 
     fn appearance_page(&mut self, ink: &Ink, cx: &gpui_kit::App) -> Vec<gpui_kit::Div> {
         use crate::backend::{Appearance, Layout};
+        use gpui_kit::{ParentElement as _, Styled as _};
         let (appearance, layout, motion) = {
             let prefs = self.prefs.read(cx).get();
             (prefs.appearance, prefs.layout_or_default(), prefs.motion)
         };
+        let headless = layout == Layout::Headless;
         let theme = self.segmented(
             "theme",
             "Theme",
@@ -369,7 +371,12 @@ impl OverlayLayer {
         let layout = self.segmented(
             "layout",
             "Layout",
-            [("Menu bar", Layout::MenuBar), ("Sidebar", Layout::Sidebar)].map(|(label, pick)| {
+            [
+                ("Menu bar", Layout::MenuBar),
+                ("Sidebar", Layout::Sidebar),
+                ("Headless", Layout::Headless),
+            ]
+            .map(|(label, pick)| {
                 (
                     label.into(),
                     layout == pick,
@@ -386,7 +393,13 @@ impl OverlayLayer {
             self.on_prefs(move |prefs, cx| prefs.set_motion(!motion, cx)),
             ink,
         );
-        vec![
+        let layout_hint = match headless {
+            true => LAUNCHER.1,
+            false => {
+                "Where the programs and their open windows are listed: across the top, or down the side."
+            }
+        };
+        let mut page = vec![
             heading("Appearance", ink),
             setting(
                 "Theme",
@@ -394,19 +407,25 @@ impl OverlayLayer {
                 theme,
                 ink,
             ),
-            setting(
-                "Layout",
-                "Where the programs and their open windows are listed: across the top, or down the side.",
-                layout,
+            setting("Layout", layout_hint, layout, ink),
+        ];
+        if headless {
+            page.push(setting(
+                "Launcher shortcut",
+                "Works while another app is in front.",
+                mono(400, 13.).text_color(ink.muted).child(LAUNCHER.0),
                 ink,
-            ),
+            ));
+        }
+        page.extend([
             setting(
                 "Moving figures",
                 "The drawings in characters turn slowly, and the node's dot breathes. Off keeps them still.",
                 motion,
                 ink,
             ),
-        ]
+        ]);
+        page
     }
 
     fn notifications_page(&mut self, ink: &Ink, cx: &gpui_kit::App) -> Vec<gpui_kit::Div> {
@@ -926,6 +945,17 @@ fn heading(text: &'static str, ink: &Ink) -> gpui_kit::Div {
         .pb(px(6.))
         .child(words(text, text))
 }
+
+#[cfg(target_os = "macos")]
+const LAUNCHER: (&str, &str) = (
+    "⌥Space",
+    "Headless: no main window. Each program opens in a window of its own; ⌥Space finds one from anywhere.",
+);
+#[cfg(not(target_os = "macos"))]
+const LAUNCHER: (&str, &str) = (
+    "Super+Space",
+    "Headless: no main window. Each program opens in a window of its own; Super+Space finds one from anywhere.",
+);
 
 fn setting(
     label: &'static str,

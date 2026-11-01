@@ -2,15 +2,20 @@
 //! waiting longest), the unread places by their own name, Open, Do Not Disturb and Quit, one line
 //! a row. Elsewhere a no-op that still answers the shell.
 
+use crate::runtime::WindowKey;
 use crate::runtime::notify::Entry;
-use crate::shell::entities::{AccountState, Entities, Net, SessionState, Windows};
+use crate::shell::entities::{AccountState, Entities, Net, Prefs, SessionState, Slice, Windows};
 use ducktape_host::session::Link;
 use futures::channel::mpsc::{UnboundedReceiver, unbounded};
 use gpui_kit::{App, AppContext as _, Context, Entity, Subscription};
 use std::cmp::Reverse;
 
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(target_os = "macos")]
 mod native;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod shortcut;
 #[cfg(test)]
 mod tests;
 
@@ -65,6 +70,8 @@ pub(crate) enum Pick {
     Account,
     Settings,
     Lock,
+    Spotlight,
+    Window(u64),
     Row(u64),
     Notifications,
     Pause(Pausing),
@@ -81,6 +88,8 @@ impl Pick {
             Pick::Account => "account".into(),
             Pick::Settings => "settings".into(),
             Pick::Lock => "lock".into(),
+            Pick::Spotlight => "spotlight".into(),
+            Pick::Window(key) => format!("window/{key}"),
             Pick::Row(row) => format!("row/{row}"),
             Pick::Notifications => "notifications".into(),
             Pick::Pause(pausing) => format!("pause/{}", pausing.word()),
@@ -96,6 +105,8 @@ impl Pick {
             "account" => Some(Pick::Account),
             "settings" => Some(Pick::Settings),
             "lock" => Some(Pick::Lock),
+            "spotlight" => Some(Pick::Spotlight),
+            "window" => rest.parse().ok().map(Pick::Window),
             "notifications" => Some(Pick::Notifications),
             "switch" => Some(Pick::Switch(rest.to_owned())),
             "row" => rest.parse().ok().map(Pick::Row),
@@ -163,6 +174,8 @@ pub(crate) struct Seen<'a> {
     pub(crate) paused_until: u64,
     pub(crate) now: i64,
     pub(crate) named: bool,
+    pub(crate) headless: bool,
+    pub(crate) windows: &'a [(u64, String)],
 }
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -196,10 +209,16 @@ impl Snapshot {
         let mut items = vec![you(seen, &place), Item::Line];
         items.extend(needs_you(seen));
         items.extend(unread(seen));
-        items.push(Item::Row(Row {
-            key: "o",
-            ..row("Open Ducktape", Pick::Open)
-        }));
+        match seen.headless {
+            true => {
+                items.push(Item::Row(row("Open…", Pick::Spotlight)));
+                items.push(open_windows(seen.windows));
+            }
+            false => items.push(Item::Row(Row {
+                key: "o",
+                ..row("Open Ducktape", Pick::Open)
+            })),
+        }
         items.push(do_not_disturb(seen.paused_until, now));
         items.push(Item::Line);
         items.push(Item::Row(Row {
@@ -348,6 +367,26 @@ fn unread(seen: &Seen) -> Vec<Item> {
     items
 }
 
+fn open_windows(listed: &[(u64, String)]) -> Item {
+    let mut items: Vec<Item> = listed
+        .iter()
+        .map(|(key, label)| Item::Row(row(clip(label), Pick::Window(*key))))
+        .collect();
+    if items.is_empty() {
+        items.push(Item::Row(Row {
+            label: "No windows open".into(),
+            ..Row::default()
+        }));
+    }
+    Item::Menu(
+        Row {
+            label: "Windows".into(),
+            ..Row::default()
+        },
+        items,
+    )
+}
+
 fn do_not_disturb(paused_until: u64, now: u64) -> Item {
     let off = paused_until <= now;
     let always = paused_until == u64::MAX;
@@ -392,6 +431,8 @@ pub(crate) fn picked(pick: Pick, tray: &Entity<Tray>, windows: &Entity<Windows>,
         Pick::Account => windows.update(cx, |windows, cx| windows.show_account(cx)),
         Pick::Settings => windows.update(cx, |windows, cx| windows.open_settings(None, cx)),
         Pick::Lock => net.account.update(cx, |account, cx| account.lock(cx)),
+        Pick::Spotlight => windows.update(cx, |windows, cx| windows.show_spotlight(cx)),
+        Pick::Window(key) => windows.update(cx, |windows, cx| windows.raise(WindowKey(key), cx)),
         Pick::Notifications => windows.update(cx, |windows, cx| windows.show_notifications(cx)),
         Pick::Row(id) => {
             let entry = net
@@ -412,10 +453,19 @@ pub struct Tray {
     snapshot: Option<Snapshot>,
     #[cfg(target_os = "macos")]
     native: Option<native::StatusItem>,
+    #[cfg(target_os = "linux")]
+    linux: linux::StatusItem,
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    shortcut: Option<shortcut::Shortcut>,
+    #[cfg(target_os = "macos")]
+    docked: Option<bool>,
     net: Net,
+    windows: Entity<Windows>,
+    prefs: Entity<Slice<Prefs>>,
     named: bool,
     _follows: [Subscription; 4],
     _windows: Subscription,
+    _prefs: Subscription,
 }
 
 fn follows(net: &Net, cx: &mut Context<Tray>) -> [Subscription; 4] {
@@ -430,6 +480,16 @@ fn follows(net: &Net, cx: &mut Context<Tray>) -> [Subscription; 4] {
 pub(crate) fn init(app: &Entities, cx: &mut App) -> (Entity<Tray>, UnboundedReceiver<String>) {
     let (send, receive) = unbounded();
     crate::runtime::notify::restore_pause();
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    let shortcut = match shortcut::Shortcut::new(send.clone()) {
+        Ok(shortcut) => Some(shortcut),
+        Err(error) => {
+            tracing::warn!(target:"ducktape::app",reason="shortcut_init_failed",%error,"the Spotlight shortcut is unavailable");
+            None
+        }
+    };
+    #[cfg(target_os = "linux")]
+    let linux = linux::StatusItem::new(send.clone());
     #[cfg(target_os = "macos")]
     let native = match native::StatusItem::new(send) {
         Ok(tray) => Some(tray),
@@ -446,12 +506,21 @@ pub(crate) fn init(app: &Entities, cx: &mut App) -> (Entity<Tray>, UnboundedRece
             snapshot: None,
             #[cfg(target_os = "macos")]
             native,
+            #[cfg(target_os = "linux")]
+            linux,
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            shortcut,
+            #[cfg(target_os = "macos")]
+            docked: None,
             _follows: follows(&net, cx),
             net,
+            windows: app.windows.clone(),
+            prefs: app.prefs.clone(),
             named: !crate::backend::config_is_default(),
             _windows: cx.observe(&app.windows, |tray: &mut Tray, windows, cx| {
                 tray.console_moved(&windows, cx)
             }),
+            _prefs: cx.observe(&app.prefs, |tray: &mut Tray, _, cx| tray.follow(cx)),
         };
         tray.follow(cx);
         tray
@@ -462,11 +531,10 @@ pub(crate) fn init(app: &Entities, cx: &mut App) -> (Entity<Tray>, UnboundedRece
 impl Tray {
     fn console_moved(&mut self, windows: &Entity<Windows>, cx: &mut Context<Self>) {
         let home = windows.read(cx).home().clone();
-        if home == self.net {
-            return;
+        if home != self.net {
+            self._follows = follows(&home, cx);
+            self.net = home;
         }
-        self._follows = follows(&home, cx);
-        self.net = home;
         self.follow(cx);
     }
 
@@ -474,6 +542,9 @@ impl Tray {
         let notifications = self.net.notifications.read(cx);
         let entries = notifications.entries();
         let paused_until = notifications.center().lock().paused_until;
+        let headless =
+            self.prefs.read(cx).get().layout_or_default() == crate::backend::Layout::Headless;
+        let listed = self.windows.read(cx).titled(cx);
         let next = Snapshot::of(&Seen {
             session: self.net.session.read(cx).get(),
             account: self.net.account.read(cx).get(),
@@ -481,8 +552,36 @@ impl Tray {
             paused_until,
             now: crate::runtime::notify::wall(),
             named: self.named,
+            headless,
+            windows: &listed,
         });
         self.sync(next);
+        self.hold_shortcut(headless);
+        #[cfg(target_os = "macos")]
+        self.dock(headless, cx);
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    fn hold_shortcut(&mut self, headless: bool) {
+        let held = self
+            .shortcut
+            .as_mut()
+            .map(|shortcut| shortcut.hold(headless));
+        if let Some(Err(error)) = held {
+            tracing::warn!(target:"ducktape::app",reason="shortcut_failed",%error,"the Spotlight shortcut was not held");
+        }
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    fn hold_shortcut(&mut self, _: bool) {}
+
+    #[cfg(target_os = "macos")]
+    fn dock(&mut self, headless: bool, cx: &App) {
+        let shown = !headless || !self.windows.read(cx).by_window().is_empty();
+        if self.docked != Some(shown) {
+            native::dock(shown);
+            self.docked = Some(shown);
+        }
     }
 
     fn sync(&mut self, next: Snapshot) {
@@ -496,6 +595,8 @@ impl Tray {
             tracing::warn!(target:"ducktape::app",reason="tray_update_failed",%error,"native status item update refused");
             return;
         }
+        #[cfg(target_os = "linux")]
+        self.linux.sync(&next);
         self.snapshot = Some(next);
     }
 }
