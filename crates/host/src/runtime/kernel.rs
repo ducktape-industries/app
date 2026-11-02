@@ -66,7 +66,7 @@ pub(super) mod socket;
 #[cfg(feature = "call")]
 #[cfg_attr(feature = "browser", path = "kernel/voice_page.rs")]
 pub(super) mod voice;
-pub use node::{Answered, artifact};
+pub use node::{Answered, artifact, put_bytes};
 #[cfg(feature = "ui")]
 pub(crate) use node::{Writes, writes};
 mod replies;

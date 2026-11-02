@@ -4,7 +4,7 @@
 
 use std::future::Future;
 
-use super::{Account, Screen, Session, Slice, spawn_on_runtime};
+use super::{Account, Link, Screen, Session, SessionState, Slice, spawn_on_runtime};
 use crate::backend::founding::{self, Mine, Plan};
 use gpui_kit::{App, Context, Entity, Subscription, Task};
 use noded_client::wire::{
@@ -13,7 +13,6 @@ use noded_client::wire::{
 
 pub const OFFERED: [(&str, &str); 2] = [("anthropic", "Claude"), ("openai", "ChatGPT")];
 pub const HARNESS: &str = "harness";
-const TEAM: [&str; 3] = ["chief", "tech", "reviewer"];
 pub const OPTIONAL: [(&str, &str, &str); 9] = [
     (HARNESS, "Agents", "runs agents and their turns"),
     (
@@ -250,7 +249,6 @@ pub struct Founding {
     session: Entity<Session>,
     account: Entity<Account>,
     code: Option<node_seal::SetupCode>,
-    team: Option<Vec<(String, u64)>>,
     chosen: Option<(String, u64)>,
     serving: Vec<String>,
     pending: Option<Work>,
@@ -264,6 +262,7 @@ pub struct Founding {
     keeping: Option<Task<()>>,
     sharing: Option<Task<()>>,
     _account: Subscription,
+    _session: Subscription,
 }
 
 impl Founding {
@@ -276,13 +275,15 @@ impl Founding {
         let observing = cx.observe(&account, |this, account, cx| {
             this.account_moved(&account, cx)
         });
+        let hearing = cx.observe(&session, |this, session, cx| {
+            this.session_moved(&session, cx)
+        });
         Self {
             state: FoundingState::default(),
             screen,
             session,
             account,
             code: None,
-            team: None,
             chosen: None,
             serving: Vec::new(),
             pending: None,
@@ -296,6 +297,7 @@ impl Founding {
             keeping: None,
             sharing: None,
             _account: observing,
+            _session: hearing,
         }
     }
 
@@ -543,7 +545,6 @@ impl Founding {
         match answer {
             Ok(SetupAnswer::Founded { node, seal }) => {
                 self.code = None;
-                self.team = None;
                 self.chosen = None;
                 self.pending = Some(Work::Account);
                 self.serving = self.state.signed_services();
@@ -704,17 +705,14 @@ impl Founding {
             (Start::Team, Some(model)) => Some((model.provider.clone(), model.id.clone())),
             _ => None,
         };
-        let folder = folder.trim().to_owned();
-        let Some((provider, model)) = team.clone().filter(|_| state.local) else {
+        let (folder, local) = (folder.trim().to_owned(), state.local);
+        let Some((provider, model)) = team else {
             self.listing = None;
             self.edit(|state| state.asking = false, cx);
             self.account.update(cx, |account, cx| account.show_desk(cx));
-            if let Some((provider, model)) = team {
-                open(format!("team/{provider}/{model}"), cx);
-            }
             return;
         };
-        if folder.is_empty() {
+        if local && folder.is_empty() {
             return self.fail("Name the folder the agents work in.", cx);
         }
         let manager = match self.account.read(cx).get().account {
@@ -725,43 +723,39 @@ impl Founding {
             let account = self.account.read(cx);
             (account.client(), account.network().to_owned())
         };
-        let (node, made) = (self.state.node.clone(), self.team.clone());
+        let node = self.state.node.clone();
         let job = async move {
-            let team = match made {
-                Some(team) => team,
-                None => match founding::create_agents(&client, &network, &TEAM).await {
-                    Ok(team) => team,
-                    Err(error) => return (None, Err(error)),
-                },
-            };
-            let agents = team.iter().map(|(_, account)| *account).collect();
-            let ask = AccountsAsk::LocalTools {
-                dir: Some(folder),
-                manager,
-                agents,
-            };
-            let served = async move {
+            let team = founding::team_accounts(&client, &network, manager).await?;
+            if local {
+                let agents = team.iter().map(|(_, account)| *account).collect();
+                let ask = AccountsAsk::LocalTools {
+                    dir: Some(folder),
+                    manager,
+                    agents,
+                };
                 let service = match founding::accounts(&client, &network, None, ask).await? {
                     AccountsAnswer::LocalTools {
                         service: Some(service),
                     } => service,
                     other => return Err(format!("the node answered {other:?}")),
                 };
-                founding::serve(&client, &network, &service, &node).await
+                founding::serve(&client, &network, &service, &node).await?;
+            }
+            let put = |blobs: Vec<(String, Vec<u8>)>| {
+                crate::runtime::put_bytes(client.clone(), network.clone(), blobs)
             };
-            (Some(team), served.await)
+            let model = (provider.as_str(), model.as_str());
+            founding::configure_team(&client, &network, manager, &team, model, local, put).await?;
+            Ok(team)
         };
         self.begin(cx);
         self.call = Some(spawn_on_runtime(
             cx,
             job,
-            move |this, (team, served), cx| {
+            move |this, set_up: Result<Vec<(String, u64)>, String>, cx| {
                 this.call = None;
-                if team.is_some() {
-                    this.team = team;
-                }
-                match served {
-                    Ok(()) => {
+                match set_up {
+                    Ok(team) => {
                         this.listing = None;
                         this.edit(
                             |state| {
@@ -771,18 +765,40 @@ impl Founding {
                             cx,
                         );
                         this.account.update(cx, |account, cx| account.show_desk(cx));
-                        let named: Vec<String> = (this.team.iter().flatten())
-                            .map(|(name, account)| format!("{name}={account}"))
-                            .collect();
-                        open(
-                            format!("team-local/{}/{provider}/{model}", named.join(",")),
-                            cx,
-                        );
+                        if let Some((_, first)) = team.first() {
+                            open(first.to_string(), cx);
+                        }
                     }
                     Err(error) => this.fail(error, cx),
                 }
             },
         ));
+    }
+
+    fn session_moved(&mut self, session: &Entity<Session>, cx: &mut Context<Self>) {
+        if self.pending != Some(Work::Account) {
+            return;
+        }
+        let unreached = unreached(session.read(cx).get());
+        self.edit(
+            |state| {
+                let Some(step) = state.steps.get_mut(ACCOUNT_STEP) else {
+                    return;
+                };
+                match unreached {
+                    Some(error) => {
+                        step.progress = Progress::Failed;
+                        state.error = error;
+                    }
+                    None if step.progress == Progress::Failed => {
+                        step.progress = Progress::Running;
+                        state.error.clear();
+                    }
+                    None => {}
+                }
+            },
+            cx,
+        );
     }
 
     fn account_moved(&mut self, account: &Entity<Account>, cx: &mut Context<Self>) {
@@ -893,11 +909,21 @@ impl Founding {
     }
 
     pub fn retry(&mut self, cx: &mut Context<Self>) {
-        let Some(work) = self.pending.filter(|work| *work != Work::Account) else {
-            return;
-        };
-        if self.call.is_none() {
-            self.work(work, cx);
+        match self.pending {
+            Some(Work::Account) => {
+                let session = self.session.read(cx).get();
+                let stopped = session.connected && matches!(session.link, Link::Disconnected(_));
+                let unreached = !session.connected && !session.connecting;
+                if stopped {
+                    self.session.update(cx, |session, cx| session.poll_now(cx));
+                } else if unreached {
+                    let endpoint = self.state.endpoint.clone();
+                    self.session
+                        .update(cx, |session, cx| session.connect(endpoint, cx));
+                }
+            }
+            Some(work) if self.call.is_none() => self.work(work, cx),
+            _ => {}
         }
     }
 
@@ -1449,6 +1475,21 @@ async fn offered_by(
     }
 }
 
+fn unreached(session: &SessionState) -> Option<String> {
+    match &session.link {
+        Link::Disconnected(why) => Some(format!("Your node can't be reached: {why}.")),
+        Link::Reconnecting => {
+            Some("Your node stopped answering. ducktape keeps reaching for it.".to_owned())
+        }
+        Link::Connected
+            if !session.connected && !session.connecting && !session.error.is_empty() =>
+        {
+            Some(session.error.clone())
+        }
+        Link::Connected => None,
+    }
+}
+
 fn step(title: &str, caption: String, progress: Progress) -> Step {
     Step {
         title: title.to_owned(),
@@ -1466,7 +1507,44 @@ fn now_ms() -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::Work;
+    use super::{Link, SessionState, Work, unreached};
+
+    #[test]
+    fn setting_up_says_when_the_node_cannot_be_reached() {
+        let answering = SessionState {
+            connected: true,
+            ..SessionState::default()
+        };
+        assert_eq!(unreached(&answering), None);
+        let reaching = SessionState {
+            connecting: true,
+            ..SessionState::default()
+        };
+        assert_eq!(unreached(&reaching), None);
+        let refused = SessionState {
+            error: "127.0.0.1:8545 refused the connection".into(),
+            ..SessionState::default()
+        };
+        assert_eq!(
+            unreached(&refused).as_deref(),
+            Some("127.0.0.1:8545 refused the connection")
+        );
+        let stopped = SessionState {
+            connected: true,
+            link: Link::Reconnecting,
+            ..SessionState::default()
+        };
+        assert!(unreached(&stopped).is_some());
+        let gone = SessionState {
+            connected: true,
+            link: Link::Disconnected("it stopped answering".into()),
+            ..SessionState::default()
+        };
+        assert_eq!(
+            unreached(&gone).as_deref(),
+            Some("Your node can't be reached: it stopped answering.")
+        );
+    }
 
     #[test]
     fn asking_reads_on_each_harness_write_and_ends_once_every_service_could_expire() {

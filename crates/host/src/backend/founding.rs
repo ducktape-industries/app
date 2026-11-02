@@ -11,10 +11,16 @@ use noded_client::wire::{
 use noded_client::{Error, Signer};
 use serde_json::{Value, json};
 
+use harness::team;
+
+use super::guide::{hex, unhex};
 use super::{RpcClient, edit_prefs, read_prefs, rpc_client, seated_frame, seated_signer, views};
 
 const MODELS_PAGE: u64 = 100;
 const MODEL_NODES: &str = "model_nodes";
+const OWNERSHIP: &str = "ownership";
+const PAGE: u64 = 100;
+const CHUNK: usize = 1 << 20;
 #[cfg(not(target_arch = "wasm32"))]
 const HEAD_BYTES: usize = 16 * 1024;
 #[cfg(not(target_arch = "wasm32"))]
@@ -333,25 +339,244 @@ async fn interface(
         .map_err(|why| unsent(format!("{program}'s interface does not read: {why}")))
 }
 
-pub async fn create_agents(
+pub async fn team_accounts(
     client: &RpcClient,
     network: &str,
-    names: &[&str],
+    manager: u64,
 ) -> Result<Vec<(String, u64)>, String> {
     let identity = client
         .bound(abi::role::IDENTITY)
         .await
         .map_err(|error| error.to_string())?;
-    let mut made = Vec::new();
-    for name in names {
-        let op = json!({"create_agent": {"name": name}});
-        let output = applied(client, network, &identity, op)
+    let mut held = Vec::new();
+    let mut after = Value::Null;
+    loop {
+        let page = json!({"after": after, "limit": PAGE});
+        let query = json!({"managed": {"by": manager, "page": page}});
+        let reply = queried(client, network, &identity, query)
             .await
             .map_err(|refusal| refusal.sentence)?;
-        let account: u64 = abi::decode(&output).map_err(|refusal| refusal.sentence)?;
-        made.push((name.to_string(), account));
+        held.extend(live_agents(&reply));
+        match reply.pointer("/accounts/next") {
+            Some(next) if !next.is_null() => after = next.clone(),
+            _ => break,
+        }
     }
-    Ok(made)
+    let mut team = Vec::new();
+    for name in team_names() {
+        let account = match held.iter().find(|(held, _)| held == name) {
+            Some((_, account)) => *account,
+            None => {
+                let op = json!({"create_agent": {"name": name}});
+                let output = applied(client, network, &identity, op)
+                    .await
+                    .map_err(|refusal| refusal.sentence)?;
+                abi::decode(&output).map_err(|refusal| refusal.sentence)?
+            }
+        };
+        team.push((name.to_owned(), account));
+    }
+    Ok(team)
+}
+
+pub fn live_agents(managed: &Value) -> Vec<(String, u64)> {
+    let items = managed.pointer("/accounts/items").and_then(Value::as_array);
+    let live = |account: &Value| {
+        let life = account.pointer("/control/program/life")?;
+        if *life == "revoked" {
+            return None;
+        }
+        let name = account.pointer("/card/name")?.as_str()?.to_owned();
+        Some((name, account.get("number")?.as_u64()?))
+    };
+    items.into_iter().flatten().filter_map(live).collect()
+}
+
+fn team_names() -> Vec<&'static str> {
+    team::MEMBERS.iter().map(|(name, _)| *name).collect()
+}
+
+pub fn team_files(
+    members: &[(String, u64)],
+    provider: &str,
+    model: &str,
+    local: bool,
+) -> Vec<(String, Vec<u8>)> {
+    let mut wanted = Vec::new();
+    for (name, _) in members {
+        let Some((_, prompt)) = team::MEMBERS.iter().find(|(member, _)| *member == name) else {
+            continue;
+        };
+        let configuration = team::configuration(prompt, provider, model);
+        wanted.push((team::path(name), configuration.into_bytes()));
+        if local {
+            for (tool, text) in team::LOCAL_TOOLS {
+                wanted.push((team::tool_path(name, tool), text.as_bytes().to_vec()));
+            }
+        }
+    }
+    wanted
+}
+
+pub fn put_change(path: &str, size: usize, chunks: &[[u8; 32]]) -> Value {
+    let chunks: Vec<Value> = (chunks.iter())
+        .map(|id| json!({"sha256": hex(id)}))
+        .collect();
+    let content = json!({"chunks": {"size": size, "chunks": chunks}});
+    json!({"put": {"path": path, "exec": false, "meta": [], "content": content}})
+}
+
+pub fn owner_only(policies: &Value) -> Option<u64> {
+    let items = policies.pointer("/policies/items")?.as_array()?;
+    let live_owner_only = |policy: &&Value| {
+        policy.get("write") == Some(&json!("owner"))
+            && policy.get("retired") == Some(&json!(false))
+            && policy.get("switched_to").is_none_or(Value::is_null)
+    };
+    items.iter().find(live_owner_only)?.get("id")?.as_u64()
+}
+
+pub async fn configure_team<Put, Held>(
+    client: &RpcClient,
+    network: &str,
+    manager: u64,
+    members: &[(String, u64)],
+    (provider, model): (&str, &str),
+    local: bool,
+    put: Put,
+) -> Result<(), String>
+where
+    Put: FnOnce(Vec<(String, Vec<u8>)>) -> Held,
+    Held: std::future::Future<Output = Result<Vec<[u8; 32]>, String>>,
+{
+    let sentence = |refusal: abi::Refusal| refusal.sentence;
+    let wanted = team_files(members, provider, model, local);
+    write_files(client, network, &wanted, put).await?;
+    let identity = client
+        .bound(abi::role::IDENTITY)
+        .await
+        .map_err(|error| error.to_string())?;
+    let roles = client
+        .status()
+        .await
+        .map_err(|error| error.to_string())?
+        .roles;
+    let access = roles.bound(abi::role::ACCESS).ok().cloned();
+    let policy = owner_only_policy(client, network, manager).await?;
+    for (name, account) in members {
+        let path = team::path(name);
+        if let Some(access) = &access {
+            let list = json!({"set": {"program": files::PROGRAM, "key": path, "list": "owner"}});
+            sent(client, network, access, list)
+                .await
+                .map_err(sentence)?;
+        }
+        let guarded = json!({"guarded": {"path": path}});
+        let guarded = queried(client, network, files::PROGRAM, guarded)
+            .await
+            .map_err(sentence)?;
+        if guarded.get("guarded").and_then(Value::as_str) != Some(path.as_str()) {
+            let guard = json!({"guard": {"path": path}});
+            sent(client, network, files::PROGRAM, guard)
+                .await
+                .map_err(sentence)?;
+        }
+        let key = hex(&files::guard_key(&path));
+        let relink = json!({"relink": {"program": files::PROGRAM, "key": key, "policy": policy}});
+        sent(client, network, OWNERSHIP, relink)
+            .await
+            .map_err(sentence)?;
+        let script = json!({"calls": harness::PROGRAM, "config": path});
+        let script = json!({"set_script": {"account": account, "script": script}});
+        sent(client, network, &identity, script)
+            .await
+            .map_err(sentence)?;
+        let answers = json!({"set_ownership": {"account": account, "ownership": "owner"}});
+        sent(client, network, &identity, answers)
+            .await
+            .map_err(sentence)?;
+    }
+    Ok(())
+}
+
+async fn write_files<Put, Held>(
+    client: &RpcClient,
+    network: &str,
+    wanted: &[(String, Vec<u8>)],
+    put: Put,
+) -> Result<(), String>
+where
+    Put: FnOnce(Vec<(String, Vec<u8>)>) -> Held,
+    Held: std::future::Future<Output = Result<Vec<[u8; 32]>, String>>,
+{
+    let sentence = |refusal: abi::Refusal| refusal.sentence;
+    let (mut first, mut base, mut writes) = (None, None, Vec::new());
+    for (path, bytes) in wanted {
+        let stat = json!({"stat": {"at": null, "path": path}});
+        let stat = queried(client, network, files::PROGRAM, stat)
+            .await
+            .map_err(sentence)?;
+        first = first.or_else(|| stat.pointer("/stat/snapshot").cloned());
+        if stat.pointer("/stat/entry").is_none_or(Value::is_null) {
+            writes.push((path, bytes));
+            continue;
+        }
+        let len = bytes.len() as u64 + 1;
+        let read = json!({"read": {"at": null, "path": path, "offset": 0, "len": len}});
+        let read = queried(client, network, files::PROGRAM, read)
+            .await
+            .map_err(sentence)?;
+        let held = (read.pointer("/contents/bytes"))
+            .and_then(Value::as_str)
+            .and_then(unhex);
+        if held.as_deref() != Some(bytes.as_slice()) {
+            base = first.clone();
+            writes.push((path, bytes));
+        }
+    }
+    if writes.is_empty() {
+        return Ok(());
+    }
+    let (mut blobs, mut spans) = (Vec::new(), Vec::new());
+    for (_, bytes) in &writes {
+        let start = blobs.len();
+        blobs.extend((bytes.chunks(CHUNK)).map(|chunk| ("chunk".to_owned(), chunk.to_vec())));
+        spans.push(start..blobs.len());
+    }
+    let ids = put(blobs).await?;
+    let mut changes = Vec::new();
+    for ((path, bytes), span) in writes.iter().zip(spans) {
+        let chunks = (ids.get(span)).ok_or("the upload answered fewer blobs than it was given")?;
+        changes.push(put_change(path, bytes.len(), chunks));
+    }
+    let commit =
+        json!({"commit": {"base": base, "message": "Set up the team", "changes": changes}});
+    sent(client, network, files::PROGRAM, commit)
+        .await
+        .map_err(sentence)
+}
+
+async fn owner_only_policy(client: &RpcClient, network: &str, manager: u64) -> Result<u64, String> {
+    let mut after = Value::Null;
+    loop {
+        let page = json!({"after": after, "limit": PAGE});
+        let query = json!({"policies": {"owner": {"account": manager}, "page": page}});
+        let reply = queried(client, network, OWNERSHIP, query)
+            .await
+            .map_err(|refusal| refusal.sentence)?;
+        if let Some(policy) = owner_only(&reply) {
+            return Ok(policy);
+        }
+        match reply.pointer("/policies/next") {
+            Some(next) if !next.is_null() => after = next.clone(),
+            _ => break,
+        }
+    }
+    let create = json!({"create": {"name": "Only me", "write": "owner"}});
+    let output = applied(client, network, OWNERSHIP, create)
+        .await
+        .map_err(|refusal| refusal.sentence)?;
+    abi::decode(&output).map_err(|refusal| refusal.sentence)
 }
 
 async fn sent(
@@ -523,6 +748,71 @@ pub fn login_facts(plan: Plan, name: &str, service: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_team_reuses_the_managers_live_agents_by_name() {
+        let agent = |number: u64, name: &str, life: Value| {
+            let control = json!({"program": {"category": "agent", "life": life, "manager": 20, "script": null}});
+            json!({"number": number, "card": {"name": name, "bio": null, "avatar": null, "updated_at": 0}, "control": control})
+        };
+        let items = [
+            agent(21, "chief", json!({"active": {"keys": []}})),
+            agent(22, "tech", json!("revoked")),
+            agent(23, "reviewer", json!({"suspended": {"keys": []}})),
+        ];
+        let managed = json!({"accounts": {"height": 9, "next": null, "items": items}});
+        assert_eq!(
+            live_agents(&managed),
+            [("chief".to_owned(), 21), ("reviewer".to_owned(), 23)]
+        );
+    }
+
+    #[test]
+    fn each_member_gets_its_configuration_and_on_this_computer_its_tools() {
+        let members = vec![
+            ("chief".to_owned(), 21),
+            ("tech".to_owned(), 22),
+            ("stranger".to_owned(), 30),
+        ];
+        let away = team_files(&members, "anthropic", "claude-opus-5", false);
+        let paths: Vec<&str> = away.iter().map(|(path, _)| path.as_str()).collect();
+        assert_eq!(
+            paths,
+            [
+                "/shared/agents/chief/agent.md",
+                "/shared/agents/tech/agent.md"
+            ]
+        );
+        let (_, chief) = team::MEMBERS[0];
+        let configured = team::configuration(chief, "anthropic", "claude-opus-5");
+        assert_eq!(away[0].1, configured.into_bytes());
+        let here = team_files(&members, "anthropic", "claude-opus-5", true);
+        assert_eq!(here.len(), 2 * (1 + team::LOCAL_TOOLS.len()));
+        assert!(
+            here.iter()
+                .any(|(path, _)| path == "/home/tech/tools/bash.toml")
+        );
+        assert_eq!(team_names(), ["chief", "tech", "reviewer"]);
+    }
+
+    #[test]
+    fn a_file_is_put_as_its_chunks_and_the_live_owner_only_policy_is_reused() {
+        let put = put_change("/shared/agents/chief/agent.md", 5, &[[0xab; 32]]);
+        let chunks = json!({"size": 5, "chunks": [{"sha256": "ab".repeat(32)}]});
+        let expected = json!({"put": {"path": "/shared/agents/chief/agent.md", "exec": false, "meta": [], "content": {"chunks": chunks}}});
+        assert_eq!(put, expected);
+        let policy = |id: u64, retired: bool, switched_to: Option<u64>, write: Value| json!({"id": id, "name": "p", "owner": {"account": 20}, "retired": retired, "switched_to": switched_to, "write": write});
+        let items = [
+            policy(1, false, None, json!({"listed": [{"account": 17}]})),
+            policy(2, true, None, json!("owner")),
+            policy(3, false, Some(4), json!("owner")),
+            policy(4, false, None, json!("owner")),
+        ];
+        let policies = json!({"policies": {"height": 9, "next": null, "items": items}});
+        assert_eq!(owner_only(&policies), Some(4));
+        let none = json!({"policies": {"height": 9, "next": null, "items": []}});
+        assert_eq!(owner_only(&none), None);
+    }
 
     #[test]
     fn a_secret_sealed_for_the_node_opens_only_with_its_seal_key() {

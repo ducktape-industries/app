@@ -1627,6 +1627,33 @@ pub(super) async fn put(
     ))
 }
 
+pub async fn put_bytes(
+    client: RpcClient,
+    network: String,
+    blobs: Vec<(String, Vec<u8>)>,
+) -> Result<Vec<[u8; 32]>, String> {
+    let node = Node {
+        client,
+        network,
+        on: super::super::roster::On::default(),
+    };
+    let blobs = (blobs.into_iter())
+        .map(|(kind, bytes)| Blob {
+            kind,
+            body: Body::Bytes(bytes),
+        })
+        .collect();
+    let held = put(node, blobs, |_| {})
+        .await
+        .map_err(|refusal| refusal.message)?;
+    match methods::decode(&held)? {
+        methods::Putting::Held(ids) => Ok(ids),
+        methods::Putting::Sent(bytes) => Err(format!(
+            "the upload answered {bytes} bytes sent where it holds the blobs"
+        )),
+    }
+}
+
 async fn lapsed(
     node: &Node,
     blocks: &mut (impl futures::Stream<Item = noded_client::Result<noded::Change>> + Unpin),
