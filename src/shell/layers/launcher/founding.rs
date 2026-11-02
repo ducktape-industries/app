@@ -21,6 +21,11 @@ const SIGNS: [(ModelKind, &str); 4] = [
     (ModelKind::Local, "Add a local server"),
 ];
 
+fn harness_link(chain: &str, route: &str) -> Option<String> {
+    let tail: Vec<&str> = route.split('/').collect();
+    ducklink::mint(chain, HARNESS, &tail)
+}
+
 struct Typed {
     key: &'static str,
     label: &'static str,
@@ -792,8 +797,7 @@ impl LauncherLayer {
                 let (windows, session) = (windows.clone(), session.clone());
                 let open = move |route: String, cx: &mut App| {
                     let chain = session.read(cx).get().chain.clone();
-                    let tail: Vec<&str> = route.splitn(3, '/').collect();
-                    if let Some(link) = ducklink::mint(&chain, HARNESS, &tail) {
+                    if let Some(link) = harness_link(&chain, &route) {
                         windows.update(cx, |windows, cx| windows.open_link(&link, None, cx));
                     }
                 };
@@ -993,5 +997,24 @@ impl LauncherLayer {
             window,
             cx,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_local_team_route_mints_a_link_that_reads_back_as_the_route() {
+        let route = "team-local/chief=21,tech=22,reviewer=23/anthropic/claude-opus-5";
+        let link = super::harness_link("halving#9a3b4797", route).expect("a link");
+        let parsed = ducklink::Link::parse(&link).expect("it parses");
+        assert_eq!(parsed.tail.join("/"), route);
+    }
+
+    #[test]
+    fn a_model_named_with_a_slash_keeps_it() {
+        let route = "team/local/org/model";
+        let link = super::harness_link("halving#9a3b4797", route).expect("a link");
+        let parsed = ducklink::Link::parse(&link).expect("it parses");
+        assert_eq!(parsed.tail.join("/"), route);
     }
 }
