@@ -239,6 +239,7 @@ gpui-base = { git = "duck://duckpond-725bcad1/forge/gpui-pre", rev = "28486afb2a
 gpui-pre-web = { git = "duck://duckpond-725bcad1/forge/gpui-pre", rev = "28486afb2ab752fa3a21454143e40eb905d308a4" }
 gpui-pre-linux = { git = "duck://duckpond-725bcad1/forge/gpui-pre", rev = "28486afb2ab752fa3a21454143e40eb905d308a4" }
 gpui-pre-macos = { path = "vendor/gpui-macos" }
+gpui-pre-apple = { path = "vendor/gpui-apple" }
 # the X11 input-method client gpui-pre-linux uses, vendored in the fork: it decodes
 # Hangul and Chinese from ibus and drops (does not panic on) text it cannot decode
 zed-xim = { git = "duck://duckpond-725bcad1/forge/gpui-pre", rev = "28486afb2ab752fa3a21454143e40eb905d308a4" }

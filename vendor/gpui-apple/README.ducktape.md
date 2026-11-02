@@ -1,0 +1,34 @@
+# gpui-pre-apple, ours
+
+gpui-pre-apple 0.3.10 as published (zed's `gpui_apple` at zed@08cbb88): the Metal renderer, atlas
+and text system that `vendor/gpui-macos` and `vendor/gpui-ios` draw with.
+
+It keeps the published package name and version, and the app's `[patch.crates-io]` puts it in place
+of the published crate, so both platforms build on this one copy.
+
+Source: https://static.crates.io/crates/gpui-pre-apple/gpui-pre-apple-0.3.10.crate
+Archive SHA-256: `e97cd068d8134b4e073321b946491760aa1e4511e486084a92e73b9174bff78a` (the checksum
+the app's `Cargo.lock` held for it).
+The commit that adds this directory is the unpacked archive exactly; every change after it is ours.
+Published sources and the Apache-2.0 license retained.
+
+## Changes
+
+- **Manifest.** `publish = false` and the description; name and version stay the published ones
+  (the patch needs both). The published `Cargo.lock` is dropped: this crate resolves in the app's
+  lock.
+- **Path rasterization texture sized to the paths.** The published renderer keeps one
+  window-sized texture for rasterizing paths (canvas drawings, charts) and allocates it at every
+  drawable resize, so a window that drew one small path held a whole window's pixels in GPU memory.
+  `reserve_path_intermediate_textures` sizes it, each frame, to the region the frame's paths cover
+  (grown only when a frame needs more, dropped on a frame without paths and on a resize); paths are
+  rasterized offset by that region's origin, and `path_sprite_vertex` samples it there
+  (`SpriteInputIndex_AtlasTextureSize` carries the region).
+
+`vendor/` is outside the app's workspace.
+
+## On a gpui-pre bump
+
+Replace this directory with the new published archive (one commit, the archive as is), record its
+SHA-256 here, then re-apply the changes above (one commit), dropping each the new release already
+does.
