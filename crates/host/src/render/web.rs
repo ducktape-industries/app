@@ -366,6 +366,7 @@ fn open(
             handler,
             socket: heard.socket,
             event,
+            at_micros: host_clock_micros(rt::time::Instant::now()),
         });
     });
     let leave = cx.subscribe(&page, |_, _, leave: &ducktape_web::Leave, cx| {
