@@ -381,7 +381,12 @@ fn run(network: &Network, config: &Config, data: &Path) -> Result<(), String> {
                             http.clone(),
                         )
                         .with_desks(desks.clone())
-                        .with_web(web.clone()),
+                        .with_web(web.clone())
+                        .kept_at(
+                            home.join("accounts")
+                                .join(account.to_string())
+                                .join("shown.json"),
+                        ),
                     )
                 })
                 .clone();

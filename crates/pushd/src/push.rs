@@ -58,7 +58,7 @@ use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use ducktape_host::contract::Banners;
-use ducktape_host::runtime::notify::{Click, Notice, NoticeKind, SOUND};
+use ducktape_host::runtime::notify::{Click, Notice, NoticeAnswer, NoticeKind, SOUND};
 use ring::signature::{self, EcdsaKeyPair, RsaKeyPair};
 
 use crate::Log;
@@ -394,21 +394,66 @@ pub struct Push {
     pub desks: Arc<Desks>,
     standing: Mutex<HashMap<String, u64>>,
     waiting_on_you: Mutex<WaitingOnYou>,
+    kept: Mutex<Option<PathBuf>>,
 }
 
 /// The account's standing notices that need it, in the order they came: what its Live Activity
 /// counts and shows the oldest of.
-#[derive(Default)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 struct WaitingOnYou {
-    notices: HashMap<String, (u64, Notice)>,
+    notices: HashMap<String, (u64, Waiting)>,
     came: u64,
+}
+
+/// One notice the Live Activity shows, as much of it as the activity draws.
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+struct Waiting {
+    title: String,
+    body: String,
+    link: String,
+    program: String,
+    tag: String,
+    answers: Vec<NoticeAnswer>,
+}
+
+impl Waiting {
+    fn of(notice: &Notice) -> Self {
+        Self {
+            title: notice.title.clone(),
+            body: notice.body.clone(),
+            link: notice.link.clone(),
+            program: notice.program.clone(),
+            tag: notice.tag.clone(),
+            answers: notice.answers.clone(),
+        }
+    }
+
+    fn notice(&self) -> Notice {
+        Notice {
+            title: self.title.clone(),
+            body: self.body.clone(),
+            link: self.link.clone(),
+            program: self.program.clone(),
+            tag: self.tag.clone(),
+            answers: self.answers.clone(),
+            attention: true,
+            ..Notice::default()
+        }
+    }
+}
+
+/// What an account's phones show, kept across a restart: the standing tags and the activity's notices.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct Shown {
+    standing: HashMap<String, u64>,
+    waiting_on_you: WaitingOnYou,
 }
 
 impl WaitingOnYou {
     fn count_and_oldest(&self) -> (usize, Notice) {
         let oldest = (self.notices.values())
             .min_by_key(|(came, _)| *came)
-            .map(|(_, notice)| notice.clone());
+            .map(|(_, waiting)| waiting.notice());
         (self.notices.len(), oldest.unwrap_or_default())
     }
 }
@@ -442,6 +487,7 @@ impl Push {
             desks: Arc::default(),
             standing: Mutex::default(),
             waiting_on_you: Mutex::default(),
+            kept: Mutex::default(),
         }
     }
 
@@ -453,6 +499,48 @@ impl Push {
     /// The channel, sealing to browsers' subscriptions with `web`'s key too.
     pub fn with_web(self, web: Option<Arc<WebPush>>) -> Self {
         Self { web, ..self }
+    }
+
+    pub fn kept_at(self, file: PathBuf) -> Self {
+        let kept: Shown = match std::fs::read(&file) {
+            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|error| {
+                tracing::warn!(target: "pushd", file = %file.display(), %error, "what the phones show is unreadable: starting from none");
+                Shown::default()
+            }),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Shown::default(),
+            Err(error) => {
+                tracing::warn!(target: "pushd", file = %file.display(), %error, "what the phones show is unread: starting from none");
+                Shown::default()
+            }
+        };
+        let now = now();
+        let mut standing = kept.standing;
+        standing.retain(|_, until| *until == 0 || *until > now);
+        Self {
+            standing: Mutex::new(standing),
+            waiting_on_you: Mutex::new(kept.waiting_on_you),
+            kept: Mutex::new(Some(file)),
+            ..self
+        }
+    }
+
+    fn keep(&self) {
+        let file = self
+            .kept
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some(file) = file.as_ref() else {
+            return;
+        };
+        let standing = self.standing().clone();
+        let waiting_on_you = self.waiting_on_you().clone();
+        let kept = Shown {
+            standing,
+            waiting_on_you,
+        };
+        if let Err(error) = written_whole(file, &kept) {
+            tracing::warn!(target: "pushd", account = self.account, file = %file.display(), %error, "what the phones show is not kept");
+        }
     }
 
     fn tokens(&self, kind: &str) -> Vec<(String, String)> {
@@ -566,7 +654,7 @@ impl Push {
             };
             waiting
                 .notices
-                .insert(notice.tag.clone(), (came, notice.clone()));
+                .insert(notice.tag.clone(), (came, Waiting::of(notice)));
             let event = if was_empty { "start" } else { "update" };
             (event, waiting.count_and_oldest())
         };
@@ -576,11 +664,11 @@ impl Push {
         self.send(self.live_activity(event, state, now));
     }
 
-    fn waiting_on_you_went(&self, tag: &str, now: u64) {
+    fn waiting_on_you_went(&self, tag: &str, now: u64) -> bool {
         let (event, state) = {
             let mut waiting = self.waiting_on_you();
             if waiting.notices.remove(tag).is_none() {
-                return;
+                return false;
             }
             let event = if waiting.notices.is_empty() {
                 "end"
@@ -590,6 +678,7 @@ impl Push {
             (event, waiting.count_and_oldest())
         };
         self.send(self.live_activity(event, state, now));
+        true
     }
 
     fn waiting_on_you(&self) -> std::sync::MutexGuard<'_, WaitingOnYou> {
@@ -850,6 +939,24 @@ fn gone(kind: &str, status: u16, body: &str) -> bool {
     }
 }
 
+fn written_whole(file: &std::path::Path, kept: &Shown) -> std::io::Result<()> {
+    use std::io::Write as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+    if let Some(folder) = file.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    let tmp = file.with_extension("json.tmp");
+    let mut written = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(true)
+        .write(true)
+        .mode(0o600)
+        .open(&tmp)?;
+    written.write_all(&serde_json::to_vec(kept)?)?;
+    drop(written);
+    std::fs::rename(&tmp, file)
+}
+
 const MAX_PUSH_PAYLOAD_BYTES: usize = 4096;
 
 /// How long a push service keeps a notice with no `until` for a browser that is away: FCM's
@@ -939,6 +1046,7 @@ impl Banners for Push {
         let needs_the_person = notice.attention && !notice.tag.is_empty();
         if needs_the_person {
             self.waiting_on_you_came(notice, now);
+            self.keep();
         }
         if notice.kind == NoticeKind::Notice && self.desks.paused(self.account, now) {
             tracing::info!(target: "pushd", account = self.account, tag = notice.tag, "held: paused");
@@ -955,6 +1063,7 @@ impl Banners for Push {
         };
         if taken && !notice.tag.is_empty() {
             self.standing().insert(notice.tag.clone(), notice.until);
+            self.keep();
         }
         if taken {
             tracing::info!(target: "pushd", account = self.account, tag = notice.tag, to = "phones", "routed");
@@ -972,7 +1081,11 @@ impl Banners for Push {
         self.desks.withdraw(self.account, tag);
         let until = self.standing().remove(tag);
         let now = now();
-        self.waiting_on_you_went(tag, now);
+        let activity_moved = self.waiting_on_you_went(tag, now);
+        let shown_moved = until.is_some() || activity_moved;
+        if shown_moved {
+            self.keep();
+        }
         if let Some(until) = until.filter(|until| *until == 0 || *until > now) {
             self.send(self.withdrawal(tag, until, now));
         }
@@ -1542,6 +1655,42 @@ mod tests {
             serde_json::from_slice(&ended.expect("the activity ends").body).unwrap();
         assert_eq!(ended["aps"]["event"], "end");
         assert_eq!(ended["aps"]["content-state"]["count"], 0);
+    }
+
+    #[test]
+    fn a_restarted_push_still_ends_the_live_activity_and_withdraws_the_notice() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("2").join("shown.json");
+        let devices = [
+            ("apns", "cd34"),
+            ("activity-start", "ef56"),
+            ("activity", "ab78"),
+        ];
+        let ask = Notice {
+            attention: true,
+            tag: "chat/ask/general/1".into(),
+            title: "ada asks you in #general".into(),
+            body: "Ship it?".into(),
+            ..message(7)
+        };
+        let (before, _) = push(&devices);
+        let before = before.kept_at(file.clone());
+        assert!(before.post(&ask, None));
+        drop(before);
+        let (after, http) = push(&devices);
+        let after = after.kept_at(file);
+        after.withdraw(CHAIN, &ask.tag);
+        let sent = std::mem::take(&mut *http.0.lock().unwrap());
+        let to = |token: &str| {
+            let to = format!("/3/device/{token}");
+            (sent.iter()).find(|request| request.url.ends_with(&to))
+        };
+        let end = to("ab78").expect("the activity is told to end");
+        let end: serde_json::Value = serde_json::from_slice(&end.body).unwrap();
+        assert_eq!(end["aps"]["event"], "end");
+        let withdraw = to("cd34").expect("the notice is withdrawn");
+        let withdraw: serde_json::Value = serde_json::from_slice(&withdraw.body).unwrap();
+        assert_eq!(withdraw["kind"], "withdraw");
     }
 
     #[test]
