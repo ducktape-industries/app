@@ -270,11 +270,15 @@ pub enum Command {
     /// Read the channel's file, manifest and signature ([`crate::layout`]),
     /// verify, answer with `ManifestFetched`.
     Fetch,
-    /// Download the archive ([`crate::layout::archive_name`] of `sha` for
-    /// the host platform) into `releases/<sha>.partial`, resumable by size,
-    /// sha256-checked as it lands; answer with
-    /// `DownloadFinished`/`DownloadFailed`.
-    Download { sha: Sha, size: u64 },
+    /// Download the archive from `url`, the manifest's (else
+    /// [`crate::layout::archive_url`] of `sha` for the host platform), into
+    /// `releases/<sha>.partial`, resumable by size, sha256-checked as it
+    /// lands; answer with `DownloadFinished`/`DownloadFailed`.
+    Download {
+        sha: Sha,
+        size: u64,
+        url: Option<String>,
+    },
     /// sha256 the archive against `sha`, extract into `releases/<sha>/`,
     /// macOS `codesign --verify`; answer with `Verified`/`VerifyRefused`.
     Verify(Sha),

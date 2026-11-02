@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The signer's r2-mirror tool: `r2-mirror.sh <inputs> <out>` uploads a published release to the R2 mirror installed apps read, once publish has recorded and tagged it: the archives, each again under the name that always holds its channel's newest, the download page (download-page.py), and the channel file last of all.
+# The signer's r2-mirror tool: `r2-mirror.sh <inputs> <out>` uploads a published release to the R2 mirror installed apps read, once publish has recorded and tagged it: the archives, the download page (download-page.py), and the channel file last of all.
 # It mirrors only over an older published sequence, and reads the R2 credentials from the keychain (ops/signer/README.md).
 set -euo pipefail
 inputs=${1:?the inputs folder the signer hands over}
@@ -57,11 +57,11 @@ if [[ "$channel" == stable ]]; then other=nightly; fi
 page_tool="$(dirname "$0")/download-page.py"
 channel_name=$(basename "$channel_file")
 curl -fsS "$mirror/$other.json" > "$staged/other.json" 2>/dev/null || : > "$staged/other.json"
-other_links=$(python3 "$page_tool" links "$other" "$staged/other.json")
+other_links=$(python3 "$page_tool" links "$staged/other.json")
 for link in $other_links; do
-  if ! curl -fsI "$mirror/$link" > /dev/null 2>&1; then : > "$staged/other.json"; fi
+  if ! curl -fsI "$link" > /dev/null 2>&1; then : > "$staged/other.json"; fi
 done
-python3 "$page_tool" "$channel" "$staged/$channel_name" "$staged/other.json" "$staged/order" "$staged"
+python3 "$page_tool" "$channel" "$staged/$channel_name" "$staged/other.json" "$staged"
 access_key_id=$(secret r2-access-key-id)
 secret_access_key=$(secret r2-secret-access-key)
 account_id=$(secret r2-account-id)
@@ -77,9 +77,6 @@ while read -r name; do
   esac
   r2 cp "$staged/$name" "s3://$bucket/app/$name" --cache-control "$cache"
 done < <(sed '$d' "$staged/order")
-while read -r name alias; do
-  r2 cp "$staged/$name" "s3://$bucket/app/$alias" --cache-control "public, max-age=60"
-done < "$staged/aliases"
 r2 cp "$staged/index.html" "s3://$bucket/app/index.html" --cache-control "public, max-age=60" --content-type "text/html; charset=utf-8"
 r2 cp "$staged/$channel_name" "s3://$bucket/app/$channel_name" --cache-control "public, max-age=60"
 echo "r2-mirror: $mirror/$channel.json publishes $sequence"

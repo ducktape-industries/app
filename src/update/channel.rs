@@ -316,7 +316,7 @@ pub(super) fn client() -> reqwest::Client {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Job {
     Fetch,
-    Download { sha: Sha, size: u64 },
+    Download { sha: Sha, size: u64, url: String },
     Verify(Sha),
 }
 
@@ -468,7 +468,12 @@ impl Updater {
                     }
                 }
                 Command::Fetch => job = Some(Job::Fetch),
-                Command::Download { sha, size } => job = Some(Job::Download { sha, size }),
+                Command::Download { sha, size, url } => {
+                    let url = url.unwrap_or_else(|| {
+                        layout::archive_url(&self.base, &sha, &Platform::HOST.key())
+                    });
+                    job = Some(Job::Download { sha, size, url });
+                }
                 Command::Verify(sha) => job = Some(Job::Verify(sha)),
                 Command::PinSuccessor(successor) => {
                     let text = serde_json::to_string_pretty(&successor).expect("a key serializes");
@@ -555,8 +560,8 @@ impl Updater {
                     take,
                 })
             }
-            Job::Download { sha, size } => Some(
-                match download(client, &self.base, &self.layout, sha, size).await {
+            Job::Download { sha, size, url } => Some(
+                match download(client, &url, &self.layout, sha, size).await {
                     Ok(()) => Event::DownloadFinished { sha },
                     Err(reason) => Event::DownloadFailed { sha, reason },
                 },
@@ -663,7 +668,7 @@ async fn get_whole(client: &reqwest::Client, url: &str) -> Result<Vec<u8>, Strin
 
 pub(super) async fn download(
     client: &reqwest::Client,
-    base: &str,
+    url: &str,
     layout: &Layout,
     sha: Sha,
     size: u64,
@@ -690,10 +695,6 @@ pub(super) async fn download(
     std::io::copy(&mut file, &mut hasher).map_err(|_| "io")?;
     received(sha, have, size);
     if have < size {
-        let url = format!(
-            "{base}{}",
-            layout::archive_name(&sha, &Platform::HOST.key())
-        );
         let mut request = client.get(url);
         if have > 0 {
             request = request.header(reqwest::header::RANGE, format!("bytes={have}-"));

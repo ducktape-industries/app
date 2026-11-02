@@ -1,7 +1,7 @@
 //! Where a release is published: a public bucket served over HTTPS at
-//! [`BASE_URL`]. Fixed: the publisher writes these names and the app reads
-//! them; a manifest names no location, only content (a sha256 and a size),
-//! and an archive's name is derived from that content and the platform.
+//! [`BASE_URL`]. The publisher names each archive from its content and
+//! platform and signs that url into the channel's manifest; the app
+//! downloads from the url a manifest names, else from this name.
 //!
 //! ```text
 //! https://dl.ducktape.industries/app/stable.json                        a channel's manifest and its signature
@@ -61,6 +61,10 @@ impl Channel {
 /// sha256 and the platform key it runs on ([`crate::Platform::key`]).
 pub fn archive_name(sha: &Sha, platform_key: &str) -> String {
     format!("Ducktape-{sha}-{platform_key}.tar.gz")
+}
+
+pub fn archive_url(base: &str, sha: &Sha, platform_key: &str) -> String {
+    format!("{base}{}", archive_name(sha, platform_key))
 }
 
 #[cfg(test)]

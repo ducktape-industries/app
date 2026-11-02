@@ -90,8 +90,10 @@ provided by views; review the capture before sharing it.
 
 Releases are published to `https://dl.ducktape.industries/app/`: one
 channel file per channel (`stable.json` is `main`, `nightly.json` is `dev`
-once a day) naming each platform's archive by its sha256. An installed app
-keeps itself up to date from there; Settings › Updates picks the channel.
+once a day) naming each platform's archive by its sha256, size and url, all
+under the release signature (`index.html` there links both channels'
+newest archives). An installed app keeps itself up to date from the url
+its channel names; Settings › Updates picks the channel.
 Its "Update automatically" switch (on unless turned off) stops that: off,
 the app still checks and says what is newer, but downloads and installs
 nothing until you press Update now there.
@@ -125,19 +127,17 @@ protection keychain). At its first start from `/Applications` it adopts
 itself as the install the updater owns.
 
 ```bash
-sha=$(curl -fsS https://dl.ducktape.industries/app/stable.json \
-  | jq -r .manifest | jq -r '.artifacts["macos-aarch64"].sha256')
-curl -fLo /tmp/ducktape.tar.gz "https://dl.ducktape.industries/app/Ducktape-$sha-macos-aarch64.tar.gz"
-echo "$sha  /tmp/ducktape.tar.gz" | shasum -a 256 -c
+artifact=$(curl -fsS https://dl.ducktape.industries/app/stable.json \
+  | jq -r .manifest | jq -c '.artifacts["macos-aarch64"]')
+curl -fLo /tmp/ducktape.tar.gz "$(jq -r '.url // "https://dl.ducktape.industries/app/Ducktape-\(.sha256)-macos-aarch64.tar.gz"' <<<"$artifact")"
+echo "$(jq -r .sha256 <<<"$artifact")  /tmp/ducktape.tar.gz" | shasum -a 256 -c
 tar xzf /tmp/ducktape.tar.gz -C /Applications
 open /Applications/Ducktape.app
 ```
 
-From a browser, download
-`https://dl.ducktape.industries/app/Ducktape-macos-aarch64.tar.gz`, which always
-holds the newest stable release (`Ducktape-nightly-macos-aarch64.tar.gz` the
-newest nightly; `https://dl.ducktape.industries/app/index.html` lists both
-channels with each archive's sha256). Open it, drag `Ducktape.app` to
+From a browser, open `https://dl.ducktape.industries/app/index.html`, which
+links the newest stable and nightly archives with each one's sha256, and
+download the Mac one. Open it, drag `Ducktape.app` to
 `/Applications`, and since a browser download is quarantined, run
 `xattr -dr com.apple.quarantine /Applications/Ducktape.app` once.
 
@@ -185,17 +185,16 @@ which Chromium may connect to ahead of a click, sending nothing; and a
 on. macOS runs every CEF child in its own sandbox.
 
 ```bash
-sha=$(curl -fsS https://dl.ducktape.industries/app/stable.json \
-  | jq -r .manifest | jq -r '.artifacts["linux-x86_64"].sha256')
-curl -fLo /tmp/ducktape.tar.gz "https://dl.ducktape.industries/app/Ducktape-$sha-linux-x86_64.tar.gz"
-echo "$sha  /tmp/ducktape.tar.gz" | sha256sum -c
+artifact=$(curl -fsS https://dl.ducktape.industries/app/stable.json \
+  | jq -r .manifest | jq -c '.artifacts["linux-x86_64"]')
+curl -fLo /tmp/ducktape.tar.gz "$(jq -r '.url // "https://dl.ducktape.industries/app/Ducktape-\(.sha256)-linux-x86_64.tar.gz"' <<<"$artifact")"
+echo "$(jq -r .sha256 <<<"$artifact")  /tmp/ducktape.tar.gz" | sha256sum -c
 mkdir -p /tmp/ducktape && tar xzf /tmp/ducktape.tar.gz -C /tmp/ducktape
 /tmp/ducktape/ducktape-app install
 ```
 
-The newest Linux archive is also always at
-`https://dl.ducktape.industries/app/Ducktape-linux-x86_64.tar.gz`
-(`Ducktape-nightly-linux-x86_64.tar.gz` for nightly).
+From a browser, `https://dl.ducktape.industries/app/index.html` links the
+newest Linux archive of each channel.
 
 ## What the app does
 

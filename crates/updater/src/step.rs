@@ -261,6 +261,7 @@ fn offer_newer(idle: Idle, verified: VerifiedManifest, take: Take) -> (Phase, Ve
     let download = Command::Download {
         sha: downloading.target,
         size: downloading.size,
+        url: artifact.url.clone(),
     };
     let phase = Phase::Downloading(downloading);
     (phase.clone(), vec![Command::Persist(phase), download])
@@ -685,6 +686,32 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_download_asks_for_the_url_its_manifest_signs() {
+        let mut manifest = sample(18, &Platform::HOST.key(), sha("b"));
+        let url = "https://mirror.invalid/b.tar.gz".to_string();
+        manifest
+            .artifacts
+            .get_mut(&Platform::HOST.key())
+            .unwrap()
+            .url = Some(url.clone());
+        let fetched = Event::ManifestFetched {
+            result: Ok(VerifiedManifest {
+                manifest: manifest.sealed(),
+            }),
+            take: Take::Automatic,
+        };
+        let (_, commands) = step(idle("a", Some("z"), 17), fetched);
+        assert_eq!(
+            commands.last(),
+            Some(&Command::Download {
+                sha: sha("b"),
+                size: 42,
+                url: Some(url)
+            })
+        );
+    }
+
     fn refused_manifest() -> Event {
         Event::ManifestFetched {
             result: Err(Refusal::BadSignature),
@@ -774,6 +801,7 @@ mod tests {
                         Command::Download {
                             sha: sha("b"),
                             size: 42,
+                            url: None,
                         },
                     ],
                 ),
@@ -1020,6 +1048,7 @@ mod tests {
                         Command::Download {
                             sha: sha("c"),
                             size: 42,
+                            url: None,
                         },
                     ],
                 ),
@@ -1270,6 +1299,7 @@ mod tests {
                         Command::Download {
                             sha: sha("b"),
                             size: 42,
+                            url: None,
                         },
                     ],
                 ),
@@ -1436,7 +1466,8 @@ mod tests {
             commands.last(),
             Some(&Command::Download {
                 sha: sha("e"),
-                size: 42
+                size: 42,
+                url: None
             })
         );
 

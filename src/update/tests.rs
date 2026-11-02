@@ -193,8 +193,23 @@ fn serve(
 /// `release` published on `channel` at `sequence`: its archive and the pair
 /// signed by the test key. The archive's sha.
 fn publish(bucket: &Bucket, channel: Channel, sequence: u64, release: &[Item]) -> Sha {
+    publish_at(bucket, channel, sequence, release, None)
+}
+
+fn publish_at(
+    bucket: &Bucket,
+    channel: Channel,
+    sequence: u64,
+    release: &[Item],
+    path: Option<&str>,
+) -> Sha {
     let archive = archive_of(release);
     let sha = Sha::digest(&archive);
+    let url = path.map(|path| format!("{}{path}", bucket.base));
+    let path = path.map_or_else(
+        || layout::archive_name(&sha, &Platform::HOST.key()),
+        String::from,
+    );
     let manifest = Manifest {
         schema: SCHEMA,
         channel: channel.name().into(),
@@ -210,14 +225,19 @@ fn publish(bucket: &Bucket, channel: Channel, sequence: u64, release: &[Item]) -
             Artifact {
                 sha256: sha,
                 size: archive.len() as u64,
+                url,
             },
         )]),
         successor_key: None,
     }
     .sealed();
-    bucket.put(&layout::archive_name(&sha, &Platform::HOST.key()), archive);
+    bucket.put(&path, archive);
     bucket.put(&channel.file(), channel_file(&manifest));
     sha
+}
+
+fn conventional_url(bucket: &Bucket, sha: Sha) -> String {
+    layout::archive_url(&bucket.base, &sha, &Platform::HOST.key())
 }
 
 static STARTS: Mutex<()> = Mutex::new(());
@@ -415,7 +435,8 @@ fn a_download_resumes_from_the_partial_with_a_range() {
     std::fs::create_dir_all(partial.parent().unwrap()).unwrap();
     std::fs::write(&partial, &archive[..4000]).unwrap();
     let size = archive.len() as u64;
-    block(download(&client(), &bucket.base, &layout, sha, size)).unwrap();
+    let url = conventional_url(&bucket, sha);
+    block(download(&client(), &url, &layout, sha, size)).unwrap();
     assert_eq!(bucket.asked(), vec![(name, Some(4000))]);
     assert_eq!(std::fs::read(&partial).unwrap(), archive);
 }
@@ -437,7 +458,8 @@ fn a_server_that_ignores_the_range_starts_the_file_over() {
     std::fs::create_dir_all(partial.parent().unwrap()).unwrap();
     std::fs::write(&partial, &archive[..1000]).unwrap();
     let size = archive.len() as u64;
-    block(download(&client(), &bucket.base, &layout, sha, size)).unwrap();
+    let url = conventional_url(&bucket, sha);
+    block(download(&client(), &url, &layout, sha, size)).unwrap();
     assert_eq!(std::fs::read(&partial).unwrap(), archive);
 }
 
@@ -452,7 +474,8 @@ fn bytes_that_do_not_hash_to_the_sha_are_deleted() {
     wrong[10] ^= 1;
     bucket.put(&layout::archive_name(&sha, &Platform::HOST.key()), wrong);
     let size = archive.len() as u64;
-    let failed = block(download(&client(), &bucket.base, &layout, sha, size));
+    let url = conventional_url(&bucket, sha);
+    let failed = block(download(&client(), &url, &layout, sha, size));
     assert_eq!(failed, Err("sha256_mismatch".into()));
     assert!(!layout.partial_path(sha).exists());
 }
@@ -467,7 +490,8 @@ fn a_partial_longer_than_the_artifact_is_dropped_unasked() {
     let partial = layout.partial_path(sha);
     std::fs::create_dir_all(partial.parent().unwrap()).unwrap();
     std::fs::write(&partial, [0u8; 64]).unwrap();
-    let failed = block(download(&client(), &bucket.base, &layout, sha, 10));
+    let url = conventional_url(&bucket, sha);
+    let failed = block(download(&client(), &url, &layout, sha, 10));
     assert_eq!(failed, Err("partial_overlong".into()));
     assert!(!partial.exists());
     assert!(bucket.asked().is_empty());
@@ -515,7 +539,8 @@ fn a_partial_that_is_a_link_is_not_followed() {
     let partial = layout.partial_path(sha);
     std::fs::create_dir_all(partial.parent().unwrap()).unwrap();
     std::os::unix::fs::symlink(&elsewhere, &partial).unwrap();
-    let failed = block(download(&client(), &bucket.base, &layout, sha, 1000));
+    let url = conventional_url(&bucket, sha);
+    let failed = block(download(&client(), &url, &layout, sha, 1000));
     assert_eq!(failed, Err("symlink_refused".into()));
     assert_eq!(std::fs::read(&elsewhere).unwrap(), b"keep");
 }
@@ -616,6 +641,34 @@ mod linux {
 
     fn updater(layout: &Layout, bucket: &Bucket, channel: Channel) -> Updater {
         Updater::new(layout.clone(), state(layout), keys(), channel, &bucket.base)
+    }
+
+    #[test]
+    fn a_check_downloads_the_archive_from_the_url_its_manifest_signs() {
+        let bucket = Bucket::new();
+        let (root, layout) = rig();
+        let (_, installed) = install(root.path(), &layout, &script("a"));
+        let pin = installed.pinned_sequence();
+        let elsewhere = "elsewhere/b.tar.gz";
+        let b = publish_at(
+            &bucket,
+            Channel::Stable,
+            pin + 1,
+            &release_of(script("b")),
+            Some(elsewhere),
+        );
+        let mut updater = updater(&layout, &bucket, Channel::Stable);
+        updater.start();
+        block(updater.check(&client(), Take::Automatic));
+        let Phase::Staged(staged) = state(&layout) else {
+            panic!("not staged: {:?}", state(&layout));
+        };
+        assert_eq!(staged.staged, b);
+        assert_eq!(bucket.asked_for(elsewhere), 1);
+        assert_eq!(
+            bucket.asked_for(&layout::archive_name(&b, &Platform::HOST.key())),
+            0
+        );
     }
 
     /// A newer release on the channel is downloaded, verified and staged,
@@ -1751,6 +1804,7 @@ mod macos {
                 Artifact {
                     sha256: sha,
                     size: bytes.len() as u64,
+                    url: None,
                 },
             )]),
             successor_key: None,

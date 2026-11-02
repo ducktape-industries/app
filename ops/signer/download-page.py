@@ -1,18 +1,14 @@
 #!/usr/bin/env python3
-# The mirror's stable links and download page: `download-page.py <channel> <channel file> <other channel file> <upload order> <staged>` writes `aliases` (each archive's name, then the name that always holds the channel's newest) and `index.html` in <staged>; `download-page.py links <channel> <channel file>` prints the stable names a channel file's page section links.
-# The page lists stable and nightly from their signed channel files; r2-mirror.sh uploads both after the release.
+# The mirror's download page: `download-page.py <channel> <channel file> <other channel file> <staged>` writes `index.html` in <staged>, listing stable and nightly by the archive urls their signed channel files name; `download-page.py links <channel file>` prints the urls a channel file's section links.
+# r2-mirror.sh uploads the page after the release; a channel file published before urls has its archives linked by the mirror's names for them.
 import html
 import json
 import sys
 from pathlib import Path
 
+MIRROR = "https://dl.ducktape.industries/app/"
 CHANNELS = ("stable", "nightly")
 PLATFORMS = {"macos-aarch64": "Mac (Apple silicon)", "linux-x86_64": "Linux (x86_64)"}
-
-
-def alias(channel, platform):
-    prefix = "Ducktape" if channel == "stable" else f"Ducktape-{channel}"
-    return f"{prefix}-{platform}.tar.gz"
 
 
 def manifest(path):
@@ -22,14 +18,12 @@ def manifest(path):
         return None
 
 
-def aliases(channel, released, order):
-    named = []
-    for name in Path(order).read_text().split():
-        platform = next((platform for platform, artifact in released.get("artifacts", {}).items()
-                         if artifact.get("sha256", "") and artifact["sha256"] in name), None)
-        if platform is not None:
-            named.append(f"{name} {alias(channel, platform)}")
-    return named
+def archives(released):
+    for platform, label in PLATFORMS.items():
+        artifact = (released or {}).get("artifacts", {}).get(platform)
+        if artifact:
+            sha = str(artifact.get("sha256", ""))
+            yield label, artifact, artifact.get("url") or f"{MIRROR}Ducktape-{sha}-{platform}.tar.gz"
 
 
 def megabytes(size):
@@ -42,16 +36,10 @@ def section(channel, released):
     release = released.get("release", {})
     display = html.escape(str(release.get("display", released.get("sequence", ""))))
     published = html.escape(str(released.get("published_at", "")))
-    rows = []
-    for platform, label in PLATFORMS.items():
-        artifact = released.get("artifacts", {}).get(platform)
-        if not artifact:
-            continue
-        link = html.escape(alias(channel, platform))
-        sha = html.escape(str(artifact.get("sha256", "")))
-        rows.append(f'<li><a class="button" href="{link}">{html.escape(label)}</a> '
-                    f'<span class="size">{megabytes(artifact.get("size"))}</span>'
-                    f'<code>sha256 {sha}</code></li>')
+    rows = [f'<li><a class="button" href="{html.escape(url)}">{html.escape(label)}</a> '
+            f'<span class="size">{megabytes(artifact.get("size"))}</span>'
+            f'<code>sha256 {html.escape(str(artifact.get("sha256", "")))}</code></li>'
+            for label, artifact, url in archives(released)]
     title = "Stable" if channel == "stable" else "Nightly"
     return (f'<section><h2>{title} <span class="version">{display}</span></h2>'
             f'<p class="published">{published}</p><ul>{"".join(rows)}</ul>'
@@ -79,7 +67,7 @@ code {{ display: block; font-size: .75rem; color: #6e6e73; word-break: break-all
 </head>
 <body>
 <h1>Download ducktape</h1>
-<p>Each link always holds the newest release of its channel. How to install: <a href="https://ducktape.industries/download">ducktape.industries/download</a>.</p>
+<p>The newest release of each channel. How to install: <a href="https://ducktape.industries/download">ducktape.industries/download</a>.</p>
 {sections}
 </body>
 </html>
@@ -88,23 +76,17 @@ code {{ display: block; font-size: .75rem; color: #6e6e73; word-break: break-all
 
 def main():
     if sys.argv[1] == "links":
-        channel, channel_file = sys.argv[2:4]
-        released = manifest(channel_file) or {}
-        for platform in released.get("artifacts", {}):
-            if platform in PLATFORMS:
-                print(alias(channel, platform))
+        for _, _, url in archives(manifest(sys.argv[2])):
+            print(url)
         return
-    channel, channel_file, other_file, order, staged = sys.argv[1:6]
+    channel, channel_file, other_file, staged = sys.argv[1:5]
     released = manifest(channel_file)
     if released is None:
         sys.exit(f"download-page: {channel_file} holds no channel manifest")
-    staged = Path(staged)
-    named = aliases(channel, released, order)
-    (staged / "aliases").write_text("".join(f"{line}\n" for line in named))
     other = next(name for name in CHANNELS if name != channel) if channel in CHANNELS else None
     by_channel = {channel: released, other: manifest(other_file) if other else None}
     sections = "".join(section(name, by_channel.get(name)) for name in CHANNELS)
-    (staged / "index.html").write_text(PAGE.format(sections=sections))
+    (Path(staged) / "index.html").write_text(PAGE.format(sections=sections))
 
 
 if __name__ == "__main__":

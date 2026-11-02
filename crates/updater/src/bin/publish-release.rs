@@ -165,6 +165,7 @@ fn publish(args: &Args, seed: &str, handed: Option<&Handed>) -> Result<String, S
         let artifact = Artifact {
             sha256: sha,
             size: bytes.len() as u64,
+            url: Some(layout::archive_url(layout::BASE_URL, &sha, platform)),
         };
         if artifacts.insert(platform.clone(), artifact).is_some() {
             return Err(format!("two archives for {platform}"));
@@ -376,6 +377,7 @@ mod tests {
             (artifact.sha256, artifact.size),
             (Sha::digest(b"archive"), 7)
         );
+        assert_eq!(artifact.url, Some(format!("{}{name}", layout::BASE_URL)));
         assert_eq!(verified.manifest.sequence, 7);
     }
 

@@ -20,7 +20,7 @@ job (a `testflight` dispatch), which names signer-eddy too.
 |---|---|---|
 | `developer-id.sh` | `inputs/macos/`: `ducktape-app-unsigned.app.tar.gz`, `entitlements.plist`, `helper-entitlements.plist` | `ducktape-app-aarch64-apple-darwin.dmg` (signed, notarized, stapled) and `ducktape-app-aarch64-apple-darwin.app.tar.gz` (the update archive) |
 | `release-manifest.sh` | `inputs/linux/plan.json` and `ducktape-app-x86_64-unknown-linux-gnu.tar.gz`, `inputs/macos-sign/ducktape-app-aarch64-apple-darwin.app.tar.gz`, `SIGNER_ENV_CHANNEL` | `<channel>.json`, `record.json`, `publish.json` and `upload-order` |
-| `r2-mirror.sh` | `inputs/publish/<channel>.json` and `upload-order`, the same two archives, `SIGNER_ENV_CHANNEL` | nothing; it uploads to R2 the archives, each again under the name that always holds its channel's newest (`Ducktape-<platform>.tar.gz` for stable, `Ducktape-nightly-<platform>.tar.gz`), the download page `index.html` listing both channels (`download-page.py`; a channel whose stable names the mirror doesn't answer yet is left out), and the channel file last, so a failed upload is mirrored again by a rerun |
+| `r2-mirror.sh` | `inputs/publish/<channel>.json` and `upload-order`, the same two archives, `SIGNER_ENV_CHANNEL` | nothing; it uploads to R2 the archives, the download page `index.html` linking both channels' archives by the url each signed channel file names (`download-page.py`; the other channel is left out while one of its urls doesn't answer), and the channel file last, so a failed upload is mirrored again by a rerun |
 | `ducktape-mirror.sh` | core's release-ducktape outputs: `inputs/programs/` (`programs-<sha256>.tar.zst`, `programs.sha256`, `release.json`), `inputs/web/` (`web-<sha256>.tar.zst`, `web.sha256`) and `inputs/<platform>/ducktape-<platform>` with its `.sha256` for `linux-x86_64`, `linux-aarch64` and `macos-aarch64` | nothing; it uploads to R2 under `ducktape/` |
 | `testflight.sh` | `inputs/archive/Ducktape.xcarchive.tar.gz` | `publish.json`, asking for the tag `testflight/<build>`; it uploads to TestFlight |
 
@@ -31,7 +31,7 @@ job (a `testflight` dispatch), which names signer-eddy too.
   entitlements that commit's app needs, and the profile check in `sign-app-macos.sh` still bounds
   them. Then `spctl` assesses the DMG and the app.
 - **release-manifest** builds `publish-release` from its own checkout before any key is read, then
-  runs it with the release key over both archives: `--sequence`, `--display` and `--published-at`
+  runs it with the release key over both archives, signing each one's url under the mirror: `--sequence`, `--display` and `--published-at`
   (the commit's time, so every publish of one commit asks for the same tag, and the signer
   refuses a second record for it) come from `plan.json`, and `--record
   /shared/releases/app/` writes the release record. The archives stay in the check's work folder

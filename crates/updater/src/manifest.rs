@@ -5,7 +5,7 @@
 //! { "schema": 1, "channel": "stable", "sequence": 1791936000, "published_at": "…",
 //!   "release": { "sha256_id": "…", "display": "0.1.0+9d71b254",
 //!                "notes_url": "…" },
-//!   "artifacts": { "macos-aarch64": { "sha256": "…", "size": 0 } },
+//!   "artifacts": { "macos-aarch64": { "sha256": "…", "size": 0, "url": "…" } },
 //!   "successor_key": null }
 //! ```
 //!
@@ -15,8 +15,9 @@
 //! replayed onto another channel or an older slot. `sequence` is the
 //! monotonic downgrade guard: the committer time (unix seconds) of the commit
 //! the release was built from, so both channels share one order and a switch
-//! between them compares like with like. An artifact names no location: its
-//! name is [`crate::layout::archive_name`] of its sha.
+//! between them compares like with like. An artifact's `url` is where it is
+//! published: signed, but outside `sha256_id`, so an app that predates it
+//! computes the same id.
 
 use std::collections::BTreeMap;
 
@@ -56,6 +57,8 @@ pub struct Release {
 pub struct Artifact {
     pub sha256: Sha,
     pub size: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
 }
 
 /// Key rotation, one key at a time: the key signing this manifest announces
@@ -73,6 +76,9 @@ impl Manifest {
     pub fn canonical_bytes(&self) -> Vec<u8> {
         let mut canonical = self.clone();
         canonical.release.sha256_id = Sha::ZERO;
+        for artifact in canonical.artifacts.values_mut() {
+            artifact.url = None;
+        }
         serde_json::to_vec(&canonical).expect("a Manifest always serializes")
     }
 
@@ -139,6 +145,7 @@ pub(crate) mod testkit {
                 Artifact {
                     sha256: artifact,
                     size: 42,
+                    url: None,
                 },
             )]),
             successor_key: None,
@@ -160,6 +167,7 @@ mod tests {
             Artifact {
                 sha256: Sha::digest(b"b"),
                 size: 1,
+                url: None,
             },
         );
         let manifest = manifest.sealed();
@@ -181,6 +189,22 @@ mod tests {
             edited.sealed().release.sha256_id,
             manifest.release.sha256_id
         );
+    }
+
+    #[test]
+    fn a_url_is_signed_but_left_out_of_the_id() {
+        let without_url = sample(1, "linux-x86_64", Sha::digest(b"a"));
+        let mut manifest = without_url.clone();
+        let url = "https://dl.ducktape.industries/app/a.tar.gz".to_string();
+        manifest.artifacts.get_mut("linux-x86_64").unwrap().url = Some(url.clone());
+        let manifest = manifest.sealed();
+        assert_eq!(manifest.canonical_bytes(), without_url.canonical_bytes());
+        assert_eq!(manifest.release.sha256_id, without_url.release.sha256_id);
+        let json = serde_json::to_string(&manifest).unwrap();
+        assert!(json.contains(&format!("\"url\":\"{url}\"")));
+        let back: Manifest = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, manifest);
+        assert!(back.sha256_id_is_consistent());
     }
 
     #[test]
