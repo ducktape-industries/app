@@ -97,14 +97,6 @@ pub struct Found {
     pub left_out: Vec<String>,
 }
 
-/// The network an unset node is asked to join as a halo node: the node it reads the chain from,
-/// and the key of the account that keeps its model accounts.
-#[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
-pub struct Join {
-    pub node: String,
-    pub operator: Vec<u8>,
-}
-
 /// An ask on an unfounded node's setup channel.
 #[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 pub enum SetupAsk {
@@ -113,8 +105,6 @@ pub enum SetupAsk {
     /// Found the network.
     Found(Found),
     Accounts(AccountsAsk),
-    /// Join a network that runs already, as its halo node.
-    Join(Join),
 }
 
 /// What the setup channel answers.
@@ -134,11 +124,6 @@ pub enum SetupAnswer {
     /// Not founded, and why.
     Refused(String),
     Accounts(AccountsAnswer),
-    /// Joined: the node serves the network's egress as a halo node now.
-    Joined {
-        node: Vec<u8>,
-        seal: [u8; 32],
-    },
 }
 
 /// A secret sealed to a node's seal key under a one-time key.

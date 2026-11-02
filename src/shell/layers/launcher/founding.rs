@@ -847,94 +847,6 @@ impl LauncherLayer {
         )
     }
 
-    fn node_of_mine(
-        &self,
-        state: &FoundingState,
-        window: &mut Window,
-        cx: &App,
-        ink: &Ink,
-    ) -> Vec<AnyElement> {
-        let fields = &self.fields;
-        let address = Typed {
-            key: "mine-endpoint",
-            label: "Your node's address",
-            mono: true,
-            caption: Some(
-                "This network's nodes keep no model account of yours. Run ducktape run on a computer of yours: it prints an address and a setup code, and joins this network to serve your models from there.",
-            ),
-        };
-        let code = Typed {
-            key: "mine-code",
-            label: "Setup code",
-            mono: true,
-            caption: None,
-        };
-        let connect = self.with_typed(
-            [&fields.setup_endpoint, &fields.setup_code],
-            |founding, [endpoint, code], cx| founding.connect_mine(endpoint, code, cx),
-        );
-        vec![
-            tag("models-mine", "Your node", ink).into_any_element(),
-            self.typed_field(&fields.setup_endpoint, address, window, cx, ink),
-            self.typed_field(&fields.setup_code, code, window, cx, ink),
-            ink::button(
-                "mine-connect",
-                "Connect",
-                Kind::Primary,
-                connect,
-                Press::busy(state.busy),
-                ink,
-            ),
-        ]
-    }
-
-    fn share_rows(
-        &self,
-        state: &FoundingState,
-        window: &mut Window,
-        cx: &App,
-        ink: &Ink,
-    ) -> Vec<AnyElement> {
-        if state.mine.is_none() {
-            return Vec::new();
-        }
-        let fields = &self.fields;
-        let shared = match state.shares.is_empty() {
-            true => "Only the agents you manage use your models.".to_owned(),
-            false => {
-                let numbers: Vec<String> = state.shares.iter().map(u64::to_string).collect();
-                format!(
-                    "The agents you manage use them, and those of accounts {}.",
-                    numbers.join(", ")
-                )
-            }
-        };
-        let typed = Typed {
-            key: "model-shares",
-            label: "Share with",
-            mono: false,
-            caption: Some(
-                "Account numbers whose agents may use your models. Empty keeps them to the agents you manage.",
-            ),
-        };
-        let share = self.with_typed([&fields.model_shares], |founding, [typed], cx| {
-            founding.share(typed, cx)
-        });
-        vec![
-            tag("models-share", "Who uses them", ink).into_any_element(),
-            lead("models-shared", shared, ink).into_any_element(),
-            self.typed_field(&fields.model_shares, typed, window, cx, ink),
-            ink::button(
-                "models-share-save",
-                "Share",
-                Kind::Secondary,
-                share,
-                Press::busy(state.busy),
-                ink,
-            ),
-        ]
-    }
-
     pub(super) fn models(&self, window: &mut Window, cx: &App) -> AnyElement {
         let ink = Ink::of(
             ducktape_host::theme::chosen(cx),
@@ -982,15 +894,7 @@ impl LauncherLayer {
         });
         let shown: Vec<AnyElement> = match state.tab {
             Tab::Models => self.model_rows(state, &ink),
-            Tab::Accounts if state.unkept => self.node_of_mine(state, window, cx, &ink),
-            Tab::Accounts => {
-                let shares = self.share_rows(state, window, cx, &ink);
-                rows.chain(empty)
-                    .chain(more)
-                    .chain(add)
-                    .chain(shares)
-                    .collect()
-            }
+            Tab::Accounts => rows.chain(empty).chain(more).chain(add).collect(),
         };
         let body = std::iter::once(buttons(tabs).into_any_element())
             .chain(shown)
