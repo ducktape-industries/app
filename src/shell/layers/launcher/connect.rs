@@ -14,7 +14,10 @@ use gpui_kit::*;
 impl LauncherLayer {
     pub(super) fn connect(&self, window: &mut Window, cx: &App) -> AnyElement {
         let session = self.session.read(cx).get();
-        let ink = Ink::of(self.prefs.read(cx).get().dark());
+        let ink = Ink::of(
+            ducktape_host::theme::chosen(cx),
+            self.prefs.read(cx).get().dark(),
+        );
         let note = [&session.endpoint_error, &session.error]
             .into_iter()
             .find(|note| !note.is_empty())

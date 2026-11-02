@@ -132,7 +132,10 @@ impl LauncherLayer {
         let shown = *screen.read(cx).get();
         let spin = {
             let prefs = prefs.read(cx).get();
-            let (motion, ink) = (prefs.motion, Ink::of(prefs.dark()).figure);
+            let (motion, ink) = (
+                prefs.motion,
+                Ink::of(ducktape_host::theme::chosen(cx), prefs.dark()).figure,
+            );
             cx.new(|cx| Spin::new(figure(shown), motion, ink, cx))
         };
         let typed = |this: &mut Self, _: String, cx: &mut Context<Self>| {
@@ -327,7 +330,10 @@ impl LauncherLayer {
 
     fn draw_figure(&mut self, cx: &mut Context<Self>) {
         let prefs = self.prefs.read(cx).get();
-        let (motion, ink) = (prefs.motion, Ink::of(prefs.dark()).figure);
+        let (motion, ink) = (
+            prefs.motion,
+            Ink::of(ducktape_host::theme::chosen(cx), prefs.dark()).figure,
+        );
         let figure = figure(*self.screen.read(cx).get());
         self.spin
             .update(cx, |spin, cx| spin.set(figure, motion, ink, cx));
@@ -384,7 +390,10 @@ impl LauncherLayer {
             lead,
             body,
         } = screen;
-        let ink = Ink::of(self.prefs.read(cx).get().dark());
+        let ink = Ink::of(
+            ducktape_host::theme::chosen(cx),
+            self.prefs.read(cx).get().dark(),
+        );
         let titlebar = theme::traffic_lights(window).map(|lights| {
             div()
                 .id("launcher-titlebar")

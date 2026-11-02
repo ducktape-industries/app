@@ -91,7 +91,10 @@ impl OverlayLayer {
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
         use gpui_kit::*;
-        let ink = Ink::of(self.prefs.read(cx).get().dark());
+        let ink = Ink::of(
+            ducktape_host::theme::chosen(cx),
+            self.prefs.read(cx).get().dark(),
+        );
         let pages = [
             (
                 "settings/appearance",

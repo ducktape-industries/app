@@ -66,7 +66,10 @@ fn regions() -> Option<Vec<Region>> {
 impl Render for MemoryPane {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::perf::count(crate::perf::Key::Window(self.key), "renders.memory", 1);
-        let ink = Ink::of(self.prefs.read(cx).get().dark());
+        let ink = Ink::of(
+            ducktape_host::theme::chosen(cx),
+            self.prefs.read(cx).get().dark(),
+        );
         let windows: Vec<_> = (self.windows.read(cx).handles().iter())
             .map(|(key, handle)| (format!("window {}", key.0), *handle))
             .collect();

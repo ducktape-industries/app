@@ -535,7 +535,10 @@ impl Render for ArtifactPane {
         let Some(link) = self.shown.clone() else {
             return quiet("No artifact is open.");
         };
-        let ink = Ink::of(self.prefs.read(cx).get().dark());
+        let ink = Ink::of(
+            ducktape_host::theme::chosen(cx),
+            self.prefs.read(cx).get().dark(),
+        );
         let files = self.files_shown.then(|| self.files(&ink, window, cx));
         let bar = self.bar(&link, &ink, cx);
         let body = match self.code(&ink) {

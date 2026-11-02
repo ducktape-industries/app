@@ -259,7 +259,10 @@ fn icon(done: Done) -> assets::IconName {
 impl Render for GuidePane {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::perf::count(crate::perf::Key::Window(self.key), "renders.guide", 1);
-        let ink = Ink::of(self.prefs.read(cx).get().dark());
+        let ink = Ink::of(
+            ducktape_host::theme::chosen(cx),
+            self.prefs.read(cx).get().dark(),
+        );
         let guiding = self.guiding.read(cx);
         let Some(guide) = guiding.guide() else {
             return div().size_full().bg(ink.bg).into_any_element();

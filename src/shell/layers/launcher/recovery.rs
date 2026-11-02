@@ -12,7 +12,10 @@ use gpui_kit::*;
 impl LauncherLayer {
     pub(super) fn recover(&self, window: &mut Window, cx: &App) -> AnyElement {
         let account = self.account.read(cx).get();
-        let ink = Ink::of(self.prefs.read(cx).get().dark());
+        let ink = Ink::of(
+            ducktape_host::theme::chosen(cx),
+            self.prefs.read(cx).get().dark(),
+        );
         let failed = !account.error.is_empty();
         let phrase = self.fields.restore.input(
             "restore-phrase",
@@ -78,7 +81,10 @@ impl LauncherLayer {
     }
 
     pub(super) fn phrase(&self, window: &mut Window, cx: &App) -> AnyElement {
-        let ink = Ink::of(self.prefs.read(cx).get().dark());
+        let ink = Ink::of(
+            ducktape_host::theme::chosen(cx),
+            self.prefs.read(cx).get().dark(),
+        );
         let phrase = self.phrase.as_deref().map_or("", String::as_str);
         let words: Vec<&str> = phrase.split_whitespace().collect();
         let per_column = words.len().div_ceil(3).max(1);
@@ -163,7 +169,10 @@ impl LauncherLayer {
         cx: &App,
     ) -> AnyElement {
         let account = self.account.read(cx).get();
-        let ink = Ink::of(self.prefs.read(cx).get().dark());
+        let ink = Ink::of(
+            ducktape_host::theme::chosen(cx),
+            self.prefs.read(cx).get().dark(),
+        );
         let keys = ["phrase-word-1", "phrase-word-2", "phrase-word-3"];
         let [a, b, c] = asked.map(|nth| nth + 1);
         let rows: Vec<_> = (self.fields.words.iter().zip(keys))

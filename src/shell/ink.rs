@@ -35,10 +35,6 @@ pub(super) struct Ink {
     pub(super) ok_soft: Hsla,
 }
 
-fn rgb(value: u32) -> Hsla {
-    gpui_kit::rgb(value).into()
-}
-
 impl Ink {
     /// The colour a control's focus ring and border take: ink, and on a
     /// control filled with ink the page's colour, so the ring stays seen.
@@ -49,41 +45,35 @@ impl Ink {
         }
     }
 
-    pub(super) fn of(dark: bool) -> Self {
-        match dark {
-            false => Self {
-                bg: rgb(0xFFFFFF),
-                ink: rgb(0x111111),
-                muted: rgb(0x6B6B6B),
-                line: rgb(0xE6E6E6),
-                strong: rgb(0xCFCFCF),
-                field: rgb(0x8E8E8E),
-                surface: rgb(0xF5F5F3),
-                raised: rgb(0xEFEFED),
-                faint: rgb(0xA3A3A3),
-                figure: rgb(0x3A3A3A),
-                danger: rgb(0xB42318),
-                ok: rgb(0x2E7D32),
-                ok_soft: rgb(0x8BC79A),
-            },
-            true => Self {
-                bg: rgb(0x262626),
-                ink: rgb(0xD5D5D5),
-                muted: rgb(0x9D9D9D),
-                line: rgb(0x3A3A3A),
-                strong: rgb(0x494949),
-                field: rgb(0x767676),
-                surface: rgb(0x2D2D2D),
-                raised: rgb(0x333333),
-                faint: rgb(0x7A7A7A),
-                figure: rgb(0xA9A9A9),
-                danger: rgb(0xFF877C),
-                ok: rgb(0x70C593),
-                ok_soft: rgb(0x3F7B56),
-            },
+    pub(super) fn of(look: design::Look, dark: bool) -> Self {
+        let palette = look.palette(dark);
+        let colour = ducktape_host::theme::hsla;
+        let toward_page = |from: design::Color, share: f32| {
+            colour(std::array::from_fn(|channel| {
+                from[channel] + (palette.background[channel] - from[channel]) * share
+            }))
+        };
+        Self {
+            bg: colour(palette.background),
+            ink: colour(palette.foreground),
+            muted: colour(palette.muted),
+            line: colour(palette.border),
+            strong: colour(palette.border_strong),
+            field: toward_page(palette.foreground, FIELD_SHARE_OF_PAGE),
+            surface: colour(palette.surface),
+            raised: colour(palette.surface_raised),
+            faint: colour(palette.faint),
+            figure: toward_page(palette.foreground, FIGURE_SHARE_OF_PAGE),
+            danger: colour(palette.danger),
+            ok: colour(palette.success),
+            ok_soft: toward_page(palette.success, OK_SOFT_SHARE_OF_PAGE),
         }
     }
 }
+
+const FIELD_SHARE_OF_PAGE: f32 = 0.45;
+const FIGURE_SHARE_OF_PAGE: f32 = 0.2;
+const OK_SOFT_SHARE_OF_PAGE: f32 = 0.5;
 
 /// The canvas is a board to present: its type reads large in a desktop
 /// window. Every size in these ports is the canvas's own, put through this:
@@ -404,7 +394,7 @@ mod tests {
     /// over an error's danger; unfocused, the box keeps its border colour.
     #[test]
     fn a_focused_fields_box_wears_the_ring() {
-        let ink = Ink::of(false);
+        let ink = Ink::of(design::Look::default(), false);
         let field = || gpui_kit::div().into_any_element();
         let mut on = super::field_box(field(), true, ink.danger, 44., &ink);
         assert_eq!(
@@ -431,15 +421,30 @@ mod tests {
         (one.max(other) + 0.05) / (one.min(other) + 0.05)
     }
 
-    /// Each pair, on the light theme and the dark, reads at `floor`:1.
+    /// Each pair, in every preset's light theme and dark, reads at `floor`:1.
     fn reach(floor: f32, pairs: fn(&Ink) -> Vec<(&'static str, Hsla, Hsla)>) {
-        for (theme, dark) in [("light", false), ("dark", true)] {
-            for (what, fore, back) in pairs(&Ink::of(dark)) {
-                let ratio = contrast(fore, back);
-                assert!(
-                    ratio >= floor,
-                    "{what}, {theme}: {ratio:.2}:1, under {floor}:1"
-                );
+        use design::look::Preset;
+        let presets = [
+            Preset::Original,
+            Preset::Quiet,
+            Preset::Paper,
+            Preset::Console,
+            Preset::Tiles,
+        ];
+        for preset in presets {
+            let look = design::Look {
+                preset,
+                ..design::Look::default()
+            };
+            for (theme, dark) in [("light", false), ("dark", true)] {
+                for (what, fore, back) in pairs(&Ink::of(look, dark)) {
+                    let ratio = contrast(fore, back);
+                    let name = preset.name();
+                    assert!(
+                        ratio >= floor,
+                        "{what}, {name} {theme}: {ratio:.2}:1, under {floor}:1"
+                    );
+                }
             }
         }
     }
@@ -494,7 +499,8 @@ mod tests {
             crate::shell::theme::configure_native_theme(cx);
             for (mode, dark) in [(ThemeMode::Light, false), (ThemeMode::Dark, true)] {
                 Theme::change(mode, None, cx);
-                assert_eq!(crate::a11y::ink(cx), Ink::of(dark).ink);
+                let look = ducktape_host::theme::chosen(cx);
+                assert_eq!(crate::a11y::ink(cx), Ink::of(look, dark).ink);
             }
         });
     }
@@ -544,7 +550,7 @@ mod tests {
         }
         cx.update(gpui_kit::init);
         for dark in [false, true] {
-            let ink = Ink::of(dark);
+            let ink = Ink::of(design::Look::default(), dark);
             let seen = Seen::default();
             let focus = cx.update(|cx| [cx.focus_handle(), cx.focus_handle()]);
             let window = cx.open_window(size(px(200.), px(200.)), {

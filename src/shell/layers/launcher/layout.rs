@@ -31,7 +31,10 @@ const CARDS: [(Layout, &str, &str); 3] = [
 
 impl LauncherLayer {
     pub(super) fn layout_step(&self, window: &mut Window, cx: &Context<Self>) -> AnyElement {
-        let ink = Ink::of(self.prefs.read(cx).get().dark());
+        let ink = Ink::of(
+            ducktape_host::theme::chosen(cx),
+            self.prefs.read(cx).get().dark(),
+        );
         let picked = self.layout;
         let this = cx.weak_entity();
         let pick = Rc::new(move |layout: Layout, cx: &mut App| {

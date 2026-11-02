@@ -25,13 +25,14 @@ pub(crate) fn chords() -> Vec<(String, String)> {
 
 pub(super) fn help_view(
     welcome: bool,
+    look: design::Look,
     dark: bool,
     side: bool,
     on_top: bool,
 ) -> gpui_kit::AnyElement {
     use super::ink::*;
     use gpui_kit::*;
-    let ink = Ink::of(dark);
+    let ink = Ink::of(look, dark);
     let section = |id: &'static str, title: &'static str| {
         mono(400, 12.)
             .text_color(ink.muted)

@@ -106,7 +106,10 @@ impl LauncherLayer {
     }
 
     pub(super) fn setup(&self, window: &mut Window, cx: &App) -> AnyElement {
-        let ink = Ink::of(self.prefs.read(cx).get().dark());
+        let ink = Ink::of(
+            ducktape_host::theme::chosen(cx),
+            self.prefs.read(cx).get().dark(),
+        );
         let busy = self.founding.read(cx).get().busy;
         let fields = &self.fields;
         let address = Typed {
@@ -166,7 +169,10 @@ impl LauncherLayer {
     }
 
     pub(super) fn found(&self, window: &mut Window, cx: &App) -> AnyElement {
-        let ink = Ink::of(self.prefs.read(cx).get().dark());
+        let ink = Ink::of(
+            ducktape_host::theme::chosen(cx),
+            self.prefs.read(cx).get().dark(),
+        );
         let state = self.founding.read(cx).get();
         let fields = &self.fields;
         let node = noded_client::hex::hex_encode(&state.node);
@@ -314,7 +320,10 @@ impl LauncherLayer {
     }
 
     pub(super) fn founding_steps(&self, window: &mut Window, cx: &App) -> AnyElement {
-        let ink = Ink::of(self.prefs.read(cx).get().dark());
+        let ink = Ink::of(
+            ducktape_host::theme::chosen(cx),
+            self.prefs.read(cx).get().dark(),
+        );
         let founding = self.founding.read(cx);
         let state = founding.get();
         let rows = state.steps.iter().enumerate().map(|(nth, step)| {
@@ -581,7 +590,10 @@ impl LauncherLayer {
     }
 
     pub(super) fn programs(&self, window: &mut Window, cx: &App) -> AnyElement {
-        let ink = Ink::of(self.prefs.read(cx).get().dark());
+        let ink = Ink::of(
+            ducktape_host::theme::chosen(cx),
+            self.prefs.read(cx).get().dark(),
+        );
         let state = self.founding.read(cx).get();
         let tiles = OPTIONAL.iter().map(|(program, title, words)| {
             let kept = state.kept(program);
@@ -664,7 +676,10 @@ impl LauncherLayer {
     }
 
     pub(super) fn start(&self, window: &mut Window, cx: &App) -> AnyElement {
-        let ink = Ink::of(self.prefs.read(cx).get().dark());
+        let ink = Ink::of(
+            ducktape_host::theme::chosen(cx),
+            self.prefs.read(cx).get().dark(),
+        );
         let state = self.founding.read(cx).get();
         let card = |start: Start, title: &'static str, words: &'static str| {
             let picked = state.start == start;
@@ -921,7 +936,10 @@ impl LauncherLayer {
     }
 
     pub(super) fn models(&self, window: &mut Window, cx: &App) -> AnyElement {
-        let ink = Ink::of(self.prefs.read(cx).get().dark());
+        let ink = Ink::of(
+            ducktape_host::theme::chosen(cx),
+            self.prefs.read(cx).get().dark(),
+        );
         let state = self.founding.read(cx).get();
         let rows = self.account_rows(state, true, &ink).into_iter();
         let empty = state

@@ -15,7 +15,10 @@ const ANOTHER: &str = "ctrl ↵ another window";
 
 impl OverlayLayer {
     pub(super) fn spotlight(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let ink = Ink::of(self.prefs.read(cx).get().dark());
+        let ink = Ink::of(
+            ducktape_host::theme::chosen(cx),
+            self.prefs.read(cx).get().dark(),
+        );
         let input = self.field.clone();
         let field = fields::bare("spotlight", &input, 20., false, cx);
         let rows = self.rows(cx);

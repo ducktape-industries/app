@@ -104,13 +104,13 @@ struct BusyView {
 }
 
 impl Render for BusyView {
-    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         use gpui_kit::*;
         let dark = matches!(
             window.appearance(),
             WindowAppearance::Dark | WindowAppearance::VibrantDark
         );
-        let ink = Ink::of(dark);
+        let ink = Ink::of(ducktape_host::theme::chosen(cx), dark);
         div()
             .size_full()
             .flex()

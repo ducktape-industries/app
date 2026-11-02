@@ -8,7 +8,13 @@ struct Page(Vec<Owned>);
 
 impl Render for Page {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        page(None, &self.0, None, |_| {}, &Ink::of(false))
+        page(
+            None,
+            &self.0,
+            None,
+            |_| {},
+            &Ink::of(design::Look::default(), false),
+        )
     }
 }
 

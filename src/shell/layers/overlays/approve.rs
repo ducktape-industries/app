@@ -12,7 +12,10 @@ impl OverlayLayer {
     pub(super) fn approve(&self, window: &mut Window, cx: &App) -> AnyElement {
         let entity = self.account.entity().clone();
         let account = self.account.read(cx).get();
-        let ink = Ink::of(self.prefs.read(cx).get().dark());
+        let ink = Ink::of(
+            ducktape_host::theme::chosen(cx),
+            self.prefs.read(cx).get().dark(),
+        );
         let failed = (!account.error.is_empty()).then(|| account.error.clone());
         let error = failed
             .clone()

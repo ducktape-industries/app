@@ -26,7 +26,10 @@ impl OverlayLayer {
     /// a press that began on another card is not one on it. In a short
     /// window the description scrolls and Approve stays on screen.
     pub(super) fn consent(&self, ask: u64, window: &Window, cx: &App) -> AnyElement {
-        let ink = Ink::of(self.prefs.read(cx).get().dark());
+        let ink = Ink::of(
+            ducktape_host::theme::chosen(cx),
+            self.prefs.read(cx).get().dark(),
+        );
         let Some((_, words)) = consent::front().filter(|(front, _)| *front == ask) else {
             return div().into_any_element();
         };

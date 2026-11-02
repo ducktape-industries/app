@@ -55,7 +55,7 @@ impl Render for StatusDot {
             .child(pulse(
                 &link,
                 prefs.motion,
-                &Ink::of(prefs.dark()),
+                &Ink::of(ducktape_host::theme::chosen(cx), prefs.dark()),
                 window,
                 cx,
             ))

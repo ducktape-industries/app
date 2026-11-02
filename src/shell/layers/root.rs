@@ -333,7 +333,10 @@ impl Render for WindowRoot {
                     .into_any_element()
             }
         };
-        let ink = ink::Ink::of(self.prefs.read(cx).get().dark());
+        let ink = ink::Ink::of(
+            ducktape_host::theme::chosen(cx),
+            self.prefs.read(cx).get().dark(),
+        );
         let ring = (*self.ring.read(cx).get()).filter(|ring| ring.window == self.key);
         let mut root = div();
         root.text_style().font_fallbacks = Some(crate::fonts::fallback_chain());

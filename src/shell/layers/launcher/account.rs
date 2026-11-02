@@ -20,7 +20,10 @@ impl LauncherLayer {
         if !account.link_code.is_empty() {
             return self.link_waiting(window, cx);
         }
-        let ink = Ink::of(self.prefs.read(cx).get().dark());
+        let ink = Ink::of(
+            ducktape_host::theme::chosen(cx),
+            self.prefs.read(cx).get().dark(),
+        );
         let name = self.fields.name.input(
             "create-account-name",
             TextField {
@@ -164,7 +167,10 @@ impl LauncherLayer {
     }
 
     fn passkey_waiting(&self, window: &mut Window, cx: &App) -> AnyElement {
-        let ink = Ink::of(self.prefs.read(cx).get().dark());
+        let ink = Ink::of(
+            ducktape_host::theme::chosen(cx),
+            self.prefs.read(cx).get().dark(),
+        );
         let links = closing(
             [link_running(
                 "passkey-cancel",
@@ -196,7 +202,10 @@ impl LauncherLayer {
 
     fn link_waiting(&self, window: &mut Window, cx: &App) -> AnyElement {
         let account = self.account.read(cx).get();
-        let ink = Ink::of(self.prefs.read(cx).get().dark());
+        let ink = Ink::of(
+            ducktape_host::theme::chosen(cx),
+            self.prefs.read(cx).get().dark(),
+        );
         let fingerprint = noded_client::hex::hex_decode(&account.signer_key)
             .map(|key| noded_client::join::fingerprint(&key))
             .unwrap_or_default();

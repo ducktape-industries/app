@@ -848,7 +848,10 @@ impl Render for Chrome {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::perf::count(crate::perf::Key::Window(self.key), "renders.chrome", 1);
         if self.alone(cx) {
-            let ink = Ink::of(self.prefs.read(cx).get().dark());
+            let ink = Ink::of(
+                ducktape_host::theme::chosen(cx),
+                self.prefs.read(cx).get().dark(),
+            );
             return match *self.overlays.read(cx).get() {
                 Some(Overlay::Menu(Popover::Account)) => self.account_menu(&ink, window, cx),
                 Some(Overlay::Menu(Popover::Notifications)) => self.bell_menu(&ink, window, cx),
@@ -880,7 +883,7 @@ impl Render for Chrome {
                 rows: self.rail.read(cx).rows().to_vec(),
             }
         };
-        let ink = Ink::of(bar.dark);
+        let ink = Ink::of(ducktape_host::theme::chosen(cx), bar.dark);
         match bar.layout {
             crate::backend::Layout::MenuBar | crate::backend::Layout::Headless => {
                 self.bar(bar, &ink, window, cx)

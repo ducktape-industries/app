@@ -11,7 +11,10 @@ use gpui_kit::*;
 impl LauncherLayer {
     pub(super) fn unlock(&self, window: &mut Window, cx: &App) -> AnyElement {
         let (session, account) = (self.session.read(cx).get(), self.account.read(cx).get());
-        let ink = Ink::of(self.prefs.read(cx).get().dark());
+        let ink = Ink::of(
+            ducktape_host::theme::chosen(cx),
+            self.prefs.read(cx).get().dark(),
+        );
         let network = &session.network;
         let failed = !account.error.is_empty();
         let (label, headline, lead) = match (account.key_exists, account.locked, failed) {

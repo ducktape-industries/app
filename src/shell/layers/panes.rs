@@ -592,7 +592,10 @@ impl Render for PaneView {
                 1,
             );
         }
-        let ink = super::super::ink::Ink::of(self.prefs.read(cx).get().dark());
+        let ink = super::super::ink::Ink::of(
+            ducktape_host::theme::chosen(cx),
+            self.prefs.read(cx).get().dark(),
+        );
         let pane = &layout.panes[index];
         let held = layout
             .held
@@ -1102,7 +1105,10 @@ impl Render for Strip {
                 self.os_title = name;
             }
         }
-        let ink = super::super::ink::Ink::of(self.prefs.read(cx).get().dark());
+        let ink = super::super::ink::Ink::of(
+            ducktape_host::theme::chosen(cx),
+            self.prefs.read(cx).get().dark(),
+        );
         let title = self.title_bar(&ink, window, cx);
         let asking = (is_view && self.notifications.read(cx).asking(program))
             .then(|| self.permission_bar(program, &ink, cx));

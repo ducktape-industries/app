@@ -112,7 +112,14 @@ impl EmptyPane {
                 .get();
             (prefs.dark(), prefs.motion, layout.panes.is_empty())
         };
-        let spin = cx.new(|cx| Spin::new(Figure::Roll, motion, Ink::of(dark).figure, cx));
+        let spin = cx.new(|cx| {
+            Spin::new(
+                Figure::Roll,
+                motion,
+                Ink::of(ducktape_host::theme::chosen(cx), dark).figure,
+                cx,
+            )
+        });
         let console = kind == WindowKind::Console;
         let place = Place::Desk {
             spin,
@@ -228,7 +235,12 @@ impl EmptyPane {
         } = &mut self.place
         {
             spin.update(cx, |spin, cx| {
-                spin.set(Figure::Roll, motion, Ink::of(dark).figure, cx)
+                spin.set(
+                    Figure::Roll,
+                    motion,
+                    Ink::of(ducktape_host::theme::chosen(cx), dark).figure,
+                    cx,
+                )
             });
             if now_bare && !*bare && !(*console && overlay) {
                 root.focus(window, cx);
@@ -530,7 +542,7 @@ impl Render for EmptyPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::perf::count(crate::perf::Key::Window(self.key), "renders.empty", 1);
         self.shown = self.shown(cx);
-        let ink = Ink::of(self.shown.dark);
+        let ink = Ink::of(ducktape_host::theme::chosen(cx), self.shown.dark);
         if let Place::Desk { spin, .. } = &self.place {
             return Self::desk_body(spin, &self.shown.rail, &ink);
         }

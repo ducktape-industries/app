@@ -55,7 +55,7 @@ impl Render for ToastView {
         if quiet {
             return layer;
         }
-        let ink = Ink::of(dark);
+        let ink = Ink::of(ducktape_host::theme::chosen(cx), dark);
         let bar = |id: &'static str| {
             div()
                 .id(id)
