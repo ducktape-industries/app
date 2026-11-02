@@ -194,7 +194,7 @@ final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNo
     UNUserNotificationCenter.current().setNotificationCategories([
       UNNotificationCategory(identifier: Ring.attention, actions: [], intentIdentifiers: [], options: [])
     ])
-    if #available(iOS 17.2, *) { WaitingOnYou.follow() }
+    WaitingOnYou.follow()
     if #available(iOS 17.0, *) {
       AnswerAsk.answer = { notice, tag, key in Ring.answer(notice, tag: tag, key: key, typed: "") }
     }
@@ -837,28 +837,19 @@ public func ducktapePhonePreview(_ paths: UnsafePointer<CChar>, _ selected: UInt
   }
 }
 
-/// The tokens pushd starts and updates the Live Activity of what waits on you by (`DeskActivity`): the device's push
-/// to start one, for every network, and each started one's own, for the network it shows (`activity/<chain>`), both
-/// to Rust for the device registry.
-@available(iOS 17.2, *)
+/// The device's push to start the Live Activity of what waits on you (`DeskActivity`), for every network, to Rust for
+/// the device registry. pushd starts it on the account's broadcast channel and updates and ends it there, so nothing
+/// of a started one comes back here. Before iOS 18 a pushed start subscribes to no channel: that iOS leaves (an empty
+/// token), since nothing could end what pushd started.
 enum WaitingOnYou {
   static func follow() {
+    guard #available(iOS 18.0, *) else {
+      ducktape_phone_push_token("activity-start", "")
+      return
+    }
     Task { @MainActor in
       for await token in Activity<DeskAttributes>.pushToStartTokenUpdates {
         ducktape_phone_push_token("activity-start", hex(token))
-      }
-    }
-    Task { @MainActor in
-      for activity in Activity<DeskAttributes>.activities { follow(activity) }
-      for await activity in Activity<DeskAttributes>.activityUpdates { follow(activity) }
-    }
-  }
-
-  @MainActor
-  private static func follow(_ activity: Activity<DeskAttributes>) {
-    Task { @MainActor in
-      for await token in activity.pushTokenUpdates {
-        ducktape_phone_push_token("activity/\(activity.attributes.chain)", hex(token))
       }
     }
   }

@@ -3,9 +3,9 @@
 //!
 //! A phone sends a [`Registration`] (`ducktape_host::push`: the shape, the
 //! namespace, the preimage) to `POST /v1/devices`. It is taken when:
-//! - its kind is `voip`, `apns`, `activity-start` or `activity` (each with
-//!   an APNs `env`, its token hex; the last two a Live Activity's push to
-//!   start and its updates), `fcm` (no env) or `web` (no env; its token a
+//! - its kind is `voip`, `apns` or `activity-start` (each with an APNs
+//!   `env`, its token hex; the last a Live Activity's push to start, whose
+//!   updates go on a broadcast channel), `fcm` (no env) or `web` (no env; its token a
 //!   browser's push subscription, `web_push.rs`, an https endpoint on a
 //!   named host);
 //! - its `at` is within [`AT_WINDOW_MS`] of now AND newer than the `at`
@@ -93,8 +93,7 @@ impl Devices {
     /// The rows `file` holds; none when it is not there yet.
     pub fn load(file: &Path) -> Result<Arc<Self>, String> {
         let rows = match std::fs::read(file) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
-                .map_err(|error| format!("{}: {error}", file.display()))?,
+            Ok(bytes) => rows_of(&bytes).map_err(|error| format!("{}: {error}", file.display()))?,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
             Err(error) => return Err(format!("{}: {error}", file.display())),
         };
@@ -118,9 +117,7 @@ impl Devices {
         if modified.is_none() || modified == *seen {
             return false;
         }
-        match std::fs::read(file)
-            .and_then(|bytes| serde_json::from_slice(&bytes).map_err(std::io::Error::other))
-        {
+        match std::fs::read(file).and_then(|bytes| rows_of(&bytes).map_err(std::io::Error::other)) {
             Ok(rows) => {
                 *lock(&self.rows) = rows;
                 *seen = modified;
@@ -204,7 +201,7 @@ impl Devices {
             .open(file.with_extension("json.lock"))?;
         held.lock()?;
         let mut fresh = match std::fs::read(file) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(std::io::Error::other)?,
+            Ok(bytes) => rows_of(&bytes).map_err(std::io::Error::other)?,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
             Err(error) => return Err(error),
         };
@@ -274,22 +271,33 @@ pub fn reader_key(seed: &str) -> Result<ed25519::PrivateKey, Refused> {
         .map_err(|_| bad("the reader key is not an Ed25519 key"))
 }
 
+/// Whether a token of `kind` and `env` is one pushd takes.
+fn taken(kind: &str, env: &str) -> Result<(), Refused> {
+    match (kind, env) {
+        ("voip" | "apns" | "activity-start", "production" | "sandbox") | ("fcm" | "web", "") => {
+            Ok(())
+        }
+        ("voip" | "apns" | "activity-start", _) => {
+            Err(bad("an APNs token's env is production or sandbox"))
+        }
+        ("fcm" | "web", _) => Err(bad("an fcm or web token has no env")),
+        _ => Err(bad(
+            "a token's kind is voip, apns, activity-start, fcm or web",
+        )),
+    }
+}
+
+/// The rows a devices file holds, but those of a kind pushd no longer takes.
+fn rows_of(bytes: &[u8]) -> serde_json::Result<Vec<Row>> {
+    let mut rows: Vec<Row> = serde_json::from_slice(bytes)?;
+    rows.retain(|row| taken(&row.kind, &row.env).is_ok());
+    Ok(rows)
+}
+
 /// `registration` checked for what needs no node: its fields, its time
 /// against `now` (unix ms), its signature. The key it names, decoded.
 pub fn checked(registration: &Registration, now: u64) -> Result<[u8; 32], Refused> {
-    match (registration.kind.as_str(), registration.env.as_str()) {
-        ("voip" | "apns" | "activity" | "activity-start", "production" | "sandbox")
-        | ("fcm" | "web", "") => {}
-        ("voip" | "apns" | "activity" | "activity-start", _) => {
-            return Err(bad("an APNs token's env is production or sandbox"));
-        }
-        ("fcm" | "web", _) => return Err(bad("an fcm or web token has no env")),
-        _ => {
-            return Err(bad(
-                "a token's kind is voip, apns, activity, activity-start, fcm or web",
-            ));
-        }
-    }
+    taken(&registration.kind, &registration.env)?;
     let most = match registration.kind.as_str() {
         "web" => BODY_LIMIT,
         _ => 512,
@@ -716,6 +724,26 @@ pub(crate) fn reply(status: u16, text: String) -> Response<Full<Bytes>> {
 mod tests {
     use super::*;
     use commonware_cryptography::Signer as _;
+
+    #[test]
+    fn a_row_of_a_kind_no_longer_taken_is_dropped_as_the_file_is_read() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("devices.json");
+        let row = |kind: &str, account: u64| Row {
+            account,
+            key: "ab".into(),
+            kind: kind.into(),
+            token: "t".into(),
+            env: "production".into(),
+            at: 1,
+            reader: "seed".into(),
+        };
+        let rows = [row("activity", 7), row("apns", 8)];
+        std::fs::write(&file, serde_json::to_vec(&rows).unwrap()).unwrap();
+        let devices = Devices::load(&file).unwrap();
+        assert_eq!(devices.accounts(), [(8, "ab".to_owned())]);
+        assert_eq!(devices.reader(7), None);
+    }
 
     fn key() -> ed25519::PrivateKey {
         ed25519::PrivateKey::decode([7u8; 32].as_slice()).unwrap()
