@@ -50,7 +50,9 @@
 //! phone that is away) and kept with what the phones show; a start with no
 //! channel is not sent, since nothing could end it. A channel APNs refuses as
 //! unknown (`ChannelNotRegistered`, `BadChannelId`) is forgotten, so the next
-//! start makes another.
+//! start makes another. With no channel kept, no activity counts as started
+//! (one kept from before the channels, or whose start found no channel): the
+//! next notice the phones take starts one.
 //!
 //! A browser's subscription (`web`, [`WebPush`]) takes each notice and call as one Web Push
 //! sealed to it, `{kind, tag, group, title, body, link}`: `tag` the page's own banner's
@@ -797,6 +799,7 @@ impl Push {
     }
 
     fn waiting_on_you_came(&self, notice: &Notice, now: u64, went_to_the_phones: bool) {
+        let on_a_channel = !self.channels().is_empty();
         let (event, state) = {
             let mut waiting = self.waiting_on_you();
             if waiting.notices.is_empty() {
@@ -812,7 +815,7 @@ impl Push {
             waiting
                 .notices
                 .insert(notice.tag.clone(), (came, Waiting::of(notice)));
-            let event = match (waiting.started, went_to_the_phones) {
+            let event = match (waiting.started && on_a_channel, went_to_the_phones) {
                 (true, _) => "update",
                 (false, true) => "start",
                 (false, false) => return,
@@ -1882,6 +1885,37 @@ mod tests {
         let withdraw = to("cd34").expect("the notice is withdrawn");
         let withdraw: serde_json::Value = serde_json::from_slice(&withdraw.body).unwrap();
         assert_eq!(withdraw["kind"], "withdraw");
+    }
+
+    #[test]
+    fn an_activity_kept_with_no_channel_starts_again_on_one() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("2").join("shown.json");
+        let waiting = serde_json::json!({
+            "title": "ada asks you in #general", "body": "Ship it?", "link": "",
+            "program": "chat", "tag": "chat/ask/general/1", "answers": [],
+        });
+        let kept = serde_json::json!({
+            "standing": {},
+            "waiting_on_you": { "notices": { "chat/ask/general/1": [1, waiting] }, "came": 1 },
+        });
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, kept.to_string()).unwrap();
+        let (push, http) = push(&[("apns", "cd34"), ("activity-start", "ef56")]);
+        let push = push.kept_at(file);
+        let ask = Notice {
+            attention: true,
+            tag: "chat/ask/general/2".into(),
+            ..message(8)
+        };
+        assert!(push.post(&ask, None));
+        let sent = std::mem::take(&mut *http.0.lock().unwrap());
+        let started = (sent.iter()).find(|request| request.url.ends_with("/3/device/ef56"));
+        let started = started.expect("the activity starts on a channel");
+        let started: serde_json::Value = serde_json::from_slice(&started.body).unwrap();
+        assert_eq!(started["aps"]["event"], "start");
+        assert_eq!(started["aps"]["input-push-channel"], CHANNEL);
+        assert_eq!(started["aps"]["content-state"]["count"], 2);
     }
 
     #[test]
