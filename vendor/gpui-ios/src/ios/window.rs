@@ -418,6 +418,13 @@ impl IosWindow {
     }
 }
 
+fn overlap(keyboard: CGRect, window: CGRect) -> f32 {
+    let top = keyboard.origin.y.max(window.origin.y);
+    let keyboard_bottom = keyboard.origin.y + keyboard.size.height;
+    let window_bottom = window.origin.y + window.size.height;
+    (keyboard_bottom.min(window_bottom) - top).max(0.) as f32
+}
+
 impl IosWindowState {
     pub(super) fn attach_to_scene(&self, scene: &UIWindowScene) {
         self.window.setWindowScene(Some(scene));
@@ -444,7 +451,8 @@ impl IosWindowState {
                     };
                     let frame = frame_value.CGRectValue();
                     if let Some(window) = window.upgrade() {
-                        window.set_keyboard_height(frame.size.height as f32);
+                        let covered = overlap(frame, window.window.frame());
+                        window.set_keyboard_height(covered);
                     }
                 });
 
