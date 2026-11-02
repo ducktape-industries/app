@@ -202,3 +202,18 @@ fn words_after_a_failed_turn_join_the_message_it_asked_with() {
     assert_eq!(turn.messages.len(), 1, "two person's messages in a row");
     assert_eq!(last_blocks(&guide).len(), 2);
 }
+
+#[test]
+fn flipping_the_switch_with_nothing_said_between_keeps_one_line() {
+    let mut guide = guide();
+    let before = guide.lines().len();
+    guide.let_see(true);
+    guide.let_see(false);
+    guide.let_see(true);
+    assert_eq!(guide.lines().len(), before + 1);
+    let seeing = Line::Did(Done::Seeing, "Can see your windows".to_owned());
+    assert_eq!(guide.lines().last(), Some(&seeing));
+    guide.say("hi");
+    guide.let_see(false);
+    assert_eq!(guide.lines().len(), before + 3);
+}

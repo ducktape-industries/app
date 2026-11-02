@@ -168,6 +168,13 @@ impl Guide {
             return;
         }
         self.seeing = seeing;
+        let flipped = matches!(
+            self.lines.last(),
+            Some(Line::Did(Done::Seeing | Done::Unseeing, _))
+        );
+        if flipped {
+            self.lines.pop();
+        }
         self.lines.push(match seeing {
             true => Line::Did(Done::Seeing, "Can see your windows".to_owned()),
             false => Line::Did(Done::Unseeing, "Stopped seeing your windows".to_owned()),
