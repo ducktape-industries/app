@@ -446,7 +446,16 @@ fn the_walk_probes_every_tab_list_and_radio_group_of_the_shell(cx: &mut TestAppC
         ),
         (
             "settings-appearance",
-            &["shell:settings-nav", "shell:theme", "shell:layout"],
+            &[
+                "shell:settings-nav",
+                "shell:theme",
+                "shell:layout",
+                "shell:look/preset",
+                "shell:look/accent",
+                "shell:look/greys",
+                "shell:look/contrast",
+                "shell:look/emphasis",
+            ],
         ),
         (
             "settings-notifications",

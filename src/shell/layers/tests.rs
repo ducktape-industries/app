@@ -290,11 +290,19 @@ pub(in crate::shell) fn pop_out(
     native: &mut VisualTestContext,
 ) -> (WindowKey, AnyWindowHandle, Entity<WindowRoot>) {
     let index = native.update(|_, cx| view.read(cx).layout(cx).focused);
-    app.windows.update(native, |windows, cx| {
-        windows.pop_out(console, index, None, None, cx)
-    });
+    let key = app
+        .windows
+        .update(native, |windows, cx| {
+            windows.pop_out(console, index, None, None, cx)
+        })
+        .expect("the pane pops out");
     native.run_until_parked();
-    popped(app, console, native)
+    app.windows.read_with(native, |windows, _| {
+        let view = windows.views()[&key]
+            .upgrade()
+            .expect("the pop-out's root lives");
+        (key, windows.handles()[&key], view)
+    })
 }
 
 pub(in crate::shell) fn popped(
