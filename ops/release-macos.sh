@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# A release's macOS build, `ops/release-macos.sh <out>`: the dist bundle, ad-hoc signed, packed as the unsigned archive, beside this commit's entitlements for the signer's developer-id to sign with.
+# A release's macOS build, `ops/release-macos.sh <out>`: the dist bundle, ad-hoc signed, packed as the unsigned archive, beside this commit's entitlements for the signer's developer-id to sign with
+# and the app binary's dSYM (line tables), so a sample, crash report or malloc_history taken from this release names its frames.
 # The release workflows run it on the mac relay; nothing here holds a key.
 set -euo pipefail
 out=${1:?the folder the check keeps}
@@ -7,8 +8,11 @@ repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 cd "$repo"
 tools=$("$repo/ops/cef-tools-macos.sh" "$repo/target/cef-tools")
 export PATH="${tools//$'\n'/:}:$PATH"
-DUCKTAPE_CARGO_PROFILE=dist "$repo/ops/bundle-app-macos.sh"
+CARGO_PROFILE_DIST_DEBUG=line-tables-only CARGO_PROFILE_DIST_SPLIT_DEBUGINFO=packed \
+  DUCKTAPE_CARGO_PROFILE=dist "$repo/ops/bundle-app-macos.sh"
 mkdir -p "$out"
 COPYFILE_DISABLE=1 tar --no-mac-metadata --no-xattrs -czf "$out/ducktape-app-unsigned.app.tar.gz" \
   -C "$repo/target/app-bundle" Ducktape.app
+COPYFILE_DISABLE=1 tar --no-mac-metadata --no-xattrs -czf "$out/ducktape-app.dSYM.tar.gz" \
+  -C "${CARGO_TARGET_DIR:-$repo/target}/dist" ducktape-app.dSYM
 cp "$repo/packaging/entitlements.plist" "$repo/packaging/helper-entitlements.plist" "$out/"

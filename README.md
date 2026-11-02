@@ -377,7 +377,9 @@ built on forge by `.forge/workflows/release-stable.toml`
 day at `dev`'s head): Linux in a pods check (`ops/release-linux.sh`, whose CEF
 `ops/cef-linux.sh` fetches into the build cache once per version, resuming a
 cut download, so cef-dll-sys's build script fetches nothing), macOS on
-the mac relay (`ops/release-macos.sh`, keyless), then the signer's
+the mac relay (`ops/release-macos.sh`, keyless, which also keeps the app
+binary's dSYM as the check's `ducktape-app.dSYM.tar.gz`: put it beside the app
+and `sample`, `heap` and `malloc_history` name the frames), then the signer's
 `developer-id`, `release-manifest` and `r2-mirror` tools (`ops/signer/`, its
 README) sign the Mac app, sign the channel file, publish the release record as
 the forge tag `release/<channel>/<sequence>` with the archives under
