@@ -1,6 +1,7 @@
 //! A page drawn by the phone's own web view: the phone installs the [`Engine`] that makes, places
 //! and steers each view, a [`Page`] puts its view where it paints, and what the view hears comes
-//! back through [`tell`], from any thread. A `duck://` page opens in the phone's artifact sheet.
+//! back through [`tell`], from any thread. A piece's own `duck://` page opens in place where the
+//! engine reads them ([`Engine::reads_duck_pages`]); any other `duck://` address opens in the artifact sheet.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -23,6 +24,9 @@ pub trait Engine: Send + Sync {
     fn close(&self, page: u64);
     fn serve(&self, _page: u64, _prefixes: &[String]) {}
     fn steer(&self, _page: u64, _socket: u32, _steer: Steer) {}
+    fn reads_duck_pages(&self) -> bool {
+        false
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -161,7 +165,9 @@ impl Page {
         let id = NEXT.get();
         NEXT.set(id + 1);
         PAGES.with_borrow_mut(|pages| pages.insert(id, cx.weak_entity()));
-        let owned = crate::owned(url).then(|| url.to_owned());
+        let reads_duck_pages = ENGINE.get().is_some_and(|engine| engine.reads_duck_pages());
+        let its_own_duck_page = reads_duck_pages && crate::loadable(url) && crate::is_duck(url);
+        let owned = (crate::owned(url) || its_own_duck_page).then(|| url.to_owned());
         let opens = crate::loads(url) || owned.is_some();
         let address = url.to_owned();
         let page = cx.weak_entity();

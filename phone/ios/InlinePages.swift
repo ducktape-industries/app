@@ -14,6 +14,8 @@ final class InlinePages: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
   private var watching: [UInt64: [NSKeyValueObservation]] = [:]
   private var statuses: [UInt64: Int32] = [:]
   private var out: Set<UInt64> = []
+  private var fencing: [UInt64: URL] = [:]
+  private let duck = Pages()
   private var dark = false
   private var zoom = 1.0
 
@@ -28,8 +30,17 @@ final class InlinePages: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
 
   func open(_ page: UInt64, _ address: String) {
     guard views[page] == nil, let url = URL(string: address), let host = InlinePages.host() else { return }
+    let fenced = url.scheme == "duck"
     let config = WKWebViewConfiguration()
     config.preferences.javaScriptCanOpenWindowsAutomatically = false
+    let content = config.userContentController
+    if fenced {
+      config.websiteDataStore = .nonPersistent()
+      config.setURLSchemeHandler(duck, forURLScheme: "duck")
+      content.addUserScript(
+        WKUserScript(source: Artifact.peerless, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+      owned[page] = address
+    }
     let prefixes = serves[page] ?? []
     if !prefixes.isEmpty {
       config.userContentController.add(self, name: "ducktapeSocket")
@@ -55,7 +66,20 @@ final class InlinePages: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
       web.observe(\.canGoBack) { web, _ in tell(web) },
       web.observe(\.canGoForward) { web, _ in tell(web) },
     ]
-    web.load(URLRequest(url: url))
+    guard fenced else {
+      web.load(URLRequest(url: url))
+      return
+    }
+    fencing[page] = url
+    Fence.rules { [weak self, weak web] result in
+      guard let self, let web, let target = self.fencing.removeValue(forKey: page) else { return }
+      switch result {
+      case .success(let rules):
+        content.add(rules)
+        web.load(URLRequest(url: target))
+      case .failure: self.unfenced(page, address)
+      }
+    }
   }
 
   func place(_ page: UInt64, shown: Bool, _ frame: CGRect) {
@@ -66,6 +90,10 @@ final class InlinePages: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
 
   func go(_ page: UInt64, _ to: UInt8, _ address: String) {
     guard let web = views[page] else { return }
+    if fencing[page] != nil {
+      if to == 0, let url = URL(string: address) { fencing[page] = url }
+      return
+    }
     switch to {
     case 0: if let url = URL(string: address) { web.load(URLRequest(url: url)) }
     case 1: web.goBack()
@@ -214,10 +242,17 @@ final class InlinePages: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
     closeSockets(page)
     serves.removeValue(forKey: page)
     owned.removeValue(forKey: page)
+    fencing.removeValue(forKey: page)
     watching.removeValue(forKey: page)
     statuses.removeValue(forKey: page)
     out.remove(page)
     views.removeValue(forKey: page)?.removeFromSuperview()
+  }
+
+  private func unfenced(_ page: UInt64, _ address: String) {
+    address.withCString { url in
+      "".withCString { title in ducktape_pages_state(page, url, title, 0, 0, 0, 0) }
+    }
   }
 
   private func look(_ web: WKWebView) {

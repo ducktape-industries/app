@@ -85,7 +85,7 @@ private final class Taps: NSObject, WKScriptMessageHandler {
 final class Artifact: UIViewController, WKNavigationDelegate, WKUIDelegate {
   private static var shown: Artifact?
   private static let world = WKContentWorld.world(name: "ducktape-artifact")
-  private static let peerless = """
+  static let peerless = """
     for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel", "RTCIceCandidate",
       "RTCSessionDescription"]) { delete globalThis[name]; }
     """

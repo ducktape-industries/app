@@ -202,9 +202,12 @@ pub fn owned(address: &str) -> bool {
     address.starts_with("data:text/html")
 }
 
+pub(crate) fn is_duck(address: &str) -> bool {
+    url::Url::parse(address).is_ok_and(|url| url.scheme() == SCHEME)
+}
+
 pub fn loads(address: &str) -> bool {
-    let duck = url::Url::parse(address).is_ok_and(|url| url.scheme() == SCHEME);
-    loadable(address) && (cfg!(feature = "cef") || !duck)
+    loadable(address) && (cfg!(feature = "cef") || !is_duck(address))
 }
 
 /// A CEF child process (zygote, renderer, GPU, utility: this binary started

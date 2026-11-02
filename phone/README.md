@@ -79,7 +79,9 @@ A view's web piece (`Node::Web`, the Browser view's tabs) draws in the phone's o
 `crates/phone/src/os/android/pages.rs`), one per page, laid over the app at the box its piece last painted and hidden
 when the piece is not painted (another tab, a pane away). `crates/web`'s feature `native` owns the page and the rule
 (`ducktape_web::loads`): https, or http on this device; anything else the page asks for goes to the app as a link, so
-a `duck://` page opens in the artifact sheet. A popup a person's tap asks for goes to the view when it takes new
+a `duck://` address opens in the artifact sheet. A piece's own `duck://` page opens in place where the engine reads
+them (`Engine::reads_duck_pages`, iOS): each request is the host's read, as in the sheet, behind the same fence (its
+content rules, policy, no WebRTC, no stored data); Android shows it as a link to the sheet. A popup a person's tap asks for goes to the view when it takes new
 windows (the Browser opens a tab), else loads in place. On Android a touch that starts on a shown page is the page's.
 A page its view wrote itself (`data:text/html`, `ducktape_web::owned`) opens as the page's own address and as no
 navigation the page makes. On iOS a page's WebSockets to an address its view serves (`Web::serves`) are its view's: a
