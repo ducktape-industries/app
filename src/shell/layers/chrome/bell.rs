@@ -22,6 +22,7 @@ impl Chrome {
         let width = WIDTH.min(wide - 16.).max(0.);
         let now = crate::runtime::notify::wall();
         let midnight = local_midnight(now);
+        let stays = self.alone(cx);
         let notifications = self.notifications.read(cx);
         let unread = notifications.unread();
         let entries = notifications.entries();
@@ -143,9 +144,11 @@ impl Chrome {
                     .hover(move |style| style.bg(surface))
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
-                        overlays.update(cx, |overlays, cx| {
-                            overlays.close(Overlay::Menu(Popover::Notifications), cx)
-                        });
+                        if !stays {
+                            overlays.update(cx, |overlays, cx| {
+                                overlays.close(Overlay::Menu(Popover::Notifications), cx)
+                            });
+                        }
                         let entry = notifications
                             .update(cx, |notifications, cx| notifications.open(id, cx));
                         if let Some(entry) = entry {
