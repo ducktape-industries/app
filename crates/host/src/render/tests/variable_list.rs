@@ -250,12 +250,13 @@ fn a_programmatic_scroll_reports_where_the_list_settled(cx: &mut gpui_kit::TestA
     events.borrow_mut().clear();
     native.update(|_, cx| {
         tree.update(cx, |tree, cx| {
-            let state = tree.variable_lists.values().next().unwrap().state.clone();
+            let (key, list) = tree.variable_lists.iter().next().unwrap();
+            let (key, state) = (key.clone(), list.state.clone());
             state.scroll_to(gpui_kit::ListOffset {
                 item_ix: 39,
                 offset_in_item: px(0.),
             });
-            cx.notify();
+            tree.touch(&key, cx);
         })
     });
     frame(&mut native);

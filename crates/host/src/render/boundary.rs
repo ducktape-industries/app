@@ -1,6 +1,6 @@
-//! A retained part of a view's tree: each id'd container a frame mounts outside an
-//! overlay is its own gpui view, kept with its layout, prepaint and paint until a
-//! patch, a host change or a moved place touches what it draws.
+//! A state owner of a view's tree: each sized list a frame mounts outside an overlay is
+//! its own gpui view, which a patch or a host change under it notifies, as a Zed pane
+//! item is.
 
 use super::*;
 use crate::runtime::Touched;
@@ -68,10 +68,19 @@ impl Render for Boundary {
 }
 
 fn bounds(node: &wire::Node) -> bool {
-    matches!(
-        node,
-        wire::Node::Container(view_wire::ContainerNode { id: Some(_), .. })
-    )
+    owner_style(node).is_some()
+}
+
+fn owner_style(node: &wire::Node) -> Option<wire::StyleId> {
+    match node {
+        wire::Node::List { sizing, style, .. } => {
+            (*sizing != view_wire::ListSizingBehavior::Infer).then_some(*style)
+        }
+        wire::Node::UniformList { sizing, style, .. } => {
+            (*sizing != view_wire::list::UniformListSizing::Infer).then_some(*style)
+        }
+        _ => None,
+    }
 }
 
 fn couples(node: &wire::Node, child_at: usize) -> bool {
@@ -243,7 +252,6 @@ impl ViewTree {
             }
         }
         self.boundaries.retain(|key, _| places.contains_key(key));
-        self.owed.retain(|key| places.contains_key(key));
         self.owned
             .retain(|key, _| key.is_empty() || places.contains_key(key));
         self.places = places;
@@ -261,22 +269,26 @@ impl ViewTree {
         out
     }
 
-    fn owe(&mut self, path: &[wire::ElementIdWire]) {
-        for len in 1..=path.len() {
-            if self.boundaries.contains_key(&path[..len]) {
-                self.owed.insert(path[..len].to_vec());
-            }
-        }
+    fn owner_of_path(&self, path: &[wire::ElementIdWire]) -> Option<Entity<Boundary>> {
+        (1..=path.len())
+            .rev()
+            .find_map(|len| self.boundaries.get(&path[..len]).cloned())
     }
 
     pub(super) fn touch(&mut self, path: &[wire::ElementIdWire], cx: &mut Context<Self>) {
-        self.owe(path);
-        cx.notify();
+        match self.owner_of_path(path) {
+            Some(owner) => owner.update(cx, |_, cx| cx.notify()),
+            None => cx.notify(),
+        }
     }
 
     pub(super) fn touch_all(&mut self, paths: &[AuthoredPath], cx: &mut Context<Self>) {
+        let mut tree = false;
         for path in paths {
-            self.owe(path);
+            match self.owner_of_path(path) {
+                Some(owner) => owner.update(cx, |_, cx| cx.notify()),
+                None => tree = true,
+            }
         }
         if let Some(view) = self.perf_key.filter(|_| self.send_trace) {
             tracing::debug!(
@@ -285,7 +297,8 @@ impl ViewTree {
                 elapsed_us = crate::send_trace::elapsed_us(),
                 ?view,
                 revision = self.trace_revision,
-                owed = ?self.owed,
+                touched = ?paths,
+                tree,
             );
         }
         cx.notify();
@@ -303,13 +316,7 @@ impl ViewTree {
             .filter(|(_, owned)| owned.pictures.contains(&hash))
             .map(|(key, _)| key.clone())
             .collect();
-        if owners.is_empty() {
-            return;
-        }
-        for key in &owners {
-            self.owe(key);
-        }
-        cx.notify();
+        self.touch_all(&owners, cx);
     }
 
     pub(super) fn drawing_id(&self, cx: &Context<Self>) -> EntityId {
@@ -331,12 +338,7 @@ impl ViewTree {
             .collect()
     }
 
-    pub(super) fn settle(
-        &mut self,
-        focus_moved: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn settle(&mut self, cx: &mut Context<Self>) {
         let links: HashSet<&AuthoredPath> =
             self.owned.values().flat_map(|owned| &owned.links).collect();
         self.links.retain(|key, _| links.contains(key));
@@ -346,32 +348,11 @@ impl ViewTree {
             .flat_map(|owned| &owned.claims)
             .collect();
         self.revealed.retain(|path| claims.contains(path));
-        let selection = pointer::painted_selection(cx.entity_id(), window, cx);
-        let scopes: Vec<Option<AuthoredPath>> = match self.selection_seen == selection {
-            true => Vec::new(),
-            false => (self.selection_seen.iter().chain(&selection))
-                .map(|held| held.scope_path())
-                .collect(),
-        };
-        self.selection_seen = selection;
         let pinned: HashSet<u64> = (self.owned.values())
             .flat_map(|owned| owned.pictures.iter().copied())
             .collect();
         self.images.borrow_mut().pin(cx.entity_id(), pinned);
         self.pinned_as = Some(cx.entity_id());
-        for (key, owned) in &self.owned {
-            let Some(boundary) = self.boundaries.get(key) else {
-                continue;
-            };
-            let selected = scopes.iter().any(|scope| {
-                scope
-                    .as_ref()
-                    .is_none_or(|scope| key.starts_with(scope) || scope.starts_with(key))
-            });
-            if owned.portals || (focus_moved && !owned.claims.is_empty()) || selected {
-                window.invalidate_view_now(boundary.entity_id());
-            }
-        }
         self.walked = 0;
         self.drawing = None;
         self.own(Vec::new());
@@ -381,7 +362,6 @@ impl ViewTree {
         &mut self,
         index: u64,
         unselected: bool,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let place = self.places.get(&self.authored_path)?;
@@ -396,7 +376,6 @@ impl ViewTree {
             index,
             unselected,
         };
-        let owed = self.owed.contains(&key);
         let boundary = match self.boundaries.get(&key) {
             Some(boundary) => boundary.clone(),
             None => {
@@ -413,15 +392,12 @@ impl ViewTree {
                 made
             }
         };
-        let moved = boundary.update(cx, |boundary, _| {
+        boundary.update(cx, |boundary, _| {
             let moved = boundary.inherited != inherited;
             boundary.inherited = inherited;
             moved
         });
-        if moved || owed {
-            window.invalidate_view_now(boundary.entity_id());
-        }
-        Some(boundary.retained().into_any_element())
+        Some(gpui_kit::AnyView::from(boundary).into_any_element())
     }
 
     fn draw_boundary(
@@ -434,7 +410,6 @@ impl ViewTree {
         let Some(place) = self.places.get(key) else {
             return div().into_any_element();
         };
-        self.owed.remove(key);
         if let Some(view) = self.perf_key.filter(|_| self.send_trace) {
             tracing::debug!(
                 target: "ducktape::send_trace",

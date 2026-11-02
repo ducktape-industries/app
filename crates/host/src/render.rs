@@ -445,12 +445,10 @@ pub struct ViewTree {
     portal: Option<deferred::Portal>,
     tip: Option<tips::Tip>,
     boundaries: HashMap<AuthoredPath, Entity<boundary::Boundary>>,
-    owed: std::collections::HashSet<AuthoredPath>,
     places: HashMap<AuthoredPath, boundary::Place>,
     owned: HashMap<AuthoredPath, boundary::Owned>,
     owner: AuthoredPath,
     drawing: Option<AuthoredPath>,
-    selection_seen: Option<pointer::Selection>,
     pinned_as: Option<gpui_kit::EntityId>,
     #[cfg(test)]
     renders: u64,
@@ -548,12 +546,10 @@ impl ViewTree {
             portal: Some(Default::default()),
             tip: None,
             boundaries: HashMap::new(),
-            owed: std::collections::HashSet::new(),
             places,
             owned: HashMap::new(),
             owner: Vec::new(),
             drawing: None,
-            selection_seen: None,
             pinned_as: None,
             #[cfg(test)]
             renders: 0,
@@ -667,7 +663,7 @@ impl ViewTree {
         let outer_index = entered_scope.then(|| std::mem::take(&mut self.render_index));
         let outer_unselected = self.unselected;
         if let Some(index) = outer_index
-            && let Some(element) = self.embed(index, outer_unselected, window, cx)
+            && let Some(element) = self.embed(index, outer_unselected, cx)
         {
             self.authored_path.pop();
             self.render_index = index;
@@ -833,14 +829,13 @@ impl Render for ViewTree {
         self.render_index = 0;
         self.text_scale = crate::session::text_scale(cx);
         let focused = window.focused(cx);
-        let focus_moved = self.focused != focused;
         self.focused = focused;
         if let Some(portal) = &self.portal {
             portal.borrow_mut().clear();
         }
         cx.emit(Drawn);
         self.order_base = (cx.entity_id().as_u64() & u64::from(u32::MAX)) << 32;
-        self.settle(focus_moved, window, cx);
+        self.settle(cx);
         if let Some((entry, opener)) = self.opener.take() {
             commands::dialog_exit(&entry, opener, window, cx);
         }

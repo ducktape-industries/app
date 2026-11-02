@@ -37,16 +37,16 @@ version = "0.1.0"
 
 # --- sdk-line: crates/sdk of ducktape-industries/programs (view-wire, program, ducklink, design, describe). Every crate of that repo here and below sits on ONE rev, and the views this app seats are built at that rev. One built at another wire level runs all the same (J-085: each side reads what the other appended; the host sends a view only the events its level reads), and a failure of it names both wires and the node (`View::failure`). Which rev and why is in `git log -- Cargo.toml`. ---
 abi = { git = "duck://duckpond-725bcad1/forge/core", rev = "3590ed5f12f475fed4caa4ba93dbc917b0f85e00", package = "abi" }
-view-wire = { git = "duck://duckpond-725bcad1/forge/programs", rev = "1d87dd98bb3a03c337f5acbbf873f8fee5482ecc", package = "view-wire" }
+view-wire = { git = "duck://duckpond-725bcad1/forge/programs", rev = "e4cf60ab7fefbbb8f50c96c14d01cd8869028c38", package = "view-wire" }
 # `program::is_name`: the one spelling of a program id
-program = { git = "duck://duckpond-725bcad1/forge/programs", rev = "1d87dd98bb3a03c337f5acbbf873f8fee5482ecc", package = "program" }
-ducklink = { git = "duck://duckpond-725bcad1/forge/programs", rev = "1d87dd98bb3a03c337f5acbbf873f8fee5482ecc", package = "ducklink" }
-design = { git = "duck://duckpond-725bcad1/forge/programs", rev = "1d87dd98bb3a03c337f5acbbf873f8fee5482ecc", package = "design" }
+program = { git = "duck://duckpond-725bcad1/forge/programs", rev = "e4cf60ab7fefbbb8f50c96c14d01cd8869028c38", package = "program" }
+ducklink = { git = "duck://duckpond-725bcad1/forge/programs", rev = "e4cf60ab7fefbbb8f50c96c14d01cd8869028c38", package = "ducklink" }
+design = { git = "duck://duckpond-725bcad1/forge/programs", rev = "e4cf60ab7fefbbb8f50c96c14d01cd8869028c38", package = "design" }
 # `program.describe`: the runner a program's untrusted describe module goes through
-describe = { git = "duck://duckpond-725bcad1/forge/programs", rev = "1d87dd98bb3a03c337f5acbbf873f8fee5482ecc", package = "describe" }
-borsh-json = { git = "duck://duckpond-725bcad1/forge/programs", rev = "1d87dd98bb3a03c337f5acbbf873f8fee5482ecc", package = "borsh-json" }
+describe = { git = "duck://duckpond-725bcad1/forge/programs", rev = "e4cf60ab7fefbbb8f50c96c14d01cd8869028c38", package = "describe" }
+borsh-json = { git = "duck://duckpond-725bcad1/forge/programs", rev = "e4cf60ab7fefbbb8f50c96c14d01cd8869028c38", package = "borsh-json" }
 # the identity program's own types: the app's passkey lane and `crates/noded-client`'s flows
-identity = { git = "duck://duckpond-725bcad1/forge/programs", rev = "1d87dd98bb3a03c337f5acbbf873f8fee5482ecc", package = "identity" }
+identity = { git = "duck://duckpond-725bcad1/forge/programs", rev = "e4cf60ab7fefbbb8f50c96c14d01cd8869028c38", package = "identity" }
 
 # --- node-side: ducktape-industries/ducktape at the rev the programs rev above pins ---
 ducktape-home = { git = "duck://duckpond-725bcad1/forge/core", rev = "3590ed5f12f475fed4caa4ba93dbc917b0f85e00", package = "ducktape-home" }
@@ -80,7 +80,7 @@ wasmtime = "=48.0.7"
 # longbridge gpui-mobile's Android half with its one line changed, vendored in
 # the gpui-pre fork at the [patch.crates-io] rev below (not on crates.io) ---
 ducktape-gpui-ios = { path = "vendor/gpui-ios" }
-gpui-pre-mobile = { git = "duck://duckpond-725bcad1/forge/gpui-pre", rev = "28486afb2ab752fa3a21454143e40eb905d308a4", default-features = false }
+gpui-pre-mobile = { git = "duck://duckpond-725bcad1/forge/gpui-pre", rev = "9c3c835b3956893d8450326d025ae9b394b02cc7", default-features = false }
 libc = "0.2"
 rpassword = "7"
 
@@ -126,7 +126,7 @@ sha2.workspace = true
 # Create/AddKey/Consent is the program's bytes.
 keyscheme = { git = "duck://duckpond-725bcad1/forge/core", rev = "3590ed5f12f475fed4caa4ba93dbc917b0f85e00", package = "keyscheme" }
 identity.workspace = true
-valset = { git = "duck://duckpond-725bcad1/forge/programs", rev = "1d87dd98bb3a03c337f5acbbf873f8fee5482ecc", package = "valset" }
+valset = { git = "duck://duckpond-725bcad1/forge/programs", rev = "e4cf60ab7fefbbb8f50c96c14d01cd8869028c38", package = "valset" }
 base64.workspace = true
 commonware-cryptography.workspace = true
 commonware-codec.workspace = true
@@ -224,25 +224,25 @@ gpui-kit = { version = "=0.8.1", features = ["test-support"] }
 tempfile.workspace = true
 keyscheme = { git = "duck://duckpond-725bcad1/forge/core", rev = "3590ed5f12f475fed4caa4ba93dbc917b0f85e00", package = "keyscheme", features = ["testkit"] }
 p256 = "0.13"
-programs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "1d87dd98bb3a03c337f5acbbf873f8fee5482ecc", package = "programs" }
+programs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "e4cf60ab7fefbbb8f50c96c14d01cd8869028c38", package = "programs" }
 
 [patch.crates-io]
-gpui-pre-wgpu = { git = "duck://duckpond-725bcad1/forge/gpui-pre", rev = "28486afb2ab752fa3a21454143e40eb905d308a4" }
-gpui-pre-scheduler = { git = "duck://duckpond-725bcad1/forge/gpui-pre", rev = "28486afb2ab752fa3a21454143e40eb905d308a4" }
-gpui-pre = { git = "duck://duckpond-725bcad1/forge/gpui-pre", rev = "28486afb2ab752fa3a21454143e40eb905d308a4" }
+gpui-pre-wgpu = { git = "duck://duckpond-725bcad1/forge/gpui-pre", rev = "9c3c835b3956893d8450326d025ae9b394b02cc7" }
+gpui-pre-scheduler = { git = "duck://duckpond-725bcad1/forge/gpui-pre", rev = "9c3c835b3956893d8450326d025ae9b394b02cc7" }
+gpui-pre = { git = "duck://duckpond-725bcad1/forge/gpui-pre", rev = "9c3c835b3956893d8450326d025ae9b394b02cc7" }
 # gpui-kit 0.7.3 vendored in the fork with a `multithreaded` feature (default on), so a
 # wasm build can leave gpui-pre-web single-threaded on stable
-gpui-kit = { git = "duck://duckpond-725bcad1/forge/gpui-pre", rev = "28486afb2ab752fa3a21454143e40eb905d308a4" }
+gpui-kit = { git = "duck://duckpond-725bcad1/forge/gpui-pre", rev = "9c3c835b3956893d8450326d025ae9b394b02cc7" }
 # gpui-base 0.8.1 vendored in the fork: the fork's TextInputConfiguration carries
 # virtual_keyboard and secure, which the published crate's literal does not name
-gpui-base = { git = "duck://duckpond-725bcad1/forge/gpui-pre", rev = "28486afb2ab752fa3a21454143e40eb905d308a4" }
-gpui-pre-web = { git = "duck://duckpond-725bcad1/forge/gpui-pre", rev = "28486afb2ab752fa3a21454143e40eb905d308a4" }
-gpui-pre-linux = { git = "duck://duckpond-725bcad1/forge/gpui-pre", rev = "28486afb2ab752fa3a21454143e40eb905d308a4" }
+gpui-base = { git = "duck://duckpond-725bcad1/forge/gpui-pre", rev = "9c3c835b3956893d8450326d025ae9b394b02cc7" }
+gpui-pre-web = { git = "duck://duckpond-725bcad1/forge/gpui-pre", rev = "9c3c835b3956893d8450326d025ae9b394b02cc7" }
+gpui-pre-linux = { git = "duck://duckpond-725bcad1/forge/gpui-pre", rev = "9c3c835b3956893d8450326d025ae9b394b02cc7" }
 gpui-pre-macos = { path = "vendor/gpui-macos" }
 gpui-pre-apple = { path = "vendor/gpui-apple" }
 # the X11 input-method client gpui-pre-linux uses, vendored in the fork: it decodes
 # Hangul and Chinese from ibus and drops (does not panic on) text it cannot decode
-zed-xim = { git = "duck://duckpond-725bcad1/forge/gpui-pre", rev = "28486afb2ab752fa3a21454143e40eb905d308a4" }
+zed-xim = { git = "duck://duckpond-725bcad1/forge/gpui-pre", rev = "9c3c835b3956893d8450326d025ae9b394b02cc7" }
 
 [patch."https://github.com/ducktape-industries/ducktape"]
 abi = { git = "duck://duckpond-725bcad1/forge/core", rev = "3590ed5f12f475fed4caa4ba93dbc917b0f85e00" }
@@ -250,7 +250,7 @@ blob = { git = "duck://duckpond-725bcad1/forge/core", rev = "3590ed5f12f475fed4c
 keyscheme = { git = "duck://duckpond-725bcad1/forge/core", rev = "3590ed5f12f475fed4caa4ba93dbc917b0f85e00" }
 
 [patch."https://github.com/ducktape-industries/gpui-pre"]
-gpui-pre = { git = "duck://duckpond-725bcad1/forge/gpui-pre", rev = "28486afb2ab752fa3a21454143e40eb905d308a4" }
+gpui-pre = { git = "duck://duckpond-725bcad1/forge/gpui-pre", rev = "9c3c835b3956893d8450326d025ae9b394b02cc7" }
 
 # Symbols are a fifth of the binary and nothing at run time reads them.
 [profile.release]

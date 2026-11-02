@@ -92,7 +92,7 @@ the core free of every shell, OS and key crate.
 | `shell.rs`, `shell/` | the native chrome. `shell.rs` is the module root (`run`, `WindowKind`, `chord_label`); `shell/launch.rs` starts the desktop app and wires what arrives from outside to the entity it moves; `shell/boot.rs` is the part after the host is up that the desktop and the web page share (the entities, what they hear, the console window and its first connect). The desktop's entities (`shell/entities/`: `Windows` and each window's `Desk`, `Overlays`, `Spotlight`, `Front`, `DotSlot`; `DeskSeats`) over the host's shared ones (`crates/host/src/session/`: `Session`, `Account`, `Chain`, `Screen`, `Toast`, `Prefs`, `Notifications`, `Rail`, `Seats`), `layers::WindowRoot` (one per OS window, laying its layers out: `LauncherLayer`, `Chrome`, `PaneLayer`, `OverlayLayer`, `StatusDot`, `ToastView`), launcher, desk, menu bar, panes, overlays, keys, theme, fonts glue | window thread |
 | `ui.rs`, `ui/` | the pure pane geometry (`ui/layout.rs`: `Layout`, `Pane`, `PaneMessage`), which each window's `Desk` holds | window thread |
 | `runtime.rs`, `runtime/` | seats, views (wasmtime), the kernel relay, replies, notify, store, clipboard, roster, `Seat` | ticks on the window thread, off the draw path; loads on loader threads; node calls on `views-kernel` |
-| `render.rs`, `render/` | `ViewTree`: one wire tree drawn as GPUI elements, each id'd container below its root a retained `Boundary` (`render/boundary.rs`), retained native state keyed by `AuthoredPath`, `wire::Event` out, accessibility mapping | window thread |
+| `render.rs`, `render/` | `ViewTree`: one wire tree drawn as GPUI elements, each sized list below its root a state-owner `Boundary` view (`render/boundary.rs`), retained native state keyed by `AuthoredPath`, `wire::Event` out, accessibility mapping | window thread |
 | `render/av.rs`, `crates/av` | the camera and microphone pieces. With feature `av` (on by default), a camera's pictures per `Node::Camera` and a microphone's level per `Node::Microphone`, recorded and played back (`crates/av` holds every device call and every OS's words, one module per OS: V4L2 on Linux, AVFoundation on macOS, Camera2 on Android, cpal for sound everywhere; `render/av.rs` maps the pieces onto it and answers `camera.devices`, `microphone.devices` and `microphone.chime`); without it each piece draws a line and the methods are refused `unknown_request` | window thread (each device on its own thread) |
 | `render/web.rs`, `crates/web` | the web piece. With feature `web`, a page per `Node::Web` through CEF off-screen rendering (`crates/web` holds every CEF name; `render/web.rs` maps the piece onto it and picks the view that declares `web` for an https link); without it the piece draws a line and links go to the system browser | window thread (CEF's pump turns there) |
 | `backend/` (core) | what crosses the process boundary on every host: `noded` client and signed `Frame`, `session` (the seated key, any `noded_client::Signer`), `views`, `prefs`, recent nodes, `app_log` (the app's log: one format and panic hook for every shell, and the phone's file begun at each launch beside the one before), `identity`, `join` (another device), `live` (the live session with the node's relay over core's `live-wire`: QUIC on the node's live port, or the websocket `/v1/live`; one per connection, on `Connection.live`, closed at quit) | async, polled where the caller polls (see below) |
@@ -265,19 +265,18 @@ roster ─► blob ─► ducktape.view ─► compile ─► seat ─► tick �
    keyed by `AuthoredPath`, the chain of wire ids from the root down; id-less
    nodes share their nearest identified ancestor's path. `ViewTree::replace`
    (`render/commands.rs`) walks the new root and `retain`s each map to the
-   paths it still mounts. Every id'd container below the root and outside an
-   overlay, sheet, deferred or anchored node draws as its own retained gpui
-   view (`render/boundary.rs`, `Boundary`), so gpui keeps its layout, prepaint
-   and paint until something touches it: a frame's patches (`runtime::Touched`,
+   paths it still mounts. Every sized list (a `List` or `UniformList` whose
+   sizing is not `Infer`) below the root and outside an overlay, sheet,
+   deferred or anchored node is a state owner: its own gpui view
+   (`render/boundary.rs`, `Boundary`), notified as a Zed pane item is when
+   something touches a path under it: a frame's patches (`runtime::Touched`,
    the index paths a patch changed, followed through later patches), a whole
    frame's changed subtrees, a moved style or preorder place, or a host change
-   at a path (`ViewTree::touch`). The tree owes a redraw to every boundary at
-   or above a touched path and notifies itself; as its draw reaches an owed
-   boundary, `embed` makes that view miss gpui's cache, and the debt clears
-   only when the boundary draws, so no lost gpui dirty mark keeps a stale
-   paint. What a draw registers (links, claims, composites, pictures,
-   sideways scrollers, a portal use) belongs to the part that drew it and
-   lives while that part is reused.
+   at a path (`ViewTree::touch`). A touch outside every owner notifies the
+   tree; every frame the tree takes in notifies it too, and the seat holds its
+   next tick until that draw says `render::Drawn`. What a draw registers (links, claims, composites, pictures,
+   sideways scrollers, a portal use) belongs to the owner that drew it and
+   lives while that owner is mounted.
 7. **Input back.** Element listeners (`render/interactivity.rs`,
    `render/inputs.rs`, …) `cx.emit(wire::Event)` with the view's handler
    ids; `Seat` subscribes (`runtime/seat/entity.rs`), drops an event
