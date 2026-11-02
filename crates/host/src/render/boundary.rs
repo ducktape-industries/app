@@ -28,6 +28,7 @@ pub(super) struct Owned {
     pub(super) links: HashSet<AuthoredPath>,
     pub(super) claims: HashSet<AuthoredPath>,
     pub(super) composites: Vec<(AuthoredPath, FocusHandle)>,
+    pub(super) consumers: Vec<super::interactivity::Consumer>,
     pub(super) pictures: HashSet<u64>,
     pub(super) sideways: Rc<RefCell<Vec<Bounds<Pixels>>>>,
     pub(super) portals: bool,
@@ -38,6 +39,7 @@ impl Owned {
         self.links.clear();
         self.claims.clear();
         self.composites.clear();
+        self.consumers.clear();
         self.pictures.clear();
         self.sideways.borrow_mut().clear();
         self.portals = false;

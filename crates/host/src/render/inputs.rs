@@ -167,12 +167,7 @@ impl ViewTree {
         let style = self.style(*style);
         let path = self.authored_path.clone();
         debug_assert_eq!(path.last(), Some(id));
-        if self.keystrokes.is_none() {
-            let tree = cx.entity().downgrade();
-            self.keystrokes = Some(cx.intercept_keystrokes(move |event, window, cx| {
-                let _ = tree.update(cx, |this, cx| this.field_key(&event.keystroke, window, cx));
-            }));
-        }
+        self.hear_keystrokes(cx);
         if !self.fields.contains_key(&path) {
             let saved = self
                 .presentation
@@ -480,12 +475,17 @@ impl ViewTree {
         }
     }
 
-    fn field_key(&mut self, keystroke: &Keystroke, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn field_key(
+        &mut self,
+        keystroke: &Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if matches!(
             keystroke.key.as_str(),
             "shift" | "control" | "alt" | "platform" | "function"
         ) {
-            return;
+            return false;
         }
         let mut focused = None;
         for (path, field) in self.fields.iter_mut() {
@@ -495,24 +495,29 @@ impl ViewTree {
             }
         }
         let Some(path) = focused else {
-            return;
+            return false;
         };
         let field = self.fields.get_mut(&path).expect("the focused field");
         if field.composing(window, cx) {
             field.tab_released = false;
-            return;
+            return false;
         }
-        match field.key(keystroke, window, cx) {
+        let taken = match field.key(keystroke, window, cx) {
             Pressed::Claimed(event) => {
                 cx.emit(event);
                 cx.stop_propagation();
+                true
             }
-            Pressed::Taken => cx.stop_propagation(),
-            Pressed::Passed => {}
-        }
+            Pressed::Taken => {
+                cx.stop_propagation();
+                true
+            }
+            Pressed::Passed => false,
+        };
         if keystroke.key != "escape" {
             self.activate();
         }
+        taken
     }
 
     fn field_pressed(

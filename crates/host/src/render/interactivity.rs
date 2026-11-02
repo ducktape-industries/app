@@ -331,24 +331,128 @@ fn apply_keyboard<E: StatefulInteractiveElement>(
     // listeners (and gpui's keyboard click, which notes Enter and Space
     // first) have heard them, as gpui's `cx.stop_propagation()` in them
     // would; the sanitizer refused a frame with a key gpui cannot read
-    let os = super::key_os();
-    let keys: Vec<Keystroke> = interactivity
-        .consumes_keys
-        .iter()
-        .filter_map(|key| Keystroke::parse_with_os(key, os).ok())
-        .collect();
+    let keys = consumed(interactivity);
     if !keys.is_empty() {
         element = element.on_key_down(move |event: &KeyDownEvent, _, cx| {
-            let stroke = &event.keystroke;
-            if keys
-                .iter()
-                .any(|key| key.key == stroke.key && key.modifiers == stroke.modifiers)
-            {
+            if takes(&keys, &event.keystroke) {
                 cx.stop_propagation();
             }
         });
     }
     element
+}
+
+fn consumed(interactivity: &wire::Interactivity) -> Vec<Keystroke> {
+    let os = super::key_os();
+    interactivity
+        .consumes_keys
+        .iter()
+        .filter_map(|key| Keystroke::parse_with_os(key, os).ok())
+        .collect()
+}
+
+fn takes(keys: &[Keystroke], stroke: &Keystroke) -> bool {
+    keys.iter()
+        .any(|key| key.key == stroke.key && key.modifiers == stroke.modifiers)
+}
+
+#[derive(Clone)]
+pub(super) struct Consumer {
+    focus: FocusHandle,
+    own: Option<u64>,
+    keys: Vec<Keystroke>,
+    capture: Option<u32>,
+    bubble: Option<u32>,
+    holds: Option<AuthoredPath>,
+}
+
+impl ViewTree {
+    pub(super) fn hear_keystrokes(&mut self, cx: &mut Context<Self>) {
+        if self.keystrokes.is_some() {
+            return;
+        }
+        let tree = cx.entity().downgrade();
+        self.keystrokes = Some(cx.intercept_keystrokes(move |event, window, cx| {
+            let _ = tree.update(cx, |this, cx| {
+                if !this.field_key(&event.keystroke, window, cx) {
+                    this.consumed_key(&event.keystroke, window, cx);
+                }
+            });
+        }));
+    }
+
+    pub(super) fn consume_keys(
+        &mut self,
+        focus: &FocusHandle,
+        interactivity: &wire::Interactivity,
+        identified: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let keys = consumed(interactivity);
+        if keys.is_empty() {
+            return;
+        }
+        let listens_up =
+            interactivity.on_key_up.is_some() || interactivity.capture_key_up.is_some();
+        let holds = (identified && listens_up).then(|| self.authored_path.clone());
+        self.owned().consumers.push(Consumer {
+            focus: focus.clone(),
+            own: interactivity.focus_handle,
+            keys,
+            capture: interactivity.capture_key_down,
+            bubble: interactivity.on_key_down,
+            holds,
+        });
+        self.hear_keystrokes(cx);
+    }
+
+    fn consumed_key(&mut self, keystroke: &Keystroke, window: &mut Window, cx: &mut Context<Self>) {
+        let taker = (self.owned.values().flat_map(|owned| &owned.consumers))
+            .filter(|consumer| {
+                takes(&consumer.keys, keystroke) && consumer.focus.contains_focused(window, cx)
+            })
+            .fold(None, |inner: Option<&Consumer>, consumer| match inner {
+                Some(inner) if !inner.focus.contains(&consumer.focus, window) => Some(inner),
+                _ => Some(consumer),
+            })
+            .cloned();
+        let Some(taker) = taker else {
+            return;
+        };
+        let bound = !(cx.key_bindings().borrow())
+            .bindings_for_input(std::slice::from_ref(keystroke), &window.context_stack())
+            .0
+            .is_empty();
+        if !bound {
+            return;
+        }
+        let down = KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        };
+        mark_key(self, &down);
+        let phases = [
+            (taker.capture, wire::DispatchPhase::Capture),
+            (taker.bubble, wire::DispatchPhase::Bubble),
+        ];
+        for (handler, phase) in phases {
+            if let Some(handler) = handler {
+                cx.emit(wire::Event::KeyDown {
+                    handler,
+                    phase,
+                    event: wire::interactivity::KeyDown {
+                        at_micros: taken_now(),
+                        ..(&down).into()
+                    },
+                });
+            }
+        }
+        if let Some(path) = &taker.holds {
+            self.hold(path, taker.own, keystroke, window, cx);
+        }
+        cx.stop_propagation();
+    }
 }
 
 /// A key a node heard go down and has not heard come up. gpui hands a

@@ -175,6 +175,7 @@ pub(super) struct View {
     pub viewport_sent: Option<(f32, f32)>,
     pub rem_sent: Option<f32>,
     pub offset_sent: Option<i32>,
+    pub keys_sent: Option<bool>,
     /// The events every tick carried, in order, for tests of what a view
     /// knew when it drew.
     #[cfg(any(test, feature = "test-support"))]

@@ -99,6 +99,16 @@ impl View {
         }
     }
 
+    pub fn sync_keys(&mut self) {
+        let command = crate::contract::os().facts().mac_modifiers;
+        if self.keys_sent != Some(command) {
+            self.keys_sent = Some(command);
+            self.pending
+                .retain(|event| !matches!(event, wire::Event::Keys { .. }));
+            self.pending.push(wire::Event::Keys { command });
+        }
+    }
+
     /// One redraw, its tick landed at once: [`Self::begin_redraw`], the
     /// frame taken in, [`Self::finish_redraw`], as a seat's turn runs it on
     /// the wasmtime runner. Whether the view is due again at once.
@@ -135,6 +145,7 @@ impl View {
         self.sync_placement();
         self.sync_debug();
         self.sync_offset(kernel::offset_minutes());
+        self.sync_keys();
         self.sync_route();
         self.sync_answer();
         if self.staged {

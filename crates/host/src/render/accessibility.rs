@@ -377,6 +377,10 @@ impl ViewTree {
                 .or_insert_with(|| cx.focus_handle());
             tabbed(handle.clone(), interactivity)
         });
+        if let Some(handle) = &focus_handle {
+            let identified = node.identity().is_some();
+            self.consume_keys(handle, interactivity, identified, cx);
+        }
         if let Some(tooltip) = &interactivity.tooltip {
             self.tip_source = Some(super::pointer::TipSpec {
                 request: tooltip.request,

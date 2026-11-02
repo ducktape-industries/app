@@ -560,6 +560,7 @@ impl View {
                 self.offset_sent
                     .map(|minutes| wire::Event::Offset { minutes }),
             )
+            .chain(self.keys_sent.map(|command| wire::Event::Keys { command }))
             .filter(|event| event.level() <= level)
             .collect()
     }
@@ -578,6 +579,7 @@ impl View {
             self.sync_viewport(width, height, rem);
         }
         self.sync_offset(kernel::offset_minutes());
+        self.sync_keys();
     }
 
     /// This drawn view asked for what it hands `to`, its replacement: the
@@ -750,6 +752,7 @@ impl View {
             viewport_sent: _,
             rem_sent: _,
             offset_sent: _,
+            keys_sent: _,
             #[cfg(any(test, feature = "test-support"))]
                 ticked_with: _,
             widget_commands: _,
@@ -1139,6 +1142,7 @@ impl View {
             viewport_sent: None,
             rem_sent: None,
             offset_sent: None,
+            keys_sent: None,
             #[cfg(any(test, feature = "test-support"))]
             ticked_with: Vec::new(),
             widget_commands: Vec::new(),
