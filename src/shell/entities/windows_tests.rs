@@ -1429,17 +1429,7 @@ fn logged_there(followed: &crate::runtime::Followed, program: &str) -> u64 {
     center.logged().expect("a row logged")
 }
 
-/// The switch a click started lands on `status` (a node of the test's own
-/// in place of the real one): the centre takes the followed set's log up
-/// in memory, and `program`'s row `row` opens once the rail lists it and
-/// the desk shows, not before, read there.
-fn switched_then_opened(
-    app: &Entities,
-    status: crate::backend::NodeStatus,
-    program: &'static str,
-    row: u64,
-    cx: &mut TestAppContext,
-) {
+fn lands_there(app: &Entities, status: crate::backend::NodeStatus, cx: &mut TestAppContext) {
     let chain = crate::runtime::chain_of(&status);
     let answering = super::tests::source(move |_| Ok(status.clone())).0;
     app.session.update(cx, |session, cx| {
@@ -1455,6 +1445,20 @@ fn switched_then_opened(
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
+}
+
+/// The switch a click started lands on `status` (a node of the test's own
+/// in place of the real one): the centre takes the followed set's log up
+/// in memory, and `program`'s row `row` opens once the rail lists it and
+/// the desk shows, not before, read there.
+fn switched_then_opened(
+    app: &Entities,
+    status: crate::backend::NodeStatus,
+    program: &'static str,
+    row: u64,
+    cx: &mut TestAppContext,
+) {
+    lands_there(app, status, cx);
     let read = |cx: &mut TestAppContext| {
         app.notifications.read_with(cx, |notifications, _| {
             notifications
@@ -1519,6 +1523,53 @@ fn another_networks_notice_switches_then_opens(cx: &mut TestAppContext) {
         .read_with(cx, |session, _| session.get().reaching.clone());
     assert_eq!(reaching, THERE, "the click did not switch");
     switched_then_opened(&app, status, PROGRAM, row, cx);
+}
+
+#[gpui_kit::test]
+fn another_networks_link_switches_then_opens_its_route(cx: &mut TestAppContext) {
+    const PROGRAM: &str = "switch-test-link";
+    let _seat = crate::backend::seat_serial();
+    let _alone = crate::runtime::alone_for_test();
+    cx.executor().allow_parking();
+    let (app, key) = console(cx);
+    let (status, chain) = there("switch-link");
+    let here = "home#0a0a0a0a";
+    app.notifications.read_with(cx, |notifications, _| {
+        crate::runtime::take_up(notifications.center(), here)
+    });
+    app.session.update(cx, |session, cx| {
+        let state = SessionState {
+            connected: true,
+            connected_rpc: HERE.into(),
+            network: "home".into(),
+            chain: here.into(),
+            recent_endpoints: vec![listed_node(HERE, "home"), listed_node(THERE, "switch-link")],
+            ..SessionState::default()
+        };
+        session.seed(state, cx)
+    });
+    listed(&app, &[PROGRAM], cx);
+    let _followed = crate::runtime::follow_for_test(THERE, &chain, "", None).expect("its set");
+    let link = ducklink::mint(&chain, PROGRAM, &["room", "42"]).expect("a link");
+    app.windows.update(cx, |windows, cx| {
+        let opened = crate::runtime::notify::Opened::Link(link);
+        windows.posted(super::windows::Posted::Banner(opened, None), cx)
+    });
+    let reaching = app
+        .session
+        .read_with(cx, |session, _| session.get().reaching.clone());
+    assert_eq!(reaching, THERE, "the click did not switch");
+    lands_there(&app, status, cx);
+    listed(&app, &[PROGRAM], cx);
+    app.screen
+        .update(cx, |screen, cx| screen.set(super::Screen::Desk, cx));
+    cx.run_until_parked();
+    assert_eq!(
+        active(&app, cx),
+        Some(PROGRAM),
+        "the link did not open there"
+    );
+    assert_eq!(routed(&app, key, PROGRAM, cx).as_deref(), Some("room/42"));
 }
 
 /// As [`another_networks_notice_switches_then_opens`], from the Connect

@@ -21,9 +21,9 @@
 //! (`swap_console`), the appearance chosen (`sync_appearance`), and each
 //! window's activation (`front`, a hold let go, the notification centre
 //! told). A link a banner's click or the passkey page asks for off the
-//! window thread comes over the `Posted` channel (`posted`); a banner of
-//! another listed network's switches to it first and opens its row there
-//! (`switching`).
+//! window thread comes over the `Posted` channel (`posted`); a banner or a
+//! link of another followed network's switches to it first and opens its
+//! row or its link there (`switching`).
 use super::arrangement::{self, Arrangement};
 use super::{
     AccountEvent, Common, Desk, DeskSeats, Entities, Front, Listed, Net, Overlay, Overlays, Popped,
@@ -100,10 +100,10 @@ pub(crate) struct Windows {
     subscriptions: Vec<Subscription>,
     /// Follows this list and every desk into the shared seats.
     desk_seats: Option<Entity<DeskSeats>>,
-    /// A banner of another listed network's, clicked: its chain, its row,
-    /// and whether the switch to it was asked; until the row opens
-    /// (`open_switched`) or the network goes elsewhere.
-    switching: Option<(String, u64, bool)>,
+    /// A banner or a link of another followed network's, clicked: its
+    /// chain, what opens there, and whether the switch to it was asked;
+    /// until it opens (`open_switched`) or the network goes elsewhere.
+    switching: Option<(String, Switched, bool)>,
     held: Vec<String>,
     starting: Option<String>,
     /// Starts the other listed networks' notifiers: while it has nodes
@@ -138,6 +138,12 @@ enum Opens {
     Desk(Option<(&'static str, u64)>),
     Window,
     Pane(Option<(&'static str, u64)>, bool),
+}
+
+#[derive(Clone)]
+enum Switched {
+    Row(u64),
+    Link(String, Opens),
 }
 
 fn quit_mode(layout: crate::backend::Layout) -> gpui_kit::QuitMode {
@@ -1892,12 +1898,18 @@ impl Windows {
                     self.notice(said, cx);
                 }
             }
-            Opening::Elsewhere { .. } if self.visit_as_guest(link, cx) => {}
+            Opening::Elsewhere { chain, .. } if self.follows(&chain.to_string(), cx) => {
+                let open = Switched::Link(link.to_owned(), opens);
+                self.switching = Some((chain.to_string(), open, false));
+                self.open_switched(cx);
+            }
+            Opening::Elsewhere { chain, .. } if self.visit_as_guest(link, &chain, cx) => {}
             // another chain's page is not this chain's to show
             Opening::Elsewhere { program, chain } => {
                 self.seat_opens(program, None, opens, cx);
+                let label = chain.label;
                 self.notice(
-                    format!("That link is to {chain}, not this network; opened {program}."),
+                    format!("That link is to {label}, not this network; opened {program}."),
                     cx,
                 );
             }
@@ -1906,16 +1918,26 @@ impl Windows {
         }
     }
 
-    fn visit_as_guest(&mut self, link: &str, cx: &mut Context<Self>) -> bool {
-        let Link::Chain(parsed) = self.home.rail.read(cx).parse_link(link) else {
-            return false;
-        };
+    fn follows(&self, chain: &str, cx: &App) -> bool {
+        crate::runtime::followed_url(chain).is_some()
+            || self
+                .follower
+                .as_ref()
+                .is_some_and(|follower| follower.read(cx).asking(cx))
+    }
+
+    fn visit_as_guest(
+        &mut self,
+        link: &str,
+        there: &ducklink::ChainId,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let known = ducktape_host::backend::recent_endpoints()
             .into_iter()
             .find_map(|entry| {
                 let genesis = entry.genesis?;
                 let chain = ducklink::ChainId::of(&entry.network, &genesis)?;
-                (chain == parsed.chain).then_some((entry.url, genesis))
+                (&chain == there).then_some((entry.url, genesis))
             });
         let Some((node, to)) = known else {
             return false;
@@ -2148,7 +2170,7 @@ impl Windows {
                 self.come_forward(activation, cx);
                 match opened {
                     Opened::Row { chain, row } => {
-                        self.switching = Some((chain, row, false));
+                        self.switching = Some((chain, Switched::Row(row), false));
                         self.open_switched(cx);
                     }
                     Opened::Link(url) => {
@@ -2178,7 +2200,8 @@ impl Windows {
         }
     }
 
-    /// The row a banner of another network's waits for, opened once the
+    /// What a click on another network's banner or link waits for (its
+    /// row, or its link's route), opened once the
     /// network in hand is its chain, lists its programs and shows its desk
     /// (after Unlock, or reading without the key); the centre took that
     /// chain's log up as the switch landed. Before that, with no connect
@@ -2186,7 +2209,7 @@ impl Windows {
     /// password, as any switch), asked once. No node follows it, and none
     /// is left to ask: said, as a link to another chain is.
     pub(crate) fn open_switched(&mut self, cx: &mut Context<Self>) {
-        let Some((chain, row, asked)) = self.switching.clone() else {
+        let Some((chain, open, asked)) = self.switching.clone() else {
             return;
         };
         let session = self.home.session.read(cx).get();
@@ -2200,16 +2223,24 @@ impl Windows {
                 .is_none_or(|follower| follower.read(cx).asking(cx));
             match crate::runtime::followed_url(&chain) {
                 Some(node) if !asked => {
-                    self.switching = Some((chain, row, true));
+                    self.switching = Some((chain, open, true));
                     self.switch(node, cx);
                 }
                 None if following && !asked => {}
                 _ => {
                     self.switching = None;
-                    self.notice(
-                        format!("That notice is from {chain}, not this network."),
-                        cx,
-                    );
+                    match open {
+                        Switched::Link(link, opens) if !asked => {
+                            self.open_link_into(&link, opens, cx)
+                        }
+                        Switched::Link(..) => {
+                            self.notice(format!("That link is to {chain}, not this network."), cx)
+                        }
+                        Switched::Row(_) => self.notice(
+                            format!("That notice is from {chain}, not this network."),
+                            cx,
+                        ),
+                    }
                 }
             }
             return;
@@ -2221,12 +2252,17 @@ impl Windows {
             return;
         }
         self.switching = None;
-        let opened = self
-            .home
-            .notifications
-            .update(cx, |notifications, cx| notifications.open(row, cx));
-        if let Some(entry) = opened {
-            self.open_notice(&entry, cx);
+        match open {
+            Switched::Row(row) => {
+                let opened = self
+                    .home
+                    .notifications
+                    .update(cx, |notifications, cx| notifications.open(row, cx));
+                if let Some(entry) = opened {
+                    self.open_notice(&entry, cx);
+                }
+            }
+            Switched::Link(link, _) => self.open_link(&link, None, cx),
         }
     }
 

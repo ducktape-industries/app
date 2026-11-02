@@ -578,8 +578,9 @@ draws nothing.
   `open_help` / `help_asked`, `open_link` (read against `Session`'s
   chain: this chain's link routes its view (a files link to a file whose
   extension a view's manifest `opens` routes that view instead,
-  `runtime::opens`), another chain's opens the
-  seat and says why, an unlisted view toasts, a web link goes to the OS;
+  `runtime::opens`), a chain a set of this device's follows switches to
+  it first and routes there, as a banner's row of it does (`switching`),
+  another chain's opens the seat and says why, an unlisted view toasts, a web link goes to the OS;
   the route is for one seat: the one `open_program` brings forward, or,
   for a view's link into its own program, that view's own, with nothing
   brought forward),

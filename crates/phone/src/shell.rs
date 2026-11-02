@@ -1662,7 +1662,7 @@ impl Root {
                     self.notice(said, cx);
                 }
             }
-            Opening::Elsewhere { chain, .. } => self.said_elsewhere(&chain, cx),
+            Opening::Elsewhere { chain, .. } => self.said_elsewhere(&chain.label, cx),
             Opening::Browser(url) => ducktape_host::contract::open_web_page(&url, cx),
             Opening::Nothing(said) => self.notice(said, cx),
         }

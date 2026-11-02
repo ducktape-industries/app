@@ -147,12 +147,12 @@ pub enum Opening {
         route: Option<String>,
         notice: Option<String>,
     },
-    /// A chain link to `program` on another chain, labelled `chain`: not
+    /// A chain link to `program` on another chain, `chain`: not
     /// this chain's page to show. The desktop opens `program` and says so;
     /// the phone, as the Expo app, says whose link it is and opens nothing.
     Elsewhere {
         program: &'static str,
-        chain: String,
+        chain: ducklink::ChainId,
     },
     /// An address for the system browser.
     Browser(String),
@@ -197,7 +197,7 @@ fn opening(
             if parsed.chain.to_string() != chain {
                 Opening::Elsewhere {
                     program,
-                    chain: parsed.chain.label,
+                    chain: parsed.chain,
                 }
             } else if route.is_empty() || crate::runtime::valid_route(&route) {
                 seat(program, (!route.is_empty()).then_some(route), None)
@@ -249,7 +249,7 @@ mod tests {
             ),
             Opening::Elsewhere {
                 program: "chat",
-                chain: "elsewhere".into()
+                chain: "elsewhere#0a1b2c3d".parse().unwrap()
             }
         );
         assert_eq!(
@@ -307,7 +307,7 @@ mod tests {
             ),
             Opening::Elsewhere {
                 program: "files",
-                chain: "elsewhere".into()
+                chain: "elsewhere#0a1b2c3d".parse().unwrap()
             }
         );
     }
@@ -339,7 +339,7 @@ mod tests {
             ),
             Opening::Elsewhere {
                 program: "egress",
-                chain: "elsewhere".into()
+                chain: "elsewhere#0a1b2c3d".parse().unwrap()
             }
         );
     }
