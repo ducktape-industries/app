@@ -226,7 +226,7 @@ fn apply_mouse<E: StatefulInteractiveElement>(
 
 /// A key the person pressed in the view activates it, as a click does;
 /// Escape does not (the web's user-activation rule: a dismissal grants nothing).
-fn mark_key(tree: &ViewTree, event: &KeyDownEvent) {
+pub(super) fn mark_key(tree: &ViewTree, event: &KeyDownEvent) {
     if event.keystroke.key != "escape" {
         tree.activate_holding(event.keystroke.modifiers);
     }

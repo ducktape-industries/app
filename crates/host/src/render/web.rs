@@ -169,6 +169,12 @@ impl ViewTree {
                     .id(native_id(id))
                     .overflow_hidden()
                     .bg(ground(cx))
+                    .capture_any_mouse_down(
+                        cx.listener(|this, _: &gpui_kit::MouseDownEvent, _, _| this.activate()),
+                    )
+                    .capture_key_down(cx.listener(|this, event: &gpui_kit::KeyDownEvent, _, _| {
+                        super::interactivity::mark_key(this, event)
+                    }))
                     .child(page)
                     .into_any_element();
             }
