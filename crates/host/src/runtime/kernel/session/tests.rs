@@ -155,3 +155,36 @@ fn a_keyframe_from_a_leader_not_yet_named_asks_again_only_while_no_state_is_held
     assert!(held.is_err_and(|missed| !missed.refetch));
     assert_eq!(mirror.open, Some((3, StateKeys::new())));
 }
+
+#[test]
+fn a_keyframe_that_continues_the_told_state_from_the_same_leader_is_not_told_again() {
+    let leader = key(21);
+    let mut mirror = Mirror::default();
+    assert!(take(&mut mirror, &leader, 0, keyframe(&leader, 4)).is_ok());
+    let newcomer = take(&mut mirror, &leader, 1, keyframe(&leader, 9));
+    assert!(matches!(newcomer, Ok(None)));
+    assert_eq!(mirror.open, Some((9, StateKeys::new())));
+    let other = key(22);
+    let new_leader = take(&mut mirror, &other, 2, keyframe(&other, 9));
+    assert!(matches!(
+        new_leader,
+        Ok(Some(SessionItem::Reset { tick: 9, .. }))
+    ));
+    let tick = take(
+        &mut mirror,
+        &other,
+        2,
+        preconf(&other, 10, rooted(&walked())),
+    );
+    assert!(matches!(tick, Ok(Some(SessionItem::Tick { tick: 10, .. }))));
+    let another_root = take(&mut mirror, &other, 3, keyframe(&other, 11));
+    assert!(matches!(
+        another_root,
+        Ok(Some(SessionItem::Reset { tick: 11, .. }))
+    ));
+    let earlier = take(&mut mirror, &other, 4, keyframe(&other, 5));
+    assert!(matches!(
+        earlier,
+        Ok(Some(SessionItem::Reset { tick: 5, .. }))
+    ));
+}

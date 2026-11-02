@@ -185,6 +185,7 @@ type StateKeys = BTreeMap<Vec<u8>, Vec<u8>>;
 #[derive(Default)]
 struct Mirror {
     open: Option<(u64, StateKeys)>,
+    open_signed_by: Vec<u8>,
     awaiting: bool,
     lost: Option<(u64, Vec<u8>)>,
 }
@@ -308,6 +309,16 @@ impl Mirror {
                 if rooted(&state) != keyframe.root {
                     return Err(self.missed("a keyframe whose state does not have its root", &from));
                 }
+                let same_leader = self.open_signed_by == from.1;
+                let same_state = self.open.as_ref().is_some_and(|(tick, held)| {
+                    keyframe.tick >= *tick && rooted(held) == keyframe.root
+                });
+                let continues_the_told_state = same_leader && same_state;
+                self.open_signed_by = from.1;
+                if continues_the_told_state {
+                    self.open = Some((keyframe.tick, state));
+                    return Ok(None);
+                }
                 let entries = state
                     .iter()
                     .map(|(key, value)| SessionEntry {
@@ -346,6 +357,7 @@ impl Mirror {
                     self.open = None;
                     return Err(self.missed("a tick whose writes do not leave its root", &from));
                 }
+                self.open_signed_by = from.1;
                 self.open = Some((preconf.tick, after));
                 Ok(Some(SessionItem::Tick {
                     tick: preconf.tick,
