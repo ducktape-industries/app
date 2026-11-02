@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::atomic::Ordering;
 
 use super::center::{Center, CenterHandle, HOST, Notice, NoticeKind, read_log};
-use super::settings::{BURST_PREF, FRONT_PREF, NOTIFY_PREF, Permission, Settings, VIEWS_PREF};
+use super::settings::{FRONT_PREF, NOTIFY_PREF, Permission, Settings, VIEWS_PREF};
 use super::{checked, in_order};
 use crate::runtime::WindowKey;
 use view_wire::methods::{self, Delivery, Notification};
@@ -23,7 +23,6 @@ fn settings(permission: Option<Permission>) -> Settings {
     Settings {
         banners: true,
         in_front: false,
-        burst: 3,
         views: permission
             .map(|permission| ("chat".to_owned(), permission))
             .into_iter()
@@ -34,14 +33,13 @@ fn settings(permission: Option<Permission>) -> Settings {
 
 #[test]
 fn a_views_permission_decides_log_bar_or_banner() {
-    let now = Instant::now();
     let mut center = Center::default();
-    let (posted, banner) = center.post(&settings(None), "chat", "Chat", post("a", ""), now, 0);
+    let (posted, banner) = center.post(&settings(None), "chat", "Chat", post("a", ""), 0);
     assert_eq!((posted, banner.is_none()), (Delivery::Logged, true));
     assert!(center.asking.contains("chat") && center.entries().count() == 1);
 
     let blocked = settings(Some(Permission::Block));
-    let (posted, banner) = center.post(&blocked, "chat", "Chat", post("b", ""), now, 0);
+    let (posted, banner) = center.post(&blocked, "chat", "Chat", post("b", ""), 0);
     assert_eq!((posted, banner), (Delivery::Blocked, None));
     assert_eq!(
         center.entries().count(),
@@ -50,11 +48,11 @@ fn a_views_permission_decides_log_bar_or_banner() {
     );
 
     let silent = settings(Some(Permission::Silent));
-    let (posted, banner) = center.post(&silent, "chat", "Chat", post("c", ""), now, 0);
+    let (posted, banner) = center.post(&silent, "chat", "Chat", post("c", ""), 0);
     assert_eq!((posted, banner), (Delivery::Logged, None));
 
     let allowed = settings(Some(Permission::Allow));
-    let (posted, banner) = center.post(&allowed, "chat", "Chat", post("d", "#room"), now, 0);
+    let (posted, banner) = center.post(&allowed, "chat", "Chat", post("d", "#room"), 0);
     assert_eq!(posted, Delivery::Banner);
     assert_eq!(
         banner.unwrap().tag,
@@ -66,19 +64,18 @@ fn a_views_permission_decides_log_bar_or_banner() {
     let mut off = allowed.clone();
     off.banners = false;
     assert_eq!(
-        center.post(&off, "chat", "Chat", post("e", ""), now, 0).0,
+        center.post(&off, "chat", "Chat", post("e", ""), 0).0,
         Delivery::Logged
     );
 
     center.asking.clear();
     center.not_now.insert("chat".into());
-    center.post(&settings(None), "chat", "Chat", post("f", ""), now, 0);
+    center.post(&settings(None), "chat", "Chat", post("f", ""), 0);
     assert!(!center.asking.contains("chat"));
 }
 
 #[test]
 fn an_ask_waits_until_its_program_says_seen_and_outlives_clearing_read() {
-    let now = Instant::now();
     let mut center = Center::default();
     let allowed = settings(Some(Permission::Allow));
     let ask = Notification {
@@ -90,8 +87,8 @@ fn an_ask_waits_until_its_program_says_seen_and_outlives_clearing_read() {
         }],
         ..post("ada asks you", "ask/r/1")
     };
-    center.post(&allowed, "chat", "Chat", ask, now, 100);
-    center.post(&allowed, "chat", "Chat", post("fyi", "#room"), now, 100);
+    center.post(&allowed, "chat", "Chat", ask, 100);
+    center.post(&allowed, "chat", "Chat", post("fyi", "#room"), 100);
     let waiting = |center: &Center| {
         center
             .entries()
@@ -114,20 +111,19 @@ fn an_ask_waits_until_its_program_says_seen_and_outlives_clearing_read() {
 
 #[test]
 fn a_pause_holds_every_banner_but_a_call_until_it_ends() {
-    let now = Instant::now();
     let mut center = Center::default();
     let allowed = settings(Some(Permission::Allow));
     center.paused_until = 200;
-    let (held, banner) = center.post(&allowed, "chat", "Chat", post("a", "#a"), now, 100);
+    let (held, banner) = center.post(&allowed, "chat", "Chat", post("a", "#a"), 100);
     assert_eq!((held, banner), (Delivery::Logged, None));
     let call = Notification {
         kind: NoticeKind::Call,
         until: 1_000,
         ..post("ringing", "call/1")
     };
-    let (rang, _) = center.post(&allowed, "chat", "Chat", call, now, 100);
+    let (rang, _) = center.post(&allowed, "chat", "Chat", call, 100);
     assert_eq!(rang, Delivery::Banner, "a call rings through a pause");
-    let (after, _) = center.post(&allowed, "chat", "Chat", post("b", "#b"), now, 200);
+    let (after, _) = center.post(&allowed, "chat", "Chat", post("b", "#b"), 200);
     assert_eq!(after, Delivery::Banner, "the pause ended");
     assert_eq!(
         center.entries().count(),
@@ -138,20 +134,17 @@ fn a_pause_holds_every_banner_but_a_call_until_it_ends() {
 
 #[test]
 fn the_focused_view_is_not_bannered_unless_show_is_set() {
-    let now = Instant::now();
     let mut center = Center::default();
     let window = WindowKey::unique();
     let mut allowed = settings(Some(Permission::Allow));
     center.set_front(window, true, "chat");
     assert_eq!(
-        center.post(&allowed, "chat", "Chat", post("a", ""), now, 0),
+        center.post(&allowed, "chat", "Chat", post("a", ""), 0),
         (Delivery::Logged, None)
     );
     allowed.in_front = true;
     assert_eq!(
-        center
-            .post(&allowed, "chat", "Chat", post("b", ""), now, 0)
-            .0,
+        center.post(&allowed, "chat", "Chat", post("b", ""), 0).0,
         Delivery::Banner
     );
     allowed.in_front = false;
@@ -159,16 +152,13 @@ fn the_focused_view_is_not_bannered_unless_show_is_set() {
     assert!(center.front.is_some());
     center.set_front(window, false, "");
     assert_eq!(
-        center
-            .post(&allowed, "chat", "Chat", post("c", ""), now, 0)
-            .0,
+        center.post(&allowed, "chat", "Chat", post("c", ""), 0).0,
         Delivery::Banner
     );
 }
 
 #[test]
-fn a_catch_up_burst_folds_by_room_and_stops_at_the_burst() {
-    let now = Instant::now();
+fn every_notice_raises_its_banner_and_a_tag_folds_its_rows() {
     let mut center = Center::default();
     let unasked = Settings {
         unasked: Some(Permission::Allow),
@@ -178,79 +168,31 @@ fn a_catch_up_burst_folds_by_room_and_stops_at_the_burst() {
         .filter_map(|nth| {
             let room = ["#general", "@ada"][nth as usize % 2];
             let post = post(&format!("mention {nth}"), room);
-            center.post(&unasked, "chat", "Chat", post, now, nth).1
+            center.post(&unasked, "chat", "Chat", post, nth).1
         })
         .collect();
+    assert_eq!(raised.len(), 20, "no cap on a view's banners");
     let tags: std::collections::BTreeSet<_> = raised.iter().map(|it| it.tag.as_str()).collect();
     assert_eq!(
         tags,
-        ["chat/#general", "chat/@ada", "more/chat"].into(),
-        "the rooms' own and one more"
+        ["chat/#general", "chat/@ada"].into(),
+        "the rooms' own only"
     );
-    let rooms = raised.iter().filter(|it| it.tag != "more/chat").count();
-    assert_eq!(rooms, 3, "the burst limit's worth");
-    assert_eq!(raised.last().unwrap().title, "17 more from Chat");
     assert_eq!(center.entries().count(), 2, "one row per room");
     assert_eq!(center.entries().map(|row| row.count).sum::<u32>(), 20);
     assert!(center.asking.is_empty(), "no one to ask");
 }
 
 #[test]
-fn a_burst_past_the_limit_coalesces_into_one_more_banner() {
-    let start = Instant::now();
-    let mut center = Center::default();
-    let allowed = settings(Some(Permission::Allow));
-    for nth in 0..3 {
-        let (posted, _) = center.post(&allowed, "chat", "Chat", post("m", ""), start, nth);
-        assert_eq!(posted, Delivery::Banner);
-    }
-    let (posted, more) = center.post(&allowed, "chat", "Chat", post("m", ""), start, 3);
-    let more = more.unwrap();
-    assert_eq!(posted, Delivery::Logged);
-    assert_eq!(
-        (more.title.as_str(), more.tag.as_str()),
-        ("1 more from Chat", "more/chat")
-    );
-    let (_, more) = center.post(&allowed, "chat", "Chat", post("m", ""), start, 4);
-    assert_eq!(more.unwrap().title, "2 more from Chat");
-    assert_eq!(center.entries().count(), 5, "everything is still logged");
-    let mut forge = allowed.clone();
-    forge.views.insert("forge".into(), Permission::Allow);
-    assert_eq!(
-        center
-            .post(&forge, "forge", "Forge", post("f", ""), start, 5)
-            .0,
-        Delivery::Banner
-    );
-    let later = start + Duration::from_secs(20);
-    assert_eq!(
-        center
-            .post(&allowed, "chat", "Chat", post("m", ""), later, 6)
-            .0,
-        Delivery::Banner
-    );
-    assert_eq!(
-        center
-            .post(&allowed, "chat", "Chat", post("m", ""), later, 7)
-            .1
-            .unwrap()
-            .title,
-        "1 more from Chat",
-        "the count starts over after a banner"
-    );
-}
-
-#[test]
 fn notices_under_one_tag_fold_into_one_row() {
-    let now = Instant::now();
     let mut center = Center::default();
     let silent = settings(Some(Permission::Silent));
-    center.post(&silent, "chat", "Chat", post("first", "#room"), now, 1);
-    center.post(&silent, "chat", "Chat", post("other", ""), now, 2);
+    center.post(&silent, "chat", "Chat", post("first", "#room"), 1);
+    center.post(&silent, "chat", "Chat", post("other", ""), 2);
     let id = center.entries().last().unwrap().id;
     center.open(id);
-    center.post(&silent, "chat", "Chat", post("second", "#room"), now, 3);
-    center.post(&silent, "forge", "Forge", post("theirs", "#room"), now, 4);
+    center.post(&silent, "chat", "Chat", post("second", "#room"), 3);
+    center.post(&silent, "forge", "Forge", post("theirs", "#room"), 4);
     let rows: Vec<_> = center
         .entries()
         .map(|entry| (entry.title.as_str(), entry.count, entry.read))
@@ -265,21 +207,20 @@ fn notices_under_one_tag_fold_into_one_row() {
     );
     center.mark_all_read();
     assert_eq!(center.unread(), 0);
-    center.post(&silent, "chat", "Chat", post("new", ""), now, 5);
+    center.post(&silent, "chat", "Chat", post("new", ""), 5);
     center.clear_read();
     assert_eq!(center.entries().count(), 1);
 }
 
 #[test]
 fn reading_a_tag_reads_only_the_views_own_rows_under_it() {
-    let now = Instant::now();
     let mut center = Center::default();
     let silent = settings(Some(Permission::Silent));
-    center.post(&silent, "chat", "Chat", post("a", "#design"), now, 1);
-    center.post(&silent, "chat", "Chat", post("b", "#design"), now, 2);
-    center.post(&silent, "chat", "Chat", post("c", "@alice"), now, 3);
-    center.post(&silent, "chat", "Chat", post("d", ""), now, 4);
-    center.post(&silent, "forge", "Forge", post("theirs", "#design"), now, 5);
+    center.post(&silent, "chat", "Chat", post("a", "#design"), 1);
+    center.post(&silent, "chat", "Chat", post("b", "#design"), 2);
+    center.post(&silent, "chat", "Chat", post("c", "@alice"), 3);
+    center.post(&silent, "chat", "Chat", post("d", ""), 4);
+    center.post(&silent, "forge", "Forge", post("theirs", "#design"), 5);
     assert!(center.read_tag("chat", "#design"));
     let unread: Vec<_> = center
         .entries()
@@ -294,20 +235,12 @@ fn reading_a_tag_reads_only_the_views_own_rows_under_it() {
 
 #[test]
 fn the_log_keeps_every_row_until_cleared() {
-    let now = Instant::now();
     let mut center = Center::default();
     let silent = settings(Some(Permission::Silent));
     for nth in 0..600 {
-        center.post(
-            &silent,
-            "chat",
-            "Chat",
-            post(&nth.to_string(), ""),
-            now,
-            nth,
-        );
+        center.post(&silent, "chat", "Chat", post(&nth.to_string(), ""), nth);
     }
-    center.post(&silent, "chat", "Chat", post("late", ""), now, 1 << 40);
+    center.post(&silent, "chat", "Chat", post("late", ""), 1 << 40);
     assert_eq!(center.entries().count(), 601);
     assert_eq!(center.entries().last().unwrap().title, "0");
 }
@@ -315,21 +248,17 @@ fn the_log_keeps_every_row_until_cleared() {
 #[test]
 fn prefs_read_back_as_settings() {
     let read = Settings::of(&serde_json::json!({}), false);
-    assert_eq!((read.banners, read.in_front, read.burst), (true, false, 6));
+    assert_eq!((read.banners, read.in_front), (true, false));
     assert_eq!(read.unasked, None, "a desktop asks per program");
     let read = Settings::of(
         &serde_json::json!({
-            NOTIFY_PREF: false, FRONT_PREF: "show", BURST_PREF: 12,
+            NOTIFY_PREF: false, FRONT_PREF: "show",
             VIEWS_PREF: { "chat": "Silent", "forge": "nonsense" },
         }),
         false,
     );
-    assert_eq!((read.banners, read.in_front, read.burst), (false, true, 12));
+    assert_eq!((read.banners, read.in_front), (false, true));
     assert_eq!(read.views.len(), 1);
-    assert_eq!(
-        Settings::of(&serde_json::json!({ BURST_PREF: 7 }), false).burst,
-        6
-    );
     let phone = Settings::of(&serde_json::json!({}), true);
     assert_eq!(
         phone.unasked,
@@ -416,7 +345,7 @@ fn a_log_cut_short_is_set_aside_and_the_next_post_writes_a_fresh_one() {
     let _off = crate::perf::off_for_test();
     let mut center = Center::default();
     center.open_log("dev", Some(path.clone()));
-    center.post(&silent, "chat", "Chat", post("old", ""), Instant::now(), 1);
+    center.post(&silent, "chat", "Chat", post("old", ""), 1);
     flushed(&mut center, &path);
     let whole = std::fs::read(&path).unwrap();
     let cut = &whole[..whole.len() - 3];
@@ -427,7 +356,7 @@ fn a_log_cut_short_is_set_aside_and_the_next_post_writes_a_fresh_one() {
 
     let mut reopened = Center::default();
     reopened.open_log("dev", Some(path.clone()));
-    reopened.post(&silent, "chat", "Chat", post("new", ""), Instant::now(), 2);
+    reopened.post(&silent, "chat", "Chat", post("new", ""), 2);
     flushed(&mut reopened, &path);
     let kept = read_log(&path).unwrap();
     assert_eq!(kept.len(), 1);
@@ -443,7 +372,7 @@ fn an_unreadable_log_is_not_saved_over() {
     let _off = crate::perf::off_for_test();
     let mut center = Center::default();
     center.open_log("dev", Some(path.clone()));
-    center.post(&silent, "chat", "Chat", post("old", ""), Instant::now(), 1);
+    center.post(&silent, "chat", "Chat", post("old", ""), 1);
     flushed(&mut center, &path);
     if !crate::backend::unreadable_for_test(&path) {
         return;
@@ -451,7 +380,7 @@ fn an_unreadable_log_is_not_saved_over() {
 
     let mut reopened = Center::default();
     reopened.open_log("dev", Some(path.clone()));
-    reopened.post(&silent, "chat", "Chat", post("new", ""), Instant::now(), 2);
+    reopened.post(&silent, "chat", "Chat", post("new", ""), 2);
     flushed(&mut reopened, &path);
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
 
@@ -481,7 +410,7 @@ fn the_quit_drain_waits_for_a_queued_log_write() {
     center.open_log("dev", Some(path.clone()));
     let release = crate::runtime::kernel::tests::held(&path.to_string_lossy());
     let silent = settings(Some(Permission::Silent));
-    center.post(&silent, "chat", "Chat", post("last", ""), Instant::now(), 1);
+    center.post(&silent, "chat", "Chat", post("last", ""), 1);
     center.flush();
     assert!(!path.exists(), "the write waits behind the held job");
 
@@ -507,7 +436,7 @@ fn quitting_hands_the_log_over_before_it_drains() {
     let silent = settings(Some(Permission::Silent));
     center
         .lock()
-        .post(&silent, "chat", "Chat", post("last", ""), Instant::now(), 1);
+        .post(&silent, "chat", "Chat", post("last", ""), 1);
     let release = crate::runtime::kernel::tests::held(&path.to_string_lossy());
 
     let mut drained = std::pin::pin!(crate::runtime::quitting(&center, ()));
@@ -521,7 +450,6 @@ fn quitting_hands_the_log_over_before_it_drains() {
 
 #[test]
 fn one_views_flood_leaves_the_other_views_rows() {
-    let now = Instant::now();
     let mut center = Center::default();
     let mut answered = settings(Some(Permission::Silent));
     answered.views.insert("forge".into(), Permission::Allow);
@@ -531,7 +459,6 @@ fn one_views_flood_leaves_the_other_views_rows() {
             "forge",
             "Forge",
             post(&format!("forge {nth}"), ""),
-            now,
             nth,
         );
     }
@@ -541,7 +468,6 @@ fn one_views_flood_leaves_the_other_views_rows() {
             "chat",
             "Chat",
             post(&nth.to_string(), ""),
-            now,
             10 + nth,
         );
     }
@@ -561,7 +487,6 @@ fn one_views_flood_leaves_the_other_views_rows() {
             "spam",
             "Spam",
             post(&nth.to_string(), ""),
-            now,
             700 + nth,
         );
     }
@@ -637,15 +562,11 @@ fn call(tag: &str, until: u64) -> Notification {
 
 #[test]
 fn a_wire_call_rings_as_a_call_and_is_over_at_its_until() {
-    let now = Instant::now();
     let mut center = Center::default();
     let allowed = settings(Some(Permission::Allow));
-    for nth in 0..3 {
-        center.post(&allowed, "chat", "Chat", post("m", ""), now, nth);
-    }
     let payload = methods::encode(&call("call/1", 100));
     let wire = methods::decode::<Notification>(&payload).unwrap();
-    let (posted, banner) = center.post(&allowed, "chat", "Chat", wire, now, 3);
+    let (posted, banner) = center.post(&allowed, "chat", "Chat", wire, 3);
     let banner = banner.unwrap();
     assert_eq!(posted, Delivery::Banner);
     assert_eq!(
@@ -657,22 +578,10 @@ fn a_wire_call_rings_as_a_call_and_is_over_at_its_until() {
 }
 
 #[test]
-fn a_call_rings_past_the_burst_and_every_time_before_the_persons_word() {
-    let now = Instant::now();
+fn a_call_rings_allowed_and_every_time_before_the_persons_word() {
     let mut center = Center::default();
     let allowed = settings(Some(Permission::Allow));
-    for nth in 0..3 {
-        center.post(&allowed, "chat", "Chat", post("m", ""), now, nth);
-    }
-    assert!(
-        center
-            .post(&allowed, "chat", "Chat", post("m", ""), now, 3)
-            .1
-            .unwrap()
-            .title
-            .ends_with("more from Chat")
-    );
-    let (posted, banner) = center.post(&allowed, "chat", "Chat", call("call/1", 100), now, 4);
+    let (posted, banner) = center.post(&allowed, "chat", "Chat", call("call/1", 100), 4);
     let banner = banner.unwrap();
     assert_eq!(posted, Delivery::Banner);
     assert_eq!(
@@ -682,15 +591,15 @@ fn a_call_rings_past_the_burst_and_every_time_before_the_persons_word() {
 
     let unasked = settings(None);
     let mut center = Center::default();
-    let (posted, banner) = center.post(&unasked, "chat", "Chat", call("call/1", 100), now, 0);
+    let (posted, banner) = center.post(&unasked, "chat", "Chat", call("call/1", 100), 0);
     assert_eq!(
         (posted, banner.map(|notice| notice.kind)),
         (Delivery::Banner, Some(NoticeKind::Call))
     );
     assert!(center.asking.contains("chat"), "the bar asks too");
-    let (posted, banner) = center.post(&unasked, "chat", "Chat", call("call/1b", 100), now, 50);
+    let (posted, banner) = center.post(&unasked, "chat", "Chat", call("call/1b", 100), 50);
     assert_eq!((posted, banner), (Delivery::Logged, None));
-    let (posted, banner) = center.post(&unasked, "chat", "Chat", call("call/2", 200), now, 101);
+    let (posted, banner) = center.post(&unasked, "chat", "Chat", call("call/2", 200), 101);
     assert_eq!(
         (posted, banner.map(|notice| notice.tag)),
         (Delivery::Banner, Some("chat/call/2".to_owned())),
@@ -698,25 +607,25 @@ fn a_call_rings_past_the_burst_and_every_time_before_the_persons_word() {
     );
     assert!(center.asking.contains("chat"));
     super::settings::not_now(&mut center, "chat");
-    let (posted, _) = center.post(&unasked, "chat", "Chat", call("call/2b", 300), now, 201);
+    let (posted, _) = center.post(&unasked, "chat", "Chat", call("call/2b", 300), 201);
     assert_eq!(posted, Delivery::Banner);
     assert!(!center.asking.contains("chat"));
-    let (posted, banner) = center.post(&unasked, "chat", "Chat", post("m", ""), now, 102);
+    let (posted, banner) = center.post(&unasked, "chat", "Chat", post("m", ""), 102);
     assert_eq!((posted, banner), (Delivery::Logged, None));
-    let (posted, banner) = center.post(&unasked, "forge", "Forge", call("call/3", 100), now, 2);
+    let (posted, banner) = center.post(&unasked, "forge", "Forge", call("call/3", 100), 2);
     assert_eq!(posted, Delivery::Banner, "another view rings its own");
     assert!(banner.is_some());
     let silent = settings(Some(Permission::Silent));
     assert_eq!(
         center
-            .post(&silent, "chat", "Chat", call("call/4", 100), now, 3)
+            .post(&silent, "chat", "Chat", call("call/4", 100), 3)
             .0,
         Delivery::Logged
     );
     let blocked = settings(Some(Permission::Block));
     assert_eq!(
         center
-            .post(&blocked, "chat", "Chat", call("call/5", 100), now, 4)
+            .post(&blocked, "chat", "Chat", call("call/5", 100), 4)
             .0,
         Delivery::Blocked
     );
@@ -724,43 +633,41 @@ fn a_call_rings_past_the_burst_and_every_time_before_the_persons_word() {
 
 #[test]
 fn a_notice_past_its_until_is_logged_only() {
-    let now = Instant::now();
     let mut center = Center::default();
     let allowed = settings(Some(Permission::Allow));
-    let (posted, banner) = center.post(&allowed, "chat", "Chat", call("call/1", 100), now, 100);
+    let (posted, banner) = center.post(&allowed, "chat", "Chat", call("call/1", 100), 100);
     assert_eq!((posted, banner), (Delivery::Logged, None));
     assert_eq!(center.entries().count(), 1, "still logged");
-    let (posted, banner) = center.post(&allowed, "chat", "Chat", call("call/1", 101), now, 100);
+    let (posted, banner) = center.post(&allowed, "chat", "Chat", call("call/1", 101), 100);
     assert_eq!(posted, Delivery::Banner);
     assert_eq!(banner.unwrap().until, 101);
 }
 
 #[test]
 fn a_banner_is_over_at_its_until_unless_its_tag_moved_on() {
-    let now = Instant::now();
     let mut center = Center::default();
     let allowed = settings(Some(Permission::Allow));
-    center.post(&allowed, "chat", "Chat", call("call/1", 100), now, 0);
+    center.post(&allowed, "chat", "Chat", call("call/1", 100), 0);
     assert!(center.ring_over("chat/call/1", 100));
     assert!(!center.ring_over("chat/call/1", 100), "over twice");
 
-    center.post(&allowed, "chat", "Chat", call("call/1", 100), now, 0);
-    center.post(&allowed, "chat", "Chat", call("call/1", 160), now, 100);
+    center.post(&allowed, "chat", "Chat", call("call/1", 100), 0);
+    center.post(&allowed, "chat", "Chat", call("call/1", 160), 100);
     assert!(
         !center.ring_over("chat/call/1", 100),
         "the first ring's timer took the second down"
     );
     assert!(center.ring_over("chat/call/1", 160));
 
-    center.post(&allowed, "chat", "Chat", call("call/2", 100), now, 0);
+    center.post(&allowed, "chat", "Chat", call("call/2", 100), 0);
     center.read_tag("chat", "call/2");
     assert!(
         !center.ring_over("chat/call/2", 100),
         "seen, it is down already"
     );
 
-    center.post(&allowed, "chat", "Chat", call("call/3", 100), now, 0);
-    center.post(&allowed, "chat", "Chat", post("plain", "call/3"), now, 0);
+    center.post(&allowed, "chat", "Chat", call("call/3", 100), 0);
+    center.post(&allowed, "chat", "Chat", post("plain", "call/3"), 0);
     assert!(
         !center.ring_over("chat/call/3", 100),
         "a plain notice took the tag"
@@ -769,11 +676,10 @@ fn a_banner_is_over_at_its_until_unless_its_tag_moved_on() {
 
 #[test]
 fn a_program_rings_one_call_at_a_time() {
-    let now = Instant::now();
     let mut center = Center::default();
     let allowed = settings(Some(Permission::Allow));
     let mut ring = |program: &str, tag: &str, until: u64, wall: i64| {
-        center.post(&allowed, program, program, call(tag, until), now, wall)
+        center.post(&allowed, program, program, call(tag, until), wall)
     };
     assert_eq!(ring("chat", "call/1", 100, 0).0, Delivery::Banner);
     assert_eq!(
@@ -793,7 +699,7 @@ fn a_program_rings_one_call_at_a_time() {
     );
     center.read_tag("chat", "call/1");
     let mut ring = |program: &str, tag: &str, until: u64, wall: i64| {
-        center.post(&allowed, program, program, call(tag, until), now, wall)
+        center.post(&allowed, program, program, call(tag, until), wall)
     };
     assert_eq!(
         ring("chat", "call/2", 100, 4).0,
@@ -815,20 +721,19 @@ fn a_program_rings_one_call_at_a_time() {
 
 #[test]
 fn a_declined_call_lets_its_program_ring_again() {
-    let now = Instant::now();
     let mut center = Center::default();
     let allowed = settings(Some(Permission::Allow));
-    center.post(&allowed, "chat", "Chat", call("call/1", 100), now, 0);
+    center.post(&allowed, "chat", "Chat", call("call/1", 100), 0);
     assert_eq!(
         center
-            .post(&allowed, "chat", "Chat", call("call/2", 100), now, 1)
+            .post(&allowed, "chat", "Chat", call("call/2", 100), 1)
             .0,
         Delivery::Logged
     );
     center.declined("chat/call/1");
     assert_eq!(
         center
-            .post(&allowed, "chat", "Chat", call("call/2", 100), now, 2)
+            .post(&allowed, "chat", "Chat", call("call/2", 100), 2)
             .0,
         Delivery::Banner,
         "the declined call still held its program"
@@ -858,14 +763,9 @@ fn a_calls_banner_is_withdrawn_at_its_until() {
     let center = CenterHandle::default();
     let allowed = settings(Some(Permission::Allow));
     let until = super::wall() as u64 + 2;
-    let (_, banner) = center.lock().post(
-        &allowed,
-        "chat",
-        "Chat",
-        call("call/1", until),
-        Instant::now(),
-        0,
-    );
+    let (_, banner) = center
+        .lock()
+        .post(&allowed, "chat", "Chat", call("call/1", until), 0);
     let banner = banner.unwrap();
     let timer = super::withdraw_at(
         center.clone(),
@@ -909,7 +809,6 @@ fn rows(center: &Center) -> Vec<(String, u32, bool, i64)> {
 
 #[test]
 fn a_carried_notice_is_one_row_whoever_logs_it_again() {
-    let now = Instant::now();
     let silent = settings(Some(Permission::Silent));
     let mut center = Center::default();
     let notice = carried("ada mentioned you", "#room", "duck://c/chat/room/7");
@@ -930,7 +829,7 @@ fn a_carried_notice_is_one_row_whoever_logs_it_again() {
         link: "duck://c/chat/room/7".into(),
         ..post("ada mentioned you", "#room")
     };
-    center.post(&silent, "chat", "Chat", same.clone(), now, 160);
+    center.post(&silent, "chat", "Chat", same.clone(), 160);
     assert_eq!(rows(&center), [("ada mentioned you".into(), 1, false, 100)]);
     center.mark_all_read();
     assert!(
@@ -945,7 +844,6 @@ fn a_carried_notice_is_one_row_whoever_logs_it_again() {
         "chat",
         "Chat",
         post("bob mentioned you", "#other"),
-        now,
         170,
     );
     assert!(
@@ -953,7 +851,7 @@ fn a_carried_notice_is_one_row_whoever_logs_it_again() {
         "opened, then unread again"
     );
 
-    center.post(&silent, "chat", "Chat", same, now, 200);
+    center.post(&silent, "chat", "Chat", same, 200);
     assert_eq!(
         rows(&center)[0],
         ("ada mentioned you".into(), 2, false, 200),
@@ -963,23 +861,21 @@ fn a_carried_notice_is_one_row_whoever_logs_it_again() {
 
 #[test]
 fn a_carried_notice_raises_no_second_banner() {
-    let now = Instant::now();
     let allow = settings(Some(Permission::Allow));
     let mut center = Center::default();
     assert!(center.carried(&allow, &carried("ada", "#room", ""), 100, false));
-    let (posted, banner) = center.post(&allow, "chat", "Chat", post("ada", "#room"), now, 160);
+    let (posted, banner) = center.post(&allow, "chat", "Chat", post("ada", "#room"), 160);
     assert_eq!((posted, banner), (Delivery::Logged, None), "bannered twice");
-    let (posted, banner) = center.post(&allow, "chat", "Chat", post("bob", "#room"), now, 170);
+    let (posted, banner) = center.post(&allow, "chat", "Chat", post("bob", "#room"), 170);
     assert_eq!(posted, Delivery::Banner);
     assert_eq!(banner.map(|banner| banner.title), Some("bob".to_owned()));
 }
 
 #[test]
 fn a_notice_routed_to_this_desk_is_logged_once_and_raised_by_the_persons_word() {
-    let now = Instant::now();
     let allow = settings(Some(Permission::Allow));
     let mut center = Center::default();
-    center.post(&allow, "chat", "Chat", post("ada", "#room"), now, 100);
+    center.post(&allow, "chat", "Chat", post("ada", "#room"), 100);
     let row = center.entries().next().map(|entry| entry.id);
     assert_eq!(
         center.arrived(&allow, &carried("ada", "#room", ""), 101),
@@ -1009,10 +905,9 @@ fn a_notice_routed_to_this_desk_is_logged_once_and_raised_by_the_persons_word() 
 
 #[test]
 fn the_os_copy_of_a_posted_notice_is_not_logged_twice() {
-    let now = Instant::now();
     let silent = settings(Some(Permission::Silent));
     let mut center = Center::default();
-    center.post(&silent, "chat", "Chat", post("first", "#room"), now, 100);
+    center.post(&silent, "chat", "Chat", post("first", "#room"), 100);
     assert!(!center.carried(&silent, &carried("first", "#room", ""), 101, false));
     assert_eq!(rows(&center), [("first".into(), 1, false, 100)]);
 
@@ -1059,8 +954,7 @@ fn a_carried_notice_is_on_disk_for_the_next_launch() {
     let mut relaunched = Center::default();
     relaunched.open_log("dev", Some(path));
     assert_eq!(rows(&relaunched), [("kept".into(), 1, true, 100)]);
-    let now = Instant::now();
-    relaunched.post(&silent, "chat", "Chat", post("kept", "#room"), now, 160);
+    relaunched.post(&silent, "chat", "Chat", post("kept", "#room"), 160);
     assert_eq!(
         rows(&relaunched),
         [("kept".into(), 1, true, 100)],
@@ -1069,7 +963,7 @@ fn a_carried_notice_is_on_disk_for_the_next_launch() {
     flushed(&mut relaunched, &dir.path().join("dev@carried.json"));
     let mut again = Center::default();
     again.open_log("dev", Some(dir.path().join("dev.json")));
-    again.post(&silent, "chat", "Chat", post("kept", "#room"), now, 170);
+    again.post(&silent, "chat", "Chat", post("kept", "#room"), 170);
     assert_eq!(rows(&again), [("kept".into(), 2, false, 170)]);
 }
 
@@ -1081,15 +975,13 @@ fn the_copies_waiting_for_this_devices_run_are_bounded() {
         let notice = carried(&format!("n{nth}"), &format!("#{nth}"), "");
         center.carried(&silent, &notice, 100, false);
     }
-    let now = Instant::now();
-    center.post(&silent, "chat", "Chat", post("n0", "#0"), now, 200);
+    center.post(&silent, "chat", "Chat", post("n0", "#0"), 200);
     let last = super::center::CARRIED_KEPT;
     center.post(
         &silent,
         "chat",
         "Chat",
         post(&format!("n{last}"), &format!("#{last}")),
-        now,
         200,
     );
     let count = |title: &str| {
@@ -1133,7 +1025,7 @@ fn the_hosts_rows_stand_beside_every_chains_in_a_file_of_their_own() {
 
     center.open_log("dev", Some(chain.clone()));
     let silent = settings(Some(Permission::Silent));
-    center.post(&silent, "chat", "Chat", post("hi", ""), Instant::now(), 20);
+    center.post(&silent, "chat", "Chat", post("hi", ""), 20);
     assert_eq!(titles(&center), ["hi", "Ducktape 2 is ready."]);
     center.post_host(
         "Ducktape 3 is ready.",
@@ -1268,22 +1160,8 @@ fn a_program_renamed_twice_takes_its_newest_old_ids_word() {
 fn a_call_row_rings_until_its_until_or_a_decline() {
     let mut center = Center::default();
     let allowed = settings(Some(Permission::Allow));
-    center.post(
-        &allowed,
-        "chat",
-        "Chat",
-        call("call/1", 100),
-        Instant::now(),
-        3,
-    );
-    center.post(
-        &allowed,
-        "chat",
-        "Chat",
-        post("m", "#room"),
-        Instant::now(),
-        4,
-    );
+    center.post(&allowed, "chat", "Chat", call("call/1", 100), 3);
+    center.post(&allowed, "chat", "Chat", post("m", "#room"), 4);
     let rung = |center: &Center| {
         center
             .entries()
@@ -1309,18 +1187,11 @@ fn a_call_row_rings_until_its_until_or_a_decline() {
 
 #[test]
 fn a_banner_names_its_network_and_its_carried_copy_folds_into_the_programs_row() {
-    let now = Instant::now();
     let allow = settings(Some(Permission::Allow));
     let mut center = Center::default();
     center.open_log("duckpond#725bcad1", None);
-    let (posted, banner) = center.post(
-        &allow,
-        "chat",
-        "Chat",
-        post("chief mentioned you", ""),
-        now,
-        100,
-    );
+    let (posted, banner) =
+        center.post(&allow, "chat", "Chat", post("chief mentioned you", ""), 100);
     assert_eq!(posted, Delivery::Banner);
     let banner = banner.unwrap();
     assert_eq!(banner.title, "chief mentioned you (duckpond)");
@@ -1342,11 +1213,10 @@ fn a_banner_names_its_network_and_its_carried_copy_folds_into_the_programs_row()
 
 #[test]
 fn a_program_titled_as_its_network_still_folds_its_carried_copy() {
-    let now = Instant::now();
     let allow = settings(Some(Permission::Allow));
     let mut center = Center::default();
     center.open_log("duckpond#725bcad1", None);
-    let (_, banner) = center.post(&allow, "chat", "Chat", post("duckpond", ""), now, 100);
+    let (_, banner) = center.post(&allow, "chat", "Chat", post("duckpond", ""), 100);
     let banner = banner.unwrap();
     assert_eq!(banner.title, "duckpond (duckpond)");
     assert!(

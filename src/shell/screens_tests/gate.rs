@@ -453,7 +453,6 @@ fn the_walk_probes_every_tab_list_and_radio_group_of_the_shell(cx: &mut TestAppC
             &[
                 "shell:settings-nav",
                 "shell:notify/front",
-                "shell:notify/burst",
                 "shell:notify/view/gate-a",
                 "shell:notify/view/gate-b",
             ],
@@ -549,7 +548,7 @@ fn a_door_walk_leaves_the_prefs_as_it_found_them() {
     let window = harness.root.into();
     let report = crate::ax::audit::door_audit(&harness, window, None, &crate::shell::kept_restore);
     assert!(
-        report["applicable"]["AX-107"].as_u64() >= Some(5),
+        report["applicable"]["AX-107"].as_u64() >= Some(4),
         "{}",
         report["applicable"]
     );

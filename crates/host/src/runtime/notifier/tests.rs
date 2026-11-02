@@ -386,7 +386,6 @@ fn recipient(account: u64, store: PathBuf, raised: Arc<Raised>) -> Recipient {
         settings: Some(Settings {
             banners: true,
             in_front: false,
-            burst: 6,
             views: Default::default(),
             unasked: Some(Permission::Allow),
         }),

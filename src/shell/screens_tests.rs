@@ -641,7 +641,6 @@ fn the_notification_centre_lists_rows_under_the_bell(cx: &mut TestAppContext) {
     let silent = Settings {
         banners: true,
         in_front: false,
-        burst: 6,
         views: [("chat".to_owned(), Permission::Silent)].into(),
         unasked: None,
     };
@@ -655,13 +654,11 @@ fn the_notification_centre_lists_rows_under_the_bell(cx: &mut TestAppContext) {
     };
     {
         let mut center = center.lock();
-        let at = std::time::Instant::now();
         center.post(
             &silent,
             "chat",
             "Chat",
             post("Ada mentioned you", "#design"),
-            at,
             now,
         );
         center.post(
@@ -669,7 +666,6 @@ fn the_notification_centre_lists_rows_under_the_bell(cx: &mut TestAppContext) {
             "chat",
             "Chat",
             post("Ada mentioned you", "#design"),
-            at,
             now,
         );
         center.post(
@@ -677,7 +673,6 @@ fn the_notification_centre_lists_rows_under_the_bell(cx: &mut TestAppContext) {
             "chat",
             "Chat",
             post("Lin", "direct"),
-            at,
             now - 3 * 86_400,
         );
     }
@@ -754,7 +749,6 @@ fn the_unread_badge_has_one_shape_wherever_the_bell_hangs(cx: &mut TestAppContex
     let silent = Settings {
         banners: true,
         in_front: false,
-        burst: 6,
         views: [("chat".to_owned(), Permission::Silent)].into(),
         unasked: None,
     };
@@ -770,7 +764,7 @@ fn the_unread_badge_has_one_shape_wherever_the_bell_hangs(cx: &mut TestAppContex
         let (view, mut native) = open(seed, cx);
         {
             let mut center = center.lock();
-            let (at, now) = (std::time::Instant::now(), crate::runtime::notify::wall());
+            let now = crate::runtime::notify::wall();
             for n in 0..120 {
                 let note = view_wire::methods::Notification {
                     title: format!("note {n}"),
@@ -779,7 +773,7 @@ fn the_unread_badge_has_one_shape_wherever_the_bell_hangs(cx: &mut TestAppContex
                     link: "duck://chat/design".into(),
                     ..Default::default()
                 };
-                center.post(&silent, "chat", "Chat", note, at, now);
+                center.post(&silent, "chat", "Chat", note, now);
             }
         }
         let app = entities(&view, &mut native);

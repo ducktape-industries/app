@@ -1,12 +1,11 @@
 //! The notification centre: the log of the chain in hand (one JSON file
 //! per chain under `<config>/notifications`), the device's own rows beside
 //! it (the host's, [`HOST`], one file there too: they show whichever chain
-//! is in hand, and before any is) and the banner policy — permission,
-//! focus, the per-view token bucket — that decides what a posted notice
+//! is in hand, and before any is) and the banner policy — permission
+//! and focus — that decides what a posted notice
 //! becomes. The app keeps one, reached through [`center`]; a test builds
 //! its own.
 
-use rt::time::Instant;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
@@ -108,11 +107,6 @@ impl Entry {
     }
 }
 
-struct Bucket {
-    tokens: f64,
-    at: Instant,
-}
-
 fn named(network: &str) -> &str {
     network.rsplit_once('#').map_or(network, |(label, _)| label)
 }
@@ -147,8 +141,6 @@ pub struct Center {
     next: u64,
     device: Vec<Entry>,
     device_log: Option<PathBuf>,
-    buckets: HashMap<String, Bucket>,
-    more: HashMap<String, u32>,
     /// The window in front and the view focused in it.
     pub front: Option<(WindowKey, &'static str)>,
     /// Views that posted before the person said anything about them.
@@ -201,9 +193,8 @@ pub fn wall() -> i64 {
 
 impl Center {
     /// What to do with one notice from `program` (named `view`): the answer
-    /// for the view, and the banner to raise, if any — the notice's own, or
-    /// the view's "N more" once it is past its burst. A call is never held
-    /// back by the burst nor folded into "N more" but rings only while no
+    /// for the view, and the banner to raise, if any: the notice's own. A call
+    /// rings only while no
     /// other call of its program stands, under any tag (a default the owner
     /// may veto), and also before the person said anything about its view.
     /// It stands until its `until`, `notify.seen` of its tag, or a decline
@@ -217,7 +208,6 @@ impl Center {
         program: &str,
         view: &str,
         post: Notification,
-        now: Instant,
         wall: i64,
     ) -> (Delivery, Option<Notice>) {
         let until = post.until;
@@ -277,32 +267,8 @@ impl Center {
             self.raised(&notice);
             return (Delivery::Banner, Some(notice));
         }
-        let burst = f64::from(settings.burst.max(1));
-        let bucket = self.buckets.entry(program.to_owned()).or_insert(Bucket {
-            tokens: burst,
-            at: now,
-        });
-        let refill = now.saturating_duration_since(bucket.at).as_secs_f64() * burst / 60.;
-        bucket.tokens = (bucket.tokens + refill).min(burst);
-        bucket.at = now;
-        if bucket.tokens >= 1. {
-            bucket.tokens -= 1.;
-            self.more.remove(program);
-            self.raised(&notice);
-            return (Delivery::Banner, Some(notice));
-        }
-        let more = self.more.entry(program.to_owned()).or_default();
-        *more += 1;
-        let more = Notice {
-            title: headline(&format!("{more} more from {view}"), &self.network),
-            body: "They're waiting in Notifications.".into(),
-            tag: format!("more/{program}"),
-            program: program.to_owned(),
-            link: String::new(),
-            chain: self.network.clone(),
-            ..Notice::default()
-        };
-        (Delivery::Logged, Some(more))
+        self.raised(&notice);
+        (Delivery::Banner, Some(notice))
     }
 
     fn raised(&mut self, notice: &Notice) {
@@ -423,9 +389,7 @@ impl Center {
     /// of the OS's notices, or this device's own run of the notifier since)
     /// or is unread and says the same; opened, that row is read. A blocked
     /// program's is dropped, as its post is; so is one whose link is no
-    /// `duck://` link, and one under a tag that is not the program's (that
-    /// centre's own "N more" past the burst, which counts notices this
-    /// device never got and no centre logs). Written now: no view's redraw
+    /// `duck://` link, and one under a tag that is not the program's. Written now: no view's redraw
     /// follows it. Whether the log moved.
     pub fn carried(&mut self, settings: &Settings, notice: &Notice, at: i64, opened: bool) -> bool {
         let program = notice.program.as_str();

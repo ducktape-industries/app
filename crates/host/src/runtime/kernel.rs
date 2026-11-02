@@ -122,8 +122,8 @@ pub(super) use rt::task::handle;
 
 /// Jobs under one name run one after another, in the order they were
 /// queued, each on the blocking pool (an OS call or a file): a view's
-/// banners (`notify`, under its program), so a burst's "N more" never lands
-/// before the banners it counts, a view's store file (`store`, under its
+/// banners (`notify`, under its program), so a later banner under a tag
+/// never lands before the one it replaces, a view's store file (`store`, under its
 /// path), so a `get` reads the `set` before it, and the notification log
 /// (under its path). One task per name on [`handle`] runs them; [`drain`]
 /// waits on every one of them as the app quits.

@@ -1133,11 +1133,10 @@ House words, and where one word means several things.
   key held by an authenticator; one WebAuthn step; the browser page that
   runs it (`AUTH_PAGE`); the auth host's one-shot mailbox `/r/<id>`, which
   two devices joining by code pass messages through.
-- **notice / banner / centre / tag / burst / permission / in front** —
+- **notice / banner / centre / tag / permission / in front** —
   what a view or a notifier posts (`notify.post`); the OS banner the host
   may raise; the per-chain log (`notify::Center`); a view-chosen fold key;
-  the per-view token bucket (`BURSTS`); the person's Allow/Silent/Block
-  choice; the view in the active window, which gets no banner.
+  the person's Allow/Silent/Block choice; the view in the active window, which gets no banner.
 - **notifier** — a program's headless module (`ducktape.notify` in its
   code blob): what becomes a notice is decided there, by the program. The
   app runs one per listed program on the network in hand, off the window

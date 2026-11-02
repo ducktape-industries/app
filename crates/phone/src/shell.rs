@@ -3290,7 +3290,6 @@ mod tests {
         let settings = Settings {
             banners: true,
             in_front: false,
-            burst: 3,
             views: Default::default(),
             unasked: None,
         };
@@ -3303,10 +3302,7 @@ mod tests {
                 body: "said".into(),
                 ..Default::default()
             };
-            let now = rt::time::Instant::now();
-            let _ = center
-                .lock()
-                .post(&settings, PROGRAM, "Test", post, now, at);
+            let _ = center.lock().post(&settings, PROGRAM, "Test", post, at);
         }
         shared.notifications.update(cx, |it, cx| _ = it.refresh(cx));
         run_out(cx);

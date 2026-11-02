@@ -121,7 +121,7 @@ fn a_settings_radio_group_is_one_tab_stop_whose_arrows_pick(cx: &mut TestAppCont
     );
     let stops = tab_round(&mut native);
     for group in [
-        "notify/burst/",
+        "notify/front/",
         "notify/view/gate-a/",
         "notify/view/gate-b/",
     ] {

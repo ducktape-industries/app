@@ -10,9 +10,7 @@
 //!   to the rest;
 //! - banners off for the device (`desktop_notifications`) → logged only;
 //! - the view is the window the person is looking at → logged only, unless
-//!   they asked to see banners in front too;
-//! - a token bucket per view (the burst limit a minute): past it, one
-//!   standing banner per view says how many more are waiting.
+//!   they asked to see banners in front too.
 //!
 //! A non-empty `tag` replaces the view's standing banner under it, and
 //! folds the centre's rows under it into one with a count.
@@ -24,7 +22,7 @@
 //! A notice with an `until` is never raised past it, and its banner is
 //! taken down at it by a timer of the host's ([`withdraw_at`]). A call
 //! ([`NoticeKind::Call`]) is the OS's call banner (Answer opens its row as
-//! a click does; Decline takes it down), never held back by the burst.
+//! a click does; Decline takes it down).
 //!
 //! A click on a banner opens its row, the way the centre's row does:
 //! freedesktop's `ActionInvoked` on the banner's default action, and on
@@ -34,7 +32,7 @@
 //! The host posts notices of its own: the self-update's "ready" and
 //! "installed". What is a notice is decided by whoever owns it: the host
 //! owns its update notices, as each program owns its own. They are no
-//! view's, so no view's word and no burst limit; only the device's banners
+//! view's, so no view's word; only the device's banners
 //! switch decides the banner (the shell's `post_host`), and a click on it
 //! opens Settings › Updates. Each gets a row in the centre
 //! ([`center::Center::post_host`]), the program [`HOST`]'s: a row of the
@@ -46,7 +44,6 @@
 //! ([`center::Center::withdraw_host`]) and leave "installed"'s. A click on
 //! the row opens Settings › Updates, as the banner's does.
 
-use rt::time::Instant;
 use std::sync::{Arc, OnceLock};
 
 use super::kernel::{in_order, spawn_reply};
@@ -64,8 +61,7 @@ mod tests;
 pub use center::{CenterHandle, Entry, HOST, Notice, NoticeAnswer, NoticeKind, center, wall};
 pub(crate) use center::{Log, log_path as log_file};
 pub use settings::{
-    BURSTS, Permission, Settings, carry_permissions, not_now, save_banners, save_burst,
-    save_in_front, set_permission,
+    Permission, Settings, carry_permissions, not_now, save_banners, save_in_front, set_permission,
 };
 
 pub fn pause(until: u64) {
@@ -160,14 +156,7 @@ fn post(view: &mut View, center: &CenterHandle, id: u64, payload: &[u8]) {
             drop(center);
             return view.refuse(id, refusal::STALE_CONNECTION, STALE);
         }
-        let (posted, banner) = center.post(
-            &settings,
-            view.program,
-            &view.name,
-            post,
-            Instant::now(),
-            wall(),
-        );
+        let (posted, banner) = center.post(&settings, view.program, &view.name, post, wall());
         // a click on its banner opens the row just logged
         let entry = (posted == Delivery::Banner)
             .then(|| center.logged())
@@ -490,8 +479,8 @@ fn banners() -> &'static dyn crate::contract::Banners {
     crate::contract::os().banners()
 }
 
-/// The queue a program's banners run through in order, so a burst's "N
-/// more" never lands before the banners it counts: named by the program
+/// The queue a program's banners run through in order, so a later banner
+/// under a tag never lands before the one it replaces: named by the program
 /// and the store its notifier keeps, so one per account on a host with no
 /// screen, where a post is a call to a push service and one account's slow
 /// call must hold up no other's, and one for the person at this device,

@@ -175,7 +175,6 @@ mod tests {
         let settings = Settings {
             banners: true,
             in_front: false,
-            burst: 3,
             views: Default::default(),
             unasked: None,
         };
@@ -186,8 +185,7 @@ mod tests {
             link: String::new(),
             ..Default::default()
         };
-        let now = rt::time::Instant::now();
-        let _ = center.lock().post(&settings, "chat", "Chat", post, now, 0);
+        let _ = center.lock().post(&settings, "chat", "Chat", post, 0);
     }
 
     #[gpui_kit::test]

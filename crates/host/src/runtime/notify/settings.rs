@@ -1,5 +1,5 @@
 //! The person's word on notices: this device's settings in the prefs file
-//! (banners at all, banners in front, the burst limit) and their
+//! (banners at all, banners in front) and their
 //! per-view [`Permission`], read off disk once and kept, and saved by the
 //! settings and permission-bar screens.
 
@@ -12,13 +12,8 @@ use crate::backend::{edit_prefs, read_prefs};
 
 pub(super) const NOTIFY_PREF: &str = "desktop_notifications";
 pub(super) const FRONT_PREF: &str = "notify_in_front";
-pub(super) const BURST_PREF: &str = "notify_burst";
 pub(super) const VIEWS_PREF: &str = "notify_views";
 pub(super) const PAUSE_PREF: &str = "notify_paused_until";
-
-/// The burst limits a person picks from, banners a minute per view.
-pub const BURSTS: [u32; 3] = [3, 6, 12];
-const DEFAULT_BURST: u32 = 6;
 
 /// The person's word on one view's notices; no word yet is `None`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,8 +46,6 @@ pub struct Settings {
     pub banners: bool,
     /// Banners for the window in front, too. Default off.
     pub in_front: bool,
-    /// Banners a minute, per view.
-    pub burst: u32,
     pub views: BTreeMap<String, Permission>,
     /// The word on a program `views` holds none for: `None` logs its
     /// notices, rings its calls and asks the person (the permission bar); a
@@ -93,10 +86,6 @@ impl Settings {
     }
 
     pub(super) fn of(prefs: &serde_json::Value, os_asks: bool) -> Self {
-        let burst = prefs[BURST_PREF]
-            .as_u64()
-            .and_then(|burst| BURSTS.into_iter().find(|it| u64::from(*it) == burst))
-            .unwrap_or(DEFAULT_BURST);
         let views = prefs[VIEWS_PREF]
             .as_object()
             .into_iter()
@@ -106,7 +95,6 @@ impl Settings {
         Self {
             banners: prefs[NOTIFY_PREF].as_bool().unwrap_or(true),
             in_front: prefs[FRONT_PREF].as_str() == Some("show"),
-            burst,
             views,
             unasked: os_asks.then_some(Permission::Allow),
         }
@@ -134,10 +122,6 @@ pub(super) fn save_pause(until: u64) {
 
 pub fn save_in_front(show: bool) {
     edit(|prefs| prefs[FRONT_PREF] = serde_json::json!(if show { "show" } else { "hide" }));
-}
-
-pub fn save_burst(burst: u32) {
-    edit(|prefs| prefs[BURST_PREF] = serde_json::json!(burst));
 }
 
 /// The person answered a view: its bar goes, and the word is kept.

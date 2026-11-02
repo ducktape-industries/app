@@ -1140,14 +1140,10 @@ fn a_bell_row_opens_the_notices_program(cx: &mut TestAppContext) {
             link: String::new(),
             ..Default::default()
         };
-        let _ = notifications.center().lock().post(
-            &settings,
-            PROGRAM,
-            "Bell",
-            post,
-            std::time::Instant::now(),
-            0,
-        );
+        let _ = notifications
+            .center()
+            .lock()
+            .post(&settings, PROGRAM, "Bell", post, 0);
         notifications.entries()[0].id
     });
     app.notifications.update(&mut native, |notifications, cx| {

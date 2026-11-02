@@ -40,7 +40,6 @@ fn allowing() -> Settings {
     Settings {
         banners: true,
         in_front: false,
-        burst: 6,
         views: Default::default(),
         unasked: Some(Permission::Allow),
     }
@@ -115,10 +114,9 @@ fn take_up_trades_logs_and_refuses_the_left_sets_post() {
         title: "before".into(),
         ..mention()
     };
-    let now = std::time::Instant::now();
     center
         .lock()
-        .post(&allowing(), "chat", "Chat", post, now, notify::wall());
+        .post(&allowing(), "chat", "Chat", post, notify::wall());
 
     take_up(&center, &chain);
     assert_eq!(center.lock().network(), chain);
@@ -228,10 +226,7 @@ fn a_banners_until_fires_on_the_chains_centre_after_a_switch() {
         until,
         ..mention()
     };
-    let now = std::time::Instant::now();
-    let (_, banner) = center
-        .lock()
-        .post(&allowing(), "chat", "Chat", call, now, 0);
+    let (_, banner) = center.lock().post(&allowing(), "chat", "Chat", call, 0);
     let banner = banner.expect("it rings");
     let under = (banner.chain.clone(), banner.tag.clone());
     let timer = notify::withdraw_at(center.clone(), None, "chat", under.clone(), until);

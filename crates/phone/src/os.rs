@@ -263,7 +263,7 @@ impl OsNotice {
     /// `payload` (JSON) as the OS kept it, shown at `at` unless it names
     /// its own time (this phone's banner: its row's, which the OS's comes a
     /// moment after); `None` for one that is no program's notice (a call, a
-    /// withdraw, "N more", not the carrier's).
+    /// withdraw, a banner with no row, not the carrier's).
     pub fn of(payload: &str, at: i64, front: bool, opened: bool) -> Option<Self> {
         let payload: serde_json::Value = serde_json::from_str(payload).ok()?;
         let text = |key: &str| payload[key].as_str().unwrap_or_default().to_owned();
@@ -683,7 +683,7 @@ fn banner_payload(
         return None;
     }
     let mut payload = serde_json::json!({
-        "kind": "more",
+        "kind": "banner",
         "chain": chain,
         "program": notice.program,
         "tag": notice.tag,
@@ -1408,11 +1408,11 @@ mod tests {
             Some(101)
         );
 
-        let more = banner_payload(&notice, None, "garage#1", true).expect("a banner");
+        let rowless = banner_payload(&notice, None, "garage#1", true).expect("a banner");
         assert_eq!(
-            OsNotice::of(&more.to_string(), 101, false, true),
+            OsNotice::of(&rowless.to_string(), 101, false, true),
             None,
-            "N more opened a row"
+            "a banner with no row opened a row"
         );
         let call = Notice {
             kind: NoticeKind::Call,
@@ -1442,13 +1442,11 @@ mod tests {
         let settings = Settings {
             banners: true,
             in_front: false,
-            burst: 6,
             views: Default::default(),
             unasked: Some(Permission::Allow),
         };
         let handle = CenterHandle::default();
         let mut center = handle.lock();
-        let now = rt::time::Instant::now();
         let post = |title: &str| view_wire::methods::Notification {
             title: title.into(),
             body: "said".into(),
@@ -1467,7 +1465,7 @@ mod tests {
         if push.shows_in_front("garage#1", true) {
             banners.push("ada, pushed");
         }
-        let (_, raised) = center.post(&settings, "chat", "Chat", post("ada"), now, 100);
+        let (_, raised) = center.post(&settings, "chat", "Chat", post("ada"), 100);
         let row = center.entries().next().map(|row| (row.id, row.at));
         let ours = raised
             .and_then(|notice| banner_payload(&notice, row.map(|row| row.1), "garage#1", true));
@@ -1493,7 +1491,7 @@ mod tests {
         )
         .unwrap();
         center.carried(&settings, &shown.notice, shown.at, false);
-        let (_, raised) = center.post(&settings, "chat", "Chat", post("cy"), now, 160);
+        let (_, raised) = center.post(&settings, "chat", "Chat", post("cy"), 160);
         if raised.is_some() {
             banners.push("cy, this phone's");
         }

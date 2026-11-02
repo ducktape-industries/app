@@ -14,7 +14,7 @@
 //! the person at the screen: the same kernel contract, the same store, the
 //! same notification centre. Per account it is handed a session of its own
 //! (`signer` the account's canonical key, `connected`, no screen), a store
-//! under `--data`, a centre (the fold by tag, the burst limit) and a channel
+//! under `--data`, a centre (the fold by tag) and a channel
 //! (`ducktape_host::runtime::notify_unfanned`). A notifier whose manifest
 //! declares `recipient` runs ONCE for every account instead
 //! (`notify_fanned`): it reads each room once and asks in an account's name
@@ -76,8 +76,6 @@ use registry::{Devices, Door, Followed};
 use web_push::{WebPush, WebPushConfig};
 
 const STATUS_EVERY: Duration = Duration::from_secs(2);
-
-const BURST: u32 = 6;
 
 #[derive(Debug, serde::Deserialize)]
 struct Config {
@@ -528,7 +526,6 @@ fn settings() -> Settings {
     Settings {
         banners: true,
         in_front: false,
-        burst: BURST,
         views: BTreeMap::new(),
         unasked: Some(Permission::Allow),
     }

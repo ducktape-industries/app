@@ -200,12 +200,6 @@ impl Slice<Prefs> {
         self.reload_notify(cx);
     }
 
-    pub fn set_notify_burst(&mut self, burst: u32, cx: &mut Context<Self>) {
-        let _timed = timed();
-        notify::save_burst(burst);
-        self.reload_notify(cx);
-    }
-
     /// The notice settings read off disk again: after a view's permission
     /// was saved (`Notifications::permission` writes the file).
     pub fn reload_notify(&mut self, cx: &mut Context<Self>) {

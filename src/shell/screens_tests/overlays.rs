@@ -216,7 +216,6 @@ fn a_menu_keeps_the_keys_that_move_inside_it(cx: &mut TestAppContext) {
     let silent = Settings {
         banners: true,
         in_front: false,
-        burst: 6,
         views: [("chat".to_owned(), Permission::Silent)].into(),
         unasked: None,
     };
@@ -231,7 +230,6 @@ fn a_menu_keeps_the_keys_that_move_inside_it(cx: &mut TestAppContext) {
             link: String::new(),
             ..Default::default()
         },
-        std::time::Instant::now(),
         crate::runtime::notify::wall(),
     );
     let (view, mut native) = open((seed, bell), cx);
@@ -280,7 +278,7 @@ fn tab_scrolls_a_settings_row_below_the_fold_into_view(cx: &mut TestAppContext) 
         let nodes = crate::ax::snapshot("shell", window.a11y_tree(), window, true);
         (window.focused(cx), serde_json::to_value(nodes).unwrap())
     });
-    let words = find(&nodes, "Label", "Burst limit");
+    let words = find(&nodes, "Label", "While Ducktape is in front");
     let at = |n: usize| words["bounds"][n].as_f64().unwrap() as f32;
     native.simulate_click(
         gpui_kit::point(px(at(0) + 4.), px(at(1) + 4.)),
@@ -433,7 +431,7 @@ fn the_bells_settings_row_opens_the_notifications_page(cx: &mut TestAppContext) 
     });
     let nodes = native.update(draw);
     find(&nodes, "Switch", "Desktop banners");
-    find(&nodes, "RadioGroup", "Burst limit");
+    find(&nodes, "RadioGroup", "While Ducktape is in front");
 }
 
 #[gpui_kit::test]

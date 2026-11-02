@@ -622,28 +622,6 @@ impl OverlayLayer {
             &ink,
             cx,
         );
-        let burst = div()
-            .flex()
-            .items_center()
-            .gap(px(16.))
-            .child(self.segmented(
-                "notify/burst",
-                "Burst limit",
-                notify::BURSTS.map(|burst| {
-                    (
-                        burst.to_string().into(),
-                        settings.burst == burst,
-                        self.on_prefs(move |prefs, cx| prefs.set_notify_burst(burst, cx)),
-                    )
-                }),
-                &ink,
-                cx,
-            ))
-            .child(
-                mono(400, 12.)
-                    .text_color(ink.muted)
-                    .child(words("burst-unit", "a minute")),
-            );
         let now = notify::wall();
         let listed: Vec<_> = self
             .rail
@@ -733,12 +711,6 @@ impl OverlayLayer {
                 "While Ducktape is in front",
                 "Banners for a window you are looking at never show.",
                 front,
-                &ink,
-            ),
-            setting(
-                "Burst limit",
-                "Per view. Past it, one banner says how many more are waiting.",
-                burst,
                 &ink,
             ),
             mono(400, 12.)

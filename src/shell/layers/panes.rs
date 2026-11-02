@@ -988,7 +988,6 @@ impl Strip {
         use crate::runtime::notify::Permission;
         let name = panes::label(self.rail.read(cx).rows(), program);
         let at = crate::runtime::slug(program);
-        let burst = self.prefs.read(cx).get().notify.burst;
         let (notifications, prefs) = (
             self.notifications.entity().clone(),
             self.prefs.entity().clone(),
@@ -1017,12 +1016,7 @@ impl Strip {
                     sans(500, 14.)
                         .text_color(ink.ink)
                         .child(format!("{name} wants to show desktop notifications")),
-                )
-                .child(note(
-                    "burst",
-                    format!("At most {burst} banners a minute; the rest wait in Notifications."),
-                    ink.muted,
-                )),
+                ),
         )
         .child(button("allow", "Allow", true, {
             let notifications = notifications.clone();

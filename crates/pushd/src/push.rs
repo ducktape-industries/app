@@ -11,10 +11,7 @@
 //! (`Notice::os_id`: APNs's collapse id, Android's notification tag), and
 //! a tag's notices stack together (iOS's `thread-id` and Android's group
 //! are the tag): a chat room's messages stand side by side, and the same
-//! notice posted again (a run restarted) replaces itself. The "N more"
-//! banner past the burst, posted again on every post, is one notice a
-//! program the same way: the centre posts it under `more/<program>` with
-//! no link. A second notice under a tag still standing goes quietly (no
+//! notice posted again (a run restarted) replaces itself. A second notice under a tag still standing goes quietly (no
 //! sound, a lower priority, `quiet` for Android). Taken down (the
 //! program's `notify.seen` of its tag, or its `until`), the tag is
 //! withdrawn, every notice under it at once: a background push to the
@@ -1494,14 +1491,9 @@ mod tests {
         };
         let center = ducktape_host::runtime::notify::CenterHandle::default();
         let wall = i64::try_from(now()).unwrap();
-        let (_, banner) = center.lock().post(
-            &crate::settings(),
-            "huddle",
-            "Huddle",
-            ring,
-            Instant::now(),
-            wall,
-        );
+        let (_, banner) = center
+            .lock()
+            .post(&crate::settings(), "huddle", "Huddle", ring, wall);
         let banner = banner.expect("the call passed the centre");
         assert_eq!((banner.kind, banner.until), (NoticeKind::Call, until));
         assert_eq!(
@@ -2073,49 +2065,6 @@ mod tests {
         assert_eq!(body["id"], SEVEN);
         assert_eq!(fcm["data"]["id"], SEVEN);
         assert_eq!(fcm["data"]["quiet"], "1");
-    }
-
-    #[test]
-    fn the_burst_summary_is_one_notice_a_program() {
-        const MORE: &str = "ef7dad463059cafba2349784b2e003dd96d0edf8052009d9dfdfc17ded4b8d1c";
-        let (push, http) = push(&[("apns", "cd34"), ("fcm", "fcm-token")]);
-        let center = ducktape_host::runtime::notify::CenterHandle::of("testkit#0a1b2c3d");
-        let (at, wall) = (Instant::now(), i64::try_from(now()).unwrap());
-        let summaries: Vec<Notice> = (0..crate::BURST + 2)
-            .filter_map(|seq| {
-                let post = view_wire::methods::Notification {
-                    title: "ada mentioned you".into(),
-                    body: "hey @bob".into(),
-                    tag: "#general".into(),
-                    link: format!("duck://testkit-0a1b2c3d/chat/general/{seq}"),
-                    kind: NoticeKind::Notice,
-                    until: 0,
-                    end_link: String::new(),
-                    ..Default::default()
-                };
-                let (_, banner) =
-                    center
-                        .lock()
-                        .post(&crate::settings(), "chat", "Chat", post, at, wall);
-                banner.filter(|banner| banner.tag == "more/chat")
-            })
-            .collect();
-        let titles: Vec<_> = summaries.iter().map(|more| more.title.as_str()).collect();
-        assert_eq!(
-            titles,
-            ["1 more from Chat (testkit)", "2 more from Chat (testkit)"]
-        );
-        for (more, priority) in summaries.iter().zip(["10", "5"]) {
-            assert!(push.post(more, None));
-            let (apns, fcm) = sent(&http);
-            assert_eq!(headers(&apns), alert(priority, MORE));
-            let body: serde_json::Value = serde_json::from_slice(&apns.body).unwrap();
-            assert_eq!(body["aps"]["alert"]["title"], more.title);
-            assert_eq!(fcm["data"]["title"], more.title);
-            assert_eq!(body["aps"]["thread-id"], "more/chat");
-            assert_eq!((&body["id"], &body["link"]), (&MORE.into(), &"".into()));
-            assert_eq!(fcm["data"]["id"], MORE);
-        }
     }
 
     #[test]

@@ -239,7 +239,7 @@ pub(super) fn post(notice: &Notice, click: Option<Click>) -> bool {
         // A tag REPLACES: the banner standing under it goes, and this one
         // takes its place. Not by reusing its identifier: two requests
         // under one identifier added a moment apart cancel each other in
-        // the centre (a burst's second "N more" took both down).
+        // the centre (a tag's second banner took both down).
         // The host's notice (the one a click opens Updates from) stands
         // under one identifier for the install instead: any process takes
         // it down or puts the next one in its place.

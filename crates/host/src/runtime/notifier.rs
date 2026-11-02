@@ -102,7 +102,7 @@ pub struct Recipient {
     /// for the key its session seats (`<store>/<chain>/<program>.borsh` for none);
     /// the app's are under `<config>/store`.
     pub store: PathBuf,
-    /// Its notification centre: the fold by tag, the burst limit.
+    /// Its notification centre: the fold by tag.
     pub center: CenterHandle,
     /// Its word on notices, as the prefs hold the person's; `None`: the
     /// person's own, read as each notice is (a followed set's).

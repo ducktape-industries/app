@@ -705,17 +705,19 @@ fn a_node_answering_reopens_a_closed_console(cx: &mut TestAppContext) {
 fn a_pref_write_notifies_once_and_reaches_disk(cx: &mut TestAppContext) {
     use crate::runtime::notify;
     let app = cx.update(entities);
-    let burst = |cx: &TestAppContext| app.prefs.read_with(cx, |prefs, _| prefs.get().notify.burst);
-    let before = burst(cx);
-    let next = notify::BURSTS.into_iter().find(|it| *it != before).unwrap();
+    let front = |cx: &TestAppContext| {
+        app.prefs
+            .read_with(cx, |prefs, _| prefs.get().notify.in_front)
+    };
+    let next = !front(cx);
     let (seen, _seen) = notifies(&app.prefs, cx);
     app.prefs
-        .update(cx, |prefs, cx| prefs.set_notify_burst(next, cx));
-    assert_eq!(burst(cx), next, "the saved burst never reached Prefs");
+        .update(cx, |prefs, cx| prefs.set_notify_in_front(next, cx));
+    assert_eq!(front(cx), next, "the saved setting never reached Prefs");
     assert_eq!(
-        notify::Settings::load().burst,
+        notify::Settings::load().in_front,
         next,
-        "the saved burst never reached the file"
+        "the saved setting never reached the file"
     );
     app.prefs.update(cx, |prefs, cx| prefs.reload(cx));
     assert_eq!(seen.get(), 1, "the save, and nothing after it");
@@ -725,10 +727,12 @@ fn a_pref_write_notifies_once_and_reaches_disk(cx: &mut TestAppContext) {
 /// file back, not only the next save.
 #[gpui_kit::test]
 fn a_kept_notice_setting_put_back_reaches_the_prefs_slice(cx: &mut TestAppContext) {
-    use crate::runtime::notify;
     use crate::shell::layers::Kept;
     let (app, key) = console(cx);
-    let burst = |cx: &TestAppContext| app.prefs.read_with(cx, |prefs, _| prefs.get().notify.burst);
+    let front = |cx: &TestAppContext| {
+        app.prefs
+            .read_with(cx, |prefs, _| prefs.get().notify.in_front)
+    };
     let handle = app
         .windows
         .read_with(cx, |windows, _| windows.handles()[&key]);
@@ -736,12 +740,15 @@ fn a_kept_notice_setting_put_back_reaches_the_prefs_slice(cx: &mut TestAppContex
         .update_window(handle, |_, window, cx| Kept::of(window, cx))
         .unwrap()
         .expect("the console is the shell's");
-    let before = burst(cx);
-    let other = notify::BURSTS.into_iter().find(|it| *it != before).unwrap();
+    let before = front(cx);
     app.prefs
-        .update(cx, |prefs, cx| prefs.set_notify_burst(other, cx));
+        .update(cx, |prefs, cx| prefs.set_notify_in_front(!before, cx));
     cx.update(|cx| kept.restore(cx));
-    assert_eq!(burst(cx), before, "Prefs kept the burst the walk put back");
+    assert_eq!(
+        front(cx),
+        before,
+        "Prefs kept the setting the walk put back"
+    );
 }
 
 /// The door's walk puts the layout back as it found it, not picked, in
@@ -1408,7 +1415,6 @@ fn logged_there(followed: &crate::runtime::Followed, program: &str) -> u64 {
     let allowed = Settings {
         banners: true,
         in_front: false,
-        burst: 6,
         views: Default::default(),
         unasked: Some(Permission::Allow),
     };
@@ -1419,14 +1425,7 @@ fn logged_there(followed: &crate::runtime::Followed, program: &str) -> u64 {
     };
     let center = followed.center();
     let mut center = center.lock();
-    center.post(
-        &allowed,
-        program,
-        "There",
-        notice,
-        std::time::Instant::now(),
-        wall(),
-    );
+    center.post(&allowed, program, "There", notice, wall());
     center.logged().expect("a row logged")
 }
 
