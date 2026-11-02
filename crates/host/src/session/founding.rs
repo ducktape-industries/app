@@ -705,7 +705,7 @@ impl Founding {
         if local && folder.is_empty() {
             return self.fail("Name the folder the agents work in.", cx);
         }
-        let manager = match self.account.read(cx).get().account {
+        let founder = match self.account.read(cx).get().account {
             Some(Some((number, _))) => number,
             _ => return self.fail("Your account is not made yet.", cx),
         };
@@ -715,12 +715,13 @@ impl Founding {
         };
         let node = self.state.node.clone();
         let job = async move {
-            let team = founding::team_accounts(&client, &network, manager).await?;
+            let team = founding::team_accounts(&client, &network, founder).await?;
+            let root = team.first().ok_or("the team has no members")?.account;
             if local {
-                let agents = team.iter().map(|(_, account)| *account).collect();
+                let agents = team.iter().map(|member| member.account).collect();
                 let ask = AccountsAsk::LocalTools {
                     dir: Some(folder),
-                    manager,
+                    manager: root,
                     agents,
                 };
                 let service = match founding::accounts(&client, &network, ask).await? {
@@ -735,14 +736,14 @@ impl Founding {
                 crate::runtime::put_bytes(client.clone(), network.clone(), blobs)
             };
             let model = (provider.as_str(), model.as_str());
-            founding::configure_team(&client, &network, manager, &team, model, local, put).await?;
+            founding::configure_team(&client, &network, founder, &team, model, local, put).await?;
             Ok(team)
         };
         self.begin(cx);
         self.call = Some(spawn_on_runtime(
             cx,
             job,
-            move |this, set_up: Result<Vec<(String, u64)>, String>, cx| {
+            move |this, set_up: Result<Vec<founding::Member>, String>, cx| {
                 this.call = None;
                 match set_up {
                     Ok(team) => {
@@ -755,8 +756,8 @@ impl Founding {
                             cx,
                         );
                         this.account.update(cx, |account, cx| account.show_desk(cx));
-                        if let Some((_, first)) = team.first() {
-                            open(first.to_string(), cx);
+                        if let Some(first) = team.first() {
+                            open(first.account.to_string(), cx);
                         }
                     }
                     Err(error) => this.fail(error, cx),

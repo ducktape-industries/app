@@ -18,6 +18,7 @@ use super::{RpcClient, rpc_client, seated_frame, seated_signer, views};
 
 const MODELS_PAGE: u64 = 100;
 const OWNERSHIP: &str = "ownership";
+const TEAM_POLICY: &str = "Team";
 const PAGE: u64 = 100;
 const CHUNK: usize = 1 << 20;
 #[cfg(not(target_arch = "wasm32"))]
@@ -228,44 +229,112 @@ async fn interface(
         .map_err(|why| unsent(format!("{program}'s interface does not read: {why}")))
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Member {
+    pub name: String,
+    pub account: u64,
+    pub manager: u64,
+}
+
 pub async fn team_accounts(
     client: &RpcClient,
     network: &str,
-    manager: u64,
-) -> Result<Vec<(String, u64)>, String> {
+    founder: u64,
+) -> Result<Vec<Member>, String> {
     let identity = client
         .bound(abi::role::IDENTITY)
         .await
         .map_err(|error| error.to_string())?;
+    let names = team_names();
+    let Some((root, rest)) = names.split_first() else {
+        return Ok(Vec::new());
+    };
+    let held = managed(client, network, &identity, founder).await?;
+    let (root_account, root_manager) = match named(&held, root) {
+        Some(account) => (account, founder),
+        None => match self_rooted(client, network, &identity, founder, root).await? {
+            Some(account) => (account, account),
+            None => (created(client, network, &identity, root).await?, founder),
+        },
+    };
+    let rooted = managed(client, network, &identity, root_account).await?;
+    let mut team = vec![Member {
+        name: (*root).to_owned(),
+        account: root_account,
+        manager: root_manager,
+    }];
+    for name in rest {
+        let (account, manager) = match (named(&held, name), named(&rooted, name)) {
+            (Some(account), _) => (account, founder),
+            (None, Some(account)) => (account, root_account),
+            (None, None) => (created(client, network, &identity, name).await?, founder),
+        };
+        let name = (*name).to_owned();
+        team.push(Member {
+            name,
+            account,
+            manager,
+        });
+    }
+    Ok(team)
+}
+
+async fn managed(
+    client: &RpcClient,
+    network: &str,
+    identity: &str,
+    by: u64,
+) -> Result<Vec<(String, u64)>, String> {
     let mut held = Vec::new();
     let mut after = Value::Null;
     loop {
         let page = json!({"after": after, "limit": PAGE});
-        let query = json!({"managed": {"by": manager, "page": page}});
-        let reply = queried(client, network, &identity, query)
+        let query = json!({"managed": {"by": by, "page": page}});
+        let reply = queried(client, network, identity, query)
             .await
             .map_err(|refusal| refusal.sentence)?;
         held.extend(live_agents(&reply));
         match reply.pointer("/accounts/next") {
             Some(next) if !next.is_null() => after = next.clone(),
-            _ => break,
+            _ => return Ok(held),
         }
     }
-    let mut team = Vec::new();
-    for name in team_names() {
-        let account = match held.iter().find(|(held, _)| held == name) {
-            Some((_, account)) => *account,
-            None => {
-                let op = json!({"create_agent": {"name": name}});
-                let output = applied(client, network, &identity, op)
-                    .await
-                    .map_err(|refusal| refusal.sentence)?;
-                abi::decode(&output).map_err(|refusal| refusal.sentence)?
-            }
-        };
-        team.push((name.to_owned(), account));
+}
+
+async fn self_rooted(
+    client: &RpcClient,
+    network: &str,
+    identity: &str,
+    founder: u64,
+    root: &str,
+) -> Result<Option<u64>, String> {
+    let policies = policies_of(client, network, founder).await?;
+    for account in listed_roots(&policies) {
+        let rooted = managed(client, network, identity, account).await?;
+        if named(&rooted, root) == Some(account) {
+            return Ok(Some(account));
+        }
     }
-    Ok(team)
+    Ok(None)
+}
+
+fn named(agents: &[(String, u64)], name: &str) -> Option<u64> {
+    (agents.iter())
+        .find(|(held, _)| held == name)
+        .map(|(_, account)| *account)
+}
+
+async fn created(
+    client: &RpcClient,
+    network: &str,
+    identity: &str,
+    name: &str,
+) -> Result<u64, String> {
+    let op = json!({"create_agent": {"name": name}});
+    let output = applied(client, network, identity, op)
+        .await
+        .map_err(|refusal| refusal.sentence)?;
+    abi::decode(&output).map_err(|refusal| refusal.sentence)
 }
 
 pub fn live_agents(managed: &Value) -> Vec<(String, u64)> {
@@ -286,13 +355,13 @@ fn team_names() -> Vec<&'static str> {
 }
 
 pub fn team_files(
-    members: &[(String, u64)],
+    members: &[Member],
     provider: &str,
     model: &str,
     local: bool,
 ) -> Vec<(String, Vec<u8>)> {
     let mut wanted = Vec::new();
-    for (name, _) in members {
+    for Member { name, .. } in members {
         let Some((_, prompt)) = team::MEMBERS.iter().find(|(member, _)| *member == name) else {
             continue;
         };
@@ -315,21 +384,37 @@ pub fn put_change(path: &str, size: usize, chunks: &[[u8; 32]]) -> Value {
     json!({"put": {"path": path, "exec": false, "meta": [], "content": content}})
 }
 
-pub fn owner_only(policies: &Value) -> Option<u64> {
-    let items = policies.pointer("/policies/items")?.as_array()?;
-    let live_owner_only = |policy: &&Value| {
-        policy.get("write") == Some(&json!("owner"))
-            && policy.get("retired") == Some(&json!(false))
-            && policy.get("switched_to").is_none_or(Value::is_null)
+fn live(policies: &[Value]) -> impl Iterator<Item = &Value> + '_ {
+    policies.iter().filter(|policy| {
+        let is_retired = policy.get("retired") != Some(&json!(false));
+        let is_switched = policy.get("switched_to").is_some_and(|to| !to.is_null());
+        !(is_retired || is_switched)
+    })
+}
+
+pub fn listing(policies: &[Value], root: u64) -> Option<u64> {
+    let write = json!({"listed": [{"account": root}]});
+    let lists_root = |policy: &&Value| policy.get("write") == Some(&write);
+    live(policies).find(lists_root)?.get("id")?.as_u64()
+}
+
+pub fn listed_roots(policies: &[Value]) -> Vec<u64> {
+    let named_team = |policy: &&Value| policy.get("name") == Some(&json!(TEAM_POLICY));
+    let alone = |policy: &Value| match policy.pointer("/write/listed")?.as_array()?.as_slice() {
+        [party] => party.get("account")?.as_u64(),
+        _ => None,
     };
-    items.iter().find(live_owner_only)?.get("id")?.as_u64()
+    live(policies)
+        .filter(named_team)
+        .filter_map(alone)
+        .collect()
 }
 
 pub async fn configure_team<Put, Held>(
     client: &RpcClient,
     network: &str,
-    manager: u64,
-    members: &[(String, u64)],
+    founder: u64,
+    members: &[Member],
     (provider, model): (&str, &str),
     local: bool,
     put: Put,
@@ -339,6 +424,9 @@ where
     Held: std::future::Future<Output = Result<Vec<[u8; 32]>, String>>,
 {
     let sentence = |refusal: abi::Refusal| refusal.sentence;
+    let Some(root) = members.first().map(|member| member.account) else {
+        return Ok(());
+    };
     let wanted = team_files(members, provider, model, local);
     write_files(client, network, &wanted, put).await?;
     let identity = client
@@ -351,11 +439,12 @@ where
         .map_err(|error| error.to_string())?
         .roles;
     let access = roles.bound(abi::role::ACCESS).ok().cloned();
-    let policy = owner_only_policy(client, network, manager).await?;
-    for (name, account) in members {
-        let path = team::path(name);
+    let policy = team_policy(client, network, founder, root).await?;
+    for member in members {
+        let path = team::path(&member.name);
         if let Some(access) = &access {
-            let list = json!({"set": {"program": files::PROGRAM, "key": path, "list": "owner"}});
+            let list = json!({"listed": [{"account": root}]});
+            let list = json!({"set": {"program": files::PROGRAM, "key": path, "list": list}});
             sent(client, network, access, list)
                 .await
                 .map_err(sentence)?;
@@ -375,17 +464,30 @@ where
         sent(client, network, OWNERSHIP, relink)
             .await
             .map_err(sentence)?;
-        let script = json!({"calls": harness::PROGRAM, "config": path});
-        let script = json!({"set_script": {"account": account, "script": script}});
-        sent(client, network, &identity, script)
-            .await
-            .map_err(sentence)?;
-        let answers = json!({"set_ownership": {"account": account, "ownership": "owner"}});
-        sent(client, network, &identity, answers)
+        if member.manager == founder {
+            let script = json!({"calls": harness::PROGRAM, "config": path});
+            let script = json!({"set_script": {"account": member.account, "script": script}});
+            sent(client, network, &identity, script)
+                .await
+                .map_err(sentence)?;
+        }
+    }
+    for op in handed_over(members, founder) {
+        sent(client, network, &identity, op)
             .await
             .map_err(sentence)?;
     }
     Ok(())
+}
+
+pub fn handed_over(members: &[Member], founder: u64) -> Vec<Value> {
+    let Some(root) = members.first() else {
+        return Vec::new();
+    };
+    (members.iter().rev())
+        .filter(|member| member.manager == founder)
+        .map(|member| json!({"set_manager": {"account": member.account, "manager": root.account}}))
+        .collect()
 }
 
 async fn write_files<Put, Held>(
@@ -445,23 +547,36 @@ where
         .map_err(sentence)
 }
 
-async fn owner_only_policy(client: &RpcClient, network: &str, manager: u64) -> Result<u64, String> {
+async fn policies_of(client: &RpcClient, network: &str, owner: u64) -> Result<Vec<Value>, String> {
+    let mut policies = Vec::new();
     let mut after = Value::Null;
     loop {
         let page = json!({"after": after, "limit": PAGE});
-        let query = json!({"policies": {"owner": {"account": manager}, "page": page}});
+        let query = json!({"policies": {"owner": {"account": owner}, "page": page}});
         let reply = queried(client, network, OWNERSHIP, query)
             .await
             .map_err(|refusal| refusal.sentence)?;
-        if let Some(policy) = owner_only(&reply) {
-            return Ok(policy);
-        }
+        let items = reply.pointer("/policies/items").and_then(Value::as_array);
+        policies.extend(items.into_iter().flatten().cloned());
         match reply.pointer("/policies/next") {
             Some(next) if !next.is_null() => after = next.clone(),
-            _ => break,
+            _ => return Ok(policies),
         }
     }
-    let create = json!({"create": {"name": "Only me", "write": "owner"}});
+}
+
+async fn team_policy(
+    client: &RpcClient,
+    network: &str,
+    founder: u64,
+    root: u64,
+) -> Result<u64, String> {
+    let policies = policies_of(client, network, founder).await?;
+    if let Some(policy) = listing(&policies, root) {
+        return Ok(policy);
+    }
+    let write = json!({"listed": [{"account": root}]});
+    let create = json!({"create": {"name": TEAM_POLICY, "write": write}});
     let output = applied(client, network, OWNERSHIP, create)
         .await
         .map_err(|refusal| refusal.sentence)?;
@@ -654,9 +769,9 @@ mod tests {
     #[test]
     fn each_member_gets_its_configuration_and_on_this_computer_its_tools() {
         let members = vec![
-            ("chief".to_owned(), 21),
-            ("tech".to_owned(), 22),
-            ("stranger".to_owned(), 30),
+            member("chief", 21, 20),
+            member("tech", 22, 20),
+            member("stranger", 30, 20),
         ];
         let away = team_files(&members, "anthropic", "claude-opus-5", false);
         let paths: Vec<&str> = away.iter().map(|(path, _)| path.as_str()).collect();
@@ -679,23 +794,60 @@ mod tests {
         assert_eq!(team_names(), ["chief", "tech", "reviewer"]);
     }
 
+    fn member(name: &str, account: u64, manager: u64) -> Member {
+        let name = name.to_owned();
+        Member {
+            name,
+            account,
+            manager,
+        }
+    }
+
     #[test]
-    fn a_file_is_put_as_its_chunks_and_the_live_owner_only_policy_is_reused() {
+    fn the_founder_hands_the_team_to_its_chief_and_the_chief_to_itself_last() {
+        let team = [
+            member("chief", 21, 20),
+            member("tech", 22, 21),
+            member("reviewer", 23, 20),
+        ];
+        let moves = [
+            json!({"set_manager": {"account": 23, "manager": 21}}),
+            json!({"set_manager": {"account": 21, "manager": 21}}),
+        ];
+        assert_eq!(handed_over(&team, 20), moves);
+        let rooted = [
+            member("chief", 21, 21),
+            member("tech", 22, 21),
+            member("reviewer", 23, 21),
+        ];
+        assert!(handed_over(&rooted, 20).is_empty());
+        assert!(handed_over(&[], 20).is_empty());
+    }
+
+    #[test]
+    fn a_file_is_put_as_its_chunks_and_the_live_team_policy_names_its_chief() {
         let put = put_change("/shared/agents/chief/agent.md", 5, &[[0xab; 32]]);
         let chunks = json!({"size": 5, "chunks": [{"sha256": "ab".repeat(32)}]});
         let expected = json!({"put": {"path": "/shared/agents/chief/agent.md", "exec": false, "meta": [], "content": {"chunks": chunks}}});
         assert_eq!(put, expected);
-        let policy = |id: u64, retired: bool, switched_to: Option<u64>, write: Value| json!({"id": id, "name": "p", "owner": {"account": 20}, "retired": retired, "switched_to": switched_to, "write": write});
-        let items = [
-            policy(1, false, None, json!({"listed": [{"account": 17}]})),
-            policy(2, true, None, json!("owner")),
-            policy(3, false, Some(4), json!("owner")),
-            policy(4, false, None, json!("owner")),
+        let policy = |id: u64,
+                      name: &str,
+                      retired: bool,
+                      switched_to: Option<u64>,
+                      write: Value| json!({"id": id, "name": name, "owner": {"account": 20}, "retired": retired, "switched_to": switched_to, "write": write});
+        let chief = json!({"listed": [{"account": 21}]});
+        let two = json!({"listed": [{"account": 17}, {"account": 18}]});
+        let policies = [
+            policy(1, "Team", true, None, chief.clone()),
+            policy(2, "Team", false, Some(4), chief.clone()),
+            policy(3, "Only me", false, None, json!("owner")),
+            policy(4, "Team", false, None, chief),
+            policy(5, "Team", false, None, two),
         ];
-        let policies = json!({"policies": {"height": 9, "next": null, "items": items}});
-        assert_eq!(owner_only(&policies), Some(4));
-        let none = json!({"policies": {"height": 9, "next": null, "items": []}});
-        assert_eq!(owner_only(&none), None);
+        assert_eq!(listing(&policies, 21), Some(4));
+        assert_eq!(listing(&policies, 22), None);
+        assert_eq!(listed_roots(&policies), [21]);
+        assert!(listed_roots(&[]).is_empty());
     }
 
     #[test]
