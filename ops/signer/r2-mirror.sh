@@ -52,16 +52,8 @@ if [[ "$mirrored" -ge "$sequence" ]]; then
   echo "r2-mirror: $mirror/$channel.json already publishes $mirrored, not older than $sequence: not mirrored"
   exit 0
 fi
-other=stable
-if [[ "$channel" == stable ]]; then other=nightly; fi
-page_tool="$(dirname "$0")/download-page.py"
 channel_name=$(basename "$channel_file")
-curl -fsS "$mirror/$other.json" > "$staged/other.json" 2>/dev/null || : > "$staged/other.json"
-other_links=$(python3 "$page_tool" links "$staged/other.json")
-for link in $other_links; do
-  if ! curl -fsI "$link" > /dev/null 2>&1; then : > "$staged/other.json"; fi
-done
-python3 "$page_tool" "$channel" "$staged/$channel_name" "$staged/other.json" "$staged"
+python3 "$(dirname "$0")/download-page.py" "$staged" "app/$channel_name=$staged/$channel_name"
 access_key_id=$(secret r2-access-key-id)
 secret_access_key=$(secret r2-secret-access-key)
 account_id=$(secret r2-account-id)

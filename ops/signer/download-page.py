@@ -1,49 +1,81 @@
 #!/usr/bin/env python3
-# The mirror's download page: `download-page.py <channel> <channel file> <other channel file> <staged>` writes `index.html` in <staged>, listing stable and nightly by the archive urls their signed channel files name; `download-page.py links <channel file>` prints the urls a channel file's section links.
-# r2-mirror.sh uploads the page after the release; a channel file published before urls has its archives linked by the mirror's names for them.
+# The mirror's download page: `download-page.py <staged> <key>=<file>` writes `index.html` in <staged>, listing the app's stable and nightly channel files and the node's release and nightly release.json by the urls each names.
+# <key> is the document the calling mirror is about to publish, read from <file>; the others are read from the mirror, each left out while one of its links doesn't answer.
 import html
 import json
+import subprocess
 import sys
+import time
 from pathlib import Path
 
-MIRROR = "https://dl.ducktape.industries/app/"
-CHANNELS = ("stable", "nightly")
-PLATFORMS = {"macos-aarch64": "Mac (Apple silicon)", "linux-x86_64": "Linux (x86_64)"}
+MIRROR = "https://dl.ducktape.industries/"
+APP = {"macos-aarch64": "Mac (Apple silicon)", "linux-x86_64": "Linux (x86_64)"}
+NODE = {"linux-x86_64": "Linux (x86_64)", "linux-aarch64": "Linux (arm64)", "macos-aarch64": "Mac (Apple silicon)"}
+DOCUMENTS = {
+    "app/stable.json": ("app", "Stable"),
+    "app/nightly.json": ("app", "Nightly"),
+    "ducktape/release.json": ("node", "Node"),
+    "ducktape/nightly/release.json": ("node", "Node nightly"),
+}
 
 
-def manifest(path):
+def app_release(key, text):
+    released = json.loads(json.loads(text)["manifest"])
+    rows = []
+    for platform, label in APP.items():
+        artifact = released.get("artifacts", {}).get(platform)
+        if artifact:
+            sha = str(artifact.get("sha256", ""))
+            rows.append((label, artifact.get("url") or f"{MIRROR}app/Ducktape-{sha}-{platform}.tar.gz", artifact.get("size"), sha))
+    display = released.get("release", {}).get("display", released.get("sequence", ""))
+    return display, released.get("published_at", ""), rows
+
+
+def node_release(key, text):
+    released = json.loads(text)
+    folder = key.rsplit("/", 1)[0]
+    binaries = released.get("binaries") or {platform: {} for platform in NODE}
+    rows = [(label, binaries[platform].get("url") or f"{MIRROR}{folder}/ducktape-{platform}",
+             binaries[platform].get("size"), str(binaries[platform].get("sha256", "")))
+            for platform, label in NODE.items() if platform in binaries]
+    published = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(int(released["time"])))
+    return str(released.get("commit", ""))[:7], published, rows
+
+
+def read(key, text):
     try:
-        return json.loads(json.loads(Path(path).read_text())["manifest"])
-    except (OSError, ValueError, KeyError, TypeError):
+        return (app_release if DOCUMENTS[key][0] == "app" else node_release)(key, text)
+    except (ValueError, KeyError, TypeError, AttributeError):
         return None
 
 
-def archives(released):
-    for platform, label in PLATFORMS.items():
-        artifact = (released or {}).get("artifacts", {}).get(platform)
-        if artifact:
-            sha = str(artifact.get("sha256", ""))
-            yield label, artifact, artifact.get("url") or f"{MIRROR}Ducktape-{sha}-{platform}.tar.gz"
+def answers(url, *flags):
+    ran = subprocess.run(["curl", "-fsS", *flags, url], capture_output=True, text=True)
+    return ran.stdout if ran.returncode == 0 else None
+
+
+def mirrored(key):
+    text = answers(MIRROR + key)
+    release = read(key, text) if text else None
+    if release and all(answers(url, "-I") is not None for _, url, _, _ in release[2]):
+        return release
+    return None
 
 
 def megabytes(size):
     return f"{size / 1_000_000:.0f} MB" if isinstance(size, int) else ""
 
 
-def section(channel, released):
-    if released is None:
-        return ""
-    release = released.get("release", {})
-    display = html.escape(str(release.get("display", released.get("sequence", ""))))
-    published = html.escape(str(released.get("published_at", "")))
-    rows = [f'<li><a class="button" href="{html.escape(url)}">{html.escape(label)}</a> '
-            f'<span class="size">{megabytes(artifact.get("size"))}</span>'
-            f'<code>sha256 {html.escape(str(artifact.get("sha256", "")))}</code></li>'
-            for label, artifact, url in archives(released)]
-    title = "Stable" if channel == "stable" else "Nightly"
-    return (f'<section><h2>{title} <span class="version">{display}</span></h2>'
-            f'<p class="published">{published}</p><ul>{"".join(rows)}</ul>'
-            f'<p><a href="{channel}.json">{channel}.json</a>, the signed channel file the app updates from</p></section>')
+def section(key, release):
+    display, published, rows = release
+    items = "".join(f'<li><a class="button" href="{html.escape(url)}">{html.escape(label)}</a> '
+                    f'<span class="size">{megabytes(size)}</span>'
+                    + (f'<code>sha256 {html.escape(sha)}</code>' if sha else "") + "</li>"
+                    for label, url, size, sha in rows)
+    about = "the signed channel file the app updates from" if DOCUMENTS[key][0] == "app" else "what this release was built from"
+    return (f'<section><h2>{DOCUMENTS[key][1]} <span class="version">{html.escape(str(display))}</span></h2>'
+            f'<p class="published">{html.escape(str(published))}</p><ul>{items}</ul>'
+            f'<p><a href="{MIRROR}{key}">{key}</a>, {about}</p></section>')
 
 
 PAGE = """<!doctype html>
@@ -67,7 +99,7 @@ code {{ display: block; font-size: .75rem; color: #6e6e73; word-break: break-all
 </head>
 <body>
 <h1>Download ducktape</h1>
-<p>The newest release of each channel. How to install: <a href="https://ducktape.industries/download">ducktape.industries/download</a>.</p>
+<p>The newest release of the app on each channel, and of the node. How to install: <a href="https://ducktape.industries/download">ducktape.industries/download</a>.</p>
 {sections}
 </body>
 </html>
@@ -75,17 +107,15 @@ code {{ display: block; font-size: .75rem; color: #6e6e73; word-break: break-all
 
 
 def main():
-    if sys.argv[1] == "links":
-        for _, _, url in archives(manifest(sys.argv[2])):
-            print(url)
-        return
-    channel, channel_file, other_file, staged = sys.argv[1:5]
-    released = manifest(channel_file)
-    if released is None:
-        sys.exit(f"download-page: {channel_file} holds no channel manifest")
-    other = next(name for name in CHANNELS if name != channel) if channel in CHANNELS else None
-    by_channel = {channel: released, other: manifest(other_file) if other else None}
-    sections = "".join(section(name, by_channel.get(name)) for name in CHANNELS)
+    staged, given = sys.argv[1], sys.argv[2]
+    key, path = given.split("=", 1)
+    if key not in DOCUMENTS:
+        sys.exit(f"download-page: {key} is none of {', '.join(DOCUMENTS)}")
+    release = read(key, Path(path).read_text())
+    if release is None:
+        sys.exit(f"download-page: {path} holds no {key}")
+    releases = {name: release if name == key else mirrored(name) for name in DOCUMENTS}
+    sections = "".join(section(name, found) for name, found in releases.items() if found)
     (Path(staged) / "index.html").write_text(PAGE.format(sections=sections))
 
 

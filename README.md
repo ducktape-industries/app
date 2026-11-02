@@ -92,7 +92,8 @@ Releases are published to `https://dl.ducktape.industries/app/`: one
 channel file per channel (`stable.json` is `main`, `nightly.json` is `dev`
 once a day) naming each platform's archive by its sha256, size and url, all
 under the release signature (`index.html` there links both channels'
-newest archives). An installed app keeps itself up to date from the url
+newest archives, and the newest `ducktape` node binaries, released and
+nightly, by the urls their `release.json` names). An installed app keeps itself up to date from the url
 its channel names; Settings › Updates picks the channel.
 Its "Update automatically" switch (on unless turned off) stops that: off,
 the app still checks and says what is newer, but downloads and installs

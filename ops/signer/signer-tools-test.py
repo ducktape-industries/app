@@ -104,11 +104,15 @@ shutil_source = Path(os.environ["STUB_PUBLISH_RELEASE"])
 """,
     "curl": """
 log("curl")
+if "-I" in sys.argv:
+    sys.exit(22 if os.environ.get("STUB_NO_ARCHIVES") else 0)
+if sys.argv[-1].endswith("release.json"):
+    held = os.environ.get("STUB_NODE_RELEASE")
+    print(held or "")
+    sys.exit(0 if held else 22)
 mirrored = os.environ.get("STUB_MIRRORED")
 if mirrored is None:
     sys.exit(22)
-if "-fsI" in sys.argv:
-    sys.exit(22 if os.environ.get("STUB_NO_ARCHIVES") else 0)
 artifacts = {"macos-aarch64": {"sha256": "ab" * 32, "size": 1}}
 print(json.dumps({"manifest": json.dumps({"sequence": int(mirrored), "artifacts": artifacts}), "signature": "00"}))
 """,
@@ -462,6 +466,28 @@ class Mirror(unittest.TestCase):
         self.assertIn("<h2>Stable", text)
         self.assertNotIn("<h2>Nightly", text, "no button that would answer 404")
 
+    def test_the_page_lists_the_node_release_by_the_urls_its_release_json_names(self):
+        self.rig.published("stable")
+        url = "https://dl.ducktape.industries/ducktape/ducktape-linux-x86_64"
+        node = {"commit": "dde292a4" * 5, "time": 1792400000, "binaries": {"linux-x86_64": {"url": url, "sha256": "cd" * 32, "size": 9}}}
+        ran = self.rig.run("r2-mirror.sh", SIGNER_ENV_CHANNEL="stable", STUB_MIRRORED="1792499999", STUB_NODE_RELEASE=json.dumps(node))
+        self.assertEqual(ran.returncode, 0, said(ran))
+        text = Path(self.rig.entries("aws")[2]["argv"][2]).read_text()
+        self.assertIn('<h2>Node <span class="version">dde292a</span>', text)
+        self.assertIn('<h2>Node nightly <span class="version">dde292a</span>', text)
+        self.assertIn(f'href="{url}"', text)
+        self.assertIn("cd" * 32, text)
+
+    def test_a_node_release_json_naming_no_binaries_is_linked_by_the_mirrors_names(self):
+        self.rig.published("stable")
+        node = {"commit": "dde292a4" * 5, "time": 1792400000}
+        ran = self.rig.run("r2-mirror.sh", SIGNER_ENV_CHANNEL="stable", STUB_MIRRORED="1792499999", STUB_NODE_RELEASE=json.dumps(node))
+        self.assertEqual(ran.returncode, 0, said(ran))
+        text = Path(self.rig.entries("aws")[2]["argv"][2]).read_text()
+        for platform in DUCKTAPE_PLATFORMS:
+            self.assertIn(f'href="https://dl.ducktape.industries/ducktape/ducktape-{platform}"', text)
+            self.assertIn(f'href="https://dl.ducktape.industries/ducktape/nightly/ducktape-{platform}"', text)
+
     def test_a_failed_upload_leaves_the_channel_file_unsent_so_a_rerun_mirrors_it_all(self):
         self.rig.published("stable")
         ran = self.rig.run("r2-mirror.sh", SIGNER_ENV_CHANNEL="stable", STUB_MIRRORED="1792499999", STUB_AWS_FAILS_TO="index.html")
@@ -505,16 +531,25 @@ class DucktapeMirror(unittest.TestCase):
         names = [Path(entry["argv"][2]).name for entry in uploads]
         binaries = [name for platform in DUCKTAPE_PLATFORMS
                     for name in (f"ducktape-{platform}", f"ducktape-{platform}.sha256")]
-        self.assertEqual(names, [*packs, *binaries, "release.json"])
+        self.assertEqual(names, [*packs, *binaries, "index.html", "release.json"])
         for entry in uploads:
             argv = entry["argv"]
             name = Path(argv[2]).name
             cache = argv[argv.index("--cache-control") + 1]
             immutable = "public, max-age=31536000, immutable"
             self.assertEqual(cache, immutable if name.endswith(".tar.zst") else "public, max-age=60")
-            self.assertEqual(argv[3], f"s3://ducktape-bucket/ducktape/{name}")
+            self.assertEqual(argv[3], "s3://ducktape-bucket/app/index.html" if name == "index.html" else f"s3://ducktape-bucket/ducktape/{name}")
             self.assertEqual(entry["env"], {"AWS_ACCESS_KEY_ID": SECRETS["r2-access-key-id"],
                                             "AWS_SECRET_ACCESS_KEY": SECRETS["r2-secret-access-key"]})
+        release = json.loads(Path(uploads[-1]["argv"][2]).read_text())
+        for platform in DUCKTAPE_PLATFORMS:
+            binary = self.rig.inputs / platform / f"ducktape-{platform}"
+            self.assertEqual(release["binaries"][platform], {"url": f"https://dl.ducktape.industries/ducktape/ducktape-{platform}",
+                                                             "sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
+                                                             "size": binary.stat().st_size})
+        page = Path(uploads[-2]["argv"][2]).read_text()
+        self.assertIn('<h2>Node <span class="version">', page)
+        self.assertIn(f'href="{release["binaries"]["linux-aarch64"]["url"]}"', page)
         for value in SECRETS.values():
             self.assertNotIn(value, said(ran))
 
@@ -529,7 +564,27 @@ class DucktapeMirror(unittest.TestCase):
         self.rig.ducktape_release()
         ran = self.rig.run("ducktape-mirror.sh", STUB_BUCKET_RELEASE=json.dumps({"time": 1792499999}))
         self.assertEqual(ran.returncode, 0, said(ran))
-        self.assertEqual(len(self.uploads()), 9)
+        self.assertEqual(len(self.uploads()), 10)
+
+    def test_the_nightly_goes_under_ducktape_nightly_and_leaves_the_release_as_it_is(self):
+        self.rig.ducktape_release()
+        ran = self.rig.run("ducktape-mirror.sh", SIGNER_ENV_CHANNEL="nightly")
+        self.assertEqual(ran.returncode, 0, said(ran))
+        held = next(entry["argv"] for entry in self.rig.entries("aws") if entry["argv"][:2] == ["s3api", "get-object"])
+        self.assertEqual(held[held.index("--key") + 1], "ducktape/nightly/release.json")
+        for entry in self.uploads():
+            name = Path(entry["argv"][2]).name
+            self.assertEqual(entry["argv"][3], "s3://ducktape-bucket/app/index.html" if name == "index.html" else f"s3://ducktape-bucket/ducktape/nightly/{name}")
+        release = json.loads(Path(self.uploads()[-1]["argv"][2]).read_text())
+        self.assertEqual(release["binaries"]["macos-aarch64"]["url"], "https://dl.ducktape.industries/ducktape/nightly/ducktape-macos-aarch64")
+        self.assertIn('<h2>Node nightly <span class="version">', Path(self.uploads()[-2]["argv"][2]).read_text())
+
+    def test_an_unknown_channel_mirrors_nothing(self):
+        self.rig.ducktape_release()
+        ran = self.rig.run("ducktape-mirror.sh", SIGNER_ENV_CHANNEL="beta")
+        self.assertNotEqual(ran.returncode, 0)
+        self.assertIn("no node release is published on channel beta", ran.stderr)
+        self.assertEqual(self.rig.entries("aws"), [])
 
     def test_a_bucket_that_does_not_answer_mirrors_nothing(self):
         self.rig.ducktape_release()

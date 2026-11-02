@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
-# The signer's ducktape-mirror tool: `ducktape-mirror.sh <inputs> <out>` uploads a ducktape release (core's release-ducktape workflow) to the R2 mirror under ducktape/: the programs and web packs first, then each node binary with its .sha256, release.json last.
+# The signer's ducktape-mirror tool: `ducktape-mirror.sh <inputs> <out>` uploads a ducktape release (core's release-ducktape workflow, or with CHANNEL nightly its nightly) to the R2 mirror under ducktape/ (ducktape/nightly/): the programs and web packs, each node binary with its .sha256, the download page (download-page.py), and release.json, naming each binary's url, last.
 # It mirrors only over a release the bucket itself holds as older (a missing release.json is none), stops on any other read, and reads the R2 credentials from the keychain (README.md).
 set -euo pipefail
 inputs=${1:?the inputs folder the signer hands over}
 out=${2:?the folder the signer keeps}
-mirror=https://dl.ducktape.industries/ducktape
+case "${SIGNER_ENV_CHANNEL:-}" in
+  "" | stable) folder=ducktape ;;
+  nightly) folder=ducktape/nightly ;;
+  *) echo "ducktape-mirror: no node release is published on channel $SIGNER_ENV_CHANNEL" >&2; exit 1 ;;
+esac
+mirror=https://dl.ducktape.industries/$folder
 platforms=(linux-x86_64 linux-aarch64 macos-aarch64)
 keychain=()
 if [[ -n "${SIGNER_KEYCHAIN:-}" ]]; then keychain=("$SIGNER_KEYCHAIN"); fi
@@ -13,15 +18,15 @@ secret() {
 }
 staged="$(dirname "$out")/mirrored"
 mkdir -p "$staged" "$out"
-time=$(python3 - "$inputs" "$staged" "${platforms[@]}" <<'PY'
+time=$(python3 - "$inputs" "$staged" "$mirror" "${platforms[@]}" <<'PY'
 import hashlib, json, shutil, sys
 from pathlib import Path
-inputs, staged, platforms = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3:]
+inputs, staged, mirror, platforms = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], sys.argv[4:]
 def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 programs = inputs / "programs"
 release = json.loads((programs / "release.json").read_text())
-order = []
+order, binaries = [], {}
 for packed in ("programs", "web"):
     pack_sha = (inputs / packed / f"{packed}.sha256").read_text().split()[0]
     pack = inputs / packed / f"{packed}-{pack_sha}.tar.zst"
@@ -35,10 +40,12 @@ for platform in platforms:
     written = (inputs / platform / f"{name}.sha256").read_text().split()
     if not binary.is_file() or written != [sha(binary), name]:
         sys.exit(f"ducktape-mirror: {name}.sha256 does not name the {name} handed over")
+    binaries[platform] = {"url": f"{mirror}/{name}", "sha256": written[0], "size": binary.stat().st_size}
     for file in (name, f"{name}.sha256"):
         shutil.copy(inputs / platform / file, staged / file)
         order.append(file)
-shutil.copy(programs / "release.json", staged / "release.json")
+release["binaries"] = binaries
+(staged / "release.json").write_text(json.dumps(release) + "\n")
 order.append("release.json")
 (staged / "order").write_text("\n".join(order) + "\n")
 print(int(release["time"]))
@@ -54,15 +61,15 @@ r2() {
 }
 held="$staged/held-release.json"
 refusal="$staged/held-release.err"
-if r2 s3api get-object --bucket "$bucket" --key ducktape/release.json "$held" >/dev/null 2>"$refusal"; then
+if r2 s3api get-object --bucket "$bucket" --key "$folder/release.json" "$held" >/dev/null 2>"$refusal"; then
   mirrored=$(python3 -c 'import json, sys; print(int(json.load(open(sys.argv[1]))["time"]))' "$held" 2>/dev/null) || {
-    echo "ducktape-mirror: the bucket's ducktape/release.json names no time: not mirrored" >&2
+    echo "ducktape-mirror: the bucket's $folder/release.json names no time: not mirrored" >&2
     exit 1
   }
 elif grep -q NoSuchKey "$refusal"; then
   mirrored=0
 else
-  echo "ducktape-mirror: the bucket's ducktape/release.json did not read, so nothing is mirrored: $(cat "$refusal")" >&2
+  echo "ducktape-mirror: the bucket's $folder/release.json did not read, so nothing is mirrored: $(cat "$refusal")" >&2
   exit 1
 fi
 if [[ "$mirrored" -ge "$time" ]]; then
@@ -74,6 +81,9 @@ while read -r name; do
     *.tar.zst) cache="public, max-age=31536000, immutable" ;;
     *) cache="public, max-age=60" ;;
   esac
-  r2 s3 cp "$staged/$name" "s3://$bucket/ducktape/$name" --cache-control "$cache"
-done < "$staged/order"
+  r2 s3 cp "$staged/$name" "s3://$bucket/$folder/$name" --cache-control "$cache"
+done < <(sed '$d' "$staged/order")
+python3 "$(dirname "$0")/download-page.py" "$staged" "$folder/release.json=$staged/release.json"
+r2 s3 cp "$staged/index.html" "s3://$bucket/app/index.html" --cache-control "public, max-age=60" --content-type "text/html; charset=utf-8"
+r2 s3 cp "$staged/release.json" "s3://$bucket/$folder/release.json" --cache-control "public, max-age=60"
 echo "ducktape-mirror: $mirror/release.json publishes the release of $time"
