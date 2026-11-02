@@ -613,6 +613,7 @@ impl Door {
                         .timer(hyper_util::rt::TokioTimer::new())
                         .header_read_timeout(deadline)
                         .serve_connection(io, service)
+                        .with_upgrades()
                         .await;
                     if let Err(error) = served {
                         tracing::debug!(target: "pushd", %error, "a connection to the door ended");
@@ -1089,6 +1090,28 @@ mod tests {
         };
         Arc::new(door).serve(listener).unwrap();
         at
+    }
+
+    #[test]
+    fn a_desk_attending_through_the_door_is_answered_on_its_websocket() {
+        use futures::{SinkExt as _, StreamExt as _};
+        use tokio_tungstenite::tungstenite::Message;
+        let at = door(Vec::new(), REQUEST_HEAD_AND_BODY_DEADLINE);
+        let answer = rt::task::handle().block_on(async move {
+            let stream = tokio::net::TcpStream::connect(at).await.unwrap();
+            let url = format!("ws://{at}{ATTEND_ROUTE}");
+            let (mut socket, _) = tokio_tungstenite::client_async(url, stream).await.unwrap();
+            socket.send(Message::Text("{}".into())).await.unwrap();
+            socket.next().await
+        });
+        let Some(Ok(Message::Close(Some(close)))) = answer else {
+            panic!("the door closed no attend: {answer:?}");
+        };
+        assert!(
+            close.reason.starts_with("400 not an attend"),
+            "{}",
+            close.reason
+        );
     }
 
     fn sent(at: std::net::SocketAddr, request: &str) -> u16 {

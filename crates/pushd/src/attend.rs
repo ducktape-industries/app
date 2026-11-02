@@ -279,7 +279,7 @@ pub fn upgrade(
                 let socket = WebSocketStream::from_raw_socket(io, Role::Server, None).await;
                 attended(door, socket).await;
             }
-            Err(error) => tracing::debug!(target: "pushd", %error, "an attend was not upgraded"),
+            Err(error) => tracing::warn!(target: "pushd", %error, "an attend was not upgraded"),
         }
     });
     Response::builder()
