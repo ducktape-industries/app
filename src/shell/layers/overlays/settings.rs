@@ -796,6 +796,7 @@ impl OverlayLayer {
         });
         let picks = Rc::new(picks);
         let arrows = picks.clone();
+        let chips = swatches.iter().any(Option::is_some);
         crate::a11y::roving(
             div()
                 .id(SharedString::from(id.to_owned()))
@@ -807,8 +808,8 @@ impl OverlayLayer {
             move |to, _, cx| arrows[to](cx),
         )
         .flex()
-        .border_1()
-        .border_color(line)
+        .when(chips, |group| group.w_full().flex_wrap().gap(px(6.)))
+        .when(!chips, |group| group.border_1().border_color(line))
         .children(choices.into_iter().zip(swatches).enumerate().map(
             |(nth, ((label, on), swatch))| {
                 let picks = picks.clone();
@@ -826,7 +827,10 @@ impl OverlayLayer {
                             true => ink.ink,
                             false => ink.muted,
                         })
-                        .when(nth > 0, |cell| cell.border_l_1().border_color(line))
+                        .when(chips, |cell| cell.border_1().border_color(line))
+                        .when(!chips && nth > 0, |cell| {
+                            cell.border_l_1().border_color(line)
+                        })
                         .when(on, |cell| cell.bg(ink.surface))
                         .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                         .on_click(move |_, _, cx| picks[nth](cx))
@@ -1170,7 +1174,7 @@ fn setting_below(
                         .child(words(SharedString::from(format!("{label}/hint")), hint)),
                 ),
         )
-        .child(div().flex().child(control))
+        .child(div().w_full().child(control))
 }
 
 fn line(key: &'static str, value: String, ink: &Ink) -> gpui_kit::Div {
