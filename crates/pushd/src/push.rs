@@ -38,7 +38,8 @@
 //! in the `attention` category, whose content extension (`AskContent`) makes
 //! the answers its actions. While any such notice stands, the account has one
 //! Live Activity ([`WaitingOnYou`], the app's `DeskActivity`): started by a
-//! push to each `activity-start` token as the first comes, its attributes the
+//! push to each `activity-start` token with the first the phones take (a
+//! start alerts, so one a desk takes starts none), its attributes the
 //! network's name and chain, on the account's APNs broadcast channel for that
 //! token's env (`input-push-channel`); updated on the channel as one comes or
 //! goes (how many, and the oldest's title, body, link, program, tag and picks:
@@ -435,6 +436,12 @@ pub struct Push {
 struct WaitingOnYou {
     notices: HashMap<String, (u64, Waiting)>,
     came: u64,
+    #[serde(default = "standing_activity_was_started")]
+    started: bool,
+}
+
+fn standing_activity_was_started() -> bool {
+    true
 }
 
 /// One notice the Live Activity shows, as much of it as the activity draws.
@@ -490,6 +497,15 @@ impl WaitingOnYou {
             .map(|(_, waiting)| waiting.notice());
         (self.notices.len(), oldest.unwrap_or_default())
     }
+}
+
+/// Where the router sent a notice: one place.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Went {
+    /// A desk's connection: the one in front, or with no phone to take it, one out of focus.
+    Desk,
+    /// The account's phones and browsers.
+    Phones,
 }
 
 const ATTENTION_CATEGORY: &str = "attention";
@@ -628,8 +644,10 @@ impl Push {
         &self,
         event: &str,
         (count, oldest): (usize, Notice),
+        alerting: Option<&Notice>,
         now: u64,
     ) -> Vec<Request> {
+        let alerting = alerting.cloned().unwrap_or_else(|| oldest.clone());
         let Some(apns) = self.apns.as_deref() else {
             return Vec::new();
         };
@@ -651,7 +669,7 @@ impl Push {
                 return Vec::new();
             }
         };
-        let body = |oldest: &Notice, channel: &str| {
+        let body = |oldest: &Notice, alert: &Notice, channel: &str| {
             let picks: Vec<serde_json::Value> = (oldest.answers.iter())
                 .filter(|answer| !answer.typed)
                 .map(|answer| serde_json::json!({ "key": answer.key, "label": answer.label }))
@@ -676,8 +694,7 @@ impl Push {
                     aps["input-push-channel"] = channel.into();
                     aps["attributes"] =
                         serde_json::json!({ "network": self.log.network, "chain": self.chain });
-                    aps["alert"] =
-                        serde_json::json!({ "title": oldest.title, "body": oldest.body });
+                    aps["alert"] = serde_json::json!({ "title": alert.title, "body": alert.body });
                 }
                 "end" => aps["dismissal-date"] = now.into(),
                 _ => {}
@@ -685,8 +702,13 @@ impl Push {
             serde_json::json!({ "aps": aps })
         };
         let fit = |channel: &str| {
-            let fitting = fitted(&oldest, |oldest| body(oldest, channel).to_string().len());
-            body(&fitting, channel)
+            let oldest = fitted(&oldest, |oldest| {
+                body(oldest, oldest, channel).to_string().len()
+            });
+            let alert = fitted(&alerting, |alert| {
+                body(&oldest, alert, channel).to_string().len()
+            });
+            body(&oldest, &alert, channel)
         };
         let started_on = |(token, env): &(String, String)| {
             let channel = self.channel(apns, &bearer, env)?;
@@ -774,10 +796,12 @@ impl Push {
         true
     }
 
-    fn waiting_on_you_came(&self, notice: &Notice, now: u64) {
+    fn waiting_on_you_came(&self, notice: &Notice, now: u64, went_to_the_phones: bool) {
         let (event, state) = {
             let mut waiting = self.waiting_on_you();
-            let was_empty = waiting.notices.is_empty();
+            if waiting.notices.is_empty() {
+                waiting.started = false;
+            }
             let came = match waiting.notices.get(&notice.tag) {
                 Some((came, _)) => *came,
                 None => {
@@ -788,10 +812,15 @@ impl Push {
             waiting
                 .notices
                 .insert(notice.tag.clone(), (came, Waiting::of(notice)));
-            let event = if was_empty { "start" } else { "update" };
+            let event = match (waiting.started, went_to_the_phones) {
+                (true, _) => "update",
+                (false, true) => "start",
+                (false, false) => return,
+            };
+            waiting.started = true;
             (event, waiting.count_and_oldest())
         };
-        self.send(self.live_activity(event, state, now));
+        self.send(self.live_activity(event, state, Some(notice), now));
     }
 
     fn waiting_on_you_went(&self, tag: &str, now: u64) -> bool {
@@ -800,14 +829,14 @@ impl Push {
             if waiting.notices.remove(tag).is_none() {
                 return false;
             }
-            let event = if waiting.notices.is_empty() {
-                "end"
-            } else {
-                "update"
+            let event = match (waiting.started, waiting.notices.is_empty()) {
+                (false, _) => return true,
+                (true, true) => "end",
+                (true, false) => "update",
             };
             (event, waiting.count_and_oldest())
         };
-        self.send(self.live_activity(event, state, now));
+        self.send(self.live_activity(event, state, None, now));
         true
     }
 
@@ -1051,6 +1080,38 @@ impl Push {
         taken
     }
 
+    fn route(&self, notice: &Notice, now: u64) -> Option<Went> {
+        let held_by_a_pause =
+            notice.kind == NoticeKind::Notice && self.desks.paused(self.account, now);
+        if held_by_a_pause {
+            tracing::info!(target: "pushd", account = self.account, tag = notice.tag, "held: paused");
+            return None;
+        }
+        if self.desks.to_focused(self.account, notice) {
+            tracing::info!(target: "pushd", account = self.account, tag = notice.tag, to = "desk", "routed");
+            return Some(Went::Desk);
+        }
+        let quiet = self.standing().contains_key(&notice.tag);
+        let taken = match notice.kind {
+            NoticeKind::Call => self.send(self.ring(notice, now)),
+            NoticeKind::Notice => self.send(self.show(notice, now, quiet)),
+        };
+        let stands_on_the_phones = taken && !notice.tag.is_empty();
+        if stands_on_the_phones {
+            self.standing().insert(notice.tag.clone(), notice.until);
+            self.keep();
+        }
+        if taken {
+            tracing::info!(target: "pushd", account = self.account, tag = notice.tag, to = "phones", "routed");
+            return Some(Went::Phones);
+        }
+        if self.desks.to_every(self.account, notice) {
+            tracing::info!(target: "pushd", account = self.account, tag = notice.tag, to = "desk out of focus", "routed");
+            return Some(Went::Desk);
+        }
+        None
+    }
+
     fn standing(&self) -> std::sync::MutexGuard<'_, HashMap<String, u64>> {
         self.standing
             .lock()
@@ -1181,37 +1242,13 @@ impl Banners for Push {
         if notice.until != 0 && notice.until <= now {
             return false;
         }
+        let went = self.route(notice, now);
         let needs_the_person = notice.attention && !notice.tag.is_empty();
         if needs_the_person {
-            self.waiting_on_you_came(notice, now);
+            self.waiting_on_you_came(notice, now, went == Some(Went::Phones));
             self.keep();
         }
-        if notice.kind == NoticeKind::Notice && self.desks.paused(self.account, now) {
-            tracing::info!(target: "pushd", account = self.account, tag = notice.tag, "held: paused");
-            return false;
-        }
-        if self.desks.to_focused(self.account, notice) {
-            tracing::info!(target: "pushd", account = self.account, tag = notice.tag, to = "desk", "routed");
-            return true;
-        }
-        let quiet = self.standing().contains_key(&notice.tag);
-        let taken = match notice.kind {
-            NoticeKind::Call => self.send(self.ring(notice, now)),
-            NoticeKind::Notice => self.send(self.show(notice, now, quiet)),
-        };
-        if taken && !notice.tag.is_empty() {
-            self.standing().insert(notice.tag.clone(), notice.until);
-            self.keep();
-        }
-        if taken {
-            tracing::info!(target: "pushd", account = self.account, tag = notice.tag, to = "phones", "routed");
-            return true;
-        }
-        let to_desk = self.desks.to_every(self.account, notice);
-        if to_desk {
-            tracing::info!(target: "pushd", account = self.account, tag = notice.tag, to = "desk out of focus", "routed");
-        }
-        to_desk
+        went.is_some()
     }
 
     fn withdraw(&self, chain: &str, tag: &str) {
@@ -1854,14 +1891,21 @@ mod tests {
         impl Http for Refusing {
             fn send(&self, request: &Request) -> Result<Answer, String> {
                 self.0.lock().unwrap().push(request.clone());
-                Ok(Answer {
-                    status: 400,
-                    body: r#"{"reason":"BroadcastFeatureNotEnabled"}"#.into(),
-                    channel: None,
+                let to_the_phones_alert_token = request.url.ends_with("/3/device/cd34");
+                Ok(match to_the_phones_alert_token {
+                    true => Answer {
+                        status: 200,
+                        ..Answer::default()
+                    },
+                    false => Answer {
+                        status: 400,
+                        body: r#"{"reason":"BroadcastFeatureNotEnabled"}"#.into(),
+                        channel: None,
+                    },
                 })
             }
         }
-        let (mut push, _) = push(&[("activity-start", "ef56")]);
+        let (mut push, _) = push(&[("apns", "cd34"), ("activity-start", "ef56")]);
         let refusing = Arc::new(Refusing::default());
         push.http = refusing.clone();
         let ask = Notice {
@@ -1906,7 +1950,7 @@ mod tests {
                 })
             }
         }
-        let (mut push, _) = push(&[("activity-start", "ef56")]);
+        let (mut push, _) = push(&[("apns", "cd34"), ("activity-start", "ef56")]);
         let unregisters = Arc::new(Unregisters::default());
         push.http = unregisters.clone();
         let ask = |seq: u32| Notice {
@@ -1928,7 +1972,7 @@ mod tests {
 
     #[test]
     fn a_live_activity_push_is_cut_to_fit_four_kilobytes() {
-        let (push, http) = push(&[("activity-start", "ef56")]);
+        let (push, http) = push(&[("apns", "cd34"), ("activity-start", "ef56")]);
         let long = Notice {
             attention: true,
             tag: "chat/ask/general/2".into(),
@@ -2381,6 +2425,58 @@ mod tests {
         desks.pause(2, 1);
         assert!(push.post(&notice, None));
         assert_eq!(sent(&http), 1, "a pause that ended held a notice");
+    }
+
+    #[test]
+    fn an_ask_the_desk_in_front_takes_starts_no_live_activity_until_the_phones_take_one() {
+        let (push, http) = push(&[("apns", "cd34"), ("activity-start", "ef56")]);
+        let desks = Arc::new(Desks::default());
+        let push = push.with_desks(desks.clone());
+        let (down, mut heard) = tokio::sync::mpsc::unbounded_channel();
+        let desk = desks.seat(2, "key9".into(), down);
+        let ask = |seq: u32| Notice {
+            attention: true,
+            tag: format!("chat/ask/general/{seq}"),
+            title: format!("ada asks you {seq}"),
+            ..message(seq)
+        };
+        let taken = |http: &Recorded| std::mem::take(&mut *http.0.lock().unwrap());
+        desks.focus(desk, true);
+        assert!(push.post(&ask(1), None));
+        assert!(heard.try_recv().unwrap().contains("\"notice\""));
+        assert!(
+            taken(&http).is_empty(),
+            "the phones heard an ask the desk in front took"
+        );
+        push.withdraw(CHAIN, &ask(1).tag);
+        assert!(heard.try_recv().unwrap().contains("\"withdraw\""));
+        assert!(
+            taken(&http).is_empty(),
+            "an activity never started was ended"
+        );
+        assert!(push.post(&ask(2), None));
+        assert!(heard.try_recv().unwrap().contains("\"notice\""));
+        desks.focus(desk, false);
+        assert!(push.post(&ask(3), None));
+        assert!(
+            heard.try_recv().is_err(),
+            "a desk out of focus heard what a phone took"
+        );
+        let sent = taken(&http);
+        let started = (sent.iter()).find(|request| request.url.ends_with("/3/device/ef56"));
+        let started = started.expect("the first ask the phones take starts the activity");
+        let started: serde_json::Value = serde_json::from_slice(&started.body).unwrap();
+        assert_eq!(started["aps"]["event"], "start");
+        assert_eq!(started["aps"]["content-state"]["count"], 2);
+        assert_eq!(started["aps"]["content-state"]["title"], "ada asks you 2");
+        assert_eq!(started["aps"]["alert"]["title"], "ada asks you 3");
+        push.withdraw(CHAIN, &ask(3).tag);
+        push.withdraw(CHAIN, &ask(2).tag);
+        let sent = taken(&http);
+        let ended = (sent.iter()).rfind(|request| request.url == BROADCAST);
+        let ended = ended.expect("the activity ends on its channel");
+        let ended: serde_json::Value = serde_json::from_slice(&ended.body).unwrap();
+        assert_eq!(ended["aps"]["event"], "end");
     }
 
     #[test]
