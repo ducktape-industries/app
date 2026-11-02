@@ -3,9 +3,14 @@
 import UIKit
 import WebKit
 
-final class InlinePages: NSObject, WKNavigationDelegate, WKUIDelegate {
+final class InlinePages: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
   static let shared = InlinePages()
   private var views: [UInt64: WKWebView] = [:]
+  private var serves: [UInt64: [String]] = [:]
+  private var owned: [UInt64: String] = [:]
+  private var numbered: [String: UInt32] = [:]
+  private var bridged: [UInt32: (page: UInt64, token: String, id: Int)] = [:]
+  private var lastSocket: UInt32 = 0
   private var watching: [UInt64: [NSKeyValueObservation]] = [:]
   private var statuses: [UInt64: Int32] = [:]
   private var out: Set<UInt64> = []
@@ -25,6 +30,14 @@ final class InlinePages: NSObject, WKNavigationDelegate, WKUIDelegate {
     guard views[page] == nil, let url = URL(string: address), let host = InlinePages.host() else { return }
     let config = WKWebViewConfiguration()
     config.preferences.javaScriptCanOpenWindowsAutomatically = false
+    let prefixes = serves[page] ?? []
+    if !prefixes.isEmpty {
+      config.userContentController.add(self, name: "ducktapeSocket")
+      let shim = WKUserScript(
+        source: InlinePages.shim(prefixes), injectionTime: .atDocumentStart, forMainFrameOnly: true)
+      config.userContentController.addUserScript(shim)
+    }
+    if address.hasPrefix("data:text/html") { owned[page] = address }
     let web = WKWebView(frame: .zero, configuration: config)
     web.isHidden = true
     web.navigationDelegate = self
@@ -72,7 +85,135 @@ final class InlinePages: NSObject, WKNavigationDelegate, WKUIDelegate {
     for web in views.values { look(web) }
   }
 
+  func serve(_ page: UInt64, _ prefixes: [String]) {
+    serves[page] = prefixes
+  }
+
+  func steer(_ page: UInt64, _ socket: UInt32, _ kind: UInt8, _ text: String) {
+    guard let at = bridged[socket], at.page == page, let web = views[page] else { return }
+    if kind == 2 { forget(socket) }
+    let call = ["accept", "message", "close"][Int(min(kind, 2))]
+    let args: [Any] = [at.token, at.id, text]
+    guard let json = try? JSONSerialization.data(withJSONObject: args), let said = String(data: json, encoding: .utf8)
+    else { return }
+    web.evaluateJavaScript("globalThis.__ducktapeSockets?.\(call)(...\(said))")
+  }
+
+  func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+    guard message.frameInfo.isMainFrame, let web = message.webView, let page = page(of: web),
+      let body = message.body as? [String: Any], let token = body["t"] as? String, let id = body["i"] as? Int,
+      let kind = body["k"] as? Int
+    else { return }
+    let text = body["s"] as? String ?? ""
+    let key = "\(page)/\(token)/\(id)"
+    switch kind {
+    case 0:
+      lastSocket += 1
+      numbered[key] = lastSocket
+      bridged[lastSocket] = (page, token, id)
+      heard(page, lastSocket, 0, text)
+    case 1:
+      if let socket = numbered[key] { heard(page, socket, 1, text) }
+    default:
+      if let socket = numbered[key] {
+        forget(socket)
+        heard(page, socket, 2, "")
+      }
+    }
+  }
+
+  private func heard(_ page: UInt64, _ socket: UInt32, _ kind: UInt8, _ text: String) {
+    text.withCString { ducktape_pages_socket(page, socket, kind, $0) }
+  }
+
+  private func forget(_ socket: UInt32) {
+    guard let at = bridged.removeValue(forKey: socket) else { return }
+    numbered.removeValue(forKey: "\(at.page)/\(at.token)/\(at.id)")
+  }
+
+  private func closeSockets(_ page: UInt64) {
+    for (socket, at) in bridged where at.page == page {
+      forget(socket)
+      heard(page, socket, 2, "")
+    }
+  }
+
+  private static func shim(_ prefixes: [String]) -> String {
+    let data = (try? JSONSerialization.data(withJSONObject: prefixes)) ?? Data("[]".utf8)
+    let served = String(data: data, encoding: .utf8) ?? "[]"
+    return """
+      (() => {
+        const served = \(served);
+        const token = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
+        const post = (k, i, s) => webkit.messageHandlers.ducktapeSocket.postMessage({ t: token, i, k, s });
+        const Native = globalThis.WebSocket;
+        const open = new Map();
+        let next = 0;
+        class Bridged extends EventTarget {
+          constructor(url) {
+            super();
+            Object.assign(this, { url, readyState: 0, protocol: "", extensions: "", binaryType: "blob", bufferedAmount: 0 });
+            Object.assign(this, { onopen: null, onmessage: null, onclose: null, onerror: null });
+            this._id = ++next;
+            open.set(this._id, this);
+            post(0, this._id, url);
+          }
+          send(data) {
+            if (this.readyState !== 1) throw new DOMException("the socket is not open", "InvalidStateError");
+            post(1, this._id, String(data));
+          }
+          close() {
+            if (this.readyState >= 2) return;
+            post(2, this._id, "");
+            this._closed();
+          }
+          _fire(event) {
+            const handler = this["on" + event.type];
+            if (handler) handler.call(this, event);
+            this.dispatchEvent(event);
+          }
+          _accepted() {
+            if (this.readyState !== 0) return;
+            this.readyState = 1;
+            this._fire(new Event("open"));
+          }
+          _message(text) {
+            if (this.readyState === 1) this._fire(new MessageEvent("message", { data: text }));
+          }
+          _closed() {
+            if (this.readyState === 3) return;
+            open.delete(this._id);
+            this.readyState = 3;
+            this._fire(new CloseEvent("close", { code: 1000, wasClean: true }));
+          }
+        }
+        function WebSocket(url, protocols) {
+          const address = String(url);
+          if (served.some((prefix) => address.startsWith(prefix))) return new Bridged(address);
+          return protocols === undefined ? new Native(url) : new Native(url, protocols);
+        }
+        WebSocket.prototype = Native.prototype;
+        for (const [name, value] of [["CONNECTING", 0], ["OPEN", 1], ["CLOSING", 2], ["CLOSED", 3]]) {
+          Object.defineProperty(WebSocket, name, { value });
+          Object.defineProperty(Bridged.prototype, name, { value });
+        }
+        globalThis.WebSocket = WebSocket;
+        const mine = (from, id) => (from === token ? open.get(id) : undefined);
+        Object.defineProperty(globalThis, "__ducktapeSockets", {
+          value: Object.freeze({
+            accept: (from, id) => mine(from, id)?._accepted(),
+            message: (from, id, text) => mine(from, id)?._message(text),
+            close: (from, id) => mine(from, id)?._closed(),
+          }),
+        });
+      })();
+      """
+  }
+
   func close(_ page: UInt64) {
+    closeSockets(page)
+    serves.removeValue(forKey: page)
+    owned.removeValue(forKey: page)
     watching.removeValue(forKey: page)
     statuses.removeValue(forKey: page)
     out.remove(page)
@@ -110,7 +251,9 @@ final class InlinePages: NSObject, WKNavigationDelegate, WKUIDelegate {
   ) {
     let url = action.request.url
     let main = action.targetFrame?.isMainFrame ?? true
-    guard main, let page = page(of: webView), !InlinePages.loads(url), url?.scheme != "about" else {
+    guard main, let page = page(of: webView), !InlinePages.loads(url), url?.scheme != "about",
+      owned[page] != url?.absoluteString
+    else {
       decisionHandler(.allow)
       return
     }
@@ -130,6 +273,10 @@ final class InlinePages: NSObject, WKNavigationDelegate, WKUIDelegate {
 
   func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
     if let page = page(of: webView) { statuses[page] = -1 }
+  }
+
+  func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+    if let page = page(of: webView) { closeSockets(page) }
   }
 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -186,6 +333,18 @@ public func ducktapePagesNewWindowsOut(_ page: UInt64, _ out: UInt8) {
 @_cdecl("ducktape_pages_appearance")
 public func ducktapePagesAppearance(_ dark: UInt8, _ zoom: Double) {
   DispatchQueue.main.async { InlinePages.shared.appearance(dark: dark != 0, zoom: zoom) }
+}
+
+@_cdecl("ducktape_pages_serve")
+public func ducktapePagesServe(_ page: UInt64, _ prefixes: UnsafePointer<CChar>) {
+  let prefixes = String(cString: prefixes).split(separator: "\n").map(String.init)
+  DispatchQueue.main.async { InlinePages.shared.serve(page, prefixes) }
+}
+
+@_cdecl("ducktape_pages_steer")
+public func ducktapePagesSteer(_ page: UInt64, _ socket: UInt32, _ kind: UInt8, _ text: UnsafePointer<CChar>) {
+  let text = String(cString: text)
+  DispatchQueue.main.async { InlinePages.shared.steer(page, socket, kind, text) }
 }
 
 @_cdecl("ducktape_pages_close")

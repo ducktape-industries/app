@@ -81,6 +81,10 @@ when the piece is not painted (another tab, a pane away). `crates/web`'s feature
 (`ducktape_web::loads`): https, or http on this device; anything else the page asks for goes to the app as a link, so
 a `duck://` page opens in the artifact sheet. A popup a person's tap asks for goes to the view when it takes new
 windows (the Browser opens a tab), else loads in place. On Android a touch that starts on a shown page is the page's.
+A page its view wrote itself (`data:text/html`, `ducktape_web::owned`) opens as the page's own address and as no
+navigation the page makes. On iOS a page's WebSockets to an address its view serves (`Web::serves`) are its view's: a
+document-start script stands each one in, its traffic crosses a script message handler and `evaluateJavaScript`, and
+a new document or a changed served list closes them; Android serves none yet.
 
 ## The mac service's driver
 

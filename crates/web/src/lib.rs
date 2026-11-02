@@ -66,7 +66,8 @@ mod zoom;
 pub use ducktape_artifact_fence::private;
 #[cfg(not(feature = "cef"))]
 pub use native::{
-    Engine, Go, Page, Placed, Told, child, color_scheme, install, serve, shutdown, tell, zoom,
+    Engine, Go, Page, Placed, Steer, Told, child, color_scheme, install, serve, shutdown, tell,
+    zoom,
 };
 #[cfg(feature = "cef")]
 pub use page::Page;
@@ -195,6 +196,10 @@ pub fn loadable(address: &str) -> bool {
         ("http", Some(url::Host::Ipv6(ip))) => ip.is_loopback(),
         _ => false,
     }
+}
+
+pub fn owned(address: &str) -> bool {
+    address.starts_with("data:text/html")
 }
 
 pub fn loads(address: &str) -> bool {
@@ -511,7 +516,15 @@ fn profile_dir(profile: &Path, fenced: bool) -> PathBuf {
 
 #[cfg(all(test, not(feature = "cef")))]
 mod native_tests {
-    use super::loads;
+    use super::{loads, owned};
+
+    #[test]
+    fn a_page_its_owner_wrote_is_html_data_and_loads_as_no_navigation() {
+        assert!(owned("data:text/html;base64,PGI+aGk8L2I+"));
+        assert!(!owned("data:text/plain,hello"));
+        assert!(!owned("https://example.com/data:text/html"));
+        assert!(!loads("data:text/html,hi"));
+    }
 
     #[test]
     fn a_phone_page_opens_the_web_and_leaves_duck_to_the_artifact_sheet() {

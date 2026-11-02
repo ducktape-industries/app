@@ -12,7 +12,7 @@ use futures::StreamExt as _;
 use futures::channel::mpsc;
 use gpui_kit::*;
 
-use crate::{Leave, Network, NewWindow, PageState};
+use crate::{Heard, Leave, Network, NewWindow, PageState, SocketHeard};
 
 pub trait Engine: Send + Sync {
     fn open(&self, page: u64, address: &str);
@@ -21,6 +21,8 @@ pub trait Engine: Send + Sync {
     fn new_windows_out(&self, page: u64, out: bool);
     fn appearance(&self, dark: bool, zoom: f64);
     fn close(&self, page: u64);
+    fn serve(&self, _page: u64, _prefixes: &[String]) {}
+    fn steer(&self, _page: u64, _socket: u32, _steer: Steer) {}
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -41,11 +43,23 @@ pub enum Go {
     Stop,
 }
 
+/// What the owner says to a socket its page opened to an address it serves.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Steer {
+    /// The owner takes the socket: it opens in the page.
+    Accept,
+    /// Text for the page.
+    Send(String),
+    /// The owner ends the socket.
+    Close,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Told {
     State(PageState),
     Leave(String),
     NewWindow(String),
+    Socket(SocketHeard),
 }
 
 type News = (u64, Told);
@@ -126,6 +140,10 @@ pub struct Page {
     id: u64,
     state: PageState,
     unavailable: bool,
+    opened: bool,
+    owned: Option<String>,
+    address: String,
+    serves: Vec<String>,
     hidden: bool,
     new_windows_out: bool,
     painted: Rc<Cell<Option<Placed>>>,
@@ -143,31 +161,53 @@ impl Page {
         let id = NEXT.get();
         NEXT.set(id + 1);
         PAGES.with_borrow_mut(|pages| pages.insert(id, cx.weak_entity()));
-        let mut page = Self {
+        let owned = crate::owned(url).then(|| url.to_owned());
+        let opens = crate::loads(url) || owned.is_some();
+        let address = url.to_owned();
+        let page = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = page.update(cx, |page, cx| page.load(&address, cx));
+        });
+        Self {
             id,
             state: PageState::default(),
-            unavailable: true,
+            unavailable: ENGINE.get().is_none() || !opens,
+            opened: false,
+            owned,
+            address: String::new(),
+            serves: Vec::new(),
             hidden: false,
             new_windows_out: false,
             painted: Rc::default(),
             placed: None,
-        };
-        page.load(url, cx);
-        page
+        }
     }
 
     pub fn load(&mut self, url: &str, cx: &mut Context<Self>) {
-        let Some(engine) = ENGINE.get().filter(|_| crate::loads(url)) else {
+        let Some(engine) = ENGINE.get().filter(|_| self.opens(url)) else {
             return;
         };
-        if self.unavailable {
-            engine.open(self.id, url);
-            engine.new_windows_out(self.id, self.new_windows_out);
-            self.unavailable = false;
-            cx.notify();
+        self.address = url.to_owned();
+        if self.opened {
+            engine.go(self.id, Go::Load(url.to_owned()));
             return;
         }
-        engine.go(self.id, Go::Load(url.to_owned()));
+        self.open(engine.as_ref());
+        self.unavailable = false;
+        cx.notify();
+    }
+
+    fn opens(&self, url: &str) -> bool {
+        let its_own = self.owned.as_deref() == Some(url);
+        crate::loads(url) || its_own
+    }
+
+    fn open(&mut self, engine: &dyn Engine) {
+        engine.serve(self.id, &self.serves);
+        engine.open(self.id, &self.address);
+        engine.new_windows_out(self.id, self.new_windows_out);
+        engine.place(self.id, self.placed);
+        self.opened = true;
     }
 
     pub fn back(&mut self) {
@@ -187,7 +227,7 @@ impl Page {
     }
 
     fn go(&self, to: Go) {
-        if let (false, Some(engine)) = (self.unavailable, ENGINE.get()) {
+        if let (true, Some(engine)) = (self.opened, ENGINE.get()) {
             engine.go(self.id, to);
         }
     }
@@ -217,13 +257,42 @@ impl Page {
         }
     }
 
-    pub fn serve(&mut self, _prefixes: Vec<String>) {}
+    pub fn serve(&mut self, prefixes: Vec<String>) {
+        if self.serves == prefixes {
+            return;
+        }
+        self.serves = prefixes;
+        let Some(engine) = ENGINE.get().filter(|_| self.opened) else {
+            return;
+        };
+        engine.close(self.id);
+        if !self.state.url.is_empty() {
+            self.address = self.state.url.clone();
+        }
+        self.open(engine.as_ref());
+    }
 
-    pub fn accept(&self, _socket: u32) {}
+    pub fn accept(&self, socket: u32) {
+        self.steer(socket, Steer::Accept);
+    }
 
-    pub fn send(&self, _socket: u32, _text: &str) {}
+    pub fn send(&self, socket: u32, text: &str) {
+        self.steer(socket, Steer::Send(text.to_owned()));
+    }
 
-    pub fn close(&self, _socket: u32) {}
+    pub fn close(&self, socket: u32) {
+        self.steer(socket, Steer::Close);
+    }
+
+    fn steer(&self, socket: u32, steer: Steer) {
+        if let (true, Some(engine)) = (self.opened, ENGINE.get()) {
+            engine.steer(self.id, socket, steer);
+        }
+    }
+
+    fn serves_url(&self, url: &str) -> bool {
+        (self.serves.iter()).any(|prefix| url.starts_with(prefix.as_str()))
+    }
 
     fn heard(&mut self, told: Told, cx: &mut Context<Self>) {
         match told {
@@ -237,6 +306,10 @@ impl Page {
                 cx.emit(NewWindow(url));
             }
             Told::NewWindow(_) => {}
+            Told::Socket(heard) => match &heard.heard {
+                Heard::Opened(url) if !self.serves_url(url) => self.close(heard.socket),
+                _ => cx.emit(heard),
+            },
         }
     }
 
@@ -280,7 +353,7 @@ impl Render for Page {
 impl Drop for Page {
     fn drop(&mut self) {
         let _ = PAGES.try_with(|pages| pages.borrow_mut().remove(&self.id));
-        if let (false, Some(engine)) = (self.unavailable, ENGINE.get()) {
+        if let (true, Some(engine)) = (self.opened, ENGINE.get()) {
             engine.close(self.id);
         }
     }

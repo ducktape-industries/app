@@ -596,7 +596,7 @@ wrap_request_handler! {
                 self.shared.dirty.set(true);
                 return 1;
             }
-            let loads = !held && crate::loadable(&url);
+            let loads = !held && self.shared.opens(&url);
             if loads {
                 return 0;
             }

@@ -63,3 +63,6 @@ void ducktape_pages_state(uint64_t page, const char *url, const char *title, uin
                           uint8_t forward, int32_t status);
 void ducktape_pages_leave(uint64_t page, const char *address);
 void ducktape_pages_new_window(uint64_t page, const char *address);
+// A socket page `page` opened to an address its owner serves: `kind` 0 opened (`text` its address),
+// 1 text from the page, 2 closed by the page or its document.
+void ducktape_pages_socket(uint64_t page, uint32_t socket, uint8_t kind, const char *text);

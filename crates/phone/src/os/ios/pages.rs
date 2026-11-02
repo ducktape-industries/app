@@ -6,7 +6,7 @@
 )]
 
 use super::ffi::text_from_optional_nul_terminated_pointer as text;
-use ducktape_web::{Engine, Go, Loaded, PageState, Placed, Told};
+use ducktape_web::{Engine, Go, Heard, Loaded, PageState, Placed, SocketHeard, Steer, Told};
 use std::ffi::{CString, c_char};
 
 unsafe extern "C" {
@@ -16,6 +16,8 @@ unsafe extern "C" {
     fn ducktape_pages_new_windows_out(page: u64, out: u8);
     fn ducktape_pages_appearance(dark: u8, zoom: f64);
     fn ducktape_pages_close(page: u64);
+    fn ducktape_pages_serve(page: u64, prefixes: *const c_char);
+    fn ducktape_pages_steer(page: u64, socket: u32, kind: u8, text: *const c_char);
 }
 
 struct Pages;
@@ -70,6 +72,22 @@ impl Engine for Pages {
         // SAFETY: a Swift `@_cdecl` entry taking a number, any thread.
         unsafe { ducktape_pages_close(page) }
     }
+
+    fn serve(&self, page: u64, prefixes: &[String]) {
+        let prefixes = said(&prefixes.join("\n"));
+        // SAFETY: a Swift `@_cdecl` entry copying the C string, any thread.
+        unsafe { ducktape_pages_serve(page, prefixes.as_ptr()) }
+    }
+
+    fn steer(&self, page: u64, socket: u32, steer: Steer) {
+        let (kind, text) = match steer {
+            Steer::Accept => (0, said("")),
+            Steer::Send(text) => (1, said(&text)),
+            Steer::Close => (2, said("")),
+        };
+        // SAFETY: a Swift `@_cdecl` entry copying the C string, any thread.
+        unsafe { ducktape_pages_steer(page, socket, kind, text.as_ptr()) }
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -122,4 +140,16 @@ unsafe extern "C" fn ducktape_pages_new_window(page: u64, address: *const c_char
     if let Some(address) = unsafe { text(address) } {
         ducktape_web::tell(page, Told::NewWindow(address));
     }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn ducktape_pages_socket(page: u64, socket: u32, kind: u8, said: *const c_char) {
+    // SAFETY: Swift passes a NUL-terminated string alive for the call.
+    let said = unsafe { text(said) }.unwrap_or_default();
+    let heard = match kind {
+        0 => Heard::Opened(said),
+        1 => Heard::Text(said),
+        _ => Heard::Closed,
+    };
+    ducktape_web::tell(page, Told::Socket(SocketHeard { socket, heard }));
 }

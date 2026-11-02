@@ -60,6 +60,7 @@ pub(crate) struct Shared {
     /// The page's accessibility tree, while the app's accessibility is on.
     pub(crate) a11y: crate::a11y::Accessibility,
     pub(crate) fenced: bool,
+    owned: Option<String>,
     pub(crate) serves: RefCell<Vec<String>>,
     sockets: RefCell<Vec<crate::SocketHeard>>,
     bridge: RefCell<crate::socket::Bridge>,
@@ -157,6 +158,11 @@ impl Shared {
         self.dirty.set(true);
     }
 
+    pub(crate) fn opens(&self, url: &str) -> bool {
+        let its_own = self.owned.as_deref() == Some(url);
+        crate::loadable(url) || its_own
+    }
+
     /// Runs `function` on the socket the page knows as `socket`, in its own
     /// document, if it is still open there.
     fn command(&self, function: &str, socket: u32, text: Option<&str>, closing: bool) {
@@ -230,7 +236,7 @@ impl Shared {
             self.pending
                 .borrow_mut()
                 .take()
-                .filter(|url| crate::loadable(url))
+                .filter(|url| self.opens(url))
         };
         if self.made.get() {
             let frame = self.browser.borrow().as_ref().and_then(|b| b.main_frame());
@@ -412,6 +418,7 @@ impl Page {
             downloads: RefCell::default(),
             a11y: Default::default(),
             fenced: crate::scheme::ours(url),
+            owned: crate::owned(url).then(|| url.to_owned()),
             serves: RefCell::default(),
             sockets: RefCell::default(),
             bridge: RefCell::default(),
@@ -476,10 +483,10 @@ impl Page {
         page
     }
 
-    /// Opens `url`, if [`crate::loadable`]; else the page says it was
-    /// refused and stays where it is.
+    /// Opens `url`, if [`crate::loadable`] or the page its owner wrote itself; else the page
+    /// says it was refused and stays where it is.
     pub fn load(&mut self, url: &str, cx: &mut Context<Self>) {
-        if !crate::loadable(url) {
+        if !self.shared.opens(url) {
             *self.shared.refused.borrow_mut() = Some((url.to_owned(), Refusal::Unloadable));
             cx.notify();
             return;
