@@ -43,7 +43,7 @@ pub(in crate::shell) struct WindowRoot {
     prefs: Observed<Slice<Prefs>>,
     ring: Observed<Slice<Option<Ring>>>,
     /// The menu bar or the sidebar, and its menus (the console only).
-    chrome: Option<Entity<Chrome>>,
+    pub(in crate::shell) chrome: Option<Entity<Chrome>>,
     /// The panes, drawn: one `PaneView` per pane, the keys' handoff between
     /// them, the pointer's and the keyboard's hold on one.
     pub(in crate::shell) panes: Entity<PaneLayer>,
@@ -90,7 +90,13 @@ impl WindowRoot {
         let (desk, overlays) = (own.desk.clone(), own.overlays.clone());
         let console = kind == WindowKind::Console;
         let alone = matches!(kind, WindowKind::Dialog(_));
-        let menus = console || matches!(kind, WindowKind::Dialog(Overlay::Menu(_)));
+        let view = matches!(kind, WindowKind::View { .. });
+        let menus = console
+            || view
+            || matches!(
+                kind,
+                WindowKind::Dialog(Overlay::Menu(_) | Overlay::Network)
+            );
         let chrome = menus.then(|| {
             let (app, this) = (app.clone(), cx.weak_entity());
             cx.new(|cx| Chrome::new(app, key, &own, this, window, cx))
@@ -108,7 +114,7 @@ impl WindowRoot {
             cx.new(|cx| OverlayLayer::new(app, key, &own, menu, window, cx))
         });
         let launcher = console.then(|| cx.new(|cx| LauncherLayer::new(&app, key, window, cx)));
-        let dot = console.then(|| cx.new(|cx| StatusDot::new(&app, key, &own, cx)));
+        let dot = (console || view).then(|| cx.new(|cx| StatusDot::new(&app, key, &own, cx)));
         let toast = cx.new(|cx| ToastView::new(&app, key, cx));
         let panes = {
             let (app, root, this) = (app.clone(), focus.clone(), cx.weak_entity());
@@ -305,13 +311,20 @@ impl Render for WindowRoot {
                         sidebar_width(prefs, window),
                     )
                 };
-                let chrome = self.chrome.clone().map(|chrome| {
-                    let style = StyleRefinement::default().flex_shrink_0();
-                    AnyView::from(chrome).cached(match side {
-                        false => style.w_full().h(px(BAR)),
-                        true => style.w(px(wide)).h_full(),
-                    })
-                });
+                let headless = self.prefs.read(cx).get().layout_or_default()
+                    == crate::backend::Layout::Headless;
+                let console_chrome = self.kind == WindowKind::Console;
+                let chrome = self
+                    .chrome
+                    .clone()
+                    .filter(|_| console_chrome)
+                    .map(|chrome| {
+                        let style = StyleRefinement::default().flex_shrink_0();
+                        AnyView::from(chrome).cached(match side {
+                            false => style.w_full().h(px(BAR)),
+                            true => style.w(px(wide)).h_full(),
+                        })
+                    });
                 let console = div().id("console").size_full().flex().on_action(
                     |_: &gpui_kit::base::input::Copy, window, cx| {
                         crate::render::pointer::copy(window, cx)
@@ -328,7 +341,7 @@ impl Render for WindowRoot {
                     // the panes: a layer of their own, measuring the desk they sit on
                     .child(seat.child(self.panes.clone()))
                     .children(overlays)
-                    .children(self.dot.clone())
+                    .children(self.dot.clone().filter(|_| console_chrome || headless))
                     .child(toast)
                     .into_any_element()
             }

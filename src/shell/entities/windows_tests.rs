@@ -1841,7 +1841,7 @@ fn headless_puts_each_program_in_a_window_of_its_own_and_closes_the_empty_consol
     );
     assert_eq!(active(&app, cx), Some("files"));
     app.windows
-        .update(cx, |windows, cx| windows.open_another("files", cx));
+        .update(cx, |windows, cx| windows.open_another("files", None, cx));
     cx.run_until_parked();
     assert_eq!(window_count(&app, cx), 3, "⌘↵ opened no second files");
     app.windows.update(cx, |windows, cx| windows.help_asked(cx));
@@ -1938,6 +1938,24 @@ fn headless_opens_each_dialog_in_a_window_of_its_own_and_never_the_console(
     };
     let console_left =
         |cx: &TestAppContext| app.windows.read_with(cx, |windows, _| windows.console());
+    let settings = |cx: &TestAppContext| -> Vec<(WindowKey, Option<Overlay>)> {
+        app.windows.read_with(cx, |windows, cx| {
+            windows
+                .by_window()
+                .iter()
+                .filter(|(_, own)| {
+                    let panes = &own.desk.read(cx).get().panes;
+                    let alone = panes.len() == 1 && panes[0].program == crate::ui::layout::SETTINGS;
+                    let program = crate::ui::layout::SETTINGS;
+                    alone && own.kind == WindowKind::View { program }
+                })
+                .map(|(key, _)| {
+                    let own = windows.settings_entities(*key).unwrap();
+                    (*key, *own.overlays.read(cx).get())
+                })
+                .collect()
+        })
+    };
     app.windows.update(cx, |windows, cx| {
         windows.open_settings(Some(SettingsPage::Updates), cx);
         windows.show_account(cx);
@@ -1950,8 +1968,19 @@ fn headless_opens_each_dialog_in_a_window_of_its_own_and_never_the_console(
         [
             Some(Overlay::Menu(Popover::Account)),
             Some(Overlay::Menu(Popover::Notifications)),
-            Some(Overlay::Settings(SettingsPage::Updates)),
         ]
+    );
+    let opened = settings(cx);
+    assert_eq!(
+        opened.iter().map(|(_, page)| *page).collect::<Vec<_>>(),
+        [Some(Overlay::Settings(SettingsPage::Updates))],
+        "Settings did not open as a window of its own"
+    );
+    let window = opened[0].0;
+    assert!(
+        app.windows
+            .read_with(cx, |windows, _| windows.cycled().contains(&window)),
+        "the window cycle skips Settings"
     );
     let bell = dialogs(cx)[1].0;
     let bell_overlays = app
@@ -1963,36 +1992,34 @@ fn headless_opens_each_dialog_in_a_window_of_its_own_and_never_the_console(
     cx.run_until_parked();
     assert_eq!(
         shown(cx),
-        [
-            Some(Overlay::Menu(Popover::Account)),
-            Some(Overlay::Settings(SettingsPage::Notifications)),
-        ],
-        "Settings opened from the bell's window did not move to Settings' own"
+        [Some(Overlay::Menu(Popover::Account))],
+        "the bell's window stayed as Settings opened from it"
     );
-    let settings = dialogs(cx)[1].0;
+    assert_eq!(
+        settings(cx),
+        [(window, Some(Overlay::Settings(SettingsPage::Notifications)))],
+        "Settings opened from the bell's window did not move to the Settings window"
+    );
     let settings_overlays = app.windows.read_with(cx, |windows, _| {
-        windows.own(settings).unwrap().overlays.clone()
+        windows.settings_entities(window).unwrap().overlays.clone()
     });
     settings_overlays.update(cx, |it, cx| {
         it.close(Overlay::Settings(SettingsPage::Notifications), cx)
     });
     cx.run_until_parked();
-    assert_eq!(
-        shown(cx),
-        [Some(Overlay::Menu(Popover::Account))],
-        "a closed dialog's window stayed"
-    );
+    assert!(settings(cx).is_empty(), "a closed Settings' window stayed");
     app.windows
         .update(cx, |windows, cx| windows.open_settings(None, cx));
     cx.run_until_parked();
     assert_eq!(
-        shown(cx),
-        [
-            Some(Overlay::Menu(Popover::Account)),
-            Some(Overlay::Settings(SettingsPage::Notifications)),
-        ],
+        settings(cx)
+            .iter()
+            .map(|(_, page)| *page)
+            .collect::<Vec<_>>(),
+        [Some(Overlay::Settings(SettingsPage::Notifications))],
         "Settings forgot the page it was left on"
     );
+    assert_eq!(shown(cx), [Some(Overlay::Menu(Popover::Account))]);
     app.windows
         .update(cx, |windows, cx| windows.show_add_device(cx));
     cx.run_until_parked();
@@ -2005,6 +2032,57 @@ fn headless_opens_each_dialog_in_a_window_of_its_own_and_never_the_console(
         "the approved device's window stayed"
     );
     assert_eq!(console_left(cx), None, "a dialog brought the console back");
+    app.prefs.update(cx, |prefs, cx| {
+        prefs.set_layout(crate::backend::Layout::MenuBar, cx)
+    });
+}
+
+#[gpui_kit::test]
+fn headless_moves_what_a_pop_out_header_opens_to_a_dialog_of_its_own(cx: &mut TestAppContext) {
+    use super::Popover;
+    let (app, _) = console(cx);
+    app.screen
+        .update(cx, |screen, cx| screen.set(super::Screen::Desk, cx));
+    app.prefs.update(cx, |prefs, cx| {
+        prefs.set_layout(crate::backend::Layout::Headless, cx)
+    });
+    cx.run_until_parked();
+    app.windows.update(cx, |windows, cx| windows.open_help(cx));
+    cx.run_until_parked();
+    let help = crate::ui::layout::HELP;
+    let overlays = app.windows.read_with(cx, |windows, _| {
+        let (_, own) = windows
+            .by_window()
+            .iter()
+            .find(|(_, own)| own.kind == WindowKind::View { program: help })
+            .unwrap();
+        own.overlays.clone()
+    });
+    let dialogs = |cx: &TestAppContext| -> Vec<WindowKind> {
+        app.windows.read_with(cx, |windows, _| {
+            windows
+                .by_window()
+                .values()
+                .map(|own| own.kind)
+                .filter(|kind| matches!(kind, WindowKind::Dialog(_)))
+                .collect()
+        })
+    };
+    for opened in [Overlay::Approve, Overlay::Network] {
+        overlays.update(cx, |it, cx| it.open(opened, cx));
+        cx.run_until_parked();
+        let left = overlays.read_with(cx, |it, _| *it.get());
+        assert_eq!(left, None, "{opened:?} stayed in the pop-out");
+        assert!(
+            dialogs(cx).contains(&WindowKind::Dialog(opened)),
+            "{opened:?} did not open a dialog of its own"
+        );
+    }
+    let menu = Overlay::Menu(Popover::Account);
+    overlays.update(cx, |it, cx| it.open(menu, cx));
+    cx.run_until_parked();
+    let left = overlays.read_with(cx, |it, _| *it.get());
+    assert_eq!(left, Some(menu), "the header's own menu left its window");
     app.prefs.update(cx, |prefs, cx| {
         prefs.set_layout(crate::backend::Layout::MenuBar, cx)
     });

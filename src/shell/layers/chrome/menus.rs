@@ -400,6 +400,9 @@ impl Chrome {
                     .border_color(ink.line)
                     .child(add),
             );
+        if self.alone(cx) {
+            return self.alone_card("network-menu", Role::Menu, "Networks", body, ink);
+        }
         self.hanging(
             "network-menu",
             Role::Menu,

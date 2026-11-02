@@ -40,6 +40,7 @@ impl Overlay {
             Self::Consent(_) => "Confirm",
             Self::Menu(Popover::Account) => "Account",
             Self::Menu(Popover::Notifications) => "Notifications",
+            Self::Network => "Networks",
             _ => "Ducktape",
         }
     }

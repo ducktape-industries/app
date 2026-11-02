@@ -63,6 +63,7 @@ pub(in crate::shell) struct OverlayLayer {
     pub(in crate::shell) modal: FocusHandle,
     menu: FocusHandle,
     card: FocusHandle,
+    alone: bool,
     _subscriptions: [Subscription; 4],
 }
 
@@ -154,17 +155,19 @@ impl OverlayLayer {
             modal: cx.focus_handle(),
             menu,
             card: cx.focus_handle(),
+            alone: false,
             _subscriptions: subscriptions,
         }
     }
 
     fn inset(&self, window: &Window, cx: &gpui_kit::App) -> Inset {
-        let alone = self
-            .app
-            .windows
-            .read(cx)
-            .own(self.key)
-            .is_some_and(|own| matches!(own.kind, crate::shell::WindowKind::Dialog(_)));
+        let alone = self.alone
+            || self
+                .app
+                .windows
+                .read(cx)
+                .own(self.key)
+                .is_some_and(|own| matches!(own.kind, crate::shell::WindowKind::Dialog(_)));
         if alone {
             return Inset {
                 top: 0.,
@@ -185,6 +188,11 @@ impl OverlayLayer {
                 alone: false,
             },
         }
+    }
+
+    pub(in crate::shell) fn alone(mut self) -> Self {
+        self.alone = true;
+        self
     }
 
     #[cfg(test)]
@@ -335,7 +343,7 @@ pub(super) fn run(
         }),
         Some(Spot::Another(program)) => app
             .windows
-            .update(cx, |windows, cx| windows.open_another(program, cx)),
+            .update(cx, |windows, cx| windows.open_another(program, None, cx)),
         Some(Spot::Account) => app
             .windows
             .update(cx, |windows, cx| windows.show_account(cx)),
@@ -417,7 +425,8 @@ pub(in crate::shell) fn scrim(
     use gpui_kit::*;
     let id = id.into();
     let backdrop_id = SharedString::from(format!("{id}-backdrop"));
-    let filled = inset.alone && closes != Overlay::Spotlight;
+    let filled = inset.alone;
+    let edged = !filled || closes == Overlay::Spotlight;
     let overlays = overlays.clone();
     let backdrop = div()
         .id(backdrop_id.clone())
@@ -442,7 +451,7 @@ pub(in crate::shell) fn scrim(
         .flex_col()
         .bg(ink.bg)
         .text_color(ink.ink)
-        .when(!filled, |card| {
+        .when(edged, |card| {
             card.border(px(1.5)).border_color(ink.ink).shadow_lg()
         });
     backdrop

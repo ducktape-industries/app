@@ -528,6 +528,73 @@ fn approved(told: &mut consent::Told) -> bool {
     futures::FutureExt::now_or_never(told.answer()) == Some(Some(true))
 }
 
+#[gpui_kit::test]
+fn headless_approve_in_the_cards_own_window_answers_it(cx: &mut TestAppContext) {
+    let (view, mut native) = open(gate::desk(), cx);
+    let app = super::super::layers::tests::entities(&view, &mut native);
+    app.prefs.update(&mut native, |prefs, cx| {
+        prefs.set_layout(crate::backend::Layout::Headless, cx)
+    });
+    native.run_until_parked();
+    let words = consent::Words {
+        title: consent::ACCOUNT,
+        said: "chat asks to suspend agent #11.".into(),
+        id: None,
+        shown: None,
+        described: false,
+        card: Default::default(),
+        removal: None,
+    };
+    let mut told = consent::queue("chat", 0, words).expect("queued");
+    app.windows
+        .update(&mut native, |windows, cx| windows.sync_consent(cx));
+    native.run_until_parked();
+    let (key, handle) = app.windows.read_with(&native, |windows, _| {
+        let (key, _) = windows
+            .by_window()
+            .iter()
+            .find(|(_, own)| {
+                matches!(
+                    own.kind,
+                    crate::shell::WindowKind::Dialog(Overlay::Consent(_))
+                )
+            })
+            .expect("the card's window");
+        (*key, windows.handles()[key])
+    });
+    let mut card = VisualTestContext::from_window(handle, &native);
+    super::activate(&mut card);
+    card.update(draw);
+    let nodes = card.update(|window, cx| {
+        draw(window, cx);
+        serde_json::to_value(crate::ax::snapshot(
+            "shell",
+            window.a11y_tree(),
+            window,
+            true,
+        ))
+        .unwrap()
+    });
+    let approve = find(&nodes, "Button", "Approve");
+    let at = |n: usize| approve["bounds"][n].as_f64().unwrap() as f32;
+    card.simulate_click(
+        gpui_kit::point(px((at(0) + at(2)) / 2.), px((at(1) + at(3)) / 2.)),
+        gpui_kit::Modifiers::none(),
+    );
+    card.run_until_parked();
+    assert!(
+        approved(&mut told),
+        "Approve in the card's own window did not answer it"
+    );
+    let left = app
+        .windows
+        .read_with(&native, |windows, _| windows.by_window().contains_key(&key));
+    assert!(!left, "the card's window stayed");
+    app.prefs.update(&mut native, |prefs, cx| {
+        prefs.set_layout(crate::backend::Layout::MenuBar, cx)
+    });
+}
+
 fn key(native: &mut VisualTestContext, down: bool, is_held: bool) {
     let keystroke = gpui_kit::Keystroke::parse("enter").unwrap();
     if down {

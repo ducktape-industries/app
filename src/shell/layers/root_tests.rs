@@ -494,6 +494,41 @@ fn a_pop_out_draws_panes_and_footer_and_no_bar(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_headless_pop_out_carries_the_bell_status_and_account_in_its_header(cx: &mut TestAppContext) {
+    let _on = crate::perf::on_for_test();
+    let (app, key, view, mut native) = console(cx);
+    settle(&mut native);
+    let (popped_key, popped_handle, _) = pop_out(&app, key, &view, &mut native);
+    TestAppContext::update(&native, |cx| {
+        app.prefs.update(cx, |prefs, cx| {
+            prefs.set_layout(crate::backend::Layout::Headless, cx)
+        })
+    });
+    native.run_until_parked();
+    let nodes = gpui_kit::AppContext::update_window(&mut native, popped_handle, |_, window, cx| {
+        window.simulate_next_frame(cx);
+        draw(window, cx)
+    })
+    .unwrap();
+    let ids = ids(&nodes);
+    for tool in ["rail-notifications", "rail-connection"] {
+        assert!(
+            ids.iter().any(|id| id.ends_with(tool)),
+            "no {tool} in the pop-out's header: {nodes}"
+        );
+    }
+    assert!(
+        window_count(popped_key, "renders.chrome") > 0,
+        "the pop-out's header drew no tools"
+    );
+    TestAppContext::update(&native, |cx| {
+        app.prefs.update(cx, |prefs, cx| {
+            prefs.set_layout(crate::backend::Layout::MenuBar, cx)
+        })
+    });
+}
+
+#[gpui_kit::test]
 fn search_from_a_pop_out_opens_spotlight_on_the_console(cx: &mut TestAppContext) {
     let (app, key, view, mut native) = console(cx);
     settle(&mut native);

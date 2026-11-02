@@ -45,10 +45,12 @@ pub(crate) const HELP: &str = "ducktape:help";
 pub(crate) const MEMORY: &str = "ducktape:memory";
 pub(crate) const ARTIFACT: &str = "ducktape:canvas";
 pub(crate) const GUIDE: &str = "ducktape:guide";
+pub(crate) const SETTINGS: &str = "ducktape:settings";
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Pane {
-    /// The program shown, or [`EMPTY`] / [`HELP`] / [`MEMORY`] / [`ARTIFACT`] / [`GUIDE`]: `is_view`
+    /// The program shown, or [`EMPTY`] / [`HELP`] / [`MEMORY`] / [`ARTIFACT`] / [`GUIDE`] /
+    /// [`SETTINGS`]: `is_view`
     /// tells them apart.
     pub(crate) program: &'static str,
     pub(crate) instance: u64,
@@ -79,7 +81,10 @@ impl Pane {
 
     /// A program's view is in it: not empty, not the app's help or memory.
     pub(crate) fn is_view(&self) -> bool {
-        !matches!(self.program, EMPTY | HELP | MEMORY | ARTIFACT | GUIDE)
+        !matches!(
+            self.program,
+            EMPTY | HELP | MEMORY | ARTIFACT | GUIDE | SETTINGS
+        )
     }
 
     pub(crate) fn pops_out(&self) -> bool {

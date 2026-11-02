@@ -279,7 +279,11 @@ impl WindowRoot {
         context
     }
 
-    fn another_window(&self, cx: &mut Context<Self>) {
+    fn another_window(&self, window: &gpui_kit::Window, cx: &mut Context<Self>) {
+        let at = super::windows::cascade(
+            window.bounds(),
+            window.display(cx).map(|display| display.bounds()),
+        );
         let desk = self.desk.read(cx).get();
         let program = desk
             .panes
@@ -289,7 +293,7 @@ impl WindowRoot {
         let windows = self.app.windows.clone();
         cx.defer(move |cx| {
             windows.update(cx, |windows, cx| match program {
-                Some(program) => windows.open_another(program, cx),
+                Some(program) => windows.open_another(program, Some(at), cx),
                 None => windows.show_spotlight(cx),
             })
         });
@@ -319,7 +323,7 @@ impl WindowRoot {
             ))
             .on_action(cx.listener(|this, _: &NewWindow, window, cx| {
                 match this.app.windows.read(cx).headless() {
-                    true => this.another_window(cx),
+                    true => this.another_window(window, cx),
                     false => this.pane_message(PaneMessage::Split(layout::EMPTY), window, cx),
                 }
             }))

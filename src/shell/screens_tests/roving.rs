@@ -134,6 +134,8 @@ fn a_click_on_the_settings_layout_row_saves_it(cx: &mut TestAppContext) {
     use crate::backend::{Layout, load_layout};
     let settings = Overlay::Settings(SettingsPage::Appearance);
     let (view, mut native) = open((gate::desk(), settings), cx);
+    native.update(draw);
+    tab_to(&mut native, "shell:layout/Menu bar");
     let nodes = native.update(|window, cx| {
         draw(window, cx);
         serde_json::to_value(crate::ax::snapshot(
@@ -184,10 +186,12 @@ fn the_layout_cards_are_one_tab_stop_whose_arrows_pick_and_enter_continues(
         &mut native,
         &[
             ("right", "shell:layout-cards/Sidebar", true),
+            ("right", "shell:layout-cards/Headless", true),
             ("right", "shell:layout-cards/Menu bar", true),
-            ("left", "shell:layout-cards/Sidebar", true),
+            ("left", "shell:layout-cards/Headless", true),
             ("home", "shell:layout-cards/Menu bar", true),
-            ("end", "shell:layout-cards/Sidebar", true),
+            ("end", "shell:layout-cards/Headless", true),
+            ("left", "shell:layout-cards/Sidebar", true),
         ],
     );
     assert_eq!(load_layout(), None, "an arrow saved the pick");

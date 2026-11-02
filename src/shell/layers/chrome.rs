@@ -3,7 +3,9 @@
 //! the bell, the node's breath, who is signed in, and Settings), or the
 //! sidebar down its left (`sidebar.rs`: the same buttons, and under each
 //! program the windows it has open, its pop-outs too); and the menus
-//! hanging from its buttons (`menus.rs`, `bell.rs`). A cached view of its
+//! hanging from its buttons (`menus.rs`, `bell.rs`). In the Headless layout a
+//! pop-out's header carries the bell, the node's status and the account
+//! (`header`), their menus hanging in that window. A cached view of its
 //! own over the slices it reads: a write that moves none of them leaves it
 //! alone, and a pane's tick never reaches it. It writes one thing,
 //! `DotSlot`: where the node button's 12px well was laid out, read at
@@ -296,6 +298,14 @@ impl Chrome {
     }
 
     fn inset(&self, window: &Window, cx: &App) -> Inset {
+        if self.in_a_view(cx) {
+            return Inset {
+                top: super::TITLE,
+                left: 0.,
+                menus: super::TITLE,
+                alone: false,
+            };
+        }
         let prefs = self.prefs.read(cx).get();
         chrome_inset(prefs.layout_or_default(), sidebar_width(prefs, window))
     }
@@ -305,6 +315,41 @@ impl Chrome {
             .read(cx)
             .own(self.key)
             .is_some_and(|own| matches!(own.kind, crate::shell::WindowKind::Dialog(_)))
+    }
+
+    fn alone_card(
+        &self,
+        id: &'static str,
+        role: Role,
+        name: &'static str,
+        body: impl IntoElement,
+        ink: &Ink,
+    ) -> AnyElement {
+        div()
+            .id(id)
+            .control(role, name)
+            .track_focus(&self.menu)
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(ink.bg)
+            .text_color(ink.ink)
+            .child(
+                div()
+                    .id(SharedString::from(format!("{id}-body")))
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(body),
+            )
+            .into_any_element()
+    }
+
+    fn in_a_view(&self, cx: &App) -> bool {
+        self.windows
+            .read(cx)
+            .own(self.key)
+            .is_some_and(|own| matches!(own.kind, crate::shell::WindowKind::View { .. }))
     }
 
     fn menu_room(&self, window: &Window, cx: &App) -> f32 {
@@ -319,19 +364,26 @@ impl Chrome {
         let close = self.overlaying(move |overlays, cx| overlays.close(closes, cx));
         let viewport = window.viewport_size();
         let inset = self.inset(window, cx);
-        deferred(
-            div()
-                .id(SharedString::from(format!("{id}-backdrop")))
+        let cover = div()
+            .id(SharedString::from(format!("{id}-backdrop")))
+            .w((viewport.width - px(inset.left)).max(px(0.)))
+            .h((viewport.height - px(inset.top)).max(px(0.)))
+            .occlude()
+            .on_click(move |_, _, cx| close(cx));
+        let placed = match self.in_a_view(cx) {
+            true => anchored()
+                .position(point(px(inset.left), px(inset.top)))
+                .child(cover)
+                .into_any_element(),
+            false => cover
                 .absolute()
                 .top(px(inset.top))
                 .left(px(inset.left))
-                .w((viewport.width - px(inset.left)).max(px(0.)))
-                .h((viewport.height - px(inset.top)).max(px(0.)))
-                .occlude()
-                .on_click(move |_, _, cx| close(cx)),
-        )
-        .with_priority(crate::render::deferred::HOST_BAND + 1)
-        .into_any_element()
+                .into_any_element(),
+        };
+        deferred(placed)
+            .with_priority(crate::render::deferred::HOST_BAND + 1)
+            .into_any_element()
     }
 
     #[allow(clippy::too_many_arguments, reason = "one shape, four menus")]
@@ -444,24 +496,7 @@ impl Chrome {
             Popover::Group(group) => ("group-menu", group),
         };
         if self.alone(cx) {
-            return div()
-                .id(id)
-                .control(Role::Dialog, name)
-                .track_focus(&self.menu)
-                .size_full()
-                .flex()
-                .flex_col()
-                .bg(ink.bg)
-                .text_color(ink.ink)
-                .child(
-                    div()
-                        .id(SharedString::from(format!("{id}-body")))
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .child(body),
-                )
-                .into_any_element();
+            return self.alone_card(id, Role::Dialog, name, body, ink);
         }
         let room = self.menu_room(window, cx);
         let body = div()
@@ -855,6 +890,7 @@ impl Render for Chrome {
             return match *self.overlays.read(cx).get() {
                 Some(Overlay::Menu(Popover::Account)) => self.account_menu(&ink, window, cx),
                 Some(Overlay::Menu(Popover::Notifications)) => self.bell_menu(&ink, window, cx),
+                Some(Overlay::Network) => self.network_menu(false, &ink, cx),
                 _ => div().into_any_element(),
             };
         }
@@ -884,6 +920,9 @@ impl Render for Chrome {
             }
         };
         let ink = Ink::of(ducktape_host::theme::chosen(cx), bar.dark);
+        if self.in_a_view(cx) {
+            return self.header(bar, &ink, window, cx);
+        }
         match bar.layout {
             crate::backend::Layout::MenuBar | crate::backend::Layout::Headless => {
                 self.bar(bar, &ink, window, cx)
@@ -894,6 +933,28 @@ impl Render for Chrome {
 }
 
 impl Chrome {
+    fn header(
+        &mut self,
+        bar: Bar,
+        ink: &Ink,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        div()
+            .id("window-tools")
+            .role_named_by_id(Role::Group)
+            .aria_label("Ducktape")
+            .flex()
+            .items_center()
+            .flex_shrink_0()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .children(self.menu_backdrop(&bar, window, cx))
+            .child(Self::hung(self.bell(&bar, ink, window, cx)))
+            .child(Self::hung(self.node(&bar, ink, window, cx)))
+            .child(Self::hung(self.who(&bar, true, ink, window, cx)))
+            .into_any_element()
+    }
+
     fn bar(
         &mut self,
         bar: Bar,

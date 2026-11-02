@@ -38,10 +38,14 @@ impl OverlayLayer {
             })
             .filter(|_| headless);
         let (runner, entities) = (self.overlays.entity().clone(), self.app.clone());
+        let alone = self.inset(window, cx).alone;
         let mut list = div()
             .id("spotlight-rows")
             .control(Role::ListBox, "Results")
-            .max_h(px(380.))
+            .map(|list| match alone {
+                true => list.flex_1(),
+                false => list.max_h(px(380.)),
+            })
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.spotlight_rows)
@@ -131,6 +135,7 @@ impl OverlayLayer {
         .aria_expanded(count > 0)
         .flex()
         .flex_col()
+        .when(alone, |combo| combo.flex_1())
         .min_h_0();
         let native = || {
             fields::inspected(
@@ -176,53 +181,57 @@ impl OverlayLayer {
             self.inset(window, cx),
             &ink,
             |card| {
-                card.mt(px(top))
-                    .max_h(px(tall))
-                    .w(px(600.))
-                    .max_w_full()
-                    .h_auto()
-                    .self_start()
-                    .capture_key_down(move |event: &KeyDownEvent, _, cx| {
-                        let secondary = event.keystroke.modifiers.secondary(cx);
-                        let down = match (event.keystroke.key.as_str(), secondary) {
-                            ("enter", true) => match another.clone() {
-                                Some(spot) => {
-                                    cx.stop_propagation();
-                                    return run(&runner, &entities, Some(spot), cx);
-                                }
-                                None => return,
-                            },
-                            ("up", _) => false,
-                            ("down", _) => true,
-                            _ => return,
-                        };
-                        let to = match down {
-                            false => pick.saturating_sub(1),
-                            true => (pick + 1).min(count.saturating_sub(1)),
-                        };
-                        if let Some(child) = at.get(to) {
-                            scroll.scroll_to_item(*child);
-                        }
-                        cx.stop_propagation();
-                        spotlight.update(cx, |spotlight, cx| spotlight.move_pick(down, count, cx));
-                    })
-                    .child(combo.child(header).child(list))
-                    .child(
-                        mono(400, 12.)
-                            .flex_shrink_0()
-                            .flex()
-                            .gap(px(20.))
-                            .px(px(16.))
-                            .py(px(10.))
-                            .border_t_1()
-                            .border_color(ink.line)
-                            .text_color(ink.muted)
-                            .child("↑↓ move")
-                            .child("↵ open")
-                            .when(headless, |footer| footer.child(ANOTHER))
-                            .child("esc close"),
-                    )
-                    .into_any_element()
+                let card = match alone {
+                    true => card.size_full(),
+                    false => card
+                        .mt(px(top))
+                        .max_h(px(tall))
+                        .w(px(600.))
+                        .max_w_full()
+                        .h_auto()
+                        .self_start(),
+                };
+                card.capture_key_down(move |event: &KeyDownEvent, _, cx| {
+                    let secondary = event.keystroke.modifiers.secondary(cx);
+                    let down = match (event.keystroke.key.as_str(), secondary) {
+                        ("enter", true) => match another.clone() {
+                            Some(spot) => {
+                                cx.stop_propagation();
+                                return run(&runner, &entities, Some(spot), cx);
+                            }
+                            None => return,
+                        },
+                        ("up", _) => false,
+                        ("down", _) => true,
+                        _ => return,
+                    };
+                    let to = match down {
+                        false => pick.saturating_sub(1),
+                        true => (pick + 1).min(count.saturating_sub(1)),
+                    };
+                    if let Some(child) = at.get(to) {
+                        scroll.scroll_to_item(*child);
+                    }
+                    cx.stop_propagation();
+                    spotlight.update(cx, |spotlight, cx| spotlight.move_pick(down, count, cx));
+                })
+                .child(combo.child(header).child(list))
+                .child(
+                    mono(400, 12.)
+                        .flex_shrink_0()
+                        .flex()
+                        .gap(px(20.))
+                        .px(px(16.))
+                        .py(px(10.))
+                        .border_t_1()
+                        .border_color(ink.line)
+                        .text_color(ink.muted)
+                        .child("↑↓ move")
+                        .child("↵ open")
+                        .when(headless, |footer| footer.child(ANOTHER))
+                        .child("esc close"),
+                )
+                .into_any_element()
             },
         )
     }

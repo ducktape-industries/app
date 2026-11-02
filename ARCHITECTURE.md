@@ -639,15 +639,25 @@ draws nothing.
   normal window on Linux, gone when it closes or loses focus; its rows
   lead with the open windows, `Spot::Raise`, and ⌘↵ on a program opens
   another window of it, `Windows::open_another`). Nothing brings the
-  console back on the desk: Settings, Account, Notifications, "Add a
+  console back on the desk: an artifact opens in a window of its own
+  (`Windows::artifact_window`, raised when its page is already open);
+  Settings is a pop-out like any program's
+  (`layout::SETTINGS`, its pane drawing `OverlayLayer` alone over the one
+  Settings `Overlays` that `Windows` keeps, so it cycles, carries the
+  header and opens another as a program window does); whatever a
+  pop-out's header opens that the pop-out does not draw itself (all but
+  its own menus: Settings, "Add a device…", the network switcher) moves
+  out as a dialog's foreign overlay does, Settings to its window and the
+  rest to a dialog of its own; Account, Notifications, "Add a
   device…" and each consent ask open in a dialog window of their own
   (`Windows::in_dialog`, `WindowKind::Dialog`: one per dialog, drawn
   alone, gone when its dialog closes; a dialog opened from one moves to
   its own, and one the OS closes refuses its ask), a banner or a later
   launch brings no console forward (a launch with no link opens the
-  launcher), ⌘N opens another window of the program in front, ⌘` steps
-  through the app's windows (`Windows::cycle`), the app outlives its last
-  window
+  launcher), each pop-out's header carries the bell, the node's status and
+  the account (`Chrome::header`, their menus hanging in that window), ⌘N
+  opens another window of the program in front, ⌘` steps through the
+  app's windows (`Windows::cycle`), the app outlives its last window
   (`QuitMode::Explicit` while headless), and
   `native::dock` keeps a Dock icon only while a window is open.
 - **Layers.** `layers::WindowRoot` (`layers/root.rs`, one thin uncached

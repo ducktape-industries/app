@@ -21,7 +21,7 @@ use super::super::{
     PaneMessage, WindowKey, WindowKind, WindowRoot, chord_label, layout, pane_drag, pane_hold,
     panes, theme,
 };
-use super::{ArtifactPane, EmptyPane, GuidePane, HelpPane, MemoryPane};
+use super::{ArtifactPane, EmptyPane, GuidePane, HelpPane, MemoryPane, OverlayLayer};
 use crate::a11y::Control as _;
 use crate::a11y::Named as _;
 use crate::runtime::Seat;
@@ -226,6 +226,16 @@ impl PaneLayer {
                     None if program == layout::MEMORY => {
                         Body::Memory(cx.new(|_| MemoryPane::new(&app, key)))
                     }
+                    None if program == layout::SETTINGS => {
+                        let own = app.windows.read(cx).settings_entities(key);
+                        match own {
+                            Some(own) => Body::Settings(cx.new(|cx| {
+                                let menu = cx.focus_handle();
+                                OverlayLayer::new(app.clone(), key, &own, menu, window, cx).alone()
+                            })),
+                            None => Body::Missing,
+                        }
+                    }
                     None if program == layout::ARTIFACT => Body::Artifact(
                         cx.new(|cx| ArtifactPane::new(&app, &desk, key, instance, cx)),
                     ),
@@ -412,6 +422,7 @@ enum Body {
     Guide(Entity<GuidePane>),
     Memory(Entity<MemoryPane>),
     Artifact(Entity<super::ArtifactPane>),
+    Settings(Entity<OverlayLayer>),
     /// A view pane whose seat is not there yet: nothing, until `Seats` says.
     Missing,
 }
@@ -486,6 +497,11 @@ impl PaneView {
                 .into_any_element(),
             Body::Memory(memory) => AnyView::from(memory.clone()).into_any_element(),
             Body::Artifact(artifact) => AnyView::from(artifact.clone()).into_any_element(),
+            Body::Settings(settings) => div()
+                .relative()
+                .size_full()
+                .child(AnyView::from(settings.clone()))
+                .into_any_element(),
             Body::Missing => div().size_full().into_any_element(),
         }
     }
@@ -908,6 +924,13 @@ impl Strip {
             })
             .child(self.pane_button(index, program, PaneAction::Close, ink, cx));
         let lights = theme::traffic_lights(window).filter(|_| !on_desk);
+        let headless =
+            self.prefs.read(cx).get().layout_or_default() == crate::backend::Layout::Headless;
+        let tools = (!console && headless && index == 0)
+            .then(|| self.window.upgrade())
+            .flatten()
+            .and_then(|root| root.read(cx).chrome.clone())
+            .map(gpui_kit::AnyView::from);
         let handle = lights.is_some();
         let (height, left, right) = match filled {
             true => (FILL_STRIP, 16., 4.),
@@ -950,6 +973,7 @@ impl Strip {
                 ))
             })
             .child(div().flex_1().min_w_0())
+            .children(tools)
             .child(controls)
             .into_any_element()
     }
