@@ -147,6 +147,8 @@ impl OverlayLayer {
             )
         };
         let combo = crate::a11y::inspected(combo, native);
+        let popped = alone && cfg!(target_os = "macos");
+        let focused = input.read(cx).focus_handle(cx).is_focused(window);
         let header = div()
             .h(px(tall(56.)))
             .flex_shrink_0()
@@ -154,15 +156,14 @@ impl OverlayLayer {
             .flex()
             .items_center()
             .border_b_1()
-            .border_color(ink.line)
+            .border_color(match popped && focused {
+                true => ink.ring(false),
+                false => ink.line,
+            })
             .gap(px(12.))
             .child(div().flex_1().child(field))
             .child(mono(400, 12.).text_color(ink.muted).child("esc"));
-        let header = crate::a11y::around_field(
-            header,
-            input.read(cx).focus_handle(cx).is_focused(window),
-            ink.ring(false),
-        );
+        let header = crate::a11y::around_field(header, focused && !popped, ink.ring(false));
         let spotlight = self.spotlight.entity().clone();
         let scroll = self.spotlight_rows.clone();
         let (top, tall) = dialog_fit(

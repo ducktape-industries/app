@@ -424,14 +424,7 @@ mod tests {
     /// Each pair, in every preset's light theme and dark, reads at `floor`:1.
     fn reach(floor: f32, pairs: fn(&Ink) -> Vec<(&'static str, Hsla, Hsla)>) {
         use design::look::Preset;
-        let presets = [
-            Preset::Original,
-            Preset::Quiet,
-            Preset::Paper,
-            Preset::Console,
-            Preset::Tiles,
-        ];
-        for preset in presets {
+        for &preset in Preset::ALL {
             let look = design::Look {
                 preset,
                 ..design::Look::default()

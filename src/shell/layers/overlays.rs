@@ -426,7 +426,7 @@ pub(in crate::shell) fn scrim(
     let id = id.into();
     let backdrop_id = SharedString::from(format!("{id}-backdrop"));
     let filled = inset.alone;
-    let edged = !filled || closes == Overlay::Spotlight;
+    let edged = !filled || (closes == Overlay::Spotlight && !cfg!(target_os = "macos"));
     let overlays = overlays.clone();
     let backdrop = div()
         .id(backdrop_id.clone())

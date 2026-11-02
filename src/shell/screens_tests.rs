@@ -747,3 +747,73 @@ fn a_click_inside_an_overlay_card_leaves_it_open(cx: &mut TestAppContext) {
         assert_eq!(open, Some(overlay), "a click inside {name} closed it");
     }
 }
+
+#[gpui_kit::test]
+fn the_unread_badge_has_one_shape_wherever_the_bell_hangs(cx: &mut TestAppContext) {
+    use crate::runtime::notify::{CenterHandle, Permission, Settings};
+    let silent = Settings {
+        banners: true,
+        in_front: false,
+        burst: 6,
+        views: [("chat".to_owned(), Permission::Silent)].into(),
+        unasked: None,
+    };
+    let mut shapes = Vec::new();
+    for layout in [
+        crate::backend::Layout::MenuBar,
+        crate::backend::Layout::Sidebar,
+    ] {
+        let mut seed = gate::desk();
+        let center = CenterHandle::default();
+        seed.center = center.clone();
+        seed.prefs.layout = Some(layout);
+        let (view, mut native) = open(seed, cx);
+        {
+            let mut center = center.lock();
+            let (at, now) = (std::time::Instant::now(), crate::runtime::notify::wall());
+            for n in 0..120 {
+                let note = view_wire::methods::Notification {
+                    title: format!("note {n}"),
+                    body: "look".into(),
+                    tag: format!("tag-{n}"),
+                    link: "duck://chat/design".into(),
+                    ..Default::default()
+                };
+                center.post(&silent, "chat", "Chat", note, at, now);
+            }
+        }
+        let app = entities(&view, &mut native);
+        app.notifications
+            .update(&mut native, |it, cx| it.refresh(cx));
+        let nodes = native.update(|window, cx| {
+            draw(window, cx);
+            serde_json::to_value(crate::ax::snapshot(
+                "shell",
+                window.a11y_tree(),
+                window,
+                true,
+            ))
+            .unwrap()
+        });
+        let badge = nodes
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|node| {
+                node["role"] == "Status"
+                    && node["name"]
+                        .as_str()
+                        .is_some_and(|name| name.ends_with("unread notifications"))
+            })
+            .unwrap_or_else(|| panic!("no unread badge in {layout:?}"));
+        let at = |n: usize| badge["bounds"][n].as_f64().unwrap();
+        shapes.push((layout, badge["name"].clone(), [at(0), at(1), at(2), at(3)]));
+    }
+    let [(_, _, one), (_, _, other)] = [&shapes[0], &shapes[1]].map(Clone::clone);
+    let sized = |b: [f64; 4]| (b[2], b[3]);
+    let spanned = |b: [f64; 4]| (b[2] - b[0], b[3] - b[1]);
+    assert!(
+        sized(one) == sized(other) || spanned(one) == spanned(other),
+        "{shapes:?}"
+    );
+}

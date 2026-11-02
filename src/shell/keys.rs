@@ -259,24 +259,8 @@ impl WindowRoot {
     }
 
     pub(super) fn key_context(&self, cx: &gpui_kit::App) -> KeyContext {
-        let mut context = KeyContext::new_with_defaults(os());
-        context.add(CONTEXT);
-        let console = self.kind == WindowKind::Console;
-        let on_desk = console && self.on_desk(cx);
-        let overlay = console && self.overlays.read(cx).get().is_some();
-        if console {
-            context.add("console");
-        }
-        if on_desk {
-            context.add("on_desk");
-        }
-        if overlay {
-            context.add("overlay");
-        }
-        if on_desk && !overlay {
-            context.add("desk");
-        }
-        context
+        let on_desk = self.kind == WindowKind::Console && self.on_desk(cx);
+        context_of(self.kind, on_desk, self.overlays.read(cx).get().is_some())
     }
 
     fn another_window(&self, window: &gpui_kit::Window, cx: &mut Context<Self>) {
@@ -398,6 +382,25 @@ impl WindowRoot {
     }
 }
 
+fn context_of(kind: WindowKind, on_desk: bool, open: bool) -> KeyContext {
+    let mut context = KeyContext::new_with_defaults(os());
+    context.add(CONTEXT);
+    let overlay = open && matches!(kind, WindowKind::Console | WindowKind::Dialog(_));
+    if kind == WindowKind::Console {
+        context.add("console");
+    }
+    if on_desk {
+        context.add("on_desk");
+    }
+    if overlay {
+        context.add("overlay");
+    }
+    if on_desk && !overlay {
+        context.add("desk");
+    }
+    context
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -407,13 +410,21 @@ mod tests {
         contexts: &[&str],
         cx: &mut gpui_kit::TestAppContext,
     ) -> Option<String> {
+        let stack = contexts
+            .iter()
+            .map(|context| KeyContext::parse(context).unwrap())
+            .collect();
+        resolve_in(stroke, stack, cx)
+    }
+
+    fn resolve_in(
+        stroke: &str,
+        stack: Vec<KeyContext>,
+        cx: &mut gpui_kit::TestAppContext,
+    ) -> Option<String> {
         cx.update(|cx| {
             let keymap = cx.key_bindings();
             let keymap = keymap.borrow();
-            let stack: Vec<KeyContext> = contexts
-                .iter()
-                .map(|context| KeyContext::parse(context).unwrap())
-                .collect();
             let keystroke = gpui_kit::Keystroke::parse_with_os(stroke, super::os()).unwrap();
             let (bindings, _) = keymap.bindings_for_input(&[keystroke], &stack);
             bindings
@@ -452,6 +463,28 @@ mod tests {
             Some("desk::CloseOverlay")
         );
         assert_eq!(resolve("escape", &[desk], cx), None);
+    }
+
+    #[gpui_kit::test]
+    fn escape_closes_the_overlay_its_window_shows(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(bind);
+        for kind in [WindowKind::Console, WindowKind::Dialog(Overlay::Spotlight)] {
+            assert_eq!(
+                resolve_in("escape", vec![context_of(kind, false, true)], cx).as_deref(),
+                Some("desk::CloseOverlay"),
+                "{kind:?}"
+            );
+            assert_eq!(
+                resolve_in("escape", vec![context_of(kind, false, false)], cx),
+                None,
+                "{kind:?}"
+            );
+        }
+        let view = WindowKind::View { program: "chat" };
+        assert_eq!(
+            resolve_in("escape", vec![context_of(view, false, true)], cx),
+            None
+        );
     }
 
     #[gpui_kit::test]
