@@ -675,6 +675,7 @@ impl Page {
     }
 
     fn press(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        cx.stop_propagation();
         window.focus(&self.focus, cx);
         self.button(
             event.position,
