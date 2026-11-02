@@ -13,6 +13,6 @@ CARGO_PROFILE_DIST_DEBUG=line-tables-only CARGO_PROFILE_DIST_SPLIT_DEBUGINFO=pac
 mkdir -p "$out"
 COPYFILE_DISABLE=1 tar --no-mac-metadata --no-xattrs -czf "$out/ducktape-app-unsigned.app.tar.gz" \
   -C "$repo/target/app-bundle" Ducktape.app
-COPYFILE_DISABLE=1 tar --no-mac-metadata --no-xattrs -czf "$out/ducktape-app.dSYM.tar.gz" \
+COPYFILE_DISABLE=1 tar --no-mac-metadata --no-xattrs -h -czf "$out/ducktape-app.dSYM.tar.gz" \
   -C "${CARGO_TARGET_DIR:-$repo/target}/dist" ducktape-app.dSYM
 cp "$repo/packaging/entitlements.plist" "$repo/packaging/helper-entitlements.plist" "$out/"
