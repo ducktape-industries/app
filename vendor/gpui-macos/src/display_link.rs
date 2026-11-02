@@ -298,7 +298,7 @@ pub struct WindowFrameSource {
     frame_requests: DispatchRetained<DispatchSource>,
     registration: Option<(CGDirectDisplayID, SubscriberId)>,
     signal: Arc<PlatformFrameSignal>,
-    paused: Arc<AtomicBool>,
+    wakes: Arc<AtomicBool>,
 }
 
 impl WindowFrameSource {
@@ -321,7 +321,7 @@ impl WindowFrameSource {
             frame_requests,
             registration: None,
             signal: Arc::new(PlatformFrameSignal::new()),
-            paused: Arc::new(AtomicBool::new(false)),
+            wakes: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -330,6 +330,7 @@ impl WindowFrameSource {
         let subscriber_id =
             subscribe(display_id, self.frame_requests.clone(), self.signal.clone())?;
         self.registration = Some((display_id, subscriber_id));
+        self.wakes.store(false, Ordering::Release);
         Ok(())
     }
 
@@ -341,21 +342,11 @@ impl WindowFrameSource {
         self.registration.is_some()
     }
 
-    pub fn is_paused(&self) -> bool {
-        self.paused.load(Ordering::Acquire)
-    }
-
-    pub fn pause(&mut self) {
-        let idle = self.is_running() || self.is_paused();
-        self.stop();
-        self.paused.store(idle, Ordering::Release);
-    }
-
     pub fn waker(&self) -> impl Fn() + 'static {
         let frame_requests = self.frame_requests.clone();
-        let paused = self.paused.clone();
+        let wakes = self.wakes.clone();
         move || {
-            if paused.load(Ordering::Acquire) {
+            if wakes.load(Ordering::Acquire) {
                 frame_requests.merge_data(1);
             }
         }
@@ -366,7 +357,12 @@ impl WindowFrameSource {
             unsubscribe(display_id, subscriber_id);
         }
         self.signal.take();
-        self.paused.store(false, Ordering::Release);
+        self.wakes.store(true, Ordering::Release);
+    }
+
+    pub fn sleep(&mut self) {
+        self.stop();
+        self.wakes.store(false, Ordering::Release);
     }
 }
 

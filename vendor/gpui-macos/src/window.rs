@@ -823,6 +823,7 @@ impl MacWindowState {
             .occlusionState()
             .contains(NSWindowOcclusionState::Visible)
         {
+            self.sleep_display_link();
             return;
         }
         let screen: *mut AnyObject = unsafe { msg_send![self.native_window, screen] };
@@ -839,6 +840,12 @@ impl MacWindowState {
         }
     }
 
+    fn sleep_display_link(&mut self) {
+        if let Some(frame_source) = self.frame_source.as_mut() {
+            frame_source.sleep();
+        }
+    }
+
     fn frame_source(&mut self) -> &mut WindowFrameSource {
         let data = self.native_view.as_ptr() as *mut c_void;
         self.frame_source
@@ -847,10 +854,10 @@ impl MacWindowState {
 
     fn want_frame(&mut self) {
         self.frame_wanted = true;
-        if self
+        if !self
             .frame_source
             .as_ref()
-            .is_some_and(WindowFrameSource::is_paused)
+            .is_some_and(WindowFrameSource::is_running)
         {
             self.start_display_link();
         }
@@ -863,12 +870,8 @@ impl MacWindowState {
             .is_some_and(WindowFrameSource::is_running);
         match (self.frame_wanted, running) {
             (true, false) => self.start_display_link(),
-            (false, _) => {
-                if let Some(frame_source) = self.frame_source.as_mut() {
-                    frame_source.pause();
-                }
-            }
-            (true, true) => {}
+            (false, true) => self.stop_display_link(),
+            (false, false) | (true, true) => {}
         }
     }
 
@@ -3143,7 +3146,7 @@ extern "C" fn window_did_change_occlusion_state(this: &AnyObject, _: Sel, _: *mu
         lock.move_traffic_light();
         lock.start_display_link();
     } else {
-        lock.stop_display_link();
+        lock.sleep_display_link();
     }
     drop(lock);
     // The only visibility source: AppKit posts this for covering, minimizing,
