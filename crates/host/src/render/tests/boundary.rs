@@ -413,3 +413,128 @@ fn a_caret_blink_under_accessibility_redraws_no_row_beside_the_field(
         "a blink redraws only the field's own path"
     );
 }
+
+fn post(key: u64, pending: bool) -> wire::Node {
+    let named = |part: &str| format!("post-{key}-{part}");
+    let mut card = match pending {
+        true => div().w_full().h(px(30.)).opacity(0.5),
+        false => div().w_full().h(px(30.)),
+    };
+    let card = container_with_style(
+        &named("card"),
+        card.style().clone(),
+        [line(&named("text"), "hello")],
+    );
+    let body = container_with_style(&named("body"), div().w_full().style().clone(), [card]);
+    container_with_style(&named("row"), div().w_full().style().clone(), [body])
+}
+
+fn posts(
+    landed: usize,
+    pending: bool,
+    revision: u64,
+    commands: Vec<wire::ListCommand>,
+) -> wire::Node {
+    let mut rows: Vec<wire::Node> = (0..landed as u64).map(|key| post(key, false)).collect();
+    if pending {
+        rows.push(post(landed as u64, true));
+    }
+    let list = wire::Node::List {
+        id: named_id("messages"),
+        path: vec![named_id("desk"), named_id("pane"), named_id("messages")],
+        item_count: rows.len(),
+        alignment: wire::ListAlignment::Bottom,
+        overdraw: 32.,
+        sizing: wire::ListSizingBehavior::Auto,
+        following_tail: true,
+        revision,
+        commands,
+        request_handler: 41,
+        scroll_handler: Some(42),
+        range_start: 0,
+        style: crate::render::test_style(div().w_full().flex_grow(1.).style().clone()),
+        interactivity: Default::default(),
+        children: rows,
+    };
+    let composer = area(
+        "composer",
+        None,
+        "",
+        div().w_full().h(px(40.)).style().clone(),
+    );
+    let pane = container_with_style(
+        "pane",
+        div().size_full().flex().flex_col().style().clone(),
+        [list, composer],
+    );
+    container_with_style("desk", div().size_full().style().clone(), [pane])
+}
+
+#[gpui_kit::test]
+fn a_sent_post_that_lands_in_a_following_list_draws_its_card_again(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let window = cx.open_window(size(px(400.), px(300.)), |_, cx| {
+        DeskWindow(cx.new(|_| ViewTree::new(posts(2, false, 0, Vec::new()))))
+    });
+    let desk = window.root(cx).unwrap();
+    let tree = desk.read_with(cx, |desk, _| desk.0.clone());
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    let draw = |native: &mut gpui_kit::VisualTestContext| {
+        native.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+        });
+        native.run_until_parked();
+    };
+    native.update(|window, cx| {
+        window.activate_window();
+        window.activate_a11y();
+        desk.update(cx, |_, cx| cx.notify());
+    });
+    for _ in 0..3 {
+        draw(&mut native);
+    }
+    let card = |native: &mut gpui_kit::VisualTestContext, key: u64| {
+        let named = named_id(&format!("post-{key}-card"));
+        tree.read_with(native, |tree, cx| {
+            (tree.boundary_renders(cx).into_iter())
+                .find(|(path, _)| path.last() == Some(&named))
+                .map(|(_, renders)| renders)
+        })
+    };
+    for sent in 2..5u64 {
+        let arrived = vec![
+            wire::ListCommand::Splice {
+                start: sent as usize,
+                end: sent as usize,
+                count: 1,
+            },
+            wire::ListCommand::ScrollToEnd,
+        ];
+        let pending = posts(sent as usize, true, sent, arrived.clone());
+        native.update(|_, cx| {
+            tree.update(cx, |tree, cx| {
+                tree.replace_touched(pending, &[], Touched::Whole, cx)
+            })
+        });
+        draw(&mut native);
+        draw(&mut native);
+        let drawn_pending = card(&mut native, sent).expect("the pending post's card is drawn");
+        let at = sent as u32;
+        let landed = Touched::At(vec![vec![0, 0], vec![0, 0, at], vec![0, 0, at, 0, 0]]);
+        let landing = posts(sent as usize + 1, false, sent, arrived);
+        native.update(|_, cx| {
+            tree.update(cx, |tree, cx| {
+                tree.replace_touched(landing, &[], landed, cx)
+            })
+        });
+        draw(&mut native);
+        draw(&mut native);
+        assert!(
+            card(&mut native, sent) > Some(drawn_pending),
+            "post {sent}: its card drew again once it landed"
+        );
+    }
+}

@@ -271,8 +271,11 @@ roster ─► blob ─► ducktape.view ─► compile ─► seat ─► tick �
    and paint until something touches it: a frame's patches (`runtime::Touched`,
    the index paths a patch changed, followed through later patches), a whole
    frame's changed subtrees, a moved style or preorder place, or a host change
-   at a path (`ViewTree::touch`), each notifying the nearest boundary at or
-   above it. What a draw registers (links, claims, composites, pictures,
+   at a path (`ViewTree::touch`). The tree owes a redraw to every boundary at
+   or above a touched path and notifies itself; as its draw reaches an owed
+   boundary, `embed` makes that view miss gpui's cache, and the debt clears
+   only when the boundary draws, so no lost gpui dirty mark keeps a stale
+   paint. What a draw registers (links, claims, composites, pictures,
    sideways scrollers, a portal use) belongs to the part that drew it and
    lives while that part is reused.
 7. **Input back.** Element listeners (`render/interactivity.rs`,

@@ -243,6 +243,7 @@ impl ViewTree {
             }
         }
         self.boundaries.retain(|key, _| places.contains_key(key));
+        self.owed.retain(|key| places.contains_key(key));
         self.owned
             .retain(|key, _| key.is_empty() || places.contains_key(key));
         self.places = places;
@@ -260,63 +261,55 @@ impl ViewTree {
         out
     }
 
-    fn owner_of(&self, path: &[wire::ElementIdWire]) -> Option<&Entity<Boundary>> {
-        (1..=path.len())
-            .rev()
-            .find_map(|len| self.boundaries.get(&path[..len]))
-    }
-
-    pub(super) fn touch(&self, path: &[wire::ElementIdWire], cx: &mut Context<Self>) {
-        match self.owner_of(path) {
-            Some(boundary) => boundary.update(cx, |_, cx| cx.notify()),
-            None => cx.notify(),
+    fn owe(&mut self, path: &[wire::ElementIdWire]) {
+        for len in 1..=path.len() {
+            if self.boundaries.contains_key(&path[..len]) {
+                self.owed.insert(path[..len].to_vec());
+            }
         }
     }
 
-    pub(super) fn touch_all(&self, paths: &[AuthoredPath], cx: &mut Context<Self>) {
-        let owners: HashSet<Entity<Boundary>> = (paths.iter())
-            .filter_map(|path| self.owner_of(path).cloned())
-            .collect();
+    pub(super) fn touch(&mut self, path: &[wire::ElementIdWire], cx: &mut Context<Self>) {
+        self.owe(path);
+        cx.notify();
+    }
+
+    pub(super) fn touch_all(&mut self, paths: &[AuthoredPath], cx: &mut Context<Self>) {
+        for path in paths {
+            self.owe(path);
+        }
         if let Some(view) = self.perf_key.filter(|_| self.send_trace) {
-            let keys: Vec<AuthoredPath> = (owners.iter())
-                .map(|boundary| boundary.read(cx).key.clone())
-                .collect();
             tracing::debug!(
                 target: "ducktape::send_trace",
                 stage = "boundaries_touched",
                 elapsed_us = crate::send_trace::elapsed_us(),
                 ?view,
                 revision = self.trace_revision,
-                ?keys,
+                owed = ?self.owed,
             );
-        }
-        for boundary in owners {
-            boundary.update(cx, |_, cx| cx.notify());
         }
         cx.notify();
     }
 
-    pub(super) fn touch_page(&self, cx: &mut Context<Self>) {
+    pub(super) fn touch_page(&mut self, cx: &mut Context<Self>) {
         match self.page.as_ref().map(|(path, _)| path.clone()) {
             Some(path) => self.touch(&path, cx),
             None => cx.notify(),
         }
     }
 
-    pub(super) fn touch_picture(&self, hash: u64, cx: &mut Context<Self>) {
-        let mut own = false;
-        for (key, owned) in &self.owned {
-            if !owned.pictures.contains(&hash) {
-                continue;
-            }
-            match self.boundaries.get(key) {
-                Some(boundary) => boundary.update(cx, |_, cx| cx.notify()),
-                None => own = true,
-            }
+    pub(super) fn touch_picture(&mut self, hash: u64, cx: &mut Context<Self>) {
+        let owners: Vec<AuthoredPath> = (self.owned.iter())
+            .filter(|(_, owned)| owned.pictures.contains(&hash))
+            .map(|(key, _)| key.clone())
+            .collect();
+        if owners.is_empty() {
+            return;
         }
-        if own {
-            cx.notify();
+        for key in &owners {
+            self.owe(key);
         }
+        cx.notify();
     }
 
     pub(super) fn drawing_id(&self, cx: &Context<Self>) -> EntityId {
@@ -403,6 +396,7 @@ impl ViewTree {
             index,
             unselected,
         };
+        let owed = self.owed.contains(&key);
         let boundary = match self.boundaries.get(&key) {
             Some(boundary) => boundary.clone(),
             None => {
@@ -424,7 +418,7 @@ impl ViewTree {
             boundary.inherited = inherited;
             moved
         });
-        if moved {
+        if moved || owed {
             window.invalidate_view_now(boundary.entity_id());
         }
         Some(boundary.retained().into_any_element())
@@ -440,6 +434,7 @@ impl ViewTree {
         let Some(place) = self.places.get(key) else {
             return div().into_any_element();
         };
+        self.owed.remove(key);
         if let Some(view) = self.perf_key.filter(|_| self.send_trace) {
             tracing::debug!(
                 target: "ducktape::send_trace",
