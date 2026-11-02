@@ -18,5 +18,6 @@
 </dict></array>
 <key>NSCameraUsageDescription</key><string>Ducktape shows your camera in the views you open that use it.</string>
 <key>NSMicrophoneUsageDescription</key><string>Ducktape listens to your microphone in the views you open that use it.</string>
+<key>NSBluetoothAlwaysUsageDescription</key><string>Ducktape uses Bluetooth when a page you open signs in with a passkey from a nearby phone or security key.</string>
 <key>NSLocalNetworkUsageDescription</key><string>Ducktape connects to networks hosted on other devices on your local network.</string>
 </dict></plist>
