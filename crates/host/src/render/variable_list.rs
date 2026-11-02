@@ -53,6 +53,10 @@ impl ViewTree {
         let key = path.clone();
         let scope = native_id(id);
         let zoom = self.text_scale;
+        let (trace, revision) = (
+            self.perf_key.filter(|_| self.send_trace),
+            self.trace_revision,
+        );
         self.sync_list(node);
         let list = self
             .variable_lists
@@ -71,6 +75,21 @@ impl ViewTree {
             }
         }
         list.rows.retain(|index, _| incoming.contains(index));
+        if let Some(view) = trace
+            && !changed.is_empty()
+        {
+            tracing::debug!(
+                target: "ducktape::send_trace",
+                stage = "list_rows_changed",
+                elapsed_us = crate::send_trace::elapsed_us(),
+                ?view,
+                path = ?key,
+                revision,
+                ?changed,
+                range_start = *range_start,
+                rows = children.len(),
+            );
+        }
         #[cfg(test)]
         {
             list.remeasured += changed.len();

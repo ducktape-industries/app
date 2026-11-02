@@ -200,6 +200,7 @@ impl ViewTree {
         styles: &wire::Styles,
         touched: Touched,
     ) -> Vec<AuthoredPath> {
+        let trace = (self.perf_key.filter(|_| self.send_trace)).map(|view| (view, touched.clone()));
         let places = places(root);
         let fresh: &wire::Node = root;
         let redrawn = |key: &AuthoredPath, place: &Place| {
@@ -245,6 +246,17 @@ impl ViewTree {
         self.owned
             .retain(|key, _| key.is_empty() || places.contains_key(key));
         self.places = places;
+        if let Some((view, touched)) = trace {
+            tracing::debug!(
+                target: "ducktape::send_trace",
+                stage = "frame_touched",
+                elapsed_us = crate::send_trace::elapsed_us(),
+                ?view,
+                revision = self.trace_revision,
+                ?touched,
+                authored = ?out,
+            );
+        }
         out
     }
 
@@ -265,6 +277,19 @@ impl ViewTree {
         let owners: HashSet<Entity<Boundary>> = (paths.iter())
             .filter_map(|path| self.owner_of(path).cloned())
             .collect();
+        if let Some(view) = self.perf_key.filter(|_| self.send_trace) {
+            let keys: Vec<AuthoredPath> = (owners.iter())
+                .map(|boundary| boundary.read(cx).key.clone())
+                .collect();
+            tracing::debug!(
+                target: "ducktape::send_trace",
+                stage = "boundaries_touched",
+                elapsed_us = crate::send_trace::elapsed_us(),
+                ?view,
+                revision = self.trace_revision,
+                ?keys,
+            );
+        }
         for boundary in owners {
             boundary.update(cx, |_, cx| cx.notify());
         }
@@ -415,6 +440,16 @@ impl ViewTree {
         let Some(place) = self.places.get(key) else {
             return div().into_any_element();
         };
+        if let Some(view) = self.perf_key.filter(|_| self.send_trace) {
+            tracing::debug!(
+                target: "ducktape::send_trace",
+                stage = "boundary_drawn",
+                elapsed_us = crate::send_trace::elapsed_us(),
+                ?view,
+                revision = self.trace_revision,
+                ?key,
+            );
+        }
         let (index, pre) = (place.index.clone(), place.pre);
         let root = std::mem::replace(&mut self.root, wire::Node::empty());
         let element = match at(&root, &index) {

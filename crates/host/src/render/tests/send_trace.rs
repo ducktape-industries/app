@@ -91,5 +91,8 @@ fn nodes_outside_the_paint_clip_are_not_reported_as_shown(cx: &mut gpui_kit::Tes
         native.update(crate::render::draw_frame);
     });
     assert!(log.contains("node_painted"));
-    assert!(!log.contains("offscreen"));
+    assert!(
+        !log.lines()
+            .any(|line| line.contains("node_painted") && line.contains("offscreen"))
+    );
 }
