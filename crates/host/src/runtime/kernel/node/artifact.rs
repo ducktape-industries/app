@@ -64,6 +64,17 @@ impl Drop for Showing {
     }
 }
 
+fn holds_its_id(id: &abi::BlobId, framed: &[u8]) -> bool {
+    use sha2::Digest as _;
+    match id {
+        abi::BlobId::Sha256(digest) => {
+            let hash: [u8; 32] = sha2::Sha256::digest(framed).into();
+            hash == *digest
+        }
+        abi::BlobId::Sha1(_) => false,
+    }
+}
+
 fn showing(key: ShownKey) -> Showing {
     shown().entry(key.clone()).or_default().pages += 1;
     Showing(key)
@@ -490,6 +501,10 @@ pub async fn read(address: String) -> Read {
             member_read(&asking, (chain.to_string(), zip_path), &member, most).await
         }
         Source::Blob(id) => match node.client.blob(id).await {
+            Ok(Some(framed)) if !holds_its_id(&id, &framed) => said(
+                502,
+                format!("the node answered {address} with another blob"),
+            ),
             Ok(Some(framed)) => {
                 let kind = framed
                     .split(|byte| *byte == b' ')
@@ -1162,6 +1177,16 @@ mod network_tests {
 #[cfg(test)]
 mod reads_tests {
     use super::*;
+
+    #[test]
+    fn a_blob_is_served_only_as_the_bytes_its_id_names() {
+        use sha2::Digest as _;
+        let framed = b"artifact 5\0hello".to_vec();
+        let id = abi::BlobId::Sha256(sha2::Sha256::digest(&framed).into());
+        assert!(holds_its_id(&id, &framed));
+        assert!(!holds_its_id(&id, b"artifact 5\0jello"));
+        assert!(!holds_its_id(&abi::BlobId::Sha1([0; 20]), &framed));
+    }
 
     #[test]
     fn a_link_written_before_a_rename_reads_as_it_did() {
