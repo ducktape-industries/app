@@ -1,4 +1,5 @@
-//! What opens over the console's desk on a scrim: ⌘K's Spotlight
+//! What opens over the console's desk on a scrim, or alone in a dialog
+//! window of its own: ⌘K's Spotlight
 //! (`spotlight.rs`), Settings (`settings.rs`) and "Add a device…"
 //! (`approve.rs`), a cached view of its own over the entities it reads. A
 //! keystroke in Spotlight's field moves `Spotlight` and draws this layer,
@@ -128,6 +129,7 @@ impl OverlayLayer {
                 this.entered(window, cx)
             }),
         ];
+        cx.defer_in(window, |this, window, cx| this.moved(window, cx));
         Self {
             overlays: Observed::new(&own.overlays, cx),
             spotlight: Observed::new(&own.spotlight, cx),
@@ -162,12 +164,13 @@ impl OverlayLayer {
             .windows
             .read(cx)
             .own(self.key)
-            .is_some_and(|own| own.kind == crate::shell::WindowKind::Spotlight);
+            .is_some_and(|own| matches!(own.kind, crate::shell::WindowKind::Dialog(_)));
         if alone {
             return Inset {
                 top: 0.,
                 left: 0.,
                 menus: 0.,
+                alone: true,
             };
         }
         match *self.screen.read(cx).get() == Screen::Desk {
@@ -179,8 +182,14 @@ impl OverlayLayer {
                 top: theme::traffic_lights(window).map_or(0., |_| BAR),
                 left: 0.,
                 menus: 0.,
+                alone: false,
             },
         }
+    }
+
+    #[cfg(test)]
+    pub(in crate::shell) fn field_focused(&self, window: &Window, cx: &gpui_kit::App) -> bool {
+        gpui_kit::Focusable::focus_handle(self.field.read(cx), cx).is_focused(window)
     }
 
     fn stop(&mut self, id: &str, cx: &gpui_kit::App) -> FocusHandle {
@@ -375,6 +384,15 @@ impl Render for OverlayLayer {
 
 const DIALOG_EDGE: f32 = 12.;
 
+pub(in crate::shell) fn dialog_size(overlay: Overlay) -> (f32, f32) {
+    match overlay {
+        Overlay::Spotlight => crate::shell::windows::SPOTLIGHT_SIZE,
+        Overlay::Settings(_) => settings::SIZE,
+        Overlay::Approve | Overlay::Consent(_) => consent::SIZE,
+        Overlay::Network | Overlay::Menu(_) => super::chrome::MENU_SIZE,
+    }
+}
+
 pub(in crate::shell) fn dialog_fit(high: f32, inset: Inset, tall: f32, top: f32) -> (f32, f32) {
     let room = high - inset.top;
     let top = (room - tall - DIALOG_EDGE).clamp(DIALOG_EDGE, top);
@@ -395,9 +413,11 @@ pub(in crate::shell) fn scrim(
 ) -> gpui_kit::AnyElement {
     use crate::a11y::Control as _;
     use gpui_kit::component::FocusTrapElement as _;
+    use gpui_kit::prelude::FluentBuilder as _;
     use gpui_kit::*;
     let id = id.into();
     let backdrop_id = SharedString::from(format!("{id}-backdrop"));
+    let filled = inset.alone && closes != Overlay::Spotlight;
     let overlays = overlays.clone();
     let backdrop = div()
         .id(backdrop_id.clone())
@@ -410,7 +430,7 @@ pub(in crate::shell) fn scrim(
         .bg(ink.bg.opacity(0.6))
         .flex()
         .justify_center()
-        .px(px(DIALOG_EDGE))
+        .when(!filled, |backdrop| backdrop.px(px(DIALOG_EDGE)))
         .on_click(move |_, _, cx| {
             overlays.update(cx, |overlays, cx| overlays.close(closes, cx));
         });
@@ -422,9 +442,9 @@ pub(in crate::shell) fn scrim(
         .flex_col()
         .bg(ink.bg)
         .text_color(ink.ink)
-        .border(px(1.5))
-        .border_color(ink.ink)
-        .shadow_lg();
+        .when(!filled, |card| {
+            card.border(px(1.5)).border_color(ink.ink).shadow_lg()
+        });
     backdrop
         .child(dress(crate::a11y::modal(card)))
         .focus_trap(backdrop_id, modal)

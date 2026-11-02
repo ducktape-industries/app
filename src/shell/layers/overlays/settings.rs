@@ -27,6 +27,8 @@ const TALL: f32 = 680.;
 const HANG: f32 = 74.;
 const STRIP: f32 = 34.;
 
+pub(super) const SIZE: (f32, f32) = (WIDE, TALL - STRIP);
+
 #[derive(Default)]
 pub(super) struct Moved {
     by: (f32, f32),
@@ -318,8 +320,10 @@ impl OverlayLayer {
             &self.modal,
             inset,
             &ink,
-            |card| {
-                card.mt(px(top))
+            |card| match inset.alone {
+                true => card.size_full().child(body).into_any_element(),
+                false => card
+                    .mt(px(top))
                     .w(px(WIDE))
                     .h(px(TALL))
                     .max_w_full()
@@ -329,7 +333,7 @@ impl OverlayLayer {
                     .top(px(by.1))
                     .child(title)
                     .child(body)
-                    .into_any_element()
+                    .into_any_element(),
             },
         )
     }

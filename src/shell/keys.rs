@@ -279,6 +279,31 @@ impl WindowRoot {
         context
     }
 
+    fn another_window(&self, cx: &mut Context<Self>) {
+        let desk = self.desk.read(cx).get();
+        let program = desk
+            .panes
+            .get(desk.focused)
+            .map(|pane| pane.program)
+            .filter(|program| *program != layout::EMPTY);
+        let windows = self.app.windows.clone();
+        cx.defer(move |cx| {
+            windows.update(cx, |windows, cx| match program {
+                Some(program) => windows.open_another(program, cx),
+                None => windows.show_spotlight(cx),
+            })
+        });
+    }
+
+    fn cycle(&mut self, forward: bool, window: &mut gpui_kit::Window, cx: &mut Context<Self>) {
+        if self.app.windows.read(cx).headless() {
+            let (windows, key) = (self.app.windows.clone(), self.key);
+            cx.defer(move |cx| windows.update(cx, |windows, cx| windows.cycle(key, forward, cx)));
+        } else {
+            self.pane_message(PaneMessage::Cycle { forward }, window, cx);
+        }
+    }
+
     pub(super) fn on_keys(
         &self,
         root: gpui_kit::Stateful<gpui_kit::Div>,
@@ -293,7 +318,10 @@ impl WindowRoot {
                 },
             ))
             .on_action(cx.listener(|this, _: &NewWindow, window, cx| {
-                this.pane_message(PaneMessage::Split(layout::EMPTY), window, cx)
+                match this.app.windows.read(cx).headless() {
+                    true => this.another_window(cx),
+                    false => this.pane_message(PaneMessage::Split(layout::EMPTY), window, cx),
+                }
             }))
             .on_action(cx.listener(|this, _: &FillPane, window, cx| this.fill_pane(window, cx)))
             .on_action(cx.listener(|this, _: &HoldPane, _, cx| this.hold_pane(cx)))
@@ -317,18 +345,23 @@ impl WindowRoot {
                     .windows
                     .update(cx, |windows, cx| windows.toggle_on_top(key, cx));
             }))
-            .on_action(cx.listener(|this, _: &CycleForward, window, cx| {
-                this.pane_message(PaneMessage::Cycle { forward: true }, window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &CycleBack, window, cx| {
-                this.pane_message(PaneMessage::Cycle { forward: false }, window, cx)
-            }))
+            .on_action(
+                cx.listener(|this, _: &CycleForward, window, cx| this.cycle(true, window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &CycleBack, window, cx| this.cycle(false, window, cx)))
             .on_action(
                 cx.listener(|this, FocusPane(index): &FocusPane, window, cx| {
                     this.pane_message(PaneMessage::Focus(*index), window, cx)
                 }),
             )
             .on_action(cx.listener(|this, _: &ToggleSpotlight, _, cx| {
+                if this.app.windows.read(cx).headless() {
+                    let windows = this.app.windows.clone();
+                    cx.defer(move |cx| {
+                        windows.update(cx, |windows, cx| windows.show_spotlight(cx))
+                    });
+                    return;
+                }
                 let windows = this.app.windows.read(cx);
                 let Some(own) = windows.console().and_then(|key| windows.own(key)) else {
                     return;

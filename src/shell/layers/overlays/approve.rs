@@ -95,6 +95,7 @@ impl OverlayLayer {
                 &ink,
             )
         };
+        let inset = self.inset(window, cx);
         scrim(
             "approve",
             Role::Dialog,
@@ -102,14 +103,14 @@ impl OverlayLayer {
             Overlay::Approve,
             self.overlays.entity(),
             &self.modal,
-            self.inset(window, cx),
+            inset,
             &ink,
             |card| {
-                card.mt(px(84.))
-                    .w(px(440.))
-                    .max_w_full()
-                    .self_start()
-                    .gap(px(18.))
+                let card = match inset.alone {
+                    true => card.size_full(),
+                    false => card.mt(px(84.)).w(px(440.)).max_w_full().self_start(),
+                };
+                card.gap(px(18.))
                     .p(px(24.))
                     .child(tag("approve-title", "Add a device", &ink))
                     .child(ink::note("approve-instruction", said, ink.muted))

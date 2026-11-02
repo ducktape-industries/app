@@ -92,7 +92,7 @@ pub(crate) use crate::runtime::WindowKey;
 pub(crate) enum WindowKind {
     Console,
     View { program: &'static str },
-    Spotlight,
+    Dialog(crate::shell::entities::Overlay),
 }
 
 pub(crate) fn chord_label(key: &str) -> String {

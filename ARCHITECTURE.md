@@ -632,11 +632,19 @@ draws nothing.
   `Windows::settle_console` pops each of its panes to a window of its own
   and closes it, `open_seat` opens every program in its own window,
   `Windows::show_spotlight` opens the launcher as a window of its own
-  (`WindowKind::Spotlight`: a popup on macOS, an undecorated normal window
-  on Linux, gone when it closes or loses focus; its rows
+  (`WindowKind::Dialog(Spotlight)`: a popup on macOS, an undecorated
+  normal window on Linux, gone when it closes or loses focus; its rows
   lead with the open windows, `Spot::Raise`, and ⌘↵ on a program opens
-  another window of it, `Windows::open_another`), a consent ask raises a
-  console to ask in (`sync_consent`), the app outlives its last window
+  another window of it, `Windows::open_another`). Nothing brings the
+  console back on the desk: Settings, Account, Notifications, "Add a
+  device…" and each consent ask open in a dialog window of their own
+  (`Windows::in_dialog`, `WindowKind::Dialog`: one per dialog, drawn
+  alone, gone when its dialog closes; a dialog opened from one moves to
+  its own, and one the OS closes refuses its ask), a banner or a later
+  launch brings no console forward (a launch with no link opens the
+  launcher), ⌘N opens another window of the program in front, ⌘` steps
+  through the app's windows (`Windows::cycle`), the app outlives its last
+  window
   (`QuitMode::Explicit` while headless), and
   `native::dock` keeps a Dock icon only while a window is open.
 - **Layers.** `layers::WindowRoot` (`layers/root.rs`, one thin uncached

@@ -33,7 +33,7 @@ pub(super) use launcher::{LAUNCHER_SIZE, LauncherLayer};
 pub(super) use memory_pane::MemoryPane;
 #[cfg(any(test, feature = "ax-door"))]
 pub(crate) use overlays::Kept;
-pub(super) use overlays::OverlayLayer;
+pub(super) use overlays::{OverlayLayer, dialog_size};
 #[cfg(test)]
 pub(super) use panes::{BORDER, FILL_STRIP};
 pub(super) use panes::{PaneLayer, PaneView, TITLE, view_body};

@@ -14,7 +14,7 @@
 //! window answers (`keys.rs`), the pane messages the layers send through
 //! it (`panes.rs`, `pane_hold.rs`), and the switch timer.
 
-use super::super::entities::{Desk, Entities, Observed, Overlays, Prefs, Screen, Slice};
+use super::super::entities::{Desk, Entities, Observed, Overlay, Overlays, Prefs, Screen, Slice};
 use super::super::guide::Ring;
 use super::super::{WindowKey, WindowKind, ink, layout, theme};
 use super::{
@@ -89,7 +89,9 @@ impl WindowRoot {
         let ring = app.guide.read(cx).ring().clone();
         let (desk, overlays) = (own.desk.clone(), own.overlays.clone());
         let console = kind == WindowKind::Console;
-        let chrome = console.then(|| {
+        let alone = matches!(kind, WindowKind::Dialog(_));
+        let menus = console || matches!(kind, WindowKind::Dialog(Overlay::Menu(_)));
+        let chrome = menus.then(|| {
             let (app, this) = (app.clone(), cx.weak_entity());
             cx.new(|cx| Chrome::new(app, key, &own, this, window, cx))
         });
@@ -97,8 +99,7 @@ impl WindowRoot {
         // the dialogs open in the window the app names its console: the
         // console itself, or a `--live` view's window with no bar to hang
         // a menu from
-        let dialogs =
-            console || kind == WindowKind::Spotlight || app.windows.read(cx).console() == Some(key);
+        let dialogs = console || alone || app.windows.read(cx).console() == Some(key);
         let overlay_layer = dialogs.then(|| {
             let (app, menu) = (
                 app.clone(),
@@ -271,8 +272,13 @@ impl Render for WindowRoot {
             deferred(AnyView::from(layer_view).cached(layer())).with_priority(HOST_BAND)
         });
         let content = match (launcher, &self.launcher) {
-            _ if self.kind == WindowKind::Spotlight => div()
+            _ if matches!(self.kind, WindowKind::Dialog(_)) => div()
                 .size_full()
+                .children(
+                    self.chrome
+                        .clone()
+                        .map(|chrome| AnyView::from(chrome).cached(layer())),
+                )
                 .children(overlays)
                 .child(toast)
                 .into_any_element(),

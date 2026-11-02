@@ -1884,10 +1884,139 @@ fn headless_spotlight_is_a_window_of_its_own_that_goes_once_closed(cx: &mut Test
         overlays.read_with(cx, |it, _| *it.get()),
         Some(Overlay::Spotlight)
     );
+    let (view, handle) = app.windows.read_with(cx, |windows, _| {
+        (
+            windows.views()[&spotlight].clone(),
+            windows.handles()[&spotlight],
+        )
+    });
+    let focused = cx
+        .update_window(handle, |_, window, cx| {
+            let root = view.upgrade().expect("its root");
+            let layer = root.read(cx).overlay_layer.clone().expect("its dialogs");
+            layer.read(cx).field_focused(window, cx)
+        })
+        .unwrap();
+    assert!(focused, "the launcher's field was not focused as it opened");
     overlays.update(cx, |it, cx| it.close(Overlay::Spotlight, cx));
     cx.run_until_parked();
     assert_eq!(keys(cx), before, "the closed Spotlight's window stayed");
     app.prefs.update(cx, |prefs, cx| {
         prefs.set_layout(crate::backend::Layout::MenuBar, cx)
     });
+}
+
+#[gpui_kit::test]
+fn headless_opens_each_dialog_in_a_window_of_its_own_and_never_the_console(
+    cx: &mut TestAppContext,
+) {
+    use super::{Popover, SettingsPage};
+    let (app, _) = console(cx);
+    app.screen
+        .update(cx, |screen, cx| screen.set(super::Screen::Desk, cx));
+    app.prefs.update(cx, |prefs, cx| {
+        prefs.set_layout(crate::backend::Layout::Headless, cx)
+    });
+    cx.run_until_parked();
+    let dialogs = |cx: &TestAppContext| {
+        app.windows.read_with(cx, |windows, cx| {
+            let mut open: Vec<(WindowKey, Option<Overlay>)> = windows
+                .by_window()
+                .iter()
+                .filter(|(_, own)| matches!(own.kind, WindowKind::Dialog(_)))
+                .map(|(key, own)| (*key, *own.overlays.read(cx).get()))
+                .collect();
+            open.sort_by_key(|(_, overlay)| format!("{overlay:?}"));
+            open
+        })
+    };
+    let shown = |cx: &TestAppContext| -> Vec<Option<Overlay>> {
+        dialogs(cx)
+            .into_iter()
+            .map(|(_, overlay)| overlay)
+            .collect()
+    };
+    let console_left =
+        |cx: &TestAppContext| app.windows.read_with(cx, |windows, _| windows.console());
+    app.windows.update(cx, |windows, cx| {
+        windows.open_settings(Some(SettingsPage::Updates), cx);
+        windows.show_account(cx);
+        windows.show_notifications(cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(console_left(cx), None, "a dialog brought the console back");
+    assert_eq!(
+        shown(cx),
+        [
+            Some(Overlay::Menu(Popover::Account)),
+            Some(Overlay::Menu(Popover::Notifications)),
+            Some(Overlay::Settings(SettingsPage::Updates)),
+        ]
+    );
+    let bell = dialogs(cx)[1].0;
+    let bell_overlays = app
+        .windows
+        .read_with(cx, |windows, _| windows.own(bell).unwrap().overlays.clone());
+    bell_overlays.update(cx, |it, cx| {
+        it.open(Overlay::Settings(SettingsPage::Notifications), cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        shown(cx),
+        [
+            Some(Overlay::Menu(Popover::Account)),
+            Some(Overlay::Settings(SettingsPage::Notifications)),
+        ],
+        "Settings opened from the bell's window did not move to Settings' own"
+    );
+    let settings = dialogs(cx)[1].0;
+    let settings_overlays = app.windows.read_with(cx, |windows, _| {
+        windows.own(settings).unwrap().overlays.clone()
+    });
+    settings_overlays.update(cx, |it, cx| {
+        it.close(Overlay::Settings(SettingsPage::Notifications), cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        shown(cx),
+        [Some(Overlay::Menu(Popover::Account))],
+        "a closed dialog's window stayed"
+    );
+    app.windows
+        .update(cx, |windows, cx| windows.open_settings(None, cx));
+    cx.run_until_parked();
+    assert_eq!(
+        shown(cx),
+        [
+            Some(Overlay::Menu(Popover::Account)),
+            Some(Overlay::Settings(SettingsPage::Notifications)),
+        ],
+        "Settings forgot the page it was left on"
+    );
+    app.windows
+        .update(cx, |windows, cx| windows.show_add_device(cx));
+    cx.run_until_parked();
+    assert!(shown(cx).contains(&Some(Overlay::Approve)));
+    app.account
+        .update(cx, |_, cx| cx.emit(super::AccountEvent::Approved));
+    cx.run_until_parked();
+    assert!(
+        !shown(cx).contains(&Some(Overlay::Approve)),
+        "the approved device's window stayed"
+    );
+    assert_eq!(console_left(cx), None, "a dialog brought the console back");
+    app.prefs.update(cx, |prefs, cx| {
+        prefs.set_layout(crate::backend::Layout::MenuBar, cx)
+    });
+}
+
+#[test]
+fn the_window_cycle_steps_round_the_open_windows() {
+    let next = super::windows::next_window;
+    let order = [WindowKey(1), WindowKey(2), WindowKey(3)];
+    assert_eq!(next(&order, WindowKey(3), true), Some(WindowKey(1)));
+    assert_eq!(next(&order, WindowKey(2), true), Some(WindowKey(3)));
+    assert_eq!(next(&order, WindowKey(1), false), Some(WindowKey(3)));
+    assert_eq!(next(&order[..1], WindowKey(1), true), None);
+    assert_eq!(next(&order, WindowKey(9), true), None);
 }

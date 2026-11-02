@@ -12,6 +12,8 @@ use gpui_kit::*;
 /// hangs in a short window (`dialog_fit`).
 const TALL: f32 = 360.;
 
+pub(super) const SIZE: (f32, f32) = (440., TALL);
+
 impl OverlayLayer {
     /// The card for ask `ask`: its title (a change to the person's account
     /// or to the network), what the view asks, the thing it names on a
@@ -99,12 +101,8 @@ impl OverlayLayer {
         });
         let title = words.title;
         let focus = self.card.clone();
-        let (top, tall) = dialog_fit(
-            f32::from(window.viewport_size().height),
-            self.inset(window, cx),
-            TALL,
-            84.,
-        );
+        let inset = self.inset(window, cx);
+        let (top, tall) = dialog_fit(f32::from(window.viewport_size().height), inset, TALL, 84.);
         scrim(
             format!("consent-{ask}"),
             Role::Dialog,
@@ -112,16 +110,20 @@ impl OverlayLayer {
             Overlay::Consent(ask),
             self.overlays.entity(),
             &self.modal,
-            self.inset(window, cx),
+            inset,
             &ink,
             |card| {
-                card.track_focus(&focus)
-                    .mt(px(top))
-                    .max_h(px(tall))
-                    .w(px(440.))
-                    .max_w_full()
-                    .self_start()
-                    .gap(px(18.))
+                let card = card.track_focus(&focus);
+                let card = match inset.alone {
+                    true => card.size_full(),
+                    false => card
+                        .mt(px(top))
+                        .max_h(px(tall))
+                        .w(px(SIZE.0))
+                        .max_w_full()
+                        .self_start(),
+                };
+                card.gap(px(18.))
                     .p(px(24.))
                     .child(tag("consent-title", title, &ink))
                     .child(instruction)

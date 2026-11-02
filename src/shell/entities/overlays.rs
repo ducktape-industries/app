@@ -1,6 +1,7 @@
 //! What is open over one window's desk, and the words for it: the dialogs
 //! on a scrim (Spotlight, Settings, Approve), the network switcher and the
-//! bar's menus. Only the console's opens anything; a pop-out's stays shut.
+//! bar's menus. Only the console's and a dialog window's open anything; a
+//! pop-out's stays shut.
 //! Its methods are the one writer; it closes itself when the network is
 //! left (its `Session` observer).
 use super::{Session, SessionState};
@@ -14,6 +15,34 @@ pub(crate) enum Overlay {
     Settings(SettingsPage),
     Network,
     Menu(Popover),
+}
+
+impl Overlay {
+    pub(crate) fn sort(self) -> Self {
+        match self {
+            Self::Settings(_) => Self::Settings(SettingsPage::default()),
+            Self::Consent(_) => Self::Consent(0),
+            other => other,
+        }
+    }
+
+    pub(crate) fn alone(self) -> bool {
+        !matches!(
+            self,
+            Self::Network | Self::Menu(Popover::Node | Popover::Group(_))
+        )
+    }
+
+    pub(crate) fn title(self) -> &'static str {
+        match self {
+            Self::Settings(_) => "Settings",
+            Self::Approve => "Add a device",
+            Self::Consent(_) => "Confirm",
+            Self::Menu(Popover::Account) => "Account",
+            Self::Menu(Popover::Notifications) => "Notifications",
+            _ => "Ducktape",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

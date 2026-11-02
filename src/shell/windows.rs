@@ -34,7 +34,10 @@ pub(in crate::shell) const SPOTLIGHT_SIZE: (f32, f32) = (624., 514.);
 pub(in crate::shell) fn min_size(kind: super::WindowKind) -> Size<Pixels> {
     match kind {
         super::WindowKind::Console => size(px(720.), px(480.)),
-        super::WindowKind::Spotlight => size(px(SPOTLIGHT_SIZE.0), px(SPOTLIGHT_SIZE.1)),
+        super::WindowKind::Dialog(overlay) => {
+            let (wide, tall) = super::layers::dialog_size(overlay);
+            size(px(wide), px(tall))
+        }
         super::WindowKind::View { program } => size(px(popout_min(program, None)), px(POPOUT_MIN)),
     }
 }
@@ -213,7 +216,7 @@ pub(in crate::shell) fn activate(
 pub(in crate::shell) fn traffic_lights(kind: super::WindowKind) -> Point<Pixels> {
     let bar = match kind {
         super::WindowKind::Console => super::layers::BAR,
-        super::WindowKind::View { .. } | super::WindowKind::Spotlight => super::layers::TITLE - 1.,
+        super::WindowKind::View { .. } | super::WindowKind::Dialog(_) => super::layers::TITLE - 1.,
     };
     point(px(11.), px((bar - 14.) / 2.))
 }

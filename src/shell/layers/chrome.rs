@@ -37,6 +37,8 @@ mod menus;
 mod sidebar;
 
 pub(in crate::shell) const BAR: f32 = 36.;
+
+pub(in crate::shell) const MENU_SIZE: (f32, f32) = (400., 560.);
 pub(in crate::shell) const SIDEBAR: f32 = 220.;
 const SIDEBAR_FOOTER_HEIGHT: f32 = 40.;
 
@@ -45,6 +47,7 @@ pub(in crate::shell) struct Inset {
     pub(in crate::shell) top: f32,
     pub(in crate::shell) left: f32,
     pub(in crate::shell) menus: f32,
+    pub(in crate::shell) alone: bool,
 }
 
 pub(in crate::shell) fn sidebar_width(prefs: &Prefs, window: &Window) -> f32 {
@@ -64,11 +67,13 @@ pub(in crate::shell) fn chrome_inset(layout: crate::backend::Layout, sidebar: f3
             top: BAR,
             left: 0.,
             menus: BAR,
+            alone: false,
         },
         crate::backend::Layout::Sidebar => Inset {
             top: 0.,
             left: sidebar,
             menus: SIDEBAR_FOOTER_HEIGHT,
+            alone: false,
         },
     }
 }
@@ -295,6 +300,13 @@ impl Chrome {
         chrome_inset(prefs.layout_or_default(), sidebar_width(prefs, window))
     }
 
+    fn alone(&self, cx: &App) -> bool {
+        self.windows
+            .read(cx)
+            .own(self.key)
+            .is_some_and(|own| matches!(own.kind, crate::shell::WindowKind::Dialog(_)))
+    }
+
     fn menu_room(&self, window: &Window, cx: &App) -> f32 {
         let clear = match self.prefs.read(cx).get().layout_or_default() {
             crate::backend::Layout::MenuBar | crate::backend::Layout::Headless => 8.,
@@ -431,6 +443,26 @@ impl Chrome {
             Popover::Notifications => ("notifications", "Notifications"),
             Popover::Group(group) => ("group-menu", group),
         };
+        if self.alone(cx) {
+            return div()
+                .id(id)
+                .control(Role::Dialog, name)
+                .track_focus(&self.menu)
+                .size_full()
+                .flex()
+                .flex_col()
+                .bg(ink.bg)
+                .text_color(ink.ink)
+                .child(
+                    div()
+                        .id(SharedString::from(format!("{id}-body")))
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .child(body),
+                )
+                .into_any_element();
+        }
         let room = self.menu_room(window, cx);
         let body = div()
             .id(SharedString::from(format!("{id}-body")))
@@ -815,6 +847,14 @@ impl Chrome {
 impl Render for Chrome {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::perf::count(crate::perf::Key::Window(self.key), "renders.chrome", 1);
+        if self.alone(cx) {
+            let ink = Ink::of(self.prefs.read(cx).get().dark());
+            return match *self.overlays.read(cx).get() {
+                Some(Overlay::Menu(Popover::Account)) => self.account_menu(&ink, window, cx),
+                Some(Overlay::Menu(Popover::Notifications)) => self.bell_menu(&ink, window, cx),
+                _ => div().into_any_element(),
+            };
+        }
         let bar = {
             let (session, account, prefs, front, popped) = (
                 self.session.read(cx).get(),

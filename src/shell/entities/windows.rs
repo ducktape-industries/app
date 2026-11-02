@@ -119,6 +119,7 @@ pub(crate) struct Windows {
     asked: Option<Size<Pixels>>,
     compositor_sizes: bool,
     guide: Entity<crate::shell::guide::Guiding>,
+    settings_page: SettingsPage,
 }
 
 /// A window a view floated its pane into: the program, whose next float
@@ -144,6 +145,20 @@ fn quit_mode(layout: crate::backend::Layout) -> gpui_kit::QuitMode {
         crate::backend::Layout::Headless => gpui_kit::QuitMode::Explicit,
         _ => gpui_kit::QuitMode::Default,
     }
+}
+
+pub(super) fn next_window(
+    order: &[WindowKey],
+    from: WindowKey,
+    forward: bool,
+) -> Option<WindowKey> {
+    let at = order.iter().position(|key| *key == from)?;
+    let step = match forward {
+        true => 1,
+        false => order.len() - 1,
+    };
+    let next = order[(at + step) % order.len()];
+    (next != from).then_some(next)
 }
 
 impl Windows {
@@ -207,6 +222,7 @@ impl Windows {
             hidden: BTreeSet::new(),
             asked: None,
             compositor_sizes: windows::compositor_sizes(cx),
+            settings_page: SettingsPage::default(),
             guide: {
                 let windows = cx.weak_entity();
                 cx.new(|cx| crate::shell::guide::Guiding::new(windows, cx))
@@ -284,7 +300,7 @@ impl Windows {
                 cx.defer(move |cx| guide.update(cx, |guide, cx| guide.open(cx)));
             }
             AccountEvent::Approved => {
-                if let Some(own) = self.console_own() {
+                for own in self.by_window.values() {
                     own.overlays
                         .update(cx, |overlays, cx| overlays.close(Overlay::Approve, cx));
                 }
@@ -322,9 +338,58 @@ impl Windows {
         self.layout == crate::backend::Layout::Headless
     }
 
+    fn headless_desk(&self) -> bool {
+        self.headless() && !self.launcher
+    }
+
+    fn in_dialog(&mut self, overlay: Overlay, cx: &mut Context<Self>) -> WindowKey {
+        let kind = WindowKind::Dialog(overlay.sort());
+        let open = self
+            .by_window
+            .iter()
+            .find_map(|(key, own)| (own.kind == kind).then_some(*key));
+        let key = match open {
+            Some(key) => {
+                self.raise(key, cx);
+                key
+            }
+            None => self.open(kind, None, None, cx),
+        };
+        self.by_window[&key]
+            .overlays
+            .update(cx, |overlays, cx| overlays.open(overlay, cx));
+        key
+    }
+
+    fn consent_window(&mut self, front: Option<u64>, cx: &mut Context<Self>) -> Option<WindowKey> {
+        let kind = WindowKind::Dialog(Overlay::Consent(0));
+        let open = self
+            .by_window
+            .iter()
+            .find_map(|(key, own)| (own.kind == kind).then_some(*key));
+        match (open, front) {
+            (Some(key), _) => Some(key),
+            (None, Some(front)) => Some(self.in_dialog(Overlay::Consent(front), cx)),
+            (None, None) => None,
+        }
+    }
+
+    pub(crate) fn cycle(&mut self, from: WindowKey, forward: bool, cx: &mut Context<Self>) {
+        let order: Vec<WindowKey> = self
+            .by_window
+            .iter()
+            .filter(|(key, own)| {
+                self.handles.contains_key(key) && !matches!(own.kind, WindowKind::Dialog(_))
+            })
+            .map(|(key, _)| *key)
+            .collect();
+        if let Some(next) = next_window(&order, from, forward) {
+            self.raise(next, cx);
+        }
+    }
+
     fn settle_console(&mut self, cx: &mut Context<Self>) {
-        let on_the_desk = self.headless() && !self.launcher;
-        if !on_the_desk {
+        if !self.headless_desk() {
             return;
         }
         let Some(console) = self.console else {
@@ -346,11 +411,15 @@ impl Windows {
         let Some(own) = self.by_window.get(&console) else {
             return;
         };
-        let showing = own.overlays.read(cx).get().is_some();
-        let holding = !own.desk.read(cx).get().panes.is_empty();
-        let empty = !showing && !holding;
-        if empty {
-            self.remove(console, cx);
+        if !own.desk.read(cx).get().panes.is_empty() {
+            return;
+        }
+        let showing = (*own.overlays.read(cx).get()).filter(|open| open.alone());
+        self.remove(console, cx);
+        match showing {
+            Some(Overlay::Consent(_)) => self.sync_consent(cx),
+            Some(open) => drop(self.in_dialog(open, cx)),
+            None => {}
         }
     }
 
@@ -560,6 +629,7 @@ impl Windows {
                 }
                 this.keep(cx);
             }));
+        let dialog = matches!(kind, WindowKind::Dialog(_));
         let (desk, account) = (own.desk.clone(), net.account.clone());
         let mut was = None;
         self.subscriptions
@@ -578,7 +648,7 @@ impl Windows {
                 }
                 // a view's ask waits its turn behind whatever the person has
                 // open (`sync_consent`): the desk clear, the front ask shows
-                if open.is_none() {
+                if open.is_none() && !dialog {
                     let front = crate::runtime::consent::front().map(|(id, _)| id);
                     overlays.update(cx, |overlays, cx| overlays.follow_consent(front, cx));
                 }
@@ -589,8 +659,15 @@ impl Windows {
                 if console_cleared {
                     this.settle_console(cx);
                 }
-                let spotlight_closed = open.is_none() && kind == WindowKind::Spotlight;
-                if spotlight_closed {
+                if let Some(Overlay::Settings(page)) = open {
+                    this.settings_page = page;
+                }
+                let foreign = open.filter(|open| dialog && WindowKind::Dialog(open.sort()) != kind);
+                if let Some(foreign) = foreign {
+                    this.remove(key, cx);
+                    this.in_dialog(foreign, cx);
+                }
+                if open.is_none() && dialog {
                     this.remove(key, cx);
                 }
             }));
@@ -616,7 +693,8 @@ impl Windows {
             .get(&key)
             .map_or_else(|| self.home.clone(), |own| own.net.clone());
         let title = match kind {
-            WindowKind::Console | WindowKind::Spotlight => "Ducktape".to_owned(),
+            WindowKind::Console => "Ducktape".to_owned(),
+            WindowKind::Dialog(overlay) => overlay.title().to_owned(),
             WindowKind::View { program } => {
                 crate::shell::panes::label(net.rail.read(cx).rows(), program)
             }
@@ -630,21 +708,23 @@ impl Windows {
             WindowKind::Console | WindowKind::View { .. } => {
                 size(px(windows::WINDOW_SIZE.0), px(windows::WINDOW_SIZE.1))
             }
-            WindowKind::Spotlight => {
-                size(px(windows::SPOTLIGHT_SIZE.0), px(windows::SPOTLIGHT_SIZE.1))
+            WindowKind::Dialog(overlay) => {
+                let (wide, tall) = layers::dialog_size(overlay);
+                size(px(wide), px(tall))
             }
         };
-        let spotlight = kind == WindowKind::Spotlight;
+        let spotlight = kind == WindowKind::Dialog(Overlay::Spotlight);
+        let dialog = matches!(kind, WindowKind::Dialog(_));
         let options = WindowOptions {
             window_bounds: Some(
                 at.unwrap_or_else(|| WindowBounds::Windowed(Bounds::centered(None, extent, cx))),
             ),
             titlebar: (!spotlight).then(|| TitlebarOptions {
                 title: Some(title.into()),
-                appears_transparent: cfg!(target_os = "macos"),
+                appears_transparent: cfg!(target_os = "macos") && !dialog,
                 traffic_light_position: Some(windows::traffic_lights(kind)),
             }),
-            is_resizable: !spotlight,
+            is_resizable: !dialog,
             // a pop-out goes down to its view's minimum, as it stands when
             // the window opens (there is no setting it later), a float to
             // its own
@@ -812,7 +892,7 @@ impl Windows {
             && self
                 .by_window
                 .get(&key)
-                .is_some_and(|own| own.kind == WindowKind::Spotlight);
+                .is_some_and(|own| own.kind == WindowKind::Dialog(Overlay::Spotlight));
         if spotlight_left {
             self.remove(key, cx);
         }
@@ -962,6 +1042,11 @@ impl Windows {
     /// left. The launcher's screens draw it too, so it opens before any
     /// network is joined.
     pub(crate) fn open_settings(&mut self, page: Option<SettingsPage>, cx: &mut Context<Self>) {
+        if self.headless_desk() {
+            let page = page.unwrap_or(self.settings_page);
+            self.in_dialog(Overlay::Settings(page), cx);
+            return;
+        }
         self.raise_console(cx);
         if let Some(own) = self.console_own() {
             own.overlays.update(cx, |overlays, cx| match page {
@@ -974,6 +1059,10 @@ impl Windows {
     /// The reader's account (`host.show`): the console bar's account menu,
     /// over the console, raised.
     pub(crate) fn show_account(&mut self, cx: &mut Context<Self>) {
+        if self.headless_desk() {
+            self.in_dialog(Overlay::Menu(super::Popover::Account), cx);
+            return;
+        }
         self.raise_console(cx);
         if let Some(own) = self.console_own() {
             own.overlays.update(cx, |overlays, cx| {
@@ -983,6 +1072,11 @@ impl Windows {
     }
 
     pub(crate) fn show_add_device(&mut self, cx: &mut Context<Self>) {
+        if self.headless_desk() {
+            self.in_dialog(Overlay::Approve, cx);
+            let account = self.home.account.clone();
+            return account.update(cx, |account, cx| account.approve_open(cx));
+        }
         self.raise_console(cx);
         if let Some(own) = self.console_own() {
             let (overlays, account) = (own.overlays.clone(), own.net.account.clone());
@@ -1003,22 +1097,9 @@ impl Windows {
             .collect()
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn show_spotlight(&mut self, cx: &mut Context<Self>) {
         if self.headless() {
-            let open = self
-                .by_window
-                .iter()
-                .find_map(|(key, own)| (own.kind == WindowKind::Spotlight).then_some(*key));
-            match open {
-                Some(key) => self.raise(key, cx),
-                None => {
-                    let key = self.open(WindowKind::Spotlight, None, None, cx);
-                    self.by_window[&key]
-                        .overlays
-                        .update(cx, |overlays, cx| overlays.open(Overlay::Spotlight, cx));
-                }
-            }
+            self.in_dialog(Overlay::Spotlight, cx);
             return;
         }
         self.raise_console(cx);
@@ -1030,6 +1111,10 @@ impl Windows {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn show_notifications(&mut self, cx: &mut Context<Self>) {
+        if self.headless_desk() {
+            self.in_dialog(Overlay::Menu(super::Popover::Notifications), cx);
+            return;
+        }
         self.raise_console(cx);
         if let Some(own) = self.console_own() {
             own.overlays.update(cx, |overlays, cx| {
@@ -1056,15 +1141,14 @@ impl Windows {
     /// it under a press meant for that. It opens over a bare desk, or once
     /// the open dialog closes (`make_own`'s observer).
     pub(crate) fn sync_consent(&mut self, cx: &mut Context<Self>) {
-        let asking = crate::runtime::consent::front().is_some();
-        let ask_where = asking && self.headless() && !self.launcher && self.console.is_none();
-        if ask_where {
-            self.raise_console(cx);
-        }
-        let Some(own) = self.console_own() else {
+        let front = crate::runtime::consent::front().map(|(id, _)| id);
+        let host = match self.headless_desk() {
+            true => self.consent_window(front, cx),
+            false => self.console,
+        };
+        let Some(own) = host.and_then(|key| self.by_window.get(&key)) else {
             return crate::runtime::consent::refuse_all();
         };
-        let front = crate::runtime::consent::front().map(|(id, _)| id);
         own.overlays
             .update(cx, |overlays, cx| overlays.follow_consent(front, cx));
     }
@@ -1104,6 +1188,20 @@ impl Windows {
 
     fn closed(&mut self, key: WindowKey, cx: &mut Context<Self>) {
         let _timed = timed();
+        let left = self.by_window.get(&key).and_then(|own| {
+            let open = (*own.overlays.read(cx).get())?;
+            (own.kind == WindowKind::Dialog(open.sort())).then_some(open)
+        });
+        match left {
+            Some(Overlay::Consent(asked)) => {
+                crate::runtime::consent::answer(asked, false);
+            }
+            Some(Overlay::Approve) => {
+                let account = self.home.account.clone();
+                account.update(cx, |account, cx| account.approve_closed(cx));
+            }
+            _ => {}
+        }
         self.handles.remove(&key);
         self.views.remove(&key);
         self.by_window.remove(&key);
@@ -1681,6 +1779,10 @@ impl Windows {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn launched(&mut self, launch: crate::shell::Launch, cx: &mut Context<Self>) {
         self.come_forward(launch.activation, cx);
+        let linked = launch.args.iter().any(|arg| arg.starts_with("duck:"));
+        if self.headless_desk() && !linked {
+            self.show_spotlight(cx);
+        }
         for link in launch.args {
             self.open_link(&link, None, cx);
         }
@@ -1689,6 +1791,9 @@ impl Windows {
     fn come_forward(&mut self, token: Option<String>, cx: &mut Context<Self>) {
         if cfg!(target_os = "macos") {
             cx.activate(true);
+        }
+        if self.headless_desk() {
+            return;
         }
         self.raise_console(cx);
         if let Some(handle) = self.console.and_then(|key| self.handles.get(&key).copied()) {
@@ -2451,7 +2556,7 @@ impl Windows {
         let on_home = self
             .by_window
             .iter()
-            .filter(|(_, own)| own.net == self.home && own.kind != WindowKind::Spotlight);
+            .filter(|(_, own)| own.net == self.home && !matches!(own.kind, WindowKind::Dialog(_)));
         let open = on_home.filter_map(|(key, own)| {
             Some(arrangement::Open {
                 console: self.console == Some(*key),
