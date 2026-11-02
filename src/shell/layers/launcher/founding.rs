@@ -63,6 +63,18 @@ impl LauncherLayer {
         cx: &App,
         ink: &Ink,
     ) -> AnyElement {
+        self.refusable_field(native, typed, None, window, cx, ink)
+    }
+
+    fn refusable_field(
+        &self,
+        native: &NativeInput,
+        typed: Typed,
+        error: Option<String>,
+        window: &mut Window,
+        cx: &App,
+        ink: &Ink,
+    ) -> AnyElement {
         let Typed {
             key,
             label,
@@ -74,7 +86,7 @@ impl LauncherLayer {
             TextField {
                 label: label.into(),
                 private: false,
-                error: None,
+                error,
                 size: 15.,
             },
             cx,
@@ -197,6 +209,13 @@ impl LauncherLayer {
                     .child(mono(400, 13.).child(fingerprint)),
             )
             .child(sans(500, 13.).text_color(ink.ink).child("Code matched"));
+        let typed_name = fields.network_name.state.read(cx).value().trim().to_owned();
+        let name_refused = match typed_name.is_empty() {
+            true => None,
+            false => ducklink::network_label(&typed_name)
+                .err()
+                .map(|refused| refused.sentence),
+        };
         let named = Typed {
             key: "found-network",
             label: "Network name",
@@ -288,7 +307,7 @@ impl LauncherLayer {
         ]);
         let body = [
             Some(facts.into_any_element()),
-            Some(self.typed_field(&fields.network_name, named, window, cx, &ink)),
+            Some(self.refusable_field(&fields.network_name, named, name_refused, window, cx, &ink)),
             Some(halo.into_any_element()),
             other,
             Some(services.into_any_element()),

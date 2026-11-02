@@ -476,6 +476,9 @@ impl Founding {
         if network.is_empty() {
             return self.fail("Name the network first.", cx);
         }
+        if let Err(refused) = ducklink::network_label(&network) {
+            return self.fail(refused.sentence, cx);
+        }
         let halo = match self.state.halo_picked {
             Some(nth) => self.state.halo.get(nth).cloned().unwrap_or_default(),
             None => other_halo.trim().to_owned(),
@@ -1381,6 +1384,35 @@ mod tests {
             assert!(!founding.found_in_flight());
             assert!(!founding.get().busy);
         });
+    }
+
+    #[gpui_kit::test]
+    fn a_network_is_named_only_by_a_label(cx: &mut gpui_kit::TestAppContext) {
+        use super::{Founding, Screen};
+        use gpui_kit::AppContext as _;
+        let session = cx.update(super::super::tests::session);
+        let (_, account, screen) = session.read_with(cx, |session, _| session.parts());
+        let founding = cx.new(|cx| Founding::new(screen.clone(), session.clone(), account, cx));
+        let halo = "n0.example.org:9100";
+        founding.update(cx, |founding, cx| {
+            founding.show(Screen::Found, cx);
+            founding.name("Dachshund".into(), halo.into(), cx);
+        });
+        founding.read_with(cx, |founding, _| {
+            let error = &founding.get().error;
+            assert!(error.contains("lowercase"), "{error}");
+        });
+        assert_eq!(
+            screen.read_with(cx, |screen, _| *screen.get()),
+            Screen::Found
+        );
+        founding.update(cx, |founding, cx| {
+            founding.name("dachshund".into(), halo.into(), cx)
+        });
+        assert_eq!(
+            screen.read_with(cx, |screen, _| *screen.get()),
+            Screen::Programs
+        );
     }
 
     fn walked(services: usize) -> Vec<Work> {

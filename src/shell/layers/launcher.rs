@@ -170,6 +170,7 @@ impl LauncherLayer {
             this.founding
                 .entity()
                 .update(cx, |founding, cx| founding.clear_error(cx));
+            cx.notify();
         };
         let unentered = |_: &mut Self, _: &mut Context<Self>| {};
         let fields = Fields {
