@@ -460,13 +460,13 @@ impl OverlayLayer {
             ink,
         );
         vec![
-            setting(
+            setting_below(
                 "Colours",
                 "The look every window and program is drawn in.",
                 colours,
                 ink,
             ),
-            setting(
+            setting_below(
                 "Accent",
                 "The colour of what is chosen, links and the main button.",
                 accent,
@@ -1137,6 +1137,36 @@ fn setting(
                 ),
         )
         .child(div().flex_shrink_0().child(control))
+}
+
+fn setting_below(
+    label: &'static str,
+    hint: &'static str,
+    control: impl gpui_kit::IntoElement,
+    ink: &Ink,
+) -> gpui_kit::Div {
+    use gpui_kit::*;
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .py(px(16.))
+        .border_b_1()
+        .border_color(ink.line)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .child(sans(500, 14.).child(words(label, label)))
+                .child(
+                    sans(400, 13.)
+                        .line_height(px(13. * 1.5))
+                        .text_color(ink.muted)
+                        .child(words(SharedString::from(format!("{label}/hint")), hint)),
+                ),
+        )
+        .child(div().flex().child(control))
 }
 
 fn line(key: &'static str, value: String, ink: &Ink) -> gpui_kit::Div {
