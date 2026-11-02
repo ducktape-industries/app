@@ -154,6 +154,7 @@ pub struct Seat {
     in_flight: Option<(u64, Instant)>,
     /// The wait on that landing.
     _landing: Option<gpui_kit::Task<()>>,
+    landings: Vec<futures::channel::oneshot::Sender<()>>,
     /// Gone from every desk (`hide`): no turn after, and a frame landing
     /// after is kept on the view, never drawn.
     hidden: bool,
@@ -272,6 +273,7 @@ impl Seat {
             owed: false,
             in_flight: None,
             _landing: None,
+            landings: Vec::new(),
             hidden: false,
             generation: 0,
             alive: None,
@@ -639,6 +641,24 @@ impl Seat {
         self.in_flight.is_some() || lock(&self.mounted).owned
     }
 
+    pub fn landing(&mut self) -> Option<futures::channel::oneshot::Receiver<()>> {
+        if !self.in_flight() {
+            return None;
+        }
+        let (tell, told) = futures::channel::oneshot::channel();
+        self.landings.push(tell);
+        Some(told)
+    }
+
+    fn tell_landed(&mut self) {
+        if self.in_flight() {
+            return;
+        }
+        for tell in self.landings.drain(..) {
+            let _ = tell.send(());
+        }
+    }
+
     /// Every wake ends here: a reply, a clock item, a `ViewTree` event,
     /// moved props, the theme, a load landing, a busy frame, the AX door
     /// before a read (`Seats::settle`). Never a draw, never a window
@@ -646,6 +666,7 @@ impl Seat {
     /// the tree draws waits for its draw, the turn waits too (`Drawn` runs
     /// it): one tick per draw, as when the view ticked on the draw path.
     pub fn turn(&mut self, cx: &mut Context<Self>) {
+        self.tell_landed();
         if self.hidden {
             return;
         }
@@ -896,7 +917,10 @@ impl Seat {
                 }
                 break Some(landed);
             };
-            let _ = this.update(cx, |this, cx| this.landed(&alive, landed, cx));
+            let _ = this.update(cx, |this, cx| {
+                this.landed(&alive, landed, cx);
+                this.tell_landed();
+            });
         }));
     }
 

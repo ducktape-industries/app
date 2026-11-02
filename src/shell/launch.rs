@@ -226,11 +226,11 @@ fn booted(
                     .upgrade()
                     .map(|windows| windows.read(cx).nets())
                     .unwrap_or_default();
-                let landed: Vec<bool> = nets
+                let landings: Vec<_> = nets
                     .iter()
                     .map(|net| net.seats.update(cx, |seats, cx| seats.settle(cx)))
                     .collect();
-                landed.into_iter().all(|landed| landed)
+                landings.into_iter().flatten().next()
             };
             let keep = super::kept_restore;
             let door = crate::ax::Door {

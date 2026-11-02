@@ -2,12 +2,15 @@
 //! gpui gives it and the tree gpui's updates build, hands both on to the wrapped window, and lets
 //! the host activate, read and act on that tree the way an OS adapter does.
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     ffi::OsString,
     path::{Path, PathBuf},
     rc::{Rc, Weak},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use futures::channel::oneshot;
@@ -40,6 +43,7 @@ mod tests;
 pub struct A11yPlatform {
     inner: Rc<dyn Platform>,
     windows: RefCell<HashMap<WindowId, Weak<WindowA11y>>>,
+    waiting_anywhere: Rc<RefCell<Vec<oneshot::Sender<()>>>>,
 }
 
 impl A11yPlatform {
@@ -47,6 +51,7 @@ impl A11yPlatform {
         Rc::new(Self {
             inner,
             windows: RefCell::default(),
+            waiting_anywhere: Rc::default(),
         })
     }
 
@@ -63,6 +68,13 @@ pub struct WindowA11y {
     callbacks: RefCell<Option<Arc<Mutex<A11yCallbacks>>>>,
     tree: RefCell<Option<Held>>,
     waiting_for_a_tree: RefCell<Vec<oneshot::Sender<()>>>,
+    waiting_for_a_frame: RefCell<Vec<oneshot::Sender<()>>>,
+    frame_wanted: Cell<bool>,
+    drew_in_this_request: Cell<bool>,
+    woken_in_this_request: Cell<bool>,
+    wrapped_adapter_active: Arc<AtomicBool>,
+    hidden: Cell<bool>,
+    waiting_anywhere: Rc<RefCell<Vec<oneshot::Sender<()>>>>,
 }
 
 impl WindowA11y {
@@ -90,6 +102,70 @@ impl WindowA11y {
         let (tell, told) = oneshot::channel();
         self.waiting_for_a_tree.borrow_mut().push(tell);
         told
+    }
+
+    pub fn has_tree(&self) -> bool {
+        self.tree.borrow().is_some()
+    }
+
+    pub fn wants_frame(&self) -> bool {
+        self.frame_wanted.get()
+    }
+
+    pub fn presents(&self) -> bool {
+        !self.hidden.get()
+    }
+
+    pub fn next_change_anywhere(&self) -> oneshot::Receiver<()> {
+        let (tell, told) = oneshot::channel();
+        self.waiting_anywhere.borrow_mut().push(tell);
+        told
+    }
+
+    pub fn next_frame(&self) -> oneshot::Receiver<()> {
+        let (tell, told) = oneshot::channel();
+        self.waiting_for_a_frame.borrow_mut().push(tell);
+        told
+    }
+
+    fn woken(&self) {
+        self.frame_wanted.set(true);
+        self.woken_in_this_request.set(true);
+        if self.hidden.get() {
+            tell(&self.waiting_anywhere);
+        }
+    }
+
+    fn visibility_changed(&self, visibility: WindowVisibility) {
+        self.hidden.set(!visibility.is_visible());
+        if self.hidden.get() {
+            tell(&self.waiting_for_a_frame);
+            tell(&self.waiting_anywhere);
+        }
+    }
+
+    fn request_begins(&self) {
+        self.drew_in_this_request.set(false);
+        self.woken_in_this_request.set(false);
+    }
+
+    fn drawing(&self) {
+        self.frame_wanted.set(false);
+        self.drew_in_this_request.set(true);
+    }
+
+    fn request_ends(&self) {
+        let demand_seen = self.drew_in_this_request.get() || self.woken_in_this_request.get();
+        self.frame_wanted
+            .set(self.frame_wanted.get() && demand_seen);
+    }
+
+    fn presented(&self) {
+        if !self.drew_in_this_request.get() {
+            return;
+        }
+        tell(&self.waiting_for_a_frame);
+        tell(&self.waiting_anywhere);
     }
 
     fn callbacks(&self) -> Option<Arc<Mutex<A11yCallbacks>>> {
@@ -167,13 +243,26 @@ impl Held {
     }
 }
 
-fn handed_on(kept: Arc<Mutex<A11yCallbacks>>) -> A11yCallbacks {
+fn tell(waiting: &RefCell<Vec<oneshot::Sender<()>>>) {
+    for waiting in waiting.take() {
+        let _ = waiting.send(());
+    }
+}
+
+fn handed_on(kept: Arc<Mutex<A11yCallbacks>>, adapter_active: Arc<AtomicBool>) -> A11yCallbacks {
     let activation = kept.clone();
     let action = kept.clone();
+    let activated = adapter_active.clone();
     A11yCallbacks {
-        activation: Box::new(move || (activation.lock().activation)()),
+        activation: Box::new(move || {
+            activated.store(true, Ordering::SeqCst);
+            (activation.lock().activation)()
+        }),
         action: Box::new(move |request| (action.lock().action)(request)),
-        deactivation: Box::new(move || (kept.lock().deactivation)()),
+        deactivation: Box::new(move || {
+            adapter_active.store(false, Ordering::SeqCst);
+            (kept.lock().deactivation)()
+        }),
     }
 }
 
@@ -251,10 +340,16 @@ impl Platform for A11yPlatform {
         options: WindowParams,
     ) -> anyhow::Result<Box<dyn PlatformWindow>> {
         let inner = self.inner.open_window(handle, options)?;
-        let a11y = Rc::new(WindowA11y::default());
+        let a11y = Rc::new(WindowA11y {
+            hidden: Cell::new(!inner.visibility().is_visible()),
+            waiting_anywhere: self.waiting_anywhere.clone(),
+            ..WindowA11y::default()
+        });
         let mut windows = self.windows.borrow_mut();
         windows.retain(|_, kept| kept.strong_count() > 0);
         windows.insert(handle.window_id(), Rc::downgrade(&a11y));
+        drop(windows);
+        tell(&self.waiting_anywhere);
         Ok(Box::new(A11yWindow { inner, a11y }))
     }
     fn window_appearance(&self) -> WindowAppearance {
@@ -482,6 +577,7 @@ impl PlatformWindow for A11yWindow {
         self.inner.on_visual_viewport_changed(callback)
     }
     fn prepare_frame(&self) -> bool {
+        self.a11y.drawing();
         self.inner.prepare_frame()
     }
     fn resize(&mut self, size: Size<Pixels>) {
@@ -566,10 +662,22 @@ impl PlatformWindow for A11yWindow {
         self.inner.is_fullscreen()
     }
     fn frame_waker(&self) -> Option<Rc<dyn Fn()>> {
-        self.inner.frame_waker()
+        let inner = self.inner.frame_waker();
+        let a11y = self.a11y.clone();
+        Some(Rc::new(move || {
+            a11y.woken();
+            if let Some(inner) = &inner {
+                inner();
+            }
+        }))
     }
-    fn on_request_frame(&self, callback: Box<dyn FnMut(RequestFrameOptions)>) {
-        self.inner.on_request_frame(callback)
+    fn on_request_frame(&self, mut callback: Box<dyn FnMut(RequestFrameOptions)>) {
+        let a11y = self.a11y.clone();
+        self.inner.on_request_frame(Box::new(move |options| {
+            a11y.request_begins();
+            callback(options);
+            a11y.request_ends();
+        }))
     }
     fn on_input(&self, callback: Box<dyn FnMut(PlatformInput) -> DispatchEventResult>) {
         self.inner.on_input(callback)
@@ -577,8 +685,12 @@ impl PlatformWindow for A11yWindow {
     fn on_active_status_change(&self, callback: Box<dyn FnMut(bool)>) {
         self.inner.on_active_status_change(callback)
     }
-    fn on_visibility_change(&self, callback: Box<dyn FnMut(WindowVisibility)>) {
-        self.inner.on_visibility_change(callback)
+    fn on_visibility_change(&self, mut callback: Box<dyn FnMut(WindowVisibility)>) {
+        let a11y = self.a11y.clone();
+        self.inner.on_visibility_change(Box::new(move |visibility| {
+            a11y.visibility_changed(visibility);
+            callback(visibility);
+        }))
     }
     fn on_hover_status_change(&self, callback: Box<dyn FnMut(bool)>) {
         self.inner.on_hover_status_change(callback)
@@ -599,7 +711,11 @@ impl PlatformWindow for A11yWindow {
         self.inner.on_hit_test_window_control(callback)
     }
     fn on_close(&self, callback: Box<dyn FnOnce()>) {
-        self.inner.on_close(callback)
+        let a11y = self.a11y.clone();
+        self.inner.on_close(Box::new(move || {
+            callback();
+            tell(&a11y.waiting_anywhere);
+        }))
     }
     fn on_appearance_changed(&self, callback: Box<dyn FnMut()>) {
         self.inner.on_appearance_changed(callback)
@@ -608,7 +724,8 @@ impl PlatformWindow for A11yWindow {
         self.inner.on_button_layout_changed(callback)
     }
     fn draw(&self, scene: &Scene) {
-        self.inner.draw(scene)
+        self.inner.draw(scene);
+        self.a11y.presented();
     }
     fn schedule_frame(&self) {
         self.inner.schedule_frame()
@@ -763,19 +880,22 @@ impl PlatformWindow for A11yWindow {
     fn a11y_init(&self, callbacks: A11yCallbacks) {
         let kept = Arc::new(Mutex::new(callbacks));
         *self.a11y.callbacks.borrow_mut() = Some(kept.clone());
-        self.inner.a11y_init(handed_on(kept));
+        self.inner
+            .a11y_init(handed_on(kept, self.a11y.wrapped_adapter_active.clone()));
     }
     fn a11y_tree_update(&self, tree_update: accesskit::TreeUpdate) {
+        let wrapped_adapter_active = self.a11y.wrapped_adapter_active.load(Ordering::SeqCst);
+        let handed_on = wrapped_adapter_active.then(|| tree_update.clone());
         let mut held = self.a11y.tree.borrow_mut();
         match held.as_mut() {
-            Some(held) => held.apply(tree_update.clone()),
-            None => *held = Some(Held::new(tree_update.clone())),
+            Some(held) => held.apply(tree_update),
+            None => *held = Some(Held::new(tree_update)),
         }
         drop(held);
-        for waiting in self.a11y.waiting_for_a_tree.take() {
-            let _ = waiting.send(());
+        tell(&self.a11y.waiting_for_a_tree);
+        if let Some(tree_update) = handed_on {
+            self.inner.a11y_tree_update(tree_update);
         }
-        self.inner.a11y_tree_update(tree_update);
     }
     fn a11y_update_window_bounds(&self) {
         self.inner.a11y_update_window_bounds()

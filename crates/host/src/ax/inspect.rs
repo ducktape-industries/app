@@ -4,7 +4,7 @@
 
 use super::natives::{self, Drawn};
 use super::shown::{self, Shown};
-use super::{Door, Reply, deadline, passed, settled};
+use super::{Door, Reply, any_frame, deadline, passed, settled};
 use crate::render::{Inspected, ViewTree};
 use gpui_kit::{AnyWindowHandle, App, AsyncApp, Entity, Pixels, Point, point, px};
 use serde::{Deserialize, Serialize};
@@ -536,7 +536,7 @@ async fn wait(door: &Door<'_>, wait: Wait, cx: &mut AsyncApp) -> Reply {
             _ if passed(until) => {
                 return Reply::new(408, json!({ "error": "deadline passed", "tree": nodes }));
             }
-            _ => cx.background_executor().timer(super::POLL).await,
+            _ => any_frame(door, until, cx).await,
         }
     }
 }

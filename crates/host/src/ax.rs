@@ -1,6 +1,7 @@
 //! The loopback HTTP accessibility door reads trees and queues actions through WindowA11y.
 //! QA clients use it to inspect and drive the app.
 use futures::StreamExt as _;
+use futures::channel::oneshot;
 use gpui_kit::accesskit::{
     Action, ActionData, ActionRequest, NodeId, Role, Toggled, TreeId, TreeUpdate,
 };
@@ -277,15 +278,15 @@ pub type Restore = Box<dyn FnOnce(&mut App)>;
 
 pub type Stopped = (AnyWindowHandle, &'static str, String);
 
+pub type Landing = oneshot::Receiver<()>;
+
+type Reached = (String, AnyWindowHandle, Rc<WindowA11y>);
+
 /// What the door serves: the windows, by name, and the seats behind them.
 pub struct Door<'a> {
     /// The windows it serves, by name.
     pub windows: &'a dyn Fn(&App) -> Vec<Served>,
-    /// Turns every seat, called before each read: a reply the view has
-    /// answered is in the tree the read draws, as the draw itself took it
-    /// in before the seat left the draw path (`Seats::settle`). `false`
-    /// while a seat's tick is in flight: the read parks until it lands.
-    pub settle: &'a dyn Fn(&mut App) -> bool,
+    pub settle: &'a dyn Fn(&mut App) -> Option<Landing>,
     /// What the walk keeps before its arrows pick a radio group's choices
     /// (a pick saves) and puts back after, however the walk ends: the
     /// shell's own (`Kept`); `None` for a window that is not the shell's.
@@ -326,16 +327,34 @@ pub fn seen(name: &str, window: &mut Window, cx: &mut App) -> Vec<AxNode> {
     compact(&nodes).into_iter().cloned().collect()
 }
 
-const POLL: Duration = Duration::from_millis(50);
-
-const ACTIVE_ROW_ARROW_PROBE_WAIT: Duration = Duration::from_millis(500);
-
 fn deadline(ms: u64) -> Option<Instant> {
     Instant::now().checked_add(Duration::from_millis(ms))
 }
 
 fn passed(deadline: Option<Instant>) -> bool {
     deadline.is_some_and(|deadline| Instant::now() >= deadline)
+}
+
+async fn within<T>(
+    waited: impl std::future::Future<Output = T>,
+    until: Option<Instant>,
+    cx: &mut AsyncApp,
+) -> Option<T> {
+    let Some(until) = until else {
+        return Some(waited.await);
+    };
+    let deadline = cx
+        .background_executor()
+        .timer(until.saturating_duration_since(Instant::now()));
+    futures::pin_mut!(waited, deadline);
+    match futures::future::select(waited, deadline).await {
+        futures::future::Either::Left((done, _)) => Some(done),
+        futures::future::Either::Right(_) => None,
+    }
+}
+
+async fn queued_work_runs(cx: &mut AsyncApp) {
+    cx.spawn(async |_: &mut AsyncApp| {}).await;
 }
 
 /// Answers the door's calls on the app's thread until the door is gone.
@@ -408,11 +427,12 @@ async fn answer(request: Request, door: &Door<'_>, seen: &mut Seen, cx: &mut Asy
                     json!({ "error": "the accessibility action was not queued" }),
                 );
             }
+            let settling = deadline(act.deadline_ms.unwrap_or(2000));
             if act.action == "type" {
-                settle(&before, (act.deadline_ms, until), door, seen, cx).await;
+                read(door, &all, false, settling, seen, cx).await;
                 let _ = handle.update(cx, |_, window, cx| type_text(window, cx, &value));
             }
-            let after = settle(&before, (act.deadline_ms, until), door, seen, cx).await;
+            let after = read(door, &all, false, settling, seen, cx).await;
             Reply::ok(json!(delta(&before, &after)))
         }
         Request::Key(key) => {
@@ -435,7 +455,8 @@ async fn answer(request: Request, door: &Door<'_>, seen: &mut Seen, cx: &mut Asy
             if !key.delta {
                 return Reply::ok(json!({}));
             }
-            let after = settle(&before, (key.deadline_ms, until), door, seen, cx).await;
+            let settling = deadline(key.deadline_ms.unwrap_or(2000));
+            let after = read(door, &all, false, settling, seen, cx).await;
             Reply::ok(json!(delta(&before, &after)))
         }
         Request::Drag(drag) => {
@@ -473,7 +494,8 @@ async fn answer(request: Request, door: &Door<'_>, seen: &mut Seen, cx: &mut Asy
             if sent.status != 200 {
                 return sent;
             }
-            settle(&before, (drag.deadline_ms, until), door, seen, cx).await;
+            let settling = deadline(drag.deadline_ms.unwrap_or(2000));
+            read(door, &all, false, settling, seen, cx).await;
             sent
         }
         Request::Keys(filter) => {
@@ -504,6 +526,7 @@ async fn answer(request: Request, door: &Door<'_>, seen: &mut Seen, cx: &mut Asy
                 return gone();
             };
             let modal = modal_active(a11y.tree().as_ref());
+            let shown: [Reached; 1] = [(name.clone(), handle, a11y.clone())];
             let opened = handle.update(cx, |_, window, cx| {
                 let kept = walk.then(|| (door.keep)(window, cx)).flatten();
                 let observer = audit::Observer::open(
@@ -512,7 +535,7 @@ async fn answer(request: Request, door: &Door<'_>, seen: &mut Seen, cx: &mut Asy
                     walk,
                     modal,
                     |scope| filter.keeps(scope),
-                    |window, cx| current(&name, window, cx, &a11y, true, seen),
+                    |window, _| current(&name, window, &a11y, true, seen),
                 );
                 (kept, observer)
             });
@@ -526,17 +549,8 @@ async fn answer(request: Request, door: &Door<'_>, seen: &mut Seen, cx: &mut Asy
                         Ok(false) => break,
                         Err(_) => return gone(),
                     }
-                    let deadline = Instant::now() + ACTIVE_ROW_ARROW_PROBE_WAIT;
-                    loop {
-                        settled(door, None, cx).await;
-                        let moved = handle
-                            .update(cx, |_, window, cx| observer.read(window, cx))
-                            .unwrap_or(true);
-                        if moved || Instant::now() >= deadline {
-                            break;
-                        }
-                        cx.background_executor().timer(POLL).await;
-                    }
+                    presented(&shown, door, None, cx).await;
+                    let _ = handle.update(cx, |_, window, cx| observer.read(window, cx));
                 }
                 settled(door, None, cx).await;
                 handle
@@ -564,7 +578,7 @@ async fn answer(request: Request, door: &Door<'_>, seen: &mut Seen, cx: &mut Asy
                 if let Some(reply) = wait.step(&nodes, passed(deadline)) {
                     return reply;
                 }
-                cx.background_executor().timer(POLL).await;
+                any_frame(door, deadline, cx).await;
             }
         }
         Request::Perf { by_instance } => {
@@ -743,32 +757,72 @@ fn perf_frames(_: &[(WindowId, String)]) -> Reply {
 }
 
 pub(crate) async fn settled(door: &Door<'_>, until: Option<Instant>, cx: &mut AsyncApp) {
-    while !cx.update(|cx| (door.settle)(cx)) && !passed(until) {
-        cx.background_executor().timer(POLL).await;
+    while let Some(landing) = cx.update(|cx| (door.settle)(cx)) {
+        if within(landing, until, cx).await.is_none() {
+            return;
+        }
     }
 }
 
-async fn settle(
-    before: &[AxNode],
-    (deadline_ms, until): (Option<u64>, Option<Instant>),
+async fn presented(
+    windows: &[Reached],
     door: &Door<'_>,
-    seen: &mut Seen,
+    until: Option<Instant>,
     cx: &mut AsyncApp,
-) -> Vec<AxNode> {
-    let deadline = deadline(deadline_ms.unwrap_or(2000));
-    let mut after = before.to_vec();
-    let mut last = serde_json::to_string(&after).unwrap_or_default();
-    let mut quiet = 0;
-    while quiet < 3 && !passed(deadline) {
-        cx.background_executor().timer(POLL).await;
-        let now = read(door, &Filter::default(), false, until, seen, cx).await;
-        let key = serde_json::to_string(&now).unwrap_or_default();
-        match key == last {
-            true => quiet += 1,
-            false => (quiet, last, after) = (0, key, now),
-        }
+) {
+    queued_work_runs(cx).await;
+    settled(door, until, cx).await;
+    let owed: Vec<oneshot::Receiver<()>> = windows
+        .iter()
+        .filter_map(|(_, handle, a11y)| {
+            handle
+                .update(cx, |_, window, cx| owed_frame(window, cx, a11y))
+                .ok()
+                .flatten()
+        })
+        .collect();
+    within(futures::future::join_all(owed), until, cx).await;
+    for (_, handle, a11y) in windows {
+        let _ = handle.update(cx, |_, window, cx| draw_unpresented(window, cx, a11y));
     }
-    after
+}
+
+fn draw_unpresented(window: &mut Window, cx: &mut App, a11y: &WindowA11y) {
+    let unpresented_frame_owed = a11y.wants_frame() && !a11y.presents();
+    if unpresented_frame_owed {
+        window.draw(cx).clear(cx);
+    }
+}
+
+fn owed_frame(
+    window: &mut Window,
+    cx: &mut App,
+    a11y: &WindowA11y,
+) -> Option<oneshot::Receiver<()>> {
+    let active = window.is_a11y_active();
+    if !active {
+        a11y.activate();
+    }
+    let first_tree_owed = !active || !a11y.has_tree();
+    if first_tree_owed {
+        window.refresh();
+    }
+    draw_unpresented(window, cx, a11y);
+    a11y.wants_frame().then(|| a11y.next_frame())
+}
+
+pub(crate) async fn any_frame(door: &Door<'_>, until: Option<Instant>, cx: &mut AsyncApp) {
+    let change = cx.update(|cx| {
+        (door.windows)(cx)
+            .into_iter()
+            .find_map(|(_, _, handle)| (door.reach)(handle))
+            .map(|a11y| a11y.next_change_anywhere())
+    });
+    let Some(change) = change else {
+        within(futures::future::pending::<()>(), until, cx).await;
+        return;
+    };
+    within(change, until, cx).await;
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -787,7 +841,7 @@ pub fn ask<V: 'static>(
         let reach = move |handle: AnyWindowHandle| platform.window(handle);
         let door = Door {
             windows: &windows,
-            settle: &|_| true,
+            settle: &|_| None,
             keep,
             chords: &Vec::new,
             views: &|_| Vec::new(),
@@ -972,6 +1026,121 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_press_answers_the_frame_it_caused() {
+        use gpui_kit::{
+            Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, Role,
+            StatefulInteractiveElement as _, Styled as _, div, px,
+        };
+        struct Counter {
+            presses: usize,
+        }
+        impl Render for Counter {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                div().size_full().child(
+                    div()
+                        .id("count")
+                        .role(Role::Button)
+                        .aria_label(format!("Pressed {}", self.presses))
+                        .focusable()
+                        .w(px(80.))
+                        .h(px(20.))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.presses += 1;
+                            cx.notify();
+                        })),
+                )
+            }
+        }
+        let harness = Harness::open(|_, _| Counter { presses: 0 });
+        let window: AnyWindowHandle = harness.root.into();
+        let read = Request::Tree {
+            filter: Filter::default(),
+            compact: false,
+            bounds: false,
+        };
+        let tree = ask(&harness, window, "w", read, &|_, _| None);
+        let nodes: Vec<serde_json::Value> = serde_json::from_str(&tree.body).unwrap();
+        let id = nodes
+            .iter()
+            .find(|node| node["name"] == "Pressed 0")
+            .and_then(|node| node["id"].as_str())
+            .expect("the first read holds the button")
+            .to_owned();
+        let press = Request::Act(Act {
+            id,
+            action: "press".into(),
+            value: None,
+            deadline_ms: None,
+        });
+        let pressed = ask(&harness, window, "w", press, &|_, _| None);
+        assert_eq!(pressed.status, 200, "{}", pressed.body);
+        assert!(
+            pressed.body.contains("Pressed 1"),
+            "the press answered before the frame it caused: {}",
+            pressed.body
+        );
+    }
+
+    #[test]
+    fn a_hidden_window_is_read_and_pressed_from_the_doors_own_draw() {
+        use gpui_kit::{
+            Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, Role,
+            StatefulInteractiveElement as _, Styled as _, div, px,
+        };
+        struct Counter {
+            presses: usize,
+        }
+        impl Render for Counter {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                div().size_full().child(
+                    div()
+                        .id("count")
+                        .role(Role::Button)
+                        .aria_label(format!("Pressed {}", self.presses))
+                        .focusable()
+                        .w(px(80.))
+                        .h(px(20.))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.presses += 1;
+                            cx.notify();
+                        })),
+                )
+            }
+        }
+        let harness = Harness::open(|_, _| Counter { presses: 0 });
+        harness
+            .inner
+            .set_visibility(gpui_kit::WindowVisibility::Hidden);
+        let window: AnyWindowHandle = harness.root.into();
+        let read = Request::Tree {
+            filter: Filter::default(),
+            compact: false,
+            bounds: false,
+        };
+        let tree = ask(&harness, window, "w", read, &|_, _| None);
+        let nodes: Vec<serde_json::Value> = serde_json::from_str(&tree.body).unwrap();
+        let id = nodes
+            .iter()
+            .find(|node| node["name"] == "Pressed 0")
+            .and_then(|node| node["id"].as_str())
+            .expect("a hidden window's first read holds the button")
+            .to_owned();
+        let press = Request::Act(Act {
+            id,
+            action: "press".into(),
+            value: None,
+            deadline_ms: None,
+        });
+        let pressed = ask(&harness, window, "w", press, &|_, _| None);
+        assert_eq!(pressed.status, 200, "{}", pressed.body);
+        assert!(
+            pressed.body.contains("Pressed 1"),
+            "a hidden window's press answered a stale tree: {}",
+            pressed.body
+        );
+    }
+
     #[gpui_kit::test]
     async fn a_read_turns_the_seats_first(cx: &mut gpui_kit::TestAppContext) {
         const PROGRAM: &str = "door-read-turns-view";
@@ -1035,11 +1204,11 @@ mod tests {
             heard.borrow_mut().clear();
             let turning = seat.clone();
             cx.spawn(async move |mut cx| {
-                let settle = move |cx: &mut App| {
+                let settle = move |cx: &mut App| -> Option<Landing> {
                     turning.update(cx, |seat, cx| seat.turn(cx));
-                    true
+                    None
                 };
-                let quiet = |_: &mut App| true;
+                let quiet = |_: &mut App| -> Option<Landing> { None };
                 let door = Door {
                     keep: &|_, _| None,
                     chords: &Vec::new,

@@ -56,6 +56,7 @@ impl HeadlessPlatform {
 
 type FrameRequest = Box<dyn FnMut(RequestFrameOptions)>;
 type InputCallback = Box<dyn FnMut(PlatformInput) -> DispatchEventResult>;
+type VisibilityCallback = Box<dyn FnMut(WindowVisibility)>;
 
 #[derive(Default)]
 pub struct HeadlessWindow {
@@ -67,10 +68,29 @@ pub struct HeadlessWindow {
     wants_frame: Rc<Cell<bool>>,
     a11y: RefCell<Option<A11yCallbacks>>,
     tree: RefCell<Option<accesskit::TreeUpdate>>,
+    hidden: Cell<bool>,
+    visibility_changed: RefCell<Option<VisibilityCallback>>,
 }
 
 impl HeadlessWindow {
+    pub fn presents(&self) -> bool {
+        !self.hidden.get()
+    }
+
+    pub fn set_visibility(&self, visibility: WindowVisibility) {
+        self.hidden.set(!visibility.is_visible());
+        let callback = self.visibility_changed.borrow_mut().take();
+        if let Some(mut callback) = callback {
+            callback(visibility);
+            *self.visibility_changed.borrow_mut() = Some(callback);
+        }
+    }
+
     pub fn draw(&self, force_render: bool) {
+        if self.hidden.get() {
+            return;
+        }
+        self.wants_frame.set(false);
         let callback = self.request_frame.borrow_mut().take();
         if let Some(mut callback) = callback {
             callback(RequestFrameOptions {
@@ -267,9 +287,14 @@ impl<V: 'static> Harness<V> {
             if let Some(done) = out.borrow_mut().take() {
                 return done;
             }
+            let frame_comes = self.inner.wants_frame.get() && self.inner.presents();
+            if frame_comes {
+                self.inner.draw(false);
+                continue;
+            }
             assert!(
                 self.dispatcher.advance_clock_to_next_timer(),
-                "the work parked with no timer left to wake it"
+                "the work parked with no frame or timer left to wake it"
             );
         }
     }
@@ -660,7 +685,10 @@ impl PlatformWindow for OpenWindow {
         true
     }
     fn visibility(&self) -> WindowVisibility {
-        WindowVisibility::Visible
+        match self.0.hidden.get() {
+            true => WindowVisibility::Hidden,
+            false => WindowVisibility::Visible,
+        }
     }
     fn is_hovered(&self) -> bool {
         false
@@ -683,7 +711,9 @@ impl PlatformWindow for OpenWindow {
         *self.0.input.borrow_mut() = Some(callback);
     }
     fn on_active_status_change(&self, _: Box<dyn FnMut(bool)>) {}
-    fn on_visibility_change(&self, _: Box<dyn FnMut(WindowVisibility)>) {}
+    fn on_visibility_change(&self, callback: Box<dyn FnMut(WindowVisibility)>) {
+        *self.0.visibility_changed.borrow_mut() = Some(callback);
+    }
     fn on_hover_status_change(&self, _: Box<dyn FnMut(bool)>) {}
     fn on_resize(&self, _: Box<dyn FnMut(Size<Pixels>, f32)>) {}
     fn on_moved(&self, _: Box<dyn FnMut()>) {}

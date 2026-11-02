@@ -554,3 +554,82 @@ fn a_node_a_later_update_leaves_unreached_goes_with_its_subtree() {
         "the wrapper holds no node the window's tree lacks"
     );
 }
+
+#[test]
+fn tells_whoever_waits_for_the_next_frame_once_a_drawn_frame_is_presented() {
+    let h = active(|_, _| SendButton { clicks: 0 });
+    let mut next = h.a11y.next_frame();
+    h.inner.draw(false);
+    assert_eq!(
+        next.try_recv(),
+        Ok(None),
+        "told by a frame that drew nothing"
+    );
+    h.update(|window, _| window.refresh());
+    h.inner.draw(false);
+    assert_eq!(
+        next.try_recv(),
+        Ok(Some(())),
+        "the drawn frame was not told"
+    );
+}
+
+#[test]
+fn wants_a_frame_from_a_change_until_one_draws() {
+    let h = active(|_, _| SendButton { clicks: 0 });
+    assert!(!h.a11y.wants_frame(), "a drawn window wants nothing");
+    h.update(|window, _| window.refresh());
+    assert!(h.a11y.wants_frame(), "a refresh asks for a frame");
+    h.inner.draw(false);
+    assert!(!h.a11y.wants_frame(), "the frame was drawn");
+}
+
+#[test]
+fn hands_trees_on_only_once_the_wrapped_adapter_activates() {
+    let h = active(|_, _| SendButton { clicks: 0 });
+    assert!(has(&h.tree(), "Send 0"));
+    assert!(
+        h.inner.tree().is_none(),
+        "a tree reached an adapter that never activated"
+    );
+    assert!(h.inner.adapter_activates());
+    h.draw();
+    let wrapped = h.inner.tree().expect("the activated adapter got a tree");
+    assert!(has(&wrapped, "Send 0"), "the adapter got the whole tree");
+}
+
+#[test]
+fn a_window_that_stops_presenting_tells_whoever_waits_for_its_frame() {
+    let h = active(|_, _| SendButton { clicks: 0 });
+    let mut next = h.a11y.next_frame();
+    let mut anywhere = h.a11y.next_change_anywhere();
+    h.inner.set_visibility(gpui::WindowVisibility::Hidden);
+    assert!(!h.a11y.presents());
+    assert_eq!(
+        next.try_recv(),
+        Ok(Some(())),
+        "the frame waiter kept waiting"
+    );
+    assert_eq!(
+        anywhere.try_recv(),
+        Ok(Some(())),
+        "the change waiter kept waiting"
+    );
+    let mut anywhere = h.a11y.next_change_anywhere();
+    h.update(|window, _| window.refresh());
+    assert_eq!(
+        anywhere.try_recv(),
+        Ok(Some(())),
+        "a hidden window's change was not told"
+    );
+}
+
+#[test]
+fn tells_whoever_waits_anywhere_once_a_drawn_frame_is_presented() {
+    let h = active(|_, _| SendButton { clicks: 0 });
+    let mut anywhere = h.a11y.next_change_anywhere();
+    h.update(|window, _| window.refresh());
+    assert_eq!(anywhere.try_recv(), Ok(None), "told before the frame");
+    h.inner.draw(false);
+    assert_eq!(anywhere.try_recv(), Ok(Some(())), "the frame was not told");
+}

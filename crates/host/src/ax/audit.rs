@@ -1298,12 +1298,6 @@ impl<K: Fn(&str) -> bool, S: FnMut(&mut Window, &mut App) -> Vec<AxNode>> Observ
         true
     }
 
-    /// Reads the window after the key `press` sent. For the probe, whether
-    /// the focus has moved off where the key was pressed yet: a view moves
-    /// it once it has heard the key, and a caller that pressed the key in
-    /// an update of its own reads again until it has, or a deadline passes
-    /// (the last read counts). A walk step is read once: Tab moves the
-    /// focus natively.
     pub fn read(&mut self, window: &mut Window, cx: &mut App) -> bool {
         let now = window.focused(cx);
         let (nodes, outside, seen) = self.look(window, cx);

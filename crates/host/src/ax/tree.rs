@@ -560,7 +560,7 @@ pub(super) fn look<V: gpui_kit::Render>(
     harness.run_until_parked();
     harness.update(|window, cx| {
         let seen = &mut Seen::default();
-        super::actions::current(name, window, cx, &harness.a11y, bounds, seen)
+        super::actions::drawn(name, window, cx, &harness.a11y, bounds, seen)
     })
 }
 

@@ -35,7 +35,7 @@ fn an_unqueued_action_is_refused_without_typing() {
             };
             let door = crate::ax::Door {
                 windows: &windows,
-                settle: &|_| true,
+                settle: &|_| None,
                 keep: &|_, _| None,
                 chords: &Vec::new,
                 views: &|_| Vec::new(),

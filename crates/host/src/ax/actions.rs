@@ -171,19 +171,16 @@ pub(super) async fn read(
     seen: &mut Seen,
     cx: &mut AsyncApp,
 ) -> Vec<AxNode> {
-    super::settled(door, until, cx).await;
-    let list = cx.update(|cx| (door.windows)(cx));
+    let reached: Vec<super::Reached> = cx
+        .update(|cx| (door.windows)(cx))
+        .into_iter()
+        .filter(|(name, _, _)| filter.window.as_deref().is_none_or(|want| want == name))
+        .filter_map(|(name, _, handle)| Some((name, handle, (door.reach)(handle)?)))
+        .collect();
+    super::presented(&reached, door, until, cx).await;
     let mut out = Vec::new();
-    for (name, _, handle) in &list {
-        if filter.window.as_deref().is_some_and(|want| want != name) {
-            continue;
-        }
-        let Some(a11y) = (door.reach)(*handle) else {
-            continue;
-        };
-        let nodes = handle.update(cx, |_, window, cx| {
-            current(name, window, cx, &a11y, bounds, seen)
-        });
+    for (name, handle, a11y) in &reached {
+        let nodes = handle.update(cx, |_, window, _| current(name, window, a11y, bounds, seen));
         out.extend(nodes.unwrap_or_default());
     }
     out.retain(|node| filter.keeps(&node.scope));
@@ -191,6 +188,21 @@ pub(super) async fn read(
 }
 
 pub(super) fn current(
+    name: &str,
+    window: &Window,
+    a11y: &WindowA11y,
+    bounds: bool,
+    seen: &mut Seen,
+) -> Vec<AxNode> {
+    let Some(tree) = a11y.tree() else {
+        return Vec::new();
+    };
+    seen.saw(name, &tree);
+    snapshot(name, Some(&tree), window, bounds)
+}
+
+#[cfg(test)]
+pub(super) fn drawn(
     name: &str,
     window: &mut Window,
     cx: &mut App,
@@ -202,13 +214,8 @@ pub(super) fn current(
         a11y.activate();
         window.refresh();
     }
-    crate::perf::count(crate::perf::Key::Shell, "door_draws", 1);
     window.draw(cx).clear(cx);
-    let Some(tree) = a11y.tree() else {
-        return Vec::new();
-    };
-    seen.saw(name, &tree);
-    snapshot(name, Some(&tree), window, bounds)
+    current(name, window, a11y, bounds, seen)
 }
 
 pub(super) fn perform(a11y: &WindowA11y, node: NodeId, action: &str, value: &str) -> bool {

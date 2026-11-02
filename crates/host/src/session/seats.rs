@@ -244,22 +244,14 @@ impl Seats {
         }
     }
 
-    /// Every seat turned now, and whether every seat's tick has landed.
-    /// The AX door calls this before a read, and parks the read while a
-    /// tick is in flight: a reply the view has answered is then in the tree
-    /// the read draws (or, with a tick still to draw, in the next one), as
-    /// the draw itself took it in before the seat left the draw path. The
-    /// door's task yields to no other between a press and its read, so the
-    /// seats' own reply wakes have not run yet. On the wasmtime runner a
-    /// tick lands inside its turn: this answers `true` at once.
     #[cfg(any(test, feature = "ax-door"))]
-    pub fn settle(&self, cx: &mut Context<Self>) -> bool {
-        let mut landed = true;
+    pub fn settle(&self, cx: &mut Context<Self>) -> Option<crate::ax::Landing> {
+        let mut landing = None;
         for routed in self.map.values() {
             routed.seat.update(cx, |seat, cx| seat.turn(cx));
-            landed &= !routed.seat.read(cx).in_flight();
+            landing = landing.or_else(|| routed.seat.update(cx, |seat, _| seat.landing()));
         }
-        landed
+        landing
     }
 
     pub fn drawn(&self, cx: &App) -> Vec<crate::memory::Drawn> {

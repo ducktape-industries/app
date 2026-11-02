@@ -135,7 +135,7 @@ quit) are `Windows`' methods.
 | **`roster` thread** | `/v1/programs` and the seat reconciliation on connect and on each new block; it queues the loads and returns, never waiting on one | `roster::spawn_roster_read` |
 | **`ax-door`** | TCP accept, then each connection read and parsed on a thread of its own, one request per connection (a caller that stalls or trickles holds up no other); each request is forwarded to the window thread, which answers them in turn (a long `/wait` holds the next caller's answer) | `ax/http.rs` |
 | **freedesktop listener** (non-macOS) | banner clicks off the session bus | `runtime/notify/freedesktop.rs` |
-| GPUI background executor | timers only (clock wake-ups, sensor delays, spin, the door's settle polls) | — |
+| GPUI background executor | timers only (clock wake-ups, sensor delays, spin, the door's caller deadlines) | — |
 
 There is no wall-clock or fuel budget on a tick: it runs until the view's call returns (see §8).
 
@@ -231,9 +231,9 @@ roster ─► blob ─► ducktape.view ─► compile ─► seat ─► tick �
    control go by it) and a reply's chain of ticks advances one frame per
    draw. The AX door turns
    every seat before a read
-   (`Seats::settle`), so the tree it draws has what the view has answered,
-   as the draw itself took in; the door's task yields to no reply wake
-   between a press and its read.
+   (`Seats::settle`) and waits for each tick in flight to land
+   (`Seat::landing`), then for the frame that change asks for, so the tree
+   it reads has what the view has answered.
    `turn` → `View::redraw`: it merges pending inputs, drains
    kernel `Replies`, fires due `clock.ticks`, syncs visibility, offset and
    route subscriptions, and — only if something is pending, the frame said
@@ -802,14 +802,18 @@ and `shell/layers/launcher/` (screens), `shell/layers/overlays/approve.rs`;
   instances) also live in this file for now; the struct itself is in
   `render.rs`.
 - **The platform wrapper** (`crates/a11y-platform`): `A11yPlatform` wraps any gpui
-  `Platform`. Each window it opens keeps the `A11yCallbacks` gpui gives it and the last
-  tree gpui sends, hands both on to the wrapped window, and answers `activate`, `tree`
-  and `act` (`A11yPlatform::window(handle)`), the way an OS adapter reaches
-  gpui. Its `headless` module (feature `test-support`) runs it over a headless platform on
+  `Platform`. Each window it opens keeps the `A11yCallbacks` gpui gives it and the
+  tree gpui's updates build, hands the callbacks on to the wrapped window and each update
+  on while the wrapped window's adapter is active (cloned only then), and answers
+  `activate`, `tree` and `act` (`A11yPlatform::window(handle)`), the way an OS adapter
+  reaches gpui. It also says whether gpui wants a frame (`WindowA11y::wants_frame`: its
+  frame waker, cleared as a draw begins) and tells `WindowA11y::next_frame` once a drawn
+  frame is presented or the window stops presenting. Its `headless` module (feature `test-support`) runs it over a headless platform on
   gpui's `TestDispatcher` (`Harness`), and its tests pin the host's accessibility rules
   (aria-disabled, one tab stop per handle, the claim gate, uncached panes under AT, AT
   Click, a dialog's node, keyed ids) on the tree it reads. `Harness` draws its window while it
-  is dirty once the dispatcher parks (the window's `frame_waker` and `prepare_frame`),
+  is dirty once the dispatcher parks (the window's `frame_waker` and `prepare_frame`), and
+  `Harness::run` presents a frame through the platform's frame request whenever one is wanted,
   keystrokes go through `Window::dispatch_keystroke` and other input through the window's
   input callback, and an AT action runs once the dispatcher parks. The host's and the web crate's a11y tests that read the tree
   directly open, activate, read and act through it, and so does the door (`ax::Door::reach`:
@@ -832,9 +836,13 @@ and `shell/layers/launcher/` (screens), `shell/layers/overlays/approve.rs`;
   port will not bind); the `ax-door` thread parses HTTP and forwards each
   `Request` over a channel to `ax::serve` on the window thread. Endpoints: `GET /tree`
   (`?compact`, `?bounds`, `?window`, `?view`), `GET /actions`, `POST /act`,
-  `POST /key`, `GET /keys`, `POST /drag`, `POST /wait`, and `POST /reveal`
-  only with `DUCKTAPE_AX_DOOR_PRIVATE=1`. Every read settles the seats
-  (`ax::Door::settle`), draws the window and
+  `POST /key`, `GET /keys`, `POST /drag`, `POST /wait` (checked again on any change the wrapper
+  sees, `WindowA11y::next_change_anywhere`: a presented frame, a window opening or closing, a
+  hidden window's frame demand, until the caller's deadline), and `POST /reveal`
+  only with `DUCKTAPE_AX_DOOR_PRIVATE=1`. Every read lets the app's queued work run, waits
+  for the seats' ticks to land (`ax::Door::settle`) and for the frame each window wants
+  (`WindowA11y::next_frame`); it draws only a window that isn't presenting
+  (`WindowA11y::presents`: the inner window's visibility), which owes no frame, and
   reads the same AccessKit tree GPUI hands the OS (`ax::tree::snapshot`
   over the window's `WindowA11y::tree`); every act goes through GPUI's own a11y action queue (`WindowA11y::act`),
   key or mouse dispatch (`ax::actions`). Ids are `<window>:<element id>`;
@@ -1128,8 +1136,8 @@ House words, and where one word means several things.
 - **door file / rig / walk / reveal / mask / settle / compact / offer /
   delta / nearest** — AX-door words: the `{port, token}` file; the QA
   harness launching the app; one QA scenario run; the private-mode read of
-  a masked node; `•••` over `AX_PRIVATE` text; polling until the tree stops
-  changing after an act; nodes with a name, value, state or action; one
+  a masked node; `•••` over `AX_PRIVATE` text; waiting after an act for the
+  seats to land and the frame it caused; nodes with a name, value, state or action; one
   (id, action, label) triple from `/actions`; what an act changed; near
   ids returned with a 404.
 - **field words** — **generation** (the view's text, as adopted by the

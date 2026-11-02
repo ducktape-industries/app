@@ -724,7 +724,7 @@ fn walked(harness: &Harness<gpui_kit::component::Root>) -> Report {
     let a11y = harness.a11y.clone();
     harness.update(|window, cx| {
         let snap = |window: &mut Window, cx: &mut App| {
-            crate::ax::actions::current("w", window, cx, &a11y, true, &mut Default::default())
+            crate::ax::actions::drawn("w", window, cx, &a11y, true, &mut Default::default())
         };
         audit(&observe(window, cx, true, false, |_| true, snap), false)
     })
@@ -886,7 +886,7 @@ fn members(active: usize) -> view_wire::Node {
     list
 }
 
-fn arrow_probe(after: Option<std::time::Duration>) -> (serde_json::Value, Vec<String>) {
+fn arrow_probe(late: bool) -> (serde_json::Value, Vec<String>) {
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;
     let harness = Harness::open_with(
@@ -916,12 +916,11 @@ fn arrow_probe(after: Option<std::time::Duration>) -> (serde_json::Value, Vec<St
                 _ => return,
             };
             active.set(next);
-            let Some(after) = after else {
+            if !late {
                 tree.update(cx, |tree, cx| tree.replace(members(next), &[], cx));
                 return;
-            };
+            }
             cx.spawn(async move |cx| {
-                cx.background_executor().timer(after).await;
                 tree.update(cx, |tree, cx| tree.replace(members(next), &[], cx))
             })
             .detach();
@@ -935,17 +934,17 @@ fn arrow_probe(after: Option<std::time::Duration>) -> (serde_json::Value, Vec<St
 
 #[test]
 fn the_arrow_probe_sees_a_views_list_move_its_active_row_at_once_or_late() {
-    for after in [None, Some(std::time::Duration::from_millis(120))] {
-        let (report, heard) = arrow_probe(after);
+    for late in [false, true] {
+        let (report, heard) = arrow_probe(late);
         assert_eq!(
             report["applicable"]["AX-107"], 1,
-            "{after:?}: the probe ran: {report}"
+            "late={late}: the probe ran: {report}"
         );
         assert!(
             door_fails(&report, "AX-107").is_empty(),
-            "{after:?}: {report}"
+            "late={late}: {report}"
         );
-        assert_eq!(heard[..2], ["down", "up"], "{after:?}");
+        assert_eq!(heard[..2], ["down", "up"], "late={late}");
     }
 }
 
