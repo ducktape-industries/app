@@ -201,19 +201,32 @@ impl ViewTree {
         touched: Touched,
     ) -> Vec<AuthoredPath> {
         let places = places(root);
-        let mut out = match touched {
-            Touched::At(paths) => paths
-                .iter()
-                .filter_map(|index| authored_at(root, index))
-                .collect(),
+        let fresh: &wire::Node = root;
+        let redrawn = |key: &AuthoredPath, place: &Place| {
+            let was = (self.places.get(key)).and_then(|was| at(&self.root, &was.index));
+            was.is_none_or(|was| Some(was) != at(fresh, &place.index))
+        };
+        let mut out: Vec<AuthoredPath> = match touched {
+            Touched::At(paths) => {
+                let touched: Vec<AuthoredPath> = paths
+                    .iter()
+                    .filter_map(|index| authored_at(fresh, index))
+                    .collect();
+                let below: Vec<AuthoredPath> = places
+                    .iter()
+                    .filter(|(key, place)| {
+                        let under = (touched.iter())
+                            .any(|above| key.len() > above.len() && key.starts_with(above));
+                        under && redrawn(key, place)
+                    })
+                    .map(|(key, _)| key.clone())
+                    .collect();
+                touched.into_iter().chain(below).collect()
+            }
             Touched::Whole => {
                 let mut out: Vec<AuthoredPath> = places
                     .iter()
-                    .filter(|(key, place)| {
-                        let was =
-                            (self.places.get(*key)).and_then(|was| at(&self.root, &was.index));
-                        was.is_none_or(|was| Some(was) != at(root, &place.index))
-                    })
+                    .filter(|(key, place)| redrawn(key, place))
                     .map(|(key, _)| key.clone())
                     .collect();
                 out.push(Vec::new());

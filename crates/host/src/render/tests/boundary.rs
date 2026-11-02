@@ -52,9 +52,16 @@ impl Render for Seat {
 }
 
 fn seated(cx: &mut gpui_kit::TestAppContext) -> (Entity<ViewTree>, gpui_kit::VisualTestContext) {
+    seated_on(cx, page("one", "two", "three"))
+}
+
+fn seated_on(
+    cx: &mut gpui_kit::TestAppContext,
+    root: wire::Node,
+) -> (Entity<ViewTree>, gpui_kit::VisualTestContext) {
     cx.update(gpui_kit::init);
     let window = cx.open_window(size(px(400.), px(300.)), |_, cx| {
-        Seat(cx.new(|_| ViewTree::new(page("one", "two", "three"))))
+        Seat(cx.new(|_| ViewTree::new(root)))
     });
     let seat = window.root(cx).unwrap();
     let tree = seat.read_with(cx, |seat, _| seat.0.clone());
@@ -170,6 +177,41 @@ fn a_patch_inside_a_boundary_draws_that_boundary_alone(cx: &mut gpui_kit::TestAp
     frame(&tree, page("one", "four", "three"), touched, &mut native);
     let (_, after) = counts(&tree, &mut native);
     assert_eq!(after, [before[0], before[1] + 1]);
+}
+
+fn nested(inner: &str) -> wire::Node {
+    container_with_style(
+        "page",
+        div().size_full().flex().flex_col().style().clone(),
+        [
+            part("rooms", "one"),
+            container_with_style(
+                "notes",
+                div().h(px(120.)).flex().flex_col().style().clone(),
+                [part("inner", inner)],
+            ),
+        ],
+    )
+}
+
+#[gpui_kit::test]
+fn a_patch_over_a_boundary_draws_each_boundary_below_it_that_changed(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let (tree, mut native) = seated_on(cx, nested("two"));
+    let (_, before) = counts(&tree, &mut native);
+    assert_eq!(before.len(), 3);
+    let replaced = || Touched::At(vec![vec![1]]);
+    frame(&tree, nested("four"), replaced(), &mut native);
+    let (_, after) = counts(&tree, &mut native);
+    assert_eq!(after, [before[0], before[1] + 1, before[2] + 1]);
+    frame(&tree, nested("four"), replaced(), &mut native);
+    let (_, again) = counts(&tree, &mut native);
+    assert_eq!(
+        again,
+        [after[0], after[1] + 1, after[2]],
+        "a boundary below it that drew the same is kept"
+    );
 }
 
 #[gpui_kit::test]
