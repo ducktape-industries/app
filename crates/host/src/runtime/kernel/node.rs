@@ -1606,6 +1606,15 @@ pub(super) async fn put(
     )
     .await?;
     drop(blocks);
+    bundle_held(&mut bundles, bundle).await?;
+    Ok(methods::encode(&methods::Putting::Held(ids)))
+}
+
+async fn bundle_held(
+    bundles: &mut (impl futures::Stream<Item = noded_client::Result<noded::Change>> + Unpin),
+    bundle: u64,
+) -> Result<(), wire::Error> {
+    use futures::StreamExt as _;
     let key = blob::contract::bundle_key(bundle);
     while let Some(change) = bundles.next().await {
         let held = change
@@ -1616,7 +1625,7 @@ pub(super) async fn put(
                 written == key && blob::contract::held_since(value.as_deref()).is_some()
             });
         if held {
-            return Ok(methods::encode(&methods::Putting::Held(ids)));
+            return Ok(());
         }
     }
     Err(wire::Error::new(

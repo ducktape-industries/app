@@ -19,7 +19,7 @@ use crate::{SignError, Signer};
 pub mod storage;
 pub mod traffic;
 
-pub const NODE_CONTRACT: u32 = 10;
+pub const NODE_CONTRACT: u32 = 11;
 pub const FRAME_NAMESPACE: &[u8] = b"ducktape:frame";
 pub const QUERY_NAMESPACE: &[u8] = b"ducktape:query";
 pub const EGRESS_READ_NAMESPACE: &[u8] = b"ducktape:egress-read";
@@ -59,6 +59,9 @@ pub mod route {
     pub const WATCH: &str = "/v1/watch";
     pub const SETUP: &str = "/v1/setup";
     pub const MODEL_ACCOUNTS: &str = "/v1/model/accounts";
+    pub const CATALOG: &str = "/v1/catalog";
+    pub const CATALOG_PUT: &str = "/v1/catalog/put";
+    pub const CONSENT: &str = "/v1/consent";
 }
 
 /// What an off-chain egress read asks of a shared service: the GET's path and a byte range.
@@ -85,6 +88,7 @@ pub const RECENT: &str = "$recent";
 
 /// The target a model accounts ask is signed for.
 pub const MODEL_ACCOUNTS: &str = "$model-accounts";
+pub const CONSENT: &str = "$consent";
 
 /// The network an unfounded node is asked to found.
 #[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
@@ -94,7 +98,70 @@ pub struct Found {
     pub founder: Vec<u8>,
     pub halo: String,
     pub services: Vec<String>,
-    pub left_out: Vec<String>,
+    pub picked: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+pub struct ConsentAsk {
+    pub account: u64,
+    pub generation: u64,
+    pub expires_at: u64,
+    pub key: ConsentKey,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+pub enum ConsentKey {
+    Node,
+    Machine,
+}
+
+pub fn compute_service(node: &[u8]) -> String {
+    format!(
+        "compute-{}",
+        crate::hex::hex_encode(node.get(..4).unwrap_or(node))
+    )
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+pub struct Consented {
+    pub key: Vec<u8>,
+    pub proof: Vec<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+pub struct CatalogAsk {
+    pub after: Option<String>,
+    pub limit: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+pub struct CatalogPage {
+    pub offered: Vec<Offered>,
+    pub next: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+pub struct Offered {
+    pub id: String,
+    pub title: String,
+    pub summary: String,
+    pub roles: Vec<String>,
+    pub view: bool,
+    pub founded: bool,
+    pub required: bool,
+    pub needs: Vec<String>,
+    pub needed_by: Vec<String>,
+    pub code: abi::BlobId,
+    pub code_len: u64,
+    pub params: Vec<u8>,
+}
+
+/// The network an unset node is asked to join as a halo node: the node it reads the chain from,
+/// and the key of the account that keeps its model accounts.
+#[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+pub struct Join {
+    pub node: String,
+    pub operator: Vec<u8>,
 }
 
 /// An ask on an unfounded node's setup channel.
@@ -105,6 +172,9 @@ pub enum SetupAsk {
     /// Found the network.
     Found(Found),
     Accounts(AccountsAsk),
+    /// Join a network that runs already, as its halo node.
+    Join(Join),
+    Catalog,
 }
 
 /// What the setup channel answers.
@@ -120,10 +190,17 @@ pub enum SetupAnswer {
     Founded {
         node: Vec<u8>,
         seal: [u8; 32],
+        machine: Option<Vec<u8>>,
     },
     /// Not founded, and why.
     Refused(String),
     Accounts(AccountsAnswer),
+    /// Joined: the node serves the network's egress as a halo node now.
+    Joined {
+        node: Vec<u8>,
+        seal: [u8; 32],
+    },
+    Catalog(Vec<Offered>),
 }
 
 /// A secret sealed to a node's seal key under a one-time key.

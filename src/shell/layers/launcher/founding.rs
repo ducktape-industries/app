@@ -3,7 +3,7 @@
 //! serves.
 
 use super::super::super::entities::{
-    Api, Founding, FoundingState, HARNESS, ModelKind, OPTIONAL, Progress, Start, Tab,
+    Api, Founding, FoundingState, HARNESS, ModelKind, Progress, Start, Tab,
 };
 use super::super::super::ink::{self, *};
 use super::super::super::theme;
@@ -614,15 +614,18 @@ impl LauncherLayer {
             self.prefs.read(cx).get().dark(),
         );
         let state = self.founding.read(cx).get();
-        let tiles = OPTIONAL.iter().map(|(program, title, words)| {
-            let kept = state.kept(program);
-            let needed = state.needed_by(program);
+        let offered = state.offered().iter().filter(|offered| !offered.required);
+        let tiles = offered.map(|offered| {
+            let (program, title) = (offered.id.clone(), offered.title.clone());
+            let kept = state.runs(&program);
+            let needed = state.needed_by(&program);
             let words = match needed {
-                Some(_) => format!("{words} · on with Agents"),
-                None => (*words).to_owned(),
+                Some(needer) => format!("{} · on with {needer}", offered.summary),
+                None => offered.summary.clone(),
             };
-            let program = *program;
-            let toggle = self.on_founding(move |founding, cx| founding.toggle_program(program, cx));
+            let toggled = program.clone();
+            let toggle =
+                self.on_founding(move |founding, cx| founding.toggle_program(&toggled, cx));
             let edge = match kept {
                 true => ink.ink,
                 false => ink.line,
@@ -644,7 +647,7 @@ impl LauncherLayer {
                     div()
                         .flex()
                         .justify_between()
-                        .child(sans(500, 15.).child(*title))
+                        .child(sans(500, 15.).child(title))
                         .child(sans(500, 13.).child(if kept { "✓" } else { "" })),
                 )
                 .child(sans(400, 12.).text_color(ink.muted).child(words))

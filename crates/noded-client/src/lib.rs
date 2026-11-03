@@ -588,6 +588,19 @@ impl Client {
         self.post_raw(route::MODEL_ACCOUNTS, frame).await
     }
 
+    pub async fn catalog(&self, asked: &wire::CatalogAsk) -> Result<wire::CatalogPage> {
+        self.post(route::CATALOG, asked).await
+    }
+
+    pub async fn catalog_put(&self, frame: Vec<u8>) -> Result<Submitted> {
+        let opening = [&(frame.len() as u32).to_le_bytes()[..], &frame].concat();
+        self.post_raw(route::CATALOG_PUT, opening).await
+    }
+
+    pub async fn consent(&self, frame: Vec<u8>) -> Result<wire::Consented> {
+        self.post_raw(route::CONSENT, frame).await
+    }
+
     fn url(&self, route: &str) -> String {
         format!("{}{route}", self.base)
     }

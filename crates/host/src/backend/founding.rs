@@ -6,7 +6,8 @@ use std::sync::Arc;
 
 use node_seal::SetupCode;
 use noded_client::wire::{
-    AccountsAnswer, AccountsAsk, MODEL_ACCOUNTS, Sealed, SetupAnswer, SetupAsk,
+    AccountsAnswer, AccountsAsk, CONSENT, ConsentAsk, ConsentKey, MODEL_ACCOUNTS, Sealed,
+    SetupAnswer, SetupAsk, compute_service,
 };
 use noded_client::{Error, Signer};
 use serde_json::{Value, json};
@@ -17,6 +18,13 @@ use super::guide::{hex, unhex};
 use super::{RpcClient, rpc_client, seated_frame, seated_signer, views};
 
 const MODELS_PAGE: u64 = 100;
+const VOTER: &str = "validator";
+const PROVIDER: &str = "compute";
+const ROUTER: &str = "compute-route";
+const RESOURCES: &str = "ducktape-industries/resources";
+const KIND: &str = "compute";
+const ROUTED: &str = "compute";
+const BUILDS: &str = "compute-builds";
 const OWNERSHIP: &str = "ownership";
 const TEAM_POLICY: &str = "Team";
 const PAGE: u64 = 100;
@@ -81,6 +89,183 @@ pub async fn founder_key(network: &str, founded: u64) -> Result<Arc<dyn Signer>,
     }
 }
 
+pub async fn vote(
+    client: &RpcClient,
+    network: &str,
+    founder: u64,
+    node: &[u8],
+) -> Result<(), String> {
+    let sentence = |refusal: abi::Refusal| refusal.sentence;
+    let bound = async |role: &str| client.bound(role).await.map_err(|error| error.to_string());
+    let (valset, identity) = (
+        bound(abi::role::VALIDATORS).await?,
+        bound(abi::role::IDENTITY).await?,
+    );
+    let signer = seated_signer(network).map_err(|refusal| refusal.message)?;
+    let voices = json!({"voices": {"key": hex(&signer.public_key())}});
+    let voices = queried(client, network, &valset, voices)
+        .await
+        .map_err(sentence)?;
+    let voiced = voices
+        .pointer("/voices")
+        .and_then(Value::as_array)
+        .is_some_and(|voices| !voices.is_empty());
+    if voiced {
+        return Ok(());
+    }
+    let account = agent(client, network, &identity, founder, VOTER).await?;
+    join_key(
+        client,
+        network,
+        &identity,
+        account,
+        node,
+        ConsentKey::Node,
+        "node",
+    )
+    .await
+}
+
+async fn agent(
+    client: &RpcClient,
+    network: &str,
+    identity: &str,
+    founder: u64,
+    name: &str,
+) -> Result<u64, String> {
+    let held = managed(client, network, identity, founder).await?;
+    match named(&held, name) {
+        Some(account) => Ok(account),
+        None => created(client, network, identity, name).await,
+    }
+}
+
+async fn join_key(
+    client: &RpcClient,
+    network: &str,
+    identity: &str,
+    account: u64,
+    key: &[u8],
+    signer: ConsentKey,
+    label: &str,
+) -> Result<(), String> {
+    let sentence = |refusal: abi::Refusal| refusal.sentence;
+    let joined = json!({"of_key": {"key": hex(key)}});
+    let joined = queried(client, network, identity, joined)
+        .await
+        .map_err(sentence)?;
+    if joined.pointer("/number").and_then(Value::as_u64).is_some() {
+        return Ok(());
+    }
+    let generation = json!({"generation": {"key": hex(key)}});
+    let generation = queried(client, network, identity, generation)
+        .await
+        .map_err(sentence)?
+        .pointer("/generation")
+        .and_then(Value::as_u64)
+        .ok_or("identity answered no generation for the key")?;
+    let asked = ConsentAsk {
+        account,
+        generation,
+        expires_at: u64::MAX,
+        key: signer,
+    };
+    let frame = seated_frame(client, network, CONSENT, abi::encode(&asked))
+        .await
+        .map_err(|refusal| refusal.message)?;
+    let consented = client
+        .consent(frame.encode())
+        .await
+        .map_err(|error| error.to_string())?;
+    let consent = json!({
+        "account": account,
+        "expires_at": u64::MAX,
+        "key": hex(&consented.key),
+        "proof": hex(&consented.proof),
+    });
+    let add = json!({"add_key": {"consent": consent, "label": label, "scheme": "ed25519"}});
+    sent(client, network, identity, add).await.map_err(sentence)
+}
+
+pub async fn compute(
+    client: &RpcClient,
+    network: &str,
+    founder: u64,
+    node: &[u8],
+    machine: &[u8],
+    builds: bool,
+) -> Result<(), String> {
+    let sentence = |refusal: abi::Refusal| refusal.sentence;
+    let identity = client
+        .bound(abi::role::IDENTITY)
+        .await
+        .map_err(|error| error.to_string())?;
+    let egress = client
+        .bound(abi::role::EGRESS)
+        .await
+        .map_err(|error| error.to_string())?;
+    let spec =
+        json!({"lapse": null, "meters": meters(), "notary": null, "slot": "one run", "walk": 100});
+    let kind = json!({"register_kind": {"name": KIND, "spec": spec}});
+    sent(client, network, RESOURCES, kind)
+        .await
+        .map_err(sentence)?;
+    let open = json!({"set_open": {"kind": KIND, "open": true}});
+    sent(client, network, RESOURCES, open)
+        .await
+        .map_err(sentence)?;
+    let provider = agent(client, network, &identity, founder, PROVIDER).await?;
+    let signer = ConsentKey::Machine;
+    join_key(
+        client, network, &identity, provider, machine, signer, "machine",
+    )
+    .await?;
+    let router = agent(client, network, &identity, founder, ROUTER).await?;
+    let script = json!({"calls": egress, "config": ""});
+    let scripted = json!({"set_script": {"account": router, "script": script}});
+    sent(client, network, &identity, scripted)
+        .await
+        .map_err(sentence)?;
+    serve(client, network, &compute_service(node), node).await?;
+    let routed = [Some(ROUTED), builds.then_some(BUILDS)];
+    for name in routed.into_iter().flatten() {
+        register(client, network, &egress, name).await?;
+        let labels = [json!({"is": ["runner", "landlock"]})];
+        let route =
+            json!({"account": router, "class": "", "kind": KIND, "labels": labels, "segment": 2});
+        let routing = json!({"route": {"service": name, "route": route}});
+        sent(client, network, &egress, routing)
+            .await
+            .map_err(sentence)?;
+    }
+    Ok(())
+}
+
+async fn register(
+    client: &RpcClient,
+    network: &str,
+    egress: &str,
+    service: &str,
+) -> Result<(), String> {
+    let register = json!({"register": {"service": service}});
+    match sent(client, network, egress, register).await {
+        Ok(()) => Ok(()),
+        Err(refusal) if refusal.reason == abi::reason::ALREADY_EXISTS => Ok(()),
+        Err(refusal) => Err(refusal.sentence),
+    }
+}
+
+fn meters() -> Value {
+    let meter = |name: &str, unit: &str| json!({"checked_by": null, "name": name, "reported_by": "provider", "unit": unit});
+    json!([
+        meter("wall_ms", "ms"),
+        meter("cpu_ms", "ms"),
+        meter("memory_peak", "byte"),
+        meter("disk_written", "byte"),
+        meter("cache_compiled", "unit"),
+    ])
+}
+
 pub async fn serve(
     client: &RpcClient,
     network: &str,
@@ -91,20 +276,8 @@ pub async fn serve(
         .bound(abi::role::EGRESS)
         .await
         .map_err(|error| error.to_string())?;
-    let registered = sent(
-        client,
-        network,
-        &egress,
-        json!({"register": {"service": service}}),
-    )
-    .await;
-    if let Err(refusal) = registered {
-        let registered_before = refusal.reason == abi::reason::ALREADY_EXISTS;
-        if !registered_before {
-            return Err(refusal.sentence);
-        }
-    }
-    let nodes = vec![noded_client::hex::hex_encode(node)];
+    register(client, network, &egress, service).await?;
+    let nodes = vec![hex(node)];
     let assign = json!({"assign": {"service": service, "nodes": nodes}});
     sent(client, network, &egress, assign)
         .await
@@ -206,7 +379,7 @@ pub(crate) async fn queried(
         .map_err(|fault| unasked(format!("{program}'s answer does not read: {fault}")))
 }
 
-async fn interface(
+pub(crate) async fn interface(
     client: &RpcClient,
     network: &str,
     signer: &dyn Signer,
