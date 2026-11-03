@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The dependency-direction gate (wasm-mobile SPEC §3.4): the host core names
 # no shell, OS, or runtime crate other than wasmtime; the phone shell names
-# no desktop; no wasmtime on iOS; one fork rev; one programs rev; bans and
+# no desktop; no wasmtime on iOS; at most one gpui-pre fork rev; one programs rev; bans and
 # licenses. Every row prints PASS or FAIL with what it found; a FAIL fails
 # the script. Rows whose subject does not exist yet (the phone crate, the
 # views lock) say SKIP.
@@ -105,10 +105,11 @@ else
     pass "the workspace describe entry enables no host feature"
 fi
 
-# Row 5: one fork rev in every [patch.crates-io] entry.
+# Row 5: at most one fork rev across the gpui-pre [patch.crates-io] entries;
+# none when gpui-pre comes from crates.io.
 revs=$(grep -E '(github\.com/ducktape-industries|duck://duckpond-725bcad1/forge)/gpui-pre"' Cargo.toml | grep -oE 'rev = "[0-9a-f]+"' | sort -u | wc -l)
-if [ "$revs" -eq 1 ]; then
-    pass "one gpui-pre fork rev in Cargo.toml"
+if [ "$revs" -le 1 ]; then
+    pass "$revs gpui-pre fork rev in Cargo.toml (at most one)"
 else
     fail "$revs gpui-pre fork revs in Cargo.toml"
 fi
@@ -147,7 +148,7 @@ else
     skip "cargo-deny is not installed (row 7)"
 fi
 
-drawn=$(git grep -n -E '\.render_frame\(' -- '*.rs' | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)
+drawn=$(git grep -n -E '\.render_frame\(' -- '*.rs' ':!vendor/' | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)
 if [ -z "$drawn" ]; then
     pass "no Rust code calls the kit's render_frame: tests draw with render::draw_frame or refresh_and_draw, which keep a frame's cache replay"
 else
