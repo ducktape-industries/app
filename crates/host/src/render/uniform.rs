@@ -124,26 +124,73 @@ pub(super) fn room(list: &mut gpui_kit::StyleRefinement) -> gpui_kit::StyleRefin
     }
 }
 
+/// A list's scroll handle as its bar sees it: the content less the padding the bar runs beside.
+#[derive(Clone)]
+struct Inset<H> {
+    handle: H,
+    height: Pixels,
+}
+
+impl<H: gpui_base::ScrollbarHandle> gpui_base::ScrollbarHandle for Inset<H> {
+    fn viewport_bounds(&self) -> gpui_kit::Bounds<Pixels> {
+        self.handle.viewport_bounds()
+    }
+
+    fn offset(&self) -> gpui_kit::Point<Pixels> {
+        self.handle.offset()
+    }
+
+    fn set_offset(&self, offset: gpui_kit::Point<Pixels>) {
+        self.handle.set_offset(offset)
+    }
+
+    fn content_size(&self) -> gpui_kit::Size<Pixels> {
+        let content = self.handle.content_size();
+        gpui_kit::size(content.width, content.height - self.height)
+    }
+
+    fn start_drag(&self) {
+        self.handle.start_drag()
+    }
+
+    fn end_drag(&self) {
+        self.handle.end_drag()
+    }
+}
+
 pub(super) fn beside_its_bar(
     room: gpui_kit::StyleRefinement,
     list: impl IntoElement,
     list_id: &ElementId,
     scroll: &(impl gpui_base::ScrollbarHandle + Clone),
+    scroll_inset: (Pixels, Pixels),
     tree: gpui_kit::EntityId,
 ) -> impl IntoElement {
     let wheel = scroll.clone();
+    let (above, below) = scroll_inset;
+    let ranged = Inset {
+        handle: scroll.clone(),
+        height: above + below,
+    };
+    let track = div()
+        .relative()
+        .flex_1()
+        .child(super::layout::vertical_bar(&ranged).viewport_from_layout());
     let gutter = div()
         .id(host_id(format!("gutter-{list_id:?}")))
         .w(gpui_kit::component::scroll::Scrollbar::width())
         .flex_none()
-        .relative()
+        .flex()
+        .flex_col()
+        .pt(above)
+        .pb(below)
         .on_scroll(move |event, window, cx| {
             let delta = event.delta.pixel_delta(window.line_height());
             let offset = wheel.offset();
             wheel.set_offset(point(offset.x, offset.y + delta.y));
             cx.notify(tree);
         })
-        .child(super::layout::vertical_bar(scroll).viewport_from_layout());
+        .child(track);
     let mut row = div();
     *row.style() = room;
     row.style().display.get_or_insert(gpui_kit::Display::Flex);
@@ -309,6 +356,14 @@ impl ViewTree {
             .as_deref()
             .unwrap_or(wire::Interactivity::none());
         let list = self.view_aria(list, node, interactivity, cx);
-        beside_its_bar(room, list, &native_id, &scroll, self.drawing_id(cx)).into_any_element()
+        beside_its_bar(
+            room,
+            list,
+            &native_id,
+            &scroll,
+            (px(0.), px(0.)),
+            self.drawing_id(cx),
+        )
+        .into_any_element()
     }
 }

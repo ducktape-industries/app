@@ -129,6 +129,17 @@ impl ViewTree {
         });
         let mut own = Arc::unwrap_or_clone(self.style(*style));
         let room = super::uniform::room(&mut own);
+        let scroll_inset = {
+            let rem = window.rem_size();
+            let height = gpui_kit::AbsoluteLength::from(state.viewport_bounds().size.height);
+            let pixels = |length: Option<&gpui_kit::DefiniteLength>| {
+                length.map_or(px(0.), |length| length.to_pixels(height, rem))
+            };
+            (
+                pixels(own.padding.top.as_ref()),
+                pixels(own.padding.bottom.as_ref()),
+            )
+        };
         let mut native = native;
         *native.style() = own;
         let mut native = native.flex_grow(1.).flex_shrink(1.).min_w_0();
@@ -163,7 +174,7 @@ impl ViewTree {
             self.view_aria(host, node, interactivity, cx)
                 .into_any_element()
         };
-        super::uniform::beside_its_bar(room, drawn, &scope, &state, cx.entity_id())
+        super::uniform::beside_its_bar(room, drawn, &scope, &state, scroll_inset, cx.entity_id())
             .into_any_element()
     }
 }

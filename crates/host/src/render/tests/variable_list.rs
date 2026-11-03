@@ -880,6 +880,41 @@ fn a_list_that_scrolls_draws_its_bar_in_a_gutter_beside_its_rows(
 }
 
 #[gpui_kit::test]
+fn a_list_bar_ends_where_the_padding_its_rows_scroll_from_under_begins(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let (width, height, beneath) = (200., 120., 60.);
+    let gutter = width - 16.;
+    for (rows, scrolls) in [(vec![20., 60., 100.], true), (vec![20.], false)] {
+        let count = rows.len();
+        let children = rows
+            .iter()
+            .enumerate()
+            .map(|(index, row)| fixed_row(10 + index as u64, *row, 0xff0000))
+            .collect();
+        let mut root = variable_list_node(count, wire::ListAlignment::Top, 0, children);
+        if let wire::Node::List { style, .. } = &mut root {
+            let padded = gpui_kit::StyleRefinement::default()
+                .size_full()
+                .pb(px(beneath));
+            *style = crate::render::test_style(padded);
+        }
+        let window = cx.open_window(size(px(width), px(height)), |_, _| ViewTree::new(root));
+        let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        native.update(crate::render::draw_frame);
+        native.update(crate::render::draw_frame);
+        let bar = bar_quads(&mut native, gutter);
+        assert_eq!(!bar.is_empty(), scrolls, "{count} rows: {bar:?}");
+        assert!(
+            bar.iter()
+                .all(|quad| quad.origin.y + quad.size.height <= height - beneath + 0.5),
+            "{count} rows: the bar stays above the padding: {bar:?}"
+        );
+    }
+}
+
+#[gpui_kit::test]
 fn zoom_remeasures_cached_rows_without_a_new_wire_revision(cx: &mut gpui_kit::TestAppContext) {
     cx.update(gpui_kit::init);
     let root = variable_list_node(
