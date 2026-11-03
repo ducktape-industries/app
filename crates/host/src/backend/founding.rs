@@ -285,7 +285,7 @@ pub async fn serve(
 }
 
 pub async fn route(client: &RpcClient, network: &str, provider: &str) -> Result<(), String> {
-    let services = [json!({"service": provider, "wire": "adapted"})];
+    let services = [json!({"service": provider, "wire": "harness"})];
     let set_route = json!({"set_route": {"provider": provider, "services": services}});
     sent(client, network, "harness", set_route)
         .await
@@ -304,10 +304,10 @@ pub async fn routes(client: &RpcClient, network: &str) -> Result<Vec<(String, u6
     let routed = |row: &Value| {
         let provider = row.get("provider")?.as_str()?.to_owned();
         let services = row.get("services")?.as_array()?;
-        let spelled = services
+        let listing = services
             .iter()
-            .filter(|service| service.get("wire").and_then(Value::as_str) != Some("harness"));
-        Some((provider, spelled.count() as u64))
+            .filter(|service| service.get("wire").and_then(Value::as_str) == Some("harness"));
+        Some((provider, listing.count() as u64))
     };
     Ok(rows.into_iter().flatten().filter_map(routed).collect())
 }

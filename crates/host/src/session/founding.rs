@@ -650,7 +650,7 @@ impl Founding {
                 if !self.serving.is_empty() && self.state.runs(HARNESS) {
                     steps.push(step(
                         "Agent routes",
-                        format!("{served} through model-adapter"),
+                        format!("{served} over the harness wire"),
                         Progress::Waiting,
                     ));
                 }
