@@ -416,7 +416,9 @@ class Mirror(unittest.TestCase):
         text = Path(page[2]).read_text()
         manifest = json.loads(json.loads(sent)["manifest"])
         self.assertIn(f'href="{manifest["artifacts"]["macos-aarch64"]["url"]}"', text, "the url the signed channel file names")
-        self.assertNotIn("<h2>Stable", text, "a channel the mirror does not answer is left out")
+        self.assertNotIn('id="app-stable"', text, "a channel the mirror does not answer is left out")
+        self.assertIn('<h2 id="app">The app</h2>', text)
+        self.assertNotIn('<h2 id="node">', text, "no node release answers, so no node heading")
         for entry in release:
             argv = entry["argv"]
             cache = argv[argv.index("--cache-control") + 1]
@@ -454,7 +456,7 @@ class Mirror(unittest.TestCase):
         for platform in ("macos-aarch64", "linux-x86_64"):
             self.assertIn(f'href="{manifest["artifacts"][platform]["url"]}"', text)
         self.assertIn(manifest["artifacts"]["macos-aarch64"]["sha256"], text)
-        self.assertIn("<h2>Nightly", text, "the other channel, as the mirror holds it")
+        self.assertIn('id="app-nightly"', text, "the other channel, as the mirror holds it")
         self.assertIn(f'href="https://dl.ducktape.industries/app/Ducktape-{"ab" * 32}-macos-aarch64.tar.gz"', text,
                       "a channel file published before urls, linked by the mirror's name")
 
@@ -463,8 +465,8 @@ class Mirror(unittest.TestCase):
         ran = self.rig.run("r2-mirror.sh", SIGNER_ENV_CHANNEL="stable", STUB_MIRRORED="1792499999", STUB_NO_ARCHIVES="1")
         self.assertEqual(ran.returncode, 0, said(ran))
         text = Path(self.rig.entries("aws")[2]["argv"][2]).read_text()
-        self.assertIn("<h2>Stable", text)
-        self.assertNotIn("<h2>Nightly", text, "no button that would answer 404")
+        self.assertIn('id="app-stable"', text)
+        self.assertNotIn('id="app-nightly"', text, "no button that would answer 404")
 
     def test_the_page_lists_the_node_release_by_the_urls_its_release_json_names(self):
         self.rig.published("stable")
@@ -473,8 +475,9 @@ class Mirror(unittest.TestCase):
         ran = self.rig.run("r2-mirror.sh", SIGNER_ENV_CHANNEL="stable", STUB_MIRRORED="1792499999", STUB_NODE_RELEASE=json.dumps(node))
         self.assertEqual(ran.returncode, 0, said(ran))
         text = Path(self.rig.entries("aws")[2]["argv"][2]).read_text()
-        self.assertIn('<h2>Node <span class="version">dde292a</span>', text)
-        self.assertIn('<h2>Node nightly <span class="version">dde292a</span>', text)
+        self.assertIn('<section id="node-release"><h3>Release <span class="version">dde292a</span>', text)
+        self.assertIn('<section id="node-nightly"><h3>Nightly <span class="version">dde292a</span>', text)
+        self.assertIn("19 Oct 2026, 08:53 UTC", text, "release.json's time, as a reader reads it")
         self.assertIn(f'href="{url}"', text)
         self.assertIn("cd" * 32, text)
 
@@ -548,7 +551,7 @@ class DucktapeMirror(unittest.TestCase):
                                                              "sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
                                                              "size": binary.stat().st_size})
         page = Path(uploads[-2]["argv"][2]).read_text()
-        self.assertIn('<h2>Node <span class="version">', page)
+        self.assertIn('<section id="node-release"><h3>Release <span class="version">', page)
         self.assertIn(f'href="{release["binaries"]["linux-aarch64"]["url"]}"', page)
         for value in SECRETS.values():
             self.assertNotIn(value, said(ran))
@@ -577,7 +580,7 @@ class DucktapeMirror(unittest.TestCase):
             self.assertEqual(entry["argv"][3], "s3://ducktape-bucket/app/index.html" if name == "index.html" else f"s3://ducktape-bucket/ducktape/nightly/{name}")
         release = json.loads(Path(self.uploads()[-1]["argv"][2]).read_text())
         self.assertEqual(release["binaries"]["macos-aarch64"]["url"], "https://dl.ducktape.industries/ducktape/nightly/ducktape-macos-aarch64")
-        self.assertIn('<h2>Node nightly <span class="version">', Path(self.uploads()[-2]["argv"][2]).read_text())
+        self.assertIn('<section id="node-nightly"><h3>Nightly <span class="version">', Path(self.uploads()[-2]["argv"][2]).read_text())
 
     def test_an_unknown_channel_mirrors_nothing(self):
         self.rig.ducktape_release()
