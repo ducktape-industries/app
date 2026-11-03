@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
-# The signer's r2-mirror tool: `r2-mirror.sh <inputs> <out>` uploads a published release to the R2 mirror installed apps read, once publish has recorded and tagged it: the archives, the download page (download-page.py), and the channel file last of all.
-# It mirrors only over an older published sequence, and reads the R2 credentials from the keychain (ops/signer/README.md).
+# The signer's r2-mirror tool: `r2-mirror.sh <inputs> <out>` uploads a published release to the R2 mirror once publish has recorded and tagged it: the archives, then on the contract job's `live N` (inputs/contract/contract.txt) the download page (download-page.py) and the channel file installed apps read, last of all.
+# On `held N` the channel file goes to app/contract/N/ instead, and then the record a roll onto N waits on (r2.sh); the switch tool offers it at the roll. It mirrors only over an older sequence at the same place, and reads the R2 credentials from the keychain (ops/signer/README.md).
 set -euo pipefail
 inputs=${1:?the inputs folder the signer hands over}
 out=${2:?the folder the signer keeps}
 channel=${SIGNER_ENV_CHANNEL:?the job names its channel in env CHANNEL}
-mirror=https://dl.ducktape.industries/app
-keychain=()
-if [[ -n "${SIGNER_KEYCHAIN:-}" ]]; then keychain=("$SIGNER_KEYCHAIN"); fi
-secret() {
-  security find-generic-password -s dev.ducktape.signer -a "$1" -w ${keychain[@]+"${keychain[@]}"}
-}
+source "$(dirname "$0")/r2.sh"
+read -r verdict contract _ < "$inputs/contract/contract.txt"
+case "$verdict" in
+  live) target=$channel.json ;;
+  held) target=contract/$contract/$channel.json ;;
+  *) echo "r2-mirror: the contract job says $verdict, not live or held: not mirrored" >&2; exit 1 ;;
+esac
+mirror=$publisher/app
 channel_file="$inputs/publish/$channel.json"
 staged="$(dirname "$out")/mirrored"
 mkdir -p "$staged" "$out"
@@ -45,30 +47,30 @@ shutil.copy(order, staged / "order")
 print(manifest["sequence"])
 PY
 )
-mirrored=$(curl -fsS "$mirror/$channel.json" 2>/dev/null \
+mirrored=$(curl -fsS "$mirror/$target" 2>/dev/null \
   | python3 -c 'import json, sys; print(json.loads(json.load(sys.stdin)["manifest"]).get("sequence", 0))' 2>/dev/null || true)
 mirrored=${mirrored:-0}
 if [[ "$mirrored" -ge "$sequence" ]]; then
-  echo "r2-mirror: $mirror/$channel.json already publishes $mirrored, not older than $sequence: not mirrored"
+  echo "r2-mirror: $mirror/$target already publishes $mirrored, not older than $sequence: not mirrored"
   exit 0
 fi
 channel_name=$(basename "$channel_file")
-python3 "$(dirname "$0")/download-page.py" "$staged" "app/$channel_name=$staged/$channel_name"
-access_key_id=$(secret r2-access-key-id)
-secret_access_key=$(secret r2-secret-access-key)
-account_id=$(secret r2-account-id)
-bucket=$(secret r2-bucket)
-r2() {
-  AWS_ACCESS_KEY_ID="$access_key_id" AWS_SECRET_ACCESS_KEY="$secret_access_key" AWS_DEFAULT_REGION=auto \
-    aws s3 "$@" --endpoint-url "https://$account_id.r2.cloudflarestorage.com"
-}
+if [[ "$verdict" == live ]]; then
+  python3 "$(dirname "$0")/download-page.py" "$staged" "app/$channel_name=$staged/$channel_name"
+fi
+r2_open
 while read -r name; do
   case "$name" in
     *.tar.gz) cache="public, max-age=31536000, immutable" ;;
     *) cache="public, max-age=60" ;;
   esac
-  r2 cp "$staged/$name" "s3://$bucket/app/$name" --cache-control "$cache"
+  r2 s3 cp "$staged/$name" "s3://$bucket/app/$name" --cache-control "$cache"
 done < <(sed '$d' "$staged/order")
-r2 cp "$staged/index.html" "s3://$bucket/app/index.html" --cache-control "public, max-age=60" --content-type "text/html; charset=utf-8"
-r2 cp "$staged/$channel_name" "s3://$bucket/app/$channel_name" --cache-control "public, max-age=60"
-echo "r2-mirror: $mirror/$channel.json publishes $sequence"
+if [[ "$verdict" == live ]]; then
+  r2 s3 cp "$staged/index.html" "s3://$bucket/app/index.html" --cache-control "public, max-age=60" --content-type "text/html; charset=utf-8"
+fi
+r2 s3 cp "$staged/$channel_name" "s3://$bucket/app/$target" --cache-control "public, max-age=60"
+if [[ "$verdict" == held ]]; then
+  record "desktop-$channel" "$contract" "{\"channel_file\": \"$mirror/$target\", \"sequence\": $sequence}"
+fi
+echo "r2-mirror: $mirror/$target publishes $sequence"

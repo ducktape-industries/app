@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Tests for the signer's tools (developer-id.sh, release-manifest.sh, r2-mirror.sh, ducktape-mirror.sh, testflight.sh): each runs in a copy of its repo over stubs of security, the signing scripts, cargo, curl, aws and xcodebuild, which log what they saw.
+# Tests for the signer's tools (developer-id.sh, release-manifest.sh, r2-mirror.sh, ducktape-mirror.sh, testflight.sh, switch.sh, hold.sh, all over r2.sh): each runs in a copy of its repo over stubs of security, the signing scripts, cargo, curl, aws and xcodebuild, which log what they saw.
 # Run it with `python3 ops/signer/signer-tools-test.py`; it needs only python3, bash and tar.
 import base64
 import hashlib
@@ -15,6 +15,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 DUCKTAPE_PLATFORMS = ["linux-x86_64", "linux-aarch64", "macos-aarch64"]
 IDENTITY = "0A1B2C3D4E5F60718293A4B5C6D7E8F901234567"
+COMMIT = "c0ffee" * 6 + "c0ff"
 NOTARY_KEY = "-----BEGIN PRIVATE KEY-----\nnotary-secret\n-----END PRIVATE KEY-----\n"
 SECRETS = {
     "notary-key": base64.b64encode(NOTARY_KEY.encode()).decode(),
@@ -106,6 +107,10 @@ shutil_source = Path(os.environ["STUB_PUBLISH_RELEASE"])
 log("curl")
 if "-I" in sys.argv:
     sys.exit(22 if os.environ.get("STUB_NO_ARCHIVES") else 0)
+for suffix, answer in json.loads(os.environ.get("STUB_ANSWERS", "{}")).items():
+    if sys.argv[-1].endswith(suffix):
+        sys.stdout.buffer.write(Path(answer["file"]).read_bytes() if isinstance(answer, dict) else answer.encode())
+        sys.exit(0)
 if sys.argv[-1].endswith("release.json"):
     held = os.environ.get("STUB_NODE_RELEASE")
     print(held or "")
@@ -117,8 +122,9 @@ artifacts = {"macos-aarch64": {"sha256": "ab" * 32, "size": 1}}
 print(json.dumps({"manifest": json.dumps({"sequence": int(mirrored), "artifacts": artifacts}), "signature": "00"}))
 """,
     "aws": """
-log("aws")
 args = sys.argv[1:]
+sent = Path(args[2]).read_bytes().decode(errors="replace") if args[:2] == ["s3", "cp"] and Path(args[2]).is_file() else None
+log("aws", sent=sent)
 fails_to = os.environ.get("STUB_AWS_FAILS_TO")
 if fails_to and args[:2] == ["s3", "cp"] and args[3].endswith(fails_to):
     sys.exit(1)
@@ -174,9 +180,9 @@ class Rig:
         root = self.root
         self.repo = root / "repo"
         (self.repo / "ops" / "signer").mkdir(parents=True)
-        for tool in ("developer-id.sh", "release-manifest.sh", "r2-mirror.sh", "download-page.py", "ducktape-mirror.sh", "testflight.sh"):
+        for tool in ("developer-id.sh", "release-manifest.sh", "r2-mirror.sh", "download-page.py", "ducktape-mirror.sh", "testflight.sh",
+                     "r2.sh", "switch.sh", "hold.sh"):
             shutil.copy(HERE / tool, self.repo / "ops" / "signer" / tool)
-            (self.repo / "ops" / "signer" / tool).chmod(0o755)
         sign = self.repo / "ops" / "sign-app-macos.sh"
         sign.write_text(LOGGING + "\nlog('sign-app-macos', profile=Path(os.environ['DUCKTAPE_PROVISIONING_PROFILE']).read_text())\n"
                         "Path(sys.argv[2]).write_text('dmg')\n(Path(sys.argv[1]) / 'Contents' / 'signed').write_text('yes')\n")
@@ -195,6 +201,11 @@ class Rig:
         self.inputs = self.work / "inputs"
         self.out = self.work / "out"
         self.out.mkdir(parents=True)
+        self.verdict("live 11 (https://duckpond.ducktape.industries speaks contract 11)")
+
+    def verdict(self, line):
+        (self.inputs / "contract").mkdir(parents=True, exist_ok=True)
+        (self.inputs / "contract" / "contract.txt").write_text(line + "\n")
 
     def env(self, **more):
         env = {
@@ -291,6 +302,12 @@ class Rig:
 
 def said(ran):
     return ran.stdout + ran.stderr
+
+
+class Modes(unittest.TestCase):
+    def test_each_tool_the_signer_runs_is_executable(self):
+        for tool in ("developer-id.sh", "release-manifest.sh", "r2-mirror.sh", "ducktape-mirror.sh", "testflight.sh", "switch.sh", "hold.sh"):
+            self.assertTrue(os.access(HERE / tool, os.X_OK), f"the signer runs {tool} by its path, so it must be executable")
 
 
 class DeveloperId(unittest.TestCase):
@@ -507,6 +524,30 @@ class Mirror(unittest.TestCase):
         self.assertEqual(self.rig.entries("aws"), [])
         self.assertEqual(self.rig.entries("security"), [])
 
+    def test_held_it_mirrors_the_channel_file_under_its_contract_then_the_record_and_no_page(self):
+        order = self.rig.published("stable")
+        self.rig.verdict("held 12 (https://duckpond.ducktape.industries speaks contract 11)")
+        ran = self.rig.run("r2-mirror.sh", SIGNER_ENV_CHANNEL="stable")
+        self.assertEqual(ran.returncode, 0, said(ran))
+        uploads = self.rig.entries("aws")
+        self.assertEqual([entry["argv"][3] for entry in uploads],
+                         [f"s3://ducktape-bucket/app/{order[0]}", f"s3://ducktape-bucket/app/{order[1]}",
+                          "s3://ducktape-bucket/app/contract/12/stable.json", "s3://ducktape-bucket/contract/12/desktop-stable.json"],
+                         "the archives where the signed urls name them, the channel file under its contract, the record last, and no page")
+        self.assertEqual(uploads[2]["sent"], (self.rig.inputs / "publish" / "stable.json").read_text())
+        self.assertEqual(json.loads(uploads[3]["sent"]), {"client": "desktop-stable", "contract": 12, "commit": COMMIT,
+                                                         "channel_file": "https://dl.ducktape.industries/app/contract/12/stable.json",
+                                                         "sequence": 1792500000})
+        self.assertEqual([entry["argv"][-1] for entry in self.rig.entries("curl")],
+                         ["https://dl.ducktape.industries/app/contract/12/stable.json"], "the sequence is read where it is held")
+
+    def test_a_verdict_that_is_neither_live_nor_held_mirrors_nothing(self):
+        self.rig.published("stable")
+        self.rig.verdict("refused")
+        ran = self.rig.run("r2-mirror.sh", SIGNER_ENV_CHANNEL="stable")
+        self.assertNotEqual(ran.returncode, 0)
+        self.assertEqual(self.rig.entries(), [])
+
     def test_without_a_channel_it_mirrors_nothing(self):
         self.rig.published("stable")
         ran = self.rig.run("r2-mirror.sh")
@@ -643,6 +684,25 @@ class TestFlight(unittest.TestCase):
         self.assertEqual(publish, {"tag": {"name": "testflight/1792500000",
                                            "message": f"TestFlight build 1792500000 of {commit}", "time": 1792500000}})
 
+    def test_held_it_puts_the_archive_in_the_mirror_with_its_record_and_uploads_nothing(self):
+        self.rig.verdict("held 12 (https://duckpond.ducktape.industries speaks contract 11)")
+        ran = self.rig.run("testflight.sh")
+        self.assertEqual(ran.returncode, 0, said(ran))
+        self.assertEqual(self.rig.entries("xcodebuild"), [])
+        self.assertFalse(any("notary-key" in entry["argv"] for entry in self.rig.entries("security")), "no App Store Connect key is read")
+        uploads = self.rig.entries("aws")
+        self.assertEqual([entry["argv"][3] for entry in uploads],
+                         ["s3://ducktape-bucket/contract/12/phone/Ducktape.xcarchive.tar.gz", "s3://ducktape-bucket/contract/12/phone.json"])
+        packed = (self.rig.inputs / "archive" / "Ducktape.xcarchive.tar.gz").read_bytes()
+        self.assertEqual(json.loads(uploads[1]["sent"]), {
+            "client": "phone", "contract": 12, "commit": COMMIT, "build": 1792500000,
+            "files": {"Ducktape.xcarchive.tar.gz": {"url": "https://dl.ducktape.industries/contract/12/phone/Ducktape.xcarchive.tar.gz",
+                                                  "sha256": hashlib.sha256(packed).hexdigest(), "size": len(packed)}}})
+        publish = json.loads((self.rig.out / "publish.json").read_text())
+        self.assertEqual(publish["tag"]["message"], f"TestFlight build 1792500000 of {COMMIT}, held for contract 12")
+        for value in SECRETS.values():
+            self.assertNotIn(value, said(ran))
+
     def test_an_archive_without_a_whole_build_number_is_not_uploaded(self):
         ran = self.rig.run("testflight.sh", STUB_BUILD="1.0")
         self.assertNotEqual(ran.returncode, 0)
@@ -657,6 +717,121 @@ class TestFlight(unittest.TestCase):
         self.assertEqual(self.rig.entries("security"), [])
         self.assertEqual(self.rig.entries("xcodebuild"), [])
         self.assertFalse((self.rig.out / "publish.json").exists())
+
+
+def channel_file(sequence):
+    artifacts = {"macos-aarch64": {"sha256": "ab" * 32, "size": 1, "url": f"https://dl.ducktape.industries/app/Release-{sequence}.tar.gz"}}
+    return json.dumps({"manifest": json.dumps({"sequence": sequence, "artifacts": artifacts}), "signature": "00"})
+
+
+class Switch(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.rig = Rig(Path(self.temp.name))
+        self.rig.verdict("live 12 (https://duckpond.ducktape.industries speaks contract 12)")
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_it_offers_the_channel_file_held_for_the_contract_duckpond_answers(self):
+        held = channel_file(1792500000)
+        answers = {"/app/contract/12/stable.json": held, "/app/stable.json": channel_file(1792400000)}
+        ran = self.rig.run("switch.sh", SIGNER_ENV_CHANNEL="stable", STUB_ANSWERS=json.dumps(answers))
+        self.assertEqual(ran.returncode, 0, said(ran))
+        uploads = self.rig.entries("aws")
+        self.assertEqual([entry["argv"][3] for entry in uploads],
+                         ["s3://ducktape-bucket/app/index.html", "s3://ducktape-bucket/app/stable.json"], "the page, then the channel file last")
+        self.assertEqual(uploads[1]["sent"], held, "the held channel file, byte for byte")
+        self.assertIn('href="https://dl.ducktape.industries/app/Release-1792500000.tar.gz"', uploads[0]["sent"])
+
+    def test_it_offers_nothing_over_a_channel_file_as_new(self):
+        answers = {"/app/contract/12/nightly.json": channel_file(1792500000), "/app/nightly.json": channel_file(1792500000)}
+        ran = self.rig.run("switch.sh", SIGNER_ENV_CHANNEL="nightly", STUB_ANSWERS=json.dumps(answers))
+        self.assertEqual(ran.returncode, 0, said(ran))
+        self.assertIn("not switched", ran.stdout)
+        self.assertEqual(self.rig.entries("aws"), [])
+        self.assertEqual(self.rig.entries("security"), [])
+
+    def test_nothing_held_for_the_contract_offers_nothing(self):
+        ran = self.rig.run("switch.sh", SIGNER_ENV_CHANNEL="stable")
+        self.assertNotEqual(ran.returncode, 0)
+        self.assertIn("no stable release is held for contract 12", ran.stderr)
+        self.assertEqual(self.rig.entries("aws"), [])
+
+    def phone_answers(self, sha=None):
+        self.rig.xcarchive()
+        packed = self.rig.inputs / "archive" / "Ducktape.xcarchive.tar.gz"
+        url = "https://dl.ducktape.industries/contract/12/phone/Ducktape.xcarchive.tar.gz"
+        files = {"Ducktape.xcarchive.tar.gz": {"url": url, "sha256": sha or hashlib.sha256(packed.read_bytes()).hexdigest(), "size": 1}}
+        record = {"client": "phone", "contract": 12, "commit": "built" * 8, "build": 1792500000, "files": files}
+        return json.dumps({"/contract/12/phone.json": json.dumps(record), "/contract/12/phone/Ducktape.xcarchive.tar.gz": {"file": str(packed)}})
+
+    def test_the_phone_uploads_the_held_archive_to_testflight_and_asks_for_no_tag(self):
+        ran = self.rig.run("switch.sh", SIGNER_ENV_CHANNEL="phone", STUB_ANSWERS=self.phone_answers())
+        self.assertEqual(ran.returncode, 0, said(ran))
+        [export] = self.rig.entries("xcodebuild")
+        self.assertTrue(export["unpacked"])
+        self.assertIn("<key>destination</key><string>upload</string>", export["options"])
+        self.assertFalse((self.rig.out / "publish.json").exists(), "the hold asked for the build's tag already")
+
+    def test_a_held_archive_its_record_does_not_name_is_not_uploaded(self):
+        ran = self.rig.run("switch.sh", SIGNER_ENV_CHANNEL="phone", STUB_ANSWERS=self.phone_answers(sha="00" * 32))
+        self.assertNotEqual(ran.returncode, 0)
+        self.assertIn("is not the archive the record for contract 12 names", ran.stderr)
+        self.assertEqual(self.rig.entries("xcodebuild"), [])
+        self.assertEqual(self.rig.entries("security"), [])
+
+    def test_before_the_roll_it_offers_nothing(self):
+        self.rig.verdict("held 12 (https://duckpond.ducktape.industries speaks contract 11)")
+        ran = self.rig.run("switch.sh", SIGNER_ENV_CHANNEL="stable")
+        self.assertNotEqual(ran.returncode, 0)
+        self.assertIn("does not answer contract 12 yet", ran.stderr)
+        self.assertEqual(self.rig.entries(), [])
+
+
+class Hold(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.rig = Rig(Path(self.temp.name))
+        self.build = self.rig.inputs / "build"
+        (self.build / "held").mkdir(parents=True)
+        (self.build / "held" / "ducktape-local-harness-linux-x86_64").write_bytes(b"harness")
+        (self.build / "contract.txt").write_text("12\n")
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_it_puts_each_file_under_its_contract_then_the_record_naming_each(self):
+        ran = self.rig.run("hold.sh", SIGNER_ENV_CLIENT="local-harness")
+        self.assertEqual(ran.returncode, 0, said(ran))
+        uploads = self.rig.entries("aws")
+        self.assertEqual([entry["argv"][3] for entry in uploads],
+                         ["s3://ducktape-bucket/contract/12/local-harness/ducktape-local-harness-linux-x86_64",
+                          "s3://ducktape-bucket/contract/12/local-harness.json"])
+        url = "https://dl.ducktape.industries/contract/12/local-harness/ducktape-local-harness-linux-x86_64"
+        self.assertEqual(json.loads(uploads[1]["sent"]), {
+            "client": "local-harness", "contract": 12, "commit": COMMIT,
+            "files": {"ducktape-local-harness-linux-x86_64": {"url": url, "sha256": hashlib.sha256(b"harness").hexdigest(), "size": 7}}})
+        for value in SECRETS.values():
+            self.assertNotIn(value, said(ran))
+
+    def test_without_a_client_it_holds_nothing(self):
+        ran = self.rig.run("hold.sh")
+        self.assertNotEqual(ran.returncode, 0)
+        self.assertIn("CLIENT", ran.stderr)
+        self.assertEqual(self.rig.entries(), [])
+
+    def test_a_contract_that_is_no_number_holds_nothing(self):
+        (self.build / "contract.txt").write_text("live 12\n")
+        ran = self.rig.run("hold.sh", SIGNER_ENV_CLIENT="web")
+        self.assertNotEqual(ran.returncode, 0)
+        self.assertEqual(self.rig.entries(), [])
+
+    def test_a_build_that_kept_nothing_holds_nothing(self):
+        (self.build / "held" / "ducktape-local-harness-linux-x86_64").unlink()
+        ran = self.rig.run("hold.sh", SIGNER_ENV_CLIENT="local-harness")
+        self.assertNotEqual(ran.returncode, 0)
+        self.assertEqual(self.rig.entries(), [])
 
 
 if __name__ == "__main__":

@@ -108,9 +108,10 @@ branch's head:
    door and archives the app unsigned; the app must link WebKit, and `ios/privacy-scan.sh` fails the run if the binary
    reaches a required-reason API that `ios/PrivacyInfo.xcprivacy` does not declare. The only job that runs the
    commit's code; it holds no key.
-2. **contract** (pods, after archive): `ops/contract-gate.py` on the commit, which stops the run unless duckpond's
-   `/v1/status` answers the contract its `NODE_CONTRACT` speaks. An upload is the release to the testers, so no phone
-   is offered an app on another contract: a build for the next contract is uploaded by a run after the roll.
+2. **contract** (pods, after archive): `ops/contract-gate.py` on the commit, which says `live` while duckpond's
+   `/v1/status` answers the contract its `NODE_CONTRACT` speaks and `held` while duckpond is on an older one. An upload
+   is the release to the testers, so no phone is offered an app on another contract: a `held` build is put in the R2
+   mirror with the record a roll onto its contract waits on, and the `switch` workflow uploads it once duckpond answers it.
 3. **upload** (the signer, account 63, `sign:dev.ducktape.app`): its `testflight` tool (`ops/signer/README.md`) runs
    nothing of the built commit. `xcodebuild -exportArchive` signs the archive with a cloud-managed distribution
    certificate through the App Store Connect API key (`-allowProvisioningUpdates`) and uploads it, and the signer tags

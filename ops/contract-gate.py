@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# A release builds only for the contract the live node speaks: this checkout's noded_client::wire::NODE_CONTRACT against what a node's /v1/status answers.
-# Usage: ops/contract-gate.py NODE_URL. It exits 1 on a difference and on no readable status; ops/contract-gate-test.py tests it.
+# Whether a release is offered now or held for the roll: this checkout's noded_client::wire::NODE_CONTRACT against what a node's /v1/status answers.
+# Usage: ops/contract-gate.py NODE_URL prints `live N` (the node speaks N) or `held N` (it speaks an older one), exiting 1 on a newer node or no readable status; ops/contract-gate.py --ours prints N. ops/contract-gate-test.py tests it.
 import re
 import sys
 import urllib.request
@@ -50,17 +50,21 @@ def theirs(node):
 
 
 def main():
+    if sys.argv[1:] == ["--ours"]:
+        print(ours())
+        return
     if len(sys.argv) != 2:
-        raise SystemExit("usage: contract-gate.py NODE_URL")
+        raise SystemExit("usage: contract-gate.py NODE_URL | --ours")
     node = sys.argv[1]
     app = ours()
     try:
         live = theirs(node)
     except (OSError, ValueError) as failed:
-        raise SystemExit(f"{node} gave no status ({failed}), so nothing shows this build speaks its contract {app}: not built")
-    if live != app:
+        raise SystemExit(f"{node} gave no status ({failed}), so nothing shows whether this build's contract {app} is live or next: not built")
+    if live > app:
         raise SystemExit(f"{node} speaks contract {live} and this app speaks {app}: not built")
-    print(f"{node} speaks contract {live}, as this app does")
+    verdict = "live" if live == app else "held"
+    print(f"{verdict} {app} ({node} speaks contract {live})")
 
 
 if __name__ == "__main__":

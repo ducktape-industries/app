@@ -5,24 +5,31 @@ only its own pinned tools. These three sign, publish and mirror the app's releas
 workflows' `macos-sign`, `publish` and `mirror` jobs (`.forge/workflows/release-stable.toml`, a
 push to `main`, and `release-nightly.toml`, a `nightly` dispatch). Each is called as
 `<tool> <inputs> <out>`, with every needed job's outputs at `inputs/<job>/<path>` and `SIGNER_*`
-set; what it writes in `out` the signer records as the check's outputs. `publish` also waits on
-the workflows' `contract` job, which runs `ops/contract-gate.py` once `linux` and `macos-sign`
-are done: a release goes out only while duckpond's `/v1/status` answers the commit's
-`NODE_CONTRACT`, so a release built for the next contract before a roll is published by a run
-after it (`python3 ops/contract-gate-test.py` tests the gate). The gate's line is that job's
+set; what it writes in `out` the signer records as the check's outputs. `publish` and `mirror`
+also wait on the workflows' `contract` job, which runs `ops/contract-gate.py` once `linux` and
+`macos-sign` are done: `live N` while duckpond's `/v1/status` answers the commit's `NODE_CONTRACT`,
+`held N` while it answers an older one, so a release built for the next contract is published
+before the roll and held, not offered, until the `switch` workflow offers it at the roll
+(`python3 ops/contract-gate-test.py` tests the gate). The gate's line is that job's
 output, `contract.txt`: the signer takes a need only with the outputs its builder recorded, so a
 job that kept nothing would refuse `publish`. The three signing jobs name `signer-eddy`
 (account 63) as their only runner, so no other account can claim or report them. The fourth tool,
 `testflight.sh`, signs and uploads the phone's TestFlight builds for `testflight.toml`'s `upload`
-job (a `testflight` dispatch), which names signer-eddy too.
+job (a `testflight` dispatch), which names signer-eddy too. Two more serve a contract roll:
+`switch.sh` for `switch.toml` (a `switch` dispatch once duckpond answers the new contract) and
+`hold.sh` for `release-web.toml` and services' `release-local-harness.toml`. They share `r2.sh`,
+which writes `contract/<N>/<client>.json` in R2, the record core's `ducktape roll` waits on for
+each client (desktop-stable, desktop-nightly, phone, web, local-harness) before it stamps N.
 
 | Tool | Reads | Writes in `out` |
 |---|---|---|
 | `developer-id.sh` | `inputs/macos/`: `ducktape-app-unsigned.app.tar.gz`, `entitlements.plist`, `helper-entitlements.plist` | `ducktape-app-aarch64-apple-darwin.dmg` (signed, notarized, stapled) and `ducktape-app-aarch64-apple-darwin.app.tar.gz` (the update archive) |
 | `release-manifest.sh` | `inputs/linux/plan.json` and `ducktape-app-x86_64-unknown-linux-gnu.tar.gz`, `inputs/macos-sign/ducktape-app-aarch64-apple-darwin.app.tar.gz`, `SIGNER_ENV_CHANNEL` | `<channel>.json`, `record.json`, `publish.json` and `upload-order` |
-| `r2-mirror.sh` | `inputs/publish/<channel>.json` and `upload-order`, the same two archives, `SIGNER_ENV_CHANNEL` | nothing; it uploads to R2 the archives, the download page `index.html` (`download-page.py`: this channel file, and the other channel and both node releases as the mirror holds them, each linked by the urls it names and left out while one of them doesn't answer), and the channel file last, so a failed upload is mirrored again by a rerun |
+| `r2-mirror.sh` | `inputs/publish/<channel>.json` and `upload-order`, the same two archives, `inputs/contract/contract.txt`, `SIGNER_ENV_CHANNEL` | nothing; it uploads to R2 the archives, the download page `index.html` (`download-page.py`: this channel file, and the other channel and both node releases as the mirror holds them, each linked by the urls it names and left out while one of them doesn't answer), and the channel file last, so a failed upload is mirrored again by a rerun; on `held N` the channel file goes to `app/contract/<N>/<channel>.json` with no page, then the record `contract/<N>/desktop-<channel>.json` |
 | `ducktape-mirror.sh` | core's release-ducktape outputs: `inputs/programs/` (`programs-<sha256>.tar.zst`, `programs.sha256`, `release.json`), `inputs/web/` (`web-<sha256>.tar.zst`, `web.sha256`) and `inputs/<platform>/ducktape-<platform>` with its `.sha256` for `linux-x86_64`, `linux-aarch64` and `macos-aarch64` | nothing; it uploads to R2 under `ducktape/`, or `ducktape/nightly/` for `SIGNER_ENV_CHANNEL` `nightly`, and the download page to `app/index.html` |
-| `testflight.sh` | `inputs/archive/Ducktape.xcarchive.tar.gz` | `publish.json`, asking for the tag `testflight/<build>`; it uploads to TestFlight |
+| `testflight.sh` | `inputs/archive/Ducktape.xcarchive.tar.gz`, `inputs/contract/contract.txt` | `publish.json`, asking for the tag `testflight/<build>`; on `live` it uploads to TestFlight, on `held N` it puts the archive at `contract/<N>/phone/` in R2 with the record `contract/<N>/phone.json` |
+| `switch.sh` | `inputs/contract/contract.txt` (`live N` only), `SIGNER_ENV_CHANNEL` | nothing; `stable` or `nightly` copies `app/contract/<N>/<channel>.json` over `app/<channel>.json`, with the download page, when it is newer; `phone` fetches the held archive, checks its sha256 against `contract/<N>/phone.json` and uploads it with `testflight.sh` |
+| `hold.sh` | `inputs/build/contract.txt` (N) and every file under `inputs/build/held/`, `SIGNER_ENV_CLIENT` | nothing; it puts each file at `contract/<N>/<client>/` in R2, then the record `contract/<N>/<client>.json` naming each by url, sha256 and size |
 
 - **developer-id** finds the Developer ID Application identity in the keychain, makes or reuses its
   provisioning profile (`ops/apple-profile.swift`, with the notary key) for the bundle's own
@@ -57,13 +64,25 @@ job (a `testflight` dispatch), which names signer-eddy too.
   matched to the one handed-over archive whose sha256 it carries: archives first (immutable cache)
   and the channel file last, and only when the mirror's `<channel>.json` publishes an older
   sequence.
+  On `held N` it puts the channel file at `app/contract/<N>/<channel>.json` instead (its sequence
+  read there), leaves the page and the channel file installed apps read as they are, and writes the
+  record `contract/<N>/desktop-<channel>.json` last.
+- **switch** runs only on the contract job's `live N`: once duckpond answers N, `stable` and
+  `nightly` copy the channel file held for N over the one installed apps read, after the download
+  page, when its sequence is newer, and `phone` uploads the held archive through `testflight.sh`
+  once its sha256 is the record's. It asks for no tag: the hold did.
+- **hold** publishes a client nothing offers by itself: the web page, which the deploy takes from
+  its record, and local-harness, which takes its build from its record when its node answers a
+  newer contract. N is what the build job wrote in `contract.txt`.
 - **testflight** unpacks the archive the `archive` job packed (`ops/testflight-archive.sh` on the
   mac relay), takes its build number (`CFBundleVersion`, the commit's committer time) and runs
   `xcodebuild -exportArchive` with destination `upload`, team `8464KRUNQG` and the notary key, which
   signs with a cloud-managed distribution certificate (`-allowProvisioningUpdates`; the key's role
   must be Admin, or App Manager with access to those certificates). Then it asks the signer for the
   tag `testflight/<build>` on the commit, which watch's TestFlight changelog reads. TestFlight refuses
-  a build number it already has, so a second run of one commit fails at the upload.
+  a build number it already has, so a second run of one commit fails at the upload. On `held N` it
+  reads no App Store Connect key and uploads nothing to TestFlight: it puts the archive at
+  `contract/<N>/phone/` in R2 with the record `contract/<N>/phone.json`, for `switch` at the roll.
 
 ## Installing
 
@@ -74,11 +93,15 @@ LaunchAgent's `PATH`. `r2-mirror` takes the channels' branches as `release-manif
 ```json
 "repos": {"app": {"developer-id": ["main", "dev"], "testflight": ["main", "dev"],
                   "release-manifest": {"stable": ["main"], "nightly": ["main", "dev"]},
-                  "r2-mirror": {"stable": ["main"], "nightly": ["main", "dev"]}}},
+                  "r2-mirror": {"stable": ["main"], "nightly": ["main", "dev"]},
+                  "switch": ["main", "dev"], "hold": ["main", "dev"]},
+          "services": {"hold": ["main"]}},
 "tools": {"developer-id": ["<app checkout>/ops/signer/developer-id.sh"],
           "release-manifest": ["<app checkout>/ops/signer/release-manifest.sh"],
           "r2-mirror": ["<app checkout>/ops/signer/r2-mirror.sh"],
-          "testflight": ["<app checkout>/ops/signer/testflight.sh"]},
+          "testflight": ["<app checkout>/ops/signer/testflight.sh"],
+          "switch": ["<app checkout>/ops/signer/switch.sh"],
+          "hold": ["<app checkout>/ops/signer/hold.sh"]},
 "publish": {"app": {"release-manifest": {"files": "/shared/releases/app/", "tags": "release/"},
                     "testflight": {"tags": "testflight/"}}}
 ```
@@ -97,5 +120,5 @@ Application identity (its private key allowing `codesign`), and generic password
 `SIGNER_KEYCHAIN` names the keychain that holds them, when it isn't the default search list.
 Nothing a tool prints names a key; what it prints stays in the signer's own log.
 
-`signer-tools-test.py` runs the four tools over stubs of `security`, the signing scripts,
+`signer-tools-test.py` runs every tool here over stubs of `security`, the signing scripts,
 `cargo`, `curl`, `aws` and `xcodebuild` (`python3 ops/signer/signer-tools-test.py`, on Linux too).

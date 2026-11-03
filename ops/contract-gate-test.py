@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Tests for contract-gate.py against a local stand-in node answering /v1/status as duckpond did (a contract-9 status recorded from it), and the checkout's own wire.rs.
+# Tests for contract-gate.py's live, held and --ours answers against a local stand-in node answering /v1/status as duckpond did (a contract-9 status recorded from it), and the checkout's own wire.rs.
 # Run it with `python3 ops/contract-gate-test.py`; it needs only python3.
 import http.server
 import importlib.util
@@ -49,7 +49,7 @@ class Node:
 
 
 class Gate(unittest.TestCase):
-    def run_gate(self, contract, status=200, body=STATUS):
+    def run_gate(self, contract, status=200, body=STATUS, args=None):
         tree = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, tree)
         (tree / "ops").mkdir()
@@ -59,19 +59,20 @@ class Gate(unittest.TestCase):
         (wire / "wire.rs").write_text(f"use abi::Root;\n\npub const NODE_CONTRACT: u32 = {contract};\npub const FRAME_NAMESPACE: &[u8] = b\"ducktape:frame\";\n")
         node = Node(status, body)
         self.addCleanup(node.close)
-        ran = subprocess.run([sys.executable, str(tree / "ops" / "contract-gate.py"), node.url + "/"], capture_output=True, text=True)
+        given = [node.url + "/"] if args is None else args
+        ran = subprocess.run([sys.executable, str(tree / "ops" / "contract-gate.py"), *given], capture_output=True, text=True)
         return ran, node
 
     def test_a_status_with_the_apps_contract_lets_the_build_go(self):
         ran, node = self.run_gate(9)
         self.assertEqual(ran.returncode, 0, ran.stderr)
-        self.assertIn("speaks contract 9, as this app does", ran.stdout)
+        self.assertEqual(ran.stdout, f"live 9 ({node.url}/ speaks contract 9)\n")
         self.assertEqual(node.asked, [("/v1/status", "ducktape-app-contract-gate")])
 
-    def test_a_node_on_an_older_contract_stops_the_build(self):
-        ran, _ = self.run_gate(10)
-        self.assertEqual(ran.returncode, 1)
-        self.assertIn("speaks contract 9 and this app speaks 10: not built", ran.stderr)
+    def test_a_node_on_an_older_contract_holds_the_build_for_the_roll(self):
+        ran, node = self.run_gate(10)
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        self.assertEqual(ran.stdout, f"held 10 ({node.url}/ speaks contract 9)\n")
 
     def test_a_node_on_a_newer_contract_stops_the_build(self):
         ran, _ = self.run_gate(8)
@@ -87,6 +88,12 @@ class Gate(unittest.TestCase):
         ran, _ = self.run_gate(9, status=502, body=b"")
         self.assertEqual(ran.returncode, 1)
         self.assertIn("gave no status (HTTP Error 502", ran.stderr)
+
+    def test_ours_prints_the_checkouts_contract_and_asks_no_node(self):
+        ran, node = self.run_gate(12, args=["--ours"])
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        self.assertEqual(ran.stdout, "12\n")
+        self.assertEqual(node.asked, [])
 
     def test_the_recorded_status_reads_as_contract_9(self):
         self.assertEqual(gate.contract_of(STATUS), 9)
