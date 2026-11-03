@@ -708,13 +708,13 @@ identity that key signs for; another key already on the account admits a
 new one.
 
 ```
-Connect ─► /v1/status ─► contract check ─► keyring::bind ─► device key ─► account? ─► Desk
+Connect ─► /v1/status ─► keyring::bind ─► device key ─► account? ─► Desk
 ```
 
 1. **Connect** (`crates/host/src/session/node.rs`). `Session::connect(origin)`
    builds the status source over `backend::RpcClient` and asks `/v1/status`,
-   waiting for its answer. `connect_answered` refuses a
-   `status.contract` other than `noded::NODE_CONTRACT`, then
+   waiting for its answer. `connect_answered` takes a node on any contract
+   whose status reads, then
    `noded_client::keyring::bind(disk, remotes, network, founded)` picks the key
    directory under `Dirs::remotes` (`<ducktape home>/remotes/` on the
    desktop): `<network>`, or `<network>+<founded>` when
@@ -958,8 +958,12 @@ House words, and where one word means several things.
 - **network / chain** — `network` is the bare label signed into frames;
   the **chain id** is `<network>#<salt>` from the genesis
   (`ducklink::ChainId`), used for links, the view store and the notify log.
-- **contract** — `noded_client::wire::NODE_CONTRACT`, the `/v1` version; a node with
-  another is refused at connect. Also "the kernel contract" (§4).
+- **contract** — `noded_client::wire::NODE_CONTRACT`, the contract this build was made
+  against; it gates nothing. A node on any contract is read: the messages every client
+  reads (`/v1/status`, the frame it signs, the receipt) keep their layout, and a new shape
+  is a new route (an older node answers 404) or a capability the node advertises (core
+  AGENTS.md). Also "the
+  kernel contract" (§4).
 - **roster** — the node's program list as the programs role answers it
   (`backend::views::programs`, kept in a `Roster`: the app's one is
   `roster::roster`, and a test builds its own). "Registry" is

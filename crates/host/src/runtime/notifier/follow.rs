@@ -279,9 +279,6 @@ pub async fn follow(url: String) -> Option<Followed> {
         .await
         .ok()?
         .ok()?;
-    if status.contract != noded_client::wire::NODE_CONTRACT {
-        return None;
-    }
     let chain = chain_of(&status);
     if sets().taken(&chain) {
         return None;

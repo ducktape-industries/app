@@ -116,7 +116,7 @@ pub enum SessionEvent {
 
 /// Where a status comes from: the node's `/v1/status`, or a test's answer.
 /// A `Decode` error is a node that answered in a shape this app does not
-/// read (another contract: its sentence names both), not a node away.
+/// read (its sentence names the contract the node speaks), not a node away.
 pub type StatusSource =
     Rc<dyn Fn() -> LocalBoxFuture<'static, Result<backend::NodeStatus, noded_client::Error>>>;
 

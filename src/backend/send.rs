@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use borsh_json::{Fault, Interface, SECTION, Unreadable};
 use noded_client::hex::{hex_decode, hex_encode};
-use noded_client::wire::{NODE_CONTRACT, Receipt, Status, TxAsk, TxRef};
+use noded_client::wire::{Receipt, Status, TxAsk, TxRef};
 use serde_json::Value;
 
 use super::views::Fetch;
@@ -156,10 +156,6 @@ pub(crate) enum Failure {
         url: String,
         error: noded_client::Error,
     },
-    Contract {
-        url: String,
-        node: u32,
-    },
     Elsewhere {
         url: String,
         runs: String,
@@ -233,10 +229,6 @@ impl fmt::Display for Failure {
             Failure::Unreached { url, error } => {
                 write!(f, "tried {url}, which did not answer: {error}")
             }
-            Failure::Contract { url, node } => write!(
-                f,
-                "{url} speaks contract {node}; this app speaks {NODE_CONTRACT}"
-            ),
             Failure::Elsewhere { url, runs } => write!(f, "tried {url}, which now runs {runs}"),
             Failure::Keyring(sentence) | Failure::Key(sentence) => f.write_str(sentence),
             Failure::NoKey { url, chain } => write!(
@@ -398,12 +390,6 @@ async fn reach(client: &RpcClient, target: &Target) -> Result<Status, Failure> {
         Ok(status) => status,
         Err(error) => return Err(Failure::Unreached { url, error }),
     };
-    if status.contract != NODE_CONTRACT {
-        return Err(Failure::Contract {
-            url,
-            node: status.contract,
-        });
-    }
     if !target.runs(&status) {
         let runs = format!("{}+{}", status.network, status.time);
         return Err(Failure::Elsewhere { url, runs });

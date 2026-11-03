@@ -37,7 +37,7 @@ fn status(network: &str, time: u64) -> Status {
         root: abi::Root([0; 32]),
         epoch: 0,
         identity: Vec::new(),
-        contract: NODE_CONTRACT,
+        contract: noded_client::wire::NODE_CONTRACT,
         genesis: [0; 32],
         roles: crate::backend::test_roles(),
     }

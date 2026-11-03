@@ -462,45 +462,37 @@ fn a_saved_network_whose_node_does_not_answer_stays_on_the_desk(cx: &mut TestApp
     );
 }
 
-fn one_contract_behind() -> Result<NodeStatus, noded_client::Error> {
+fn one_contract_behind(status: NodeStatus) -> Result<NodeStatus, noded_client::Error> {
     let behind = NodeStatus {
         contract: noded_client::wire::NODE_CONTRACT - 1,
-        ..status(7)
+        ..status
     };
     abi::decode(&abi::encode(&behind)).map_err(noded_client::Error::Decode)
 }
 
 #[gpui_kit::test]
-fn a_saved_node_on_another_contract_is_left_saying_so(cx: &mut TestAppContext) {
+fn a_saved_node_on_another_contract_is_taken_up(cx: &mut TestAppContext) {
     let _seat = crate::backend::seat_serial();
     cx.executor().allow_parking();
     const SAVED: &str = "http://127.0.0.1:16";
     saved(SAVED, true, [0; 32]);
     let session = cx.update(session);
-    let (source, asked) = source(|_| one_contract_behind());
+    let (source, _) = source(|_| one_contract_behind(status(7)));
     session.update(cx, |session, cx| {
         session.connect_through(SAVED.into(), source, cx)
     });
     cx.run_until_parked();
-    let left = state(&session, cx);
-    assert!(!left.connected && left.link == Link::Connected, "{left:?}");
-    assert!(
-        left.error
-            .starts_with("testkit (127.0.0.1:16): this node speaks contract"),
-        "{}",
-        left.error
-    );
-    assert_eq!(screen(&session, cx), Screen::Connect);
-    cx.run_until_parked();
-    assert_eq!(asked.get(), 1, "a node on another contract was asked on");
+    let taken = state(&session, cx);
+    assert!(taken.connected && taken.error.is_empty(), "{taken:?}");
+    assert!(on_desk(screen(&session, cx)));
 }
 
 #[gpui_kit::test]
-fn a_node_that_moves_to_another_contract_is_left_saying_so(cx: &mut TestAppContext) {
+fn a_node_that_moves_to_another_contract_stays_followed(cx: &mut TestAppContext) {
     let (session, asked, heads) = following(
         |n| match n {
             0 => Ok(testnet(7)),
-            _ => one_contract_behind(),
+            n => one_contract_behind(testnet(7 + n as u64)),
         },
         cx,
     );
@@ -508,16 +500,16 @@ fn a_node_that_moves_to_another_contract_is_left_saying_so(cx: &mut TestAppConte
     cx.run_until_parked();
     heads.send(8);
     cx.run_until_parked();
-    let left = state(&session, cx);
-    assert!(!left.connected && left.link == Link::Connected, "{left:?}");
-    assert!(
-        left.error.contains("this node speaks contract"),
-        "{}",
-        left.error
-    );
     heads.send(9);
     cx.run_until_parked();
-    assert_eq!(asked.get(), 2, "a node on another contract was asked on");
+    let followed = state(&session, cx);
+    assert!(
+        followed.connected && followed.link == Link::Connected,
+        "{followed:?}"
+    );
+    assert!(followed.error.is_empty(), "{}", followed.error);
+    assert!(asked.get() >= 2, "the moved node was not asked on");
+    assert_eq!(height(&session, cx), 9);
 }
 
 #[gpui_kit::test]

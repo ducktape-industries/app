@@ -462,8 +462,8 @@ impl Frame {
     }
 }
 
-/// Decoded by hand ([`Status::deserialize_reader`]): `contract` is read before the fields that follow it, whose layout is
-/// the contract's.
+/// Decoded by hand ([`Status::deserialize_reader`]): read whatever contract its node speaks, and one that does not read
+/// names that contract.
 #[derive(Clone, Debug, PartialEq, Eq, BorshSerialize)]
 pub struct Status {
     pub network: String,
@@ -484,45 +484,51 @@ pub struct Status {
     pub roles: abi::Roles,
 }
 
+#[derive(BorshDeserialize)]
+struct StatusHead {
+    network: String,
+    time: u64,
+    block_time_ms: u64,
+    epoch_length: u64,
+    height: u64,
+    tip: [u8; 32],
+    root: Root,
+    epoch: u64,
+    identity: Vec<u8>,
+    contract: u32,
+}
+
 impl BorshDeserialize for Status {
-    /// The node's field order, with one stop: a node on another contract lays out what follows `contract` its own way
-    /// (contract 4 had three roles), so it is refused by name there, not as "Unexpected length of input" further on.
     fn deserialize_reader<R: borsh::io::Read>(reader: &mut R) -> borsh::io::Result<Self> {
-        let network = String::deserialize_reader(reader)?;
-        let time = u64::deserialize_reader(reader)?;
-        let block_time_ms = u64::deserialize_reader(reader)?;
-        let epoch_length = u64::deserialize_reader(reader)?;
-        let height = u64::deserialize_reader(reader)?;
-        let tip = <[u8; 32]>::deserialize_reader(reader)?;
-        let root = Root::deserialize_reader(reader)?;
-        let epoch = u64::deserialize_reader(reader)?;
-        let identity = Vec::<u8>::deserialize_reader(reader)?;
-        let contract = u32::deserialize_reader(reader)?;
-        if contract != NODE_CONTRACT {
-            let next = match contract < NODE_CONTRACT {
-                true => "The network needs an update first.",
-                false => "Update this app.",
-            };
-            return Err(borsh::io::Error::new(
+        let head = StatusHead::deserialize_reader(reader)?;
+        let mut rest = || -> borsh::io::Result<([u8; 32], abi::Roles)> {
+            Ok((
+                <[u8; 32]>::deserialize_reader(reader)?,
+                abi::Roles::deserialize_reader(reader)?,
+            ))
+        };
+        let (genesis, roles) = rest().map_err(|error| {
+            borsh::io::Error::new(
                 borsh::io::ErrorKind::InvalidData,
                 format!(
-                    "this node speaks contract {contract}; this app speaks {NODE_CONTRACT}. {next}"
+                    "this node speaks contract {}, whose status this app does not read: {error}",
+                    head.contract
                 ),
-            ));
-        }
+            )
+        })?;
         Ok(Status {
-            network,
-            time,
-            block_time_ms,
-            epoch_length,
-            height,
-            tip,
-            root,
-            epoch,
-            identity,
-            contract,
-            genesis: <[u8; 32]>::deserialize_reader(reader)?,
-            roles: abi::Roles::deserialize_reader(reader)?,
+            network: head.network,
+            time: head.time,
+            block_time_ms: head.block_time_ms,
+            epoch_length: head.epoch_length,
+            height: head.height,
+            tip: head.tip,
+            root: head.root,
+            epoch: head.epoch,
+            identity: head.identity,
+            contract: head.contract,
+            genesis,
+            roles,
         })
     }
 }
@@ -1065,9 +1071,36 @@ mod tests {
         assert_eq!(abi::decode::<TxPage>(&page).unwrap(), rows);
     }
 
-    /// A contract-4 node (three roles) is refused as the contract it speaks, not as bytes that ran out.
     #[test]
-    fn a_status_from_another_contract_is_refused_by_its_contract() {
+    fn a_status_from_another_contract_reads_while_its_layout_is_this_one() {
+        let newer = Status {
+            network: "n".into(),
+            time: 1,
+            block_time_ms: 2,
+            epoch_length: 3,
+            height: 4,
+            tip: [5; 32],
+            root: Root([6; 32]),
+            epoch: 7,
+            identity: vec![8],
+            contract: NODE_CONTRACT + 1,
+            genesis: [9; 32],
+            roles: abi::Roles::from_iter([(abi::role::IDENTITY, "i")]),
+        };
+        let older = Status {
+            contract: NODE_CONTRACT - 1,
+            ..newer.clone()
+        };
+        for status in [newer, older] {
+            assert_eq!(
+                abi::decode::<Status>(&abi::encode(&status)).unwrap(),
+                status
+            );
+        }
+    }
+
+    #[test]
+    fn a_status_laid_out_another_way_names_the_contract_its_node_speaks() {
         let text = |text: &str| [&(text.len() as u32).to_le_bytes()[..], text.as_bytes()].concat();
         let mut bytes = text("n");
         for number in [1u64, 2, 3, 4] {
@@ -1083,11 +1116,12 @@ mod tests {
             bytes.extend(text(role));
         }
         let refusal = abi::decode::<Status>(&bytes).unwrap_err();
-        assert_eq!(
-            refusal.sentence,
-            format!(
-                "this node speaks contract 4; this app speaks {NODE_CONTRACT}. The network needs an update first."
-            )
+        assert!(
+            refusal
+                .sentence
+                .contains("this node speaks contract 4, whose status this app does not read"),
+            "{}",
+            refusal.sentence
         );
     }
 
