@@ -202,6 +202,7 @@ impl Layout {
         }
     }
 
+    #[cfg(not(target_os = "macos"))]
     pub(crate) fn launch_command() -> PathBuf {
         let running = std::env::current_exe().unwrap_or_else(|_| PathBuf::from(APP_EXE));
         match Layout::host() {

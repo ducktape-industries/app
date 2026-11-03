@@ -702,7 +702,9 @@ impl Windows {
                         foreign => drop(this.in_dialog(foreign, cx)),
                     }
                 }
-                if open.is_none() && dialog {
+                let dialog_closed = open.is_none() && dialog;
+                if dialog_closed {
+                    this.hand_back_from(key);
                     this.remove(key, cx);
                 }
             }));
@@ -1268,8 +1270,7 @@ impl Windows {
         }
     }
 
-    fn closed(&mut self, key: WindowKey, cx: &mut Context<Self>) {
-        let _timed = timed();
+    fn hand_back_from(&mut self, key: WindowKey) {
         let hands_back = self.is_spotlight(key) && std::mem::take(&mut self.spotlight_hands_back);
         if hands_back {
             windows::hand_activation_back();
@@ -1277,6 +1278,13 @@ impl Windows {
             {
                 self.handed_back += 1;
             }
+        }
+    }
+
+    fn closed(&mut self, key: WindowKey, cx: &mut Context<Self>) {
+        let _timed = timed();
+        if self.is_spotlight(key) {
+            self.spotlight_hands_back = false;
         }
         let left = self.by_window.get(&key).and_then(|own| {
             let open = (*own.overlays.read(cx).get())?;

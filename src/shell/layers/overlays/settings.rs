@@ -510,9 +510,13 @@ impl OverlayLayer {
             .trim()
             .to_owned();
         let chord = (!typed.is_empty()).then_some(typed);
-        self.launcher_shortcut_refused = chord
+        #[cfg(not(target_arch = "wasm32"))]
+        let refused = chord
             .as_deref()
             .and_then(crate::tray::launcher_shortcut_refused);
+        #[cfg(target_arch = "wasm32")]
+        let refused = None;
+        self.launcher_shortcut_refused = refused;
         if self.launcher_shortcut_refused.is_none() {
             self.prefs
                 .entity()
