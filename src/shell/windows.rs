@@ -307,6 +307,19 @@ pub(in crate::shell) fn double_click_fixed(window: &gpui_kit::Window) {
     let _ = window;
 }
 
+pub(in crate::shell) fn hand_activation_back() {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2::runtime::AnyObject;
+        use objc2::{class, msg_send};
+        // SAFETY: AppKit's shared application, on the main thread, where gpui runs every window call.
+        unsafe {
+            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+            let _: () = msg_send![app, deactivate];
+        }
+    }
+}
+
 pub(in crate::shell) fn join_all_spaces(window: &gpui_kit::Window) {
     #[cfg(target_os = "macos")]
     {

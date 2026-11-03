@@ -1897,6 +1897,64 @@ fn headless_puts_each_program_in_a_window_of_its_own_and_closes_the_empty_consol
 }
 
 #[gpui_kit::test]
+fn headless_spotlight_called_over_another_app_hands_it_back_unless_ours_came_forward(
+    cx: &mut TestAppContext,
+) {
+    let (app, _) = console(cx);
+    app.screen
+        .update(cx, |screen, cx| screen.set(super::Screen::Desk, cx));
+    app.prefs.update(cx, |prefs, cx| {
+        prefs.set_layout(crate::backend::Layout::Headless, cx)
+    });
+    cx.run_until_parked();
+    let keys = |cx: &TestAppContext| {
+        app.windows.read_with(cx, |windows, _| {
+            windows.by_window().keys().copied().collect::<Vec<_>>()
+        })
+    };
+    let spotlight = |cx: &mut TestAppContext| {
+        let front = app.windows.read_with(cx, |windows, _| windows.front());
+        assert_eq!(front, None, "another app is in front");
+        let before = keys(cx);
+        app.windows
+            .update(cx, |windows, cx| windows.show_spotlight(cx));
+        cx.run_until_parked();
+        let key = *keys(cx)
+            .iter()
+            .find(|key| !before.contains(key))
+            .expect("a Spotlight window");
+        app.windows
+            .read_with(cx, |windows, _| windows.own(key).unwrap().overlays.clone())
+    };
+    let handed_back = |cx: &TestAppContext| {
+        app.windows
+            .read_with(cx, |windows, _| windows.handed_back())
+    };
+    let overlays = spotlight(cx);
+    overlays.update(cx, |it, cx| it.close(Overlay::Spotlight, cx));
+    cx.run_until_parked();
+    assert_eq!(
+        handed_back(cx),
+        1,
+        "closed, it gave the other app its turn back"
+    );
+    let overlays = spotlight(cx);
+    app.windows
+        .update(cx, |windows, cx| windows.open_settings(None, cx));
+    cx.run_until_parked();
+    overlays.update(cx, |it, cx| it.close(Overlay::Spotlight, cx));
+    cx.run_until_parked();
+    assert_eq!(
+        handed_back(cx),
+        1,
+        "a window of ours came forward and kept the app"
+    );
+    app.prefs.update(cx, |prefs, cx| {
+        prefs.set_layout(crate::backend::Layout::MenuBar, cx)
+    });
+}
+
+#[gpui_kit::test]
 fn headless_spotlight_is_a_window_of_its_own_that_goes_once_closed(cx: &mut TestAppContext) {
     let (app, _) = console(cx);
     app.screen

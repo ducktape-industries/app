@@ -69,6 +69,9 @@ pub(crate) struct Windows {
     console: Option<WindowKey>,
     /// The OS window in front, when it is one of ours.
     front: Option<WindowKey>,
+    spotlight_hands_back: bool,
+    #[cfg(test)]
+    handed_back: usize,
     /// The windows kept above other apps' windows, once the platform took
     /// it (`set_on_top`).
     on_top: BTreeSet<WindowKey>,
@@ -203,6 +206,9 @@ impl Windows {
             by_window: BTreeMap::new(),
             console: None,
             front: None,
+            spotlight_hands_back: false,
+            #[cfg(test)]
+            handed_back: 0,
             on_top: BTreeSet::new(),
             pending_on_top: BTreeMap::new(),
             floats: BTreeMap::new(),
@@ -717,6 +723,9 @@ impl Windows {
         cx: &mut Context<Self>,
     ) {
         use gpui_kit::{TitlebarOptions, WindowOptions};
+        if kind != WindowKind::Dialog(Overlay::Spotlight) {
+            self.spotlight_hands_back = false;
+        }
         let net = self
             .by_window
             .get(&key)
@@ -916,6 +925,9 @@ impl Windows {
     }
 
     fn activation(&mut self, key: WindowKey, active: bool, cx: &mut Context<Self>) {
+        if active && !self.is_spotlight(key) {
+            self.spotlight_hands_back = false;
+        }
         let left = !active && self.front == Some(key);
         let spotlight_left = left
             && self
@@ -985,6 +997,9 @@ impl Windows {
     /// active (the switch is timed to it).
     pub(crate) fn raise(&mut self, key: WindowKey, cx: &mut Context<Self>) {
         let _timed = timed();
+        if !self.is_spotlight(key) {
+            self.spotlight_hands_back = false;
+        }
         if let Some(view) = self.views.get(&key) {
             let _ = view.update(cx, |view, cx| {
                 view.start_switch();
@@ -1135,6 +1150,16 @@ impl Windows {
         }
     }
 
+    fn is_spotlight(&self, key: WindowKey) -> bool {
+        (self.by_window.get(&key))
+            .is_some_and(|own| own.kind == WindowKind::Dialog(Overlay::Spotlight))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn handed_back(&self) -> usize {
+        self.handed_back
+    }
+
     pub(crate) fn titled(&self, cx: &App) -> Vec<(u64, String)> {
         let rail = self.home.rail.read(cx).rows();
         self.by_window
@@ -1149,6 +1174,12 @@ impl Windows {
 
     pub(crate) fn show_spotlight(&mut self, cx: &mut Context<Self>) {
         if self.headless() {
+            if self.front.is_none() {
+                self.spotlight_hands_back = true;
+                if cfg!(target_os = "macos") {
+                    cx.activate(true);
+                }
+            }
             self.in_dialog(Overlay::Spotlight, cx);
             return;
         }
@@ -1238,6 +1269,13 @@ impl Windows {
 
     fn closed(&mut self, key: WindowKey, cx: &mut Context<Self>) {
         let _timed = timed();
+        if self.is_spotlight(key) && std::mem::take(&mut self.spotlight_hands_back) {
+            windows::hand_activation_back();
+            #[cfg(test)]
+            {
+                self.handed_back += 1;
+            }
+        }
         let left = self.by_window.get(&key).and_then(|own| {
             let open = (*own.overlays.read(cx).get())?;
             (own.kind == WindowKind::Dialog(open.sort())).then_some(open)
