@@ -69,7 +69,7 @@ pub(crate) struct Windows {
     console: Option<WindowKey>,
     /// The OS window in front, when it is one of ours.
     front: Option<WindowKey>,
-    spotlight_hands_back: bool,
+    spotlight_hands_back_to: Option<windows::FrontApp>,
     #[cfg(test)]
     handed_back: usize,
     /// The windows kept above other apps' windows, once the platform took
@@ -206,7 +206,7 @@ impl Windows {
             by_window: BTreeMap::new(),
             console: None,
             front: None,
-            spotlight_hands_back: false,
+            spotlight_hands_back_to: None,
             #[cfg(test)]
             handed_back: 0,
             on_top: BTreeSet::new(),
@@ -726,7 +726,7 @@ impl Windows {
     ) {
         use gpui_kit::{TitlebarOptions, WindowOptions};
         if kind != WindowKind::Dialog(Overlay::Spotlight) {
-            self.spotlight_hands_back = false;
+            self.spotlight_hands_back_to = None;
         }
         let net = self
             .by_window
@@ -997,7 +997,7 @@ impl Windows {
     pub(crate) fn raise(&mut self, key: WindowKey, cx: &mut Context<Self>) {
         let _timed = timed();
         if !self.is_spotlight(key) {
-            self.spotlight_hands_back = false;
+            self.spotlight_hands_back_to = None;
         }
         if let Some(view) = self.views.get(&key) {
             let _ = view.update(cx, |view, cx| {
@@ -1174,7 +1174,7 @@ impl Windows {
     pub(crate) fn show_spotlight(&mut self, cx: &mut Context<Self>) {
         if self.headless() {
             if self.front.is_none() {
-                self.spotlight_hands_back = true;
+                self.spotlight_hands_back_to = windows::front_app();
                 if cfg!(target_os = "macos") {
                     cx.activate(true);
                 }
@@ -1270,10 +1270,11 @@ impl Windows {
         if !self.is_spotlight(key) {
             return;
         }
-        let hands_back = std::mem::take(&mut self.spotlight_hands_back);
+        let hands_back_to = self.spotlight_hands_back_to.take();
+        let hands_back = hands_back_to.is_some();
         tracing::info!(target: "ducktape::app", reason = "spotlight_closed", hands_back, "Spotlight's dialog closed");
-        if hands_back {
-            windows::hand_activation_back();
+        if let Some(app) = hands_back_to {
+            windows::hand_activation_back(app);
             #[cfg(test)]
             {
                 self.handed_back += 1;
@@ -1284,7 +1285,7 @@ impl Windows {
     fn closed(&mut self, key: WindowKey, cx: &mut Context<Self>) {
         let _timed = timed();
         if self.is_spotlight(key) {
-            self.spotlight_hands_back = false;
+            self.spotlight_hands_back_to = None;
         }
         let left = self.by_window.get(&key).and_then(|own| {
             let open = (*own.overlays.read(cx).get())?;

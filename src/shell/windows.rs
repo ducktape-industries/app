@@ -307,17 +307,42 @@ pub(in crate::shell) fn double_click_fixed(window: &gpui_kit::Window) {
     let _ = window;
 }
 
-pub(in crate::shell) fn hand_activation_back() {
+/// The app in front before ours took activation, to give it back to; off macOS, a token.
+pub(in crate::shell) struct FrontApp {
+    #[cfg(target_os = "macos")]
+    running: objc2::rc::Retained<objc2::runtime::AnyObject>,
+}
+
+pub(in crate::shell) fn front_app() -> Option<FrontApp> {
     #[cfg(target_os = "macos")]
     {
+        use objc2::rc::Retained;
         use objc2::runtime::AnyObject;
-        use objc2::{class, msg_send};
-        // SAFETY: AppKit's shared application, on the main thread, where gpui runs every window call.
-        unsafe {
-            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
-            let _: () = msg_send![app, deactivate];
-        }
+        use objc2::{class, msg_send, msg_send_id};
+        // SAFETY: NSWorkspace's shared instance and its frontmost NSRunningApplication, retained, on the main thread.
+        let running: Option<Retained<AnyObject>> = unsafe {
+            let workspace: Retained<AnyObject> = msg_send_id![class!(NSWorkspace), sharedWorkspace];
+            msg_send_id![&*workspace, frontmostApplication]
+        };
+        let running = running?;
+        // SAFETY: a retained NSRunningApplication.
+        let pid: i32 = unsafe { msg_send![&*running, processIdentifier] };
+        let is_ours = u32::try_from(pid).is_ok_and(|pid| pid == std::process::id());
+        (!is_ours).then_some(FrontApp { running })
     }
+    #[cfg(not(target_os = "macos"))]
+    Some(FrontApp {})
+}
+
+pub(in crate::shell) fn hand_activation_back(to: FrontApp) {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2::msg_send;
+        // SAFETY: a retained NSRunningApplication, activated with no options while ours is the active app.
+        let _: bool = unsafe { msg_send![&*to.running, activateWithOptions: 0usize] };
+    }
+    #[cfg(not(target_os = "macos"))]
+    let FrontApp {} = to;
 }
 
 pub(in crate::shell) fn join_all_spaces(window: &gpui_kit::Window) {
