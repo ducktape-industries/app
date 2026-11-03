@@ -617,7 +617,8 @@ fn a_cold_view_read_holds_no_blob_in_the_heap() {
     let _ = std::fs::remove_file(&kept);
     let node = FakeNode::new(Vec::new(), Vec::new(), vec![blob]);
     let client = node.asked_of.client.clone().unwrap();
-    let (read, largest) = largest::watching(|| handle().block_on(view_of(&client, &id, false)));
+    let (read, largest) =
+        largest::watching(|| handle().block_on(view_of(&client, &id, false, || {})));
     let _ = std::fs::remove_file(&kept);
     assert!(
         largest < 64 << 10,

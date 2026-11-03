@@ -257,8 +257,9 @@ pub async fn view_of(
     client: &RpcClient,
     code: &BlobId,
     bare: bool,
+    asking: impl FnOnce(),
 ) -> Result<Option<(Blob, &'static str)>, Fetch> {
-    let (blob, source) = program_bytes(client, code).await?;
+    let (blob, source) = read_program(client, code, asking).await?;
     Ok(view_in(blob, bare).map(|view| (view, source)))
 }
 
@@ -272,13 +273,17 @@ pub fn view_in(blob: Blob, bare: bool) -> Option<Blob> {
 pub async fn programs_bytes(
     client: &RpcClient,
     codes: &[BlobId],
+    mut asking: impl FnMut(BlobId),
     mut each: impl FnMut(BlobId, Result<(Blob, &'static str), Fetch>),
 ) {
     let mut asked = Vec::new();
     for code in codes {
         match kept(cache_path(code), code).await {
             Ok(Some(body)) => each(*code, Ok((body, "disk"))),
-            Ok(None) => asked.push(*code),
+            Ok(None) => {
+                asking(*code);
+                asked.push(*code)
+            }
             Err(error) => each(*code, Err(error)),
         }
     }
@@ -540,7 +545,15 @@ pub async fn program_bytes(
     client: &RpcClient,
     code: &BlobId,
 ) -> Result<(Blob, &'static str), Fetch> {
-    match cached(client, code).await {
+    read_program(client, code, || {}).await
+}
+
+async fn read_program(
+    client: &RpcClient,
+    code: &BlobId,
+    asking: impl FnOnce(),
+) -> Result<(Blob, &'static str), Fetch> {
+    match cached(client, code, asking).await {
         Ok(cached) => cached,
         Err(error) => {
             tracing::warn!(
@@ -566,9 +579,10 @@ pub async fn program_bytes(
 async fn cached(
     client: &RpcClient,
     code: &BlobId,
+    asking: impl FnOnce(),
 ) -> std::io::Result<Result<(Blob, &'static str), Fetch>> {
     let (client, code) = (client.clone(), *code);
-    cached_at(&code, cache_path(&code), move |path| async move {
+    cached_at(&code, cache_path(&code), asking, move |path| async move {
         fetched(&client, &code, &path).await
     })
     .await
@@ -608,6 +622,7 @@ async fn cached_at<
 >(
     code: &BlobId,
     path: PathBuf,
+    asking: impl FnOnce(),
     fetch: impl FnOnce(PathBuf) -> F + rt::MaybeSend + 'static,
 ) -> std::io::Result<Result<(Blob, &'static str), Fetch>> {
     // Join before the disk lookup: a miss that finishes after another
@@ -624,7 +639,7 @@ async fn cached_at<
     });
     match kept(path.clone(), code).await {
         Ok(Some(body)) => return Ok(Ok((body, "disk"))),
-        Ok(None) => {}
+        Ok(None) => asking(),
         Err(error) => return Ok(Err(error)),
     }
     match fetch
@@ -792,7 +807,7 @@ fn framed_blob_hash_matches(framed: &[u8], code: &BlobId) -> Result<bool, Fetch>
 /// alone handed on, as a part of the map. A cache that cannot keep it (a
 /// full disk) fails the read: a notifier is not worth a whole blob held.
 pub async fn notifier_of(client: &RpcClient, code: &BlobId) -> Result<Option<Blob>, Fetch> {
-    let (blob, _) = cached(client, code).await.map_err(|error| {
+    let (blob, _) = cached(client, code, || {}).await.map_err(|error| {
         Fetch::Unreadable(format!("the program's code could not be kept: {error}"))
     })??;
     Ok(blob.part(|body| section(body, NOTIFY_SECTION)))
@@ -864,9 +879,12 @@ mod tests {
         code: BlobId,
         path: PathBuf,
     ) -> std::io::Result<Result<(Blob, &'static str), Fetch>> {
-        cached_at(&code, path, move |path| async move {
-            node.fetch(code, path).await
-        })
+        cached_at(
+            &code,
+            path,
+            || {},
+            move |path| async move { node.fetch(code, path).await },
+        )
         .await
     }
 
@@ -1101,11 +1119,47 @@ mod tests {
         codes: &[BlobId],
     ) -> Vec<(BlobId, Result<Vec<u8>, Fetch>)> {
         let mut read = Vec::new();
-        programs_bytes(client, codes, |code, bytes| {
-            read.push((code, bytes.map(|(blob, _)| blob.to_vec())));
-        })
+        programs_bytes(
+            client,
+            codes,
+            |_| {},
+            |code, bytes| {
+                read.push((code, bytes.map(|(blob, _)| blob.to_vec())));
+            },
+        )
         .await;
         read
+    }
+
+    async fn told(client: &RpcClient, codes: &[BlobId]) -> (Vec<BlobId>, Vec<&'static str>) {
+        let (mut asked, mut from) = (Vec::new(), Vec::new());
+        programs_bytes(
+            client,
+            codes,
+            |code| asked.push(code),
+            |_, bytes| {
+                from.push(bytes.unwrap().1);
+            },
+        )
+        .await;
+        (asked, from)
+    }
+
+    #[tokio::test]
+    async fn only_code_the_disk_lacks_is_told_as_asked_of_the_node() {
+        let code = framed("told only when the node is asked\n");
+        let _ = std::fs::remove_file(cache_path(&code.0));
+        let served = std::slice::from_ref(&code);
+        let (_node, client) = Served::serving(served, ("unused", code.0), false).await;
+        let first = told(&client, &[code.0]).await;
+        let again = told(&client, &[code.0]).await;
+        let _ = std::fs::remove_file(cache_path(&code.0));
+        assert_eq!(first, (vec![code.0], vec!["node"]));
+        assert_eq!(
+            again,
+            (Vec::new(), vec!["disk"]),
+            "a disk read was told as a fetch"
+        );
     }
 
     #[tokio::test]

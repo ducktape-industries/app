@@ -1293,9 +1293,14 @@ async fn picture_copied(
 ) -> Answer {
     let ids: Vec<_> = blobs.into_iter().map(abi::BlobId::Sha256).collect();
     let mut loaded = std::collections::BTreeMap::new();
-    crate::backend::views::programs_bytes(&node.client, &ids, |id, result| {
-        loaded.insert(id, result.map(|(body, _)| body));
-    })
+    crate::backend::views::programs_bytes(
+        &node.client,
+        &ids,
+        |_| {},
+        |id, result| {
+            loaded.insert(id, result.map(|(body, _)| body));
+        },
+    )
     .await;
     let mut bytes = Vec::new();
     for id in &ids {
@@ -1351,9 +1356,14 @@ async fn previewed(
         .collect();
     let ids: Vec<_> = ids.into_iter().collect();
     let mut loaded = std::collections::BTreeMap::new();
-    crate::backend::views::programs_bytes(&node.client, &ids, |id, result| {
-        loaded.insert(id, result.map(|(body, _)| std::sync::Arc::new(body)));
-    })
+    crate::backend::views::programs_bytes(
+        &node.client,
+        &ids,
+        |_| {},
+        |id, result| {
+            loaded.insert(id, result.map(|(body, _)| std::sync::Arc::new(body)));
+        },
+    )
     .await;
     let items = ask
         .files

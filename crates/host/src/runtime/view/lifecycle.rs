@@ -121,17 +121,18 @@ impl View {
             // the app ships the view section this blob holds: no fetch
             Some(view_bytes) => Ok(Some((view_bytes.into(), "bundle"))),
             None => {
-                show(Slot::Fetching {
-                    received: 0,
-                    total: None,
-                });
+                let fetching = || {
+                    show(Slot::Fetching {
+                        received: 0,
+                        total: None,
+                    })
+                };
                 match &asked_of.components {
                     Some(components) => {
-                        components
-                            .one(blob, bare, crate::backend::views::Component::View)
-                            .await
+                        let view = crate::backend::views::Component::View;
+                        components.one(blob, bare, view, |_| fetching()).await
                     }
-                    None => crate::backend::views::view_of(client, &blob, bare).await,
+                    None => crate::backend::views::view_of(client, &blob, bare, fetching).await,
                 }
             }
         };

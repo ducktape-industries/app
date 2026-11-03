@@ -193,11 +193,11 @@ fn a_roster_read_reads_every_program_before_it_prepares_any() {
     }
     node.wait_for_held(|held| held == 1);
     assert!(
-        matches!(lock(&view).slot, Slot::Fetching { .. }),
+        matches!(lock(&view).slot, Slot::Fetching { .. } | Slot::Read),
         "shown or prepared before every program was read"
     );
     assert!(
-        matches!(lock(&none).slot, Slot::Fetching { .. }),
+        matches!(lock(&none).slot, Slot::Read),
         "landed before every program was read"
     );
     assert_eq!(lock(&held).prep(), Prep::Reading);
@@ -213,7 +213,7 @@ fn a_roster_read_reads_every_program_before_it_prepares_any() {
     );
     std::thread::sleep(Duration::from_millis(100));
     assert!(
-        matches!(lock(&view).slot, Slot::Fetching { .. }),
+        matches!(lock(&view).slot, Slot::Fetching { .. } | Slot::Read),
         "shown while the rail's lock was held"
     );
     drop(rail);
@@ -398,6 +398,7 @@ fn landed(seat: &Mounted) -> String {
     match &seat.slot {
         Slot::Loading => "loading".into(),
         Slot::Fetching { received, total } => format!("fetching {received} of {total:?}"),
+        Slot::Read => "read".into(),
         Slot::Listed(_) => "listed".into(),
         Slot::Compiling(_) => "compiling".into(),
         Slot::Compiled(code) => format!("compiled {}", code.name),
@@ -2013,4 +2014,49 @@ fn compiled_seats_cannot_cross_their_node_or_verification_source() {
     assert!(!compiled.startable(Some((code, false)), &Some(verified)));
     assert!(!compiled.startable(Some((code, false)), &Some(other)));
     assert!(!compiled.startable(Some((code, false)), &None));
+}
+
+#[test]
+fn only_a_view_the_node_was_asked_for_shows_fetching() {
+    let view = view_declaring("Fetched", "", Tint::None, "");
+    let reads = [
+        (true, "node"),
+        (false, "node"),
+        (false, "disk"),
+        (false, "bundle"),
+    ];
+    for (fetched, from) in reads {
+        let seat = Mounted::seat();
+        let generation = lock(&seat).start();
+        if fetched {
+            let asking = Slot::Fetching {
+                received: 0,
+                total: None,
+            };
+            lock(&seat).show(generation, asking);
+        }
+        let load = Load {
+            program: "fetched-or-read",
+            seat: seat.clone(),
+            generation,
+            asked_of: Connection::default(),
+            code: None,
+        };
+        read_listing(
+            &load,
+            &mut LoadTiming::default(),
+            Ok(Some((view.clone().into(), from))),
+        );
+        let locked = lock(&seat);
+        assert_eq!(
+            matches!(locked.slot, Slot::Fetching { .. }),
+            fetched,
+            "{fetched} {from}"
+        );
+        assert_eq!(
+            matches!(locked.slot, Slot::Read),
+            !fetched,
+            "{fetched} {from}"
+        );
+    }
 }

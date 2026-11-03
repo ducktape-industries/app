@@ -298,6 +298,7 @@ mod rekey_tests {
 pub(super) enum Slot {
     Loading,
     Fetching { received: u64, total: Option<u64> },
+    Read,
     Listed(Box<Listing>),
     Compiling(Box<Listing>),
     Compiled(Box<ViewCode>),
@@ -383,7 +384,11 @@ impl Slot {
     pub(super) fn loading(&self) -> bool {
         matches!(
             self,
-            Slot::Loading | Slot::Fetching { .. } | Slot::Listed(_) | Slot::Compiling(_)
+            Slot::Loading
+                | Slot::Fetching { .. }
+                | Slot::Read
+                | Slot::Listed(_)
+                | Slot::Compiling(_)
         )
     }
 }
@@ -514,7 +519,11 @@ pub(super) fn mounted(
         || view_override(program).is_some();
     let compiled = matches!(locked.slot, Slot::Compiled(_));
     let components = snapshot.components.clone();
-    let reading = !first && matches!(locked.slot, Slot::Loading | Slot::Fetching { .. });
+    let reading = !first
+        && matches!(
+            locked.slot,
+            Slot::Loading | Slot::Fetching { .. } | Slot::Read
+        );
     let load = (first && asked || compiled || reading).then(|| {
         locked.rev = snapshot.rev;
         Load {
@@ -746,6 +755,18 @@ async fn read_every(loads: Vec<Load>) -> Vec<(Load, Read, LoadTiming)> {
     let Some(client) = asked.first().map(|asked| asked.4.clone()) else {
         return read;
     };
+    let seats: Vec<_> = (asked.iter())
+        .map(|(load, _, code, ..)| (*code, load.seat.clone(), load.generation))
+        .collect();
+    let fetching = |code: abi::BlobId| {
+        for (_, seat, generation) in seats.iter().filter(|seat| seat.0 == code) {
+            let fetching = Slot::Fetching {
+                received: 0,
+                total: None,
+            };
+            lock(seat).show(*generation, fetching);
+        }
+    };
     if let Some(components) = asked
         .first()
         .and_then(|entry| entry.0.asked_of.components.clone())
@@ -758,6 +779,7 @@ async fn read_every(loads: Vec<Load>) -> Vec<(Load, Read, LoadTiming)> {
             .read(
                 &codes,
                 crate::backend::views::Component::View,
+                &fetching,
                 |(code, bare), view| {
                     let theirs = asked
                         .extract_if(.., |entry| entry.2 == code && entry.3 == bare)
@@ -780,7 +802,7 @@ async fn read_every(loads: Vec<Load>) -> Vec<(Load, Read, LoadTiming)> {
         }
     }
     let mut again = Vec::new();
-    programs_bytes(&client, &codes, |code, bytes| {
+    programs_bytes(&client, &codes, &fetching, |code, bytes| {
         let mut bytes = Some(bytes);
         let theirs: Vec<_> = asked.extract_if(.., |asked| asked.2 == code).collect();
         for (load, mut timing, _, bare, _) in theirs {
@@ -797,7 +819,7 @@ async fn read_every(loads: Vec<Load>) -> Vec<(Load, Read, LoadTiming)> {
     })
     .await;
     for (load, mut timing, code, bare) in again {
-        let view = view_of(&client, &code, bare).await;
+        let view = view_of(&client, &code, bare, || fetching(code)).await;
         let done = caught(&load, &mut timing, |load, timing| {
             read_listing(load, timing, view)
         });
@@ -847,11 +869,6 @@ fn read_source(load: &Load, timing: &mut LoadTiming) -> Source {
             Ok(Some((view.into(), "bundle"))),
         ));
     }
-    let fetching = Slot::Fetching {
-        received: 0,
-        total: None,
-    };
-    lock(&load.seat).show(load.generation, fetching);
     Source::Node {
         code: blob,
         bare,
@@ -870,9 +887,13 @@ fn read_listing(load: &Load, timing: &mut LoadTiming, bytes: ViewBytes) -> Read 
             let listing = manifest_of(&view);
             let size = view.len() as u64;
             drop(view);
-            show(Slot::Fetching {
-                received: size,
-                total: Some(size),
+            let asked_of_the_node = matches!(lock(&load.seat).slot, Slot::Fetching { .. });
+            show(match asked_of_the_node {
+                true => Slot::Fetching {
+                    received: size,
+                    total: Some(size),
+                },
+                false => Slot::Read,
             });
             Read::View(Box::new(listing))
         }
@@ -880,10 +901,7 @@ fn read_listing(load: &Load, timing: &mut LoadTiming, bytes: ViewBytes) -> Read 
             let hash = load.code.map(|(code, _)| code_digest(&code));
             log_source(load.program, hash.as_ref(), "Missing", load.generation, "");
             (timing.hash, timing.outcome) = (hash, "Missing");
-            show(Slot::Fetching {
-                received: 0,
-                total: Some(0),
-            });
+            show(Slot::Read);
             Read::None
         }
         Err(error) => {

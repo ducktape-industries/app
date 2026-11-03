@@ -469,7 +469,12 @@ async fn load(
     let _loading = gate.lock().await;
     let blob = match &asked_of.components {
         Some(components) => components
-            .one(*code, false, crate::backend::views::Component::Notifier)
+            .one(
+                *code,
+                false,
+                crate::backend::views::Component::Notifier,
+                |_| {},
+            )
             .await
             .map(|read| read.map(|(blob, _)| blob)),
         None => crate::backend::views::notifier_of(client, code).await,

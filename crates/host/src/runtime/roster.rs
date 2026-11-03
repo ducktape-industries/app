@@ -607,7 +607,7 @@ impl Prep {
         match stage {
             Slot::Loading => Prep::Reading,
             Slot::Fetching { received, total } if *total != Some(*received) => Prep::Reading,
-            Slot::Fetching { .. } | Slot::Listed(_) => Prep::Waiting,
+            Slot::Fetching { .. } | Slot::Read | Slot::Listed(_) => Prep::Waiting,
             Slot::Compiling(_) => Prep::Working,
             _ => Prep::Settled,
         }
@@ -621,7 +621,11 @@ fn readiness(slot: &Slot) -> u8 {
         Slot::Ready(_) | Slot::Compiled(_) => 2,
         Slot::Empty => 3,
         Slot::Failed(_) => 4,
-        Slot::Loading | Slot::Fetching { .. } | Slot::Listed(_) | Slot::Compiling(_) => 5,
+        Slot::Loading
+        | Slot::Fetching { .. }
+        | Slot::Read
+        | Slot::Listed(_)
+        | Slot::Compiling(_) => 5,
     }
 }
 
@@ -668,7 +672,7 @@ impl Roster {
                 };
                 let pending = matches!(
                     seat.as_ref().map(|seat| &seat.slot),
-                    None | Some(Slot::Loading | Slot::Fetching { .. })
+                    None | Some(Slot::Loading | Slot::Fetching { .. } | Slot::Read)
                 );
                 let prep = seat.as_ref().map_or(Prep::Reading, |seat| seat.prep());
                 let (icon, tint, description) = match seat.as_ref().map(|seat| &seat.slot) {

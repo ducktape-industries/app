@@ -30,7 +30,7 @@ async fn trusted_sections_never_satisfy_verified_reads_and_are_authority_scoped(
     let reader = Components::new(client.clone(), "trusted-cache-test", false);
     index(&reader, code, offset, 4);
     let bytes = reader
-        .one(code, false, Component::View)
+        .one(code, false, Component::View, |_| {})
         .await
         .unwrap()
         .unwrap()
@@ -43,12 +43,15 @@ async fn trusted_sections_never_satisfy_verified_reads_and_are_authority_scoped(
     assert!(node.asked.lock().unwrap().is_empty());
     assert!(
         reader
-            .one(code, true, Component::Notifier)
+            .one(code, true, Component::Notifier, |_| {})
             .await
             .unwrap()
             .is_none()
     );
-    reader.one(code, false, Component::View).await.unwrap();
+    reader
+        .one(code, false, Component::View, |_| {})
+        .await
+        .unwrap();
     assert_eq!(node.ranges.lock().unwrap().len(), 1);
     let path = reader
         .root
@@ -57,7 +60,7 @@ async fn trusted_sections_never_satisfy_verified_reads_and_are_authority_scoped(
     std::fs::write(path, b"EVIL").unwrap();
     let checked = Components::new(client.clone(), "trusted-cache-test", true);
     let bytes = checked
-        .one(code, false, Component::View)
+        .one(code, false, Component::View, |_| {})
         .await
         .unwrap()
         .unwrap()
@@ -85,9 +88,14 @@ async fn a_cut_keeps_received_bytes_and_retries_only_the_missing_suffix() {
     let (node, client) = Served::serving(&[(code, bytes)], ("unused", code), true).await;
     let reader = Components::new(client, "resuming-sections-test", false);
     index(&reader, code, offset, 4);
-    assert!(reader.one(code, false, Component::View).await.is_err());
+    assert!(
+        reader
+            .one(code, false, Component::View, |_| {})
+            .await
+            .is_err()
+    );
     let bytes = reader
-        .one(code, false, Component::View)
+        .one(code, false, Component::View, |_| {})
         .await
         .unwrap()
         .unwrap()
@@ -111,26 +119,31 @@ async fn absent_sections_and_invalid_ranges_do_not_download_programs() {
         .insert(code, SectionLayout::NoModule);
     assert!(
         reader
-            .one(code, false, Component::View)
+            .one(code, false, Component::View, |_| {})
             .await
             .unwrap()
             .is_none()
     );
     assert!(
         reader
-            .one(code, true, Component::Notifier)
+            .one(code, true, Component::Notifier, |_| {})
             .await
             .unwrap()
             .is_none()
     );
     index(&reader, code, u64::MAX, 4);
-    assert!(reader.one(code, false, Component::View).await.is_err());
+    assert!(
+        reader
+            .one(code, false, Component::View, |_| {})
+            .await
+            .is_err()
+    );
     assert!(node.ranges.lock().unwrap().is_empty());
     assert!(node.asked.lock().unwrap().is_empty());
     index(&reader, code, offset, 0);
     assert!(
         reader
-            .one(code, false, Component::View)
+            .one(code, false, Component::View, |_| {})
             .await
             .unwrap()
             .unwrap()
@@ -160,11 +173,17 @@ async fn a_failed_bulk_notifier_read_is_shared_by_every_consumer_until_the_next_
         .prefetch(&[(code, false), (code, false)], Component::Notifier)
         .await;
     assert_eq!(
-        reader.one(code, false, Component::Notifier).await.err(),
+        reader
+            .one(code, false, Component::Notifier, |_| {})
+            .await
+            .err(),
         Some(Fetch::NotHeld)
     );
     assert_eq!(
-        reader.one(code, false, Component::Notifier).await.err(),
+        reader
+            .one(code, false, Component::Notifier, |_| {})
+            .await
+            .err(),
         Some(Fetch::NotHeld)
     );
     assert_eq!(
@@ -187,8 +206,8 @@ async fn sections_survive_an_unavailable_cache_and_share_the_received_bytes() {
     index(&reader, code, offset, 4);
     reader.prefetch(&[(code, false)], Component::View).await;
     let (left, right) = futures::join!(
-        reader.one(code, false, Component::View),
-        reader.one(code, false, Component::View)
+        reader.one(code, false, Component::View, |_| {}),
+        reader.one(code, false, Component::View, |_| {})
     );
     for read in [left, right] {
         assert_eq!(&*read.unwrap().unwrap().0, b"VIEW");
@@ -202,8 +221,8 @@ async fn sections_survive_an_unavailable_cache_and_share_the_received_bytes() {
         index(source, code, offset, 4);
     }
     let (left, right) = futures::join!(
-        other.one(code, false, Component::View),
-        another.one(code, false, Component::View)
+        other.one(code, false, Component::View, |_| {}),
+        another.one(code, false, Component::View, |_| {})
     );
     for read in [left, right] {
         assert_eq!(&*read.unwrap().unwrap().0, b"VIEW");
@@ -224,7 +243,7 @@ async fn a_section_survives_failure_to_publish_its_cache_file() {
         .join(format!("{}-{offset}-4", VIEW_SECTION));
     std::fs::create_dir_all(&path).unwrap();
     let read = reader
-        .one(code, false, Component::View)
+        .one(code, false, Component::View, |_| {})
         .await
         .unwrap()
         .unwrap()
@@ -236,4 +255,44 @@ async fn a_section_survives_failure_to_publish_its_cache_file() {
         &[vec![(code, offset, 4)]]
     );
     assert!(node.asked.lock().unwrap().is_empty());
+}
+
+async fn told(reader: &Components, code: BlobId) -> (Vec<BlobId>, Vec<&'static str>) {
+    let (mut asked, mut from) = (Vec::new(), Vec::new());
+    reader
+        .read(
+            &[(code, false)],
+            Component::View,
+            |code| asked.push(code),
+            |_, read| from.push(read.unwrap().unwrap().1),
+        )
+        .await;
+    (asked, from)
+}
+
+#[tokio::test]
+async fn only_a_section_the_disk_lacks_is_told_as_asked_of_the_node() {
+    let (code, bytes, offset) = program();
+    let (_node, client) = Served::serving(&[(code, bytes)], ("unused", code), false).await;
+    let first = Components::new(client.clone(), "told-sections-test", false);
+    let _ = std::fs::remove_dir_all(&first.root);
+    index(&first, code, offset, 4);
+    let mut asked = Vec::new();
+    let read = first.one(code, false, Component::View, |code| asked.push(code));
+    assert!(read.await.unwrap().is_some());
+    assert_eq!(asked, vec![code]);
+    assert_eq!(
+        told(&first, code).await.0,
+        Vec::<BlobId>::new(),
+        "a read kept in memory was told as a fetch"
+    );
+    let again = Components::new(client, "told-sections-test", false);
+    index(&again, code, offset, 4);
+    let read = told(&again, code).await;
+    let _ = std::fs::remove_dir_all(&again.root);
+    assert_eq!(
+        read,
+        (Vec::new(), vec!["disk"]),
+        "a disk read was told as a fetch"
+    );
 }

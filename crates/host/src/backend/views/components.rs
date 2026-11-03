@@ -85,16 +85,27 @@ pub type Read = Result<Option<(Blob, &'static str)>, Fetch>;
 
 impl Components {
     pub async fn prefetch(&self, codes: &[(BlobId, bool)], kind: Component) {
-        self.read(codes, kind, |code, result| {
-            self.reads
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .insert((code.0, code.1, kind), result);
-        })
+        self.read(
+            codes,
+            kind,
+            |_| {},
+            |code, result| {
+                self.reads
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .insert((code.0, code.1, kind), result);
+            },
+        )
         .await;
     }
 
-    pub async fn one(&self, code: BlobId, bare: bool, kind: Component) -> Read {
+    pub async fn one(
+        &self,
+        code: BlobId,
+        bare: bool,
+        kind: Component,
+        asking: impl FnMut(BlobId),
+    ) -> Read {
         let ready = self
             .reads
             .lock()
@@ -105,7 +116,7 @@ impl Components {
             return read;
         }
         let mut read = Err(Fetch::NotHeld);
-        self.read(&[(code, bare)], kind, |_, result| read = result)
+        self.read(&[(code, bare)], kind, asking, |_, result| read = result)
             .await;
         if matches!(&read, Ok(Some(_))) {
             self.reads
@@ -120,6 +131,7 @@ impl Components {
         &self,
         codes: &[(BlobId, bool)],
         kind: Component,
+        mut asking: impl FnMut(BlobId),
         mut each: impl FnMut((BlobId, bool), Read),
     ) {
         let _reading = self.reading.lock().await;
@@ -189,7 +201,7 @@ impl Components {
                 ids.push(*code);
             }
         }
-        super::programs_bytes(&self.client, &ids, |code, result| {
+        super::programs_bytes(&self.client, &ids, &mut asking, |code, result| {
             for (_, bare) in whole.iter().filter(|(id, _)| *id == code) {
                 done(
                     (code, *bare),
@@ -200,7 +212,7 @@ impl Components {
             }
         })
         .await;
-        read_ranges(&self.client, ranges, &mut |code, read| {
+        read_ranges(&self.client, ranges, &mut asking, &mut |code, read| {
             done((code, false), read)
         })
         .await;
@@ -245,7 +257,12 @@ async fn cached(range: &Range) -> Result<Option<Blob>, Fetch> {
     .await
 }
 
-async fn read_ranges(client: &RpcClient, ranges: Vec<Range>, each: &mut impl FnMut(BlobId, Read)) {
+async fn read_ranges(
+    client: &RpcClient,
+    ranges: Vec<Range>,
+    asking: &mut impl FnMut(BlobId),
+    each: &mut impl FnMut(BlobId, Read),
+) {
     let mut streamed = Vec::new();
     let mut sharing = Vec::new();
     for range in ranges {
@@ -268,6 +285,7 @@ async fn read_ranges(client: &RpcClient, ranges: Vec<Range>, each: &mut impl FnM
             each(range.code, Ok(Some((blob, "disk"))));
             continue;
         }
+        asking(range.code);
         match told {
             Some(tell) => streamed.push((range, tell, fetch)),
             None => sharing.push((range, fetch)),
