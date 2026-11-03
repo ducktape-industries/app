@@ -9,7 +9,6 @@ use super::super::WindowKey;
 use super::super::entities::{Entities, Observed, Prefs, Screen, Session, Slice, Toast};
 use super::super::ink::{Ink, Kind, Press, button, sans, tall};
 use super::super::status_bar::pulse;
-use crate::a11y::Named as _;
 use ducktape_host::session::Link;
 use gpui_kit::*;
 
@@ -77,7 +76,8 @@ impl Render for ToastView {
         let lost = why.map(|why| {
             let said = format!("{network} is disconnected: {why}. What you write stays here.");
             crate::a11y::live(
-                bar("disconnected").role_named_by_id(Role::Status),
+                bar("disconnected"),
+                Role::Status,
                 gpui_kit::accesskit::Live::Polite,
                 said.clone(),
             )
@@ -97,7 +97,8 @@ impl Render for ToastView {
         });
         let toast = (!toast.is_empty()).then(|| {
             crate::a11y::live(
-                bar("toast").role_named_by_id(Role::Status),
+                bar("toast"),
+                Role::Status,
                 gpui_kit::accesskit::Live::Polite,
                 toast.clone(),
             )

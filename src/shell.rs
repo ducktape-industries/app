@@ -31,7 +31,7 @@ pub(crate) mod guide;
 mod help;
 pub(crate) use help::chords;
 
-#[cfg(any(test, feature = "ax-door"))]
+#[cfg(feature = "ax-door")]
 pub(crate) fn kept_restore(
     window: &gpui_kit::Window,
     cx: &gpui_kit::App,

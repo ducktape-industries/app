@@ -177,17 +177,11 @@ mod tests {
         let window = cx.update(|cx| cx.windows()[0]);
         let nodes = cx
             .update_window(window, |_, window, cx| {
-                window.activate_a11y();
+                ducktape_host::ax::natives::serve(cx);
                 ducktape_host::render::draw_frame(window, cx);
                 window.simulate_next_frame(cx);
                 ducktape_host::render::draw_frame(window, cx);
-                serde_json::to_value(crate::ax::snapshot(
-                    "shell",
-                    window.a11y_tree(),
-                    window,
-                    false,
-                ))
-                .unwrap()
+                crate::shell::layers::tests::natives("shell", window, cx)
             })
             .unwrap();
         let quit = nodes

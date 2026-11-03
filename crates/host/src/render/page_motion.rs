@@ -157,7 +157,7 @@ impl ViewTree {
             self.variable_lists.extract_if(|p, _| theirs(p)).collect();
         let tree = Tree {
             root,
-            styles: self.styles.clone(),
+            styles: self.styles.wire().clone(),
         };
         let (pictures, images, body) = (self.pictures.clone(), self.images.clone(), self.body);
         let leaving = cx.new(|_| {

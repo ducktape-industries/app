@@ -42,7 +42,10 @@ pub mod call;
 mod canvas;
 mod commands;
 pub mod deferred;
+mod drawn;
 mod frame;
+pub(crate) mod gpui_of;
+pub use drawn::DrawnStyles;
 mod inputs;
 mod inspect;
 mod interactivity;
@@ -73,8 +76,8 @@ mod test_support;
 mod tests;
 #[cfg(any(test, feature = "test-support"))]
 pub use test_support::{
-    answered, draw_frame, plain_style, refresh_and_draw, sanitize_whole, sent, test_style,
-    test_styles,
+    TestStyle, answered, draw_frame, plain_style, refresh_and_draw, sanitize_whole, sent,
+    test_style, test_styles, wire_style,
 };
 
 use accessibility::accessible;
@@ -99,7 +102,13 @@ pub(crate) use inputs::edit_menu::picked as edit;
 /// The gpui id for a sanitized wire id. Sanitize refuses every id that
 /// cannot lower, so a frame that reached the renderer holds none.
 pub fn native_id(id: &wire::ElementIdWire) -> ElementId {
-    id.to_gpui().expect("sanitized element ids lower to gpui")
+    gpui_of::element_id(&id.to_gpui().expect("sanitized element ids lower to gpui"))
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn view_id(name: impl Into<String>) -> ElementId {
+    let name: String = name.into();
+    native_id(&wire::ElementIdWire::Name(name.into()))
 }
 
 /// The gpui id of an element the host draws beside a view's children, or
@@ -208,28 +217,6 @@ pub struct Tree {
     pub styles: wire::Styles,
 }
 
-/// The style `id` names in `styles`, as the app draws it: a view names the
-/// design crate's faces, and the app's stand in for them
-/// ([`crate::fonts::app_family`]). Every node's style is read through here.
-fn drawn_style(styles: &wire::Styles, id: wire::StyleId) -> Arc<gpui_kit::StyleRefinement> {
-    let style = styles.share(id);
-    let face = style
-        .text
-        .font_family
-        .as_ref()
-        .map(crate::fonts::app_family)
-        .filter(|face| style.text.font_family.as_ref() != Some(face));
-    if face.is_none() && style.text.letter_spacing.is_none() {
-        return style;
-    }
-    let mut style = Arc::unwrap_or_clone(style);
-    if face.is_some() {
-        style.text.font_family = face;
-    }
-    style.text.letter_spacing = None;
-    Arc::new(style)
-}
-
 fn scaled(
     style: Arc<gpui_kit::StyleRefinement>,
     scale: Option<f32>,
@@ -323,7 +310,7 @@ pub struct ViewTree {
     // The frame being drawn.
     root: wire::Node,
     /// The table `root`'s nodes name their styles in.
-    styles: wire::Styles,
+    styles: DrawnStyles,
     /// The path of the node `node()` is drawing; pushed and popped on the way.
     authored_path: AuthoredPath,
     /// Counts the nodes of a render the view gave no id, each by its place
@@ -473,7 +460,7 @@ impl EventEmitter<Dropped> for ViewTree {}
 struct TooltipContent {
     character_index: Option<u32>,
     content: Arc<wire::Node>,
-    styles: wire::Styles,
+    styles: DrawnStyles,
 }
 
 /// The tree has drawn: every render says so, and the seat that ticked
@@ -492,7 +479,7 @@ impl ViewTree {
             held: Default::default(),
             keys_grant: false,
             root,
-            styles,
+            styles: DrawnStyles::new(styles),
             focus_targets: HashMap::new(),
             view_focus_targets: HashMap::new(),
             fields: HashMap::new(),
@@ -633,7 +620,7 @@ impl ViewTree {
     /// The style `id` names in the table of the tree being drawn, shared:
     /// the walk borrows the tree for everything else.
     fn style(&self, id: wire::StyleId) -> Arc<gpui_kit::StyleRefinement> {
-        scaled(drawn_style(&self.styles, id), self.text_scale)
+        scaled(self.styles.share(id), self.text_scale)
     }
 
     fn node(
@@ -721,7 +708,7 @@ impl ViewTree {
                 self.trace_revision,
                 &self.authored_path,
                 node,
-                &self.styles,
+                self.styles.wire(),
             ),
             None => element,
         };

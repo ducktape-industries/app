@@ -35,7 +35,7 @@ impl ViewTree {
             let same = self.tooltips.get(&response.request).is_some_and(|held| {
                 held.character_index == response.character_index
                     && *held.content == *content
-                    && styles.extends(&held.styles)
+                    && styles.extends(held.styles.wire())
             });
             if same {
                 continue;
@@ -45,7 +45,7 @@ impl ViewTree {
                 TooltipContent {
                     character_index: response.character_index,
                     content: Arc::new(*content),
-                    styles,
+                    styles: super::DrawnStyles::new(styles),
                 },
             );
             changed = true;
@@ -75,8 +75,16 @@ impl ViewTree {
         cx: &mut Context<Self>,
     ) {
         let Tree { mut root, styles } = tree.into();
-        let styles_compatible = styles.extends(&self.styles);
-        super::rerenders::arrived(self.perf_key, &root, &styles, &self.root, &self.styles);
+        let styles_compatible = styles.extends(self.styles.wire());
+        super::rerenders::arrived(
+            self.perf_key,
+            &root,
+            &styles,
+            &self.root,
+            self.styles.wire(),
+        );
+        let mut drawn = self.styles.clone();
+        drawn.follow(styles.clone());
         if !styles_compatible {
             for list in self.variable_lists.values_mut() {
                 list.rows.clear();
@@ -98,23 +106,26 @@ impl ViewTree {
         walk_authored_paths(&root, None, &mut Vec::new(), &mut |node, path| {
             tooltip_routes.extend(tooltip_route(node));
             super::page_motion::first(&mut page, node, path);
-            if let wire::Node::Container(view_wire::ContainerNode {
-                id: Some(_), style, ..
-            }) = node
-                && styles[*style].overflow.y == Some(gpui_kit::Overflow::Scroll)
-            {
+            let named_container = match node {
+                wire::Node::Container(view_wire::ContainerNode {
+                    id: Some(_), style, ..
+                }) => Some(&drawn[*style]),
+                _ => None,
+            };
+            let scrolls_down = named_container
+                .is_some_and(|style| style.overflow.y == Some(gpui_kit::Overflow::Scroll));
+            if scrolls_down {
                 scrolls.insert(path.clone());
             }
-            if let wire::Node::Container(view_wire::ContainerNode {
-                id: Some(_), style, ..
-            }) = node
-                && super::sideways::scrolls_only_sideways(&styles[*style])
-            {
+            let scrolls_sideways =
+                named_container.is_some_and(super::sideways::scrolls_only_sideways);
+            if scrolls_sideways {
                 sideways.insert(path.clone());
             }
             if matches!(
                 node,
                 wire::Node::Container(view_wire::ContainerNode { id: Some(_), .. })
+                    | wire::Node::ResizeHandle { .. }
             ) {
                 focusable.insert(path.clone(), std::mem::discriminant(node));
             }
@@ -254,7 +265,7 @@ impl ViewTree {
         self.sync_lists(&root);
         let touched = self.arrived(&mut root, &styles, touched);
         self.root = root;
-        self.styles = styles;
+        self.styles = drawn;
         self.touch_all(&touched, cx);
     }
 }

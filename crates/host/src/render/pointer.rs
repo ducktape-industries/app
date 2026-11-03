@@ -41,7 +41,7 @@ enum Mark {
     Claim,
 }
 
-fn mark_of(node: &wire::Node, styles: &wire::Styles) -> Option<Mark> {
+fn mark_of(node: &wire::Node, styles: &super::DrawnStyles) -> Option<Mark> {
     let consumes = node
         .interactivity()
         .is_some_and(|interactivity| interactivity.consumes_click);
@@ -52,7 +52,7 @@ fn mark_of(node: &wire::Node, styles: &wire::Styles) -> Option<Mark> {
             Some(Mark::Scope)
         }
         wire::Node::Container(view_wire::ContainerNode { style, .. }) => {
-            let style = drawn_style(styles, *style);
+            let style = &styles[*style];
             let scroll = Some(gpui_kit::Overflow::Scroll);
             (style.overflow.x == scroll || style.overflow.y == scroll).then_some(Mark::Scope)
         }

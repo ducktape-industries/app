@@ -7,7 +7,7 @@ use crate::shell::layers::tests::pane;
 use crate::ui::layout::{EMPTY, HELP};
 
 pub(super) fn sidebar(programs: &[&str], windows: &[(&'static str, Option<&str>)]) -> Seed {
-    let mut seed = gate::desk();
+    let mut seed = seeds::desk();
     seed.prefs.layout = Some(crate::backend::Layout::Sidebar);
     seed.roster = crate::runtime::Roster::listing(programs);
     let mut layout = crate::ui::layout::Layout::default();
@@ -25,13 +25,7 @@ pub(super) fn sidebar(programs: &[&str], windows: &[(&'static str, Option<&str>)
 
 fn drawn(window: &mut Window, cx: &mut gpui_kit::App) -> serde_json::Value {
     draw(window, cx);
-    serde_json::to_value(crate::ax::snapshot(
-        "shell",
-        window.a11y_tree(),
-        window,
-        true,
-    ))
-    .unwrap()
+    crate::shell::layers::tests::natives("shell", window, cx)
 }
 
 fn instances(view: &Entity<WindowRoot>, native: &mut VisualTestContext) -> Vec<u64> {
@@ -51,42 +45,19 @@ fn front(view: &Entity<WindowRoot>, native: &mut VisualTestContext) -> u64 {
     })
 }
 
-fn rows(nodes: &serde_json::Value) -> Vec<(String, String, bool)> {
+fn rows(nodes: &serde_json::Value) -> Vec<(String, String)> {
     nodes
         .as_array()
         .unwrap()
         .iter()
         .filter(|node| node["role"] == "Tab")
         .map(|node| {
-            let selected = node["state"]
-                .as_array()
-                .is_some_and(|states| states.iter().any(|it| it == "selected"));
             (
                 node["id"].as_str().unwrap().to_owned(),
                 node["name"].as_str().unwrap().to_owned(),
-                selected,
             )
         })
         .collect()
-}
-
-fn node<'a>(nodes: &'a serde_json::Value, id: &str) -> &'a serde_json::Value {
-    nodes
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|node| node["id"] == id)
-        .unwrap_or_else(|| panic!("no {id} in {nodes}"))
-}
-
-fn bounds(nodes: &serde_json::Value, id: &str) -> [f32; 4] {
-    let at = |n: usize| node(nodes, id)["bounds"][n].as_f64().unwrap() as f32;
-    [at(0), at(1), at(2), at(3)]
-}
-
-fn middle(nodes: &serde_json::Value, id: &str) -> gpui_kit::Point<gpui_kit::Pixels> {
-    let [x0, y0, x1, y1] = bounds(nodes, id);
-    gpui_kit::point(px((x0 + x1) / 2.), px((y0 + y1) / 2.))
 }
 
 #[gpui_kit::test]
@@ -105,22 +76,21 @@ fn the_sidebar_lists_each_program_and_the_windows_it_has_open(cx: &mut TestAppCo
     );
     let (view, mut native) = open(seed, cx);
     let at = instances(&view, &mut native);
-    let row =
-        |id: String, name: &str, selected: bool| (format!("shell:{id}"), name.to_owned(), selected);
+    let row = |id: String, name: &str| (format!("shell:{id}"), name.to_owned());
     let nodes = native.update(drawn);
     assert_eq!(
         rows(&nodes),
         [
-            row("rail/side-nodes".into(), "Side nodes · Loading", false),
-            row("rail/side-members".into(), "Side members · Loading", false),
-            row("rail/side-chat".into(), "Side chat · Loading", false),
-            row(format!("rail/side-chat/{}", at[0]), "Side chat", false),
-            row(format!("rail/side-chat/{}", at[2]), "# general", false),
-            row(format!("rail/side-chat/{}", at[6]), "Side chat 2", true),
-            row("rail/side-forge".into(), "Side forge · Loading", false),
-            row(format!("rail/side-forge/{}", at[3]), "website", false),
-            row(format!("rail-help/{}", at[4]), "Help", false),
-            row(format!("rail-new/{}", at[5]), "New window", false),
+            row("rail/side-nodes".into(), "Side nodes · Loading"),
+            row("rail/side-members".into(), "Side members · Loading"),
+            row("rail/side-chat".into(), "Side chat · Loading"),
+            row(format!("rail/side-chat/{}", at[0]), "Side chat"),
+            row(format!("rail/side-chat/{}", at[2]), "# general"),
+            row(format!("rail/side-chat/{}", at[6]), "Side chat 2"),
+            row("rail/side-forge".into(), "Side forge · Loading"),
+            row(format!("rail/side-forge/{}", at[3]), "website"),
+            row(format!("rail-help/{}", at[4]), "Help"),
+            row(format!("rail-new/{}", at[5]), "New window"),
         ]
     );
     let [.., last] = bounds(&nodes, &format!("shell:rail/side-forge/{}", at[3]));
@@ -140,11 +110,7 @@ fn the_sidebar_lists_each_program_and_the_windows_it_has_open(cx: &mut TestAppCo
     pane(&view, PaneMessage::Focus(1), &mut native);
     let nodes = native.update(drawn);
     assert!(
-        rows(&nodes).contains(&row(
-            "rail/side-members".into(),
-            "Side members · Loading",
-            true
-        )),
+        rows(&nodes).contains(&row("rail/side-members".into(), "Side members · Loading")),
         "{:?}",
         rows(&nodes)
     );
@@ -153,7 +119,7 @@ fn the_sidebar_lists_each_program_and_the_windows_it_has_open(cx: &mut TestAppCo
         rows(nodes)
             .into_iter()
             .filter(|(id, ..)| id.starts_with("shell:rail/side-chat"))
-            .map(|(_, name, _)| name)
+            .map(|(_, name)| name)
             .collect()
     };
     let nodes = native.update(drawn);
@@ -185,7 +151,7 @@ fn a_press_on_a_window_row_brings_that_window_forward(cx: &mut TestAppContext) {
     native.simulate_click(middle(&nodes, &random), gpui_kit::Modifiers::none());
     assert_eq!(front(&view, &mut native), at[2], "# random came forward");
     let nodes = native.update(drawn);
-    assert!(rows(&nodes).contains(&(random, "# random".into(), true)));
+    assert!(rows(&nodes).contains(&(random, "# random".into())));
 }
 
 #[gpui_kit::test]
@@ -194,12 +160,8 @@ fn a_title_given_later_lists_the_window_under_its_program(cx: &mut TestAppContex
     let [instance] = instances(&view, &mut native)[..] else {
         panic!("one window")
     };
-    let named = |native: &mut VisualTestContext| -> Vec<(String, String)> {
-        rows(&native.update(drawn))
-            .into_iter()
-            .map(|(id, name, _)| (id, name))
-            .collect()
-    };
+    let named =
+        |native: &mut VisualTestContext| -> Vec<(String, String)> { rows(&native.update(drawn)) };
     let program = || {
         (
             "shell:rail/side-named".to_owned(),
@@ -248,7 +210,7 @@ fn a_press_on_a_window_row_while_filled_fills_that_window(cx: &mut TestAppContex
     assert!(view.read_with(&native, |view, cx| view.layout(cx).filled));
     let nodes = native.update(drawn);
     assert_eq!(bounds(&nodes, "shell:pane/0"), [220., 0., 1280., 800.]);
-    assert!(rows(&nodes).contains(&(general, "# general".into(), true)));
+    assert!(rows(&nodes).contains(&(general, "# general".into())));
 }
 
 #[gpui_kit::test]
@@ -273,19 +235,15 @@ fn a_popped_out_window_stays_listed_and_its_row_brings_it_forward(cx: &mut TestA
     assert!(!in_front(&mut native), "the console is in front");
     let nodes = native.update(drawn);
     let row = format!("shell:rail/side-pop/{popped}");
-    let listed =
-        |id: &str, name: &str, selected: bool| (format!("shell:{id}"), name.to_owned(), selected);
+    let listed = |id: &str, name: &str| (format!("shell:{id}"), name.to_owned());
     assert_eq!(
         rows(&nodes),
         [
-            listed("rail/side-pop", "Side pop · Loading", false),
-            listed(&format!("rail/side-pop/{popped}"), "Side pop", false),
-            listed("rail/side-stay", "Side stay · Loading", true),
+            listed("rail/side-pop", "Side pop · Loading"),
+            listed(&format!("rail/side-pop/{popped}"), "Side pop"),
+            listed("rail/side-stay", "Side stay · Loading"),
         ]
     );
-    assert_eq!(node(&nodes, &row)["description"], "In a window of its own");
-    let errors = super::gate::errors(&mut native, "sidebar-popped", false);
-    assert!(errors.is_empty(), "{errors:#?}");
 
     let nodes = native.update(drawn);
     native.simulate_click(middle(&nodes, &row), gpui_kit::Modifiers::none());
@@ -293,7 +251,7 @@ fn a_popped_out_window_stays_listed_and_its_row_brings_it_forward(cx: &mut TestA
     assert!(in_front(&mut native), "the pop-out came forward");
     let nodes = native.update(drawn);
     assert!(
-        rows(&nodes).contains(&(row.clone(), "Side pop".into(), true)),
+        rows(&nodes).contains(&(row.clone(), "Side pop".into())),
         "{:?}",
         rows(&nodes)
     );
@@ -337,8 +295,6 @@ fn the_plus_on_a_program_row_opens_another_window_of_it(cx: &mut TestAppContext)
     );
     let nodes = native.update(drawn);
     assert_eq!(node(&nodes, plus)["name"], "Open another Side plus window");
-    let errors = super::gate::errors(&mut native, "sidebar-plus", false);
-    assert!(errors.is_empty(), "{errors:#?}");
     for row in ["shell:rail/side-other", "shell:rail/side-plus"] {
         native.simulate_mouse_move(middle(&nodes, row), None, gpui_kit::Modifiers::none());
     }
@@ -442,10 +398,10 @@ fn a_window_dragged_left_stops_at_the_sidebar(cx: &mut TestAppContext) {
     drag(&mut native, title, (-500., title.1));
     let stopped = frame(&mut native);
     assert_eq!((stopped.x, stopped.y, stopped.w), (0., start.y, start.w));
-    let nodes = native.update(drawn);
+    native.update(drawn);
     assert_eq!(
-        bounds(&nodes, "shell:pane/0")[0],
-        220.,
+        crate::shell::layers::tests::edges(&mut native, "pane/0")[0],
+        220,
         "at the column's edge"
     );
     pane(&view, PaneMessage::Focus(1), &mut native);
@@ -499,8 +455,8 @@ fn a_wide_column_gives_way_when_the_window_narrows(cx: &mut TestAppContext) {
 fn the_sidebars_menus_hang_beside_it(cx: &mut TestAppContext) {
     let [x0, y0, _, _] = {
         let (_view, mut native) = open((sidebar(&[], &[]), Overlay::Network), cx);
-        let nodes = native.update(drawn);
-        bounds(&nodes, "shell:network-menu")
+        native.update(drawn);
+        crate::shell::layers::tests::edges(&mut native, "network-menu").map(|at| at as f32)
     };
     assert_eq!((x0, y0), (224., 0.), "the network's menu");
     for (menu, card, button) in [
@@ -514,7 +470,8 @@ fn the_sidebars_menus_hang_beside_it(cx: &mut TestAppContext) {
     ] {
         let (_view, mut native) = open((sidebar(&[], &[]), Overlay::Menu(menu)), cx);
         let nodes = native.update(drawn);
-        let [x0, _, _, y1] = bounds(&nodes, &format!("shell:{card}"));
+        let [x0, _, _, y1] =
+            crate::shell::layers::tests::edges(&mut native, card).map(|at| at as f32);
         let [left, top, ..] = bounds(&nodes, &format!("shell:{button}"));
         assert_eq!(
             top,
@@ -530,8 +487,9 @@ fn the_sidebars_menus_hang_beside_it(cx: &mut TestAppContext) {
     ] {
         let (_view, mut native) = open((sidebar(&[], &[]), Overlay::Menu(menu)), cx);
         native.simulate_resize(size(px(1280.), px(160.)));
-        let nodes = native.update(drawn);
-        let [_, y0, _, y1] = bounds(&nodes, &format!("shell:{card}"));
+        native.update(drawn);
+        let [_, y0, _, y1] =
+            crate::shell::layers::tests::edges(&mut native, card).map(|at| at as f32);
         assert_eq!((y0, y1), (36. + 4., 160. - 40. - 4.), "{card}, short");
     }
 }

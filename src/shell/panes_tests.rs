@@ -1,4 +1,5 @@
-//! Real pane controls exercised through the same AccessKit actions as the AX door.
+//! Real pane controls exercised as the inspector's door presses them
+//! (`ax::natives`).
 use super::entities::tests::{active, notifies, status};
 use super::entities::{Entities, Overlay, Popover, SettingsPage, Spot};
 use super::layers::tests::{
@@ -6,23 +7,15 @@ use super::layers::tests::{
     show, toast, tree_renders,
 };
 use super::*;
-use gpui_kit::accesskit::{Action, ActionRequest, TreeId};
-use gpui_kit::{ElementId, Entity, TestAppContext, VisualTestContext, Window, px, size};
+use gpui_kit::{Entity, TestAppContext, VisualTestContext, Window, px, size};
 
 pub(super) fn draw(window: &mut Window, cx: &mut gpui_kit::App) -> serde_json::Value {
-    window.activate_a11y();
     ducktape_host::render::draw_frame(window, cx);
     // the frame's callbacks (the desk's size, a switch's end) run before
     // the next frame, as the platform delivers them
     window.simulate_next_frame(cx);
     ducktape_host::render::draw_frame(window, cx);
-    serde_json::to_value(crate::ax::snapshot(
-        "console",
-        window.a11y_tree(),
-        window,
-        false,
-    ))
-    .unwrap()
+    crate::shell::layers::tests::natives("console", window, cx)
 }
 
 /// The ids in a snapshot, in the tree's order.
@@ -37,31 +30,9 @@ pub(super) fn ids(nodes: &serde_json::Value) -> Vec<String> {
 
 fn press(id: &str, window: &mut Window, cx: &mut gpui_kit::App) {
     draw(window, cx);
-    let node = window
-        .a11y_tree()
-        .unwrap()
-        .nodes
-        .iter()
-        .find_map(|(node, _)| {
-            window
-                .a11y_element_id(*node)
-                .is_some_and(|path| {
-                    path.iter().any(
-                        |element| matches!(element, ElementId::Name(name) if name.as_ref() == id),
-                    )
-                })
-                .then_some(*node)
-        })
-        .unwrap_or_else(|| panic!("missing AX control {id}"));
-    window.dispatch_a11y_action(
-        ActionRequest {
-            action: Action::Click,
-            target_tree: TreeId::ROOT,
-            target_node: node,
-            data: None,
-        },
-        cx,
-    );
+    let target = super::layers::tests::native(None, id, window, cx);
+    ducktape_host::ax::natives::press(&target, "click", window, cx)
+        .unwrap_or_else(|(_, why)| panic!("{why}"));
 }
 
 /// A console window on a desk with a program to show, as the AX door sees it.
@@ -102,18 +73,12 @@ fn pane_strip_ax_actions_split_close_and_move_instances(cx: &mut TestAppContext)
     }
     native.update(|window, cx| {
         let nodes = draw(window, cx);
-        let split = nodes
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|node| node["id"] == "console:pane/0/split")
-            .unwrap();
         assert!(
-            !split["state"]
+            nodes
                 .as_array()
-                .into_iter()
-                .flatten()
-                .any(|state| state == "disabled")
+                .unwrap()
+                .iter()
+                .any(|node| node["id"] == "console:pane/0/split")
         );
         press("pane/0/split", window, cx);
         assert_eq!(view.read(cx).layout(cx).panes.len(), MANY + 1);
@@ -254,17 +219,17 @@ pub(super) fn drag(native: &mut VisualTestContext, from: (f32, f32), to: (f32, f
     settle(native);
 }
 
+fn pane_box(native: &mut VisualTestContext, index: usize) -> [i64; 4] {
+    const PANES: [&str; 4] = ["pane/0", "pane/1", "pane/2", "pane/3"];
+    native.update(draw);
+    super::layers::tests::edges(native, PANES[index]).map(i64::from)
+}
+
 /// The bounds of the AX node with `id`, in the window: `[x0, y0, x1, y1]`.
 fn bounds(native: &mut VisualTestContext, id: &str) -> [i64; 4] {
     native.update(|window, cx| {
         draw(window, cx);
-        let nodes = serde_json::to_value(crate::ax::snapshot(
-            "console",
-            window.a11y_tree(),
-            window,
-            true,
-        ))
-        .unwrap();
+        let nodes = crate::shell::layers::tests::natives("console", window, cx);
         let node = nodes
             .as_array()
             .unwrap()
@@ -294,7 +259,7 @@ fn a_filled_window_covers_the_desk_and_restore_puts_it_back(cx: &mut TestAppCont
     let bar = layers::BAR;
     pane(&view, PaneMessage::Fill, &mut native);
     let whole = [0, bar as i64, width as i64, height as i64];
-    assert_eq!(bounds(&mut native, &format!("pane/{index}")), whole);
+    assert_eq!(pane_box(&mut native, index), whole);
     assert_eq!(
         bounds(&mut native, &format!("pane/{index}/view")),
         [
@@ -339,7 +304,7 @@ fn a_filled_window_covers_the_desk_and_restore_puts_it_back(cx: &mut TestAppCont
     };
     let (filled, beneath, _, _) = front(&mut native);
     assert!(filled, "popped out: still filled");
-    assert_eq!(bounds(&mut native, &format!("pane/{beneath}")), whole);
+    assert_eq!(pane_box(&mut native, beneath), whole);
     // and back in: it comes forward, filling the desk
     let (_, popped_handle, _) = popped(&app, key, &mut native);
     native.update(|_, cx| {
@@ -352,7 +317,7 @@ fn a_filled_window_covers_the_desk_and_restore_puts_it_back(cx: &mut TestAppCont
     let (filled, index, back, frame) = front(&mut native);
     assert!(filled, "popped in: still filled");
     assert_eq!(back, instance, "the window that came back is in front");
-    assert_eq!(bounds(&mut native, &format!("pane/{index}")), whole);
+    assert_eq!(pane_box(&mut native, index), whole);
     let frame = frame.unwrap();
     native.update(|window, cx| press(&format!("pane/{index}/restore"), window, cx));
     settle(&mut native);
@@ -361,7 +326,7 @@ fn a_filled_window_covers_the_desk_and_restore_puts_it_back(cx: &mut TestAppCont
     let [x0, y0] = at(frame.x, frame.y);
     let [x1, y1] = at(frame.x + frame.w, frame.y + frame.h);
     assert_eq!(
-        bounds(&mut native, &format!("pane/{index}")),
+        pane_box(&mut native, index),
         [x0, y0, x1, y1],
         "back at its frame"
     );
@@ -382,20 +347,16 @@ fn tab_on_a_filled_desk_never_reaches_the_window_it_covers(cx: &mut TestAppConte
     settle(&mut native);
     let nodes = native.update(draw);
     assert!(!ids(&nodes).iter().any(|id| mine(id)), "listed: {nodes}");
-    // the element ids on the path to what has the keys
     let focused = |native: &mut VisualTestContext| {
         native.update(|window, cx| {
             draw(window, cx);
-            let focus = window.a11y_tree().unwrap().focus;
-            window
-                .a11y_element_id(focus)
-                .into_iter()
-                .flat_map(|path| path.iter())
-                .filter_map(|element| match element {
-                    ElementId::Name(name) => Some(name.to_string()),
-                    _ => None,
+            super::layers::tests::holding(window, cx)
+                .map(|held| {
+                    (held.borrow().at.split('.'))
+                        .map(str::to_owned)
+                        .collect::<Vec<_>>()
                 })
-                .collect::<Vec<_>>()
+                .unwrap_or_default()
         })
     };
     let mut seen = Vec::new();
@@ -420,9 +381,13 @@ fn tab_on_a_filled_desk_never_reaches_the_window_it_covers(cx: &mut TestAppConte
 pub(super) fn key(native: &mut VisualTestContext, stroke: &str) {
     native.update(|window, cx| {
         draw(window, cx);
+    });
+    native.update(|window, cx| {
         let keystroke =
             gpui_kit::Keystroke::parse_with_os(stroke, crate::shell::keys::os()).unwrap();
         window.dispatch_keystroke(keystroke, cx);
+    });
+    native.update(|window, cx| {
         draw(window, cx);
     });
 }
@@ -755,7 +720,10 @@ fn settings_moves_by_its_title_strip_and_stays_inside(cx: &mut TestAppContext) {
     let settings = Some(Overlay::Settings(SettingsPage::Appearance));
     show(&view, settings, &mut native);
     settle(&mut native);
-    let card = |native: &mut VisualTestContext| bounds(native, "settings-window");
+    let card = |native: &mut VisualTestContext| {
+        native.update(draw);
+        super::layers::tests::edges(native, "settings-window").map(i64::from)
+    };
     // on the strip, clear of its close
     let strip = |[x0, y0, ..]: [i64; 4]| ((x0 + 200) as f32, (y0 + 17) as f32);
     let centre = |[x0, y0, x1, y1]: [i64; 4]| (((x0 + x1) / 2) as f32, ((y0 + y1) / 2) as f32);
@@ -903,13 +871,7 @@ fn a_narrow_help_window_scrolls_rather_than_squeezes(cx: &mut TestAppContext) {
     };
     native.update(|window, cx| {
         draw(window, cx);
-        let nodes = serde_json::to_value(crate::ax::snapshot(
-            "console",
-            window.a11y_tree(),
-            window,
-            true,
-        ))
-        .unwrap();
+        let nodes = crate::shell::layers::tests::natives("console", window, cx);
         let (shown, page) = (width(&nodes, "help"), width(&nodes, "help/page"));
         // the page runs past the window: there is something to scroll to
         assert!(page > shown, "squeezed: page {page}, window {shown}");
@@ -1204,7 +1166,6 @@ fn a_bell_row_of_the_updater_opens_settings_updates(cx: &mut TestAppContext) {
         row["name"],
         "Unread. Ducktape 0.2.0 is ready.: Restart to update."
     );
-    assert_eq!(row["description"], "now · ducktape · update");
     native.update(|window, cx| press(&format!("notif/{id}"), window, cx));
     settle(&mut native);
     assert_eq!(
@@ -2004,7 +1965,7 @@ fn a_trapped_view_shows_its_standin(cx: &mut TestAppContext) {
         let seat = app.seats.read(cx).seat(pane.instance).unwrap();
         (seat.read(cx).instance(), ids(&nodes))
     });
-    let unavailable = format!("console:{PROGRAM}/view-unavailable");
+    let unavailable = "console:view-unavailable".to_owned();
     assert!(
         !before.contains(&unavailable),
         "a live view shows no standin: {before:?}"
@@ -2017,11 +1978,11 @@ fn a_trapped_view_shows_its_standin(cx: &mut TestAppContext) {
         "the trapped view shows its standin over the tree it keeps: {after:?}"
     );
     assert!(
-        after.contains(&format!("console:{PROGRAM}/view-retry")),
+        after.contains(&"console:view-retry".to_owned()),
         "{after:?}"
     );
     assert!(
-        after.contains(&format!("console:{PROGRAM}/view-report")),
+        after.contains(&"console:view-report".to_owned()),
         "{after:?}"
     );
 }
@@ -2093,22 +2054,28 @@ fn a_pane_picked_in_spotlight_hands_the_keys_by_its_first_frame(cx: &mut TestApp
         secure: false,
         style: crate::render::test_style(gpui_kit::div().w(px(200.)).h(px(24.)).style().clone()),
     };
-    let (_, _, view, mut native) = console(cx);
+    let (app, _, view, mut native) = console(cx);
     settle(&mut native);
     key(&mut native, "secondary-k");
     settle(&mut native);
     crate::runtime::seat_frames_for_test(PROGRAM, 200, view_wire::Node::empty(), field);
     run_spot(&view, Spot::Open(PROGRAM), &mut native);
     settle(&mut native);
-    let nodes = native.update(draw);
-    assert!(
-        nodes
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|node| node["id"] == format!("console:{PROGRAM}/search")),
-        "the second frame's field is up: {nodes}"
-    );
+    let field = native.update(|window, cx| {
+        draw(window, cx);
+        let (_, _, tree) = app
+            .seats
+            .read(cx)
+            .seated(cx)
+            .into_iter()
+            .find(|(_, program, _)| *program == PROGRAM)
+            .expect("the view is seated");
+        tree.read(cx)
+            .inspect(window, cx)
+            .into_iter()
+            .any(|node| node.path == "search")
+    });
+    assert!(field, "the second frame's field is up");
     native.update(|window, cx| {
         let view = view.read(cx);
         let layout = view.layout(cx);

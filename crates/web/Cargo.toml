@@ -66,7 +66,7 @@ serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 # its roles are accesskit's by name (camelCase, from Chromium's): gpui's
 # accesskit, so the roles are gpui's own
-accesskit = { version = "0.25", features = ["serde"], optional = true }
+accesskit = { version = "0.24", features = ["serde"], optional = true }
 # no `build-util` (clap, cargo_metadata, plist), no `accelerated_osr` (its
 # wgpu would fight gpui's); on Linux `sandbox` is a runtime matter
 # (`Settings::no_sandbox`), the build does nothing with it

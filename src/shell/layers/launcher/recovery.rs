@@ -6,7 +6,7 @@ use super::super::super::entities::Account;
 use super::super::super::ink::{self, *};
 use super::super::fields::TextField;
 use super::{LauncherLayer, LauncherScreen, buttons};
-use crate::a11y::Named as _;
+use crate::a11y::Control as _;
 use gpui_kit::*;
 
 impl LauncherLayer {
@@ -113,8 +113,7 @@ impl LauncherLayer {
         let sheet = crate::a11y::private(
             div()
                 .id("phrase")
-                .role_named_by_id(Role::Group)
-                .aria_label(phrase.to_owned())
+                .control(Role::Group, phrase.to_owned())
                 .flex()
                 .gap(px(24.))
                 .children(columns),

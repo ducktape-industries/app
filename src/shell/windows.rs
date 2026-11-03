@@ -275,7 +275,7 @@ pub(in crate::shell) fn set_bounds(
         Err(raw_window_handle::HandleError::NotSupported) => {
             let id = gpui_kit::Window::window_handle(window).window_id();
             BOUNDED.with_borrow_mut(|told| told.push((id, bounds.size)));
-            window.set_bounds(bounds);
+            window.resize(bounds.size);
             return Ok(());
         }
         Err(error) => return Err(format!("no native window: {error}")),

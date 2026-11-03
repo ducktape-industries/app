@@ -2,6 +2,7 @@
 //! listener per handler the view set emitting its `wire::Event`, the keys the view
 //! consumes, the `KeyUp` owed to a node the keyboard left, and a long press.
 
+use super::gpui_of::view::ToWire;
 use super::{AuthoredPath, ViewTree};
 use gpui_kit::{
     App, Context, DispatchPhase, FocusHandle, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke,
@@ -12,15 +13,15 @@ use gpui_kit::{
 use std::sync::Arc;
 use view_wire as wire;
 
-fn drawn(styles: &wire::Styles, id: wire::StyleId, cx: &App) -> gpui_kit::StyleRefinement {
+fn drawn(styles: &super::DrawnStyles, id: wire::StyleId, cx: &App) -> gpui_kit::StyleRefinement {
     let scale = crate::session::text_scale(cx);
-    Arc::unwrap_or_clone(super::scaled(super::drawn_style(styles, id), scale))
+    Arc::unwrap_or_clone(super::scaled(styles.share(id), scale))
 }
 
 pub(super) fn apply<E: StatefulInteractiveElement>(
     mut element: E,
     interactivity: &wire::Interactivity,
-    styles: &wire::Styles,
+    styles: &super::DrawnStyles,
     focus_handle: Option<FocusHandle>,
     path: Option<&AuthoredPath>,
     cx: &mut Context<ViewTree>,
@@ -95,7 +96,7 @@ fn apply_mouse<E: StatefulInteractiveElement>(
                 cx.emit(wire::Event::MouseDown {
                     handler,
                     phase: wire::DispatchPhase::Bubble,
-                    event: event.into(),
+                    event: event.to_wire(),
                 });
             }));
     }
@@ -105,7 +106,7 @@ fn apply_mouse<E: StatefulInteractiveElement>(
                 cx.emit(wire::Event::MouseDown {
                     handler,
                     phase: wire::DispatchPhase::Capture,
-                    event: event.into(),
+                    event: event.to_wire(),
                 });
             }));
     }
@@ -114,7 +115,7 @@ fn apply_mouse<E: StatefulInteractiveElement>(
             element.on_mouse_down_out(cx.listener(move |_, event: &MouseDownEvent, _, cx| {
                 cx.emit(wire::Event::MouseDownOut {
                     handler,
-                    event: event.into(),
+                    event: event.to_wire(),
                 });
             }));
     }
@@ -126,7 +127,7 @@ fn apply_mouse<E: StatefulInteractiveElement>(
                     cx.emit(wire::Event::MouseUp {
                         handler,
                         phase: wire::DispatchPhase::Bubble,
-                        event: event.into(),
+                        event: event.to_wire(),
                     });
                 }),
             );
@@ -138,7 +139,7 @@ fn apply_mouse<E: StatefulInteractiveElement>(
                 cx.emit(wire::Event::MouseUp {
                     handler,
                     phase: wire::DispatchPhase::Capture,
-                    event: event.into(),
+                    event: event.to_wire(),
                 });
             }));
     }
@@ -149,7 +150,7 @@ fn apply_mouse<E: StatefulInteractiveElement>(
                 cx.listener(move |_, event: &MouseUpEvent, _, cx| {
                     cx.emit(wire::Event::MouseUpOut {
                         handler,
-                        event: event.into(),
+                        event: event.to_wire(),
                     });
                 }),
             );
@@ -161,7 +162,7 @@ fn apply_mouse<E: StatefulInteractiveElement>(
                 cx.emit(wire::Event::MousePressure {
                     handler,
                     phase: wire::DispatchPhase::Bubble,
-                    event: event.into(),
+                    event: event.to_wire(),
                 });
             }));
     }
@@ -171,7 +172,7 @@ fn apply_mouse<E: StatefulInteractiveElement>(
                 cx.emit(wire::Event::MousePressure {
                     handler,
                     phase: wire::DispatchPhase::Capture,
-                    event: event.into(),
+                    event: event.to_wire(),
                 });
             },
         ));
@@ -181,7 +182,7 @@ fn apply_mouse<E: StatefulInteractiveElement>(
             cx.emit(wire::Event::MouseMove {
                 handler,
                 phase: wire::DispatchPhase::Bubble,
-                event: event.into(),
+                event: event.to_wire(),
             });
         }));
     }
@@ -190,7 +191,7 @@ fn apply_mouse<E: StatefulInteractiveElement>(
             cx.emit(wire::Event::MouseExit {
                 handler,
                 phase: wire::DispatchPhase::Bubble,
-                event: event.into(),
+                event: event.to_wire(),
             });
         }));
     }
@@ -199,7 +200,7 @@ fn apply_mouse<E: StatefulInteractiveElement>(
             cx.emit(wire::Event::ScrollWheel {
                 handler,
                 phase: wire::DispatchPhase::Bubble,
-                event: event.into(),
+                event: event.to_wire(),
             });
         }));
     }
@@ -208,7 +209,7 @@ fn apply_mouse<E: StatefulInteractiveElement>(
             cx.emit(wire::Event::Pinch {
                 handler,
                 phase: wire::DispatchPhase::Bubble,
-                event: event.into(),
+                event: event.to_wire(),
             });
         }));
     }
@@ -217,7 +218,7 @@ fn apply_mouse<E: StatefulInteractiveElement>(
             cx.emit(wire::Event::Pinch {
                 handler,
                 phase: wire::DispatchPhase::Capture,
-                event: event.into(),
+                event: event.to_wire(),
             });
         }));
     }
@@ -257,7 +258,7 @@ fn apply_keyboard<E: StatefulInteractiveElement>(
                     phase: wire::DispatchPhase::Bubble,
                     event: wire::interactivity::KeyDown {
                         at_micros: taken_now(),
-                        ..event.into()
+                        ..event.to_wire()
                     },
                 });
                 if let Some(path) = &holds {
@@ -275,7 +276,7 @@ fn apply_keyboard<E: StatefulInteractiveElement>(
                     phase: wire::DispatchPhase::Capture,
                     event: wire::interactivity::KeyDown {
                         at_micros: taken_now(),
-                        ..event.into()
+                        ..event.to_wire()
                     },
                 });
                 if let Some(path) = &holds {
@@ -294,7 +295,7 @@ fn apply_keyboard<E: StatefulInteractiveElement>(
                 phase: wire::DispatchPhase::Bubble,
                 event: wire::interactivity::KeyUp {
                     at_micros: taken_now(),
-                    ..event.into()
+                    ..event.to_wire()
                 },
             });
         }));
@@ -309,7 +310,7 @@ fn apply_keyboard<E: StatefulInteractiveElement>(
                 phase: wire::DispatchPhase::Capture,
                 event: wire::interactivity::KeyUp {
                     at_micros: taken_now(),
-                    ..event.into()
+                    ..event.to_wire()
                 },
             });
         }));
@@ -321,7 +322,7 @@ fn apply_keyboard<E: StatefulInteractiveElement>(
                     handler,
                     event: wire::interactivity::ModifiersChanged {
                         at_micros: taken_now(),
-                        ..event.into()
+                        ..event.to_wire()
                     },
                 });
             },
@@ -443,7 +444,7 @@ impl ViewTree {
                     phase,
                     event: wire::interactivity::KeyDown {
                         at_micros: taken_now(),
-                        ..(&down).into()
+                        ..down.to_wire()
                     },
                 });
             }
@@ -571,7 +572,7 @@ impl ViewTree {
         });
         let event = wire::interactivity::KeyUp {
             at_micros,
-            ..wire::interactivity::KeyUp::from(&KeyUpEvent { keystroke })
+            ..ToWire::<wire::interactivity::KeyUp>::to_wire(&KeyUpEvent { keystroke })
         };
         handlers
             .into_iter()
@@ -590,7 +591,7 @@ impl ViewTree {
 fn apply_misc<E: StatefulInteractiveElement>(
     mut element: E,
     interactivity: &wire::Interactivity,
-    styles: &wire::Styles,
+    styles: &super::DrawnStyles,
     cx: &mut Context<ViewTree>,
 ) -> E {
     if let Some(handler) = interactivity.on_hover {
@@ -638,7 +639,7 @@ fn apply_misc<E: StatefulInteractiveElement>(
                 this.activate();
                 cx.emit(wire::Event::AuxClick {
                     handler,
-                    event: event.into(),
+                    event: event.to_wire(),
                 });
             },
         ));
@@ -692,7 +693,7 @@ pub(super) fn long_press(
                     this.long_pressed = Some(follows.at.clone());
                     cx.emit(wire::Event::AuxClick {
                         handler,
-                        event: (&click).into(),
+                        event: click.to_wire(),
                     });
                 });
             });
@@ -743,7 +744,7 @@ fn follow(
                     cx.emit(wire::Event::MouseMove {
                         handler,
                         phase: wire::DispatchPhase::Bubble,
-                        event: (&moved).into(),
+                        event: moved.to_wire(),
                     });
                 }
             }
@@ -763,7 +764,7 @@ fn follow(
                     cx.emit(wire::Event::MouseUp {
                         handler,
                         phase: wire::DispatchPhase::Bubble,
-                        event: (&up).into(),
+                        event: up.to_wire(),
                     });
                 }
             }

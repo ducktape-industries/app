@@ -394,14 +394,14 @@ impl ViewTree {
                 highlights
                     .iter()
                     .cloned()
-                    .map(|(range, style)| (range, style.into())),
+                    .map(|(range, style)| (range, super::gpui_of::highlight(&style))),
             ),
             wire::RichTextRuns::Runs(runs) => styled.with_runs(
                 runs.iter()
-                    .cloned()
-                    .map(|mut run| {
-                        run.font_family = crate::fonts::app_family(&run.font_family);
-                        run.into()
+                    .map(|run| {
+                        let mut run = super::gpui_of::text_run(run);
+                        run.font.family = crate::fonts::app_family(&run.font.family);
+                        run
                     })
                     .collect(),
             ),
@@ -429,9 +429,11 @@ impl ViewTree {
                         handler,
                         event: wire::RichTextHover {
                             index,
-                            position: event.position,
-                            pressed_button: event.pressed_button.map(Into::into),
-                            modifiers: event.modifiers,
+                            position: super::gpui_of::view::position(event.position),
+                            pressed_button: event
+                                .pressed_button
+                                .map(|button| super::gpui_of::view::button(button).into()),
+                            modifiers: super::gpui_of::view::modifiers(event.modifiers),
                         },
                     });
                 });

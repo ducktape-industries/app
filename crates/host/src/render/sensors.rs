@@ -136,7 +136,12 @@ impl ViewTree {
         let interactivity = interactivity
             .as_deref()
             .unwrap_or(wire::Interactivity::none());
-        let element = self.view_aria(element, node, interactivity, cx);
+        self.composite(node, interactivity, cx);
+        let mut element = self.view_aria(element, node, interactivity, cx);
+        if let Some((_, handle)) = self.focus_targets.get(&self.authored_path) {
+            let handle = super::accessibility::tabbed(handle.clone(), interactivity);
+            element = element.track_focus(&handle);
+        }
         #[cfg(any(test, feature = "test-support"))]
         let element = {
             use gpui_kit::test::TestSupportExt as _;

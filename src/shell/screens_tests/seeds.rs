@@ -1,0 +1,34 @@
+//! The scenes the shell's screen tests open on: the launcher's layout step
+//! and the desk of a connected node.
+use super::*;
+
+fn booted(screen: Screen, key: bool) -> Seed {
+    let mut seed = Seed::boot();
+    seed.session.recent_endpoints.clear();
+    seed.center = Default::default();
+    seed.roster = Default::default();
+    seed.screen = screen;
+    if key {
+        seed.account.signer_key = "ab".into();
+    }
+    seed
+}
+
+pub(super) fn layout_step() -> Seed {
+    booted(Screen::Layout, true)
+}
+
+pub(super) fn desk() -> Seed {
+    let mut seed = booted(Screen::Desk, true);
+    seed.session.connected = true;
+    seed.session.network = "testkit".into();
+    seed.session.connected_rpc = "http://127.0.0.1:1".into();
+    seed.session.recent_endpoints = vec![crate::backend::RecentEndpoint {
+        url: "http://127.0.0.1:1".into(),
+        network: "testkit".into(),
+        founded: 1,
+        other_chain: false,
+        ..Default::default()
+    }];
+    seed
+}

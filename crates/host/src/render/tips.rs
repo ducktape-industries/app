@@ -50,7 +50,7 @@ impl ViewTree {
             _ => {
                 let tree = Tree {
                     root: (*held.content).clone(),
-                    styles: held.styles.clone(),
+                    styles: held.styles.wire().clone(),
                 };
                 let shared = (self.pictures.clone(), self.images.clone());
                 let view =

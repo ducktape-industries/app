@@ -245,8 +245,15 @@ impl ViewTree {
                 out
             }
         };
-        if !styles.extends(&self.styles) {
-            restyled(root, None, &mut Vec::new(), &self.styles, styles, &mut out);
+        if !styles.extends(self.styles.wire()) {
+            restyled(
+                root,
+                None,
+                &mut Vec::new(),
+                self.styles.wire(),
+                styles,
+                &mut out,
+            );
         }
         for (key, place) in &places {
             if self.places.get(key).is_some_and(|was| was.pre != place.pre) {

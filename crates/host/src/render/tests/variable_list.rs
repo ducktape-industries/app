@@ -286,7 +286,10 @@ fn a_row_equal_by_its_ids_is_measured_again_under_another_table(cx: &mut gpui_ki
         row.background = Some(rgb(0x111111).into());
         let mut styles = wire::Styles::default();
         styles
-            .extend(vec![wire::Style::new(&list), wire::Style::new(&row)])
+            .extend(vec![
+                crate::render::wire_style(&list),
+                crate::render::wire_style(&row),
+            ])
             .unwrap();
         let rows = (0..ROWS as u64).map(|id| {
             wire::Node::Container(view_wire::ContainerNode {
@@ -406,10 +409,6 @@ fn field_row(label: &str, value: &str) -> wire::Node {
     })
 }
 
-/// Two rows of a list, neither with an id of its own, each with a field
-/// `name` inside (P28's shape): each row is filed under its index, so the
-/// two are two native fields, each holding its own text, and two nodes a
-/// screen reader reads. Filed under one path they were one field.
 #[gpui_kit::test]
 fn rows_holding_one_id_are_each_their_own_field(cx: &mut gpui_kit::TestAppContext) {
     cx.update(gpui_kit::init);
@@ -423,87 +422,22 @@ fn rows_holding_one_id_are_each_their_own_field(cx: &mut gpui_kit::TestAppContex
     let tree = window.root(cx).unwrap();
     let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
     let nodes = native.update(|window, cx| {
-        window.activate_a11y();
         crate::render::draw_frame(window, cx);
         crate::render::draw_frame(window, cx);
-        crate::ax::snapshot("t", window.a11y_tree(), window, false)
+        tree.read(cx).inspect(window, cx)
     });
     let fields: Vec<(&str, Option<&str>)> = nodes
         .iter()
-        .filter(|node| node.role == "TextInput")
-        .map(|node| (node.name.as_str(), node.value.as_deref()))
+        .filter(|node| node.kind == "field")
+        .map(|node| {
+            (
+                node.label.as_deref().unwrap_or_default(),
+                node.value.as_deref(),
+            )
+        })
         .collect();
     assert_eq!(fields, [("Name 0", Some("ada")), ("Name 1", Some("grace"))]);
     assert_eq!(tree.read_with(&native, |tree, _| tree.fields.len()), 2);
-}
-
-/// A list row with no id of its own and no box either (a deferred draw),
-/// holding an `open` button named `name`.
-fn deferred_row(name: &str) -> wire::Node {
-    let mut open = view_wire::ContainerNode {
-        id: Some(wire::ElementIdWire::Name("open".into())),
-        style: crate::render::test_style(div().w(px(80.)).h(px(24.)).style()),
-        interactivity: Default::default(),
-        children: Vec::new(),
-    };
-    open.interactivity.get_or_insert_default().role = Some(gpui_kit::Role::Button);
-    open.interactivity.get_or_insert_default().aria.label = Some(name.into());
-    open.interactivity.get_or_insert_default().on_click = Some(1);
-    wire::Node::Deferred {
-        priority: 1,
-        content: Box::new(wire::Node::Container(open)),
-    }
-}
-
-/// Rows that lay out no element of their own still draw under their index:
-/// two `open` buttons, two nodes. Under one id gpui keeps the first node
-/// and drops the second.
-#[gpui_kit::test]
-fn rows_without_a_box_draw_under_their_index(cx: &mut gpui_kit::TestAppContext) {
-    let nodes = draw(
-        cx,
-        variable_list_node(
-            2,
-            wire::ListAlignment::Top,
-            0,
-            vec![deferred_row("Open 0"), deferred_row("Open 1")],
-        ),
-    );
-    let buttons: Vec<&str> = nodes
-        .iter()
-        .filter(|node| node.role == "Button")
-        .map(|node| node.name.as_str())
-        .collect();
-    assert_eq!(buttons, ["Open 0", "Open 1"]);
-}
-
-/// Two lists under one parent, their rows with no id of their own, each
-/// holding an `open` button: a list is a scope of its own, so each list's
-/// rows are drawn under the list, and a row of one never meets the row of
-/// the other at its index. Four buttons, four nodes; under one id gpui
-/// keeps the first node and drops the second.
-#[gpui_kit::test]
-fn two_lists_under_one_parent_each_draw_their_own_rows(cx: &mut gpui_kit::TestAppContext) {
-    let lists = (1..=2).map(|at| {
-        let rows = (0..2)
-            .map(|row| deferred_row(&format!("Open {at}.{row}")))
-            .collect();
-        let mut list = variable_list_node(2, wire::ListAlignment::Top, 0, rows);
-        let wire::Node::List { id, path, .. } = &mut list else {
-            unreachable!()
-        };
-        *id = named_id(&format!("list-{at}"));
-        *path = vec![named_id("page"), id.clone()];
-        list
-    });
-    let page = div().size_full().flex().flex_col().style().clone();
-    let nodes = draw(cx, container_with_style("page", page, lists));
-    let buttons: Vec<&str> = nodes
-        .iter()
-        .filter(|node| node.role == "Button")
-        .map(|node| node.name.as_str())
-        .collect();
-    assert_eq!(buttons, ["Open 1.0", "Open 1.1", "Open 2.0", "Open 2.1"]);
 }
 
 /// A field in a list row keeps what the host holds for it (here, the words

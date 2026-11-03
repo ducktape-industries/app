@@ -4,7 +4,6 @@
 //! screen is ported from its board by reading the DOM and writing these.
 
 use crate::a11y::Control as _;
-use crate::a11y::Named as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -125,8 +124,7 @@ pub(super) fn h1(
     let text = text.into();
     sans(400, 32.)
         .id(id)
-        .role_named_by_id(Role::Heading)
-        .aria_label(text.clone())
+        .control(Role::Heading, text.clone())
         .aria_value(text.clone())
         .aria_level(1)
         .line_height(px(fit(32.) * 1.18))
@@ -320,9 +318,8 @@ pub(super) fn alert(id: &'static str, said: String, ink: &Ink) -> AnyElement {
     let alert = sans(400, 13.)
         .line_height(px(13. * 1.5))
         .id(id)
-        .role_named_by_id(Role::Alert)
         .text_color(ink.danger);
-    crate::a11y::live(alert, accesskit::Live::Assertive, said.clone())
+    crate::a11y::live(alert, Role::Alert, accesskit::Live::Assertive, said.clone())
         .child(said)
         .into_any_element()
 }

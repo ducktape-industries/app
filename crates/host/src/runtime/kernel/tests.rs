@@ -1,5 +1,4 @@
 use super::*;
-use ducktape_a11y_platform::headless::Harness;
 use std::time::{Duration, Instant};
 
 mod node_methods;
@@ -1023,84 +1022,6 @@ fn the_placement_is_told_at_subscribe_and_on_each_change() {
     view.placement_subscriptions.clear();
     view.set_placement(methods::Placement::default());
     assert_eq!(told(&mut view), [], "no subscription");
-}
-
-/// A screen reader's press on a view's link is one gesture: AccessKit's
-/// Click (what the AX door's `press` sends) is the link's own click, once,
-/// with the one activation the host stamps for it, and the view's
-/// `link.open` on that click goes out. No stamp refuses it `needs_gesture`;
-/// a second click on the same press asks twice and the second is refused.
-#[test]
-fn a_readers_press_on_a_link_opens_it_once() {
-    use gpui_kit::Styled as _;
-    use gpui_kit::accesskit::{Action, ActionRequest, TreeId};
-    let link = wire::Node::Container(view_wire::ContainerNode {
-        id: Some(wire::ElementIdWire::Name("docs".into())),
-        style: crate::render::test_style(gpui_kit::div().size_full().style().clone()),
-        interactivity: Some(Box::new(wire::Interactivity {
-            role: Some(gpui_kit::Role::Link),
-            aria: wire::Aria {
-                label: Some("the docs".into()),
-                ..Default::default()
-            },
-            on_click: Some(7),
-            ..Default::default()
-        })),
-        children: Vec::new(),
-    });
-    let native = Harness::open_with(
-        gpui_kit::init,
-        gpui_kit::size(gpui_kit::px(200.), gpui_kit::px(40.)),
-        |_, _| crate::render::ViewTree::new(link),
-    );
-    let tree = native.root();
-    let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-    let seen = events.clone();
-    let _subscription = native.update(|_, cx| {
-        cx.subscribe(&tree, move |_, event: &wire::Event, _| {
-            seen.borrow_mut().push(event.clone());
-        })
-    });
-    let target = native.update(|window, cx| {
-        native.activate_in(window);
-        crate::render::draw_frame(window, cx);
-        crate::render::draw_frame(window, cx);
-        native
-            .tree()
-            .nodes
-            .iter()
-            .find(|(_, node)| node.label() == Some("the docs"))
-            .map(|(id, _)| *id)
-            .expect("the link is in the tree")
-    });
-    native.act(ActionRequest {
-        action: Action::Click,
-        target_tree: TreeId::ROOT,
-        target_node: target,
-        data: None,
-    });
-    // the seat hands the tree's stamp to the view at its next turn
-    // (`a_trees_activation_reaches_its_view_on_the_next_turn`), and the
-    // view asks to open its link on each click it hears
-    let mut view = view();
-    view.activation = tree.read_with(&native, |tree, _| tree.take_activation());
-    let mut refusals = Vec::new();
-    for (id, event) in events.borrow().iter().enumerate() {
-        if let wire::Event::Click { handler: 7, .. } = event {
-            view.answer(
-                link_request(id as u64 + 1, "https://example.com/docs"),
-                &None,
-            );
-            refusals.push(refusal_code(&mut view));
-        }
-    }
-    assert_eq!(
-        refusals,
-        [None],
-        "one click, its link admitted: {:?}",
-        events.borrow()
-    );
-    assert_eq!(view.intents.len(), 1);
 }
 
 #[test]

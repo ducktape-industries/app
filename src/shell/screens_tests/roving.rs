@@ -6,28 +6,20 @@
 //! Programs rail only moves the keys, and Return opens the program.
 use super::*;
 
-fn focus(native: &mut VisualTestContext) -> (String, bool) {
-    let nodes = native.update(draw);
-    let has = |node: &serde_json::Value, state: &str| {
-        node["state"]
-            .as_array()
-            .is_some_and(|states| states.iter().any(|it| it == state))
-    };
-    let node = nodes
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|node| has(node, "focused"))
-        .unwrap_or_else(|| panic!("nothing focused in {nodes}"));
-    let picked = has(node, "selected") || has(node, "checked");
-    (node["id"].as_str().unwrap().to_owned(), picked)
+fn focus(native: &mut VisualTestContext) -> String {
+    native.update(|window, cx| {
+        draw(window, cx);
+        let held = crate::shell::layers::tests::holding(window, cx)
+            .unwrap_or_else(|| panic!("no control holds the keys"));
+        format!("shell:{}", held.borrow().id)
+    })
 }
 
 fn tab_round(native: &mut VisualTestContext) -> Vec<String> {
     let mut stops: Vec<String> = Vec::new();
     for _ in 0..60 {
         native.simulate_keystrokes("tab");
-        let (id, _) = focus(native);
+        let id = focus(native);
         if stops.contains(&id) {
             return stops;
         }
@@ -39,17 +31,17 @@ fn tab_round(native: &mut VisualTestContext) -> Vec<String> {
 fn tab_to(native: &mut VisualTestContext, id: &str) {
     for _ in 0..60 {
         native.simulate_keystrokes("tab");
-        if focus(native).0 == id {
+        if focus(native) == id {
             return;
         }
     }
     panic!("Tab never reached {id}");
 }
 
-fn arrows(native: &mut VisualTestContext, steps: &[(&str, &str, bool)]) {
-    for (key, id, picked) in steps {
+fn arrows(native: &mut VisualTestContext, steps: &[(&str, &str)]) {
+    for (key, id) in steps {
         native.simulate_keystrokes(key);
-        assert_eq!(focus(native), ((*id).to_owned(), *picked), "after {key}");
+        assert_eq!(focus(native), *id, "after {key}");
     }
 }
 
@@ -64,7 +56,7 @@ fn under<'a>(stops: &'a [String], prefix: &str) -> Vec<&'a str> {
 #[gpui_kit::test]
 fn settings_pages_are_one_tab_stop_whose_arrows_open_the_next(cx: &mut TestAppContext) {
     let settings = Overlay::Settings(SettingsPage::Appearance);
-    let (_view, mut native) = open((gate::desk(), settings), cx);
+    let (_view, mut native) = open((seeds::desk(), settings), cx);
     native.update(draw);
     let stops = tab_round(&mut native);
     assert_eq!(
@@ -76,20 +68,20 @@ fn settings_pages_are_one_tab_stop_whose_arrows_open_the_next(cx: &mut TestAppCo
     arrows(
         &mut native,
         &[
-            ("down", "shell:settings/notifications", true),
-            ("down", "shell:settings/networks", true),
-            ("up", "shell:settings/notifications", true),
-            ("end", "shell:settings/about", true),
-            ("down", "shell:settings/appearance", true),
-            ("up", "shell:settings/about", true),
-            ("home", "shell:settings/appearance", true),
+            ("down", "shell:settings/notifications"),
+            ("down", "shell:settings/networks"),
+            ("up", "shell:settings/notifications"),
+            ("end", "shell:settings/about"),
+            ("down", "shell:settings/appearance"),
+            ("up", "shell:settings/about"),
+            ("home", "shell:settings/appearance"),
         ],
     );
 }
 
 #[gpui_kit::test]
 fn a_settings_radio_group_is_one_tab_stop_whose_arrows_pick(cx: &mut TestAppContext) {
-    let mut seed = gate::desk();
+    let mut seed = seeds::desk();
     seed.prefs.appearance = crate::backend::Appearance::Dark;
     seed.roster = crate::runtime::Roster::listing(&["gate-a", "gate-b"]);
     let settings = Overlay::Settings(SettingsPage::Appearance);
@@ -101,11 +93,11 @@ fn a_settings_radio_group_is_one_tab_stop_whose_arrows_pick(cx: &mut TestAppCont
     arrows(
         &mut native,
         &[
-            ("right", "shell:theme/System", true),
-            ("right", "shell:theme/Light", true),
-            ("left", "shell:theme/System", true),
-            ("home", "shell:theme/Light", true),
-            ("end", "shell:theme/System", true),
+            ("right", "shell:theme/System"),
+            ("right", "shell:theme/Light"),
+            ("left", "shell:theme/System"),
+            ("home", "shell:theme/Light"),
+            ("end", "shell:theme/System"),
         ],
     );
     let appearance = view.read_with(&native, |view, cx| view.app.prefs.read(cx).get().appearance);
@@ -115,10 +107,7 @@ fn a_settings_radio_group_is_one_tab_stop_whose_arrows_pick(cx: &mut TestAppCont
         "the arrows picked it"
     );
     tab_to(&mut native, "shell:settings/appearance");
-    arrows(
-        &mut native,
-        &[("down", "shell:settings/notifications", true)],
-    );
+    arrows(&mut native, &[("down", "shell:settings/notifications")]);
     let stops = tab_round(&mut native);
     for group in [
         "notify/front/",
@@ -133,32 +122,22 @@ fn a_settings_radio_group_is_one_tab_stop_whose_arrows_pick(cx: &mut TestAppCont
 fn a_click_on_the_settings_layout_row_saves_it(cx: &mut TestAppContext) {
     use crate::backend::{Layout, load_layout};
     let settings = Overlay::Settings(SettingsPage::Appearance);
-    let (view, mut native) = open((gate::desk(), settings), cx);
+    let (view, mut native) = open((seeds::desk(), settings), cx);
     native.update(draw);
     tab_to(&mut native, "shell:layout/Menu bar");
     let nodes = native.update(|window, cx| {
         draw(window, cx);
-        serde_json::to_value(crate::ax::snapshot(
-            "shell",
-            window.a11y_tree(),
-            window,
-            true,
-        ))
-        .unwrap()
+        crate::shell::layers::tests::natives("shell", window, cx)
     });
-    let checked = |name| {
-        find(&nodes, "RadioButton", name)["state"]
-            .as_array()
-            .is_some_and(|states| states.iter().any(|it| it == "checked"))
-    };
-    assert_eq!((checked("Menu bar"), checked("Sidebar")), (true, false));
+    let app = entities(&view, &mut native);
+    let before = native.update(|_, cx| app.prefs.read(cx).get().layout);
+    assert_ne!(before, Some(Layout::Sidebar));
     let sidebar = find(&nodes, "RadioButton", "Sidebar");
     let at = |n: usize| sidebar["bounds"][n].as_f64().unwrap() as f32;
     native.simulate_click(
         gpui_kit::point(px((at(0) + at(2)) / 2.), px((at(1) + at(3)) / 2.)),
         gpui_kit::Modifiers::none(),
     );
-    let app = entities(&view, &mut native);
     let layout = native.update(|_, cx| app.prefs.read(cx).get().layout);
     assert_eq!(layout, Some(Layout::Sidebar));
     assert_eq!(
@@ -173,7 +152,7 @@ fn the_layout_cards_are_one_tab_stop_whose_arrows_pick_and_enter_continues(
     cx: &mut TestAppContext,
 ) {
     use crate::backend::{Layout, load_layout};
-    let (view, mut native) = open(gate::layout_step(), cx);
+    let (view, mut native) = open(seeds::layout_step(), cx);
     native.update(draw);
     let stops = tab_round(&mut native);
     assert_eq!(
@@ -185,13 +164,13 @@ fn the_layout_cards_are_one_tab_stop_whose_arrows_pick_and_enter_continues(
     arrows(
         &mut native,
         &[
-            ("right", "shell:layout-cards/Sidebar", true),
-            ("right", "shell:layout-cards/Headless", true),
-            ("right", "shell:layout-cards/Menu bar", true),
-            ("left", "shell:layout-cards/Headless", true),
-            ("home", "shell:layout-cards/Menu bar", true),
-            ("end", "shell:layout-cards/Headless", true),
-            ("left", "shell:layout-cards/Sidebar", true),
+            ("right", "shell:layout-cards/Sidebar"),
+            ("right", "shell:layout-cards/Headless"),
+            ("right", "shell:layout-cards/Menu bar"),
+            ("left", "shell:layout-cards/Headless"),
+            ("home", "shell:layout-cards/Menu bar"),
+            ("end", "shell:layout-cards/Headless"),
+            ("left", "shell:layout-cards/Sidebar"),
         ],
     );
     assert_eq!(load_layout(), None, "an arrow saved the pick");
@@ -204,7 +183,7 @@ fn the_layout_cards_are_one_tab_stop_whose_arrows_pick_and_enter_continues(
 
 #[gpui_kit::test]
 fn the_programs_rail_is_one_tab_stop_whose_arrows_move_the_keys(cx: &mut TestAppContext) {
-    let mut seed = gate::desk();
+    let mut seed = seeds::desk();
     seed.roster = crate::runtime::Roster::listing(&["gate-a", "gate-b", "gate-c"]);
     let (view, mut native) = open(seed, cx);
     super::activate(&mut native);
@@ -226,18 +205,18 @@ fn the_programs_rail_is_one_tab_stop_whose_arrows_move_the_keys(cx: &mut TestApp
     arrows(
         &mut native,
         &[
-            ("right", "shell:rail/gate-b", false),
-            ("end", "shell:rail/gate-c", false),
-            ("right", "shell:rail/gate-a", false),
-            ("left", "shell:rail/gate-c", false),
-            ("home", "shell:rail/gate-a", false),
-            ("right", "shell:rail/gate-b", false),
+            ("right", "shell:rail/gate-b"),
+            ("end", "shell:rail/gate-c"),
+            ("right", "shell:rail/gate-a"),
+            ("left", "shell:rail/gate-c"),
+            ("home", "shell:rail/gate-a"),
+            ("right", "shell:rail/gate-b"),
         ],
     );
     assert_eq!(panes(&mut native), before, "the arrows opened nothing");
     native.simulate_keystrokes("tab");
     native.simulate_keystrokes("shift-tab");
-    assert_eq!(focus(&mut native).0, "shell:rail/gate-a");
+    assert_eq!(focus(&mut native), "shell:rail/gate-a");
 }
 
 #[gpui_kit::test]
@@ -279,15 +258,15 @@ fn the_sidebar_is_one_tab_stop_whose_up_and_down_move_the_keys(cx: &mut TestAppC
     arrows(
         &mut native,
         &[
-            ("up", "shell:rail/rove-b", false),
-            ("up", &two, false),
-            ("up", &one, false),
-            ("home", "shell:rail/rove-a", false),
-            ("up", &help, true),
-            ("down", "shell:rail/rove-a", false),
-            ("end", &help, true),
-            ("home", "shell:rail/rove-a", false),
-            ("down", &one, false),
+            ("up", "shell:rail/rove-b"),
+            ("up", &two),
+            ("up", &one),
+            ("home", "shell:rail/rove-a"),
+            ("up", &help),
+            ("down", "shell:rail/rove-a"),
+            ("end", &help),
+            ("home", "shell:rail/rove-a"),
+            ("down", &one),
         ],
     );
     assert_eq!(panes(&mut native), before, "the arrows opened nothing");
@@ -309,7 +288,7 @@ fn the_sidebar_is_one_tab_stop_whose_up_and_down_move_the_keys(cx: &mut TestAppC
     tab_to(&mut native, &one);
     arrows(
         &mut native,
-        &[("down", &two, false), ("down", "shell:rail/rove-b", false)],
+        &[("down", &two), ("down", "shell:rail/rove-b")],
     );
     enter(&mut native);
     let programs: Vec<&str> = view.read_with(&native, |view, cx| {

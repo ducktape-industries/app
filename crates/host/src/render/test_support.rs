@@ -10,9 +10,41 @@ thread_local! {
 }
 
 /// The id `style` has in this test's table, which holds it from here on.
-pub fn test_style(style: impl std::borrow::Borrow<gpui_kit::StyleRefinement>) -> wire::StyleId {
+pub trait TestStyle {
+    fn wire(&self) -> view_wire::gpui::StyleRefinement;
+}
+
+impl TestStyle for gpui_kit::StyleRefinement {
+    fn wire(&self) -> view_wire::gpui::StyleRefinement {
+        super::gpui_of::from_app::style(self)
+    }
+}
+
+impl TestStyle for view_wire::gpui::StyleRefinement {
+    fn wire(&self) -> view_wire::gpui::StyleRefinement {
+        self.clone()
+    }
+}
+
+impl<T: TestStyle> TestStyle for &T {
+    fn wire(&self) -> view_wire::gpui::StyleRefinement {
+        (*self).wire()
+    }
+}
+
+impl<T: TestStyle> TestStyle for &mut T {
+    fn wire(&self) -> view_wire::gpui::StyleRefinement {
+        (**self).wire()
+    }
+}
+
+pub fn wire_style(style: impl TestStyle) -> wire::Style {
+    wire::Style::new(&style.wire())
+}
+
+pub fn test_style(style: impl TestStyle) -> wire::StyleId {
     STYLES.with_borrow_mut(|(view, host)| {
-        let id = view.intern(style.borrow());
+        let id = view.intern(&style.wire());
         host.extend(view.unsent()).expect("a style the host takes");
         id
     })

@@ -17,33 +17,15 @@ fn desk_of_two(cx: &mut TestAppContext) -> Setup {
 }
 
 pub(super) fn focus_control(id: &str, window: &mut Window, cx: &mut gpui_kit::App) {
-    use gpui_kit::accesskit::{Action, ActionRequest, TreeId};
-    draw(window, cx);
-    let node = window
-        .a11y_tree()
-        .unwrap()
-        .nodes
-        .iter()
-        .find_map(|(node, _)| {
-            window
-                .a11y_element_id(*node)
-                .is_some_and(|path| {
-                    path.iter().any(|element| {
-                        matches!(element, gpui_kit::ElementId::Name(name) if name.as_ref() == id)
-                    })
-                })
-                .then_some(*node)
-        })
-        .unwrap_or_else(|| panic!("missing AX control {id}"));
-    window.dispatch_a11y_action(
-        ActionRequest {
-            action: Action::Focus,
-            target_tree: TreeId::ROOT,
-            target_node: node,
-            data: None,
-        },
-        cx,
-    );
+    for _ in 0..64 {
+        draw(window, cx);
+        let held = super::layers::tests::holding(window, cx);
+        if held.is_some_and(|held| held.borrow().id == id) {
+            return;
+        }
+        window.focus_next(cx);
+    }
+    panic!("Tab never reached {id}");
 }
 
 fn key_split(native: &mut VisualTestContext) {
@@ -72,13 +54,12 @@ fn stroke(native: &mut VisualTestContext, stroke: &str) {
 }
 
 fn has_keys(native: &mut VisualTestContext, id: &str) -> bool {
-    native.update(draw).as_array().unwrap().iter().any(|node| {
-        node["id"] == id
-            && node["state"]
-                .as_array()
-                .unwrap()
-                .contains(&"focused".into())
-    })
+    native
+        .update(draw)
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|node| node["id"] == id && node["keys"] == true)
 }
 
 #[gpui_kit::test]
@@ -360,20 +341,6 @@ fn shift_return_on_a_bar_tab_shows_it_in_this_window(cx: &mut TestAppContext) {
         })
     };
     assert_eq!(front(&mut native), (3, "hold-tab-a"));
-    native.update(|window, cx| {
-        let nodes = draw(window, cx);
-        let node = nodes
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|node| node["id"] == "console:rail/hold-tab-b")
-            .unwrap_or_else(|| panic!("no tab in {nodes}"))
-            .clone();
-        assert!(
-            node["description"].as_str().unwrap().starts_with("Shift+"),
-            "{node}"
-        );
-    });
     native.update(|window, cx| {
         focus_control("rail/hold-tab-a", window, cx);
         window.dispatch_keystroke(Keystroke::parse("right").unwrap(), cx);

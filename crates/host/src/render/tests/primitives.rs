@@ -9,7 +9,9 @@ fn primitive_canvas_paints_in_the_first_frame_and_after_a_move(cx: &mut gpui_kit
             size: [40., 30.],
             radius: [4.; 4],
         },
-        fill: Some(gpui_kit::rgb(0xff0000).into()),
+        fill: Some(crate::render::gpui_of::from_app::hsla(
+            gpui_kit::rgb(0xff0000).into(),
+        )),
         stroke: None,
         even_odd: false,
     };
@@ -223,7 +225,7 @@ fn text_respects_parent_width_and_keeps_nowrap_inside_its_box(cx: &mut gpui_kit:
     let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
     native.update(crate::render::draw_frame);
     native.update(|window, _| {
-        let bounds = |key: &'static str| window.find(key).bounds();
+        let bounds = |key: &'static str| window.find(crate::render::view_id(key)).bounds();
         let button_bounds = bounds("wrapping-parent");
         let (paragraph, hash, count) = (bounds("paragraph"), bounds("hash"), bounds("count"));
         assert!(
@@ -531,7 +533,7 @@ fn a_scrolling_container_keeps_its_handle_at_its_own_id(cx: &mut gpui_kit::TestA
     native.update(crate::render::draw_frame);
     let path = vec![named_id("main"), named_id("list")];
     assert_eq!(
-        native.update(|window, _| window.find("list").bounds().size),
+        native.update(|window, _| window.find(crate::render::view_id("list")).bounds().size),
         size(px(300.), px(200.)),
         "the bar leaves the scroller's layout alone"
     );

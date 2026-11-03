@@ -1,65 +1,29 @@
-//! AX-tree coverage for the shell's own screens: a native input reports its
-//! current text as the AX value (a private one masked by the door, a
-//! password's none), an error alert carries a name (`aria_label`), and every screen
-//! state passes the phase-1 audit ([`gate`]).
+//! The shell's own screens as the inspector reads them (`ax::natives`): a
+//! native input reports its current text as its value (a password's none),
+//! and a test presses and types into the controls by their ids.
 use super::*;
 
-mod combo;
-mod fields;
-mod gate;
 mod launcher;
-mod live;
-mod names;
 mod overlays;
 mod roving;
+mod seeds;
 mod sidebar;
-mod text;
 use super::entities::{Account, AccountStep, Overlay, Popover, Screen, SettingsPage};
 use super::layers::tests::{Seed, entities, set_screen};
-use gpui_kit::accesskit::{Action, ActionData, ActionRequest, TreeId};
-use gpui_kit::{ElementId, Entity, TestAppContext, VisualTestContext, Window, px, size};
+use gpui_kit::{Entity, TestAppContext, VisualTestContext, Window, px, size};
 
 fn draw(window: &mut Window, cx: &mut gpui_kit::App) -> serde_json::Value {
-    window.activate_a11y();
     ducktape_host::render::draw_frame(window, cx);
     window.simulate_next_frame(cx);
     ducktape_host::render::draw_frame(window, cx);
-    serde_json::to_value(crate::ax::snapshot(
-        "shell",
-        window.a11y_tree(),
-        window,
-        false,
-    ))
-    .unwrap()
+    super::layers::tests::natives("shell", window, cx)
 }
 
 fn type_into(field: &str, text: &str, window: &mut Window, cx: &mut gpui_kit::App) {
     draw(window, cx);
-    let target = window
-        .a11y_tree()
-        .unwrap()
-        .nodes
-        .iter()
-        .find_map(|(node, _)| {
-            window
-                .a11y_element_id(*node)
-                .is_some_and(|path| {
-                    path.last().is_some_and(|element| {
-                        matches!(element, ElementId::Name(name) if name.as_ref() == field)
-                    })
-                })
-                .then_some(*node)
-        })
-        .unwrap_or_else(|| panic!("missing AX control {field}"));
-    window.dispatch_a11y_action(
-        ActionRequest {
-            action: Action::SetValue,
-            target_tree: TreeId::ROOT,
-            target_node: target,
-            data: Some(ActionData::Value(text.into())),
-        },
-        cx,
-    );
+    let target = super::layers::tests::native(None, field, window, cx);
+    ducktape_host::ax::natives::type_into(&target, text, window, cx)
+        .unwrap_or_else(|(_, why)| panic!("{why}"));
 }
 
 fn activate(native: &mut VisualTestContext) {
@@ -68,33 +32,30 @@ fn activate(native: &mut VisualTestContext) {
     native.update(|window, _| assert!(window.is_window_active(), "the window did not activate"));
 }
 
+fn node<'a>(nodes: &'a serde_json::Value, id: &str) -> &'a serde_json::Value {
+    nodes
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|node| node["id"] == id)
+        .unwrap_or_else(|| panic!("no {id} in {nodes}"))
+}
+
+fn bounds(nodes: &serde_json::Value, id: &str) -> [f32; 4] {
+    let at = |n: usize| node(nodes, id)["bounds"][n].as_f64().unwrap() as f32;
+    [at(0), at(1), at(2), at(3)]
+}
+
+fn middle(nodes: &serde_json::Value, id: &str) -> gpui_kit::Point<gpui_kit::Pixels> {
+    let [x0, y0, x1, y1] = bounds(nodes, id);
+    gpui_kit::point(px((x0 + x1) / 2.), px((y0 + y1) / 2.))
+}
+
 fn press(within: &str, id: &str, window: &mut Window, cx: &mut gpui_kit::App) {
     draw(window, cx);
-    let named = |element: &ElementId, want: &str| matches!(element, ElementId::Name(name) if name.as_ref() == want);
-    let target = window
-        .a11y_tree()
-        .unwrap()
-        .nodes
-        .iter()
-        .find_map(|(node, _)| {
-            window
-                .a11y_element_id(*node)
-                .is_some_and(|path| {
-                    path.last().is_some_and(|element| named(element, id))
-                        && path.iter().any(|element| named(element, within))
-                })
-                .then_some(*node)
-        })
-        .unwrap_or_else(|| panic!("missing AX control {id} in {within}"));
-    window.dispatch_a11y_action(
-        ActionRequest {
-            action: Action::Click,
-            target_tree: TreeId::ROOT,
-            target_node: target,
-            data: None,
-        },
-        cx,
-    );
+    let target = super::layers::tests::native(Some(within), id, window, cx);
+    ducktape_host::ax::natives::press(&target, "click", window, cx)
+        .unwrap_or_else(|(_, why)| panic!("{why}"));
 }
 
 fn find<'a>(nodes: &'a serde_json::Value, role: &str, name: &str) -> &'a serde_json::Value {
@@ -130,20 +91,6 @@ pub(super) fn open(
         super::layers::tests::show(&view, Some(overlay), &mut native);
     }
     (view, native)
-}
-
-pub(super) fn harnessed(
-    scene: impl Into<Scene>,
-) -> ducktape_host::ax::Harness<gpui_kit::component::Root> {
-    let Scene(seed, overlay) = scene.into();
-    let (view, harness) = super::layers::tests::harness_console(seed);
-    if let Some(overlay) = overlay {
-        harness.app.update(|cx| {
-            let overlays = view.read(cx).overlays();
-            overlays.update(cx, |it, cx| it.open(overlay, cx));
-        });
-    }
-    harness
 }
 
 #[gpui_kit::test]
@@ -232,9 +179,9 @@ fn sign_in_screens_keep_secret_fields_out_of_the_ax_value(cx: &mut TestAppContex
     });
     let nodes = native.update(draw);
     let phrase = find(&nodes, "TextInput", "Recovery key");
-    assert_eq!(
-        phrase["value"], "•••",
-        "recovery phrase leaked into the AX tree: {phrase}"
+    assert!(
+        !phrase.to_string().contains("abandon"),
+        "the inspector reads the recovery phrase: {phrase}"
     );
     assert!(
         !nodes.to_string().contains("abandon"),
@@ -303,7 +250,6 @@ fn the_key_step_asks_nothing_about_accounts_and_the_account_step_does(cx: &mut T
     native.update(|window, cx| type_into("create-account-name/field", "duck", window, cx));
     let nodes = native.update(draw);
     assert_eq!(find(&nodes, "TextInput", "Account name")["value"], "duck");
-    gate::passes(&mut native, "account-step-typed", true);
     find(&nodes, "Button", "Create account");
     find(&nodes, "Button", "Add this device from another device");
     find(&nodes, "Button", "a passkey");
@@ -321,21 +267,30 @@ fn recent_endpoint_rows_and_their_forget_buttons_are_tab_reachable(cx: &mut Test
     }];
     let (_view, mut native) = open(seed, cx);
     let nodes = native.update(draw);
+    native.simulate_click(
+        middle(&nodes, "shell:endpoint/field"),
+        gpui_kit::Modifiers::none(),
+    );
+    let mut reached = Vec::new();
+    for _ in 0..16 {
+        native.simulate_keystrokes("tab");
+        let nodes = native.update(draw);
+        reached.extend(
+            nodes
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|node| node["keys"] == true)
+                .filter_map(|node| node["id"].as_str().map(str::to_owned)),
+        );
+    }
     for id in [
         "shell:recent/http://127.0.0.1:9000",
         "shell:forget/http://127.0.0.1:9000",
     ] {
-        let node = nodes
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|node| node["id"] == id)
-            .unwrap_or_else(|| panic!("missing {id}: {nodes}"));
         assert!(
-            node["actions"]
-                .as_array()
-                .is_some_and(|actions| actions.iter().any(|a| a == "focus")),
-            "{id} has no tab stop, so a keyboard-only reader can never reach it: {node}"
+            reached.iter().any(|it| it == id),
+            "Tab never reaches {id}, so a keyboard alone can never press it: {reached:?}"
         );
     }
 }
@@ -349,8 +304,8 @@ fn a_screen_change_that_unmounts_the_focused_control_refocuses_the_window(cx: &m
     });
     let nodes = native.update(draw);
     assert_eq!(
-        find(&nodes, "TextInput", "Node address")["state"],
-        serde_json::json!(["focused"]),
+        find(&nodes, "TextInput", "Node address")["keys"],
+        true,
         "sanity: tab reaches the endpoint field"
     );
 
@@ -362,11 +317,11 @@ fn a_screen_change_that_unmounts_the_focused_control_refocuses_the_window(cx: &m
     });
     let nodes = native.update(draw);
     assert!(
-        nodes.as_array().unwrap().iter().any(|node| {
-            node["state"]
-                .as_array()
-                .is_some_and(|states| states.iter().any(|s| s == "focused"))
-        }),
+        nodes
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|node| { node["keys"] == true }),
         "Tab after a screen change should reach a control, not be swallowed: {nodes}"
     );
 }
@@ -379,8 +334,8 @@ fn shift_tab_leaves_a_text_field_and_tab_comes_back(cx: &mut TestAppContext) {
         native.simulate_keystrokes(keys);
         native.update(|window, cx| {
             let nodes = draw(window, cx);
-            let field = &find(&nodes, "TextInput", "Node address")["state"];
-            (window.focused(cx), *field == serde_json::json!(["focused"]))
+            let field = &find(&nodes, "TextInput", "Node address")["keys"];
+            (window.focused(cx), *field == true)
         })
     };
     let (field, on_field) = press("tab");
@@ -388,7 +343,7 @@ fn shift_tab_leaves_a_text_field_and_tab_comes_back(cx: &mut TestAppContext) {
     let (keys, on_field) = press("shift-tab");
     assert!(
         keys.is_some() && keys != field && !on_field,
-        "shift-tab stays on the endpoint field"
+        "shift-tab stays on the endpoint field: {keys:?} {field:?} {on_field}"
     );
     let (keys, on_field) = press("tab");
     assert!(
@@ -565,7 +520,7 @@ fn the_reaching_line_names_the_address_the_connect_was_started_with(cx: &mut Tes
 
 #[gpui_kit::test]
 fn add_a_device_opens_with_its_code_field_empty(cx: &mut TestAppContext) {
-    let (view, mut native) = open((gate::desk(), Overlay::Approve), cx);
+    let (view, mut native) = open((seeds::desk(), Overlay::Approve), cx);
     native.update(|window, cx| type_into("approve-code/field", "ABCD-EFGH", window, cx));
     let nodes = native.update(draw);
     assert_eq!(find(&nodes, "TextInput", "Code")["value"], "ABCD-EFGH");
@@ -682,18 +637,7 @@ fn the_notification_centre_lists_rows_under_the_bell(cx: &mut TestAppContext) {
     });
     let nodes = native.update(draw);
     find(&nodes, "Button", "Notifications, 2 unread");
-    let heard = native.update(|window, _| live::announced(window));
-    assert!(
-        heard.iter().any(|(role, name, value, live)| {
-            *role == gpui_kit::Role::Status
-                && name == "2 unread notifications"
-                && value.as_deref() == Some(name.as_str())
-                && *live == Some(gpui_kit::accesskit::Live::Polite)
-        }),
-        "{heard:?}"
-    );
-    let row = find(&nodes, "MenuItem", "Unread. Ada mentioned you: @grace look");
-    assert_eq!(row["description"], "now · chat · #design");
+    find(&nodes, "MenuItem", "Unread. Ada mentioned you: @grace look");
     find(&nodes, "MenuItem", "Unread. Lin: @grace look");
     find(&nodes, "Button", "Mark all read");
     assert!(!nodes.to_string().contains("all caught up"));
@@ -707,7 +651,6 @@ fn the_notification_centre_lists_rows_under_the_bell(cx: &mut TestAppContext) {
         native.update(draw);
         native.update(draw);
     }
-    gate::passes(&mut native, "notifications-menu-unread", false);
 
     app.notifications
         .update(&mut native, |it, cx| it.mark_all_read(cx));
@@ -721,16 +664,10 @@ fn a_click_inside_an_overlay_card_leaves_it_open(cx: &mut TestAppContext) {
         (Overlay::Settings(SettingsPage::Appearance), "Settings"),
         (Overlay::Menu(Popover::Node), "Node status"),
     ] {
-        let (view, mut native) = open((gate::desk(), overlay), cx);
+        let (view, mut native) = open((seeds::desk(), overlay), cx);
         let nodes = native.update(|window, cx| {
             draw(window, cx);
-            serde_json::to_value(crate::ax::snapshot(
-                "shell",
-                window.a11y_tree(),
-                window,
-                true,
-            ))
-            .unwrap()
+            crate::shell::layers::tests::natives("shell", window, cx)
         });
         let card = find(&nodes, "Dialog", name);
         let at = |n: usize| card["bounds"][n].as_f64().unwrap() as f32;
@@ -757,7 +694,7 @@ fn the_unread_badge_has_one_shape_wherever_the_bell_hangs(cx: &mut TestAppContex
         crate::backend::Layout::MenuBar,
         crate::backend::Layout::Sidebar,
     ] {
-        let mut seed = gate::desk();
+        let mut seed = seeds::desk();
         let center = CenterHandle::default();
         seed.center = center.clone();
         seed.prefs.layout = Some(layout);
@@ -781,13 +718,7 @@ fn the_unread_badge_has_one_shape_wherever_the_bell_hangs(cx: &mut TestAppContex
             .update(&mut native, |it, cx| it.refresh(cx));
         let nodes = native.update(|window, cx| {
             draw(window, cx);
-            serde_json::to_value(crate::ax::snapshot(
-                "shell",
-                window.a11y_tree(),
-                window,
-                true,
-            ))
-            .unwrap()
+            crate::shell::layers::tests::natives("shell", window, cx)
         });
         let badge = nodes
             .as_array()

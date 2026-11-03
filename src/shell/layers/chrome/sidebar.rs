@@ -14,7 +14,6 @@ use super::{
     drag_handle, sidebar_fitted, sidebar_width, tab_label,
 };
 use crate::a11y::Control as _;
-use crate::a11y::Named as _;
 use crate::runtime::{RailRow, WindowKey};
 use crate::shell::entities::Listed;
 use crate::shell::ink::{Ink, mono, sans};
@@ -244,8 +243,7 @@ impl Chrome {
             .child(self.gear(ink).h_full());
         div()
             .id("sidebar")
-            .role_named_by_id(Role::MenuBar)
-            .aria_label("Ducktape")
+            .control(Role::MenuBar, "Ducktape")
             .aria_orientation(accesskit::Orientation::Vertical)
             .size_full()
             .flex()

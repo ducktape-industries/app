@@ -30,6 +30,7 @@ fn prepared_code_is_rendered_from_the_supplied_reading(cx: &mut TestAppContext) 
             clean: false,
         }])
     });
+    native.update(|_, cx| ducktape_host::ax::natives::serve(cx));
     let nodes = native.update(draw);
     let nodes = nodes.as_array().unwrap();
     for (id, name) in [

@@ -145,15 +145,18 @@ fn a_view_svg_takes_its_scale_and_translation() {
 
 #[test]
 fn a_view_gradient_background_paints() {
-    let gradient = gpui_kit::linear_gradient(
+    let sdk = |color: u32| view_wire::gpui::rgb(color);
+    let gradient = view_wire::gpui::linear_gradient(
         90.,
-        gpui_kit::linear_color_stop(rgb(0xff0000), 0.),
-        gpui_kit::linear_color_stop(rgb(0x0000ff), 1.),
+        view_wire::gpui::linear_color_stop(sdk(0xff0000), 0.),
+        view_wire::gpui::linear_color_stop(sdk(0x0000ff), 1.),
     );
+    let mut style = crate::render::gpui_of::from_app::style(div().size_full().style());
+    style.background = Some(view_wire::gpui::Fill::Color(gradient));
     let mut frame = wire::Frame {
         root: Some(wire::Node::Container(view_wire::ContainerNode {
             id: Some(named_id("gradient")),
-            style: crate::render::test_style(div().size_full().bg(gradient).style().clone()),
+            style: crate::render::test_style(style),
             interactivity: Default::default(),
             children: vec![],
         })),
@@ -205,7 +208,7 @@ fn painted_one_by_one(
                     path.move_to(position(*from));
                     path.line_to(position(*to));
                     if let Ok(path) = path.build() {
-                        window.paint_path(path, stroke.color);
+                        window.paint_path(path, crate::render::gpui_of::hsla(stroke.color));
                     }
                     if stroke.cap == wire::CanvasLineCap::Round {
                         let r = stroke.width / 2.;
@@ -216,7 +219,7 @@ fn painted_one_by_one(
                                         position([p[0] - r, p[1] - r]),
                                         size(px(2. * r), px(2. * r)),
                                     ),
-                                    stroke.color,
+                                    crate::render::gpui_of::hsla(stroke.color),
                                 )
                                 .corner_radii(px(r)),
                             );
@@ -232,8 +235,9 @@ fn painted_one_by_one(
             bounds.origin - point(px(border / 2.), px(border / 2.)),
             bounds.size + size(px(border), px(border)),
         );
-        let color = background.unwrap_or_default();
-        let border_color = stroke.as_ref().map(|s| s.color).unwrap_or_default();
+        let color = crate::render::gpui_of::hsla(background.unwrap_or_default());
+        let border_color =
+            crate::render::gpui_of::hsla(stroke.as_ref().map(|s| s.color).unwrap_or_default());
         window.paint_quad(
             gpui_kit::fill(expanded, color)
                 .corner_radii(px(radius + border / 2.))
@@ -277,7 +281,7 @@ fn picture(commands: &[wire::CanvasCommand], painter: Painter) -> image::RgbaIma
 fn filled(shape: wire::CanvasShape, color: gpui_kit::Rgba) -> wire::CanvasCommand {
     wire::CanvasCommand::Draw {
         shape,
-        fill: Some(color.into()),
+        fill: Some(crate::render::gpui_of::from_app::hsla(color.into())),
         stroke: None,
         even_odd: false,
     }
@@ -292,9 +296,9 @@ fn stroked(
 ) -> wire::CanvasCommand {
     wire::CanvasCommand::Draw {
         shape,
-        fill: fill.map(Into::into),
+        fill: fill.map(|fill| crate::render::gpui_of::from_app::hsla(fill.into())),
         stroke: Some(wire::CanvasStroke {
-            color: color.into(),
+            color: crate::render::gpui_of::from_app::hsla(color.into()),
             width,
             cap,
             join: wire::CanvasLineJoin::Miter,

@@ -3,24 +3,17 @@ use super::*;
 use gpui_kit::TestAppContext;
 
 fn drawn_ids(window: &mut Window, cx: &mut gpui_kit::App) -> std::collections::BTreeSet<String> {
-    draw(window, cx);
-    let nodes: Vec<_> = window
-        .a11y_tree()
-        .unwrap()
-        .nodes
-        .iter()
-        .map(|(node, _)| *node)
-        .collect();
+    let nodes = draw(window, cx);
     nodes
-        .into_iter()
-        .filter_map(|node| window.a11y_element_id(node))
-        .filter_map(|path| {
-            let names: Vec<String> = path
-                .iter()
-                .filter_map(|element| match element {
-                    ElementId::Name(name) => Some(name.to_string()),
-                    _ => None,
-                })
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|node| {
+            let names: Vec<String> = node["at"]
+                .as_str()
+                .unwrap_or_default()
+                .split('.')
+                .map(str::to_owned)
                 .collect();
             match names.iter().position(|name| name == "launcher") {
                 Some(at) => names.get(at + 1).cloned(),

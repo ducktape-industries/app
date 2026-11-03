@@ -357,7 +357,9 @@ impl Guiding {
 
     fn read(&self, view: &str, cx: &mut Context<Self>) -> Result<(WindowKey, Vec<Seen>), String> {
         let (key, handle) = self.window(view, cx)?;
-        let read = handle.update(cx, |_, window, cx| crate::ax::seen(view, window, cx));
+        let a11y = crate::ax::reach(handle)
+            .ok_or_else(|| format!("this platform shows the guide nothing of {view}"))?;
+        let read = handle.update(cx, |_, window, cx| crate::ax::seen(view, &a11y, window, cx));
         let nodes = read.map_err(|_| format!("{view}'s window closed"))?;
         let seen = nodes.into_iter().map(|node| Seen {
             line: line_of(&node),

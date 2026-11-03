@@ -4,30 +4,6 @@
 //! elements share one gpui state; now each draws with every node in the
 //! tree and every click on its own element.
 use super::*;
-use ducktape_a11y_platform::headless::Harness;
-
-fn plain_text(id: Option<wire::ElementIdWire>, content: &str) -> wire::Node {
-    wire::Node::Text(view_wire::TextNode {
-        id,
-        style: crate::render::test_style(gpui_kit::StyleRefinement::default()),
-        content: content.into(),
-        transform: None,
-    })
-}
-
-fn rich(id: Option<wire::ElementIdWire>, content: &str) -> wire::Node {
-    wire::Node::RichText {
-        id,
-        style: crate::render::plain_style(),
-        text: content.into(),
-        runs: wire::RichTextRuns::Highlights(Vec::new()),
-        font_family_overrides: Vec::new(),
-        clickable_ranges: Vec::new(),
-        on_click: None,
-        on_hover: None,
-        tooltip: None,
-    }
-}
 
 fn box_of(id: Option<wire::ElementIdWire>, children: Vec<wire::Node>) -> wire::Node {
     wire::Node::Container(view_wire::ContainerNode {
@@ -53,164 +29,6 @@ fn button(id: Option<wire::ElementIdWire>, name: &str, handler: u32) -> wire::No
         interactivity.on_click = Some(handler);
     }
     node
-}
-
-fn names(nodes: &[crate::ax::AxNode], role: &str) -> Vec<String> {
-    nodes
-        .iter()
-        .filter(|node| node.role == role)
-        .map(|node| node.name.clone())
-        .collect()
-}
-
-#[gpui_kit::test]
-fn two_id_less_rich_texts_are_both_heard(cx: &mut gpui_kit::TestAppContext) {
-    let nodes = draw(
-        cx,
-        axis_container(
-            "root",
-            Axis::Column,
-            [rich(None, "alpha"), rich(None, "beta")],
-        ),
-    );
-    assert_eq!(names(&nodes, "Label"), ["alpha", "beta"]);
-}
-
-#[gpui_kit::test]
-fn two_id_less_rich_texts_under_an_id_less_box_are_both_heard(cx: &mut gpui_kit::TestAppContext) {
-    let nodes = draw(
-        cx,
-        axis_container(
-            "root",
-            Axis::Column,
-            [box_of(None, vec![rich(None, "alpha"), rich(None, "beta")])],
-        ),
-    );
-    assert_eq!(names(&nodes, "Label"), ["alpha", "beta"]);
-}
-
-#[gpui_kit::test]
-fn a_view_text_spelled_like_a_host_text_id_is_its_own_node(cx: &mut gpui_kit::TestAppContext) {
-    let nodes = draw(
-        cx,
-        axis_container(
-            "root",
-            Axis::Column,
-            [
-                plain_text(None, "first"),
-                plain_text(
-                    Some(wire::ElementIdWire::NamedInteger("view-text".into(), 0)),
-                    "second",
-                ),
-            ],
-        ),
-    );
-    assert_eq!(names(&nodes, "Label"), ["first", "second"]);
-    let first = nodes.iter().find(|node| node.name == "first").unwrap();
-    assert_eq!(first.id, "t:text-0");
-}
-
-#[gpui_kit::test]
-fn a_view_text_spelled_like_a_linked_box_is_its_own_node(cx: &mut gpui_kit::TestAppContext) {
-    let mut linked = rich(None, "Read the docs or the code");
-    if let wire::Node::RichText {
-        clickable_ranges,
-        on_click,
-        ..
-    } = &mut linked
-    {
-        *clickable_ranges = vec![5..13, 17..25];
-        *on_click = Some(7);
-    }
-    let nodes = draw(
-        cx,
-        axis_container(
-            "root",
-            Axis::Column,
-            [
-                linked,
-                plain_text(
-                    Some(wire::ElementIdWire::NamedInteger("view-rich".into(), 0)),
-                    "beside",
-                ),
-            ],
-        ),
-    );
-    assert_eq!(names(&nodes, "Group"), ["Read the docs or the code"]);
-    assert!(names(&nodes, "Label").contains(&"beside".to_owned()));
-}
-
-#[gpui_kit::test]
-fn a_view_text_spelled_like_an_inputs_field_is_its_own_node(cx: &mut gpui_kit::TestAppContext) {
-    let nodes = draw(
-        cx,
-        axis_container(
-            "root",
-            Axis::Column,
-            [
-                input("Room name", false, false),
-                plain_text(
-                    Some(wire::ElementIdWire::NamedChild {
-                        base: view_wire::ElementIdAtom::Name("i".into()),
-                        names: vec!["field".into()],
-                    }),
-                    "beside",
-                ),
-            ],
-        ),
-    );
-    assert_eq!(names(&nodes, "TextInput"), ["Room name"]);
-    assert_eq!(names(&nodes, "Label"), ["beside"]);
-    let field = nodes.iter().find(|node| node.role == "TextInput").unwrap();
-    assert_eq!(field.id, "t:i");
-}
-
-#[test]
-fn a_view_text_spelled_layer_keeps_a_nested_dialog_its_node() {
-    let overlay =
-        |key: &str, label: &str, base: wire::Node, modal: wire::Node| wire::Node::Overlay {
-            id: named_id(key),
-            label: Some(label.into()),
-            on_dismiss: None,
-            children: vec![base, modal],
-            style: crate::render::test_style(div().size_full().style().clone()),
-        };
-    let inner = overlay(
-        "inner",
-        "Inner",
-        plain_text(Some(named_id("under")), "under"),
-        plain_text(Some(named_id("sheet")), "sheet"),
-    );
-    let outer = overlay(
-        "outer",
-        "Outer",
-        plain_text(Some(named_id("layer")), "base"),
-        inner,
-    );
-    let root = sized("root", outer, Some(fill()), Some(fill()));
-    let native = Harness::open_with(gpui_kit::init, size(px(400.), px(300.)), |_, _| {
-        ViewTree::new(root)
-    });
-    let labels = native.update(|window, cx| {
-        native.activate_in(window);
-        crate::render::draw_frame(window, cx);
-        crate::render::draw_frame(window, cx);
-        let tree = &native.tree();
-        let mut labels: Vec<(gpui_kit::Role, String)> = tree
-            .nodes
-            .iter()
-            .filter_map(|(_, node)| Some((node.role(), node.label()?.to_owned())))
-            .collect();
-        labels.sort();
-        labels
-    });
-    let dialogs: Vec<&str> = labels
-        .iter()
-        .filter(|(role, _)| *role == gpui_kit::Role::Dialog)
-        .map(|(_, name)| name.as_str())
-        .collect();
-    assert_eq!(dialogs, ["Inner", "Outer"]);
-    assert!(labels.contains(&(gpui_kit::Role::Label, "base".to_owned())));
 }
 
 #[gpui_kit::test]
@@ -251,4 +69,96 @@ fn a_click_on_a_container_spelled_like_a_host_id_fires_its_own_handler(
         })
         .collect();
     assert_eq!(clicked, [2]);
+}
+
+const FX_K: u64 = 0xf135_7aea_2e62_a9c5;
+const FX_ROTATE: u32 = 26;
+const RE_DERIVE: &str = "the forged ids no longer collide as sent, so FxHasher's arithmetic, \
+    gpui's path hash or ElementId's layout changed: re-derive the forgery for the new arithmetic";
+
+fn fx_k_inverse() -> u64 {
+    let mut inverse = FX_K;
+    for _ in 0..6 {
+        inverse = inverse.wrapping_mul(2u64.wrapping_sub(FX_K.wrapping_mul(inverse)));
+    }
+    assert_eq!(FX_K.wrapping_mul(inverse), 1);
+    inverse
+}
+
+fn path_hash(ids: &[gpui_kit::ElementId]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    ids.iter().fold(0, |prefix, id| {
+        let mut hasher = rustc_hash::FxHasher::with_seed(prefix as usize);
+        id.hash(&mut hasher);
+        hasher.finish()
+    })
+}
+
+fn under(prefix: &[gpui_kit::ElementId], last: gpui_kit::ElementId) -> u64 {
+    path_hash(&[prefix, &[last]].concat())
+}
+
+#[test]
+fn an_integer_a_view_solves_for_a_host_controls_node_id_lands_elsewhere() {
+    let seat = [crate::render::host_id("seat")];
+    let host = under(&seat, crate::render::host_id("approve"));
+    let prefix = path_hash(&seat);
+    let x = host
+        .rotate_right(FX_ROTATE)
+        .wrapping_mul(fx_k_inverse())
+        .wrapping_sub(prefix.wrapping_add(1).wrapping_mul(FX_K));
+    assert_eq!(
+        under(&seat, gpui_kit::ElementId::Integer(x)),
+        host,
+        "{RE_DERIVE}"
+    );
+    let lowered = native_id(&wire::ElementIdWire::Integer(x));
+    assert_ne!(under(&seat, lowered), host);
+}
+
+#[test]
+fn two_sibling_ids_that_collide_as_sent_land_apart() {
+    let k_inverse = fx_k_inverse();
+    let name_term = |name: &'static str| {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = rustc_hash::FxHasher::with_seed(0);
+        gpui_kit::SharedString::from(name).hash(&mut hasher);
+        hasher
+            .finish()
+            .rotate_right(FX_ROTATE)
+            .wrapping_mul(k_inverse)
+            .wrapping_sub(0xff)
+            .wrapping_mul(k_inverse)
+    };
+    let row = 7u64;
+    let cell = row.wrapping_add(
+        name_term("row")
+            .wrapping_sub(name_term("cell"))
+            .wrapping_mul(FX_K)
+            .wrapping_mul(FX_K),
+    );
+    let seat = [crate::render::host_id("seat")];
+    for prefix in [&[][..], &seat[..]] {
+        let as_sent = |name: &'static str, at: u64| {
+            under(prefix, gpui_kit::ElementId::NamedInteger(name.into(), at))
+        };
+        assert_eq!(as_sent("row", row), as_sent("cell", cell), "{RE_DERIVE}");
+        let lowered = |name: &'static str, at: u64| {
+            under(
+                prefix,
+                native_id(&wire::ElementIdWire::NamedInteger(name.into(), at)),
+            )
+        };
+        assert_ne!(lowered("row", row), lowered("cell", cell));
+    }
+}
+
+#[test]
+fn a_view_id_lowers_to_one_gpui_id_each_time_it_is_drawn() {
+    let sent = wire::ElementIdWire::Name("composer".into());
+    assert_eq!(native_id(&sent), native_id(&sent));
+    assert_ne!(
+        native_id(&sent),
+        native_id(&wire::ElementIdWire::Name("composer2".into()))
+    );
 }

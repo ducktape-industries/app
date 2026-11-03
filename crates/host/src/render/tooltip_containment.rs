@@ -507,7 +507,10 @@ mod tests {
             let tip = div().size(px(20.)).bg(rgb(tip)).style().clone();
             let mut styles = wire::Styles::default();
             styles
-                .extend(vec![wire::Style::new(&source), wire::Style::new(&tip)])
+                .extend(vec![
+                    crate::render::wire_style(&source),
+                    crate::render::wire_style(&tip),
+                ])
                 .unwrap();
             let mut root = ordinary_source(71);
             let wire::Node::Container(view_wire::ContainerNode { style, .. }) = &mut root else {

@@ -167,7 +167,7 @@ fn a_centred_sheet_under_touch_keeps_the_handle_band(cx: &mut gpui_kit::TestAppC
     let (tree, mut native, _events, _subscription) = open(cx, 1000., 700.);
     let below_centre = |native: &mut gpui_kit::VisualTestContext| {
         native.update(|window, _| {
-            let rows = window.find("rows").bounds();
+            let rows = window.find(crate::render::view_id("rows")).bounds();
             f32::from(rows.top() - (px(700.) - rows.size.height) / 2.)
         })
     };
@@ -236,7 +236,9 @@ fn a_sheet_with_no_detents_is_as_tall_as_its_child(cx: &mut gpui_kit::TestAppCon
     native.update(crate::render::draw_frame);
     native.update(crate::render::draw_frame);
     let top = |native: &mut gpui_kit::VisualTestContext| {
-        native.update(|window, _| f32::from(window.find("rows").bounds().top()))
+        native.update(|window, _| {
+            f32::from(window.find(crate::render::view_id("rows")).bounds().top())
+        })
     };
     let band = crate::render::sheet::HANDLE_BAND;
     assert!((top(&mut native) - (844. - 300.)).abs() < 1., "fitted");
@@ -266,7 +268,7 @@ fn under_touch_a_sheet_slides_up_and_down_and_then_stays_still(cx: &mut gpui_kit
     let rows = |native: &mut gpui_kit::VisualTestContext| {
         native.update(|window, _| {
             window
-                .try_find("rows")
+                .try_find(crate::render::view_id("rows"))
                 .map(|rows| f32::from(rows.bounds().top()))
         })
     };
@@ -317,7 +319,9 @@ fn under_touch_a_release_settles_at_its_detent(cx: &mut gpui_kit::TestAppContext
         .advance_clock(crate::motion::idiom().sheet.duration);
     native.update(crate::render::draw_frame);
     let top = |native: &mut gpui_kit::VisualTestContext| {
-        native.update(|window, _| f32::from(window.find("rows").bounds().top()))
+        native.update(|window, _| {
+            f32::from(window.find(crate::render::view_id("rows")).bounds().top())
+        })
     };
     let half = top(&mut native);
     drag(&mut native, 195., 432., 150.);
@@ -344,7 +348,7 @@ fn under_touch_a_sheet_turns_back_from_where_it_is(cx: &mut gpui_kit::TestAppCon
     let rows = |native: &mut gpui_kit::VisualTestContext| {
         native.update(|window, cx| {
             crate::render::draw_frame(window, cx);
-            f32::from(window.find("rows").bounds().top())
+            f32::from(window.find(crate::render::view_id("rows")).bounds().top())
         })
     };
     let bottom = rows(&mut native);

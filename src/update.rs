@@ -63,7 +63,7 @@ mod tests;
 
 pub(crate) use boot::boot;
 #[cfg(test)]
-pub(crate) use channel::{Progress, Shown, rendered_here, show_here};
+pub(crate) use channel::rendered_here;
 pub(crate) use channel::{
     RESTART_WAITER, Updates, automate, check_now, choose, on_moved, rendered, restart,
     restart_waiter, update_now, updates,

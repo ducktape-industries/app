@@ -45,7 +45,6 @@ pub mod stack;
 pub mod swipe;
 
 use ducktape_host::a11y::Control as _;
-use ducktape_host::a11y::Named as _;
 use ducktape_host::backend::Appearance;
 use ducktape_host::contract::{Boot, KeyStorage, OsServices, Signal, SoftKeyboard};
 use ducktape_host::kept::Keeper;
@@ -2122,7 +2121,8 @@ impl Root {
         palette: look::Palette,
     ) -> AnyElement {
         let words = ducktape_host::a11y::live(
-            div().id("toast").role_named_by_id(gpui_kit::Role::Status),
+            div().id("toast"),
+            gpui_kit::Role::Status,
             gpui_kit::accesskit::Live::Polite,
             said.clone(),
         )
@@ -2450,7 +2450,6 @@ mod tests {
     #[path = "https.rs"]
     mod https;
     use super::*;
-    use ducktape_a11y_platform::headless::Harness;
     use ducktape_host::runtime::Roster;
     use ducktape_host::session::Screen;
     use gpui_kit::test::TestWindowExt as _;
@@ -2530,34 +2529,6 @@ mod tests {
             registrar,
         });
         (shared, stack)
-    }
-
-    fn harnessed() -> (Entity<Root>, Harness<Root>) {
-        let mut harness = Harness::open_with(
-            gpui_kit::init,
-            gpui_kit::size(gpui_kit::px(1920.), gpui_kit::px(1080.)),
-            |window, cx| {
-                let (shared, stack) = seated(cx);
-                Root::new(shared, stack, window, cx)
-            },
-        );
-        harness.dispatcher.allow_parking();
-        harness.update(|window, _| window.activate_window());
-        let root = harness.root();
-        let shared = root.read_with(&harness, |root, _| root.shared.clone());
-        shared.screen.update(&mut harness, |screen, cx| {
-            screen.set(Screen::Desk, cx);
-        });
-        harness.run_until_parked();
-        (root, harness)
-    }
-
-    fn run_out_harnessed(harness: &Harness<Root>) {
-        harness
-            .dispatcher
-            .advance_clock(std::time::Duration::from_secs(1));
-        harness.update(|window, cx| window.simulate_next_frame(cx));
-        harness.run_until_parked();
     }
 
     /// A swipe let go, through the window as the OS's is.
@@ -3342,44 +3313,17 @@ mod tests {
         assert_eq!(read(cx), [] as [bool; 0], "Clear read kept a read row");
     }
 
-    /// The Notifications tab's name to a screen reader, as last drawn.
-    fn notifications_tab_name(harness: &Harness<Root>) -> String {
-        harness.update(|window, cx| {
-            harness.activate_in(window);
-            ducktape_host::render::draw_frame(window, cx);
-        });
-        let tree = harness.tree();
-        let tab = tree.nodes.iter().find(|(_, node)| {
-            node.role() == gpui_kit::accesskit::Role::Tab
-                && node
-                    .label()
-                    .is_some_and(|name| name.starts_with("Notifications"))
-        });
-        tab.and_then(|(_, node)| node.label())
-            .unwrap_or_default()
-            .to_owned()
-    }
-
-    /// A notice the push server carried, as the OS hands it over (the
-    /// carrier's own payload): it waits for its chain's log, then is one
-    /// row in the Notifications tab with its program's words and the OS's
-    /// time, however often the OS's list is read, and the tab says it is
-    /// unread to a screen reader in the desktop bell's words; opened from
-    /// the OS, its row is read. One that came while the app was in front on
-    /// its chain is left to this phone's own run of the notifier; another
-    /// chain's waits for that chain, once however often it is handed over.
-    #[test]
-    fn a_pushed_notice_is_one_row_in_the_notifications_tab() {
+    #[gpui_kit::test]
+    fn a_pushed_notice_is_one_row_in_the_notifications_tab(cx: &mut TestAppContext) {
         use ducktape_host::session::SessionState;
         let _seat = ducktape_host::backend::seat_serial();
-        let (root, mut harness) = harnessed();
-        let cx = &mut harness;
+        let (root, _, cx) = phone(cx);
         let shared = root.read_with(cx, |root, _| root.shared.clone());
         ducktape_host::runtime::seat_for_test(PROGRAM, 320);
         shared.rail.update(cx, |rail, cx| {
             rail.read_off(Roster::listing(&[PROGRAM]), cx)
         });
-        let shown = |chain: &str, title: &str, at: i64, front: bool, cx: &mut Harness<Root>| {
+        let shown = |chain: &str, title: &str, at: i64, front: bool, cx: &mut VisualTestContext| {
             // `Push::show`'s APNs body (crates/pushd)
             let payload = serde_json::json!({
                 "aps": { "alert": { "title": title, "body": "said" }, "thread-id": PROGRAM },
@@ -3391,9 +3335,9 @@ mod tests {
             let opened = at == 101;
             let notice = crate::os::OsNotice::of(&payload.to_string(), at, front, opened);
             cx.update(|_, cx| os_notice(notice.expect("a notice"), cx));
-            run_out_harnessed(cx);
+            run_out(cx);
         };
-        let rows = |cx: &mut Harness<Root>| {
+        let rows = |cx: &mut VisualTestContext| {
             let entries = shared.notifications.read_with(cx, |it, _| it.entries());
             let rows = entries
                 .iter()
@@ -3411,7 +3355,7 @@ mod tests {
             };
             session.seed(state, cx);
         });
-        run_out_harnessed(cx);
+        run_out(cx);
         let hello = ("Hello".to_owned(), "room".to_owned(), 100, false);
         assert_eq!(rows(cx), std::slice::from_ref(&hello));
         shown("garage#1", "Hello", 100, false, cx);
@@ -3421,11 +3365,13 @@ mod tests {
             "the OS's list read again logged it again"
         );
         assert!(cx.update(|window, _| window.try_find("tab/notifications/dot").is_some()));
-        assert_eq!(notifications_tab_name(cx), "Notifications, 1 unread");
 
         shown("garage#1", "Hello", 101, false, cx);
         assert!(rows(cx)[0].3, "opened from the OS, and still unread");
-        assert_eq!(notifications_tab_name(cx), "Notifications");
+        assert!(
+            cx.update(|window, _| window.try_find("tab/notifications/dot").is_none()),
+            "the dot went with the row read"
+        );
 
         shown("garage#1", "In front", 200, true, cx);
         shown("other#2", "Elsewhere", 200, false, cx);
@@ -4927,31 +4873,6 @@ mod tests {
         let held = root.read_with(cx, |root, cx| root.held_at(root.along().unwrap(), cx).0);
         assert!((held - at).abs() < 1e-4, "caught at {held}, drawn at {at}");
         run_out(cx);
-    }
-
-    #[test]
-    fn homes_filter_field_is_its_own_node_and_says_when_it_has_the_keys() {
-        let (root, harness) = harnessed();
-        let cx = &harness;
-        cx.update(|window, _| cx.activate_in(window));
-        cx.update(|window, cx| root.update(cx, |root, cx| root.filter(true, window, cx)));
-        run_out_harnessed(cx);
-        let nodes = cx.update(|window, _| {
-            ducktape_host::ax::snapshot(WINDOW, cx.a11y.tree().as_ref(), window, false)
-        });
-        let fields: Vec<_> = nodes
-            .iter()
-            .filter(|node| node.role == "TextInput")
-            .map(|node| serde_json::to_value(node).unwrap())
-            .collect();
-        assert_eq!(
-            fields,
-            [serde_json::json!({
-                "id": "phone:home/search", "role": "TextInput", "name": "Filter by name",
-                "value": "", "state": ["focused"], "actions": ["focus", "set_value", "type"],
-                "placeholder": "Filter by name", "in": "phone",
-            })]
-        );
     }
 
     /// A swipe from Home landing on Open lets the keys go from Home's

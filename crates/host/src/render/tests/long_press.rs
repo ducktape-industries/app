@@ -171,8 +171,15 @@ fn pointer(
                 Some(("move", *handler, event.position))
             }
             wire::Event::MouseUp { handler, event, .. } => Some(("up", *handler, event.position)),
-            wire::Event::Click { handler, .. } => Some(("click", *handler, point(px(0.), px(0.)))),
+            wire::Event::Click { handler, .. } => Some(("click", *handler, Default::default())),
             _ => None,
+        })
+        .map(|(kind, handler, at)| {
+            (
+                kind,
+                handler,
+                crate::render::gpui_of::point(at, crate::render::gpui_of::pixels),
+            )
         })
         .collect()
 }

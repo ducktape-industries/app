@@ -14,8 +14,6 @@ nothing); every change after it is ours. Published sources and the Apache-2.0 li
 - **Name.** Package `ducktape-gpui-linux`, library `ducktape_gpui_linux`, `publish = false`.
 - **XIM client.** `xim` is our `vendor/xim` (`ducktape-xim`: zed-xim 0.4.0-zed with Korean and
   Chinese decoding and no panic on text it cannot read; its own README.ducktape.md).
-- **AccessKit.** `accesskit` 0.25.1 and `accesskit_unix` 0.24.0 (published: 0.24.0 and 0.22), the
-  versions the app's gpui-pre core uses; they move with that core.
 - **A window opens where it is asked (X11).** It is created at `WindowParams::bounds`' origin
   (published: 2 px right of it), its `WM_NORMAL_HINTS` carry that origin as a program-specified
   position (published: none, so the window manager placed it) and static gravity, so the x/y name

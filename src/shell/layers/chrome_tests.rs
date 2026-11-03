@@ -287,15 +287,8 @@ fn a_folded_tab_with_no_icon_to_draw_is_its_initial(cx: &mut TestAppContext) {
             frame(native);
         }
         let nodes = native.update(|window, cx| {
-            window.activate_a11y();
             ducktape_host::render::draw_frame(window, cx);
-            serde_json::to_value(crate::ax::snapshot(
-                "console",
-                window.a11y_tree(),
-                window,
-                true,
-            ))
-            .unwrap()
+            crate::shell::layers::tests::natives("console", window, cx)
         });
         let nodes = nodes.as_array().unwrap();
         [DECLARED, PLAIN].map(|program| {

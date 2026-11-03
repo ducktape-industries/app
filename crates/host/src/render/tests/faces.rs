@@ -68,7 +68,8 @@ fn a_view_naming_the_design_crates_mono_is_drawn_in_the_apps() {
     cx.run_until_parked();
     cx.update_window(window.into(), |_, window, cx| {
         crate::render::draw_frame(window, cx);
-        let width = |key: &'static str| window.find(key).bounds().size.width;
+        let width =
+            |key: &'static str| window.find(crate::render::view_id(key)).bounds().size.width;
         assert_ne!(
             width("app-mono"),
             width("sans"),
@@ -81,9 +82,10 @@ fn a_view_naming_the_design_crates_mono_is_drawn_in_the_apps() {
 }
 
 fn spaced(key: &str, spacing: Option<f32>) -> wire::Node {
-    let mut style = div();
+    use view_wire::gpui::Styled as _;
+    let mut style = view_wire::gpui::StyleRefinement::default();
     if let Some(spacing) = spacing {
-        style = style.letter_spacing(px(spacing));
+        style = style.letter_spacing(view_wire::gpui::px(spacing));
     }
     wire::Node::Text(view_wire::TextNode {
         id: Some(named_id(key)),
@@ -95,13 +97,16 @@ fn spaced(key: &str, spacing: Option<f32>) -> wire::Node {
 
 #[test]
 fn a_views_letter_spacing_is_drawn_as_none() {
+    use view_wire::gpui::Styled as _;
     let mut cx = HeadlessAppContext::new(Arc::new(crate::fonts::font_fallback::text_system()));
     cx.update(gpui_kit::init);
     let mut rich = paragraph("rich", None);
     let wire::Node::Container(view_wire::ContainerNode { style, .. }) = &mut rich else {
         unreachable!()
     };
-    *style = crate::render::test_style(div().letter_spacing(px(2.)).style().clone());
+    *style = crate::render::test_style(
+        view_wire::gpui::StyleRefinement::default().letter_spacing(view_wire::gpui::px(2.)),
+    );
     let root = container_with_style(
         "page",
         div()
@@ -129,7 +134,8 @@ fn a_views_letter_spacing_is_drawn_as_none() {
     cx.run_until_parked();
     cx.update_window(window.into(), |_, window, cx| {
         crate::render::draw_frame(window, cx);
-        let width = |key: &'static str| window.find(key).bounds().size.width;
+        let width =
+            |key: &'static str| window.find(crate::render::view_id(key)).bounds().size.width;
         for key in ["wide", "tight", "max", "min"] {
             assert_eq!(width(key), width("plain"), "{key}");
         }

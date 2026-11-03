@@ -174,7 +174,8 @@ impl ViewTree {
                 .inputs
                 .remove(&path)
                 .filter(|saved| saved.value == *value && saved.secure == *secure);
-            let configuration = options.text_input.configuration(*secure);
+            let configuration =
+                super::gpui_of::text_input(&options.text_input.configuration(*secure));
             let engine = match multiline {
                 false => Engine::Line(cx.new(|cx| {
                     InputState::new(window, cx)
@@ -567,7 +568,7 @@ impl ViewTree {
 
 impl Field {
     fn configuration(&self) -> gpui_kit::TextInputConfiguration {
-        self.text_input.configuration(self.secure)
+        super::gpui_of::text_input(&self.text_input.configuration(self.secure))
     }
 
     fn keyboard(&self) -> crate::contract::Keyboard {
@@ -962,7 +963,7 @@ impl Field {
             && !keystroke.modifiers.platform
             && !keystroke.modifiers.function;
         let leaving = released && plain_tab;
-        let key = wire::keyboard::KeyState::from(keystroke);
+        let key = wire::keyboard::KeyState::from(&super::gpui_of::view::keystroke(keystroke));
         let by_claim = self
             .claims
             .iter()

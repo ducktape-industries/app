@@ -21,8 +21,6 @@ Published sources and the Apache-2.0 license retained.
 - **Manifest.** `publish = false` and the description; name and version stay the published ones
   (the patch needs both). The published `Cargo.lock` is dropped: this crate resolves in the app's
   lock.
-- **AccessKit.** `accesskit` 0.25.1 and `accesskit_macos` 0.27.1 (published: 0.24.0 and 0.26.0), the
-  versions the app's gpui-pre core uses; they move with that core.
 - **Korean input's first key.** On the first key after the input source changes, Apple's Korean
   input method commits the key's bare jamo (`insertText:`) and composes the next keys into it by
   reading it back. A field that reports no selection (the web view's page) cannot give it back, so

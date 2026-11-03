@@ -2,7 +2,6 @@
 
 use super::Chrome;
 use crate::a11y::Control as _;
-use crate::a11y::Named as _;
 use crate::clock::{compact_notification_age, local_midnight};
 use crate::shell::entities::{Notifications, Overlay, Popover, SettingsPage};
 use crate::shell::ink::{Ink, mono, sans, tall};
@@ -72,8 +71,7 @@ impl Chrome {
             });
         let mut list = div()
             .id("notif-rows")
-            .role_named_by_id(Role::Menu)
-            .aria_label("Notifications")
+            .control(Role::Menu, "Notifications")
             .flex()
             .flex_col()
             .max_h(px(
@@ -235,7 +233,8 @@ impl Chrome {
         if entries.is_empty() {
             list = list.child(
                 crate::a11y::live(
-                    div().id("notif-empty").role_named_by_id(Role::Status),
+                    div().id("notif-empty"),
+                    Role::Status,
                     accesskit::Live::Polite,
                     "You\u{2019}re all caught up",
                 )

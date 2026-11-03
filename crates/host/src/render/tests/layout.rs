@@ -109,7 +109,9 @@ fn a_wrapped_notice_neither_starves_its_column_nor_its_neighbours_paint(
         crate::render::draw_frame(window, cx);
         crate::render::draw_frame(window, cx);
     });
-    let mut bounds = |key: &'static str| native.update(|window, _| window.find(key).bounds());
+    let mut bounds = |key: &'static str| {
+        native.update(|window, _| window.find(crate::render::view_id(key)).bounds())
+    };
     let (sidebar, error, composer) = (bounds("sidebar"), bounds("error"), bounds("composer"));
     assert_eq!(sidebar.size, size(px(236.), px(600.)), "{sidebar:?}");
     assert!(
@@ -182,7 +184,7 @@ fn styled_container_uses_native_interactivity_and_typed_identity(
     let (events, _subscription) = emitted(&tree, &mut native);
     native.update(crate::render::draw_frame);
     native.update(crate::render::draw_frame);
-    native.update(|window, cx| window.click("interactive", cx));
+    native.update(|window, cx| window.click(crate::render::view_id("interactive"), cx));
     assert!(events.borrow().iter().any(|event| matches!(
         event,
         wire::Event::Click {
@@ -190,9 +192,17 @@ fn styled_container_uses_native_interactivity_and_typed_identity(
             event: wire::click::Click::Mouse { .. }
         }
     )));
-    let label = native.update(|window, _| window.find("interactive-label").path().to_vec());
+    let label = native.update(|window, _| {
+        window
+            .find(crate::render::view_id("interactive-label"))
+            .path()
+            .to_vec()
+    });
     assert!(
-        label.ends_with(&["interactive".into(), "interactive-label".into()]),
+        label.ends_with(&[
+            crate::render::view_id("interactive"),
+            crate::render::view_id("interactive-label")
+        ]),
         "{label:?}"
     );
 }
@@ -219,7 +229,7 @@ fn container_interactivity_emits_native_pointer_and_key_payloads(
     let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
     let (events, _subscription) = emitted(&tree, &mut native);
     native.update(crate::render::draw_frame);
-    native.update(|window, cx| window.click("events", cx));
+    native.update(|window, cx| window.click(crate::render::view_id("events"), cx));
     native.update(|window, cx| {
         let modifiers = gpui_kit::Modifiers {
             shift: true,
@@ -257,10 +267,10 @@ fn container_interactivity_emits_native_pointer_and_key_payloads(
                 button: wire::click::MouseButton::Left,
                 click_count: 3,
                 first_mouse: true,
-                modifiers: gpui_kit::Modifiers { shift: true, .. },
+                modifiers,
                 ..
             }
-        }
+        } if modifiers.shift
     )));
     assert!(events.iter().any(|event| matches!(
         event,
@@ -345,7 +355,7 @@ fn an_unchanged_view_tree_is_not_drawn_again(cx: &mut gpui_kit::TestAppContext) 
         frame(&mut native);
     }
     assert_eq!(tree.read_with(&native, |tree, _| tree.renders), settled);
-    let card = native.update(|window, _| window.find("card").bounds());
+    let card = native.update(|window, _| window.find(crate::render::view_id("card")).bounds());
     assert_eq!(card.size, size(px(200.), px(100.)));
 }
 
@@ -397,7 +407,9 @@ fn a_claimed_row_below_the_fold_is_scrolled_into_view(cx: &mut gpui_kit::TestApp
             for _ in 0..3 {
                 crate::render::draw_frame(window, cx);
             }
-            let row = window.find(format!("row-{claim}")).bounds();
+            let row = window
+                .find(crate::render::view_id(format!("row-{claim}")))
+                .bounds();
             tree.read_with(cx, |tree, _| {
                 let list = &tree.scrolls[&vec![named_id("list")]];
                 let (view, offset) = (list.bounds(), f32::from(list.offset().y));

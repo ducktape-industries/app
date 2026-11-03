@@ -13,7 +13,7 @@ fn touch(native: &mut gpui_kit::VisualTestContext, phase: TouchPhase, y: f32) {
 }
 
 fn top(native: &mut gpui_kit::VisualTestContext) -> Pixels {
-    native.update(|window, _| window.find("rows").bounds().top())
+    native.update(|window, _| window.find(crate::render::view_id("rows")).bounds().top())
 }
 
 #[gpui_kit::test]

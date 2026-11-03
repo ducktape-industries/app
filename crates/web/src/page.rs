@@ -586,6 +586,23 @@ impl Page {
         &self.told
     }
 
+    pub fn notice(&self) -> Option<String> {
+        let (url, refusal) = self.shared.refused.borrow().clone()?;
+        Some(match refusal {
+            Refusal::Private => {
+                format!(
+                    "An artifact reaches no address of this machine or a private network; not {url}"
+                )
+            }
+            Refusal::Unclicked => {
+                format!(
+                    "An artifact opens another address only when you click a link to it; not {url}"
+                )
+            }
+            Refusal::Unloadable => format!("Only https:// pages open here; not {url}"),
+        })
+    }
+
     pub fn painted_size(&self) -> Option<Size<Pixels>> {
         let pixels = self.shown.as_ref()?.size(0);
         let scale = self.shared.scale.get();
@@ -898,7 +915,7 @@ impl Render for Page {
         let origin = self.origin.clone();
         let image = self.shown.clone();
         let popup = self.popup_shown.clone().zip(self.shared.popup_rect.get());
-        let refused = self.shared.refused.borrow().clone();
+        let notice = self.notice();
         let title = self.shared.state.borrow().title.clone();
         let downloads = self.shared.downloads.borrow().rows().to_vec();
         let download_bar = (!downloads.is_empty()).then(|| downloads_bar(&downloads, cx));
@@ -985,16 +1002,7 @@ impl Render for Page {
                 )
                 .size_full(),
             )
-            .when_some(refused, |page, (url, refusal)| {
-                let notice = match refusal {
-                    Refusal::Private => {
-                        format!("An artifact reaches no address of this machine or a private network; not {url}")
-                    }
-                    Refusal::Unclicked => {
-                        format!("An artifact opens another address only when you click a link to it; not {url}")
-                    }
-                    Refusal::Unloadable => format!("Only https:// pages open here; not {url}"),
-                };
+            .when_some(notice, |page, notice| {
                 page.child(
                     div()
                         .id("web-refused")

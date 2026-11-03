@@ -242,7 +242,7 @@ fn image_with_states(hash: u64) -> wire::Node {
 }
 
 fn drew(native: &mut gpui_kit::VisualTestContext, name: &'static str) -> bool {
-    native.update(|window, _| window.try_find(name).is_some())
+    native.update(|window, _| window.try_find(crate::render::view_id(name)).is_some())
 }
 
 fn blob_named() -> String {

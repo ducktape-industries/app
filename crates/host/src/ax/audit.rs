@@ -14,9 +14,6 @@ use gpui_kit::{App, FocusHandle, Window};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-#[cfg(test)]
-pub mod tests;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Severity {
@@ -1353,28 +1350,4 @@ struct Probe {
     arrows: Arrows,
     left: Vec<[&'static str; 2]>,
     pressed: usize,
-}
-
-#[cfg(any(test, feature = "test-support"))]
-/// What `GET /audit?walk=1` answers over `window`, served as `w`, with
-/// `view=` when given; `keep` is the door's (`Door::keep`), what the walk
-/// puts back once it ends.
-pub fn door_audit<V: 'static>(
-    harness: &ducktape_a11y_platform::headless::Harness<V>,
-    window: gpui_kit::AnyWindowHandle,
-    view: Option<&str>,
-    keep: &'static (dyn Fn(&Window, &App) -> Option<crate::ax::Restore> + Send + Sync),
-) -> serde_json::Value {
-    let filter = crate::ax::Filter {
-        window: None,
-        view: view.map(str::to_owned),
-    };
-    let request = crate::ax::Request::Audit {
-        filter,
-        walk: true,
-        launcher: false,
-    };
-    let reply = crate::ax::ask(harness, window, "w", request, keep);
-    assert_eq!(reply.status, 200, "{}", reply.body);
-    serde_json::from_str(&reply.body).unwrap()
 }

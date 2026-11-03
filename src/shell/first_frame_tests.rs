@@ -90,7 +90,7 @@ fn a_views_first_tick_carries_the_body_its_pane_lays_it_out_in(cx: &mut TestAppC
     native.run_until_parked();
     let bounds = native.update(|window, _| {
         use gpui_kit::test::TestWindowExt as _;
-        window.find("card").bounds()
+        window.find(ducktape_host::render::view_id("card")).bounds()
     });
     assert_eq!(
         (f32::from(bounds.size.width), f32::from(bounds.size.height)),

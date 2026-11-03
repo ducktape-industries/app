@@ -65,8 +65,9 @@ What the app deliberately does not know:
 - **No private key in a view.** Writes are signed in `backend/session.rs`
   by the one seated key; a view never sees a key or a password.
 
-GPUI is the gpui-pre fork, reached through the `gpui-kit` and `gpui-base`
-crates; the wire's `Interactivity`, `Role` and `Aria` are view-wire's own
+GPUI is gpui-pre 0.3.10 as crates.io publishes it, reached through the `gpui-kit` and
+`gpui-base` crates; the copies under `vendor/` that `[patch.crates-io]` puts in place of
+published crates each say what they change in their `README.ducktape.md`; the wire's `Interactivity`, `Role` and `Aria` are view-wire's own
 types (`style.rs`, `node.rs`, `aria.rs` upstream) shaped after GPUI's, so a
 view's tree lowers onto GPUI elements one to one.
 
@@ -821,19 +822,12 @@ and `shell/layers/launcher/` (screens), `shell/layers/overlays/approve.rs`;
   `activate`, `tree` and `act` (`A11yPlatform::window(handle)`), the way an OS adapter
   reaches gpui. It also says whether gpui wants a frame (`WindowA11y::wants_frame`: its
   frame waker, cleared as a draw begins) and tells `WindowA11y::next_frame` once a drawn
-  frame is presented or the window stops presenting. Its `headless` module (feature `test-support`) runs it over a headless platform on
-  gpui's `TestDispatcher` (`Harness`), and its tests pin the host's accessibility rules
-  (aria-disabled, one tab stop per handle, the claim gate, uncached panes under AT, AT
-  Click, a dialog's node, keyed ids) on the tree it reads. `Harness` draws its window while it
-  is dirty once the dispatcher parks (the window's `frame_waker` and `prepare_frame`), and
-  `Harness::run` presents a frame through the platform's frame request whenever one is wanted,
-  keystrokes go through `Window::dispatch_keystroke` and other input through the window's
-  input callback, and an AT action runs once the dispatcher parks. The host's and the web crate's a11y tests that read the tree
-  directly open, activate, read and act through it, and so does the door (`ax::Door::reach`:
+  frame is presented or the window stops presenting. The door reaches it (`ax::Door::reach`:
   desktop builds (feature `guide`) wrap their platform through `ax::wrap`, so the guide hears each
   window's next tree (`WindowA11y::next_tree`), Android through gpui-pre-mobile's
-  `wrap_platform`), whose tests run on its `headless::Harness`; shell tests that take a
-  snapshot themselves still read gpui-pre's own `Window::a11y_tree` until J-255.
+  `wrap_platform`). Tests read no accessibility tree: they read what the window drew through
+  the inspector (`ax/natives.rs` for the shell's own controls, `render/inspect.rs` for a view's
+  nodes), which records each control's role, name, value, bounds and whether it holds the keys.
 - **The guide** (`crates/host/src/guide.rs`, `crates/host/src/backend/guide.rs`,
   `src/shell/guide.rs`, `src/shell/layers/guide_pane.rs`). A person's own agent in a window of
   its own: it opens a view's window, reads its tree (`ax::seen`, private fields masked), rings one

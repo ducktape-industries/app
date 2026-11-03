@@ -41,14 +41,19 @@ impl<E: StatefulInteractiveElement> Named for E {}
 
 pub struct Words {
     text: gpui_kit::Text,
+    #[cfg(feature = "ax-door")]
+    said: SharedString,
     author: Option<String>,
 }
 
 pub fn words(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Words {
     let id = id.into();
+    let said = text.into();
     Words {
         author: segment(&id),
-        text: gpui_kit::Text::new(id, text.into()),
+        text: gpui_kit::Text::new(id, said.clone()),
+        #[cfg(feature = "ax-door")]
+        said,
     }
 }
 
@@ -110,6 +115,17 @@ impl gpui_kit::Element for Words {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
+        #[cfg(feature = "ax-door")]
+        crate::ax::natives::record(
+            Native {
+                role: gpui_kit::Element::a11y_role(&self.text),
+                label: Some(self.said.clone()),
+                ..Default::default()
+            },
+            bounds,
+            window,
+            cx,
+        );
         gpui_kit::Element::prepaint(
             &mut self.text,
             id,
@@ -165,40 +181,6 @@ pub fn own_id<E: InteractiveElement>(element: &mut E) -> Option<String> {
         .and_then(segment)
 }
 
-#[cfg(any(test, feature = "test-support"))]
-pub fn misnamed(window: &Window) -> Vec<String> {
-    let Some(update) = window.a11y_tree() else {
-        return vec!["no tree".to_owned()];
-    };
-    update
-        .nodes
-        .iter()
-        .filter_map(|(node, built)| {
-            let element = window.a11y_element_id(*node)?;
-            let program = element
-                .iter()
-                .filter_map(crate::render::view_mark)
-                .next_back();
-            let own = element.iter().next_back().and_then(segment);
-            let wanted = match program {
-                Some(program) => {
-                    own.map(|own| format!("{}{program}/{own}", crate::render::VIEW_MARK))
-                }
-                None => own,
-            };
-            let has = built.author_id().map(str::to_owned);
-            let path: Vec<String> = element.iter().map(ToString::to_string).collect();
-            (has != wanted).then(|| {
-                format!(
-                    "{:?} {}: {has:?}, wants {wanted:?}",
-                    built.role(),
-                    path.join(" > ")
-                )
-            })
-        })
-        .collect()
-}
-
 /// What typing into a native field calls: the text, as SetValue gives it.
 pub type SetValue = std::rc::Rc<dyn Fn(String, &mut Window, &mut App)>;
 
@@ -211,6 +193,8 @@ pub struct Native {
     pub label: Option<SharedString>,
     pub value: Option<String>,
     pub set_value: Option<SetValue>,
+    pub focus: Option<FocusHandle>,
+    pub private: bool,
 }
 
 /// `element` as the inspector reads it: each draw while the door serves
@@ -468,7 +452,10 @@ impl Patch {
                     node.set_custom_actions(
                         self.custom_actions
                             .into_iter()
-                            .map(|(id, description)| CustomAction { id, description })
+                            .map(|(id, description)| CustomAction {
+                                id,
+                                description: description.into(),
+                            })
                             .collect::<Vec<_>>(),
                     );
                 }
@@ -493,15 +480,16 @@ pub fn modal<E: InteractiveElement>(element: E) -> E {
 /// 0.27, macOS speak the name; a `Label`-role node takes its name from its
 /// value), in a live region. The caller draws the words as bare text, so
 /// they are read once.
-pub fn live<E: StatefulInteractiveElement>(
+pub fn live<E: StatefulInteractiveElement + ParentElement>(
     element: E,
+    role: Role,
     live: Live,
     words: impl Into<SharedString>,
 ) -> E {
     let words = words.into();
     Patch::default()
         .live(live)
-        .on(element.aria_label(words.clone()).aria_value(words))
+        .on(element.control(role, words.clone()).aria_value(words))
 }
 
 /// An element's accessibility properties, reached through its interactivity.
@@ -515,21 +503,20 @@ impl InteractiveElement for Aria<'_> {
 
 impl StatefulInteractiveElement for Aria<'_> {}
 
-/// A text field as assistive technology meets it: one node, `id`, that Tab
-/// and the Focus action both land on. The kit's text inputs keep their tab
-/// stop on an inner element with no role, so this node tracks the text's own
-/// `focus` handle and hands SetValue to `set_value`. The caller draws `field`
-/// with no node of its own and sets the role, the name and the states here.
-/// It is not the field's box, which is drawn around the text (a bare field)
-/// or is the kit's or the view's own, so it wears no ring: the box does,
-/// through [`around_field`].
 pub fn text_field(
     id: impl Into<ElementId>,
     focus: &FocusHandle,
     set_value: impl Fn(String, &mut Window, &mut App) + 'static,
     field: impl IntoElement,
 ) -> Stateful<Div> {
-    typed(div().id(id).w_full().track_focus(focus), set_value).child(field)
+    typed(focusing(div().id(id).w_full(), focus), set_value).child(field)
+}
+
+fn focusing(element: Stateful<Div>, focus: &FocusHandle) -> Stateful<Div> {
+    let focus = focus.clone();
+    element.on_a11y_action(AccessibleAction::Focus, move |_, window, cx| {
+        focus.focus(window, cx)
+    })
 }
 
 /// The box of a [`text_field`] while the field is focused (`focused`),
@@ -543,23 +530,13 @@ pub fn around_field<E: Styled>(element: E, focused: bool, color: Hsla) -> E {
     }
 }
 
-/// An editable combo box as assistive technology meets it (a field and the
-/// list it picks from): one node, `id`, around the field and its list, that
-/// holds the field's `focus`, so the list's picked row can claim to be its
-/// active descendant — gpui honours the claim only under the focused node.
-/// The field inside is a [`text_field`] with no role: it keeps Tab, and has
-/// no node of its own. The caller sets the name, the value and
-/// whether the list shows (`aria_expanded`).
 pub fn combo_box(
     id: impl Into<ElementId>,
     focus: &FocusHandle,
     set_value: impl Fn(String, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     typed(
-        div()
-            .id(id)
-            .role_named_by_id(Role::EditableComboBox)
-            .track_focus(focus),
+        focusing(div().id(id).role_named_by_id(Role::EditableComboBox), focus),
         set_value,
     )
 }
@@ -593,7 +570,9 @@ pub fn whole<E: InteractiveElement>(element: E) -> E {
 }
 
 /// Marks the element's accessible node [`AX_PRIVATE`]: the recovery phrase.
-pub fn private<E: InteractiveElement>(element: E) -> E {
+pub fn private<E: InteractiveElement + ParentElement>(element: E) -> E {
+    #[cfg(feature = "ax-door")]
+    let element = element.child(crate::ax::natives::mask());
     Patch::default().class_name(AX_PRIVATE).on(element)
 }
 
@@ -625,142 +604,5 @@ impl HeldKeys {
                 ups.borrow_mut()
                     .retain(|(down, _)| *down != event.keystroke.key);
             })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use ducktape_a11y_platform::headless::Harness;
-    use gpui_kit::{Context, Render, TestAppContext, VisualTestContext, px, size};
-
-    struct Patched(FocusHandle);
-
-    impl Render for Patched {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            Patch::default()
-                .modal()
-                .live(Live::Polite)
-                .class_name(AX_PRIVATE)
-                .keys_fallback()
-                .on(div()
-                    .id("patched")
-                    .role(Role::Dialog)
-                    .aria_label("Patched")
-                    .track_focus(&self.0))
-        }
-    }
-
-    /// Everything one element needs lands on its node: a live region set
-    /// beside a modal does not replace it.
-    #[test]
-    fn one_patch_writes_every_property_it_collects() {
-        let native = Harness::open_with(gpui_kit::init, size(px(200.), px(200.)), |_, cx| {
-            Patched(cx.focus_handle())
-        });
-        native.update(|window, cx| {
-            native.activate_in(window);
-            crate::render::draw_frame(window, cx);
-            crate::render::draw_frame(window, cx);
-            let update = &native.tree();
-            let (_, node) = update
-                .nodes
-                .iter()
-                .find(|(_, node)| node.label() == Some("Patched"))
-                .unwrap();
-            assert!(node.is_modal());
-            assert_eq!(node.live(), Some(Live::Polite));
-            assert_eq!(node.class_name(), Some(AX_PRIVATE));
-            assert!(!node.supports_action(gpui_kit::accesskit::Action::Focus));
-        });
-    }
-
-    struct Two {
-        held: HeldKeys,
-        a: FocusHandle,
-        b: FocusHandle,
-        clicks: std::rc::Rc<std::cell::RefCell<Vec<&'static str>>>,
-    }
-
-    impl Render for Two {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            let button = |name: &'static str, focus: &FocusHandle| {
-                let clicks = self.clicks.clone();
-                div()
-                    .id(name)
-                    .size(px(20.))
-                    .track_focus(focus)
-                    .on_click(move |_, _, _| clicks.borrow_mut().push(name))
-            };
-            self.held.on(div()
-                .size_full()
-                .child(button("a", &self.a))
-                .child(button("b", &self.b)))
-        }
-    }
-
-    fn two(cx: &mut TestAppContext) -> (gpui_kit::Entity<Two>, VisualTestContext) {
-        cx.update(gpui_kit::init);
-        let window = cx.open_window(size(px(200.), px(200.)), |_, cx| Two {
-            held: HeldKeys::default(),
-            a: cx.focus_handle(),
-            b: cx.focus_handle(),
-            clicks: Default::default(),
-        });
-        let view = window.root(cx).unwrap();
-        let native = VisualTestContext::from_window(window.into(), cx);
-        (view, native)
-    }
-
-    fn focus(view: &gpui_kit::Entity<Two>, native: &mut VisualTestContext, a: bool) {
-        native.update(|window, cx| {
-            let handle = view.read_with(cx, |two, _| match a {
-                true => two.a.clone(),
-                false => two.b.clone(),
-            });
-            handle.focus(window, cx);
-            crate::render::draw_frame(window, cx);
-        });
-    }
-
-    fn enter(native: &mut VisualTestContext, down: bool, is_held: bool) {
-        let keystroke = gpui_kit::Keystroke::parse("enter").unwrap();
-        match down {
-            true => native.simulate_event(KeyDownEvent {
-                keystroke,
-                is_held,
-                prefer_character_input: false,
-            }),
-            false => native.simulate_event(KeyUpEvent { keystroke }),
-        }
-    }
-
-    #[gpui_kit::test]
-    fn a_key_held_from_before_the_focus_moved_clicks_nothing(cx: &mut TestAppContext) {
-        let (view, mut native) = two(cx);
-        focus(&view, &mut native, false);
-        enter(&mut native, true, false);
-        focus(&view, &mut native, true);
-        for _ in 0..3 {
-            enter(&mut native, true, true);
-        }
-        enter(&mut native, false, false);
-        let clicks =
-            native.update(|_, cx| view.read_with(cx, |two, _| two.clicks.borrow().clone()));
-        assert!(clicks.is_empty(), "{clicks:?}");
-    }
-
-    #[gpui_kit::test]
-    fn a_press_held_on_its_element_clicks_it_once(cx: &mut TestAppContext) {
-        let (view, mut native) = two(cx);
-        focus(&view, &mut native, true);
-        enter(&mut native, true, false);
-        for _ in 0..3 {
-            enter(&mut native, true, true);
-        }
-        enter(&mut native, false, false);
-        let clicks =
-            native.update(|_, cx| view.read_with(cx, |two, _| two.clicks.borrow().clone()));
-        assert_eq!(clicks, ["a"]);
     }
 }

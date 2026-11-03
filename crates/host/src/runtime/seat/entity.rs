@@ -214,9 +214,11 @@ pub struct Placed {
 /// Its style is the host's own, no entry of the view's table
 /// (`wire::Styles::host`).
 pub(super) fn native_root(tree: crate::render::Tree) -> crate::render::Tree {
-    use gpui_kit::Styled as _;
-    static FILL: std::sync::LazyLock<Arc<gpui_kit::StyleRefinement>> =
-        std::sync::LazyLock::new(|| Arc::new(gpui_kit::div().size_full().style().clone()));
+    use view_wire::gpui::Styled as _;
+    static FILL: std::sync::LazyLock<Arc<view_wire::gpui::StyleRefinement>> =
+        std::sync::LazyLock::new(|| {
+            Arc::new(view_wire::gpui::StyleRefinement::default().size_full())
+        });
     let crate::render::Tree { root, mut styles } = tree;
     let root = wire::Node::Container(view_wire::ContainerNode {
         id: None,

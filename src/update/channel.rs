@@ -196,16 +196,6 @@ fn start_armed() {
 }
 
 pub(crate) fn choose(channel: Channel) {
-    #[cfg(test)]
-    if SHOWN_HERE.with(|here| match here.borrow_mut().as_mut() {
-        Some(Updates::Here(shown)) => {
-            shown.channel = channel;
-            true
-        }
-        _ => false,
-    }) {
-        return;
-    }
     let Some(layout) = HOME.get() else {
         return;
     };
@@ -830,7 +820,6 @@ pub(crate) struct Progress {
 
 #[cfg(test)]
 thread_local! {
-    static SHOWN_HERE: std::cell::RefCell<Option<Updates>> = const { std::cell::RefCell::new(None) };
     static RENDERED_HERE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static NOTICED_HERE: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
 }
@@ -845,16 +834,7 @@ pub(crate) fn rendered_here() -> usize {
     RENDERED_HERE.with(std::cell::Cell::get)
 }
 
-#[cfg(test)]
-pub(crate) fn show_here(updates: Option<Updates>) {
-    SHOWN_HERE.with(|here| *here.borrow_mut() = updates);
-}
-
 pub(crate) fn updates() -> Updates {
-    #[cfg(test)]
-    if let Some(updates) = SHOWN_HERE.with(|here| here.borrow().clone()) {
-        return updates;
-    }
     match (*lock(&CHOSEN), lock(&READING).clone()) {
         (Some(chosen), Some(reading)) => Updates::Here(Shown::of(
             chosen,

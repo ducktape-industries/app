@@ -6,7 +6,7 @@ use super::super::super::entities::Account;
 use super::super::super::ink::{self, *};
 use super::super::fields::TextField;
 use super::{LauncherLayer, LauncherScreen, buttons, closing};
-use crate::a11y::Named as _;
+use crate::a11y::Control as _;
 use gpui_kit::*;
 
 const LINK_WAITING: &str = "On a device already signed in, open the account menu, choose \"Add a device…\" and type the code. Approve there only if it shows the same four-and-four. The code lasts five minutes.";
@@ -145,8 +145,7 @@ impl LauncherLayer {
             &ink,
         )
         .id("join-account")
-        .role_named_by_id(Role::Group)
-        .aria_label("Already have an account");
+        .control(Role::Group, "Already have an account");
         self.frame(
             LauncherScreen {
                 id: "account-step",
@@ -218,8 +217,7 @@ impl LauncherLayer {
                 .child(crate::a11y::whole(
                     mono(400, 28.)
                         .id(id)
-                        .role_named_by_id(Role::Label)
-                        .aria_label(text.clone())
+                        .control(Role::Label, text.clone())
                         .child(text),
                 ))
         };
@@ -252,8 +250,8 @@ impl LauncherLayer {
                 sans(400, 13.)
                     .line_height(px(13. * 1.55))
                     .text_color(ink.muted)
-                    .id("link-waiting-status")
-                    .role_named_by_id(Role::Status),
+                    .id("link-waiting-status"),
+                Role::Status,
                 accesskit::Live::Polite,
                 LINK_WAITING,
             )

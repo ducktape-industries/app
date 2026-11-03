@@ -171,6 +171,8 @@ pub(in crate::shell) fn inspected(
         role,
         label,
         value: (!hidden).then(|| state.read(cx).value().to_string()),
+        focus: Some(gpui_kit::Focusable::focus_handle(state.read(cx), cx)),
+        private: false,
         set_value: Some(std::rc::Rc::new(
             move |value: String, window: &mut Window, cx: &mut gpui_kit::App| {
                 set.update(cx, |state, cx| state.replace_all(value, window, cx))

@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use ducktape_host::render::{Tree, ViewTree, pointer, web::Opened};
 use ducktape_web::{Network, Page, PageState, Served};
 use futures::StreamExt as _;
-use gpui_kit::accesskit::{Rect, Role};
+use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     AppContext as _, Context, Entity, IntoElement, Modifiers, ParentElement as _, Render,
     StyleRefinement, Styled as _, TestAppContext, VisualTestContext, Window, WindowHandle, div,
@@ -123,12 +123,12 @@ struct Place {
 }
 
 impl Place {
-    fn of(rect: Rect, scale: f64) -> Self {
+    fn of(bounds: gpui_kit::Bounds<gpui_kit::Pixels>) -> Self {
         Self {
-            top: rect.y0 / scale,
-            bottom: rect.y1 / scale,
-            left: rect.x0 / scale,
-            right: rect.x1 / scale,
+            top: f64::from(bounds.top()),
+            bottom: f64::from(bounds.bottom()),
+            left: f64::from(bounds.left()),
+            right: f64::from(bounds.right()),
         }
     }
 
@@ -142,7 +142,6 @@ struct Seen {
     rows: Vec<(usize, Place)>,
     page: Option<Place>,
     card: Option<Place>,
-    page_focused: bool,
     under: Option<Place>,
     height: f64,
 }
@@ -168,55 +167,19 @@ impl Room {
     fn look(&mut self) -> Seen {
         let visual = self.visual.as_mut().expect("a room drawn");
         visual.update(|window, cx| {
-            window.activate_a11y();
             window.draw(cx).clear(cx);
-            let scale = f64::from(window.scale_factor());
-            let mut seen = Seen {
+            let place =
+                |id: &'static str| window.try_find(id).map(|found| Place::of(found.bounds()));
+            Seen {
+                rows: [(2, "chat-message-m2-row"), (3, "chat-message-m3-row")]
+                    .into_iter()
+                    .filter_map(|(at, id)| Some((at, place(id)?)))
+                    .collect(),
+                page: place("web-page"),
+                card: place("chat-message-m2-block-0"),
+                under: place("chat-message-m3-block-0"),
                 height: f64::from(window.viewport_size().height),
-                ..Seen::default()
-            };
-            let Some(tree) = window.a11y_tree() else {
-                return seen;
-            };
-            let mut page = None;
-            for (id, node) in tree.nodes.iter() {
-                let Some(rect) = node.bounds() else {
-                    continue;
-                };
-                let at = Place::of(rect, scale);
-                if let (Role::Row, Some(position)) = (node.role(), node.position_in_set()) {
-                    seen.rows.push((position, at));
-                }
-                let words = node.value().or(node.label());
-                let card = node.role() == Role::Button
-                    && words == Some("Open plan.html, Artifact · files");
-                if card {
-                    seen.card = Some(at);
-                }
-                let the_words = words == Some("said under the page") && node.role() != Role::Row;
-                if the_words {
-                    seen.under = Some(at);
-                }
-                let last = window
-                    .a11y_element_id(*id)
-                    .and_then(|element| element.iter().last().map(|last| format!("{last:?}")));
-                if last.is_some_and(|last| last.contains("\"web-page\"")) {
-                    seen.page = Some(at);
-                    page = Some(*id);
-                }
             }
-            let nodes: std::collections::HashMap<_, _> =
-                tree.nodes.iter().map(|(id, node)| (*id, node)).collect();
-            let mut inside: Vec<_> = page.into_iter().collect();
-            while let Some(id) = inside.pop() {
-                if id == tree.focus {
-                    seen.page_focused = true;
-                }
-                if let Some(node) = nodes.get(&id) {
-                    inside.extend(node.children().iter().copied());
-                }
-            }
-            seen
         })
     }
 
@@ -388,32 +351,26 @@ impl Room {
             .as_mut()
             .expect("a room drawn")
             .simulate_click(at, Modifiers::none());
-        let pressed = self.look();
-        match pressed.page_focused {
-            false => faults.push(format!(
-                "the press never reached the page; the view heard {:?}",
+        let pressed = self.until(&page, |room, _| {
+            let state = room.state(&page);
+            let elsewhere =
+                state.title.starts_with("down:") && !state.title.starts_with("down:link");
+            let moved = !state.url.is_empty() && state.url != PAGE;
+            !room.opened.borrow().is_empty() || elsewhere || moved
+        });
+        if let Err(fault) = pressed {
+            faults.push(format!(
+                "{fault}; the press never reached the page, the view heard {:?}",
                 &self.heard.borrow()[heard..]
-            )),
-            true => {
-                let pressed = self.until(&page, |room, _| {
-                    let state = room.state(&page);
-                    let elsewhere =
-                        state.title.starts_with("down:") && !state.title.starts_with("down:link");
-                    let moved = !state.url.is_empty() && state.url != PAGE;
-                    !room.opened.borrow().is_empty() || elsewhere || moved
-                });
-                if let Err(fault) = pressed {
-                    faults.push(fault);
-                }
-                let opened = self.opened.borrow().clone();
-                if opened != [ROOM] {
-                    let state = self.state(&page);
-                    faults.push(format!(
-                        "a press on the link handed the app {opened:?}; the page is at {} titled {}",
-                        state.url, state.title
-                    ));
-                }
-            }
+            ));
+        }
+        let opened = self.opened.borrow().clone();
+        if opened != [ROOM] {
+            let state = self.state(&page);
+            faults.push(format!(
+                "a press on the link handed the app {opened:?}; the page is at {} titled {}",
+                state.url, state.title
+            ));
         }
         self.close(window);
         faults

@@ -124,10 +124,10 @@ base64.workspace = true
 blob.workspace = true
 # a notifier's answers and turn (`view_wire::notifier`); the tests' borsh too
 borsh.workspace = true
-programs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "2a9bc004b36669a79a05748baf527373c51b4f29", package = "programs" }
-chat = { git = "duck://duckpond-725bcad1/forge/programs", rev = "2a9bc004b36669a79a05748baf527373c51b4f29", package = "chat" }
+programs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "11a641db6051c0411bcc44c7b2bcb3cf70369cfc", package = "programs" }
+chat = { git = "duck://duckpond-725bcad1/forge/programs", rev = "11a641db6051c0411bcc44c7b2bcb3cf70369cfc", package = "chat" }
 # the guide's model turns (`backend/guide.rs`): the harness wire, and a turn sealed to a gateway
-model-wire = { git = "duck://duckpond-725bcad1/forge/programs", rev = "2a9bc004b36669a79a05748baf527373c51b4f29", package = "model-wire" }
+model-wire = { git = "duck://duckpond-725bcad1/forge/programs", rev = "11a641db6051c0411bcc44c7b2bcb3cf70369cfc", package = "model-wire" }
 rand.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -143,6 +143,8 @@ url = "2"
 tracing.workspace = true
 tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt", "std"] }
 view-wire = { workspace = true, features = ["manifest"] }
+# a focus element id crosses between the wire's gpui and the app's by its slotmap key
+slotmap = "1.0.6"
 program.workspace = true
 abi.workspace = true
 ducklink.workspace = true
@@ -172,9 +174,9 @@ borsh-json.workspace = true
 rt = { package = "ducktape-rt", path = "../rt" }
 view-runner = { path = "../view-runner" }
 # an artifact's file read and followed (`runtime/kernel/node/artifact.rs`): the files program's own query and reply
-files = { git = "duck://duckpond-725bcad1/forge/programs", rev = "2a9bc004b36669a79a05748baf527373c51b4f29", package = "files" }
+files = { git = "duck://duckpond-725bcad1/forge/programs", rev = "11a641db6051c0411bcc44c7b2bcb3cf70369cfc", package = "files" }
 # the team Start sets up (`backend/founding.rs` `configure_team`): its members, their tools and configuration text
-harness = { git = "duck://duckpond-725bcad1/forge/programs", rev = "2a9bc004b36669a79a05748baf527373c51b4f29", package = "harness" }
+harness = { git = "duck://duckpond-725bcad1/forge/programs", rev = "11a641db6051c0411bcc44c7b2bcb3cf70369cfc", package = "harness" }
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 # feature `call` only: a view's voice call (`runtime/kernel/voice.rs`, in a browser `voice_page.rs`)
 ducktape-voice-call = { path = "../voice-call", optional = true }
@@ -215,18 +217,20 @@ keyscheme = { git = "duck://duckpond-725bcad1/forge/core", rev = "3590ed5f12f475
 # the passkey tests' keys and signatures
 p256 = "0.13"
 # the consent card's words for a validators' vote
-valset = { git = "duck://duckpond-725bcad1/forge/programs", rev = "2a9bc004b36669a79a05748baf527373c51b4f29", package = "valset" }
+valset = { git = "duck://duckpond-725bcad1/forge/programs", rev = "11a641db6051c0411bcc44c7b2bcb3cf70369cfc", package = "valset" }
 # the tests' keys: commonware's ed25519, through noded-client's impl
 commonware-cryptography.workspace = true
 commonware-codec.workspace = true
 noded-client = { path = "../noded-client", features = ["commonware"] }
 # hand-written wasm for the describe method's hostile-section tests
 wat = "1"
+# gpui's path hash, re-derived by `render/tests/host_ids.rs` to forge ids against it
+rustc-hash = "2.1"
 gpui-kit = { version = "=0.8.1", features = ["test-support"] }
 ducktape-a11y-platform = { path = "../a11y-platform", features = ["test-support"] }
 # a fake node's changes socket (`runtime/kernel/node/tests.rs`)
 tokio-tungstenite.workspace = true
-blobs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "2a9bc004b36669a79a05748baf527373c51b4f29", package = "blobs" }
+blobs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "11a641db6051c0411bcc44c7b2bcb3cf70369cfc", package = "blobs" }
 
 # a browser login's way back to this computer (`backend/founding.rs` `came_back`)
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

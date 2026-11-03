@@ -29,7 +29,6 @@ use super::super::{
     PaneMessage, WindowKey, WindowRoot, chord_label, keys, pane_hold, screens, theme,
 };
 use crate::a11y::Control as _;
-use crate::a11y::Named as _;
 use ducktape_host::session::Link;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -327,6 +326,7 @@ impl Chrome {
     ) -> AnyElement {
         div()
             .id(id)
+            .debug_selector(move || id.to_owned())
             .control(role, name)
             .track_focus(&self.menu)
             .size_full()
@@ -400,6 +400,7 @@ impl Chrome {
     ) -> AnyElement {
         let card = div()
             .id(id)
+            .debug_selector(move || id.to_owned())
             .control(role, name)
             .occlude()
             .flex()
@@ -684,9 +685,8 @@ impl Chrome {
                 .when(unread > 0, |bell| {
                     bell.child(
                         crate::a11y::live(
-                            mono(500, 9.)
-                                .id("rail-unread")
-                                .role_named_by_id(Role::Status),
+                            mono(500, 9.).id("rail-unread"),
+                            Role::Status,
                             accesskit::Live::Polite,
                             format!("{unread} unread notifications"),
                         )
@@ -945,8 +945,7 @@ impl Chrome {
     ) -> AnyElement {
         div()
             .id("window-tools")
-            .role_named_by_id(Role::Group)
-            .aria_label("Ducktape")
+            .control(Role::Group, "Ducktape")
             .flex()
             .items_center()
             .flex_shrink_0()
@@ -1094,8 +1093,7 @@ impl Chrome {
         let moved = cx.entity().downgrade();
         div()
             .id("menubar")
-            .role_named_by_id(Role::MenuBar)
-            .aria_label("Ducktape")
+            .control(Role::MenuBar, "Ducktape")
             .h(px(BAR))
             .w_full()
             .flex_shrink_0()

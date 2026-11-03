@@ -107,12 +107,12 @@ impl Standin {
         let reason = match loading {
             true => reason,
             false => crate::a11y::live(
-                reason
-                    .role(Role::Alert)
-                    .accessibility_id(crate::render::in_view(program, id.to_owned())),
+                reason,
+                Role::Alert,
                 gpui_kit::accesskit::Live::Assertive,
                 alert_label,
-            ),
+            )
+            .accessibility_id(crate::render::in_view(program, id.to_owned())),
         };
         let reason = reason
             .children(title.map(|title| {
@@ -122,14 +122,15 @@ impl Standin {
             }))
             .child(crate::a11y::words(words_id, words).in_view(program))
             .children(offers_retry.then(|| {
-                Button::new(RETRY)
+                let button = Button::new(RETRY)
                     .accessibility_id(crate::render::in_view(program, RETRY.to_owned()))
                     .label("Retry")
                     .outline()
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
                         retry(&network, program, instance);
-                    })
+                    });
+                crate::a11y::inspected(div().id(RETRY).child(button), || pressed("Retry"))
             }))
             .children(report.map(|_| {
                 let progress = progress.unwrap_or(super::report::Progress::Ready);
@@ -145,14 +146,20 @@ impl Standin {
                         "view-report-disclosure",
                         "Sends the app version, view error and VM diagnostics to #qa on this network.",
                     ).in_view(program))
-                    .child(Button::new("view-report")
-                        .accessibility_id(crate::render::in_view(program, "view-report".into()))
-                        .label(progress.label())
-                        .disabled(!progress.can_send())
-                        .on_click(move |_, _, cx| {
-                            cx.stop_propagation();
-                            entity.update(cx, |seat, cx| seat.submit_ticket(cx));
-                        }))
+                    .child({
+                        let said = progress.label();
+                        let button = Button::new("view-report")
+                            .accessibility_id(crate::render::in_view(program, "view-report".into()))
+                            .label(said)
+                            .disabled(!progress.can_send())
+                            .on_click(move |_, _, cx| {
+                                cx.stop_propagation();
+                                entity.update(cx, |seat, cx| seat.submit_ticket(cx));
+                            });
+                        crate::a11y::inspected(div().id("view-report").child(button), move || {
+                            pressed(said)
+                        })
+                    })
                     .children(error.map(|error| {
                         crate::a11y::words("view-report-error", error).in_view(program)
                     }))
@@ -183,5 +190,13 @@ impl Standin {
             .child(div().text_size(px(12.)).opacity(0.7).child(reason))
             .children([0.9, 0.7, 0.8, 0.55, 0.85, 0.65].map(|width| bar(width, 14.)))
             .into_any_element()
+    }
+}
+
+fn pressed(label: impl Into<gpui_kit::SharedString>) -> crate::a11y::Native {
+    crate::a11y::Native {
+        role: Some(gpui_kit::Role::Button),
+        label: Some(label.into()),
+        ..Default::default()
     }
 }

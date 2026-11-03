@@ -19,7 +19,7 @@ fn around(
 }
 
 fn filed(native: &mut gpui_kit::VisualTestContext, leaf: &'static str) -> Vec<ElementId> {
-    native.update(|window, _| window.find(leaf).path().to_vec())
+    native.update(|window, _| window.find(crate::render::view_id(leaf)).path().to_vec())
 }
 
 fn host_container(id: &ElementId) -> bool {
@@ -45,7 +45,7 @@ fn a_container_that_sets_nothing_has_no_id(cx: &mut gpui_kit::TestAppContext) {
     for leaf in ["plain", "clipped", "nested"] {
         let path = filed(&mut native, leaf);
         assert!(
-            path.ends_with(&["card".into(), leaf.into()]),
+            path.ends_with(&[crate::render::view_id("card"), crate::render::view_id(leaf)]),
             "{leaf} is filed straight under the card: {path:?}"
         );
         assert!(!path.iter().any(host_container), "{leaf}: {path:?}");
@@ -190,7 +190,7 @@ fn a_container_something_reads_keeps_its_id(cx: &mut gpui_kit::TestAppContext) {
         let [.., card, own, _] = &path[..] else {
             panic!("{leaf}: {path:?}")
         };
-        assert_eq!(card, &ElementId::from("card"), "{leaf}: {path:?}");
+        assert_eq!(card, &crate::render::view_id("card"), "{leaf}: {path:?}");
         assert!(
             host_container(own),
             "{leaf} has an id of the host's: {path:?}"
@@ -201,7 +201,11 @@ fn a_container_something_reads_keeps_its_id(cx: &mut gpui_kit::TestAppContext) {
         .filter(|id| !matches!(id, ElementId::View(_)))
         .collect();
     assert!(
-        path.ends_with(&["card".into(), "authored".into(), "under-authored".into()]),
+        path.ends_with(&[
+            crate::render::view_id("card"),
+            crate::render::view_id("authored"),
+            crate::render::view_id("under-authored")
+        ]),
         "{path:?}"
     );
 }
@@ -239,14 +243,14 @@ fn a_scroller_the_view_gave_no_id_keeps_its_offset(cx: &mut gpui_kit::TestAppCon
     let top = |native: &mut gpui_kit::VisualTestContext| {
         native.update(|window, cx| {
             crate::render::draw_frame(window, cx);
-            f32::from(window.find("row-0").bounds().top())
+            f32::from(window.find(crate::render::view_id("row-0")).bounds().top())
         })
     };
     assert_eq!(top(&mut native), 0.);
     native.update(|window, cx| {
         crate::render::draw_frame(window, cx);
         let wheel = gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-120.)));
-        window.scroll("row-1", wheel, cx);
+        window.scroll(crate::render::view_id("row-1"), wheel, cx);
     });
     assert_eq!(top(&mut native), -120., "the wheel scrolls it");
     tree.update(&mut native, |tree, cx| tree.replace(frame(), &[], cx));
@@ -313,13 +317,13 @@ fn a_scroller_keeps_its_offset_when_a_box_before_it_takes_an_id(cx: &mut gpui_ki
     let top = |native: &mut gpui_kit::VisualTestContext| {
         native.update(|window, cx| {
             crate::render::draw_frame(window, cx);
-            f32::from(window.find("row-0").bounds().top())
+            f32::from(window.find(crate::render::view_id("row-0")).bounds().top())
         })
     };
     assert_eq!(top(&mut native), 10.);
     native.update(|window, cx| {
         let wheel = gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-120.)));
-        window.scroll("row-1", wheel, cx);
+        window.scroll(crate::render::view_id("row-1"), wheel, cx);
     });
     assert_eq!(top(&mut native), -110., "the wheel scrolls it");
     tree.update(&mut native, |tree, cx| {
@@ -389,7 +393,10 @@ fn a_text_keeps_its_number_when_a_box_before_it_grows(cx: &mut gpui_kit::TestApp
             crate::render::draw_frame(window, cx);
             (0..8).find(|n| {
                 let id = crate::render::host_id(format!("text-{n}"));
-                window.within("second").try_find(id).is_some()
+                window
+                    .within(crate::render::view_id("second"))
+                    .try_find(id)
+                    .is_some()
             })
         })
     };

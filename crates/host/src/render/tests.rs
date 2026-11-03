@@ -188,42 +188,6 @@ fn area(
     }
 }
 
-fn picture(label: Option<&str>) -> [wire::Node; 2] {
-    let label = label.map(str::to_owned);
-    [
-        wire::Node::Image {
-            id: Some(wire::ElementIdWire::Name("img".into())),
-            hash: 1,
-            data: None,
-            label: label.clone(),
-            image_style: wire::ImageStyle {
-                grayscale: false,
-                object_fit: wire::ImageObjectFit::Contain,
-            },
-            loading: false,
-            fallback: false,
-            state_children: vec![],
-            style: crate::render::plain_style(),
-            interactivity: Default::default(),
-        },
-        wire::Node::Svg {
-            id: Some(wire::ElementIdWire::Name("svg".into())),
-            source: wire::SvgSource::Data {
-                hash: 1,
-                bytes: None,
-            },
-            transformation: wire::SvgTransformation {
-                scale: [1., 1.],
-                translate: [0., 0.],
-                rotate: 0.,
-            },
-            label,
-            style: crate::render::plain_style(),
-            interactivity: Default::default(),
-        },
-    ]
-}
-
 /// A focusable button Tab reaches.
 fn button(key: &str, name: &str) -> wire::Node {
     let mut node = container_with_style(key, div().w(px(80.)).h(px(24.)).style().clone(), []);
@@ -251,19 +215,6 @@ fn rich() -> wire::Node {
         on_hover: None,
         tooltip: None,
     }
-}
-
-/// Draws `root` with accessibility on and answers the door's nodes.
-fn draw(cx: &mut gpui_kit::TestAppContext, root: wire::Node) -> Vec<crate::ax::AxNode> {
-    cx.update(gpui_kit::init);
-    let window = cx.open_window(size(px(400.), px(300.)), |_, _| ViewTree::new(root));
-    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
-    native.update(|window, cx| {
-        window.activate_a11y();
-        crate::render::draw_frame(window, cx);
-        crate::render::draw_frame(window, cx);
-        crate::ax::snapshot("t", window.a11y_tree(), window, false)
-    })
 }
 
 /// A view mounted the way a program seat mounts a view: a cached view under
@@ -296,6 +247,13 @@ pub(super) fn emitted(
     (events, subscription)
 }
 
+pub(crate) fn keys_at(tree: &ViewTree, window: &Window) -> Option<String> {
+    tree.focus_targets
+        .iter()
+        .find(|(_, (_, handle))| handle.is_focused(window))
+        .map(|(path, _)| crate::render::inspect::address(path))
+}
+
 pub(super) fn routed(pane: impl IntoElement) -> Div {
     div()
         .size_full()
@@ -303,12 +261,10 @@ pub(super) fn routed(pane: impl IntoElement) -> Div {
         .child(pane)
 }
 
-mod accessibility;
 mod axis_lock;
 mod boundary;
 mod consumed_keys;
 mod dialog_focus;
-mod door_names;
 mod edit_menu;
 mod element_cost;
 #[cfg(target_os = "linux")]

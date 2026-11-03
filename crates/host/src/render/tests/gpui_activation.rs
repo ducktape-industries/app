@@ -17,7 +17,7 @@ fn native_gpui_click_grants_one_user_activation(cx: &mut gpui_kit::TestAppContex
     tree.read_with(&native, |tree, _| {
         assert!(tree.take_activation().is_none());
     });
-    native.update(|window, cx| window.click("action", cx));
+    native.update(|window, cx| window.click(crate::render::view_id("action"), cx));
     let observed_events = events.borrow();
     let _event = observed_events
         .iter()
@@ -218,7 +218,7 @@ fn a_consumed_press_stops_at_the_node_that_consumes_it(cx: &mut gpui_kit::TestAp
     let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
     let (events, _subscription) = emitted(&tree, &mut native);
     native.update(crate::render::draw_frame);
-    native.update(|window, cx| window.click("link", cx));
+    native.update(|window, cx| window.click(crate::render::view_id("link"), cx));
     native.update(|window, cx| {
         window.focus_next(cx);
         crate::render::draw_frame(window, cx);

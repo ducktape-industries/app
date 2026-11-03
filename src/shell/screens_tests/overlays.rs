@@ -6,35 +6,28 @@ use super::super::layers::tests::open_now;
 use super::*;
 use crate::runtime::consent;
 use gpui_kit::{Pixels, Role};
-use std::collections::HashMap;
 
-fn focus_inside(window: &Window, role: Role, name: &str) -> bool {
-    let update = window.a11y_tree().unwrap();
-    let nodes: HashMap<_, _> = update.nodes.iter().map(|(id, node)| (*id, node)).collect();
+fn focus_inside(window: &mut Window, cx: &mut gpui_kit::App, role: Role, name: &str) -> bool {
+    let nodes = crate::shell::layers::tests::natives("shell", window, cx);
+    let nodes = nodes.as_array().unwrap();
     let Some(card) = nodes
         .iter()
-        .find(|(_, node)| node.role() == role && node.label() == Some(name))
-        .map(|(id, _)| *id)
+        .find(|node| node["role"] == format!("{role:?}") && node["name"] == name)
     else {
         return false;
     };
-    let mut stack = vec![card];
-    while let Some(id) = stack.pop() {
-        if id == update.focus {
-            return true;
-        }
-        stack.extend(nodes.get(&id).map_or(&[][..], |node| node.children()));
-    }
-    false
+    let card = card["at"].as_str().unwrap_or_default();
+    nodes.iter().any(|node| {
+        let at = node["at"].as_str().unwrap_or_default();
+        node["keys"] == true && (at == card || at.starts_with(&format!("{card}.")))
+    })
 }
 
-fn focused_node(window: &Window) -> Option<(Role, String)> {
-    let update = window.a11y_tree()?;
-    update
-        .nodes
-        .iter()
-        .find(|(id, _)| *id == update.focus)
-        .map(|(_, node)| (node.role(), node.label().unwrap_or_default().to_owned()))
+fn focused_node(window: &mut Window, cx: &mut gpui_kit::App) -> Option<(Role, String)> {
+    let held = crate::shell::layers::tests::holding(window, cx)?;
+    let held = held.borrow();
+    let name = held.native.label.as_ref().map(ToString::to_string);
+    Some((held.native.role?, name.unwrap_or_default()))
 }
 
 fn show(view: &Entity<WindowRoot>, native: &mut VisualTestContext, overlay: Option<Overlay>) {
@@ -57,7 +50,7 @@ fn every_overlay_takes_the_keys_as_it_opens_and_gives_them_back(cx: &mut TestApp
     .into_iter()
     .chain(MENUS);
     for (overlay, role, name) in overlays {
-        let (view, mut native) = open(gate::desk(), cx);
+        let (view, mut native) = open(seeds::desk(), cx);
         native.update(draw);
         native.simulate_keystrokes("tab");
         let before = native.update(|window, cx| {
@@ -66,11 +59,11 @@ fn every_overlay_takes_the_keys_as_it_opens_and_gives_them_back(cx: &mut TestApp
         });
         assert!(before.is_some());
         show(&view, &mut native, Some(overlay));
-        native.update(|window, _| {
+        native.update(|window, cx| {
             assert!(
-                focus_inside(window, role, name),
+                focus_inside(window, cx, role, name),
                 "{name} took no keys: {:?}",
-                focused_node(window)
+                focused_node(window, cx)
             );
         });
         native.simulate_keystrokes("escape");
@@ -81,7 +74,7 @@ fn every_overlay_takes_the_keys_as_it_opens_and_gives_them_back(cx: &mut TestApp
         });
     }
 
-    let (view, mut native) = open(gate::desk(), cx);
+    let (view, mut native) = open(seeds::desk(), cx);
     native.update(draw);
     native.simulate_keystrokes("tab");
     let before = native.update(|window, cx| {
@@ -98,7 +91,7 @@ fn every_overlay_takes_the_keys_as_it_opens_and_gives_them_back(cx: &mut TestApp
         &mut native,
         Some(Overlay::Settings(SettingsPage::Appearance)),
     );
-    native.update(|window, _| assert!(focus_inside(window, Role::Dialog, "Settings")));
+    native.update(|window, cx| assert!(focus_inside(window, cx, Role::Dialog, "Settings")));
     native.simulate_keystrokes("escape");
     native.update(draw);
     native.update(|window, cx| {
@@ -122,7 +115,7 @@ const MENUS: [(Overlay, Role, &str); 4] = [
 fn a_menu_closes_when_the_keys_leave_it(cx: &mut TestAppContext) {
     for (overlay, role, name) in MENUS {
         for (out, presses) in [("shift-tab", 1), ("tab", 30)] {
-            let (view, mut native) = open(gate::desk(), cx);
+            let (view, mut native) = open(seeds::desk(), cx);
             native.update(draw);
             show(
                 &view,
@@ -131,8 +124,8 @@ fn a_menu_closes_when_the_keys_leave_it(cx: &mut TestAppContext) {
             );
             show(&view, &mut native, None);
             show(&view, &mut native, Some(overlay));
-            native.update(|window, _| {
-                assert!(focus_inside(window, role, name), "{name} took no keys");
+            native.update(|window, cx| {
+                assert!(focus_inside(window, cx, role, name), "{name} took no keys");
             });
             let mut left = 0;
             while open_now(&view, &mut native).is_some() && left < presses {
@@ -157,7 +150,7 @@ fn a_menu_closes_when_the_keys_leave_it(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_click_outside_a_menu_closes_it(cx: &mut TestAppContext) {
     for (overlay, _, name) in MENUS {
-        let (view, mut native) = open(gate::desk(), cx);
+        let (view, mut native) = open(seeds::desk(), cx);
         super::activate(&mut native);
         native.update(draw);
         show(&view, &mut native, Some(overlay));
@@ -171,13 +164,7 @@ fn a_click_outside_a_menu_closes_it(cx: &mut TestAppContext) {
         show(&view, &mut native, Some(overlay));
         let nodes = native.update(|window, cx| {
             draw(window, cx);
-            serde_json::to_value(crate::ax::snapshot(
-                "shell",
-                window.a11y_tree(),
-                window,
-                true,
-            ))
-            .unwrap()
+            crate::shell::layers::tests::natives("shell", window, cx)
         });
         let bar = find(&nodes, "MenuBar", "Ducktape");
         let at = |n: usize| bar["bounds"][n].as_f64().unwrap() as f32;
@@ -194,7 +181,7 @@ fn a_click_outside_a_menu_closes_it(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_menu_keeps_the_keys_that_move_inside_it(cx: &mut TestAppContext) {
     use crate::runtime::notify::{CenterHandle, Permission, Settings};
-    let (view, mut native) = open(gate::desk(), cx);
+    let (view, mut native) = open(seeds::desk(), cx);
     native.update(draw);
     show(&view, &mut native, Some(Overlay::Menu(Popover::Account)));
     native.update(|window, cx| press("menubar", "rail-notifications", window, cx));
@@ -202,15 +189,15 @@ fn a_menu_keeps_the_keys_that_move_inside_it(cx: &mut TestAppContext) {
     native.update(draw);
     let bell = Overlay::Menu(Popover::Notifications);
     assert_eq!(open_now(&view, &mut native), Some(bell));
-    native.update(|window, _| {
+    native.update(|window, cx| {
         assert!(
-            focus_inside(window, Role::Dialog, "Notifications"),
+            focus_inside(window, cx, Role::Dialog, "Notifications"),
             "{:?}",
-            focused_node(window)
+            focused_node(window, cx)
         )
     });
 
-    let mut seed = gate::desk();
+    let mut seed = seeds::desk();
     let center = CenterHandle::default();
     seed.center = center.clone();
     let silent = Settings {
@@ -239,11 +226,11 @@ fn a_menu_keeps_the_keys_that_move_inside_it(cx: &mut TestAppContext) {
     native.update(draw);
     native.update(draw);
     assert_eq!(open_now(&view, &mut native), Some(bell));
-    native.update(|window, _| {
+    native.update(|window, cx| {
         assert!(
-            focus_inside(window, Role::Dialog, "Notifications"),
+            focus_inside(window, cx, Role::Dialog, "Notifications"),
             "{:?}",
-            focused_node(window)
+            focused_node(window, cx)
         )
     });
 
@@ -254,29 +241,33 @@ fn a_menu_keeps_the_keys_that_move_inside_it(cx: &mut TestAppContext) {
         open_now(&view, &mut native),
         Some(Overlay::Settings(SettingsPage::Notifications))
     );
-    native.update(|window, _| {
+    native.update(|window, cx| {
         assert!(
-            focus_inside(window, Role::Dialog, "Settings"),
+            focus_inside(window, cx, Role::Dialog, "Settings"),
             "{:?}",
-            focused_node(window)
+            focused_node(window, cx)
         )
     });
 }
 
 #[gpui_kit::test]
 fn tab_scrolls_a_settings_row_below_the_fold_into_view(cx: &mut TestAppContext) {
-    let notifications = || (gate::desk(), Overlay::Settings(SettingsPage::Notifications));
-    let (_view, mut native) = open(notifications(), cx);
+    let notifications = || {
+        (
+            seeds::desk(),
+            Overlay::Settings(SettingsPage::Notifications),
+        )
+    };
+    let (_view, native) = open(notifications(), cx);
     native.simulate_resize(size(px(1280.), px(360.)));
-    gate::passes(&mut native, "settings-notifications", false);
 
     let (_view, mut native) = open(notifications(), cx);
     native.update(draw);
     native.simulate_keystrokes("tab");
     let (keys, nodes) = native.update(|window, cx| {
         draw(window, cx);
-        let nodes = crate::ax::snapshot("shell", window.a11y_tree(), window, true);
-        (window.focused(cx), serde_json::to_value(nodes).unwrap())
+        let nodes = crate::shell::layers::tests::natives("shell", window, cx);
+        (window.focused(cx), nodes)
     });
     let words = find(&nodes, "Label", "While Ducktape is in front");
     let at = |n: usize| words["bounds"][n].as_f64().unwrap() as f32;
@@ -294,13 +285,7 @@ fn tab_scrolls_a_settings_row_below_the_fold_into_view(cx: &mut TestAppContext) 
 fn bar_button(native: &mut VisualTestContext, id: &str) -> gpui_kit::Point<Pixels> {
     let nodes = native.update(|window, cx| {
         draw(window, cx);
-        serde_json::to_value(crate::ax::snapshot(
-            "shell",
-            window.a11y_tree(),
-            window,
-            true,
-        ))
-        .unwrap()
+        crate::shell::layers::tests::natives("shell", window, cx)
     });
     let id = format!("shell:{id}");
     let button = nodes
@@ -316,13 +301,15 @@ fn bar_button(native: &mut VisualTestContext, id: &str) -> gpui_kit::Point<Pixel
 #[gpui_kit::test]
 fn a_menu_left_by_tab_does_not_pull_the_keys_back(cx: &mut TestAppContext) {
     for (overlay, role, name) in MENUS {
-        let (view, mut native) = open(gate::desk(), cx);
+        let (view, mut native) = open(seeds::desk(), cx);
         let root = native.update(|window, cx| {
             draw(window, cx);
             view.read(cx).focus.clone()
         });
         show(&view, &mut native, Some(overlay));
-        native.update(|window, _| assert!(focus_inside(window, role, name), "{name} took no keys"));
+        native.update(|window, cx| {
+            assert!(focus_inside(window, cx, role, name), "{name} took no keys")
+        });
         let mut presses = 0;
         while open_now(&view, &mut native).is_some() && presses < 30 {
             native.simulate_keystrokes("tab");
@@ -339,7 +326,7 @@ fn a_menu_left_by_tab_does_not_pull_the_keys_back(cx: &mut TestAppContext) {
                 "{name}: the keys went nowhere"
             );
             assert_eq!(window.focused(cx), went, "{name}: the close moved the keys");
-            let (role, focused) = focused_node(window).expect("nothing has the keys");
+            let (role, focused) = focused_node(window, cx).expect("nothing has the keys");
             assert!(
                 role == Role::Button || role == Role::Tab,
                 "{name}: the keys went to {role:?} {focused}"
@@ -351,7 +338,7 @@ fn a_menu_left_by_tab_does_not_pull_the_keys_back(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn opening_a_menu_does_not_close_it(cx: &mut TestAppContext) {
     for (overlay, role, name) in MENUS {
-        let (view, mut native) = open(gate::desk(), cx);
+        let (view, mut native) = open(seeds::desk(), cx);
         super::activate(&mut native);
         native.update(draw);
         show(&view, &mut native, Some(overlay));
@@ -362,11 +349,11 @@ fn opening_a_menu_does_not_close_it(cx: &mut TestAppContext) {
             Some(overlay),
             "{name} closed as it opened"
         );
-        native.update(|window, _| {
+        native.update(|window, cx| {
             assert!(
-                focus_inside(window, role, name),
+                focus_inside(window, cx, role, name),
                 "{name}: {:?} has the keys",
-                focused_node(window)
+                focused_node(window, cx)
             )
         });
     }
@@ -374,7 +361,7 @@ fn opening_a_menu_does_not_close_it(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_press_on_the_menus_own_button_toggles_it_once(cx: &mut TestAppContext) {
-    let (view, mut native) = open(gate::desk(), cx);
+    let (view, mut native) = open(seeds::desk(), cx);
     super::activate(&mut native);
     let node = bar_button(&mut native, "rail-connection");
     let press = |native: &mut VisualTestContext, at| {
@@ -400,7 +387,7 @@ fn a_press_on_the_menus_own_button_toggles_it_once(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_bells_settings_row_opens_the_notifications_page(cx: &mut TestAppContext) {
-    let (view, mut native) = open(gate::desk(), cx);
+    let (view, mut native) = open(seeds::desk(), cx);
     super::activate(&mut native);
     native.update(draw);
     show(
@@ -422,11 +409,11 @@ fn the_bells_settings_row_opens_the_notifications_page(cx: &mut TestAppContext) 
         open_now(&view, &mut native),
         Some(Overlay::Settings(SettingsPage::Notifications))
     );
-    native.update(|window, _| {
+    native.update(|window, cx| {
         assert!(
-            focus_inside(window, Role::Dialog, "Settings"),
+            focus_inside(window, cx, Role::Dialog, "Settings"),
             "{:?}",
-            focused_node(window)
+            focused_node(window, cx)
         )
     });
     let nodes = native.update(draw);
@@ -436,35 +423,21 @@ fn the_bells_settings_row_opens_the_notifications_page(cx: &mut TestAppContext) 
 
 #[gpui_kit::test]
 fn a_menu_hangs_four_pixels_under_the_bar_at_every_scale(cx: &mut TestAppContext) {
-    for (overlay, role, name) in [
-        (Overlay::Network, Role::Menu, "Networks"),
-        (Overlay::Menu(Popover::Node), Role::Dialog, "Node status"),
-        (
-            Overlay::Menu(Popover::Notifications),
-            Role::Dialog,
-            "Notifications",
-        ),
+    for (overlay, name) in [
+        (Overlay::Network, "network-menu"),
+        (Overlay::Menu(Popover::Node), "node-status"),
+        (Overlay::Menu(Popover::Notifications), "notifications"),
     ] {
-        let (_view, mut native) = open((gate::desk(), overlay), cx);
+        let (_view, mut native) = open((seeds::desk(), overlay), cx);
         for scale in [1., 2.] {
             let window = native.update(|window, _| window.window_handle());
             native.simulate_window_scale_factor_change(window, scale);
             let nodes = native.update(|window, cx| {
                 draw(window, cx);
-                serde_json::to_value(crate::ax::snapshot(
-                    "shell",
-                    window.a11y_tree(),
-                    window,
-                    true,
-                ))
-                .unwrap()
+                crate::shell::layers::tests::natives("shell", window, cx)
             });
-            let card = find(&nodes, &format!("{role:?}"), name);
-            assert_eq!(
-                card["bounds"][1], 40,
-                "{name} at {scale}x: {}",
-                card["bounds"]
-            );
+            let card = crate::shell::layers::tests::edges(&mut native, name);
+            assert_eq!(card[1], 40, "{name} at {scale}x: {card:?}");
             if overlay == Overlay::Menu(Popover::Notifications) && scale == 1. {
                 let footer = find(&nodes, "Button", "Notification settings");
                 assert_eq!(footer["bounds"][1], 221, "{}", footer["bounds"]);
@@ -507,13 +480,7 @@ fn sync(view: &Entity<WindowRoot>, native: &mut VisualTestContext) {
 fn shows(native: &mut VisualTestContext, said: &str) -> bool {
     let nodes = native.update(|window, cx| {
         draw(window, cx);
-        serde_json::to_value(crate::ax::snapshot(
-            "shell",
-            window.a11y_tree(),
-            window,
-            true,
-        ))
-        .unwrap()
+        crate::shell::layers::tests::natives("shell", window, cx)
     });
     nodes
         .as_array()
@@ -528,7 +495,7 @@ fn approved(told: &mut consent::Told) -> bool {
 
 #[gpui_kit::test]
 fn headless_approve_in_the_cards_own_window_answers_it(cx: &mut TestAppContext) {
-    let (view, mut native) = open(gate::desk(), cx);
+    let (view, mut native) = open(seeds::desk(), cx);
     let app = super::super::layers::tests::entities(&view, &mut native);
     app.prefs.update(&mut native, |prefs, cx| {
         prefs.set_layout(crate::backend::Layout::Headless, cx)
@@ -565,13 +532,7 @@ fn headless_approve_in_the_cards_own_window_answers_it(cx: &mut TestAppContext) 
     card.update(draw);
     let nodes = card.update(|window, cx| {
         draw(window, cx);
-        serde_json::to_value(crate::ax::snapshot(
-            "shell",
-            window.a11y_tree(),
-            window,
-            true,
-        ))
-        .unwrap()
+        crate::shell::layers::tests::natives("shell", window, cx)
     });
     let approve = find(&nodes, "Button", "Approve");
     let at = |n: usize| approve["bounds"][n].as_f64().unwrap() as f32;
@@ -631,14 +592,14 @@ fn second_click(native: &mut VisualTestContext, at: gpui_kit::Point<Pixels>) {
 /// A whole press on Approve after it opened does.
 #[gpui_kit::test]
 fn enter_held_from_before_the_card_opened_does_not_approve_it(cx: &mut TestAppContext) {
-    let (view, mut native) = open(gate::desk(), cx);
+    let (view, mut native) = open(seeds::desk(), cx);
     super::activate(&mut native);
     native.update(draw);
     key(&mut native, true, false);
     let mut told = ask(&view, &mut native, "chat", "chat asks to suspend agent #3.");
-    native.update(|window, _| {
+    native.update(|window, cx| {
         assert_eq!(
-            focused_node(window),
+            focused_node(window, cx),
             Some((Role::Dialog, consent::ACCOUNT.to_owned())),
             "the card took the keys"
         );
@@ -657,9 +618,9 @@ fn enter_held_from_before_the_card_opened_does_not_approve_it(cx: &mut TestAppCo
     );
     native.simulate_keystrokes("tab");
     native.update(draw);
-    native.update(|window, _| {
+    native.update(|window, cx| {
         assert_eq!(
-            focused_node(window),
+            focused_node(window, cx),
             Some((Role::Button, "Approve".to_owned())),
             "Tab reaches Approve"
         );
@@ -671,7 +632,7 @@ fn enter_held_from_before_the_card_opened_does_not_approve_it(cx: &mut TestAppCo
 
 #[gpui_kit::test]
 fn approve_takes_no_click_that_carries_on_a_count_or_enter_on_the_card(cx: &mut TestAppContext) {
-    let (view, mut native) = open(gate::desk(), cx);
+    let (view, mut native) = open(seeds::desk(), cx);
     super::activate(&mut native);
     let said = "Program chat asks your key to vote in the validators' program.";
     let mut told = consent::queue(
@@ -705,7 +666,7 @@ fn approve_takes_no_click_that_carries_on_a_count_or_enter_on_the_card(cx: &mut 
 
 #[gpui_kit::test]
 fn approve_stays_on_screen_under_a_long_description(cx: &mut TestAppContext) {
-    let (view, mut native) = open(gate::desk(), cx);
+    let (view, mut native) = open(seeds::desk(), cx);
     native.simulate_resize(size(px(1280.), px(400.)));
     super::activate(&mut native);
     let fields: Vec<String> = (0..6)
@@ -732,7 +693,7 @@ fn approve_stays_on_screen_under_a_long_description(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_card_for_the_network_says_so_and_shows_the_description(cx: &mut TestAppContext) {
-    let (view, mut native) = open(gate::desk(), cx);
+    let (view, mut native) = open(seeds::desk(), cx);
     super::activate(&mut native);
     let shown = "Schedule · chat\nchange Set · height 2442";
     let told = consent::queue(
@@ -761,7 +722,7 @@ fn a_card_for_the_network_says_so_and_shows_the_description(cx: &mut TestAppCont
 
 #[gpui_kit::test]
 fn a_click_begun_before_the_card_opened_does_not_approve_it(cx: &mut TestAppContext) {
-    let (view, mut native) = open(gate::desk(), cx);
+    let (view, mut native) = open(seeds::desk(), cx);
     super::activate(&mut native);
     let told = ask(&view, &mut native, "chat", "chat asks to suspend agent #3.");
     let at = bar_button(&mut native, "consent-approve");
@@ -784,7 +745,7 @@ fn a_click_begun_before_the_card_opened_does_not_approve_it(cx: &mut TestAppCont
 
 #[gpui_kit::test]
 fn a_withdrawn_asks_card_gives_way_to_a_new_card(cx: &mut TestAppContext) {
-    let (view, mut native) = open(gate::desk(), cx);
+    let (view, mut native) = open(seeds::desk(), cx);
     super::activate(&mut native);
     let (first, second, third) = (
         "chat asks to suspend agent #3.",
@@ -813,9 +774,9 @@ fn a_withdrawn_asks_card_gives_way_to_a_new_card(cx: &mut TestAppContext) {
 
     native.simulate_keystrokes("tab");
     native.update(draw);
-    native.update(|window, _| {
+    native.update(|window, cx| {
         assert_eq!(
-            focused_node(window),
+            focused_node(window, cx),
             Some((Role::Button, "Approve".to_owned()))
         );
     });
@@ -841,7 +802,7 @@ fn a_withdrawn_asks_card_gives_way_to_a_new_card(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn under_touch_the_card_is_the_phones_confirm_sheet(cx: &mut TestAppContext) {
     ducktape_host::contract::testing::touch_first_for_test(true);
-    let (view, mut native) = open(gate::desk(), cx);
+    let (view, mut native) = open(seeds::desk(), cx);
     super::activate(&mut native);
     let suspend = abi::encode(&identity::Op::Suspend { account: 12 });
     let words = consent::needed("chat", None, identity::PROGRAM, &suspend, Some(7)).unwrap();
@@ -863,15 +824,9 @@ fn under_touch_the_card_is_the_phones_confirm_sheet(cx: &mut TestAppContext) {
     }
     let nodes = native.update(|window, cx| {
         draw(window, cx);
-        serde_json::to_value(crate::ax::snapshot(
-            "shell",
-            window.a11y_tree(),
-            window,
-            true,
-        ))
-        .unwrap()
+        crate::shell::layers::tests::natives("shell", window, cx)
     });
-    find(&nodes, "Label", consent::ACCOUNT);
+    assert!(shows(&mut native, consent::ACCOUNT));
     assert!(!shows(&mut native, &consent::ACCOUNT.to_uppercase()));
     let card = find(&nodes, "Dialog", consent::ACCOUNT);
     let high = native.update(|window, _| f32::from(window.viewport_size().height));

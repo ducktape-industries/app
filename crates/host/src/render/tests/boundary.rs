@@ -293,7 +293,6 @@ fn a_sent_post_that_lands_in_a_following_list_draws_its_list_again(
     };
     native.update(|window, cx| {
         window.activate_window();
-        window.activate_a11y();
         desk.update(cx, |_, cx| cx.notify());
     });
     for _ in 0..3 {

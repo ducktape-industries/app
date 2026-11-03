@@ -71,7 +71,7 @@ pub(super) fn paint_canvas_commands(
             path.line_to(position(to));
         }
         if let Ok(path) = path.build() {
-            window.paint_path(path, stroke.color);
+            window.paint_path(path, super::gpui_of::hsla(stroke.color));
         }
         if stroke.cap == wire::CanvasLineCap::Round {
             let r = stroke.width / 2.;
@@ -79,7 +79,7 @@ pub(super) fn paint_canvas_commands(
                 window.paint_quad(
                     fill(
                         Bounds::new(position([p[0] - r, p[1] - r]), size(px(2. * r), px(2. * r))),
-                        stroke.color,
+                        super::gpui_of::hsla(stroke.color),
                     )
                     .corner_radii(px(r)),
                 );
@@ -135,8 +135,11 @@ fn quad(command: &wire::CanvasCommand, origin: Point<Pixels>) -> Option<gpui_kit
         bounds.origin - point(px(border / 2.), px(border / 2.)),
         bounds.size + size(px(border), px(border)),
     );
-    let color = background.unwrap_or_default();
-    let border_color = stroke.as_ref().map(|s| s.color).unwrap_or_default();
+    let color = background.map(super::gpui_of::hsla).unwrap_or_default();
+    let border_color = stroke
+        .as_ref()
+        .map(|s| super::gpui_of::hsla(s.color))
+        .unwrap_or_default();
     Some(
         fill(expanded, color)
             .corner_radii(px(radius + border / 2.))
@@ -145,7 +148,7 @@ fn quad(command: &wire::CanvasCommand, origin: Point<Pixels>) -> Option<gpui_kit
     )
 }
 
-fn svg_color(color: Hsla) -> String {
+fn svg_color(color: view_wire::gpui::Hsla) -> String {
     let color = color.to_rgb();
     let (r, g, b, a) = (color.r, color.g, color.b, color.a);
     format!(

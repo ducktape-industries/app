@@ -145,7 +145,9 @@ fn a_modal_bigger_than_its_layer_shrinks_into_it(cx: &mut gpui_kit::TestAppConte
         });
         let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         native.update(crate::render::draw_frame);
-        let mut bounds = |key: &'static str| native.update(|window, _| window.find(key).bounds());
+        let mut bounds = |key: &'static str| {
+            native.update(|window, _| window.find(crate::render::view_id(key)).bounds())
+        };
         for key in ["frame", "header", "room", "picture", "buttons"] {
             let drawn = bounds(key);
             let inside = drawn.left() >= px(23.5)

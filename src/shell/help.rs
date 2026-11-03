@@ -5,7 +5,7 @@
 //! back.
 
 use super::*;
-use crate::a11y::Named as _;
+use crate::a11y::Control as _;
 
 const CHORDED: [(&str, &str); 6] = [
     ("New window", "N"),
@@ -204,15 +204,13 @@ pub(super) fn help_view(
     });
     div()
         .id("help")
-        .role_named_by_id(Role::Document)
-        .aria_label("Help")
+        .control(Role::Document, "Help")
         .size_full()
         .overflow_scroll()
         .child(
             div()
                 .id("help/page")
-                .role_named_by_id(Role::Group)
-                .aria_label(heading)
+                .control(Role::Group, heading)
                 .mx_auto()
                 .w_full()
                 .min_w(px(360.))

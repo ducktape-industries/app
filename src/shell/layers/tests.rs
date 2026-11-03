@@ -106,6 +106,7 @@ fn open_with(
 fn begun(cx: &mut gpui_kit::App) {
     gpui_kit::init(cx);
     keys::bind(cx);
+    ducktape_host::ax::natives::serve(cx);
 }
 
 fn seeded(seed: Seed, cx: &mut gpui_kit::App) -> (Entities, Option<Layout>) {
@@ -144,39 +145,93 @@ fn seeded(seed: Seed, cx: &mut gpui_kit::App) -> (Entities, Option<Layout>) {
     (app, layout)
 }
 
-pub(in crate::shell) fn harness_console(
-    seed: impl Into<Seed>,
-) -> (
-    Entity<WindowRoot>,
-    ducktape_host::ax::Harness<gpui_kit::component::Root>,
-) {
-    let seed = seed.into();
-    let at = Bounds::new(point(px(0.), px(0.)), size(px(WINDOW.0), px(WINDOW.1)));
-    let mut view = None;
-    let harness = ducktape_host::ax::Harness::open_in(begun, |cx| {
-        let (app, layout) = seeded(seed, cx);
-        let key = app.windows.update(cx, |windows, cx| {
-            windows.open(WindowKind::Console, Some(at), None, cx)
-        });
-        if let Some(layout) = layout {
-            let desk = app
-                .windows
-                .read(cx)
-                .own(key)
-                .expect("its window")
-                .desk
-                .clone();
-            desk.update(cx, |desk, cx| {
-                desk.set(layout, cx);
+pub(in crate::shell) fn natives(
+    name: &str,
+    window: &mut gpui_kit::Window,
+    cx: &mut gpui_kit::App,
+) -> serde_json::Value {
+    let here = window.window_handle();
+    let nodes = ducktape_host::ax::natives::drawn(cx)
+        .into_iter()
+        .filter_map(|drawn| {
+            let drawn = drawn.borrow();
+            if drawn.shown.window != here {
+                return None;
+            }
+            let bounds = drawn.shown.bounds;
+            let at = |pixels: gpui_kit::Pixels| f32::from(pixels).round() as i32;
+            let mut node = serde_json::json!({
+                "keys": drawn.holds_keys(window, cx),
+                "id": format!("{name}:{}", drawn.id),
+                "at": drawn.at,
+                "role": drawn.native.role.map(|role| format!("{role:?}")).unwrap_or_default(),
+                "name": drawn.native.label.as_ref().map(ToString::to_string).unwrap_or_default(),
+                "bounds": [at(bounds.left()), at(bounds.top()), at(bounds.right()), at(bounds.bottom())],
             });
-        }
-        let windows = app.windows.read(cx);
-        view = windows.views()[&key].upgrade();
-        windows.handles()[&key]
-            .downcast::<gpui_kit::component::Root>()
-            .expect("the console's root")
+            if let Some(value) = &drawn.native.value {
+                node["value"] = value.clone().into();
+            }
+            Some(node)
+        })
+        .collect();
+    serde_json::Value::Array(nodes)
+}
+
+pub(in crate::shell) fn edges(
+    native: &mut gpui_kit::VisualTestContext,
+    selector: &'static str,
+) -> [i32; 4] {
+    let bounds = native
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is not drawn"));
+    let at = |pixels: gpui_kit::Pixels| f32::from(pixels).round() as i32;
+    [
+        at(bounds.left()),
+        at(bounds.top()),
+        at(bounds.right()),
+        at(bounds.bottom()),
+    ]
+}
+
+pub(in crate::shell) fn holding(
+    window: &mut gpui_kit::Window,
+    cx: &mut gpui_kit::App,
+) -> Option<std::rc::Rc<std::cell::RefCell<ducktape_host::ax::natives::Drawn>>> {
+    let here = window.window_handle();
+    let holding: Vec<_> = ducktape_host::ax::natives::drawn(cx)
+        .into_iter()
+        .filter(|drawn| {
+            let seen = drawn.borrow();
+            seen.shown.window == here && seen.holds_keys(window, cx)
+        })
+        .collect();
+    let inside = |inner: &str, outer: &str| inner.starts_with(&format!("{outer}."));
+    let mut outer = holding.iter().filter(|drawn| {
+        let at = drawn.borrow().at.clone();
+        !holding.iter().any(|other| inside(&at, &other.borrow().at))
     });
-    (view.expect("the console's root lives"), harness)
+    match (outer.next(), outer.next()) {
+        (Some(held), None) => Some(held.clone()),
+        _ => None,
+    }
+}
+
+pub(in crate::shell) fn native(
+    within: Option<&str>,
+    id: &str,
+    window: &gpui_kit::Window,
+    cx: &gpui_kit::App,
+) -> std::rc::Rc<std::cell::RefCell<ducktape_host::ax::natives::Drawn>> {
+    let here = window.window_handle();
+    ducktape_host::ax::natives::drawn(cx)
+        .into_iter()
+        .find(|drawn| {
+            let drawn = drawn.borrow();
+            drawn.shown.window == here
+                && drawn.id == id
+                && within.is_none_or(|within| drawn.at.split('.').any(|at| at == within))
+        })
+        .unwrap_or_else(|| panic!("no control {id} in {within:?}"))
 }
 
 pub(in crate::shell) fn polled(
@@ -314,7 +369,12 @@ pub(in crate::shell) fn popped(
         let (&key, handle) = windows
             .handles()
             .iter()
-            .find(|(candidate, _)| **candidate != console)
+            .find(|(candidate, _)| {
+                **candidate != console
+                    && windows
+                        .own(**candidate)
+                        .is_some_and(|own| matches!(own.kind, WindowKind::View { .. }))
+            })
             .expect("a window of its own opened");
         let view = windows.views()[&key]
             .upgrade()

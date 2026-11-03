@@ -11,7 +11,6 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use ducktape_web::{Leave, Loaded, Network, Page, PageState, Served};
-use gpui_kit::accesskit::Role;
 use gpui_kit::{
     AppContext as _, Context, Entity, IntoElement, Modifiers, ParentElement as _, Point, Render,
     Styled as _, TestAppContext, VisualTestContext, Window, WindowHandle, div, px,
@@ -638,7 +637,7 @@ impl Run {
             .contains(&address)
     }
 
-    fn look(&mut self) {
+    fn look(&mut self, page: &Entity<Page>) {
         if self.refusal.is_some() {
             return;
         }
@@ -646,14 +645,8 @@ impl Run {
             return;
         };
         self.refusal = visual.update(|window, cx| {
-            window.activate_a11y();
             window.draw(cx).clear(cx);
-            window.a11y_tree().and_then(|tree| {
-                tree.nodes
-                    .iter()
-                    .find(|(_, node)| node.role() == Role::Status)
-                    .and_then(|(_, node)| node.label().map(str::to_owned))
-            })
+            page.read(cx).notice()
         });
         if let Some(notice) = &self.refusal {
             println!("live: the page says {notice:?}");
@@ -662,7 +655,7 @@ impl Run {
 
     fn until(&mut self, page: &Entity<Page>, mut done: impl FnMut(&Self) -> bool) {
         loop {
-            self.look();
+            self.look(page);
             let state = self.state(page);
             let told = format!(
                 "url {:?} title {:?} loading {} height {:?}",

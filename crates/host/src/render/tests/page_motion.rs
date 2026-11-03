@@ -81,7 +81,9 @@ fn left(native: &mut gpui_kit::VisualTestContext, key: &str) -> f32 {
     native.update(|window, _| {
         f32::from(
             window
-                .find(named_id(key).to_gpui().unwrap())
+                .find(crate::render::gpui_of::element_id(
+                    &named_id(key).to_gpui().unwrap(),
+                ))
                 .bounds()
                 .left(),
         )
@@ -89,7 +91,13 @@ fn left(native: &mut gpui_kit::VisualTestContext, key: &str) -> f32 {
 }
 
 fn drawn(native: &mut gpui_kit::VisualTestContext, key: &str) -> bool {
-    native.update(|window, _| window.try_find(named_id(key).to_gpui().unwrap()).is_some())
+    native.update(|window, _| {
+        window
+            .try_find(crate::render::gpui_of::element_id(
+                &named_id(key).to_gpui().unwrap(),
+            ))
+            .is_some()
+    })
 }
 
 fn moving(tree: &Entity<ViewTree>, native: &gpui_kit::VisualTestContext) -> bool {

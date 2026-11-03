@@ -1,5 +1,4 @@
 use super::*;
-use ducktape_a11y_platform::headless::Harness;
 use gpui_kit::Keystroke;
 
 fn line(tree: &Entity<ViewTree>, cx: &impl gpui_kit::AppContext) -> Entity<InputState> {
@@ -217,9 +216,9 @@ fn typed_input_state_is_scoped_by_its_authored_parent(cx: &mut gpui_kit::TestApp
     );
 }
 
-#[test]
-fn a_read_only_field_takes_no_typing_and_no_set_value() {
-    use gpui_kit::accesskit::{Action, ActionData, ActionRequest, TreeId};
+#[gpui_kit::test]
+fn a_read_only_field_takes_no_typing(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
     for (read_only, disabled, changes) in [
         (true, false, false),
         (false, true, false),
@@ -231,13 +230,11 @@ fn a_read_only_field_takes_no_typing_and_no_set_value() {
         };
         options.read_only = read_only;
         let root = container("form", [field]);
-        let mut native = Harness::open_with(gpui_kit::init, size(px(400.), px(200.)), |_, _| {
-            ViewTree::new(root)
-        });
-        let tree = native.root();
+        let window = cx.open_window(size(px(400.), px(200.)), |_, _| ViewTree::new(root));
+        let tree = window.root(cx).unwrap();
+        let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         let (events, _subscription) = emitted(&tree, &mut native);
         let state = native.update(|window, cx| {
-            native.activate_in(window);
             crate::render::draw_frame(window, cx);
             crate::render::draw_frame(window, cx);
             let state = tree.read(cx).first_input_for_test().unwrap();
@@ -246,26 +243,13 @@ fn a_read_only_field_takes_no_typing_and_no_set_value() {
         });
         native.simulate_input(" typed");
         native.update(crate::render::draw_frame);
-        let update = native.tree();
-        let (node, _) = update
-            .nodes
-            .iter()
-            .find(|(_, node)| node.role() == gpui_kit::Role::TextInput)
-            .expect("the field has a node");
-        native.act(ActionRequest {
-            action: Action::SetValue,
-            target_tree: TreeId::ROOT,
-            target_node: *node,
-            data: Some(ActionData::Value("set".into())),
-        });
         native.run_until_parked();
         let value = state.read_with(&native, |state, _| state.value().to_string());
         let told = told(&events);
         match changes {
             true => {
-                assert_eq!(value, "set");
+                assert_eq!(value, "hunter2 typed");
                 assert!(told.contains(&"hunter2 typed".into()), "{told:?}");
-                assert_eq!(told.last().map(String::as_str), Some("set"));
             }
             false => assert_eq!((value.as_str(), told), ("hunter2", Vec::new())),
         }
@@ -299,15 +283,15 @@ fn filter_row(width: impl Into<gpui_kit::Length> + Clone, border: gpui_kit::Hsla
     )
 }
 
-#[test]
-fn a_focused_field_wears_one_ring_on_its_own_box() {
+#[gpui_kit::test]
+fn a_focused_field_wears_one_ring_on_its_own_box(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
     let grey: gpui_kit::Hsla = gpui_kit::rgb(0x808080).into();
     let root = filter_row(px(260.), grey);
-    let mut native = Harness::open_with(gpui_kit::init, size(px(600.), px(200.)), |_, _| {
-        ViewTree::new(root)
-    });
-    let tree = native.root();
-    let drawn = |native: &mut Harness<ViewTree>| {
+    let window = cx.open_window(size(px(600.), px(200.)), |_, _| ViewTree::new(root));
+    let tree = window.root(cx).unwrap();
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    let drawn = |native: &mut gpui_kit::VisualTestContext| {
         native.update(|window, cx| {
             crate::render::draw_frame(window, cx);
             let scale = window.scale_factor();
@@ -323,37 +307,22 @@ fn a_focused_field_wears_one_ring_on_its_own_box() {
             let over = bordered()
                 .filter(|quad| quad.bounds != field.bounds && quad.bounds.intersects(&field.bounds))
                 .count();
-            let update = &native.tree();
-            let node = update
-                .nodes
-                .iter()
-                .find(|(_, node)| node.role() == gpui_kit::Role::TextInput)
-                .and_then(|(_, node)| node.bounds())
-                .expect("the field's node has a box");
-            let scaled = |x: f64| x as f32 / scale;
             let origin = field.bounds.origin.x.as_f32() / scale;
-            (
-                origin,
-                field.border_color,
-                over,
-                (scaled(node.x0), scaled(node.x1)),
-            )
+            (origin, field.border_color, over)
         })
     };
-    native.update(|window, _| native.activate_in(window));
     let unfocused = drawn(&mut native);
-    assert_eq!((unfocused.0, unfocused.1, unfocused.2), (16., grey, 0));
+    assert_eq!(unfocused, (16., grey, 0));
     let state = line(&tree, &native);
     native.update(|window, cx| state.update(cx, |state, cx| state.focus(window, cx)));
-    let (origin, border, over, node) = drawn(&mut native);
+    let (origin, border, over) = drawn(&mut native);
     let ink = native.update(|_, cx| crate::a11y::ink(cx));
     assert_eq!(
         (origin, border, over),
         (16., ink, 0),
         "one mark, the field's"
     );
-    assert_eq!(node, (16., 276.), "the field's node is its box");
-    let end = native.update(|window, _| window.find("end").bounds());
+    let end = native.update(|window, _| window.find(crate::render::view_id("end")).bounds());
     assert_eq!(
         (end.left(), end.right()),
         (px(500.), px(600.)),

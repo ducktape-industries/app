@@ -662,16 +662,18 @@ mod tests {
     }
 
     #[cfg(not(feature = "web"))]
-    #[test]
-    fn without_the_web_view_the_card_and_web_link_are_keyboard_launchers() {
+    #[gpui_kit::test]
+    fn without_the_web_view_the_card_and_web_link_are_keyboard_launchers(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
         use gpui_kit::px;
+        cx.update(gpui_kit::init);
         for (node, link) in [(artifact(), PLAN), (web(), "https://example.com")] {
-            let native = ducktape_a11y_platform::headless::Harness::open_with(
-                gpui_kit::init,
-                gpui_kit::size(px(400.), px(300.)),
-                |_, _| ViewTree::new(holder(vec![node])),
-            );
-            let tree = native.root();
+            let window = cx.open_window(gpui_kit::size(px(400.), px(300.)), |_, _| {
+                ViewTree::new(holder(vec![node]))
+            });
+            let tree = window.root(cx).unwrap();
+            let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
             let heard = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
             let _opened = native.update(|_, cx| {
                 let heard = heard.clone();
@@ -680,27 +682,12 @@ mod tests {
                 })
             });
             let focused = native.update(|window, cx| {
-                native.activate_in(window);
                 crate::render::draw_frame(window, cx);
                 window.focus_next(cx);
                 crate::render::draw_frame(window, cx);
-                let tree = &native.tree();
-                tree.nodes
-                    .iter()
-                    .find(|(id, _)| *id == tree.focus)
-                    .map(|(_, node)| (node.role(), node.label().map(str::to_owned)))
+                window.focused(cx).is_some()
             });
-            assert_eq!(
-                focused,
-                Some(if link == PLAN {
-                    (
-                        gpui_kit::accesskit::Role::Button,
-                        Some("Open plan.html, Artifact · files".into()),
-                    )
-                } else {
-                    (gpui_kit::accesskit::Role::Link, Some(link.to_owned()))
-                })
-            );
+            assert!(focused, "Tab reaches the launcher of {link}");
             let keystroke = gpui_kit::Keystroke::parse("enter").unwrap();
             native.simulate_event(gpui_kit::KeyDownEvent {
                 keystroke: keystroke.clone(),

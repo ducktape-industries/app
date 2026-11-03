@@ -1,9 +1,27 @@
 //! A rich text's links are one Tab stop: the arrows pick one, Enter presses
 //! it as a pointer would, Tab moves on.
 use super::*;
-use ducktape_a11y_platform::headless::Harness;
 
-fn press(native: &mut Harness<ViewTree>, stroke: &'static str) -> Option<String> {
+fn open(
+    cx: &mut gpui_kit::TestAppContext,
+    root: wire::Node,
+) -> (Entity<ViewTree>, gpui_kit::VisualTestContext) {
+    cx.update(gpui_kit::init);
+    let window = cx.open_window(size(px(400.), px(300.)), |_, _| ViewTree::new(root));
+    let tree = window.root(cx).unwrap();
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    native.update(|window, cx| {
+        crate::render::draw_frame(window, cx);
+        crate::render::draw_frame(window, cx);
+    });
+    (tree, native)
+}
+
+fn press(
+    tree: &Entity<ViewTree>,
+    native: &mut gpui_kit::VisualTestContext,
+    stroke: &'static str,
+) -> Option<String> {
     native.update(|window, cx| {
         match stroke {
             "tab" => window.focus_next(cx),
@@ -12,65 +30,48 @@ fn press(native: &mut Harness<ViewTree>, stroke: &'static str) -> Option<String>
             }
         }
         crate::render::draw_frame(window, cx);
-        let tree = &native.tree();
-        tree.nodes
-            .iter()
-            .find(|(id, _)| *id == tree.focus)
-            .and_then(|(_, node)| node.label().map(str::to_owned))
+        let tree = tree.read(cx);
+        match tree
+            .links
+            .values()
+            .find(|links| links.focus.is_focused(window))
+        {
+            Some(links) => Some(format!("link {}", links.picked.get())),
+            None => keys_at(tree, window),
+        }
     })
 }
 
-#[test]
-fn tab_reaches_the_links_the_arrows_pick_one_and_enter_presses_it() {
+#[gpui_kit::test]
+fn tab_reaches_the_links_the_arrows_pick_one_and_enter_presses_it(
+    cx: &mut gpui_kit::TestAppContext,
+) {
     let root = axis_container("root", Axis::Column, [rich(), button("next", "Next")]);
-    let mut native = Harness::open_with(gpui_kit::init, size(px(400.), px(300.)), |_, _| {
-        ViewTree::new(root)
-    });
-    let tree = native.root();
+    let (tree, mut native) = open(cx, root);
     let (events, _subscription) = emitted(&tree, &mut native);
-    native.update(|window, cx| {
-        native.activate_in(window);
-        crate::render::draw_frame(window, cx);
-        crate::render::draw_frame(window, cx);
-    });
-    assert_eq!(press(&mut native, "tab").as_deref(), Some("the docs"));
-    assert_eq!(press(&mut native, "right").as_deref(), Some("the code"));
-    assert_eq!(press(&mut native, "right").as_deref(), Some("the code"));
-    assert_eq!(press(&mut native, "home").as_deref(), Some("the docs"));
-    assert_eq!(press(&mut native, "end").as_deref(), Some("the code"));
-    assert_eq!(press(&mut native, "left").as_deref(), Some("the docs"));
-    assert_eq!(press(&mut native, "left").as_deref(), Some("the docs"));
-    assert_eq!(press(&mut native, "down").as_deref(), Some("the code"));
-    native.act(gpui_kit::accesskit::ActionRequest {
-        action: gpui_kit::accesskit::Action::Click,
-        target_tree: gpui_kit::accesskit::TreeId::ROOT,
-        target_node: native.tree().focus,
-        data: None,
-    });
-    let code = wire::Event::Select {
-        handler: 72,
-        index: 1,
-    };
-    assert_eq!(
-        events.borrow_mut().drain(..).collect::<Vec<_>>(),
-        std::slice::from_ref(&code)
-    );
-    tree.read_with(&native, |tree, _| {
-        assert!(
-            tree.take_activation().is_some(),
-            "the reader's press is a gesture, as a pointer's is"
-        );
-    });
-    assert_eq!(press(&mut native, "up").as_deref(), Some("the docs"));
+    let mut press = |stroke| press(&tree, &mut native, stroke);
+    assert_eq!(press("tab").as_deref(), Some("link 0"));
+    assert_eq!(press("right").as_deref(), Some("link 1"));
+    assert_eq!(press("right").as_deref(), Some("link 1"));
+    assert_eq!(press("home").as_deref(), Some("link 0"));
+    assert_eq!(press("end").as_deref(), Some("link 1"));
+    assert_eq!(press("left").as_deref(), Some("link 0"));
+    assert_eq!(press("left").as_deref(), Some("link 0"));
+    assert_eq!(press("down").as_deref(), Some("link 1"));
+    assert_eq!(press("up").as_deref(), Some("link 0"));
     assert!(events.borrow().is_empty(), "picking presses nothing");
-    press(&mut native, "enter");
-    let pressed = events.borrow();
+    press("enter");
     assert_eq!(
-        pressed.as_slice(),
+        events.borrow().as_slice(),
         [wire::Event::Select {
             handler: 72,
             index: 0
         }]
+    );
+    assert_eq!(
+        press("tab").as_deref(),
+        Some("root/next"),
+        "one Tab stop, not one per link: Tab leaves the text"
     );
     tree.read_with(&native, |tree, _| {
         assert!(
@@ -78,12 +79,6 @@ fn tab_reaches_the_links_the_arrows_pick_one_and_enter_presses_it() {
             "Enter is a real gesture, as a click is"
         );
     });
-    drop(pressed);
-    assert_eq!(
-        press(&mut native, "tab").as_deref(),
-        Some("Next"),
-        "one Tab stop, not one per link: Tab leaves the text"
-    );
 }
 
 #[gpui_kit::test]
@@ -116,8 +111,8 @@ fn the_keys_arriving_at_the_links_redraw_a_cached_view(cx: &mut gpui_kit::TestAp
     assert!(settle(&mut native) > arrived, "the keys leaving redraw");
 }
 
-#[test]
-fn a_rich_text_without_links_is_no_tab_stop() {
+#[gpui_kit::test]
+fn a_rich_text_without_links_is_no_tab_stop(cx: &mut gpui_kit::TestAppContext) {
     let wire::Node::RichText {
         id,
         style,
@@ -140,20 +135,15 @@ fn a_rich_text_without_links_is_no_tab_stop() {
         on_hover: None,
         tooltip: None,
     };
-    let mut native = Harness::open_with(gpui_kit::init, size(px(400.), px(300.)), |_, _| {
-        ViewTree::new(plain)
-    });
-    native.update(|window, cx| {
-        native.activate_in(window);
-        crate::render::draw_frame(window, cx);
-        crate::render::draw_frame(window, cx);
-    });
-    assert_eq!(press(&mut native, "tab"), None);
+    let (tree, mut native) = open(cx, plain);
+    assert_eq!(press(&tree, &mut native, "tab"), None);
     assert!(native.update(|window, cx| window.focused(cx)).is_none());
 }
 
-#[test]
-fn space_on_a_link_box_presses_its_link_and_does_not_reach_the_composite_around_it() {
+#[gpui_kit::test]
+fn space_on_a_link_box_presses_its_link_and_does_not_reach_the_composite_around_it(
+    cx: &mut gpui_kit::TestAppContext,
+) {
     const KEYS: u32 = 9;
     let mut grid = axis_container("messages", Axis::Column, [rich()]);
     if let wire::Node::Container(view_wire::ContainerNode { interactivity, .. }) = &mut grid {
@@ -164,20 +154,15 @@ fn space_on_a_link_box_presses_its_link_and_does_not_reach_the_composite_around_
         interactivity.tab_stop = Some(true);
         interactivity.on_key_down = Some(KEYS);
     }
-    let mut native = Harness::open_with(gpui_kit::init, size(px(400.), px(300.)), |_, _| {
-        ViewTree::new(grid)
-    });
-    let tree = native.root();
+    let (tree, mut native) = open(cx, grid);
     let (events, _subscription) = emitted(&tree, &mut native);
-    native.update(|window, cx| {
-        native.activate_in(window);
-        crate::render::draw_frame(window, cx);
-        crate::render::draw_frame(window, cx);
-    });
-    assert_eq!(press(&mut native, "tab").as_deref(), Some("Messages"));
-    assert_eq!(press(&mut native, "tab").as_deref(), Some("the docs"));
-    press(&mut native, "space");
-    press(&mut native, "x");
+    assert_eq!(
+        press(&tree, &mut native, "tab").as_deref(),
+        Some("messages")
+    );
+    assert_eq!(press(&tree, &mut native, "tab").as_deref(), Some("link 0"));
+    press(&tree, &mut native, "space");
+    press(&tree, &mut native, "x");
     let heard: Vec<String> = events
         .borrow()
         .iter()

@@ -316,7 +316,7 @@ impl ViewTree {
 fn pressed(node: &wire::Node, press: &str) -> Result<wire::Event, String> {
     let keyboard = || wire::click::Click::Keyboard {
         button: wire::click::KeyboardButton::Enter,
-        bounds: Bounds::default(),
+        bounds: view_wire::gpui::Bounds::default(),
     };
     let interactivity = node.interactivity();
     let route = match (press, node) {

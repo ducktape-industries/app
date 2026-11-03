@@ -34,7 +34,7 @@ pub(super) struct SheetState {
 
 pub(super) struct Leaving {
     node: wire::Node,
-    styles: wire::Styles,
+    styles: super::DrawnStyles,
     pub(super) path: AuthoredPath,
     height: Pixels,
     tween: Tween,
@@ -48,7 +48,7 @@ impl SheetState {
     pub(super) fn leave(
         &self,
         node: &wire::Node,
-        styles: &wire::Styles,
+        styles: &super::DrawnStyles,
         path: &AuthoredPath,
         cx: &App,
     ) -> Option<Leaving> {

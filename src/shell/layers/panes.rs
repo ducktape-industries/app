@@ -535,13 +535,20 @@ impl PaneView {
             && layout
                 .held
                 .is_some_and(|held| held.instance == pane.instance);
-        let body = div()
-            .id(SharedString::from(format!("pane/{index}")))
-            .flex()
-            .flex_col()
-            .bg(ink.bg)
-            .overflow_hidden()
-            .role_named_by_id(Role::Group);
+        let body = crate::a11y::inspected(
+            div()
+                .id(SharedString::from(format!("pane/{index}")))
+                .debug_selector(move || format!("pane/{index}"))
+                .flex()
+                .flex_col()
+                .bg(ink.bg)
+                .overflow_hidden()
+                .role_named_by_id(Role::Group),
+            || crate::a11y::Native {
+                role: Some(Role::Group),
+                ..Default::default()
+            },
+        );
         match pane.frame.filter(|_| on_desk) {
             None => body.size_full().children(contents).into_any_element(),
             Some(_) if filled => body
@@ -623,11 +630,13 @@ impl Render for PaneView {
             .keys_fallback()
             .on(div()
                 .id(SharedString::from(format!("pane/{index}/view")))
-                .role_named_by_id(Role::Group)
-                .aria_label(match &pane.title {
-                    Some(title) => format!("{}, {title}", panes::label(&rail, pane.program)),
-                    None => panes::label(&rail, pane.program),
-                })
+                .control(
+                    Role::Group,
+                    match &pane.title {
+                        Some(title) => format!("{}, {title}", panes::label(&rail, pane.program)),
+                        None => panes::label(&rail, pane.program),
+                    },
+                )
                 .when(self.kind == WindowKind::Console, |view| {
                     view.aria_keyshortcuts(chord_label(&(index + 1).to_string()))
                 })
@@ -640,7 +649,8 @@ impl Render for PaneView {
                         }))
                         .child(
                             crate::a11y::live(
-                                div().id("hold-say").role_named_by_id(Role::Status),
+                                div().id("hold-say"),
+                                Role::Status,
                                 accesskit::Live::Polite,
                                 pane_hold::hold_words(&rail, pane.program),
                             )
@@ -1044,9 +1054,8 @@ impl Strip {
 
 fn bar(id: String, announced: String, ink: &super::super::ink::Ink) -> Stateful<Div> {
     crate::a11y::live(
-        div()
-            .id(SharedString::from(id))
-            .role_named_by_id(Role::Group),
+        div().id(SharedString::from(id)),
+        Role::Group,
         accesskit::Live::Polite,
         announced,
     )

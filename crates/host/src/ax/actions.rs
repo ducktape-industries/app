@@ -201,23 +201,6 @@ pub(super) fn current(
     snapshot(name, Some(&tree), window, bounds)
 }
 
-#[cfg(test)]
-pub(super) fn drawn(
-    name: &str,
-    window: &mut Window,
-    cx: &mut App,
-    a11y: &WindowA11y,
-    bounds: bool,
-    seen: &mut Seen,
-) -> Vec<AxNode> {
-    if !window.is_a11y_active() {
-        a11y.activate();
-        window.refresh();
-    }
-    window.draw(cx).clear(cx);
-    current(name, window, a11y, bounds, seen)
-}
-
 pub(super) fn perform(a11y: &WindowA11y, node: NodeId, action: &str, value: &str) -> bool {
     let request = |action, data| ActionRequest {
         action,
@@ -256,6 +239,3 @@ pub(super) fn type_text(window: &mut Window, cx: &mut App, text: &str) {
         );
     }
 }
-
-#[cfg(test)]
-mod tests;

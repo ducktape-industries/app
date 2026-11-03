@@ -54,16 +54,22 @@ fn bounds_of(app: &Entities, key: WindowKey, cx: &mut TestAppContext) -> Bounds<
         .unwrap()
 }
 
-fn place(app: &Entities, key: WindowKey, to: Bounds<Pixels>, cx: &mut TestAppContext) {
+fn place(
+    app: &Entities,
+    key: WindowKey,
+    to: gpui_kit::Size<Pixels>,
+    cx: &mut TestAppContext,
+) -> Bounds<Pixels> {
     let handle = handle(app, key, cx);
     cx.update(|cx| {
         handle.update(cx, |_, window, cx| {
-            window.set_bounds(to);
+            window.resize(to);
             window.bounds_changed(cx);
         })
     })
     .unwrap();
     cx.run_until_parked();
+    bounds_of(app, key, cx)
 }
 
 fn close(app: &Entities, key: WindowKey, cx: &mut TestAppContext) {
@@ -147,9 +153,8 @@ fn a_restart_opens_the_windows_it_quit_with(cx_a: &mut TestAppContext, cx_b: &mu
         .expect("a window of its own");
     cx_a.run_until_parked();
     desk.update(cx_a, |desk, cx| desk.focus(0, cx));
-    let (console_at, popped_at) = (at(60., 40., 1200., 780.), at(980., 200., 600., 500.));
-    place(&before, console, console_at, cx_a);
-    place(&before, popped, popped_at, cx_a);
+    let console_at = place(&before, console, at(0., 0., 1200., 780.).size, cx_a);
+    let popped_at = place(&before, popped, at(0., 0., 600., 500.).size, cx_a);
     before
         .windows
         .update(cx_a, |windows, cx| windows.set_on_top(popped, true, cx));
@@ -269,12 +274,15 @@ fn a_window_kept_under_its_minimum_reopens_at_it(
         desk.resize(DESK, cx);
         desk.seed("chat", cx);
     });
-    place(&before, console, at(60., 40., 1280., 230.), cx_a);
+    let placed = place(&before, console, at(0., 0., 1280., 230.).size, cx_a);
     before.windows.update(cx_a, |windows, cx| windows.quit(cx));
     close(&before, console, cx_a);
 
     let (after, console) = launched(SHORT, cx_b);
-    assert_eq!(bounds_of(&after, console, cx_b), at(60., 40., 1280., 480.));
+    assert_eq!(
+        bounds_of(&after, console, cx_b),
+        Bounds::new(placed.origin, at(0., 0., 1280., 480.).size)
+    );
 }
 
 #[gpui_kit::test]

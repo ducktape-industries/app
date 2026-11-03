@@ -122,7 +122,7 @@ fn answer_bytes(view: &mut View, frame: &[u8]) {
 /// the view; the host never draws it with a style of its own choosing.
 #[test]
 fn the_host_holds_a_trees_styles_and_refuses_a_style_it_does_not_hold() {
-    use gpui_kit::Styled as _;
+    use view_wire::gpui::Styled as _;
     let boxed = |style: u32| {
         wire::Node::Container(view_wire::ContainerNode {
             id: None,
@@ -131,8 +131,8 @@ fn the_host_holds_a_trees_styles_and_refuses_a_style_it_does_not_hold() {
             children: Vec::new(),
         })
     };
-    let wide = wire::Style::new(gpui_kit::div().w_full().style());
-    let tall = wire::Style::new(gpui_kit::div().h_full().style());
+    let wide = wire::Style::new(&view_wire::gpui::StyleRefinement::default().w_full());
+    let tall = wire::Style::new(&view_wire::gpui::StyleRefinement::default().h_full());
     let whole = |style: u32| wire::Frame {
         root: Some(boxed(style)),
         styles: vec![wide.clone()],
@@ -155,7 +155,10 @@ fn the_host_holds_a_trees_styles_and_refuses_a_style_it_does_not_hold() {
     assert_eq!(view.frame.root, Some(boxed(1)));
     assert_eq!(
         view.styles[wire::StyleId(1)].size.height,
-        gpui_kit::div().h_full().style().size.height,
+        view_wire::gpui::StyleRefinement::default()
+            .h_full()
+            .size
+            .height,
         "the patch's node names the entry the patch brought"
     );
 

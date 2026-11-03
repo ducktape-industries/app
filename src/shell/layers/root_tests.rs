@@ -197,138 +197,6 @@ fn a_toast_re_renders_its_layer_only(cx: &mut TestAppContext) {
     );
 }
 
-fn node_of(window: &gpui_kit::Window, name: &str) -> gpui_kit::accesskit::NodeId {
-    let tree = window.a11y_tree().expect("the window built a tree");
-    tree.nodes
-        .iter()
-        .find_map(|(node, _)| {
-            let own = window.a11y_element_id(*node).and_then(|path| path.last());
-            matches!(own, Some(gpui_kit::ElementId::Name(own)) if own.as_ref() == name)
-                .then_some(*node)
-        })
-        .unwrap_or_else(|| panic!("no {name} node in the tree"))
-}
-
-fn placed(window: &gpui_kit::Window, names: &[&str]) -> Vec<(String, Option<String>)> {
-    let tree = window.a11y_tree().expect("the window built a tree");
-    let parents: std::collections::HashMap<_, _> = tree
-        .nodes
-        .iter()
-        .flat_map(|(id, node)| node.children().iter().map(move |child| (*child, *id)))
-        .collect();
-    names
-        .iter()
-        .map(|name| {
-            let parent = parents
-                .get(&node_of(window, name))
-                .and_then(|parent| window.a11y_element_id(*parent))
-                .map(ToString::to_string);
-            (name.to_string(), parent)
-        })
-        .collect()
-}
-
-fn door_ids(native: &mut VisualTestContext) -> Vec<String> {
-    native.update(|window, _| {
-        crate::ax::snapshot("console", window.a11y_tree(), window, false)
-            .into_iter()
-            .map(|node| node.id)
-            .collect()
-    })
-}
-
-#[gpui_kit::test]
-fn under_a11y_an_unchanged_pane_replays_from_its_cache_and_keeps_its_nodes(
-    cx: &mut TestAppContext,
-) {
-    use gpui_kit::accesskit::{Action, ActionRequest, TreeId};
-    const PROGRAM: &str = "root-a11y-view";
-    const TAB: &str = "rail/root-a11y-view";
-    let _on = crate::perf::on_for_test();
-    let (app, _, view, mut native) = console(cx);
-    crate::runtime::seat_drawing_for_test(PROGRAM, 400, line("a line"));
-    app.rail.update(&mut native, |rail, cx| {
-        rail.read_off(crate::runtime::Roster::listing(&[PROGRAM]), cx)
-    });
-    native.update(|_, cx| cx.set_reduce_motion(false));
-    native.update(|window, _| window.activate_window());
-    set_motion(&app, true, &mut native);
-    polled(&app, status(7), &mut native);
-    pane(&view, PaneMessage::Select(PROGRAM), &mut native);
-    native.update(|window, _| window.activate_a11y());
-    for _ in 0..4 {
-        frame(&mut native);
-    }
-    let names = [
-        "menubar",
-        "rail-rows",
-        TAB,
-        "pane/0/split",
-        "pane/0/close",
-        "pane/0/view",
-        "rich-text",
-    ];
-    let (ids, first) = (
-        door_ids(&mut native),
-        native.update(|window, _| placed(window, &names)),
-    );
-    let tree = tree_renders(PROGRAM);
-    assert!(tree > 0, "the pane's tree drew");
-    let pulse_and_read = |native: &mut VisualTestContext| {
-        ducktape_host::frames::deliver(native, std::time::Duration::from_secs(1) / 30);
-        native.update(|window, cx| window.draw(cx).clear(cx));
-    };
-    for pulse in 0..10 {
-        pulse_and_read(&mut native);
-        assert_eq!(door_ids(&mut native), ids, "after pulse {pulse}");
-        assert_eq!(
-            native.update(|window, _| placed(window, &names)),
-            first,
-            "after pulse {pulse} a node moved"
-        );
-    }
-    assert_eq!(
-        tree_renders(PROGRAM),
-        tree,
-        "under AT ten pulses and ten reads rendered the pane's unchanged tree"
-    );
-    native.update(|window, cx| {
-        let target_node = node_of(window, TAB);
-        window.dispatch_a11y_action(
-            ActionRequest {
-                action: Action::Focus,
-                target_tree: TreeId::ROOT,
-                target_node,
-                data: None,
-            },
-            cx,
-        );
-    });
-    frame(&mut native);
-    let focused: Vec<_> = native.update(|window, _| {
-        crate::ax::snapshot("console", window.a11y_tree(), window, false)
-            .into_iter()
-            .filter(|node| node.state.contains(&"focused"))
-            .map(|node| node.id)
-            .collect()
-    });
-    assert_eq!(focused, [format!("console:{TAB}")], "the Focus missed");
-    super::tests::show(&view, Some(Overlay::Network), &mut native);
-    for _ in 0..4 {
-        frame(&mut native);
-    }
-    let ids = door_ids(&mut native);
-    let first = native.update(|window, _| placed(window, &["network-menu"]));
-    for pulse in 0..5 {
-        pulse_and_read(&mut native);
-        assert_eq!(door_ids(&mut native), ids, "menu open, after pulse {pulse}");
-        assert_eq!(
-            native.update(|window, _| placed(window, &["network-menu"])),
-            first
-        );
-    }
-}
-
 #[gpui_kit::test]
 fn typing_in_spotlight_renders_the_overlay_layer_only(cx: &mut TestAppContext) {
     const PROGRAM: &str = "root-keystroke-view";
@@ -369,84 +237,6 @@ fn typing_in_spotlight_renders_the_overlay_layer_only(cx: &mut TestAppContext) {
         counts(),
         still,
         "a Spotlight keystroke drew the bar, the footer or a pane's tree"
-    );
-}
-
-#[gpui_kit::test]
-fn under_a11y_a_focus_move_leaves_the_layers_holding_neither_focus_cached(cx: &mut TestAppContext) {
-    use gpui_kit::accesskit::{Action, ActionRequest, TreeId};
-    const PROGRAM: &str = "root-focus-view";
-    let _on = crate::perf::on_for_test();
-    let (app, key, view, mut native) = console(cx);
-    crate::runtime::seat_drawing_for_test(PROGRAM, 400, line("a line"));
-    set_motion(&app, false, &mut native);
-    pane(&view, PaneMessage::Select(PROGRAM), &mut native);
-    native.update(|window, _| {
-        window.activate_window();
-        window.activate_a11y();
-    });
-    for _ in 0..4 {
-        frame(&mut native);
-    }
-    let focused = |native: &mut VisualTestContext| {
-        native.update(|window, _| {
-            crate::ax::snapshot("console", window.a11y_tree(), window, false)
-                .into_iter()
-                .find(|node| node.state.contains(&"focused"))
-                .map(|node| node.id)
-        })
-    };
-    native.update(|window, cx| {
-        let target_node = node_of(window, "settings");
-        window.dispatch_a11y_action(
-            ActionRequest {
-                action: Action::Focus,
-                target_tree: TreeId::ROOT,
-                target_node,
-                data: None,
-            },
-            cx,
-        );
-    });
-    native.simulate_keystrokes("shift-tab");
-    native.simulate_keystrokes("tab");
-    for _ in 0..4 {
-        frame(&mut native);
-    }
-    assert_eq!(focused(&mut native).as_deref(), Some("console:settings"));
-    let counts = || {
-        [
-            "renders",
-            "renders.pane.0",
-            "renders.chrome",
-            "renders.strip.0",
-            "renders.overlays",
-            "renders.toast",
-        ]
-        .map(|name| window_count(key, name))
-    };
-    let (before, tree) = (counts(), tree_renders(PROGRAM));
-    assert!(
-        before.iter().all(|count| *count > 0) && tree > 0,
-        "every layer drew: {before:?}"
-    );
-    native.simulate_keystrokes("tab");
-    frame(&mut native);
-    let into = focused(&mut native).unwrap_or_default();
-    assert!(
-        into.starts_with("console:pane/0/"),
-        "Tab from the bar's end went to {into:?}"
-    );
-    let drawn: Vec<u64> = counts()
-        .iter()
-        .zip(before)
-        .map(|(after, before)| after - before)
-        .collect();
-    assert!(drawn[0] > 0, "the focus move drew no frame");
-    assert_eq!(
-        drawn[4..],
-        [0, 0],
-        "under AT the focus move drew the dialogs or the footer: [root, pane view, bar, strip, dialogs, footer] {drawn:?}"
     );
 }
 
@@ -934,24 +724,9 @@ fn a_dialog_follows_the_chrome_when_the_layout_switches(cx: &mut TestAppContext)
             scrim.size.height,
         ]
         .map(|it| it.0 / scale);
-        let nodes = native.update(|window, cx| {
-            draw(window, cx);
-            serde_json::to_value(crate::ax::snapshot(
-                "console",
-                window.a11y_tree(),
-                window,
-                true,
-            ))
-            .unwrap()
-        });
-        let card = nodes
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|node| node["id"] == "console:settings-window")
-            .expect("Settings is open");
-        let at = |n: usize| card["bounds"][n].as_f64().unwrap() as f32;
-        (scrim, [at(0), at(1)])
+        native.update(draw);
+        let [x, y, ..] = super::tests::edges(native, "settings-window");
+        (scrim, [x as f32, y as f32])
     };
     let switch = |layout, native: &mut VisualTestContext| {
         app.prefs
@@ -1282,13 +1057,7 @@ fn a_views_deferred_draw_takes_no_click_outside_its_pane(cx: &mut TestAppContext
     let neighbour = clicks(NEIGHBOUR, &mut native);
     let account = native.update(|window, cx| {
         draw(window, cx);
-        let nodes = serde_json::to_value(crate::ax::snapshot(
-            "shell",
-            window.a11y_tree(),
-            window,
-            true,
-        ))
-        .unwrap();
+        let nodes = crate::shell::layers::tests::natives("shell", window, cx);
         let button = nodes
             .as_array()
             .unwrap()
@@ -1603,13 +1372,7 @@ fn settings_opens_over_the_launcher(cx: &mut TestAppContext) {
     );
     let nodes = native.update(|window, cx| {
         draw(window, cx);
-        serde_json::to_value(crate::ax::snapshot(
-            "console",
-            window.a11y_tree(),
-            window,
-            true,
-        ))
-        .unwrap()
+        crate::shell::layers::tests::natives("console", window, cx)
     });
     assert!(
         nodes

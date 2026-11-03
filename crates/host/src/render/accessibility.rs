@@ -415,7 +415,7 @@ impl ViewTree {
                     this.activate();
                     cx.emit(wire::Event::Click {
                         handler,
-                        event: (&click).into(),
+                        event: (&super::gpui_of::view::click(&click)).into(),
                     });
                 });
             });
@@ -437,7 +437,7 @@ impl ViewTree {
                     this.activate_holding(window.modifiers());
                     cx.emit(wire::Event::Click {
                         handler,
-                        event: event.into(),
+                        event: (&super::gpui_of::view::click(event)).into(),
                     });
                     if consumes {
                         gpui_kit::base::TextSelection::end(window, cx);

@@ -5,8 +5,8 @@
 use super::shown::{Shown, Views};
 use crate::a11y::Native;
 use gpui_kit::{
-    App, Bounds, Global, IntoElement, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels,
-    PlatformInput, Styled as _, Window, canvas,
+    App, Bounds, FocusHandle, Global, IntoElement, Modifiers, MouseButton, MouseDownEvent,
+    MouseUpEvent, Pixels, PlatformInput, Styled as _, Window, canvas,
 };
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
@@ -32,10 +32,18 @@ pub struct Drawn {
     pub at: String,
     pub native: Native,
     pub shown: Shown,
+    probe: FocusHandle,
     order: u64,
 }
 
 impl Drawn {
+    pub fn holds_keys(&self, window: &Window, cx: &mut App) -> bool {
+        match &self.native.focus {
+            Some(focus) => focus.contains_focused(window, cx),
+            None => self.probe.within_focused(window, cx),
+        }
+    }
+
     /// What `press` can do to it: a pointer's `click` on any, `type` on a
     /// field.
     pub fn presses(&self) -> Vec<&'static str> {
@@ -53,8 +61,6 @@ pub fn serve(cx: &mut App) {
     cx.refresh_windows();
 }
 
-/// The element that records `native` for the element it is a child of: no
-/// node and no paint of its own, laid over its parent.
 pub fn mark(native: Native) -> impl IntoElement {
     canvas(
         move |bounds, window, cx| record(native, bounds, window, cx),
@@ -64,12 +70,37 @@ pub fn mark(native: Native) -> impl IntoElement {
     .inset_0()
 }
 
-fn record(native: Native, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+pub fn mask() -> impl IntoElement {
+    canvas(
+        move |bounds, window, cx| {
+            let native = Native {
+                private: true,
+                ..Default::default()
+            };
+            record_as("masked", native, bounds, window, cx)
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
+}
+
+pub(crate) fn record(native: Native, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+    record_as("inspected", native, bounds, window, cx)
+}
+
+fn record_as(
+    name: &'static str,
+    native: Native,
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     if !cx.has_global::<Natives>() {
         return;
     }
     let shown = Shown::new(bounds, window);
-    window.with_global_id("inspected".into(), |global, window| {
+    window.with_global_id(name.into(), |global, window| {
         let path = &global[..global.len().saturating_sub(1)];
         let id = path.last().map(ToString::to_string).unwrap_or_default();
         let at = path
@@ -77,7 +108,12 @@ fn record(native: Native, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut 
             .map(ToString::to_string)
             .collect::<Vec<_>>()
             .join(".");
-        window.with_element_state::<Rc<RefCell<Drawn>>, _>(global, |kept, _| {
+        window.with_element_state::<Rc<RefCell<Drawn>>, _>(global, |kept, window| {
+            let probe = match &kept {
+                Some(kept) => kept.borrow().probe.clone(),
+                None => cx.focus_handle(),
+            };
+            window.set_focus_handle(&probe, cx);
             let natives = cx.global_mut::<Natives>();
             natives.order += 1;
             let drawn = Drawn {
@@ -85,6 +121,7 @@ fn record(native: Native, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut 
                 at,
                 native,
                 shown,
+                probe,
                 order: natives.order,
             };
             let kept = match kept {
@@ -99,6 +136,20 @@ fn record(native: Native, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut 
                     kept
                 }
             };
+            if kept.borrow().native.private {
+                let at = kept.borrow().at.clone();
+                for other in natives.drawn.iter().filter_map(Weak::upgrade) {
+                    let elsewhere = Rc::ptr_eq(&other, &kept) || other.borrow().at != at;
+                    if elsewhere {
+                        continue;
+                    }
+                    let mut other = other.borrow_mut();
+                    let label = other.native.label.take();
+                    other.native.label = label.map(|_| gpui_kit::SharedString::from("•••"));
+                    let value = other.native.value.take();
+                    other.native.value = value.map(|_| "•••".to_owned());
+                }
+            }
             ((), kept)
         })
     })
@@ -112,6 +163,16 @@ pub fn drawn(cx: &App) -> Vec<Rc<RefCell<Drawn>>> {
     };
     let mut drawn: Vec<_> = natives.drawn.iter().filter_map(Weak::upgrade).collect();
     drawn.sort_by_key(|drawn| drawn.borrow().order);
+    let masks: Vec<String> = drawn
+        .iter()
+        .map(|drawn| drawn.borrow())
+        .filter(|drawn| drawn.native.private)
+        .map(|drawn| format!("{}.", drawn.at))
+        .collect();
+    drawn.retain(|drawn| {
+        let drawn = drawn.borrow();
+        !drawn.native.private && !masks.iter().any(|mask| drawn.at.starts_with(mask))
+    });
     drawn
 }
 

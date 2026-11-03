@@ -1081,17 +1081,6 @@ fn search_keeps_the_console_on_top(cx: &mut TestAppContext) {
     use crate::shell::layers::tests::{run_spot, show};
     let (app, console, view, mut native) = crate::shell::panes_tests::console(cx);
     show(&view, Some(Overlay::Spotlight), &mut native);
-    let nodes = native.update(crate::shell::panes_tests::draw);
-    let row = nodes
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|node| node["role"] == "ListBoxOption" && node["name"] == "Keep on top")
-        .unwrap_or_else(|| panic!("no Keep on top row: {nodes}"));
-    assert_eq!(
-        row["keyboard_shortcut"],
-        crate::shell::chord_label("⇧T").as_str()
-    );
     told_above();
     run_spot(&view, Spot::KeepOnTop, &mut native);
     native.run_until_parked();
@@ -1331,8 +1320,10 @@ fn closing_a_float_puts_its_pane_back_and_the_next_opens_there(cx: &mut TestAppC
         .windows
         .read_with(&native, |windows, _| windows.handles()[&floated]);
     let mut window = VisualTestContext::from_window(handle, &native);
-    let moved = Bounds::new(point(px(40.), px(60.)), size(px(400.), px(282.)));
-    window.update(|window, _| window.set_bounds(moved));
+    let moved = window.update(|window, _| {
+        window.resize(size(px(400.), px(282.)));
+        window.bounds()
+    });
     window.run_until_parked();
     assert!(window.simulate_close(), "the window closes");
     turn(&app, &mut native);

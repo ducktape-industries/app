@@ -3,6 +3,7 @@
 
 use super::super::super::ink::*;
 use super::{OverlayLayer, dialog_fit, scrim};
+use crate::a11y::Control as _;
 use crate::a11y::Named as _;
 use crate::runtime::consent;
 use crate::shell::entities::Overlay;
@@ -67,25 +68,29 @@ impl OverlayLayer {
         );
         let said = SharedString::from(words.said);
         let id = words.id;
-        let instruction = sans(400, 13.)
-            .id("consent-instruction")
-            .role_named_by_id(Role::Label)
-            .aria_value(said.clone())
-            .line_height(px(13. * 1.55))
-            .text_color(ink.muted)
-            .child(
-                StyledText::new(said)
-                    .with_highlights(id.clone().map(|id| (id, HighlightStyle::default())))
-                    .with_font_family_overrides(
-                        id.map(|id| (id, SharedString::from(crate::shell::theme::FAMILY_MONO))),
-                    ),
-            );
+        let instruction = crate::a11y::inspected(sans(400, 13.).id("consent-instruction"), || {
+            crate::a11y::Native {
+                role: Some(Role::Label),
+                label: Some(said.clone()),
+                ..Default::default()
+            }
+        })
+        .role_named_by_id(Role::Label)
+        .aria_value(said.clone())
+        .line_height(px(13. * 1.55))
+        .text_color(ink.muted)
+        .child(
+            StyledText::new(said)
+                .with_highlights(id.clone().map(|id| (id, HighlightStyle::default())))
+                .with_font_family_overrides(
+                    id.map(|id| (id, SharedString::from(crate::shell::theme::FAMILY_MONO))),
+                ),
+        );
         let described = words.described;
         let shown = words.shown.map(|shown| {
             let label = mono(400, if described { 12. } else { 28. })
                 .id("consent-shown")
-                .role_named_by_id(Role::Label)
-                .aria_label(shown.clone());
+                .control(Role::Label, shown.clone());
             let label = match described {
                 true => label
                     .line_height(px(12. * 1.5))
@@ -161,7 +166,6 @@ impl OverlayLayer {
         window: &Window,
         cx: &App,
     ) -> AnyElement {
-        use crate::a11y::Control as _;
         use gpui_kit::component::FocusTrapElement as _;
         let dark = self.prefs.read(cx).get().dark();
         let palette = ducktape_host::theme::chosen(cx).palette(dark);

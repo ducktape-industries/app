@@ -43,7 +43,7 @@ fn restyle(list: &mut wire::Node, edit: impl FnOnce(&mut gpui_kit::StyleRefineme
     let wire::Node::UniformList { style, .. } = list else {
         unreachable!()
     };
-    let mut edited = test_styles()[*style].clone();
+    let mut edited = crate::render::gpui_of::style(&test_styles()[*style]);
     edit(&mut edited);
     *style = crate::render::test_style(edited);
 }
@@ -220,8 +220,8 @@ fn uniform_list_click_uses_native_identity_and_records_user_activation(
     native.update(crate::render::draw_frame);
     native.update(|window, cx| {
         window
-            .within("uniform-click")
-            .click("uniform-click/row:0", cx)
+            .within(crate::render::view_id("uniform-click"))
+            .click(crate::render::view_id("uniform-click/row:0"), cx)
     });
 
     assert!(events.borrow().iter().any(|event| matches!(
@@ -259,8 +259,8 @@ fn a_row_that_names_no_width_spans_the_list(cx: &mut gpui_kit::TestAppContext) {
     native.run_until_parked();
     let row = native.update(|window, _| {
         window
-            .within("uniform-span")
-            .find("uniform-span/row:0")
+            .within(crate::render::view_id("uniform-span"))
+            .find(crate::render::view_id("uniform-span/row:0"))
             .bounds()
     });
     assert_eq!(row.left(), px(0.));
@@ -405,8 +405,12 @@ fn a_uniform_list_ends_where_the_bars_gutter_begins(cx: &mut gpui_kit::TestAppCo
             [(0., gutter)],
             "{count} rows: the list's box ends where the gutter begins"
         );
-        let row =
-            native.update(|window, _| window.within("uniform").find("uniform/row:0").bounds());
+        let row = native.update(|window, _| {
+            window
+                .within(crate::render::view_id("uniform"))
+                .find(crate::render::view_id("uniform/row:0"))
+                .bounds()
+        });
         assert_eq!(
             row.right(),
             px(gutter),
@@ -526,7 +530,13 @@ fn each_of_two_lists_side_by_side_drags_its_own_bar(cx: &mut gpui_kit::TestAppCo
         crate::render::draw_frame(window, cx);
     });
     native.run_until_parked();
-    let rows_end = native.update(|window, _| window.within("b").find("b/row:0").bounds().right());
+    let rows_end = native.update(|window, _| {
+        window
+            .within(crate::render::view_id("b"))
+            .find(crate::render::view_id("b/row:0"))
+            .bounds()
+            .right()
+    });
     let x = rows_end + px(8.);
     native.simulate_mouse_move(point(x, px(12.)), None, Default::default());
     native.simulate_mouse_down(

@@ -37,8 +37,8 @@ fn reparsed_and_extended_styles_are_not_changed_data() {
     let styles = |width| {
         let mut styles = wire::Styles::default();
         styles
-            .extend(vec![wire::Style::new(
-                &gpui_kit::StyleRefinement::default().w(px(width)),
+            .extend(vec![crate::render::wire_style(
+                gpui_kit::StyleRefinement::default().w(px(width)),
             )])
             .unwrap();
         styles
@@ -47,8 +47,8 @@ fn reparsed_and_extended_styles_are_not_changed_data() {
     arrived(Some(KEY), &root, &styles(12.), &root, &previous);
     let mut extended = previous.clone();
     extended
-        .extend(vec![wire::Style::new(
-            &gpui_kit::StyleRefinement::default().w(px(17.)),
+        .extend(vec![crate::render::wire_style(
+            gpui_kit::StyleRefinement::default().w(px(17.)),
         )])
         .unwrap();
     arrived(Some(KEY), &root, &extended, &root, &previous);

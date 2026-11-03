@@ -51,7 +51,7 @@ impl ViewTree {
         let mut key = self.authored_path.clone();
         if is_host_id(id) {
             key.push(
-                wire::ElementIdWire::from_gpui(id.clone())
+                wire::ElementIdWire::from_gpui(crate::render::gpui_of::view::element_id(id))
                     .expect("a host id is one name over a code location"),
             );
         }

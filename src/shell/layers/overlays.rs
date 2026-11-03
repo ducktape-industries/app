@@ -443,8 +443,10 @@ pub(in crate::shell) fn scrim(
         .on_click(move |_, _, cx| {
             overlays.update(cx, |overlays, cx| overlays.close(closes, cx));
         });
+    let selector = id.to_string();
     let card = div()
         .id(id)
+        .debug_selector(move || selector)
         .control(role, name)
         .occlude()
         .flex()

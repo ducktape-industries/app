@@ -34,12 +34,6 @@ use raw_window_handle::{
 };
 use smallvec::SmallVec;
 
-#[cfg(any(test, feature = "test-support"))]
-pub mod headless;
-
-#[cfg(test)]
-mod tests;
-
 pub struct A11yPlatform {
     inner: Rc<dyn Platform>,
     windows: RefCell<HashMap<WindowId, Weak<WindowA11y>>>,
@@ -175,7 +169,7 @@ impl WindowA11y {
 
 struct Held {
     nodes: HashMap<accesskit::NodeId, accesskit::Node>,
-    tree: Option<accesskit::TreeInfo>,
+    tree: Option<accesskit::Tree>,
     tree_id: accesskit::TreeId,
     focus: accesskit::NodeId,
 }
@@ -582,12 +576,6 @@ impl PlatformWindow for A11yWindow {
     }
     fn resize(&mut self, size: Size<Pixels>) {
         self.inner.resize(size)
-    }
-    fn set_bounds(&mut self, bounds: Bounds<Pixels>) {
-        self.inner.set_bounds(bounds)
-    }
-    fn set_resizable(&mut self, resizable: bool) {
-        self.inner.set_resizable(resizable)
     }
     fn scale_factor(&self) -> f32 {
         self.inner.scale_factor()

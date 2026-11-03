@@ -434,37 +434,41 @@ impl Join {
             connect = connect.on_click(cx.listener(|this, _, _, cx| this.go(cx)));
         }
         let verified = session.join_verify;
-        let verification = div()
+        let switch = div()
             .id("join/verification")
             .control(Role::Switch, "Verify everything")
-            .aria_toggled(verified.into())
-            .aria_disabled(busy)
-            .flex()
-            .items_center()
-            .gap(px(look::gap::SM))
-            .child(
-                div()
-                    .flex_1()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        look::text(look::SECONDARY, FontWeight::MEDIUM, palette.foreground())
-                            .child("Verify everything"),
-                    )
-                    .child(
-                        look::text(look::CAPTION, FontWeight::NORMAL, palette.muted()).child(
-                            "On: check full programs. Off: trust this node and load views only.",
-                        ),
+            .aria_toggled(verified.into());
+        let verification = ducktape_host::a11y::Patch {
+            disabled: busy,
+            ..Default::default()
+        }
+        .on(switch)
+        .flex()
+        .items_center()
+        .gap(px(look::gap::SM))
+        .child(
+            div()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .child(
+                    look::text(look::SECONDARY, FontWeight::MEDIUM, palette.foreground())
+                        .child("Verify everything"),
+                )
+                .child(
+                    look::text(look::CAPTION, FontWeight::NORMAL, palette.muted()).child(
+                        "On: check full programs. Off: trust this node and load views only.",
                     ),
-            )
-            .child(super::account::toggle(verified, palette))
-            .when(!busy, |row| {
-                row.on_click(cx.listener(move |this, _, _, cx| {
-                    this.shared.session.update(cx, |session, cx| {
-                        session.set_join_verification(!verified, cx)
-                    });
-                }))
-            });
+                ),
+        )
+        .child(super::account::toggle(verified, palette))
+        .when(!busy, |row| {
+            row.on_click(cx.listener(move |this, _, _, cx| {
+                this.shared.session.update(cx, |session, cx| {
+                    session.set_join_verification(!verified, cx)
+                });
+            }))
+        });
         top = top.child(verification).child(connect.w_full());
         if busy && !switching {
             top = top.child(

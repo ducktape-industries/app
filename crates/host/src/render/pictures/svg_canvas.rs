@@ -125,7 +125,9 @@ mod tests {
         let drawing = wire::Node::Canvas {
             commands: vec![wire::CanvasCommand::Draw {
                 shape: wire::CanvasShape::Path(vec![]),
-                fill: Some(gpui_kit::rgb(0xff0000).into()),
+                fill: Some(crate::render::gpui_of::from_app::hsla(
+                    gpui_kit::rgb(0xff0000).into(),
+                )),
                 stroke: None,
                 even_odd: false,
             }],
@@ -134,7 +136,7 @@ mod tests {
         let root = boxed(Some("card"), 200., 100., vec![drawing]);
         let (redraws, mut native) = redraws_at_rest(root, cx);
         assert_eq!(redraws, 0, "a canvas at rest asks for no render");
-        let card = native.update(|window, _| window.find("card").bounds());
+        let card = native.update(|window, _| window.find(crate::render::view_id("card")).bounds());
         assert_eq!(card.size, size(px(200.), px(100.)));
     }
 }
