@@ -1077,15 +1077,7 @@ fn paint(
         }
     }
     if let Some(image) = image {
-        let pixels = image.size(0);
-        let drawn = Bounds::new(
-            bounds.origin,
-            size(
-                px(pixels.width.0 as f32 / scale),
-                px(pixels.height.0 as f32 / scale),
-            ),
-        );
-        let _ = window.paint_image(bounds, drawn, Corners::default(), image, 0, false);
+        let _ = window.paint_image(bounds, bounds, Corners::default(), image, 0, false);
     }
     if let Some((popup, (x, y, width, height))) = popup {
         let at = Bounds::new(
