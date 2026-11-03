@@ -1,7 +1,8 @@
 [Desktop Entry]
-# The Linux half of duck:// scheme registration. `MimeType` is what makes
+# The Linux half of the app's scheme registration. `MimeType` is what makes
 # xdg-open (and every browser that defers to it) hand a
-# `duck://<chain>/<program>/…` address to this app; `%u` is what puts the
+# `duck://<chain>/<program>/…` address to this app, and lets the person make
+# it their default web browser for http and https; `%u` is what puts the
 # URL in argv. Whoever installs it substitutes @EXEC@ with the absolute
 # path of `ducktape-app` — a desktop session does not inherit a shell's
 # PATH.
@@ -20,7 +21,7 @@ Comment=A local-first consensus workspace for people and agents
 Exec=@EXEC@ %u
 Icon=ducktape
 Terminal=false
-Categories=Network;Development;Office;
-MimeType=x-scheme-handler/duck;
+Categories=Network;WebBrowser;Development;Office;
+MimeType=x-scheme-handler/duck;x-scheme-handler/http;x-scheme-handler/https;
 StartupWMClass=dev.ducktape.app
 StartupNotify=true

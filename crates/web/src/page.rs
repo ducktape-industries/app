@@ -38,6 +38,11 @@ pub(crate) struct Shared {
     pub(crate) size: Cell<(i32, i32)>,
     pub(crate) scale: Cell<f32>,
     pub(crate) zoom: Cell<Option<f64>>,
+    pub(crate) page_zoom: Cell<f64>,
+    pub(crate) finding: RefCell<String>,
+    pub(crate) icon_url: RefCell<String>,
+    pub(crate) fullscreen: Cell<bool>,
+    pub(crate) asks: RefCell<crate::asks::Asks>,
     /// The newest frame CEF painted, not yet shown.
     pub(crate) frames: crate::frame::Frames,
     pub(crate) popup: RefCell<Option<Arc<RenderImage>>>,
@@ -79,7 +84,7 @@ impl Shared {
     }
 
     pub(crate) fn zoom(&self, app: f64, again: bool) {
-        let level = crate::zoom::level(app * f64::from(self.density().view));
+        let level = crate::zoom::level(app * f64::from(self.density().view) * self.page_zoom.get());
         if let (true, Some(host)) = (rezoom(&self.zoom, level, again), self.host()) {
             host.set_zoom_level(level);
         }
@@ -386,6 +391,9 @@ pub struct Page {
     hidden_by_owner: bool,
     window_hidden: bool,
     new_windows_out: bool,
+    dragging: bool,
+    fullscreen_shown: bool,
+    fullscreen_entered: bool,
     _focus_events: [Subscription; 2],
     _window_events: [Subscription; 2],
 }
@@ -405,6 +413,11 @@ impl Page {
     pub fn new(url: &str, profile: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let root = profile.parent().unwrap_or(&profile).to_path_buf();
         let unavailable = crate::start(&root, cx).err();
+        let asks = RefCell::new(crate::asks::Asks::new(crate::answers(&profile)));
+        cx.on_release_in(window, |page: &mut Page, window, _| {
+            page.leave_window_fullscreen(window)
+        })
+        .detach();
         let shared = Rc::new(Shared {
             browser: RefCell::default(),
             profile,
@@ -416,6 +429,11 @@ impl Page {
             size: Cell::new((800, 600)),
             scale: Cell::new(window.scale_factor()),
             zoom: Cell::default(),
+            page_zoom: Cell::new(1.),
+            finding: RefCell::default(),
+            icon_url: RefCell::default(),
+            fullscreen: Cell::default(),
+            asks,
             frames: crate::frame::Frames::default(),
             popup: RefCell::default(),
             popup_rect: Cell::default(),
@@ -491,6 +509,9 @@ impl Page {
             hidden_by_owner: false,
             window_hidden: !window.is_visible(),
             new_windows_out: false,
+            dragging: false,
+            fullscreen_shown: false,
+            fullscreen_entered: false,
             _focus_events,
             _window_events,
         };
@@ -581,6 +602,118 @@ impl Page {
     pub fn stop(&self) {
         if let Some(browser) = self.shared.browser.borrow().as_ref() {
             browser.stop_load();
+        }
+    }
+
+    pub fn find(&self, text: &str, forward: bool) {
+        let again = *self.shared.finding.borrow() == text;
+        self.shared.finding.replace(text.to_owned());
+        if let Some(host) = self.shared.host() {
+            let forward = std::os::raw::c_int::from(forward);
+            host.find(
+                Some(&text.into()),
+                forward,
+                0,
+                std::os::raw::c_int::from(again),
+            );
+        }
+    }
+
+    pub fn stop_finding(&self) {
+        self.shared.finding.borrow_mut().clear();
+        self.shared.state.borrow_mut().found = None;
+        if let Some(host) = self.shared.host() {
+            host.stop_finding(1);
+        }
+        crate::schedule(0);
+    }
+
+    pub fn zoom(&self, percent: u16) {
+        self.shared.page_zoom.set(f64::from(percent) / 100.);
+        self.shared.zoom(crate::zoomed(), false);
+    }
+
+    pub fn print(&self) {
+        if let Some(host) = self.shared.host() {
+            host.print();
+        }
+    }
+
+    fn drag_moved(
+        &mut self,
+        event: &DragMoveEvent<ExternalPaths>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let inside = event.bounds.contains(&event.event.position);
+        if !inside {
+            return self.drag_left();
+        }
+        let Some(host) = self.shared.host() else {
+            return;
+        };
+        let mouse = self.mouse(event.event.position, flags(&event.event.modifiers, None));
+        match self.dragging {
+            true => crate::handlers::drag_over(&host, &mouse),
+            false => {
+                crate::handlers::drag_enter(&host, event.drag(cx).paths(), &mouse);
+                self.dragging = true;
+            }
+        }
+    }
+
+    fn drag_left(&mut self) {
+        if !self.dragging {
+            return;
+        }
+        self.dragging = false;
+        if let Some(host) = self.shared.host() {
+            crate::handlers::drag_leave(&host);
+        }
+    }
+
+    fn dropped(&mut self, paths: &ExternalPaths, window: &Window) {
+        let Some(host) = self.shared.host() else {
+            return;
+        };
+        let mouse = self.mouse(window.mouse_position(), flags(&window.modifiers(), None));
+        if !self.dragging {
+            crate::handlers::drag_enter(&host, paths.paths(), &mouse);
+        }
+        self.dragging = false;
+        crate::handlers::drop_files(&host, &mouse);
+    }
+
+    fn key_down(&mut self, event: &KeyDownEvent) {
+        let leaves_fullscreen = self.shared.fullscreen.get() && event.keystroke.key == "escape";
+        if !leaves_fullscreen {
+            return self.key(&event.keystroke, true);
+        }
+        if let Some(host) = self.shared.host() {
+            host.exit_fullscreen(1);
+        }
+    }
+
+    fn follow_fullscreen(&mut self, window: &mut Window) {
+        let fullscreen = self.shared.fullscreen.get();
+        if fullscreen == self.fullscreen_shown {
+            return;
+        }
+        self.fullscreen_shown = fullscreen;
+        let window_fullscreen = window.is_fullscreen();
+        let enters = fullscreen && !window_fullscreen;
+        let leaves = !fullscreen && self.fullscreen_entered && window_fullscreen;
+        let toggles = enters || leaves;
+        if toggles {
+            window.toggle_fullscreen();
+        }
+        self.fullscreen_entered = enters || (fullscreen && self.fullscreen_entered);
+    }
+
+    fn leave_window_fullscreen(&mut self, window: &mut Window) {
+        let entered_here = self.fullscreen_entered && window.is_fullscreen();
+        if entered_here {
+            window.toggle_fullscreen();
         }
     }
 
@@ -827,8 +960,57 @@ impl Page {
 
 impl Drop for Page {
     fn drop(&mut self) {
+        self.shared.asks.borrow_mut().refuse_all();
         self.shared.close();
     }
+}
+
+fn ask_bar(asked: String, cx: &mut Context<Page>) -> AnyElement {
+    let answer = |id: &'static str, label: &'static str, allowed: bool| {
+        div()
+            .id(id)
+            .role(Role::Button)
+            .aria_label(label)
+            .focusable()
+            .cursor_pointer()
+            .px_2()
+            .rounded_sm()
+            .when(allowed, |answer| {
+                answer.bg(rgb(0x2f6fde)).text_color(rgb(0xffffff))
+            })
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.shared.asks.borrow_mut().answer(allowed);
+                cx.notify();
+            }))
+            .child(label)
+    };
+    let block = answer("web-ask-block", "Block", false);
+    let allow = answer("web-ask-allow", "Allow", true);
+    div()
+        .id("web-ask")
+        .role(Role::Status)
+        .aria_label(asked.clone())
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .flex()
+        .items_center()
+        .gap_2()
+        .px_2()
+        .py_1()
+        .text_sm()
+        .bg(rgb(0xf2f2f2))
+        .text_color(rgb(0x222222))
+        .border_b_1()
+        .border_color(rgb(0xd0d0d0))
+        .cursor_default()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(div().flex_1().min_w_0().child(asked))
+        .child(block)
+        .child(allow)
+        .into_any_element()
 }
 
 /// CEF `EVENTFLAG_*` bits.
@@ -933,6 +1115,10 @@ impl Render for Page {
         let title = self.shared.state.borrow().title.clone();
         let downloads = self.shared.downloads.borrow().rows().to_vec();
         let download_bar = (!downloads.is_empty()).then(|| downloads_bar(&downloads, cx));
+        let asked = self.shared.asks.borrow().shown();
+        let ask_bar = asked.map(|asked| ask_bar(asked, cx));
+        self.follow_fullscreen(window);
+        let fullscreen = self.fullscreen_shown;
         // the context menu sits beside the page, not in it: the page's node
         // lists only the page's own tree to assistive technology, and keys
         // pressed in the menu do not bubble into the page
@@ -998,9 +1184,12 @@ impl Render for Page {
             .on_pinch(cx.listener(|this, event: &PinchEvent, _, _| this.pinch(event)))
             // no stop_propagation: an unhandled key with a character goes on
             // to gpui's text input, which is where the page gets its text
-            .on_key_down(
-                cx.listener(|this, event: &KeyDownEvent, _, _| this.key(&event.keystroke, true)),
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, _| this.key_down(event)))
+            .on_drag_move::<ExternalPaths>(cx.listener(Self::drag_moved))
+            .on_drop(
+                cx.listener(|this, paths: &ExternalPaths, window, _| this.dropped(paths, window)),
             )
+            .on_file_drop_exit(cx.listener(|this, _, _, _| this.drag_left()))
             .on_key_up(
                 cx.listener(|this, event: &KeyUpEvent, _, _| this.key(&event.keystroke, false)),
             )
@@ -1033,7 +1222,27 @@ impl Render for Page {
                         .child(notice),
                 )
             })
+            .children(ask_bar)
             .children(download_bar);
+        let page = match fullscreen {
+            true => {
+                let screen = window.viewport_size();
+                let over_the_window = div()
+                    .w(screen.width)
+                    .h(screen.height)
+                    .bg(black())
+                    .child(page);
+                deferred(
+                    anchored()
+                        .position_mode(AnchoredPositionMode::Window)
+                        .position(Point::default())
+                        .child(over_the_window),
+                )
+                .with_priority(1)
+                .into_any_element()
+            }
+            false => page.into_any_element(),
+        };
         div()
             .size_full()
             .child(page)

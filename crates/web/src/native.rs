@@ -45,6 +45,10 @@ pub enum Go {
     Forward,
     Reload,
     Stop,
+    Find { text: String, forward: bool },
+    StopFinding,
+    Zoom(u16),
+    Print,
 }
 
 /// What the owner says to a socket its page opened to an address it serves.
@@ -230,6 +234,25 @@ impl Page {
 
     pub fn stop(&mut self) {
         self.go(Go::Stop);
+    }
+
+    pub fn find(&self, text: &str, forward: bool) {
+        self.go(Go::Find {
+            text: text.to_owned(),
+            forward,
+        });
+    }
+
+    pub fn stop_finding(&self) {
+        self.go(Go::StopFinding);
+    }
+
+    pub fn zoom(&self, percent: u16) {
+        self.go(Go::Zoom(percent));
+    }
+
+    pub fn print(&self) {
+        self.go(Go::Print);
     }
 
     fn go(&self, to: Go) {

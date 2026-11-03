@@ -158,6 +158,10 @@ impl ViewTree {
                                 page.send(*socket, text)
                             }
                             wire::WebCommand::SocketClose(socket) => page.close(*socket),
+                            wire::WebCommand::Find { text, forward } => page.find(text, *forward),
+                            wire::WebCommand::StopFinding => page.stop_finding(),
+                            wire::WebCommand::Zoom(percent) => page.zoom(*percent),
+                            wire::WebCommand::Print => page.print(),
                         }
                     }
                 });
@@ -521,6 +525,11 @@ fn told(state: &ducktape_web::PageState) -> wire::WebState {
         loading: state.loading,
         can_go_back: state.can_go_back,
         can_go_forward: state.can_go_forward,
+        icon: state.icon_png.clone(),
+        found: (state.found).map(|found| wire::Found {
+            matches: found.matches,
+            active: found.active,
+        }),
     }
 }
 

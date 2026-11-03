@@ -347,6 +347,30 @@ wrap_display_handler! {
             self.shared.dirty.set(true);
         }
 
+        fn on_favicon_urlchange(
+            &self,
+            browser: Option<&mut Browser>,
+            icon_urls: Option<&mut CefStringList>,
+        ) {
+            let first = icon_urls.and_then(|urls| urls.clone().into_iter().next());
+            let Some(url) = first else {
+                self.shared.icon_url.borrow_mut().clear();
+                self.shared.state.borrow_mut().icon_png.clear();
+                self.shared.dirty.set(true);
+                return;
+            };
+            self.shared.icon_url.replace(url.clone());
+            if let Some(host) = browser.and_then(|browser| browser.host()) {
+                let mut downloaded = IconDownload::new(self.shared.clone(), url.clone());
+                host.download_image(Some(&url.as_str().into()), 1, ICON_PIXELS, 0, Some(&mut downloaded));
+            }
+        }
+
+        fn on_fullscreen_mode_change(&self, _browser: Option<&mut Browser>, fullscreen: c_int) {
+            self.shared.fullscreen.set(fullscreen != 0);
+            self.shared.dirty.set(true);
+        }
+
         // off-screen, the page's box shows it: CEF has no window to set
         fn on_cursor_change(
             &self,
@@ -360,6 +384,96 @@ wrap_display_handler! {
             1
         }
     }
+}
+
+const ICON_PIXELS: u32 = 32;
+
+wrap_download_image_callback! {
+    struct IconDownload {
+        shared: Rc<Shared>,
+        url: String,
+    }
+
+    impl DownloadImageCallback {
+        fn on_download_image_finished(
+            &self,
+            _image_url: Option<&CefString>,
+            _http_status_code: c_int,
+            image: Option<&mut Image>,
+        ) {
+            let current = *self.shared.icon_url.borrow() == self.url;
+            if !current {
+                return;
+            }
+            let png = image.and_then(|image| png_of(image)).unwrap_or_default();
+            self.shared.state.borrow_mut().icon_png = png;
+            self.shared.dirty.set(true);
+        }
+    }
+}
+
+fn png_of(image: &Image) -> Option<Vec<u8>> {
+    let (mut width, mut height) = (0, 0);
+    let png = image.as_png(1., 1, Some(&mut width), Some(&mut height))?;
+    let mut bytes = vec![0; png.size()];
+    png.data(Some(&mut bytes), 0);
+    Some(bytes)
+}
+
+wrap_find_handler! {
+    struct PageFind {
+        shared: Rc<Shared>,
+    }
+
+    impl FindHandler {
+        fn on_find_result(
+            &self,
+            _browser: Option<&mut Browser>,
+            _identifier: c_int,
+            count: c_int,
+            _selection_rect: Option<&Rect>,
+            active_match_ordinal: c_int,
+            _final_update: c_int,
+        ) {
+            if self.shared.finding.borrow().is_empty() {
+                return;
+            }
+            let matches = u32::try_from(count).unwrap_or_default();
+            let active = u32::try_from(active_match_ordinal).unwrap_or_default();
+            self.shared.state.borrow_mut().found = Some(crate::Found { matches, active });
+            self.shared.dirty.set(true);
+        }
+    }
+}
+
+fn copying() -> DragOperationsMask {
+    DragOperationsMask::from(sys::cef_drag_operations_mask_t::DRAG_OPERATION_COPY)
+}
+
+pub(crate) fn drag_enter(host: &BrowserHost, paths: &[std::path::PathBuf], mouse: &MouseEvent) {
+    let Some(mut data) = drag_data_create() else {
+        return;
+    };
+    for path in paths {
+        let name = (path.file_name())
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let path = path.to_string_lossy();
+        data.add_file(Some(&path.as_ref().into()), Some(&name.as_str().into()));
+    }
+    host.drag_target_drag_enter(Some(&mut data), Some(mouse), copying());
+}
+
+pub(crate) fn drag_over(host: &BrowserHost, mouse: &MouseEvent) {
+    host.drag_target_drag_over(Some(mouse), copying());
+}
+
+pub(crate) fn drag_leave(host: &BrowserHost) {
+    host.drag_target_drag_leave();
+}
+
+pub(crate) fn drop_files(host: &BrowserHost, mouse: &MouseEvent) {
+    host.drag_target_drop(Some(mouse));
 }
 
 wrap_life_span_handler! {
@@ -714,37 +828,57 @@ wrap_jsdialog_handler! {
 }
 
 wrap_permission_handler! {
-    struct PagePermission;
+    struct PagePermission {
+        shared: Rc<Shared>,
+    }
 
     impl PermissionHandler {
-        // no camera, microphone or screen
         fn on_request_media_access_permission(
             &self,
             _browser: Option<&mut Browser>,
             _frame: Option<&mut Frame>,
-            _requesting_origin: Option<&CefString>,
-            _requested_permissions: u32,
+            requesting_origin: Option<&CefString>,
+            requested_permissions: u32,
             callback: Option<&mut MediaAccessCallback>,
         ) -> c_int {
-            if let Some(callback) = callback {
-                callback.cancel();
-            }
+            let Some(callback) = callback else {
+                return 0;
+            };
+            let site = requesting_origin.map(CefString::to_string).unwrap_or_default();
+            let kinds = crate::asks::of_media(requested_permissions);
+            let callback = crate::asks::Callback::Media(callback.clone(), requested_permissions);
+            self.shared.asks.borrow_mut().ask(site, kinds, callback);
+            self.shared.dirty.set(true);
             1
         }
 
-        // no other permission either (location, notifications, ...)
         fn on_show_permission_prompt(
             &self,
             _browser: Option<&mut Browser>,
-            _prompt_id: u64,
-            _requesting_origin: Option<&CefString>,
-            _requested_permissions: u32,
+            prompt_id: u64,
+            requesting_origin: Option<&CefString>,
+            requested_permissions: u32,
             callback: Option<&mut PermissionPromptCallback>,
         ) -> c_int {
-            if let Some(callback) = callback {
-                callback.cont(PermissionRequestResult::DENY);
-            }
+            let Some(callback) = callback else {
+                return 0;
+            };
+            let site = requesting_origin.map(CefString::to_string).unwrap_or_default();
+            let kinds = crate::asks::of_prompt(requested_permissions);
+            let callback = crate::asks::Callback::Prompt(prompt_id, callback.clone());
+            self.shared.asks.borrow_mut().ask(site, kinds, callback);
+            self.shared.dirty.set(true);
             1
+        }
+
+        fn on_dismiss_permission_prompt(
+            &self,
+            _browser: Option<&mut Browser>,
+            prompt_id: u64,
+            _result: PermissionRequestResult,
+        ) {
+            self.shared.asks.borrow_mut().dismissed(prompt_id);
+            self.shared.dirty.set(true);
         }
     }
 }
@@ -822,7 +956,11 @@ wrap_client! {
         }
 
         fn permission_handler(&self) -> Option<PermissionHandler> {
-            Some(PagePermission::new())
+            Some(PagePermission::new(self.shared.clone()))
+        }
+
+        fn find_handler(&self) -> Option<FindHandler> {
+            Some(PageFind::new(self.shared.clone()))
         }
 
         fn jsdialog_handler(&self) -> Option<JsdialogHandler> {

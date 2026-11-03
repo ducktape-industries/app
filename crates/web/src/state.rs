@@ -12,6 +12,15 @@ pub struct PageState {
     pub can_go_forward: bool,
     pub height: Option<u32>,
     pub loaded: Option<Loaded>,
+    pub icon_png: Vec<u8>,
+    pub found: Option<Found>,
+}
+
+/// How the page's last find went: its matches, and the active one, from 1.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Found {
+    pub matches: u32,
+    pub active: u32,
 }
 
 /// How the page's own document last loaded.

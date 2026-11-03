@@ -53,6 +53,7 @@ impl Engine for Pages {
             Go::Forward => (2, said("")),
             Go::Reload => (3, said("")),
             Go::Stop => (4, said("")),
+            Go::Find { .. } | Go::StopFinding | Go::Zoom(_) | Go::Print => return,
         };
         // SAFETY: a Swift `@_cdecl` entry copying the C string, any thread.
         unsafe { ducktape_pages_go(page, to, address.as_ptr()) }

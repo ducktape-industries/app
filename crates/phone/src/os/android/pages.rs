@@ -73,6 +73,7 @@ impl Engine for Pages {
             Go::Forward => (2, String::new()),
             Go::Reload => (3, String::new()),
             Go::Stop => (4, String::new()),
+            Go::Find { .. } | Go::StopFinding | Go::Zoom(_) | Go::Print => return,
         };
         let went = with_env(|env| {
             let activity = activity(env)?;

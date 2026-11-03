@@ -1,40 +1,12 @@
-//! Web pages in a gpui window through CEF off-screen rendering: a [`Page`]
-//! is one browser, drawn as a gpui view, that shows an address, tells its
-//! owner where it is ([`PageState`], as a gpui event) and takes back,
-//! forward, reload and stop. Nothing here knows of views or the wire.
-//!
-//! Shape:
-//! - subprocesses are the app's own binary: [`child`] is the first thing in
-//!   `main`, before anything of the app starts.
-//! - CEF starts on the first page, not at app start. On Linux it runs in its
-//!   setuid sandbox when `chrome-sandbox` beside the binary is root's and
-//!   setuid, and without one otherwise: releases ship no helper.
-//!   macOS: CEF's framework sits beside the binary (`build.rs` links it
-//!   there) or in the bundle's `Frameworks/` beside its helper apps, the app
-//!   loads it before any CEF call (`mac.rs`), and each child enters its
-//!   seatbelt sandbox first.
-//!   CEF's signal handlers are off: a SIGTERM is the app's to handle.
-//! - the message loop is CEF's external pump: `on_schedule_message_pump_work`
-//!   (any CEF thread) sends its delay down a channel; one gpui foreground
-//!   task runs `do_message_loop_work` on the main thread once that delay
-//!   falls due and sleeps otherwise, so every CEF callback runs on gpui's thread. Callbacks
-//!   only write into a page's [`page::Shared`]; the pump hands the page its
-//!   frame, its state and its browser after the work returns.
-//! - every page loads only what [`loadable`] allows, its own navigations
-//!   included; a popup opens in its page, or goes to the owner as a [`NewWindow`] when the
-//!   owner takes them and a press or key asked for it; permission prompts are refused. A web
-//!   page's download (never an artifact's) saves to `~/Downloads` (`downloads.rs`), its progress
-//!   drawn over the page's foot, and the file is shown in the file manager (Finder) once saved.
-//! - a `duck://` address is answered by what the app hands [`serve`]
-//!   (`scheme.rs`), never by the web.
-//! - [`shutdown`] after gpui returns: browsers closed, pumped until each has, then CEF.
-//!
-//! Feature `native` (a phone, which has no CEF) draws the same [`Page`] with the phone's own web
-//! view instead (`native.rs`). Without either the crate is empty (`Cargo.toml` says why).
+//! Web pages in a gpui window: a [`Page`] is one browser (CEF off-screen, or with feature
+//! `native` the phone's own web view) drawn as a gpui view, telling its owner where it is
+//! ([`PageState`]). How it is built is README.md.
 #![cfg(any(feature = "cef", feature = "native"))]
 
 #[cfg(feature = "cef")]
 mod a11y;
+#[cfg(feature = "cef")]
+mod asks;
 #[cfg(feature = "cef")]
 mod cursor;
 #[cfg(feature = "cef")]
@@ -76,7 +48,7 @@ pub use page::Page;
 #[cfg(feature = "cef")]
 pub use scheme::serve;
 pub use served::{Answer, Network, SCHEME, Served};
-pub use state::{Heard, Leave, Loaded, NewWindow, PageState, SocketHeard};
+pub use state::{Found, Heard, Leave, Loaded, NewWindow, PageState, SocketHeard};
 
 #[cfg(feature = "cef")]
 pub fn color_scheme(dark: bool) {
@@ -295,6 +267,7 @@ struct Engine {
     status: Status,
     pages: Vec<(WeakEntity<Page>, Rc<page::Shared>)>,
     contexts: HashMap<PathBuf, cef::RequestContext>,
+    answers: HashMap<PathBuf, Rc<RefCell<asks::Answers>>>,
     dark: Option<bool>,
     zoom: Option<f64>,
 }
@@ -495,6 +468,15 @@ fn context(profile: &Path, fenced: bool) -> Option<cef::RequestContext> {
         let context = handlers::context(&profile, fenced)?;
         engine.contexts.insert(profile, context.clone());
         Some(context)
+    })
+}
+
+#[cfg(feature = "cef")]
+fn answers(profile: &Path) -> Rc<RefCell<asks::Answers>> {
+    ENGINE.with_borrow_mut(|engine| {
+        (engine.answers.entry(profile.to_path_buf()))
+            .or_insert_with(|| Rc::new(RefCell::new(asks::Answers::read(profile))))
+            .clone()
     })
 }
 

@@ -25,10 +25,11 @@ use gpui_kit::{
 
 use crate::page::{Page, Shared};
 
-const KEPT: [cef::sys::cef_menu_id_t; 7] = [
+const KEPT: [cef::sys::cef_menu_id_t; 8] = [
     MENU_ID_BACK,
     MENU_ID_FORWARD,
     MENU_ID_RELOAD,
+    MENU_ID_PRINT,
     MENU_ID_CUT,
     MENU_ID_COPY,
     MENU_ID_PASTE,
@@ -277,6 +278,8 @@ mod tests {
                 label(MENU_ID_BACK, "Back"),
                 label(MENU_ID_FORWARD, "Forward"),
                 Row::Reload,
+                Row::Separator,
+                label(MENU_ID_PRINT, "Print..."),
             ]
         );
         let field = [
@@ -302,6 +305,6 @@ mod tests {
             })
             .collect();
         assert_eq!(labels, ["Cut", "Copy", "Paste", "-", "Select all"]);
-        assert!(rows(&[command(MENU_ID_PRINT, "&Print...")], "").is_empty());
+        assert!(rows(&[command(MENU_ID_VIEW_SOURCE, "View s&ource")], "").is_empty());
     }
 }
