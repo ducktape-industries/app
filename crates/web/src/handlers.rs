@@ -6,7 +6,6 @@ use cef::*;
 use std::os::raw::c_int;
 use std::path::Path;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 /// CEF's "no range": `CefRange::InvalidRange()`.
@@ -298,7 +297,7 @@ wrap_render_handler! {
             &self,
             _browser: Option<&mut Browser>,
             type_: PaintElementType,
-            _dirty_rects: Option<&[Rect]>,
+            dirty_rects: Option<&[Rect]>,
             buffer: *const u8,
             width: c_int,
             height: c_int,
@@ -308,15 +307,15 @@ wrap_render_handler! {
             }
             let length = width as usize * height as usize * 4;
             // SAFETY: CEF passes a width x height BGRA buffer, valid for this call
-            let bytes = unsafe { std::slice::from_raw_parts(buffer, length) }.to_vec();
-            let Some(pixels) = image::ImageBuffer::from_raw(width as u32, height as u32, bytes) else {
-                return;
-            };
-            let image = Arc::new(gpui_kit::RenderImage::new(vec![image::Frame::new(pixels)]));
+            let bytes = unsafe { std::slice::from_raw_parts(buffer, length) };
             if type_ == PaintElementType::POPUP {
-                *self.shared.popup.borrow_mut() = Some(image);
+                let image = crate::frame::image(bytes, width, height);
+                if image.is_some() {
+                    *self.shared.popup.borrow_mut() = image;
+                }
             } else {
-                *self.shared.frame.borrow_mut() = Some(image);
+                let dirty = dirty_rects.unwrap_or_default();
+                self.shared.frames.painted(dirty, bytes, width, height);
             }
             self.shared.dirty.set(true);
         }

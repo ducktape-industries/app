@@ -1,8 +1,8 @@
 # ducktape-web — web pages in a gpui window through CEF off-screen rendering.
 #
 # Everything CEF is here and nowhere else: the subprocess entry, startup and
-# shutdown, the message pump, one browser per `Page`, its frames as gpui
-# images, input and IME, and the one rule an address is loaded by. It knows
+# shutdown, the message pump, one browser per `Page`, its frames
+# (`src/frame.rs`), input and IME, and the one rule an address is loaded by. It knows
 # nothing of views or the wire: the app (feature `web`) maps its web piece
 # onto a `Page`. Removing the web view is removing this crate and its
 # callers (`src/render/web.rs` says which).
@@ -40,6 +40,9 @@ cef = [
     "dep:accesskit",
     "dep:gpui_linux",
     "dep:cef-dll-sys",
+    "dep:objc2-core-foundation",
+    "dep:objc2-core-video",
+    "dep:objc2-io-surface",
 ]
 native = ["dep:gpui-kit", "dep:futures", "dep:url"]
 
@@ -81,6 +84,11 @@ gpui_linux = { package = "ducktape-gpui-linux", path = "../../vendor/gpui-linux"
 # where cef-dll-sys unpacked it (only a direct dependent sees that)
 [target.'cfg(target_os = "macos")'.dependencies]
 cef-dll-sys = { version = "=154.5.0", default-features = false, optional = true }
+# frames as IOSurface-backed pixel buffers from a CoreVideo pool (`src/frame/surface.rs`), in the
+# versions gpui's renderer draws surfaces with
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFDictionary", "CFNumber"], optional = true }
+objc2-core-video = { version = "0.3.2", default-features = false, features = ["std", "CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVPixelBufferIOSurface", "CVPixelBufferPool", "CVReturn", "objc2-io-surface"], optional = true }
+objc2-io-surface = { version = "0.3.2", default-features = false, features = ["std", "IOSurfaceRef", "IOSurfaceTypes", "objc2-core-foundation"], optional = true }
 
 [dev-dependencies]
 # a page's tree built into a test window

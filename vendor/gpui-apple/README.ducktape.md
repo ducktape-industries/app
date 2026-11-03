@@ -24,6 +24,12 @@ Published sources and the Apache-2.0 license retained.
   (grown only when a frame needs more, dropped on a frame without paths and on a resize); paths are
   rasterized offset by that region's origin, and `path_sprite_vertex` samples it there
   (`SpriteInputIndex_AtlasTextureSize` carries the region).
+- **BGRA surfaces, held until the GPU is done with them.** `paint_surface` also takes a `32BGRA`
+  pixel buffer (the web view's frames, `crates/web/src/frame.rs`), drawn from one texture by
+  `bgra_surface_fragment`; the published renderer asserted 4:2:0 YCbCr. The CoreVideo textures made
+  for a frame's surfaces, and the surfaces' buffers, are held until that frame's command buffer
+  completes, where the published renderer let them go once the draw was encoded, so a buffer a pool
+  hands out again is never one the GPU still reads.
 
 `vendor/` is outside the app's workspace.
 

@@ -1,5 +1,5 @@
 //! One browser drawn into gpui: a [`Page`] entity, what its CEF callbacks
-//! leave it ([`Shared`]), its frames painted as gpui images, and the
+//! leave it ([`Shared`]), its frames painted (`frame.rs`), and the
 //! pointer, keys, text and IME it forwards.
 
 use std::cell::{Cell, RefCell};
@@ -39,7 +39,7 @@ pub(crate) struct Shared {
     pub(crate) scale: Cell<f32>,
     pub(crate) zoom: Cell<Option<f64>>,
     /// The newest frame CEF painted, not yet shown.
-    pub(crate) frame: RefCell<Option<Arc<RenderImage>>>,
+    pub(crate) frames: crate::frame::Frames,
     pub(crate) popup: RefCell<Option<Arc<RenderImage>>>,
     /// The `<select>` popup's rect in page coordinates, while it is open.
     pub(crate) popup_rect: Cell<Option<PopupRect>>,
@@ -230,7 +230,7 @@ impl Shared {
     /// Drops the references CEF must not outlive.
     pub(crate) fn forget(&self) {
         self.browser.borrow_mut().take();
-        self.frame.borrow_mut().take();
+        self.frames.clear();
         self.popup.borrow_mut().take();
     }
 
@@ -372,7 +372,7 @@ fn downloads_bar(rows: &[crate::downloads::Download], cx: &mut Context<Page>) ->
 pub struct Page {
     shared: Rc<Shared>,
     focus: FocusHandle,
-    shown: Option<Arc<RenderImage>>,
+    shown: Option<crate::frame::Frame>,
     popup_shown: Option<Arc<RenderImage>>,
     /// The canvas origin in window coordinates, for mouse positions.
     origin: Rc<Cell<Point<Pixels>>>,
@@ -416,7 +416,7 @@ impl Page {
             size: Cell::new((800, 600)),
             scale: Cell::new(window.scale_factor()),
             zoom: Cell::default(),
-            frame: RefCell::default(),
+            frames: crate::frame::Frames::default(),
             popup: RefCell::default(),
             popup_rect: Cell::default(),
             dirty: Cell::default(),
@@ -470,9 +470,11 @@ impl Page {
                 this.tell_hidden();
             }),
             cx.on_release_in(window, |this: &mut Self, window, _| {
-                let frames = [this.shown.take(), this.popup_shown.take()];
-                for frame in frames.into_iter().flatten() {
-                    let _ = window.drop_image(frame);
+                if let Some(frame) = this.shown.take() {
+                    frame.release(window);
+                }
+                if let Some(popup) = this.popup_shown.take() {
+                    let _ = window.drop_image(popup);
                 }
             }),
         ];
@@ -618,7 +620,7 @@ impl Page {
     }
 
     pub fn painted_size(&self) -> Option<Size<Pixels>> {
-        let pixels = self.shown.as_ref()?.size(0);
+        let pixels = self.shown.as_ref()?.size();
         let scale = self.shared.scale.get();
         Some(size(
             px(pixels.width.0 as f32 / scale),
@@ -643,6 +645,9 @@ impl Page {
         };
         if moved {
             crate::handlers::hide(&host, hidden);
+        }
+        if hidden {
+            self.shared.frames.drop_buffers();
         }
     }
 
@@ -883,11 +888,11 @@ impl Render for Page {
                 .into_any_element();
         }
         // the newest frames in; the ones they replace out of the atlas
-        let fresh = self.shared.frame.borrow_mut().take();
-        if let Some(image) = fresh
-            && let Some(old) = self.shown.replace(image)
-        {
-            let _ = window.drop_image(old);
+        if let Some(frame) = self.shared.frames.take() {
+            let replaced = self.shown.replace(frame);
+            if let Some(old) = replaced {
+                old.release(window);
+            }
         }
         let popup = self.shared.popup.borrow_mut().take();
         if let Some(image) = popup
@@ -1090,7 +1095,7 @@ pub(crate) fn tell(
 fn paint(
     shared: &Shared,
     bounds: Bounds<Pixels>,
-    image: Option<Arc<RenderImage>>,
+    image: Option<crate::frame::Frame>,
     popup: Option<(Arc<RenderImage>, PopupRect)>,
     window: &mut Window,
 ) {
@@ -1110,8 +1115,8 @@ fn paint(
             host.was_resized();
         }
     }
-    if let Some(image) = image {
-        let _ = window.paint_image(bounds, bounds, Corners::default(), image, 0, false);
+    if let Some(frame) = image {
+        frame.paint(bounds, window);
     }
     if let Some((popup, (x, y, width, height))) = popup {
         let at = Bounds::new(

@@ -39,6 +39,8 @@ mod a11y;
 mod cursor;
 #[cfg(feature = "cef")]
 mod downloads;
+#[cfg(feature = "cef")]
+mod frame;
 #[cfg(all(feature = "cef", target_os = "linux"))]
 mod glib;
 #[cfg(feature = "cef")]
