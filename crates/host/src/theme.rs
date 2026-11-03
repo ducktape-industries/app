@@ -34,23 +34,24 @@ pub fn configure_native_theme(cx: &mut gpui_kit::App) {
     let registry = ThemeRegistry::global_mut(cx);
     let registered = registry.themes().contains_key(light_name.as_str());
     if !registered {
+        let highlights = [
+            (
+                light_name.as_str(),
+                highlight(registry.default_light_theme(), &light_palette),
+            ),
+            (
+                dark_name.as_str(),
+                highlight(registry.default_dark_theme(), &dark_palette),
+            ),
+        ];
+        let set =
+            design::kit_theme_json((&light_name, &light_palette), (&dark_name, &dark_palette));
         registry
-            .load_themes_from_str(&design::kit_theme_json(
-                (&light_name, &light_palette),
-                (&dark_name, &dark_palette),
-            ))
+            .load_themes_from_str(&product_set(&set, &highlights))
             .expect("the product theme parses");
     }
-    let light = with_syntax_colors(
-        &registry.themes()[light_name.as_str()],
-        registry.default_light_theme(),
-        &light_palette,
-    );
-    let dark = with_syntax_colors(
-        &registry.themes()[dark_name.as_str()],
-        registry.default_dark_theme(),
-        &dark_palette,
-    );
+    let light = registry.themes()[light_name.as_str()].clone();
+    let dark = registry.themes()[dark_name.as_str()].clone();
     let theme = Theme::global_mut(cx);
     theme.light_theme = light;
     theme.dark_theme = dark;
@@ -59,18 +60,29 @@ pub fn configure_native_theme(cx: &mut gpui_kit::App) {
     Theme::change(mode, None, cx);
 }
 
-fn with_syntax_colors(
-    product: &std::rc::Rc<gpui_kit::component::ThemeConfig>,
-    defaults: &std::rc::Rc<gpui_kit::component::ThemeConfig>,
+fn highlight(
+    defaults: &gpui_kit::component::ThemeConfig,
     palette: &design::Palette,
-) -> std::rc::Rc<gpui_kit::component::ThemeConfig> {
-    let mut theme = (**product).clone();
-    theme.font_family = Some(FAMILY_UI.into());
-    theme.mono_font_family = Some(FAMILY_MONO.into());
+) -> serde_json::Value {
     let mut style = defaults.highlight.clone().unwrap_or_default();
     style.editor_background = Some(hsla_of(palette.background));
-    theme.highlight = Some(style);
-    std::rc::Rc::new(theme)
+    serde_json::to_value(style).expect("a highlight style serializes")
+}
+
+fn product_set(set: &str, highlights: &[(&str, serde_json::Value)]) -> String {
+    let mut set: serde_json::Value = serde_json::from_str(set).expect("the product theme parses");
+    let themes = set
+        .get_mut("themes")
+        .and_then(serde_json::Value::as_array_mut);
+    for theme in themes.into_iter().flatten() {
+        theme["font.family"] = FAMILY_UI.into();
+        theme["mono_font.family"] = FAMILY_MONO.into();
+        let named = highlights.iter().find(|(name, _)| theme["name"] == *name);
+        if let Some((_, style)) = named {
+            theme["highlight"] = style.clone();
+        }
+    }
+    set.to_string()
 }
 
 fn hsla_of(color: design::Color) -> gpui_kit::Hsla {
@@ -131,5 +143,52 @@ fn a_chosen_look_repaints_the_kit_and_the_host_palette(cx: &mut gpui_kit::TestAp
             Theme::global(cx).background,
             hsla(paper.palette(true).background)
         );
+    });
+}
+
+#[cfg(test)]
+#[gpui_kit::test]
+fn the_kit_draws_in_the_app_faces_after_its_registry_reloads(cx: &mut gpui_kit::TestAppContext) {
+    use gpui_kit::component::{Theme, ThemeRegistry};
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        configure_native_theme(cx);
+    });
+    cx.update(|cx| {
+        let theme = Theme::global(cx);
+        assert_eq!(theme.font_family.as_ref(), FAMILY_UI);
+        assert_eq!(theme.mono_font_family.as_ref(), FAMILY_MONO);
+        let product = |name: &str| {
+            name.starts_with(design::LIGHT_THEME) || name.starts_with(design::DARK_THEME)
+        };
+        let registered = ThemeRegistry::global(cx).themes();
+        let ours: Vec<_> = registered
+            .iter()
+            .filter(|(name, _)| product(name))
+            .collect();
+        assert_eq!(ours.len(), 2);
+        for (_, config) in ours {
+            assert_eq!(config.font_family.as_deref(), Some(FAMILY_UI));
+            assert_eq!(config.mono_font_family.as_deref(), Some(FAMILY_MONO));
+        }
+    });
+}
+
+#[cfg(test)]
+#[gpui_kit::test]
+fn a_mode_switch_after_a_reload_paints_code_in_that_mode(cx: &mut gpui_kit::TestAppContext) {
+    use gpui_kit::component::{Theme, ThemeMode};
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        configure_native_theme(cx);
+    });
+    let editor = |cx: &gpui_kit::App| Theme::global(cx).highlight_theme.style.editor_background;
+    cx.update(|cx| {
+        Theme::change(ThemeMode::Dark, None, cx);
+        assert_eq!(editor(cx), Some(hsla(design::DARK.background)));
+        Theme::change(ThemeMode::Light, None, cx);
+        assert_eq!(editor(cx), Some(hsla(design::LIGHT.background)));
+        Theme::change(ThemeMode::Dark, None, cx);
+        assert_eq!(editor(cx), Some(hsla(design::DARK.background)));
     });
 }
