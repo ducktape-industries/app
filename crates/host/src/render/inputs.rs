@@ -60,13 +60,14 @@ impl Contract {
 
 enum Deferred {
     Replace(wire::WidgetCommand),
-    Adopt(
-        u64,
-        String,
-        Vec<wire::TextToken>,
-        Vec<wire::TextMark>,
-        Range<usize>,
-    ),
+    Adopt {
+        generation: u64,
+        value: String,
+        tokens: Vec<wire::TextToken>,
+        marks: Vec<wire::TextMark>,
+        conceal: Vec<wire::TextConceal>,
+        cursor: Range<usize>,
+    },
 }
 
 enum Painted {
@@ -79,6 +80,7 @@ struct MarkColors {
     code: Hsla,
     link: Hsla,
     comment: Hsla,
+    markup: Hsla,
 }
 
 impl MarkColors {
@@ -88,6 +90,7 @@ impl MarkColors {
             code: theme.muted,
             link: theme.link,
             comment: theme.warning,
+            markup: theme.muted_foreground,
         }
     }
 }
@@ -116,6 +119,8 @@ pub(super) struct Field {
     edge_claims: Box<[wire::EdgeClaim]>,
     marks: Vec<wire::TextMark>,
     view_marks: Box<[wire::TextMark]>,
+    conceal: Vec<wire::TextConceal>,
+    view_conceal: Box<[wire::TextConceal]>,
     painted: Option<Painted>,
     colors: MarkColors,
     generation: u64,
@@ -170,6 +175,7 @@ impl ViewTree {
             style,
             marks,
             edge_claims,
+            conceal,
         } = node
         else {
             unreachable!()
@@ -243,6 +249,8 @@ impl ViewTree {
                 edge_claims: edge_claims.clone(),
                 marks: marks.to_vec(),
                 view_marks: marks.clone(),
+                conceal: conceal.to_vec(),
+                view_conceal: conceal.clone(),
                 painted: None,
                 colors: MarkColors::of(cx),
                 generation: *generation,
@@ -271,6 +279,7 @@ impl ViewTree {
             };
             field.install(value, tokens, selection, window, cx);
             field.paint_marks(cx);
+            field.conceal_markup(cx);
             field.text = value.clone();
             field.cursor = field.read(window, cx).1;
             if focused {
@@ -291,7 +300,7 @@ impl ViewTree {
             .iter()
             .rev()
             .find_map(|deferred| match deferred {
-                Deferred::Adopt(generation, ..) => Some(*generation),
+                Deferred::Adopt { generation, .. } => Some(*generation),
                 _ => None,
             })
             .unwrap_or(field.generation);
@@ -301,6 +310,7 @@ impl ViewTree {
                 value,
                 tokens,
                 marks,
+                conceal,
                 cursor.range(),
                 window,
                 cx,
@@ -308,13 +318,24 @@ impl ViewTree {
             events.extend(adopted);
             events.extend(field.land(window, cx));
         }
-        if field.view_marks != *marks {
+        let marks_moved = field.view_marks != *marks;
+        if marks_moved {
             field.view_marks.clone_from(marks);
             let on_this_document = field.generation == *generation;
             if on_this_document {
                 field.restyle(marks, *revision, cx);
             }
-            field.hold_marks(*generation, marks);
+        }
+        let conceal_moved = field.view_conceal != *conceal;
+        if conceal_moved {
+            field.view_conceal.clone_from(conceal);
+            let on_this_document = field.generation == *generation;
+            if on_this_document {
+                field.reconceal(conceal, *revision, cx);
+            }
+        }
+        if marks_moved | conceal_moved {
+            field.hold_look(*generation, marks, conceal);
         }
         if field.colors != MarkColors::of(cx) {
             field.paint_marks(cx);
@@ -746,34 +767,50 @@ impl Field {
         value: &str,
         tokens: &[wire::TextToken],
         marks: &[wire::TextMark],
+        conceal: &[wire::TextConceal],
         cursor: Range<usize>,
         window: &mut Window,
         cx: &mut App,
     ) -> Option<wire::Event> {
         if self.composing(window, cx) {
-            self.deferred.push(Deferred::Adopt(
+            self.deferred.push(Deferred::Adopt {
                 generation,
-                value.to_owned(),
-                tokens.to_vec(),
-                marks.to_vec(),
+                value: value.to_owned(),
+                tokens: tokens.to_vec(),
+                marks: marks.to_vec(),
+                conceal: conceal.to_vec(),
                 cursor,
-            ));
+            });
             return None;
         }
         self.generation = generation;
         self.install(value, tokens, cursor, window, cx);
         self.marks = marks.to_vec();
+        self.conceal = conceal.to_vec();
+        self.view_conceal = conceal.into();
         self.paint_marks(cx);
+        self.conceal_markup(cx);
         self.log.clear();
         self.settle(Made::Adopted, window, cx)
             .and_then(|(event, _)| event)
     }
 
-    fn hold_marks(&mut self, generation: u64, marks: &[wire::TextMark]) {
+    fn hold_look(
+        &mut self,
+        generation: u64,
+        marks: &[wire::TextMark],
+        conceal: &[wire::TextConceal],
+    ) {
         for deferred in &mut self.deferred {
             match deferred {
-                Deferred::Adopt(awaited, _, _, held, _) if *awaited == generation => {
-                    *held = marks.to_vec();
+                Deferred::Adopt {
+                    generation: awaited,
+                    marks: held_marks,
+                    conceal: held_conceal,
+                    ..
+                } if *awaited == generation => {
+                    *held_marks = marks.to_vec();
+                    *held_conceal = conceal.to_vec();
                 }
                 _ => {}
             }
@@ -816,7 +853,9 @@ impl Field {
             if let Some(edit) = edit {
                 self.log.push((self.revision, edit));
                 self.marks = wire::carry_marks(&self.marks, [edit]);
+                self.conceal = wire::carry_conceal(&self.conceal, [edit]);
                 self.paint_marks(cx);
+                self.conceal_markup(cx);
             }
             self.text.clone_from(&text);
         }
@@ -848,6 +887,28 @@ impl Field {
         self.paint_marks(cx);
     }
 
+    fn reconceal(&mut self, conceal: &[wire::TextConceal], revision: u64, cx: &mut App) {
+        let since = (self.log.iter())
+            .filter(|(at, _)| *at > revision)
+            .map(|(_, edit)| *edit);
+        self.conceal = wire::carry_conceal(conceal, since);
+        self.paint_marks(cx);
+        self.conceal_markup(cx);
+    }
+
+    fn conceal_markup(&self, cx: &mut App) {
+        let concealed: Vec<gpui_kit::base::input::Concealed> = (self.conceal.iter())
+            .map(|piece| {
+                let hidden = (piece.hidden.iter())
+                    .map(|hidden| (hidden.range.range(), hidden.shown.clone().into()))
+                    .collect();
+                gpui_kit::base::input::Concealed::new(piece.span.range(), hidden)
+            })
+            .collect();
+        engine!(&self.engine, |state| state
+            .update(cx, |state, cx| { state.set_concealed(concealed, cx) }));
+    }
+
     fn paint_marks(&mut self, cx: &mut App) {
         let colors = MarkColors::of(cx);
         self.colors = colors;
@@ -855,6 +916,17 @@ impl Field {
             .marks
             .iter()
             .map(|mark| TextDecoration::new(mark.range.range(), mark_style(&mark.mark, colors)))
+            .chain(
+                (self.conceal.iter())
+                    .flat_map(|piece| &piece.hidden)
+                    .map(|hidden| {
+                        let faint = gpui_kit::HighlightStyle {
+                            color: Some(colors.markup),
+                            ..Default::default()
+                        };
+                        TextDecoration::new(hidden.range.range(), faint)
+                    }),
+            )
             .collect();
         let nothing_drawn = decorations.is_empty() & self.painted.is_none();
         if nothing_drawn {
@@ -911,9 +983,16 @@ impl Field {
             .into_iter()
             .filter_map(|deferred| match deferred {
                 Deferred::Replace(command) => self.ask(command, window, cx),
-                Deferred::Adopt(generation, value, tokens, marks, cursor) => {
-                    self.adopt(generation, &value, &tokens, &marks, cursor, window, cx)
-                }
+                Deferred::Adopt {
+                    generation,
+                    value,
+                    tokens,
+                    marks,
+                    conceal,
+                    cursor,
+                } => self.adopt(
+                    generation, &value, &tokens, &marks, &conceal, cursor, window, cx,
+                ),
             })
             .collect()
     }

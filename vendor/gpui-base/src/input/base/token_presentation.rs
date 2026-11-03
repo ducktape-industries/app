@@ -210,11 +210,11 @@ impl<M: InputModeKind> InputBaseState<M> {
     ) {
         self.token_presentation.hover_listener = hover_listener;
     }
+    pub(super) fn inline_shown(&self) -> bool {
+        !self.masked && !self.token_presentation.secret && self.mask_pattern.is_none()
+    }
     pub(super) fn tokens_visible(&self) -> bool {
-        !self.masked
-            && !self.token_presentation.secret
-            && self.mask_pattern.is_none()
-            && !self.token_spans().is_empty()
+        self.inline_shown() && !self.token_spans().is_empty()
     }
     pub(super) fn token_context(
         &self,

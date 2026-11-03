@@ -1731,7 +1731,7 @@ impl<M: InputModeKind> TextElement<M> {
             line_height,
             state.is_single_line() || !state.soft_wrap,
         );
-        if !state.tokens_visible() {
+        if !state.inline_visible() {
             if state.token_layout_cache.is_none() {
                 let mut exit = self.state.update(cx, |state, _| {
                     state.token_bounds.clear();
@@ -1883,9 +1883,21 @@ impl<M: InputModeKind> TextElement<M> {
                         .unwrap_or_default();
                 }
             }
-            let metrics = cache.metrics.clone();
+            let font_size = style.font_size.to_pixels(window.rem_size());
+            let mut metrics = cache.metrics.to_vec();
+            metrics.extend(state.hidden_runs().into_iter().map(|(range, shown)| {
+                let width = match shown.is_empty() {
+                    true => px(0.),
+                    false => {
+                        let run = style.to_run(shown.len());
+                        window.text_system().shape_line(shown, font_size, &[run], None).width
+                    }
+                };
+                (range, width)
+            }));
+            metrics.sort_by_key(|(range, _)| range.start);
             state.token_layout_cache = Some(cache);
-            state.display_map.set_inline_metrics(metrics, cx);
+            state.display_map.set_inline_metrics(metrics.into(), cx);
             if state.mode.is_auto_grow() {
                 let rows = state.mode.rows();
                 state.mode.update_auto_grow(&state.display_map);
@@ -1906,6 +1918,7 @@ impl<M: InputModeKind> TextElement<M> {
     ) -> Vec<LineLayout> {
         use crate::input::display_map::{InlineFragment, InputLine};
         let spans = state.token_spans();
+        let hidden = state.hidden_runs();
         let cache = state
             .token_layout_cache
             .as_ref()
@@ -1934,11 +1947,35 @@ impl<M: InputModeKind> TextElement<M> {
                     let mut x = px(0.);
                     let first =
                         spans.partition_point(|s| s.range().end <= line_start + range.start);
-                    for span in spans[first..]
+                    let row = line_start + range.start..line_start + range.end;
+                    let tokens = spans[first..]
                         .iter()
-                        .take_while(|s| s.range().start < line_start + range.end)
-                    {
-                        let local = span.range().start - line_start..span.range().end - line_start;
+                        .take_while(|s| s.range().start < row.end)
+                        .map(|span| {
+                            let width = cache.widths.get(span.token()).copied().unwrap_or_default();
+                            (span.range(), width, None)
+                        });
+                    let concealed = hidden
+                        .iter()
+                        .filter(|(concealed, _)| (concealed.start >= row.start) & (concealed.end <= row.end))
+                        .map(|(concealed, shown)| {
+                            let local = concealed.start - line_start..concealed.end - line_start;
+                            let styled = runs_for_range(runs, run_offset, &local).into_iter().next();
+                            let glyphs = styled.filter(|_| !shown.is_empty()).map(|run| {
+                                let run = TextRun {
+                                    len: shown.len(),
+                                    ..run
+                                };
+                                window.text_system().shape_line(shown.clone(), font_size, &[run], None)
+                            });
+                            let width = glyphs.as_ref().map_or(px(0.), |glyphs| glyphs.width);
+                            (concealed.clone(), width, glyphs)
+                        });
+                    let mut pieces: Vec<(Range<usize>, Pixels, Option<ShapedLine>)> =
+                        tokens.chain(concealed).collect();
+                    pieces.sort_by_key(|(piece, _, _)| piece.start);
+                    for (piece, piece_width, glyphs) in pieces {
+                        let local = piece.start - line_start..piece.end - line_start;
                         if offset < local.start {
                             let part = offset..local.start;
                             let shaped = window.text_system().shape_line(
@@ -1953,17 +1990,18 @@ impl<M: InputModeKind> TextElement<M> {
                                 x,
                                 width,
                                 text: Some(shaped),
+                                glyphs: None,
                             });
                             x += width;
                         }
-                        let width = cache.widths.get(span.token()).copied().unwrap_or_default();
                         fragments.push(InlineFragment {
                             range: local.start - range.start..local.end - range.start,
                             x,
-                            width,
+                            width: piece_width,
                             text: None,
+                            glyphs,
                         });
-                        x += width;
+                        x += piece_width;
                         offset = local.end;
                     }
                     if offset < range.end {
@@ -1980,6 +2018,7 @@ impl<M: InputModeKind> TextElement<M> {
                             x,
                             width,
                             text: Some(shaped),
+                            glyphs: None,
                         });
                     }
                     lines.push(InputLine::inline(text[range].to_owned().into(), fragments));
@@ -2150,7 +2189,7 @@ impl<M: InputModeKind> TextElement<M> {
         window: &mut Window,
     ) -> Vec<LineLayout> {
         let is_single_line = state.is_single_line();
-        if state.tokens_visible() {
+        if state.inline_visible() {
             return Self::layout_token_lines(state, last_layout, font_size, runs, window);
         }
 

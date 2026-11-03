@@ -428,6 +428,7 @@ pub struct InputBaseState<M: InputModeKind> {
     pub(super) document_revision: u64,
     pub(super) token_presentation: super::InlineTokenPresentation,
     pub(super) token_layout_cache: Option<Box<super::token_presentation::TokenLayoutCache>>,
+    pub(super) concealed: Vec<super::conceal::Concealed>,
     /// Real per-frame bounds of the placed token elements, keyed by token
     /// start offset; used for hover payloads and stale-hover reconciliation.
     pub(super) token_bounds: std::collections::HashMap<usize, Bounds<Pixels>>,
@@ -983,6 +984,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             hovered_token: None,
             pending_token_hover_exits: Vec::new(),
             token_layout_cache: None,
+            concealed: Vec::new(),
             pressed_token: None,
             selections: Selections::default(),
             selected_word_range: None,
@@ -4366,6 +4368,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             self.text_generation = self.text_generation.wrapping_add(1);
 
             M::adjust_annotations(self, range, new_text.len());
+            self.adjust_concealed(range, new_text.len());
             recorded |= self.push_history(
                 &old_text,
                 range,
@@ -4772,8 +4775,10 @@ impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
             // Masking rewrites the whole document, so ranges recorded against
             // the old text no longer point at anything.
             M::reset_annotations(self);
+            self.concealed.clear();
         } else {
             M::adjust_annotations(self, &range, new_text.len());
+            self.adjust_concealed(&range, new_text.len());
         }
         if mask_changed {
             // A segment-based history entry no longer matches the masked
@@ -4917,6 +4922,7 @@ impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
         }
 
         M::adjust_annotations(self, &range, new_text.len());
+        self.adjust_concealed(&range, new_text.len());
         if let Some(diagnostics) = self.mode.diagnostics_mut() {
             diagnostics.reset(&self.text)
         }

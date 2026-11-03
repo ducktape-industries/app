@@ -637,6 +637,7 @@ mod tests {
             claims: Default::default(),
             marks: Default::default(),
             edge_claims: Default::default(),
+            conceal: Default::default(),
             options: Default::default(),
             placeholder: String::new(),
             secure: false,

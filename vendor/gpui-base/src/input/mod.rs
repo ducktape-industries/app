@@ -17,6 +17,9 @@ mod base;
 pub(crate) mod blink_cursor;
 #[path = "base/change.rs"]
 mod change;
+#[path = "base/conceal.rs"]
+mod conceal;
+pub use conceal::Concealed;
 #[path = "base/cursor.rs"]
 mod cursor;
 #[path = "editor/decorations.rs"]

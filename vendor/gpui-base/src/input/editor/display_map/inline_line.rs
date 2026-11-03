@@ -7,6 +7,7 @@ pub(crate) struct InlineFragment {
     pub(crate) x: Pixels,
     pub(crate) width: Pixels,
     pub(crate) text: Option<ShapedLine>,
+    pub(crate) glyphs: Option<ShapedLine>,
 }
 
 pub(crate) struct InputLine {
@@ -139,6 +140,16 @@ impl InputLine {
                     _ => px(0.),
                 };
                 for f in fragments {
+                    if let Some(glyphs) = &f.glyphs {
+                        paint(
+                            glyphs,
+                            pos + point(offset + f.x, px(0.)),
+                            TextAlign::Left,
+                            None,
+                            window,
+                            cx,
+                        );
+                    }
                     if let Some(line) = &f.text {
                         paint(
                             line,
