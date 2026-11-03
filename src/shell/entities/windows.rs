@@ -927,10 +927,6 @@ impl Windows {
     }
 
     fn activation(&mut self, key: WindowKey, active: bool, cx: &mut Context<Self>) {
-        let ours_came_forward = active && !self.is_spotlight(key);
-        if ours_came_forward {
-            self.spotlight_hands_back = false;
-        }
         let left = !active && self.front == Some(key);
         let spotlight_left = left
             && self
@@ -1271,7 +1267,11 @@ impl Windows {
     }
 
     fn hand_back_from(&mut self, key: WindowKey) {
-        let hands_back = self.is_spotlight(key) && std::mem::take(&mut self.spotlight_hands_back);
+        if !self.is_spotlight(key) {
+            return;
+        }
+        let hands_back = std::mem::take(&mut self.spotlight_hands_back);
+        tracing::info!(target: "ducktape::app", reason = "spotlight_closed", hands_back, "Spotlight's dialog closed");
         if hands_back {
             windows::hand_activation_back();
             #[cfg(test)]
