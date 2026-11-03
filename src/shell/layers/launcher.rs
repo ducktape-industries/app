@@ -65,6 +65,8 @@ struct LauncherScreen {
 fn figure(screen: Screen) -> Figure {
     match screen {
         Screen::Connect
+        | Screen::Where
+        | Screen::Installing
         | Screen::Setup
         | Screen::Found
         | Screen::Programs
@@ -497,6 +499,8 @@ impl Render for LauncherLayer {
             Screen::Recover => self.recover(window, cx),
             Screen::Account { .. } => self.account_step(window, cx),
             Screen::Setup => self.setup(window, cx),
+            Screen::Where => self.place(window, cx),
+            Screen::Installing => self.installing(window, cx),
             Screen::Found => self.found(window, cx),
             Screen::Programs => self.programs(window, cx),
             Screen::Start => self.start(window, cx),

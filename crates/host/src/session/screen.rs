@@ -14,6 +14,10 @@ pub enum Screen {
         quiz: Option<[usize; 3]>,
     },
     Recover,
+    /// Where a new network's node runs: this computer or another.
+    Where,
+    /// The node being installed on this computer.
+    Installing,
     /// Setting a new node up: its address and the code it printed.
     Setup,
     /// Founding the network the node was set up for.

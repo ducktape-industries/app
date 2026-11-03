@@ -7,6 +7,7 @@ use std::future::Future;
 
 use super::{Account, Link, Screen, Session, SessionState, Slice, spawn_on_runtime};
 use crate::backend::founding::{self, Plan};
+use crate::contract::{Installed, LocalNode};
 use gpui_kit::{App, Context, Entity, Subscription, Task};
 use noded_client::wire::{
     AccountsAnswer, AccountsAsk, Found, ListedAccount, Offered as Offering, SetupAnswer, SetupAsk,
@@ -18,6 +19,19 @@ const ACCOUNT_STEP: usize = 1;
 const VOTE_STEP: usize = 2;
 const COMPUTE_STEP: usize = 3;
 const RUNNER: &str = "actions-pods";
+const INSTALL: [(&str, &str); 3] = [
+    (
+        "Download ducktape",
+        "The latest release, checked against its published sha256.",
+    ),
+    (
+        "Start it in the background",
+        "Starts again when you log in.",
+    ),
+    ("Wait for it to answer", "Then founding opens by itself."),
+];
+const STARTING_STEP: usize = 1;
+const ANSWERING_STEP: usize = 2;
 
 /// What the founding and models screens draw.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -47,6 +61,18 @@ pub struct FoundingState {
     pub model: Option<usize>,
     pub local: bool,
     pub tab: Tab,
+    pub place: NodeAt,
+    pub install: Vec<Step>,
+}
+
+/// Where a new network's node runs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NodeAt {
+    /// This computer: the app installs the node as a service.
+    #[default]
+    Here,
+    /// Another computer's node, reached by the address and code it printed.
+    Elsewhere,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -339,6 +365,9 @@ impl Founding {
             |state| {
                 state.busy = false;
                 state.error = error;
+                let running = state.install.iter_mut();
+                let running = running.filter(|step| step.progress == Progress::Running);
+                running.for_each(|step| step.progress = Progress::Failed);
             },
             cx,
         );
@@ -369,7 +398,7 @@ impl Founding {
             },
             cx,
         );
-        self.show(Screen::Setup, cx);
+        self.show(node_screen(), cx);
     }
 
     pub fn back(&mut self, cx: &mut Context<Self>) {
@@ -387,13 +416,81 @@ impl Founding {
             Screen::Programs => self.show(Screen::Found, cx),
             Screen::Found => {
                 self.code = None;
-                self.show(Screen::Setup, cx)
+                self.show(node_screen(), cx)
+            }
+            Screen::Setup | Screen::Installing => {
+                self.code = None;
+                self.edit(|state| state.install.clear(), cx);
+                self.show(before_setup(), cx)
             }
             _ => {
                 self.code = None;
                 self.show(Screen::Connect, cx)
             }
         }
+    }
+
+    pub fn pick_place(&mut self, place: NodeAt, cx: &mut Context<Self>) {
+        self.edit(|state| state.place = place, cx);
+    }
+
+    pub fn place(&mut self, cx: &mut Context<Self>) {
+        match self.state.place {
+            NodeAt::Here => self.install(cx),
+            NodeAt::Elsewhere => self.show(Screen::Setup, cx),
+        }
+    }
+
+    fn install(&mut self, cx: &mut Context<Self>) {
+        let Some(local) = crate::contract::os().local_node() else {
+            return self.show(Screen::Setup, cx);
+        };
+        if self.state.busy {
+            return;
+        }
+        self.begin(cx);
+        self.edit(|state| state.install = install_steps(0), cx);
+        self.show(Screen::Installing, cx);
+        self.call = Some(spawn_on_runtime(
+            cx,
+            local.fetch(),
+            move |this, fetched, cx| this.fetched(local, fetched, cx),
+        ));
+    }
+
+    fn fetched(
+        &mut self,
+        local: &'static dyn LocalNode,
+        fetched: Result<std::path::PathBuf, String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.call = None;
+        let binary = match fetched {
+            Ok(binary) => binary,
+            Err(error) => return self.fail(error, cx),
+        };
+        self.edit(|state| state.install = install_steps(STARTING_STEP), cx);
+        self.call = Some(spawn_on_runtime(cx, local.install(binary), Self::installed));
+    }
+
+    fn installed(&mut self, installed: Result<Installed, String>, cx: &mut Context<Self>) {
+        self.call = None;
+        let installed = match installed {
+            Ok(installed) => installed,
+            Err(error) => return self.fail(error, cx),
+        };
+        let Some(code) = installed.setup_code else {
+            let founded = "The node on this computer has a network already. Connect to it instead.";
+            return self.fail(founded, cx);
+        };
+        self.edit(
+            |state| {
+                state.busy = false;
+                state.install = install_steps(ANSWERING_STEP);
+            },
+            cx,
+        );
+        self.ask(installed.address, code, cx);
     }
 
     pub fn ask(&mut self, endpoint: String, code: String, cx: &mut Context<Self>) {
@@ -433,6 +530,7 @@ impl Founding {
                         state.seal = seal;
                         state.halo_picked = (!halo.is_empty()).then_some(0);
                         state.halo = halo;
+                        state.install.clear();
                     },
                     cx,
                 );
@@ -559,7 +657,7 @@ impl Founding {
             return self.show(Screen::Found, cx);
         };
         let Some(code) = self.code.clone() else {
-            return self.show(Screen::Setup, cx);
+            return self.show(node_screen(), cx);
         };
         if self.state.catalog.is_none() {
             if self.cataloging.is_none() {
@@ -1400,6 +1498,32 @@ fn unreached(session: &SessionState) -> Option<String> {
     }
 }
 
+fn install_steps(reached: usize) -> Vec<Step> {
+    let progress = |nth: usize| match nth.cmp(&reached) {
+        std::cmp::Ordering::Less => Progress::Done,
+        std::cmp::Ordering::Equal => Progress::Running,
+        std::cmp::Ordering::Greater => Progress::Waiting,
+    };
+    let steps = INSTALL.iter().enumerate();
+    let steps =
+        steps.map(|(nth, (title, caption))| step(title, (*caption).to_owned(), progress(nth)));
+    steps.collect()
+}
+
+fn node_screen() -> Screen {
+    match crate::contract::os().local_node() {
+        Some(_) => Screen::Where,
+        None => Screen::Setup,
+    }
+}
+
+fn before_setup() -> Screen {
+    match crate::contract::os().local_node() {
+        Some(_) => Screen::Where,
+        None => Screen::Connect,
+    }
+}
+
 fn step(title: &str, caption: String, progress: Progress) -> Step {
     Step {
         title: title.to_owned(),
@@ -1454,6 +1578,30 @@ mod tests {
             unreached(&gone).as_deref(),
             Some("Your node can't be reached: it stopped answering.")
         );
+    }
+
+    #[test]
+    fn installing_runs_each_step_in_turn() {
+        let progress = |reached: usize| -> Vec<super::Progress> {
+            let steps = super::install_steps(reached);
+            steps.into_iter().map(|step| step.progress).collect()
+        };
+        use super::Progress::{Done, Running, Waiting};
+        assert_eq!(progress(0), [Running, Waiting, Waiting]);
+        assert_eq!(progress(super::STARTING_STEP), [Done, Running, Waiting]);
+        assert_eq!(progress(super::ANSWERING_STEP), [Done, Done, Running]);
+    }
+
+    #[test]
+    fn install_reads_the_address_and_the_code_the_node_waits_under() {
+        use crate::contract::Installed;
+        let printed = "{\"address\":\"http://127.0.0.1:8545\",\"setup_code\":\"ABCD\"}\n";
+        let installed = Installed::read(printed).unwrap();
+        assert_eq!(installed.address, "http://127.0.0.1:8545");
+        assert_eq!(installed.setup_code.as_deref(), Some("ABCD"));
+        let founded = "{\"address\":\"http://127.0.0.1:8545\",\"setup_code\":null}";
+        assert_eq!(Installed::read(founded).unwrap().setup_code, None);
+        assert!(Installed::read("ducktape: refused").is_err());
     }
 
     #[test]

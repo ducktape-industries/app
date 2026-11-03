@@ -3,7 +3,7 @@
 //! serves.
 
 use super::super::super::entities::{
-    Api, Founding, FoundingState, HARNESS, ModelKind, Progress, Start, Tab,
+    Api, Founding, FoundingState, HARNESS, ModelKind, NodeAt, Progress, Start, Tab,
 };
 use super::super::super::ink::{self, *};
 use super::super::super::theme;
@@ -345,36 +345,7 @@ impl LauncherLayer {
         );
         let founding = self.founding.read(cx);
         let state = founding.get();
-        let rows = state.steps.iter().enumerate().map(|(nth, step)| {
-            let (mark, color) = match step.progress {
-                Progress::Done => ("✓", ink.ink),
-                Progress::Running => ("…", ink.ink),
-                Progress::Waiting => ("○", ink.muted),
-                Progress::Failed => ("×", ink.danger),
-            };
-            div()
-                .id(SharedString::from(format!("step/{nth}")))
-                .flex()
-                .items_baseline()
-                .gap(px(12.))
-                .py(px(12.))
-                .border_b_1()
-                .border_color(ink.line)
-                .child(sans(500, 15.).text_color(color).child(mark))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.))
-                        .child(sans(500, 15.).child(step.title.clone()))
-                        .child(
-                            sans(400, 13.)
-                                .text_color(ink.muted)
-                                .child(step.caption.clone()),
-                        ),
-                )
-                .into_any_element()
-        });
+        let rows = step_rows(&state.steps, &ink);
         let failed = state
             .steps
             .iter()
@@ -848,6 +819,111 @@ impl LauncherLayer {
         )
     }
 
+    pub(super) fn place(&self, window: &mut Window, cx: &App) -> AnyElement {
+        let ink = Ink::of(
+            ducktape_host::theme::chosen(cx),
+            self.prefs.read(cx).get().dark(),
+        );
+        let state = self.founding.read(cx).get();
+        let card = |place: NodeAt, title: &'static str, words: &'static str| {
+            let pick = self.on_founding(move |founding, cx| founding.pick_place(place, cx));
+            let id = SharedString::from(format!("place/{title}"));
+            choice(id, title, words, state.place == place, pick, &ink)
+        };
+        let cards = div().flex().gap(px(8.)).children([
+            card(NodeAt::Here, "This computer", "Ducktape downloads the node and starts it in the background. Nothing to type."),
+            card(NodeAt::Elsewhere, "Another computer", "A node you started with ducktape run. Enter the address and setup code it printed."),
+        ]);
+        let verbs = buttons([
+            ink::button(
+                "place-back",
+                "Back",
+                Kind::Secondary,
+                self.on_founding(Founding::back),
+                false,
+                &ink,
+            ),
+            ink::button(
+                "place-continue",
+                "Continue",
+                Kind::Primary,
+                self.on_founding(Founding::place),
+                false,
+                &ink,
+            ),
+        ]);
+        self.frame(
+            LauncherScreen {
+                id: "place",
+                tight: false,
+                caption: "A node of your own.".into(),
+                back: None,
+                label: "[01 / 05] Node".into(),
+                headline: "Where will your network run?".into(),
+                lead: Some("On a node: a small program that keeps your network and keeps running when the app is closed.".into()),
+                body: vec![cards.into_any_element(), verbs.into_any_element()],
+            },
+            window,
+            cx,
+        )
+    }
+
+    pub(super) fn installing(&self, window: &mut Window, cx: &App) -> AnyElement {
+        let ink = Ink::of(
+            ducktape_host::theme::chosen(cx),
+            self.prefs.read(cx).get().dark(),
+        );
+        let state = self.founding.read(cx).get();
+        let failed = state
+            .install
+            .iter()
+            .any(|step| step.progress == Progress::Failed);
+        let again = failed.then(|| {
+            ink::button(
+                "installing-again",
+                "Try again",
+                Kind::Primary,
+                self.on_founding(Founding::place),
+                false,
+                &ink,
+            )
+        });
+        let back = ink::button(
+            "installing-back",
+            "Back",
+            Kind::Secondary,
+            self.on_founding(Founding::back),
+            false,
+            &ink,
+        );
+        let same_node = note(
+            SharedString::from("installing-same-node"),
+            "It is the same node as a terminal install. Stop or remove it there with ducktape service stop or ducktape service uninstall.",
+            ink.muted,
+        );
+        let body = step_rows(&state.install, &ink)
+            .chain(self.founding_error(cx, &ink))
+            .chain([
+                same_node.into_any_element(),
+                buttons(std::iter::once(back).chain(again)).into_any_element(),
+            ])
+            .collect();
+        self.frame(
+            LauncherScreen {
+                id: "installing",
+                tight: false,
+                caption: "A node of your own.".into(),
+                back: None,
+                label: "[01 / 05] Node".into(),
+                headline: "Starting your node".into(),
+                lead: Some("On this computer, in the background. Founding opens by itself when it answers.".into()),
+                body,
+            },
+            window,
+            cx,
+        )
+    }
+
     pub(super) fn start(&self, window: &mut Window, cx: &App) -> AnyElement {
         let ink = Ink::of(
             ducktape_host::theme::chosen(cx),
@@ -855,23 +931,9 @@ impl LauncherLayer {
         );
         let state = self.founding.read(cx).get();
         let card = |start: Start, title: &'static str, words: &'static str| {
-            let picked = state.start == start;
             let pick = self.on_founding(move |founding, cx| founding.pick_start(start, cx));
-            div()
-                .id(SharedString::from(format!("start/{title}")))
-                .flex_1()
-                .min_w_0()
-                .p(px(16.))
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .border_1()
-                .border_color(if picked { ink.ink } else { ink.line })
-                .cursor_pointer()
-                .on_click(move |_, _, cx| pick(cx))
-                .child(sans(500, 15.).child(title))
-                .child(sans(400, 13.).text_color(ink.muted).child(words))
-                .into_any_element()
+            let id = SharedString::from(format!("start/{title}"));
+            choice(id, title, words, state.start == start, pick, &ink)
         };
         let cards = div().flex().gap(px(8.)).children([
             card(Start::Team, "Built-in agents", "Three agents that work as a team, made now. Work starts at once, and each turn spends model calls."),
@@ -1093,6 +1155,71 @@ impl LauncherLayer {
             cx,
         )
     }
+}
+
+fn step_rows<'a>(
+    steps: &'a [ducktape_host::session::Step],
+    ink: &'a Ink,
+) -> impl Iterator<Item = AnyElement> + 'a {
+    steps.iter().enumerate().map(move |(nth, step)| {
+        let (mark, color) = match step.progress {
+            Progress::Done => ("✓", ink.ink),
+            Progress::Running => ("…", ink.ink),
+            Progress::Waiting => ("○", ink.muted),
+            Progress::Failed => ("×", ink.danger),
+        };
+        div()
+            .id(SharedString::from(format!("step/{nth}")))
+            .flex()
+            .items_baseline()
+            .gap(px(12.))
+            .py(px(12.))
+            .border_b_1()
+            .border_color(ink.line)
+            .child(sans(500, 15.).text_color(color).child(mark))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(sans(500, 15.).child(step.title.clone()))
+                    .child(
+                        sans(400, 13.)
+                            .text_color(ink.muted)
+                            .child(step.caption.clone()),
+                    ),
+            )
+            .into_any_element()
+    })
+}
+
+fn choice(
+    id: SharedString,
+    title: &'static str,
+    words: &'static str,
+    picked: bool,
+    pick: impl Fn(&mut App) + 'static,
+    ink: &Ink,
+) -> AnyElement {
+    let border = match picked {
+        true => ink.ink,
+        false => ink.line,
+    };
+    div()
+        .id(id)
+        .flex_1()
+        .min_w_0()
+        .p(px(16.))
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .border_1()
+        .border_color(border)
+        .cursor_pointer()
+        .on_click(move |_, _, cx| pick(cx))
+        .child(sans(500, 15.).child(title))
+        .child(sans(400, 13.).text_color(ink.muted).child(words))
+        .into_any_element()
 }
 
 #[cfg(test)]

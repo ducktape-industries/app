@@ -18,6 +18,8 @@ pub(crate) mod device_key;
 pub(crate) mod invite;
 #[cfg(not(target_arch = "wasm32"))]
 mod key_dir;
+#[cfg(unix)]
+pub(crate) mod local_node;
 #[cfg(not(target_arch = "wasm32"))]
 mod loopback;
 #[cfg(all(feature = "call", target_os = "linux"))]

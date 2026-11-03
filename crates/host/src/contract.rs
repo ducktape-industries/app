@@ -136,6 +136,12 @@ pub trait OsServices: Send + Sync + 'static {
     fn artifact_frames(&self) -> Option<&dyn ArtifactFrames> {
         None
     }
+    /// The node this computer can install for a network founded here; `None`, the default,
+    /// where it runs none (a phone, a browser): setting up a node then asks for another
+    /// computer's address and code.
+    fn local_node(&self) -> Option<&dyn LocalNode> {
+        None
+    }
     /// The shell's passkey touch; `None`, the default, where it runs none.
     fn passkeys(&self) -> Option<&dyn Passkeys> {
         None
@@ -151,6 +157,42 @@ pub trait OsServices: Send + Sync + 'static {
     /// breakdown by region; `None` where the shell reads none.
     fn memory(&self, _regions: bool) -> Option<crate::memory::OsMemory> {
         None
+    }
+}
+
+/// A node installed on this computer: the latest ducktape release fetched, then registered with
+/// the OS's service manager by its own `ducktape service install`, which runs it from then on.
+pub trait LocalNode: Send + Sync {
+    /// The release's `ducktape` for this computer, fetched, checked against its published
+    /// sha256 and placed where the service runs it from: answers that path. One placed there
+    /// before is kept as it is and answered.
+    fn fetch(&self) -> rt::Fut<'static, Result<PathBuf, String>>;
+    /// `ducktape service install` run once by the binary at `binary`: what it printed.
+    fn install(&self, binary: PathBuf) -> rt::Fut<'static, Result<Installed, String>>;
+}
+
+/// What `ducktape service install` printed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Installed {
+    /// The URL the node answers at.
+    pub address: String,
+    /// The code it waits under; `None` once a network is founded or joined there.
+    pub setup_code: Option<String>,
+}
+
+impl Installed {
+    /// Its one line of JSON, `address` and `setup_code`.
+    pub fn read(printed: &str) -> Result<Installed, String> {
+        let printed = printed.trim();
+        let refused = |why: String| format!("ducktape service install printed {printed}: {why}");
+        let value: serde_json::Value =
+            serde_json::from_str(printed).map_err(|error| refused(error.to_string()))?;
+        let address = value["address"].as_str();
+        let address = address.ok_or_else(|| refused("no address".to_owned()))?;
+        Ok(Installed {
+            address: address.to_owned(),
+            setup_code: value["setup_code"].as_str().map(str::to_owned),
+        })
     }
 }
 

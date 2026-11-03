@@ -185,6 +185,11 @@ impl OsServices for DesktopOs {
         Some(&crate::backend::auth_page::AuthPage)
     }
 
+    #[cfg(unix)]
+    fn local_node(&self) -> Option<&dyn ducktape_host::contract::LocalNode> {
+        crate::backend::local_node::on_this_computer()
+    }
+
     fn reader(&self) -> Arc<dyn noded_client::Signer> {
         self.reader.clone()
     }
