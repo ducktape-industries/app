@@ -554,7 +554,10 @@ impl Tray {
         let paused_until = notifications.center().lock().paused_until;
         let prefs = self.prefs.read(cx).get();
         let headless = prefs.layout_or_default() == crate::backend::Layout::Headless;
-        let held_shortcut = prefs.launcher_shortcut.clone().filter(|_| headless);
+        let held_shortcut =
+            crate::shell::launcher_shortcut::held(prefs.launcher_shortcut.as_deref())
+                .filter(|_| headless)
+                .map(str::to_owned);
         let listed = self.windows.read(cx).titled(cx);
         let next = Snapshot::of(&Seen {
             session: self.net.session.read(cx).get(),

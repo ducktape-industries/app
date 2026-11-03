@@ -115,8 +115,12 @@ impl OverlayLayer {
             window,
             cx,
         );
-        let chosen_shortcut = prefs.read(cx).get().launcher_shortcut.clone();
-        launcher_shortcut.set(chosen_shortcut.unwrap_or_default(), window, cx);
+        let held_shortcut = crate::shell::launcher_shortcut::held(
+            prefs.read(cx).get().launcher_shortcut.as_deref(),
+        )
+        .unwrap_or_default()
+        .to_owned();
+        launcher_shortcut.set(held_shortcut, window, cx);
         let subscriptions = [
             cx.observe_in(&own.overlays, window, |this, _, window, cx| {
                 this.moved(window, cx)

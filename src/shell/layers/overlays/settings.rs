@@ -518,9 +518,10 @@ impl OverlayLayer {
         let refused = None;
         self.launcher_shortcut_refused = refused;
         if self.launcher_shortcut_refused.is_none() {
+            let chosen = crate::shell::launcher_shortcut::chosen(chord.as_deref());
             self.prefs
                 .entity()
-                .update(cx, |prefs, cx| prefs.set_launcher_shortcut(chord, cx));
+                .update(cx, |prefs, cx| prefs.set_launcher_shortcut(chosen, cx));
         }
         cx.notify();
     }
@@ -1389,8 +1390,10 @@ mod tests {
             native.run_until_parked();
         };
         let chosen = |native: &VisualTestContext| {
-            app.prefs
-                .read_with(native, |prefs, _| prefs.get().launcher_shortcut.clone())
+            app.prefs.read_with(native, |prefs, _| {
+                crate::shell::launcher_shortcut::held(prefs.get().launcher_shortcut.as_deref())
+                    .map(str::to_owned)
+            })
         };
         let refused = |native: &VisualTestContext| {
             layer.read_with(native, |layer, _| layer.launcher_shortcut_refused.clone())
