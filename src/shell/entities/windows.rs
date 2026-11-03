@@ -925,7 +925,8 @@ impl Windows {
     }
 
     fn activation(&mut self, key: WindowKey, active: bool, cx: &mut Context<Self>) {
-        if active && !self.is_spotlight(key) {
+        let ours_came_forward = active && !self.is_spotlight(key);
+        if ours_came_forward {
             self.spotlight_hands_back = false;
         }
         let left = !active && self.front == Some(key);
@@ -1269,7 +1270,8 @@ impl Windows {
 
     fn closed(&mut self, key: WindowKey, cx: &mut Context<Self>) {
         let _timed = timed();
-        if self.is_spotlight(key) && std::mem::take(&mut self.spotlight_hands_back) {
+        let hands_back = self.is_spotlight(key) && std::mem::take(&mut self.spotlight_hands_back);
+        if hands_back {
             windows::hand_activation_back();
             #[cfg(test)]
             {

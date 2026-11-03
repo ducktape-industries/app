@@ -4,6 +4,7 @@
 
 use super::super::super::ink::{self, Ink, mono, sans, words};
 use super::super::Inset;
+use super::super::fields::TextField;
 use super::{DIALOG_EDGE, OverlayLayer, dialog_fit, scrim};
 use crate::a11y::Control as _;
 use crate::shell::entities::{Overlay, Prefs, SettingsPage, Slice};
@@ -150,7 +151,7 @@ impl OverlayLayer {
             })
             .collect::<Vec<_>>();
         let rows = match shown {
-            SettingsPage::Appearance => self.appearance_page(&ink, cx),
+            SettingsPage::Appearance => self.appearance_page(&ink, window, cx),
             SettingsPage::Notifications => self.notifications_page(&ink, cx),
             SettingsPage::Networks => self.networks_page(&ink, cx),
             #[cfg(not(target_arch = "wasm32"))]
@@ -500,9 +501,68 @@ impl OverlayLayer {
         ]
     }
 
-    fn appearance_page(&mut self, ink: &Ink, cx: &gpui_kit::App) -> Vec<gpui_kit::Div> {
+    pub(super) fn set_launcher_shortcut(&mut self, cx: &mut Context<Self>) {
+        let typed = self
+            .launcher_shortcut
+            .state
+            .read(cx)
+            .value()
+            .trim()
+            .to_owned();
+        let chord = (!typed.is_empty()).then_some(typed);
+        self.launcher_shortcut_refused = chord
+            .as_deref()
+            .and_then(crate::tray::launcher_shortcut_refused);
+        if self.launcher_shortcut_refused.is_none() {
+            self.prefs
+                .entity()
+                .update(cx, |prefs, cx| prefs.set_launcher_shortcut(chord, cx));
+        }
+        cx.notify();
+    }
+
+    fn launcher_shortcut_field(
+        &self,
+        ink: &Ink,
+        window: &Window,
+        cx: &gpui_kit::App,
+    ) -> gpui_kit::Div {
+        use gpui_kit::*;
+        let refused = self.launcher_shortcut_refused.clone();
+        let input = self.launcher_shortcut.input(
+            "launcher-shortcut",
+            TextField {
+                label: "Launcher shortcut".into(),
+                private: false,
+                error: refused.clone(),
+                size: 13.,
+            },
+            cx,
+        );
+        let focused = self.launcher_shortcut.focused(window, cx);
+        let border = match refused {
+            Some(_) => ink.danger,
+            None => ink.field,
+        };
+        div()
+            .w(px(220.))
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(
+                ink::field_box(input, focused, border, 32., ink)
+                    .font_family(super::super::super::theme::FAMILY_MONO),
+            )
+            .children(refused.map(|refused| ink::alert("launcher-shortcut-refused", refused, ink)))
+    }
+
+    fn appearance_page(
+        &mut self,
+        ink: &Ink,
+        window: &Window,
+        cx: &gpui_kit::App,
+    ) -> Vec<gpui_kit::Div> {
         use crate::backend::{Appearance, Layout};
-        use gpui_kit::{ParentElement as _, Styled as _};
         let (appearance, layout, motion, look) = {
             let prefs = self.prefs.read(cx).get();
             (
@@ -558,7 +618,9 @@ impl OverlayLayer {
             ink,
         );
         let layout_hint = match headless {
-            true => LAUNCHER.1,
+            true => {
+                "Headless: no main window. Each program opens in a window of its own; the launcher finds one from anywhere."
+            }
             false => {
                 "Where the programs and their open windows are listed: across the top, or down the side."
             }
@@ -577,8 +639,15 @@ impl OverlayLayer {
         if headless {
             page.push(setting(
                 "Launcher shortcut",
-                "Works while another app is in front.",
-                mono(400, 13.).text_color(ink.muted).child(LAUNCHER.0),
+                "A key that calls up the launcher while another app is in front. Type one, like Ctrl+Alt+Space, and press Enter; empty takes no key.",
+                self.launcher_shortcut_field(ink, window, cx),
+                ink,
+            ));
+            #[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
+            page.push(setting_below(
+                "Your own key binder",
+                "Or bind a key to this command in your desktop's keyboard settings: run while Ducktape is open, it calls up the launcher.",
+                launch_command(ink),
                 ink,
             ));
         }
@@ -1077,16 +1146,48 @@ fn heading(text: &'static str, ink: &Ink) -> gpui_kit::Div {
         .child(words(text, text))
 }
 
-#[cfg(target_os = "macos")]
-const LAUNCHER: (&str, &str) = (
-    "⌥Space",
-    "Headless: no main window. Each program opens in a window of its own; ⌥Space finds one from anywhere.",
-);
-#[cfg(not(target_os = "macos"))]
-const LAUNCHER: (&str, &str) = (
-    "Super+Space",
-    "Headless: no main window. Each program opens in a window of its own; Super+Space finds one from anywhere.",
-);
+#[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
+fn shell_word(path: &std::path::Path) -> String {
+    let text = path.to_string_lossy();
+    let plain = text
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || "/._-+".contains(c));
+    match plain {
+        true => text.into_owned(),
+        false => format!("'{}'", text.replace('\'', r"'\''")),
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
+fn launch_command(ink: &Ink) -> gpui_kit::Div {
+    use gpui_kit::*;
+    static COMMAND: std::sync::OnceLock<SharedString> = std::sync::OnceLock::new();
+    let command = COMMAND
+        .get_or_init(|| shell_word(&crate::update::Layout::launch_command()).into())
+        .clone();
+    let copied = command.clone();
+    div()
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .child(
+            mono(400, 13.)
+                .flex_1()
+                .min_w_0()
+                .text_color(ink.ink)
+                .child(command),
+        )
+        .child(ink::button(
+            "launch-command-copy",
+            "Copy",
+            ink::Kind::Small,
+            move |cx: &mut App| {
+                cx.write_to_clipboard(ClipboardItem::new_string(copied.to_string()))
+            },
+            false,
+            ink,
+        ))
+}
 
 fn setting(
     label: &'static str,
@@ -1244,5 +1345,60 @@ impl OverlayLayer {
             rows
         };
         rows
+    }
+}
+
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
+mod tests {
+    use gpui_kit::{TestAppContext, VisualTestContext};
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_key_binders_command_is_one_shell_word() {
+        let word = |path: &str| super::shell_word(std::path::Path::new(path));
+        assert_eq!(
+            word("/home/o/.local/share/ducktape/current/ducktape-app"),
+            "/home/o/.local/share/ducktape/current/ducktape-app"
+        );
+        assert_eq!(
+            word("/home/o r/it's/ducktape-app"),
+            r"'/home/o r/it'\''s/ducktape-app'"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn the_launcher_shortcut_field_sets_the_pref_on_enter_and_refuses_a_chord_with_no_key(
+        cx: &mut TestAppContext,
+    ) {
+        let (app, console, _, mut native) = crate::shell::panes_tests::console(cx);
+        let layer = app.windows.read_with(&native, |windows, cx| {
+            let root = windows.views()[&console].upgrade().expect("its root");
+            root.read(cx).overlay_layer.clone().expect("its dialogs")
+        });
+        let typed = |text: &str, native: &mut VisualTestContext| {
+            native.update(|window, cx| {
+                layer.update(cx, |layer, cx| {
+                    layer.launcher_shortcut.set(text.to_owned(), window, cx);
+                    layer.set_launcher_shortcut(cx);
+                })
+            });
+            native.run_until_parked();
+        };
+        let chosen = |native: &VisualTestContext| {
+            app.prefs
+                .read_with(native, |prefs, _| prefs.get().launcher_shortcut.clone())
+        };
+        let refused = |native: &VisualTestContext| {
+            layer.read_with(native, |layer, _| layer.launcher_shortcut_refused.clone())
+        };
+        typed("Ctrl+Alt+K", &mut native);
+        assert_eq!(chosen(&native).as_deref(), Some("Ctrl+Alt+K"));
+        assert_eq!(refused(&native), None);
+        typed("Ctrl+Alt", &mut native);
+        assert_eq!(chosen(&native).as_deref(), Some("Ctrl+Alt+K"));
+        assert!(refused(&native).is_some(), "a chord with no key was taken");
+        typed("", &mut native);
+        assert_eq!(chosen(&native), None);
+        assert_eq!(refused(&native), None);
     }
 }

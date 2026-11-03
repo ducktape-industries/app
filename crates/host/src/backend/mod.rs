@@ -40,9 +40,10 @@ pub use noded_client::wire::{Layer, Status as NodeStatus};
 #[cfg(any(test, feature = "test-support"))]
 pub use prefs::prefs_reads;
 pub use prefs::{
-    Appearance, Layout, device_key_of, edit_prefs, load_appearance, load_closed_groups, load_debug,
-    load_layout, load_look, load_motion, load_sidebar_width, load_text_size, load_verification,
-    memory_bounds, note_device_key, read_prefs, save_appearance, save_closed_groups, save_debug,
+    Appearance, LAUNCHER_SHORTCUT_UNSET, Layout, device_key_of, edit_prefs, load_appearance,
+    load_closed_groups, load_debug, load_launcher_shortcut, load_layout, load_look, load_motion,
+    load_sidebar_width, load_text_size, load_verification, memory_bounds, note_device_key,
+    read_prefs, save_appearance, save_closed_groups, save_debug, save_launcher_shortcut,
     save_layout, save_look, save_motion, save_sidebar_width, save_text_size, save_verification,
 };
 #[cfg(any(test, feature = "test-support"))]

@@ -1,16 +1,15 @@
-//! The shortcut that calls up Spotlight from anywhere in the headless layout: ⌥Space on macOS,
-//! Super+Space on Linux (a key grab on X11, the GlobalShortcuts portal on Wayland), held only
-//! while that layout is picked; a press goes out as the tray's own pick.
+//! The shortcut that calls up Spotlight from anywhere in the headless layout, the one the person
+//! set (`Prefs::launcher_shortcut`): a key grab on macOS and X11, the GlobalShortcuts portal on
+//! Wayland, held only while that layout is picked; a press goes out as the tray's own pick.
 
 use super::Pick;
 use futures::channel::mpsc::UnboundedSender;
-use global_hotkey::hotkey::{Code, HotKey, Modifiers};
+use global_hotkey::hotkey::HotKey;
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 
-#[cfg(target_os = "macos")]
-const HELD: Modifiers = Modifiers::ALT;
-#[cfg(not(target_os = "macos"))]
-const HELD: Modifiers = Modifiers::META;
+pub(super) fn parse(chord: &str) -> Result<HotKey, String> {
+    chord.parse::<HotKey>().map_err(|error| error.to_string())
+}
 
 pub(super) enum Shortcut {
     Grab(Grab),
@@ -22,54 +21,63 @@ impl Shortcut {
     pub(super) fn new(send: UnboundedSender<String>) -> Result<Self, String> {
         #[cfg(target_os = "linux")]
         if std::env::var_os("WAYLAND_DISPLAY").is_some() {
-            return Ok(Self::Portal(Portal { send, stop: None }));
+            return Ok(Self::Portal(Portal {
+                send,
+                chord: None,
+                stop: None,
+            }));
         }
         Grab::new(send).map(Self::Grab)
     }
 
-    pub(super) fn hold(&mut self, held: bool) -> Result<(), String> {
+    pub(super) fn hold(&mut self, chord: Option<&str>) -> Result<(), String> {
         match self {
-            Self::Grab(grab) => grab.hold(held),
+            Self::Grab(grab) => grab.hold(chord),
             #[cfg(target_os = "linux")]
-            Self::Portal(portal) => portal.hold(held),
+            Self::Portal(portal) => portal.hold(chord),
         }
     }
 }
 
 pub(super) struct Grab {
     manager: GlobalHotKeyManager,
-    hotkey: HotKey,
-    held: bool,
+    chord: Option<String>,
+    registered: Option<HotKey>,
 }
 
 impl Grab {
     fn new(send: UnboundedSender<String>) -> Result<Self, String> {
         let manager = GlobalHotKeyManager::new().map_err(|error| error.to_string())?;
-        let hotkey = HotKey::new(Some(HELD), Code::Space);
-        let id = hotkey.id();
         GlobalHotKeyEvent::set_event_handler(Some(move |event: GlobalHotKeyEvent| {
-            let pressed = event.id == id && event.state == HotKeyState::Pressed;
-            if pressed {
+            if event.state == HotKeyState::Pressed {
                 let _ = send.unbounded_send(Pick::Spotlight.id());
             }
         }));
         Ok(Self {
             manager,
-            hotkey,
-            held: false,
+            chord: None,
+            registered: None,
         })
     }
 
-    fn hold(&mut self, held: bool) -> Result<(), String> {
-        if held == self.held {
+    fn hold(&mut self, chord: Option<&str>) -> Result<(), String> {
+        if self.chord.as_deref() == chord {
             return Ok(());
         }
-        let done = match held {
-            true => self.manager.register(self.hotkey),
-            false => self.manager.unregister(self.hotkey),
+        self.chord = chord.map(str::to_owned);
+        if let Some(hotkey) = self.registered.take() {
+            self.manager
+                .unregister(hotkey)
+                .map_err(|error| error.to_string())?;
+        }
+        let Some(chord) = chord else {
+            return Ok(());
         };
-        done.map_err(|error| error.to_string())?;
-        self.held = held;
+        let hotkey = parse(chord)?;
+        self.manager
+            .register(hotkey)
+            .map_err(|error| error.to_string())?;
+        self.registered = Some(hotkey);
         Ok(())
     }
 }
@@ -77,27 +85,31 @@ impl Grab {
 #[cfg(target_os = "linux")]
 pub(super) struct Portal {
     send: UnboundedSender<String>,
+    chord: Option<String>,
     stop: Option<futures::channel::oneshot::Sender<()>>,
 }
 
 #[cfg(target_os = "linux")]
 impl Portal {
-    fn hold(&mut self, held: bool) -> Result<(), String> {
-        if !held {
-            if let Some(stop) = self.stop.take() {
-                let _ = stop.send(());
-            }
+    fn hold(&mut self, chord: Option<&str>) -> Result<(), String> {
+        if self.chord.as_deref() == chord {
             return Ok(());
         }
-        if self.stop.is_some() {
-            return Ok(());
+        self.chord = chord.map(str::to_owned);
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
         }
+        let Some(chord) = chord else {
+            return Ok(());
+        };
+        parse(chord)?;
+        let trigger = trigger(chord);
         let (stop, stopped) = futures::channel::oneshot::channel();
         let send = self.send.clone();
         std::thread::Builder::new()
             .name("launcher-shortcut".into())
             .spawn(move || {
-                if let Err(error) = futures::executor::block_on(bind(send, stopped)) {
+                if let Err(error) = futures::executor::block_on(bind(send, trigger, stopped)) {
                     tracing::warn!(target:"ducktape::app",reason="shortcut_portal_failed",%error,"the Spotlight shortcut was not bound");
                 }
             })
@@ -108,8 +120,33 @@ impl Portal {
 }
 
 #[cfg(target_os = "linux")]
+fn trigger(chord: &str) -> String {
+    let mut parts: Vec<&str> = chord.split('+').map(str::trim).collect();
+    let key = parts.pop().unwrap_or_default();
+    let key = key
+        .strip_prefix("Key")
+        .or_else(|| key.strip_prefix("Digit"))
+        .unwrap_or(key);
+    let key = match key.to_ascii_lowercase() {
+        lower if lower == "space" => lower,
+        lower if lower.chars().count() == 1 => lower,
+        _ => key.to_owned(),
+    };
+    let modifiers = parts
+        .iter()
+        .map(|part| match part.to_ascii_uppercase().as_str() {
+            "CTRL" | "CONTROL" => "CTRL".to_owned(),
+            "ALT" | "OPTION" => "ALT".to_owned(),
+            "SUPER" | "META" | "CMD" | "COMMAND" => "LOGO".to_owned(),
+            other => other.to_owned(),
+        });
+    modifiers.chain([key]).collect::<Vec<_>>().join("+")
+}
+
+#[cfg(target_os = "linux")]
 async fn bind(
     send: UnboundedSender<String>,
+    trigger: String,
     stopped: futures::channel::oneshot::Receiver<()>,
 ) -> Result<(), ashpd::Error> {
     use ashpd::desktop::global_shortcuts::{GlobalShortcuts, NewShortcut};
@@ -117,8 +154,8 @@ async fn bind(
     let id = Pick::Spotlight.id();
     let portal = GlobalShortcuts::new().await?;
     let session = portal.create_session(Default::default()).await?;
-    let shortcut =
-        NewShortcut::new(id.clone(), "Open the Ducktape launcher").preferred_trigger("LOGO+space");
+    let shortcut = NewShortcut::new(id.clone(), "Open the Ducktape launcher")
+        .preferred_trigger(trigger.as_str());
     portal
         .bind_shortcuts(&session, &[shortcut], None, Default::default())
         .await?
@@ -131,4 +168,23 @@ async fn bind(
     });
     futures::future::select(std::pin::pin!(pressed), stopped).await;
     session.close().await
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_typed_key_parses_and_the_portal_is_asked_for_the_same_key() {
+        for chord in ["Super+Space", "Ctrl+Alt+K", "Alt+Space", "ctrl+shift+KeyK"] {
+            assert!(super::parse(chord).is_ok(), "{chord} was refused");
+        }
+        for chord in ["Ctrl+Alt", "Hyper+Q", ""] {
+            assert!(super::parse(chord).is_err(), "{chord} was taken");
+        }
+        #[cfg(target_os = "linux")]
+        {
+            assert_eq!(super::trigger("Super+Space"), "LOGO+space");
+            assert_eq!(super::trigger("ctrl+alt+K"), "CTRL+ALT+k");
+            assert_eq!(super::trigger("Ctrl+Shift+KeyK"), "CTRL+SHIFT+k");
+        }
+    }
 }

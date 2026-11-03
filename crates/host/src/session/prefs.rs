@@ -18,6 +18,7 @@ pub struct Prefs {
     /// step asked (`Account::show` asks that); drawn through
     /// `layout_or_default`.
     pub layout: Option<Layout>,
+    pub launcher_shortcut: Option<String>,
     pub sidebar_width: Option<f32>,
     pub closed_groups: Vec<String>,
     /// Read off disk once, and again only after a notice setting was saved.
@@ -88,6 +89,7 @@ impl Prefs {
             system_dark: false,
             motion: backend::load_motion(),
             layout: backend::load_layout(),
+            launcher_shortcut: backend::load_launcher_shortcut(),
             sidebar_width: backend::load_sidebar_width(),
             closed_groups: backend::load_closed_groups(),
             notify: notify::Settings::load(),
@@ -165,6 +167,12 @@ impl Slice<Prefs> {
         self.edit(|prefs| prefs.layout = Some(layout), cx);
     }
 
+    pub fn set_launcher_shortcut(&mut self, chord: Option<String>, cx: &mut Context<Self>) {
+        let _timed = timed();
+        backend::save_launcher_shortcut(chord.as_deref());
+        self.edit(|prefs| prefs.launcher_shortcut = chord, cx);
+    }
+
     /// Debug mode on or off, and the perf counters with it.
     pub fn set_debug(&mut self, on: bool, cx: &mut Context<Self>) {
         let _timed = timed();
@@ -218,6 +226,7 @@ impl Slice<Prefs> {
                 prefs.appearance = loaded.appearance;
                 prefs.motion = loaded.motion;
                 prefs.layout = loaded.layout;
+                prefs.launcher_shortcut = loaded.launcher_shortcut;
                 prefs.sidebar_width = loaded.sidebar_width;
                 prefs.closed_groups = loaded.closed_groups;
                 prefs.notify = loaded.notify;

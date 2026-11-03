@@ -202,6 +202,14 @@ impl Layout {
         }
     }
 
+    pub(crate) fn launch_command() -> PathBuf {
+        let running = std::env::current_exe().unwrap_or_else(|_| PathBuf::from(APP_EXE));
+        match Layout::host() {
+            Some(layout) if layout.owns(&running) => layout.app_exe(),
+            _ => running,
+        }
+    }
+
     pub(crate) fn owns(&self, exe: &Path) -> bool {
         let root = match cfg!(target_os = "macos") {
             true => self.installed_bundle(),

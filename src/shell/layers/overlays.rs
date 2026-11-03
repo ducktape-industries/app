@@ -53,6 +53,8 @@ pub(in crate::shell) struct OverlayLayer {
     framed: bool,
     field: Entity<InputState>,
     approve_code: NativeInput,
+    launcher_shortcut: NativeInput,
+    launcher_shortcut_refused: Option<String>,
     spotlight_rows: gpui_kit::ScrollHandle,
     settings_rows: settings::Page,
     settings_moved: settings::Moved,
@@ -105,6 +107,16 @@ impl OverlayLayer {
             window,
             cx,
         );
+        let launcher_shortcut = NativeInput::new(
+            "None",
+            false,
+            |this: &mut Self, _, _| this.launcher_shortcut_refused = None,
+            |this: &mut Self, cx| this.set_launcher_shortcut(cx),
+            window,
+            cx,
+        );
+        let chosen_shortcut = prefs.read(cx).get().launcher_shortcut.clone();
+        launcher_shortcut.set(chosen_shortcut.unwrap_or_default(), window, cx);
         let subscriptions = [
             cx.observe_in(&own.overlays, window, |this, _, window, cx| {
                 this.moved(window, cx)
@@ -145,6 +157,8 @@ impl OverlayLayer {
             key,
             field,
             approve_code,
+            launcher_shortcut,
+            launcher_shortcut_refused: None,
             spotlight_rows: Default::default(),
             settings_rows: Default::default(),
             settings_moved: Default::default(),

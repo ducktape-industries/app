@@ -449,6 +449,16 @@ pub(crate) fn picked(pick: Pick, tray: &Entity<Tray>, windows: &Entity<Windows>,
     }
 }
 
+pub(crate) fn launcher_shortcut_refused(chord: &str) -> Option<String> {
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    let refused = shortcut::parse(chord).is_err();
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    let refused = false;
+    refused.then(|| {
+        format!("{chord} is not a key the launcher can take: try one like Ctrl+Alt+Space.")
+    })
+}
+
 pub struct Tray {
     snapshot: Option<Snapshot>,
     #[cfg(target_os = "macos")]
@@ -542,8 +552,9 @@ impl Tray {
         let notifications = self.net.notifications.read(cx);
         let entries = notifications.entries();
         let paused_until = notifications.center().lock().paused_until;
-        let headless =
-            self.prefs.read(cx).get().layout_or_default() == crate::backend::Layout::Headless;
+        let prefs = self.prefs.read(cx).get();
+        let headless = prefs.layout_or_default() == crate::backend::Layout::Headless;
+        let held_shortcut = prefs.launcher_shortcut.clone().filter(|_| headless);
         let listed = self.windows.read(cx).titled(cx);
         let next = Snapshot::of(&Seen {
             session: self.net.session.read(cx).get(),
@@ -556,24 +567,21 @@ impl Tray {
             windows: &listed,
         });
         self.sync(next);
-        self.hold_shortcut(headless);
+        self.hold_shortcut(held_shortcut.as_deref());
         #[cfg(target_os = "macos")]
         self.dock(headless, cx);
     }
 
     #[cfg(any(target_os = "macos", target_os = "linux"))]
-    fn hold_shortcut(&mut self, headless: bool) {
-        let held = self
-            .shortcut
-            .as_mut()
-            .map(|shortcut| shortcut.hold(headless));
+    fn hold_shortcut(&mut self, chord: Option<&str>) {
+        let held = self.shortcut.as_mut().map(|shortcut| shortcut.hold(chord));
         if let Some(Err(error)) = held {
             tracing::warn!(target:"ducktape::app",reason="shortcut_failed",%error,"the Spotlight shortcut was not held");
         }
     }
 
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-    fn hold_shortcut(&mut self, _: bool) {}
+    fn hold_shortcut(&mut self, _: Option<&str>) {}
 
     #[cfg(target_os = "macos")]
     fn dock(&mut self, headless: bool, cx: &App) {

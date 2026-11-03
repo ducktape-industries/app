@@ -149,6 +149,31 @@ pub fn save_layout(layout: Layout) -> bool {
     edit_prefs(|prefs| prefs["layout"] = serde_json::json!(word))
 }
 
+pub const LAUNCHER_SHORTCUT_UNSET: Option<&str> = match cfg!(target_os = "macos") {
+    true => Some("Alt+Space"),
+    false => None,
+};
+
+pub fn load_launcher_shortcut() -> Option<String> {
+    match read_prefs().unwrap_or_default()["launcher_shortcut"].as_str() {
+        Some("") => None,
+        Some(chord) => Some(chord.to_owned()),
+        None => LAUNCHER_SHORTCUT_UNSET.map(str::to_owned),
+    }
+}
+
+pub fn save_launcher_shortcut(chord: Option<&str>) -> bool {
+    let is_unset = chord == LAUNCHER_SHORTCUT_UNSET;
+    edit_prefs(|prefs| match is_unset {
+        true => {
+            if let Some(prefs) = prefs.as_object_mut() {
+                prefs.remove("launcher_shortcut");
+            }
+        }
+        false => prefs["launcher_shortcut"] = serde_json::json!(chord.unwrap_or_default()),
+    })
+}
+
 pub fn load_sidebar_width() -> Option<f32> {
     read_prefs().unwrap_or_default()["sidebar_width"]
         .as_f64()
@@ -351,6 +376,18 @@ mod tests {
         assert!(save_layout(Layout::MenuBar));
         assert_eq!(load_layout(), Some(Layout::MenuBar));
         assert_eq!(read_prefs().unwrap()["layout"], "menu_bar");
+    }
+
+    #[test]
+    fn the_launcher_shortcut_is_the_platforms_until_set_and_none_stays_none() {
+        assert_eq!(load_launcher_shortcut().as_deref(), LAUNCHER_SHORTCUT_UNSET);
+        assert!(save_launcher_shortcut(Some("Ctrl+Alt+K")));
+        assert_eq!(load_launcher_shortcut().as_deref(), Some("Ctrl+Alt+K"));
+        assert!(save_launcher_shortcut(None));
+        assert_eq!(load_launcher_shortcut(), None);
+        assert!(save_launcher_shortcut(LAUNCHER_SHORTCUT_UNSET));
+        assert!(read_prefs().unwrap().get("launcher_shortcut").is_none());
+        assert_eq!(load_launcher_shortcut().as_deref(), LAUNCHER_SHORTCUT_UNSET);
     }
 
     #[test]
