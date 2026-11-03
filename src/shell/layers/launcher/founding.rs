@@ -608,52 +608,202 @@ impl LauncherLayer {
         buttons(signs).into_any_element()
     }
 
+    fn program_row(
+        &self,
+        offered: &noded_client::wire::Offered,
+        shown: bool,
+        ink: &Ink,
+        cx: &App,
+    ) -> AnyElement {
+        let state = self.founding.read(cx).get();
+        let program = offered.id.clone();
+        let caption = match state.needed_by(&program) {
+            Some(needer) => format!("On with {needer}"),
+            None => offered.summary.clone(),
+        };
+        let toggled = program.clone();
+        let flip = self.on_founding(move |founding, cx| founding.toggle_program(&toggled, cx));
+        let picked = program.clone();
+        let show = self.on_founding(move |founding, cx| founding.show_program(&picked, cx));
+        let switch = ink::switch(
+            crate::runtime::intern(&format!("program-switch/{program}")),
+            crate::runtime::intern(&format!("Run {}", offered.title)),
+            state.runs(&program),
+            flip,
+            ink,
+        );
+        div()
+            .id(SharedString::from(format!("program/{program}")))
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .px(px(12.))
+            .py(px(8.))
+            .border_b_1()
+            .border_color(ink.line)
+            .when(shown, |row| row.bg(ink.line))
+            .cursor_pointer()
+            .on_click(move |_, _, cx| show(cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(sans(500, 14.).truncate().child(offered.title.clone()))
+                    .child(
+                        sans(400, 12.)
+                            .text_color(ink.muted)
+                            .truncate()
+                            .child(caption),
+                    ),
+            )
+            .child(switch)
+            .into_any_element()
+    }
+
+    fn program_detail(
+        &self,
+        offered: &noded_client::wire::Offered,
+        ink: &Ink,
+        cx: &App,
+    ) -> AnyElement {
+        let state = self.founding.read(cx).get();
+        let title = |id: &str| {
+            (state.offered().iter())
+                .find(|other| other.id == id)
+                .map_or_else(|| id.to_owned(), |other| other.title.clone())
+        };
+        let brings: Vec<String> = (offered.needs.iter())
+            .filter(|need| {
+                !state
+                    .offered()
+                    .iter()
+                    .any(|other| &other.id == *need && other.required)
+            })
+            .map(|need| title(need))
+            .collect();
+        let figure = |key: &'static str, value: String, note: String| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .min_w(px(120.))
+                .child(sans(400, 12.).text_color(ink.muted).child(key))
+                .child(sans(500, 15.).child(value))
+                .child(sans(400, 12.).text_color(ink.muted).child(note))
+        };
+        let brought = match brings.len() {
+            0 => figure("Brings", "Nothing more".into(), String::new()),
+            1 => figure("Brings", "1 app".into(), brings.join(", ")),
+            many => figure("Brings", format!("{many} apps"), brings.join(", ")),
+        };
+        let needed = match state.needed_by(&offered.id) {
+            Some(needer) => figure("Needed by", needer.to_owned(), "on while it runs".into()),
+            None => figure("Needed by", "None".into(), "nothing else needs it".into()),
+        };
+        let role = match offered.roles.is_empty() {
+            true => figure("Fills a role", "No".into(), String::new()),
+            false => figure("Fills a role", "Yes".into(), offered.roles.join(", ")),
+        };
+        let on = match state.runs(&offered.id) {
+            true => "On",
+            false => "Off",
+        };
+        div()
+            .id("program-detail")
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .p(px(16.))
+            .child(
+                div()
+                    .flex()
+                    .items_baseline()
+                    .gap(px(12.))
+                    .child(sans(500, 17.).child(offered.title.clone()))
+                    .child(sans(400, 13.).text_color(ink.muted).child(on))
+                    .child(
+                        mono(400, 12.)
+                            .text_color(ink.muted)
+                            .child(offered.id.clone()),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(24.))
+                    .child(brought)
+                    .child(needed)
+                    .child(role),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(sans(500, 14.).child("About"))
+                    .child(sans(400, 13.).child(offered.summary.clone())),
+            )
+            .into_any_element()
+    }
+
     pub(super) fn programs(&self, window: &mut Window, cx: &App) -> AnyElement {
         let ink = Ink::of(
             ducktape_host::theme::chosen(cx),
             self.prefs.read(cx).get().dark(),
         );
         let state = self.founding.read(cx).get();
-        let offered = state.offered().iter().filter(|offered| !offered.required);
-        let tiles = offered.map(|offered| {
-            let (program, title) = (offered.id.clone(), offered.title.clone());
-            let kept = state.runs(&program);
-            let needed = state.needed_by(&program);
-            let words = match needed {
-                Some(needer) => format!("{} · on with {needer}", offered.summary),
-                None => offered.summary.clone(),
-            };
-            let toggled = program.clone();
-            let toggle =
-                self.on_founding(move |founding, cx| founding.toggle_program(&toggled, cx));
-            let edge = match kept {
-                true => ink.ink,
-                false => ink.line,
-            };
-            div()
-                .id(SharedString::from(format!("program/{program}")))
-                .w(px(156.))
-                .min_h(px(84.))
-                .p(px(12.))
-                .flex()
-                .flex_col()
-                .gap(px(4.))
-                .border_1()
-                .border_color(edge)
-                .when(needed.is_none(), |tile| {
-                    tile.cursor_pointer().on_click(move |_, _, cx| toggle(cx))
-                })
-                .child(
-                    div()
-                        .flex()
-                        .justify_between()
-                        .child(sans(500, 15.).child(title))
-                        .child(sans(500, 13.).child(if kept { "✓" } else { "" })),
-                )
-                .child(sans(400, 12.).text_color(ink.muted).child(words))
-                .into_any_element()
-        });
-        let grid = div().flex().flex_wrap().gap(px(8.)).children(tiles);
+        let pickable: Vec<_> = (state.offered().iter())
+            .filter(|offered| !offered.required)
+            .collect();
+        let shown = (state.shown.as_deref())
+            .and_then(|id| pickable.iter().find(|offered| offered.id == id))
+            .or(pickable.first())
+            .copied();
+        let mut side = div()
+            .id("programs-list")
+            .w(px(300.))
+            .flex_none()
+            .flex()
+            .flex_col()
+            .overflow_y_scroll()
+            .border_r_1()
+            .border_color(ink.line);
+        for (group, views) in [("Apps", false), ("Views", true)] {
+            let listed: Vec<_> = (pickable.iter())
+                .filter(|offered| offered.view == views)
+                .collect();
+            if listed.is_empty() {
+                continue;
+            }
+            side = side.child(
+                sans(400, 12.)
+                    .text_color(ink.muted)
+                    .px(px(12.))
+                    .pt(px(12.))
+                    .pb(px(4.))
+                    .child(group),
+            );
+            for offered in listed {
+                let is_shown = shown.is_some_and(|shown| shown.id == offered.id);
+                side = side.child(self.program_row(offered, is_shown, &ink, cx));
+            }
+        }
+        let grid = div()
+            .flex()
+            .min_h(px(320.))
+            .border_1()
+            .border_color(ink.line)
+            .child(side)
+            .children(shown.map(|offered| self.program_detail(offered, &ink, cx)));
+        let picked = (pickable.iter())
+            .filter(|offered| state.runs(&offered.id))
+            .count();
         let found_in_flight = self.founding.read(cx).found_in_flight();
         let verbs = buttons([
             ink::button(
@@ -674,8 +824,9 @@ impl LauncherLayer {
             ),
         ]);
         let body = [
-            Some(lead("programs-lead", "Every program here is in the founding. Leave one off now and add it later by a vote.", &ink).into_any_element()),
+            Some(lead("programs-lead", "Pick what runs from the first block. Leave one off now and add it later in Apps.", &ink).into_any_element()),
             Some(grid.into_any_element()),
+            Some(note("programs-picked", format!("{picked} apps picked · add more later in Apps"), ink.muted).into_any_element()),
             Some(note("programs-system", "Always on: programs, valset, identity, blobs, awaits, halo, scheduler, access, ownership, egress. The network does not run without them.", ink.muted).into_any_element()),
             self.founding_error(cx, &ink),
             Some(verbs.into_any_element()),

@@ -912,6 +912,7 @@ fn programs_swapping(program: &str, at: u64) -> (::program::MockHost, abi::BlobI
         views: Vec::new(),
         hooks: Vec::new(),
         roles,
+        namespaces: Vec::new(),
     };
     Programs::init(
         &store.exec(programs_env(0, Origin::Root)),

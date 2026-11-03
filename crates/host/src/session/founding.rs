@@ -40,6 +40,7 @@ pub struct FoundingState {
     pub login: Option<Login>,
     pub catalog: Option<Vec<Offering>>,
     pub picked: Vec<String>,
+    pub shown: Option<String>,
     pub start: Start,
     pub models: Vec<Offered>,
     pub asking: bool,
@@ -478,6 +479,10 @@ impl Founding {
             Ok(_) => self.fail("The node answered something other than its catalog.", cx),
             Err(error) => self.fail(error, cx),
         }
+    }
+
+    pub fn show_program(&mut self, program: &str, cx: &mut Context<Self>) {
+        self.edit(|state| state.shown = Some(program.to_owned()), cx);
     }
 
     pub fn toggle_program(&mut self, program: &str, cx: &mut Context<Self>) {

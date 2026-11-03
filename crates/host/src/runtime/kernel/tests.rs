@@ -1,6 +1,7 @@
 use super::*;
 use std::time::{Duration, Instant};
 
+mod catalog;
 mod node_methods;
 mod storage;
 mod traffic;

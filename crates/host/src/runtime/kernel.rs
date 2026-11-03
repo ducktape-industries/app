@@ -376,6 +376,9 @@ pub(super) fn answer(
         (Capability::Chain, "storage") => {
             spawn_asked(view, id, payload, node::storage, "host_call.chain.storage")
         }
+        (Capability::Chain, "catalog") => {
+            spawn_asked(view, id, payload, node::catalog, "host_call.chain.catalog")
+        }
         (Capability::Chain, "slow_blocks") => spawn_asked(
             view,
             id,
@@ -433,6 +436,13 @@ pub(super) fn answer(
         // crafting an op to a role's program (`consent::needed`), does not
         // arise.
         (Capability::Op, "put") => spawn_put(view, id, payload),
+        (Capability::Op, "catalog_put") => spawn_asked(
+            view,
+            id,
+            payload,
+            node::catalog_put,
+            "host_call.op.catalog_put",
+        ),
         (Capability::Blob, "get") => spawn_asked(view, id, payload, blob_get, "host_call.blob.get"),
         (Capability::Link, "read") => {
             spawn_asked(view, id, payload, link_read, "host_call.link.read")

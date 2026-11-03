@@ -12,9 +12,11 @@ use noded_client::wire as noded;
 use view_wire::methods::Method as _;
 
 pub mod artifact;
+mod catalog;
 mod processing;
 mod storage;
 mod traffic;
+pub(super) use catalog::{catalog, catalog_put};
 pub(super) use processing::slow_blocks;
 pub(super) use storage::storage;
 pub(super) use traffic::traffic;
@@ -1753,6 +1755,10 @@ async fn landed(
 /// The blob id a `blob.*` ask spells, `sha256:<hex>` or `sha1:<hex>`.
 fn blob_id(ask: &[u8]) -> Result<abi::BlobId, wire::Error> {
     let id: String = methods::decode(ask).map_err(malformed)?;
+    blob_named(&id)
+}
+
+fn blob_named(id: &str) -> Result<abi::BlobId, wire::Error> {
     let (kind, hex) = id
         .split_once(':')
         .ok_or_else(|| malformed("id is `sha256:<hex>` or `sha1:<hex>`"))?;
