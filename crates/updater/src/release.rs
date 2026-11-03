@@ -26,6 +26,9 @@ use crate::sha::{bytes_to_hex, hex_to_array};
 /// The prefix of every signed preimage.
 pub const RELEASE_NS: &[u8] = b"ducktape:app-release";
 
+/// The prefix of every signed contract record: a release signature never verifies as one, nor one as a release.
+pub const RECORD_NS: &[u8] = b"ducktape:contract-record";
+
 /// The release key every install trusts: the public half of the seed in the
 /// `RELEASE_SIGNING_KEY` secret of the repo's `release` environment. A new
 /// key takes over through a signed [`crate::SuccessorKey`], never by editing
@@ -124,12 +127,25 @@ impl Signature {
     /// `true` when this signature is `pubkey`'s over `manifest_bytes` under
     /// [`RELEASE_NS`]. Strict: no malleable or small-order forms.
     pub fn verifies(&self, pubkey: &PublicKey, manifest_bytes: &[u8]) -> bool {
+        self.verifies_preimage(pubkey, &preimage(manifest_bytes))
+    }
+
+    /// Sign a contract record's bytes under [`RECORD_NS`].
+    pub fn sign_record(signer: &SigningKey, record_bytes: &[u8]) -> Self {
+        Signature(signer.sign(&record_preimage(record_bytes)).to_bytes())
+    }
+
+    /// `true` when this signature is `pubkey`'s over `record_bytes` under [`RECORD_NS`].
+    pub fn verifies_record(&self, pubkey: &PublicKey, record_bytes: &[u8]) -> bool {
+        self.verifies_preimage(pubkey, &record_preimage(record_bytes))
+    }
+
+    fn verifies_preimage(&self, pubkey: &PublicKey, preimage: &[u8]) -> bool {
         let Ok(key) = VerifyingKey::from_bytes(pubkey.as_bytes()) else {
             return false;
         };
         let signature = ed25519_dalek::Signature::from_bytes(&self.0);
-        key.verify_strict(&preimage(manifest_bytes), &signature)
-            .is_ok()
+        key.verify_strict(preimage, &signature).is_ok()
     }
 }
 
@@ -142,6 +158,10 @@ impl fmt::Display for Signature {
 
 fn preimage(manifest_bytes: &[u8]) -> Vec<u8> {
     [RELEASE_NS, manifest_bytes].concat()
+}
+
+fn record_preimage(record_bytes: &[u8]) -> Vec<u8> {
+    [RECORD_NS, record_bytes].concat()
 }
 
 impl fmt::Debug for Signature {
@@ -200,6 +220,18 @@ mod tests {
         assert!(signature.verifies(&pubkey, b"manifest"));
         assert!(!signature.verifies(&pubkey, b"manifesT"));
         assert!(!signature.verifies(&PublicKey::of(&key_pair(2)), b"manifest"));
+    }
+
+    #[test]
+    fn a_record_signature_is_no_release_signature_nor_a_release_one_a_record() {
+        let signer = key_pair(1);
+        let pubkey = PublicKey::of(&signer);
+        let record = Signature::sign_record(&signer, b"record");
+        assert!(record.verifies_record(&pubkey, b"record"));
+        assert!(!record.verifies(&pubkey, b"record"));
+        assert!(!record.verifies_record(&PublicKey::of(&key_pair(2)), b"record"));
+        let release = Signature::sign(&signer, b"record");
+        assert!(!release.verifies_record(&pubkey, b"record"));
     }
 
     #[test]

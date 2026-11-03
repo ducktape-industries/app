@@ -19,7 +19,12 @@ job (a `testflight` dispatch), which names signer-eddy too. Two more serve a con
 `switch.sh` for `switch.toml` (a `switch` dispatch once duckpond answers the new contract) and
 `hold.sh` for `release-web.toml` and services' `release-local-harness.toml`. They share `r2.sh`,
 which writes `contract/<N>/<client>.json` in R2, the record core's `ducktape roll` waits on for
-each client (desktop-stable, desktop-nightly, phone, web, local-harness) before it stamps N.
+each client (desktop-stable, desktop-nightly, phone, web, local-harness) before it stamps N, after
+`<client>.json.sig`, the release key's signature over the record's bytes under its own namespace
+(`RECORD_NS`, so no record signature is a release signature): `r2.sh` builds
+`sign-record` (crates/updater) from the signer's checkout before it reads the key, as
+`release-manifest` builds `publish-release`, and local-harness takes no build whose record that
+signature does not verify under the key installs pin.
 
 | Tool | Reads | Writes in `out` |
 |---|---|---|

@@ -99,9 +99,10 @@ os.execv(os.environ["STUB_REAL_TAR"], ["tar", *args])
 log("cargo")
 target = Path(os.environ.get("CARGO_TARGET_DIR") or Path.cwd() / "target") / "release"
 target.mkdir(parents=True, exist_ok=True)
-shutil_source = Path(os.environ["STUB_PUBLISH_RELEASE"])
-(target / "publish-release").write_text(shutil_source.read_text())
-(target / "publish-release").chmod(0o755)
+built = sys.argv[sys.argv.index("--bin") + 1]
+shutil_source = Path(os.environ["STUB_PUBLISH_RELEASE" if built == "publish-release" else "STUB_SIGN_RECORD"])
+(target / built).write_text(shutil_source.read_text())
+(target / built).chmod(0o755)
 """,
     "curl": """
 log("curl")
@@ -196,6 +197,8 @@ class Rig:
             path.chmod(0o755)
         self.publish_release = root / "publish-release"
         self.publish_release.write_text(LOGGING + PUBLISH_RELEASE)
+        self.sign_record = root / "sign-record"
+        self.sign_record.write_text(LOGGING + "\nlog('sign-record', signed=Path(sys.argv[1]).read_text())\nprint('5a' * 64)\n")
         self.log = root / "log"
         self.work = root / "work"
         self.inputs = self.work / "inputs"
@@ -217,6 +220,7 @@ class Rig:
             "STUB_SECRETS": json.dumps(SECRETS),
             "STUB_REAL_TAR": shutil.which("tar"),
             "STUB_PUBLISH_RELEASE": str(self.publish_release),
+            "STUB_SIGN_RECORD": str(self.sign_record),
             "STUB_BUILD": "1792500000",
             "SIGNER_REPO": "app",
             "SIGNER_COMMIT": "c0ffee" * 6 + "c0ff",
@@ -532,10 +536,15 @@ class Mirror(unittest.TestCase):
         uploads = self.rig.entries("aws")
         self.assertEqual([entry["argv"][3] for entry in uploads],
                          [f"s3://ducktape-bucket/app/{order[0]}", f"s3://ducktape-bucket/app/{order[1]}",
-                          "s3://ducktape-bucket/app/contract/12/stable.json", "s3://ducktape-bucket/contract/12/desktop-stable.json"],
-                         "the archives where the signed urls name them, the channel file under its contract, the record last, and no page")
+                          "s3://ducktape-bucket/app/contract/12/stable.json", "s3://ducktape-bucket/contract/12/desktop-stable.json.sig",
+                          "s3://ducktape-bucket/contract/12/desktop-stable.json"],
+                         "the archives where the signed urls name them, the channel file under its contract, the record's signature, the record last, and no page")
         self.assertEqual(uploads[2]["sent"], (self.rig.inputs / "publish" / "stable.json").read_text())
-        self.assertEqual(json.loads(uploads[3]["sent"]), {"client": "desktop-stable", "contract": 12, "commit": COMMIT,
+        [signing] = self.rig.entries("sign-record")
+        self.assertEqual(signing["signed"], uploads[4]["sent"], "the signature is over the record's bytes as sent")
+        self.assertEqual(signing["env"], {"RELEASE_SIGNING_KEY": SECRETS["release-signing-key"]})
+        self.assertEqual(uploads[3]["sent"], "5a" * 64 + "\n")
+        self.assertEqual(json.loads(uploads[4]["sent"]), {"client": "desktop-stable", "contract": 12, "commit": COMMIT,
                                                          "channel_file": "https://dl.ducktape.industries/app/contract/12/stable.json",
                                                          "sequence": 1792500000})
         self.assertEqual([entry["argv"][-1] for entry in self.rig.entries("curl")],
@@ -692,9 +701,10 @@ class TestFlight(unittest.TestCase):
         self.assertFalse(any("notary-key" in entry["argv"] for entry in self.rig.entries("security")), "no App Store Connect key is read")
         uploads = self.rig.entries("aws")
         self.assertEqual([entry["argv"][3] for entry in uploads],
-                         ["s3://ducktape-bucket/contract/12/phone/Ducktape.xcarchive.tar.gz", "s3://ducktape-bucket/contract/12/phone.json"])
+                         ["s3://ducktape-bucket/contract/12/phone/Ducktape.xcarchive.tar.gz", "s3://ducktape-bucket/contract/12/phone.json.sig",
+                          "s3://ducktape-bucket/contract/12/phone.json"])
         packed = (self.rig.inputs / "archive" / "Ducktape.xcarchive.tar.gz").read_bytes()
-        self.assertEqual(json.loads(uploads[1]["sent"]), {
+        self.assertEqual(json.loads(uploads[2]["sent"]), {
             "client": "phone", "contract": 12, "commit": COMMIT, "build": 1792500000,
             "files": {"Ducktape.xcarchive.tar.gz": {"url": "https://dl.ducktape.industries/contract/12/phone/Ducktape.xcarchive.tar.gz",
                                                   "sha256": hashlib.sha256(packed).hexdigest(), "size": len(packed)}}})
@@ -807,9 +817,12 @@ class Hold(unittest.TestCase):
         uploads = self.rig.entries("aws")
         self.assertEqual([entry["argv"][3] for entry in uploads],
                          ["s3://ducktape-bucket/contract/12/local-harness/ducktape-local-harness-linux-x86_64",
+                          "s3://ducktape-bucket/contract/12/local-harness.json.sig",
                           "s3://ducktape-bucket/contract/12/local-harness.json"])
         url = "https://dl.ducktape.industries/contract/12/local-harness/ducktape-local-harness-linux-x86_64"
-        self.assertEqual(json.loads(uploads[1]["sent"]), {
+        [signing] = self.rig.entries("sign-record")
+        self.assertEqual(signing["signed"], uploads[2]["sent"])
+        self.assertEqual(json.loads(uploads[2]["sent"]), {
             "client": "local-harness", "contract": 12, "commit": COMMIT,
             "files": {"ducktape-local-harness-linux-x86_64": {"url": url, "sha256": hashlib.sha256(b"harness").hexdigest(), "size": 7}}})
         for value in SECRETS.values():
