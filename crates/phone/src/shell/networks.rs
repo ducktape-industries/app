@@ -250,9 +250,13 @@ fn network_row(
     let id = SharedString::from(format!("networks/{at}"));
     let selector = id.to_string();
     let url = node.url.clone();
+    let spoken = match current {
+        true => format!("{name}, current"),
+        false => name.clone(),
+    };
     div()
         .id(id)
-        .control(Role::Button, name.clone())
+        .control(Role::Button, spoken)
         .debug_selector(move || selector.clone())
         .min_h(px(look::ROW_TALL))
         .flex()
