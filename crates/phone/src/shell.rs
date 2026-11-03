@@ -38,6 +38,7 @@ mod group;
 mod home;
 mod join;
 mod look;
+mod networks;
 mod running;
 mod share_log;
 mod sheet;
@@ -689,6 +690,7 @@ pub struct Root {
     swipe: Option<(f32, f32)>,
     /// The tabs' swipe, under the finger or settling.
     paging: Option<Paging>,
+    drawer: Option<networks::Drawer>,
     /// The view's tree whose page the swipe drags instead, until let go.
     swiped: Option<WeakEntity<ViewTree>>,
     /// The window's width at the last draw: a drag's share of it.
@@ -823,6 +825,7 @@ impl Root {
             dragged: None,
             swipe: None,
             paging: None,
+            drawer: None,
             swiped: None,
             width: 0.,
             drawn_sheet: None,
@@ -1098,6 +1101,9 @@ impl Root {
     /// either way, until let go; tabs still settling are caught where they
     /// are, as a pager's page is.
     fn drag(&mut self, x: f32, speed: f32, cx: &mut Context<Self>) {
+        if self.drawer.is_some() {
+            return self.drag_networks(x, speed, cx);
+        }
         let paging = matches!(self.paging, Some(Paging::Held { .. }));
         if paging || (self.dragged.is_none() && self.swiped.is_none() && self.can_page(cx)) {
             if !paging {
@@ -1105,6 +1111,9 @@ impl Root {
                 self.paging = Some(Paging::Held { from });
             }
             self.swipe = Some((x, speed));
+            if self.pulls_networks(cx) {
+                self.hold_networks();
+            }
             return cx.notify();
         }
         // a swipe back goes only to the right
@@ -1140,6 +1149,9 @@ impl Root {
     /// and landed off Home, Home's filter lets the keys go, as a tab picked
     /// in the bar does.
     fn let_go(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.drawer.is_some() {
+            return self.networks_let_go(true, cx);
+        }
         if matches!(self.paging, Some(Paging::Held { .. })) {
             let was = self.stack.read(cx).tab();
             self.paged_let_go(true, cx);
@@ -1281,6 +1293,7 @@ impl Root {
                     swipe::Shown {
                         open: root.swipe_opens(cx),
                         tabs: root.swipe.is_none() && root.can_page(cx),
+                        drawer: root.swipe.is_none() && root.drawer.is_some(),
                         claimed: tree.map_or_else(Vec::new, |tree| tree.read(cx).sideways()),
                     }
                 });
@@ -1306,6 +1319,7 @@ impl Root {
     /// shell's, is over the stack.
     fn covered(&self, cx: &App) -> bool {
         let covered = self.consent.is_some() || self.alert.is_some() || self.sheet.is_some();
+        let covered = covered || self.drawer.is_some();
         covered || join::step(*self.shared.screen.read(cx).get()).is_some()
     }
 
@@ -1324,6 +1338,9 @@ impl Root {
     /// place over the one under it, or the view's page inside it, at the
     /// finger's speed.
     fn drag_cancelled(&mut self, cx: &mut Context<Self>) {
+        if self.drawer.is_some() {
+            return self.networks_let_go(false, cx);
+        }
         if matches!(self.paging, Some(Paging::Held { .. })) {
             return self.paged_let_go(false, cx);
         }
@@ -1374,6 +1391,7 @@ impl Root {
         let now = Self::now(cx);
         let from = self.page(cx);
         self.paging = None;
+        self.drawer = None;
         self.set_sheet(None, cx);
         self.pages.clear();
         self.stack.update(cx, |stack, cx| {
@@ -1490,6 +1508,9 @@ impl Root {
         }
         if self.sheet.is_some() {
             return self.close_sheet(cx);
+        }
+        if self.drawer.is_some() {
+            return self.shut_networks(cx);
         }
         if !self.pages.is_empty() {
             return self.pop_page(cx);
@@ -2299,6 +2320,7 @@ impl Render for Root {
         {
             self.paging = None;
         }
+        self.networks_settled(cx);
         self.place(window, body, cx);
         // debug mode's numbers: read while the Open tab is on screen
         let open = join::step(*self.shared.screen.read(cx).get()).is_none()
@@ -2318,6 +2340,7 @@ impl Render for Root {
             // back sliding off the next one
             self.drawn_sheet = None;
             self.set_sheet(None, cx);
+            self.drawer = None;
             return root.child(
                 div()
                     .flex_1()
@@ -2334,6 +2357,8 @@ impl Render for Root {
         self.width = f32::from(viewport.width);
         let page = self.page(cx);
         let (layer, toast_bottom) = self.layer(page, edges, window, palette, cx);
+        let networks_open = self.networks_drawn(page, window, cx);
+        let layer = self.networks_shifted(layer, networks_open);
         // the stack moving: the page it left drawn too, and taking no press;
         // `left_over` when that page is the one on top (a pop sliding it
         // off), not under a push or under the finger
@@ -2375,6 +2400,9 @@ impl Render for Root {
                     .child(shift(over, placed.top).opacity(placed.opacity))
             }
         };
+        if let Some(open) = networks_open {
+            root = root.child(self.networks(open, edges, palette, cx));
+        }
         let said = self.shared.toast.read(cx).get().clone();
         let said = (!said.is_empty()).then_some(said);
         let toasts = (motion::TOAST_IN, motion::TOAST_OUT);
@@ -4674,6 +4702,99 @@ mod tests {
             (tab(cx), top(&stack, cx)),
             (Tab::Open, Some(PROGRAM)),
             "the let go picked a tab over the program"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn homes_swipe_to_the_right_pulls_the_network_drawer_in_and_out(cx: &mut TestAppContext) {
+        let (root, stack, cx) = phone(cx);
+        run_out(cx);
+        let width = root.read_with(cx, |root, _| root.width);
+        let drawer = |cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, _| match root.drawer {
+                None => "shut",
+                Some(networks::Drawer::Held { .. }) => "held",
+                Some(networks::Drawer::Settling { open: true, .. }) => "opening",
+                Some(networks::Drawer::Settling { open: false, .. }) => "shutting",
+                Some(networks::Drawer::Open) => "open",
+            })
+        };
+        let drawn = |cx: &mut VisualTestContext| {
+            cx.update(ducktape_host::render::draw_frame);
+            cx.debug_bounds("networks")
+        };
+        let tab = |cx: &mut VisualTestContext| stack.read_with(cx, |stack, _| stack.tab());
+        let open_it = |cx: &mut VisualTestContext| {
+            root.update(cx, |root, cx| root.drag(width * 0.75, 0., cx));
+            let_go(&root, cx);
+            run_out(cx);
+        };
+
+        root.update(cx, |root, cx| root.drag(width / 4., 0., cx));
+        assert_eq!(
+            drawer(cx),
+            "held",
+            "Home's swipe to the right held no drawer"
+        );
+        assert!(
+            root.read_with(cx, |root, _| root.paging.is_none()),
+            "the tabs paged too"
+        );
+        let held = drawn(cx).expect("the drawer not drawn under the finger");
+        let_go(&root, cx);
+        assert_eq!(drawer(cx), "shutting", "let go short, it stayed");
+        run_out(cx);
+        assert_eq!((drawer(cx), drawn(cx)), ("shut", None));
+
+        root.update(cx, |root, cx| root.drag(width * 0.75, 0., cx));
+        let_go(&root, cx);
+        assert_eq!(drawer(cx), "opening", "let go past the rule, it went back");
+        run_out(cx);
+        assert_eq!(drawer(cx), "open");
+        let open = drawn(cx).expect("the open drawer not drawn");
+        assert!(
+            open.left() > held.left(),
+            "the drawer did not come in further"
+        );
+        assert_eq!(frames(cx), 0, "a frame asked for once the drawer was still");
+        let shown = swipe::published();
+        assert!(shown.drawer, "no swipe begins on the open drawer");
+        assert!(!shown.tabs, "the tabs' swipe begins under the drawer");
+
+        root.update(cx, |root, cx| root.drag(-width / 2., 0., cx));
+        let_go(&root, cx);
+        run_out(cx);
+        assert_eq!(
+            (drawer(cx), tab(cx)),
+            ("shut", Tab::Home),
+            "a swipe left kept it"
+        );
+
+        open_it(cx);
+        root.update(cx, |root, cx| root.drag(-width / 2., 0., cx));
+        root.update(cx, |root, cx| root.drag_cancelled(cx));
+        assert_eq!(drawer(cx), "opening", "a cancelled swipe shut it");
+        run_out(cx);
+
+        root.update(cx, |root, cx| root.back(cx));
+        assert_eq!(drawer(cx), "shutting", "Back did not shut it");
+        run_out(cx);
+
+        open_it(cx);
+        cx.update(|window, cx| root.update(cx, |root, cx| root.add_network(window, cx)));
+        let sheet = root.read_with(cx, |root, _| root.sheet);
+        assert_eq!((drawer(cx), sheet), ("shutting", Some(Sheet::Switch)));
+        run_out(cx);
+        root.update(cx, |root, cx| root.close_sheet(cx));
+        run_out(cx);
+
+        root.update(cx, |root, cx| root.drag(-width * 0.75, 0., cx));
+        let_go(&root, cx);
+        run_out(cx);
+        assert_eq!(
+            (drawer(cx), tab(cx)),
+            ("shut", Tab::Open),
+            "Home's swipe left"
         );
     }
 

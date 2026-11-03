@@ -24,6 +24,8 @@ pub struct Shown {
     /// A sideways swipe would page the tabs: a tab root is on screen,
     /// nothing is over it, nothing moves, no finger is on it.
     pub tabs: bool,
+    /// A sideways swipe would drag the network drawer over Home.
+    pub drawer: bool,
     /// The boxes that take a sideways drag themselves, in the window's
     /// points.
     pub claimed: Vec<Bounds<Pixels>>,
@@ -32,6 +34,7 @@ pub struct Shown {
 static SHOWN: Mutex<Shown> = Mutex::new(Shown {
     open: false,
     tabs: false,
+    drawer: false,
     claimed: Vec::new(),
 });
 
@@ -88,7 +91,7 @@ fn begins_on(
     back: bool,
 ) -> bool {
     let sideways = moving.x.abs() * 0.5 > moving.y.abs();
-    let goes = shown.tabs || (back && shown.open && moving.x > px(0.));
+    let goes = shown.tabs || shown.drawer || (back && shown.open && moving.x > px(0.));
     sideways
         && goes
         && held < LONG_PRESS
@@ -125,6 +128,7 @@ mod tests {
         let shown = Shown {
             open: true,
             tabs: false,
+            drawer: false,
             claimed: vec![scroller],
         };
         let still = Duration::from_millis(80);
@@ -193,6 +197,21 @@ mod tests {
             !begins_on(&open, start, at(300., 0.), still, false),
             "a swipe back began on Android"
         );
+    }
+
+    #[test]
+    fn the_drawers_swipe_begins_either_way_on_either_os() {
+        let drawer = Shown {
+            drawer: true,
+            ..Shown::default()
+        };
+        let still = Duration::from_millis(80);
+        let start = at(200., 300.);
+        for back in [true, false] {
+            assert!(begins_on(&drawer, start, at(-300., 70.), still, back));
+            assert!(begins_on(&drawer, start, at(300., 70.), still, back));
+            assert!(!begins_on(&drawer, start, at(-70., 300.), still, back));
+        }
     }
 
     #[test]
