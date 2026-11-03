@@ -270,6 +270,7 @@ mod element_cost;
 #[cfg(target_os = "linux")]
 mod faces;
 mod file_drop;
+mod floating;
 mod gpui_activation;
 mod gpui_clip;
 mod grip;

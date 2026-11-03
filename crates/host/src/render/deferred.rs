@@ -44,6 +44,7 @@ impl ViewTree {
         else {
             unreachable!()
         };
+        self.block_floating();
         let Some(portal) = self.portal.clone() else {
             return self.node(content, window, cx);
         };

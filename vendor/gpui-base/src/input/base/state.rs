@@ -451,6 +451,7 @@ pub struct InputBaseState<M: InputModeKind> {
     pub(super) scroll_beyond_last_line: Option<usize>,
     pub(super) cursor_surrounding_lines: Option<usize>,
     pub(super) blink_cursor: Entity<BlinkCursor>,
+    keys_held: bool,
     pub(super) loading: bool,
     /// The cursors and selections.
     ///
@@ -970,6 +971,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             scroll_beyond_last_line: None,
             cursor_surrounding_lines: None,
             blink_cursor,
+            keys_held: false,
             undo_manager,
             inline_tokens: None,
             pending_token: None,
@@ -5201,8 +5203,40 @@ impl<M: InputModeKind> Render for InputBaseState<M> {
             self._pending_update = false;
         }
 
-        let element = div()
-            .id(EDITOR_ELEMENT_ID)
+        let element = self.pixels(div().id(EDITOR_ELEMENT_ID), entity.clone(), window);
+        let element = match self.keys_held {
+            true => element,
+            false => self.keys_on(element, entity, window),
+        };
+        element.test_support()
+    }
+}
+
+impl<M: InputModeKind> InputBaseState<M> {
+    pub fn keys(
+        state: &Entity<Self>,
+        element: gpui::Stateful<gpui::Div>,
+        window: &mut Window,
+        cx: &App,
+    ) -> gpui::Stateful<gpui::Div> {
+        state.read(cx).keys_on(element, state.clone(), window)
+    }
+
+    pub fn hold_keys(&mut self, held: bool) {
+        self.keys_held = held;
+    }
+
+    pub fn rows_laid(&self) -> usize {
+        self.mode.max_rows().min(self.mode.rows())
+    }
+
+    fn keys_on(
+        &self,
+        element: gpui::Stateful<gpui::Div>,
+        entity: Entity<Self>,
+        window: &mut Window,
+    ) -> gpui::Stateful<gpui::Div> {
+        let element = element
             .key_context(CONTEXT)
             .when_some(self.accessibility.as_ref(), |this, accessibility| {
                 this.when_some(accessibility.role, |this, role| this.role(role))
@@ -5318,6 +5352,32 @@ impl<M: InputModeKind> Render for InputBaseState<M> {
             .on_action(window.listener_for(&entity, InputBaseState::copy))
             .on_action(window.listener_for(&entity, InputBaseState::on_action_search))
             .on_action(window.listener_for(&entity, InputBaseState::on_action_replace))
+            .when(self.is_multi_line() && !self.disabled, |this| {
+                this.on_modifiers_changed(
+                    window.listener_for(&entity, |_, _: &gpui::ModifiersChangedEvent, _, cx| {
+                        cx.notify()
+                    }),
+                )
+            });
+        M::register_actions(element, &entity, window).track_focus(&self.focus_handle)
+    }
+
+    fn pixels(
+        &self,
+        element: gpui::Stateful<gpui::Div>,
+        entity: Entity<Self>,
+        window: &mut Window,
+    ) -> gpui::Stateful<gpui::Div> {
+        let focus_handle = self.focus_handle.clone();
+        let element = element
+            .when(self.keys_held, |this| {
+                this.on_any_mouse_down(move |_, window, cx| {
+                    if !window.default_prevented() {
+                        window.focus(&focus_handle, cx);
+                        window.prevent_default();
+                    }
+                })
+            })
             .on_mouse_down(
                 MouseButton::Left,
                 window.listener_for(&entity, InputBaseState::on_mouse_down),
@@ -5336,9 +5396,6 @@ impl<M: InputModeKind> Render for InputBaseState<M> {
             )
             .on_mouse_move(window.listener_for(&entity, InputBaseState::on_mouse_move))
             .on_scroll(window.listener_for(&entity, InputBaseState::on_scroll_wheel))
-            .when(self.is_multi_line() && !self.disabled, |this| {
-                this.on_modifiers_changed(cx.listener(|_, _, _, cx| cx.notify()))
-            })
             .when(!self.disabled, |this| {
                 if self.is_multi_line() && window.modifiers().alt {
                     this.cursor_crosshair()
@@ -5372,11 +5429,7 @@ impl<M: InputModeKind> Render for InputBaseState<M> {
                 this.child(EditorScrollbar::new(entity.clone()))
             });
 
-        // Actions only one mode handles are registered by that mode, where
-        // `Self` is concrete enough to name its own entity type.
-        M::register_actions(element, &entity, window)
-            .test_support()
-            .track_focus(&self.focus_handle)
+        element
     }
 }
 

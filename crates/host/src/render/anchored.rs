@@ -27,6 +27,7 @@ impl ViewTree {
         else {
             unreachable!()
         };
+        self.block_floating();
         let anchor = match anchor {
             wire::Anchor::TopLeft => Anchor::TopLeft,
             wire::Anchor::TopRight => Anchor::TopRight,

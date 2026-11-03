@@ -21,6 +21,7 @@ pub(super) struct Inherited {
     row: Option<(usize, usize)>,
     index: u64,
     unselected: bool,
+    faded: bool,
 }
 
 #[derive(Default)]
@@ -371,6 +372,7 @@ impl ViewTree {
         &mut self,
         index: u64,
         unselected: bool,
+        faded: bool,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let place = self.places.get(&self.authored_path)?;
@@ -384,6 +386,7 @@ impl ViewTree {
             row: self.row,
             index,
             unselected,
+            faded,
         };
         let boundary = match self.boundaries.get(&key) {
             Some(boundary) => boundary.clone(),
@@ -438,6 +441,7 @@ impl ViewTree {
                 let render_index = std::mem::replace(&mut self.render_index, inherited.index);
                 let next_row = std::mem::replace(&mut self.next_row, inherited.row);
                 let unselected = std::mem::replace(&mut self.unselected, inherited.unselected);
+                let faded = std::mem::replace(&mut self.faded, inherited.faded);
                 let owner = self.owner.clone();
                 let walked = std::mem::replace(&mut self.walked, pre);
                 let drawing = self.drawing.replace(key.clone());
@@ -447,6 +451,7 @@ impl ViewTree {
                 self.render_index = render_index;
                 self.next_row = next_row;
                 self.unselected = unselected;
+                self.faded = faded;
                 self.owner = owner;
                 self.walked = walked;
                 self.drawing = drawing;
@@ -461,12 +466,15 @@ impl ViewTree {
     pub(super) fn as_owner<R>(
         &mut self,
         owner: &AuthoredPath,
+        faded: bool,
         lower: impl FnOnce(&mut Self) -> R,
     ) -> R {
         let outer = std::mem::replace(&mut self.owner, owner.clone());
+        let outer_faded = std::mem::replace(&mut self.faded, faded);
         let drawing = self.drawing.take();
         let lowered = lower(self);
         self.owner = outer;
+        self.faded = outer_faded;
         self.drawing = drawing;
         lowered
     }

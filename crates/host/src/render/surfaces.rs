@@ -27,6 +27,7 @@ impl ViewTree {
             element = element.child(self.node(base, window, cx));
         }
         if let Some(modal) = children.get(1) {
+            self.block_floating();
             let named = named_overlay(label, children);
             let nested = has_named_overlay(modal);
             let shown = match modal {

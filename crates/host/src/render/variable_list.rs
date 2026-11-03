@@ -102,6 +102,7 @@ impl ViewTree {
         let weak = cx.entity().downgrade();
         let render_key = key.clone();
         let owner = self.owner.clone();
+        let faded = self.faded;
         let request_route = *request_handler;
         let native = gpui_kit::list(state.clone(), move |index, window, cx| {
             weak.update(cx, |this, cx| {
@@ -111,7 +112,7 @@ impl ViewTree {
                 if let Some(row) = row {
                     let parent = std::mem::replace(&mut this.authored_path, render_key.clone());
                     this.next_row = Some((index + 1, count));
-                    let element = this.as_owner(&owner, |this| {
+                    let element = this.as_owner(&owner, faded, |this| {
                         this.in_row(&orders, index, |this| this.node(&row, window, cx))
                     });
                     this.authored_path = parent;

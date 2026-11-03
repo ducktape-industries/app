@@ -464,8 +464,8 @@ impl PaneView {
                 match (seat.standin(), seat.tree()) {
                     (Some(standin), _) => standin.element(entity, cx),
                     (None, Some(tree)) => {
-                        let view =
-                            AnyView::from(tree).cached(StyleRefinement::default().size_full());
+                        let view = AnyView::from(tree.clone())
+                            .cached(StyleRefinement::default().size_full());
                         let mut context = KeyContext::default();
                         context.set("ducktape_view", format!("view{}", seat.instance()));
                         div()
@@ -479,7 +479,7 @@ impl PaneView {
                                     .size_full()
                                     .min_w(px(seat.min_width()))
                                     .occlude()
-                                    .child(view),
+                                    .child(crate::render::seated(tree, view.into_any_element())),
                             )
                             .into_any_element()
                     }

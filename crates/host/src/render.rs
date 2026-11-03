@@ -42,6 +42,8 @@ pub mod call;
 mod canvas;
 mod commands;
 pub mod deferred;
+mod floating;
+pub use floating::{Seated, seated};
 mod drawn;
 mod frame;
 pub(crate) mod gpui_of;
@@ -437,6 +439,10 @@ pub struct ViewTree {
     owner: AuthoredPath,
     drawing: Option<AuthoredPath>,
     pinned_as: Option<gpui_kit::EntityId>,
+    seated: bool,
+    floating: Option<floating::Floating>,
+    float_blocked: bool,
+    faded: bool,
     #[cfg(test)]
     renders: u64,
     #[cfg(test)]
@@ -483,6 +489,10 @@ impl ViewTree {
             focus_targets: HashMap::new(),
             view_focus_targets: HashMap::new(),
             fields: HashMap::new(),
+            seated: false,
+            floating: None,
+            float_blocked: false,
+            faded: false,
             keystrokes: None,
             links: HashMap::new(),
             authored_path: Vec::new(),
@@ -617,6 +627,13 @@ impl ViewTree {
         self.view_focus_targets.get(&handle).cloned()
     }
 
+    fn block_floating(&mut self) {
+        self.float_blocked = true;
+        if let Some(floating) = self.floating.take() {
+            floating.sink();
+        }
+    }
+
     /// The style `id` names in the table of the tree being drawn, shared:
     /// the walk borrows the tree for everything else.
     fn style(&self, id: wire::StyleId) -> Arc<gpui_kit::StyleRefinement> {
@@ -649,8 +666,14 @@ impl ViewTree {
         // paragraph's place in the selection) survives both.
         let outer_index = entered_scope.then(|| std::mem::take(&mut self.render_index));
         let outer_unselected = self.unselected;
+        let outer_faded = self.faded;
+        let fades = node
+            .style()
+            .and_then(|style| self.styles[style].opacity)
+            .is_some_and(|opacity| opacity < 1.);
+        self.faded |= fades;
         if let Some(index) = outer_index
-            && let Some(element) = self.embed(index, outer_unselected, cx)
+            && let Some(element) = self.embed(index, outer_unselected, outer_faded, cx)
         {
             self.authored_path.pop();
             self.render_index = index;
@@ -724,6 +747,7 @@ impl ViewTree {
             self.render_index = outer;
         }
         self.unselected = outer_unselected;
+        self.faded = outer_faded;
         // a row with no id of its own is drawn under the index it is filed
         // under, so gpui files its ids (and their accessibility nodes and
         // element state) under the row too
@@ -817,6 +841,9 @@ impl Render for ViewTree {
         self.text_scale = crate::session::text_scale(cx);
         let focused = window.focused(cx);
         self.focused = focused;
+        self.floating = None;
+        self.float_blocked = self.page_motion.is_some() || self.finger.is_some();
+        self.faded = false;
         if let Some(portal) = &self.portal {
             portal.borrow_mut().clear();
         }
@@ -849,6 +876,10 @@ impl Render for ViewTree {
             });
         }
         let tip = self.tip_element(cx);
+        let covered = sheet.is_some() || tip.is_some();
+        if covered {
+            self.block_floating();
+        }
         // Host-owned clip box around the view root (view style never
         // reaches it): the pane's mask, which the view's layer (its
         // tooltips and deferred draws) is fitted and clipped to.

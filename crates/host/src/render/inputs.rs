@@ -92,6 +92,14 @@ impl MarkColors {
     }
 }
 
+struct FieldLook {
+    style: std::sync::Arc<gpui_kit::StyleRefinement>,
+    disabled: bool,
+    read_only: bool,
+    caret_only: bool,
+    secure: bool,
+}
+
 enum Made {
     Observed,
     Asked(wire::Edit),
@@ -124,6 +132,8 @@ pub(super) struct Field {
     fills: bool,
     cap: Option<usize>,
     menu_wanted: std::rc::Rc<std::cell::Cell<bool>>,
+    look: Option<FieldLook>,
+    rows: usize,
     _observation: Subscription,
     _events: Subscription,
     _keyboard: Option<[Subscription; 2]>,
@@ -178,9 +188,11 @@ impl ViewTree {
                 super::gpui_of::text_input(&options.text_input.configuration(*secure));
             let engine = match multiline {
                 false => Engine::Line(cx.new(|cx| {
-                    InputState::new(window, cx)
+                    let mut state = InputState::new(window, cx)
                         .placeholder(placeholder.clone())
-                        .masked(*secure)
+                        .masked(*secure);
+                    state.hold_keys(true);
+                    state
                 })),
                 true => Engine::Area(cx.new(|cx| {
                     let mut state = TextareaState::new(window, cx)
@@ -190,6 +202,7 @@ impl ViewTree {
                         .searchable(false)
                         .context_menu(false);
                     state.set_editor_paddings(Edges::all(px(0.)));
+                    state.hold_keys(true);
                     state
                 })),
             };
@@ -246,6 +259,8 @@ impl ViewTree {
                 fills: true,
                 cap: None,
                 menu_wanted: Default::default(),
+                look: None,
+                rows: 0,
                 _observation: observation,
                 _events: events,
                 _keyboard: keyboard,
@@ -345,12 +360,16 @@ impl ViewTree {
             }
         }
         let engine = field.engine.clone();
-        let contract = field.contract.clone();
-        let fills = field.fills;
-        let menu_layer = crate::contract::os()
-            .facts()
-            .touch_first
-            .then(|| edit_menu::layer(&engine, &field.menu_wanted));
+        field.look = Some(FieldLook {
+            style: style.clone(),
+            disabled: options.disabled,
+            read_only: options.read_only,
+            caret_only: options.caret_only,
+            secure: *secure,
+        });
+        if let Engine::Area(state) = &engine {
+            field.rows = state.read(cx).rows_laid();
+        }
         let accessible = Accessible {
             value: (!secure).then(|| field.text.clone()),
             ..accessible(node)
@@ -360,7 +379,6 @@ impl ViewTree {
         }
         let focus = engine!(&engine, |state| state.read(cx).focus_handle(cx));
         let focused = focus.is_focused(window) && !options.disabled;
-        let ringed = focused && !options.caret_only;
         let set_value = {
             let tree = cx.entity().downgrade();
             let path = path.clone();
@@ -377,38 +395,70 @@ impl ViewTree {
                 });
             }
         };
+        let floats = self.seated && focused && !self.faded && !self.float_blocked;
+        let pixels = self
+            .field_pixels(&path, window, cx)
+            .expect("field inserted");
+        let (slot, floating) = floating::slot(&path, pixels, floats);
+        if floating.is_some() {
+            self.floating = floating;
+        }
+        let keys = div().id(host_id("keys")).size_full();
+        let keys = match &engine {
+            Engine::Line(state) => InputState::keys(state, keys, window, cx),
+            Engine::Area(state) => TextareaState::keys(state, keys, window, cx),
+        };
+        let (placed, _) = placed(&style);
+        let field = crate::a11y::text_field(native_id(id), &focus, set_value, keys.child(slot))
+            .refine_style(&placed);
+        self.named(announce(field, accessible)).into_any_element()
+    }
+
+    pub(super) fn field_pixels(
+        &self,
+        path: &AuthoredPath,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let field = self.fields.get(path)?;
+        let look = field.look.as_ref()?;
+        let engine = field.engine.clone();
+        let contract = field.contract.clone();
+        let fills = field.fills;
+        let (_, style) = placed(&look.style);
+        let menu_layer = crate::contract::os()
+            .facts()
+            .touch_first
+            .then(|| edit_menu::layer(&engine, &field.menu_wanted));
+        let focus = engine!(&engine, |state| state.read(cx).focus_handle(cx));
+        let ringed = focus.is_focused(window) && !look.disabled && !look.caret_only;
         let touched = {
             let path = path.clone();
             cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                 this.field_touched(&path, event, window, cx)
             })
         };
-        match &engine {
+        let pixels = match &engine {
             Engine::Line(state) => {
-                let (placed, drawn) = placed(&style);
                 let mut input = Input::new(state)
                     .id(host_id("input"))
-                    .disabled(options.disabled)
-                    .readonly(options.read_only)
+                    .disabled(look.disabled)
+                    .readonly(look.read_only)
                     .focus_bordered(false)
                     .line_height(gpui_kit::relative(1.4))
                     .py_0()
-                    .refine_style(&drawn);
-                if *secure {
+                    .refine_style(&style);
+                if look.secure {
                     input = input.content_type(InputContentType::Password);
                 }
                 let input = crate::a11y::around_field(input, ringed, crate::a11y::ink(cx));
-                let field = crate::a11y::text_field(
-                    native_id(id),
-                    &focus,
-                    set_value,
-                    input.role(gpui_kit::component::RoleOverride::Presentational),
-                )
-                .child(contract.element())
-                .children(menu_layer)
-                .capture_any_mouse_down(touched)
-                .refine_style(&placed);
-                self.named(announce(field, accessible)).into_any_element()
+                div()
+                    .size_full()
+                    .child(input.role(gpui_kit::component::RoleOverride::Presentational))
+                    .child(contract.element())
+                    .children(menu_layer)
+                    .capture_any_mouse_down(touched)
+                    .into_any_element()
             }
             Engine::Area(state) => {
                 let pressed = path.clone();
@@ -424,19 +474,13 @@ impl ViewTree {
                         }),
                     )
                     .child(
-                        self.named(announce(
-                            crate::a11y::text_field(
-                                native_id(id),
-                                &focus,
-                                set_value,
-                                Textarea::new(state),
-                            )
+                        div()
+                            .w_full()
+                            .child(Textarea::new(state))
                             .child(contract.element())
                             .children(menu_layer)
                             .when(fills, |field| field.h_full())
                             .capture_any_mouse_down(touched),
-                            accessible,
-                        )),
                     );
                 #[cfg(any(test, feature = "test-support"))]
                 let words = {
@@ -444,7 +488,7 @@ impl ViewTree {
                     words.test_support()
                 };
                 let mut element = div().relative().id(host_id("field"));
-                *element.style() = (*style).clone();
+                *element.style() = style;
                 let element =
                     crate::a11y::around_field(element, ringed, crate::a11y::ink(cx)).child(words);
                 #[cfg(any(test, feature = "test-support"))]
@@ -454,6 +498,18 @@ impl ViewTree {
                 };
                 element.into_any_element()
             }
+        };
+        Some(pixels)
+    }
+
+    pub(super) fn field_regrown(&self, path: &AuthoredPath, cx: &App) -> bool {
+        match self.fields.get(path) {
+            Some(Field {
+                engine: Engine::Area(state),
+                rows,
+                ..
+            }) => state.read(cx).rows_laid() != *rows,
+            _ => false,
         }
     }
 
@@ -468,6 +524,10 @@ impl ViewTree {
             return;
         };
         let landed = field.land(window, cx);
+        let spoken = typed && window.is_a11y_active();
+        if spoken {
+            cx.notify();
+        }
         if typed {
             self.activate();
         }

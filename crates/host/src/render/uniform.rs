@@ -226,6 +226,7 @@ impl ViewTree {
 
         let list_path = path.clone();
         let owner = self.owner.clone();
+        let faded = self.faded;
         let weak = cx.entity().downgrade();
         let mut list =
             gpui_kit::uniform_list(native_id.clone(), count, move |range, window, app| {
@@ -244,7 +245,7 @@ impl ViewTree {
                         })
                         .unwrap_or_default();
                     let parent = std::mem::replace(&mut tree.authored_path, list_path.clone());
-                    let elements = tree.as_owner(&owner, |tree| {
+                    let elements = tree.as_owner(&owner, faded, |tree| {
                         range
                             .clone()
                             .zip(rows)
