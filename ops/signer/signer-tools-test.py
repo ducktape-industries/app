@@ -201,7 +201,7 @@ class Rig:
         self.inputs = self.work / "inputs"
         self.out = self.work / "out"
         self.out.mkdir(parents=True)
-        self.verdict("live 11 (https://duckpond.ducktape.industries speaks contract 11)")
+        self.verdict("live 11 (https://node.example speaks contract 11)")
 
     def verdict(self, line):
         (self.inputs / "contract").mkdir(parents=True, exist_ok=True)
@@ -526,7 +526,7 @@ class Mirror(unittest.TestCase):
 
     def test_held_it_mirrors_the_channel_file_under_its_contract_then_the_record_and_no_page(self):
         order = self.rig.published("stable")
-        self.rig.verdict("held 12 (https://duckpond.ducktape.industries speaks contract 11)")
+        self.rig.verdict("held 12 (https://node.example speaks contract 11)")
         ran = self.rig.run("r2-mirror.sh", SIGNER_ENV_CHANNEL="stable")
         self.assertEqual(ran.returncode, 0, said(ran))
         uploads = self.rig.entries("aws")
@@ -685,7 +685,7 @@ class TestFlight(unittest.TestCase):
                                            "message": f"TestFlight build 1792500000 of {commit}", "time": 1792500000}})
 
     def test_held_it_puts_the_archive_in_the_mirror_with_its_record_and_uploads_nothing(self):
-        self.rig.verdict("held 12 (https://duckpond.ducktape.industries speaks contract 11)")
+        self.rig.verdict("held 12 (https://node.example speaks contract 11)")
         ran = self.rig.run("testflight.sh")
         self.assertEqual(ran.returncode, 0, said(ran))
         self.assertEqual(self.rig.entries("xcodebuild"), [])
@@ -728,7 +728,7 @@ class Switch(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.rig = Rig(Path(self.temp.name))
-        self.rig.verdict("live 12 (https://duckpond.ducktape.industries speaks contract 12)")
+        self.rig.verdict("live 12 (https://node.example speaks contract 12)")
 
     def tearDown(self):
         self.temp.cleanup()
@@ -782,7 +782,7 @@ class Switch(unittest.TestCase):
         self.assertEqual(self.rig.entries("security"), [])
 
     def test_before_the_roll_it_offers_nothing(self):
-        self.rig.verdict("held 12 (https://duckpond.ducktape.industries speaks contract 11)")
+        self.rig.verdict("held 12 (https://node.example speaks contract 11)")
         ran = self.rig.run("switch.sh", SIGNER_ENV_CHANNEL="stable")
         self.assertNotEqual(ran.returncode, 0)
         self.assertIn("does not answer contract 12 yet", ran.stderr)
