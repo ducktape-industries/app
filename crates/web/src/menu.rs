@@ -117,7 +117,7 @@ impl Drop for Answer {
 }
 
 pub(crate) struct Asked {
-    at: (i32, i32),
+    at: (f32, f32),
     rows: Vec<Row>,
     answer: Rc<Answer>,
 }
@@ -189,7 +189,7 @@ pub(crate) fn open(
     cx.defer_in(window, move |_, window, cx| window.focus(&focus, cx));
     Open {
         menu,
-        at: origin + point(px(at.0 as f32), px(at.1 as f32)),
+        at: origin + point(px(at.0), px(at.1)),
         answer,
         _closed,
     }
@@ -232,8 +232,9 @@ cef::wrap_context_menu_handler! {
                 return 1;
             }
             let answer = Rc::new(Answer(Cell::new(Some(callback.clone()))));
+            let view = self.shared.density().view;
             *self.shared.menu.borrow_mut() = Some(Asked {
-                at: (params.xcoord(), params.ycoord()),
+                at: (params.xcoord() as f32 / view, params.ycoord() as f32 / view),
                 rows,
                 answer,
             });

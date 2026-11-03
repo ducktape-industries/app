@@ -98,16 +98,14 @@ fn dark() -> Option<bool> {
 
 #[cfg(feature = "cef")]
 pub fn zoom(factor: f64) {
-    use cef::{ImplBrowser as _, ImplBrowserHost as _};
+    use cef::ImplBrowser as _;
     ENGINE.with_borrow_mut(|engine| {
         if engine.zoom == Some(factor) {
             return;
         }
         engine.zoom = Some(factor);
         for (_, shared) in &engine.pages {
-            if let Some(host) = shared.host() {
-                host.set_zoom_level(zoom::level(factor));
-            }
+            shared.zoom(factor, false);
             let frame = shared
                 .browser
                 .borrow()

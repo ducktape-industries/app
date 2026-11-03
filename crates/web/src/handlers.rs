@@ -277,7 +277,7 @@ wrap_render_handler! {
 
         fn screen_info(&self, _browser: Option<&mut Browser>, info: Option<&mut ScreenInfo>) -> c_int {
             let Some(info) = info else { return 0 };
-            info.device_scale_factor = self.shared.scale.get();
+            info.device_scale_factor = self.shared.density().told;
             1
         }
 
@@ -408,8 +408,8 @@ wrap_life_span_handler! {
             if let (Some(dark), Some(host)) = (crate::dark(), self.shared.host()) {
                 scheme(&host, dark);
             }
+            self.shared.zoom(crate::zoomed(), true);
             if let Some(host) = self.shared.host() {
-                host.set_zoom_level(crate::zoom::level(crate::zoomed()));
                 host.was_hidden(c_int::from(self.shared.hidden.get()));
             }
             self.shared.dirty.set(true);
@@ -457,6 +457,7 @@ wrap_load_handler! {
         fn on_load_start(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, _transition_type: TransitionType) {
             if let Some(frame) = frame.filter(|frame| frame.is_main() == 1) {
                 crate::zoom::tell(frame, crate::zoomed());
+                self.shared.zoom(crate::zoomed(), true);
             }
         }
 

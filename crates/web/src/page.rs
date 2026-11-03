@@ -34,9 +34,10 @@ pub(crate) struct Shared {
     pub(crate) closed: Cell<bool>,
     pub(crate) closing: Cell<bool>,
     pub(crate) hidden: Cell<bool>,
-    /// The page's size in logical pixels, for `view_rect`.
+    /// The page's size in CEF's view pixels, for `view_rect`.
     pub(crate) size: Cell<(i32, i32)>,
     pub(crate) scale: Cell<f32>,
+    pub(crate) zoom: Cell<Option<f64>>,
     /// The newest frame CEF painted, not yet shown.
     pub(crate) frame: RefCell<Option<Arc<RenderImage>>>,
     pub(crate) popup: RefCell<Option<Arc<RenderImage>>>,
@@ -73,6 +74,17 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
+    pub(crate) fn density(&self) -> Density {
+        density(self.scale.get())
+    }
+
+    pub(crate) fn zoom(&self, app: f64, again: bool) {
+        let level = crate::zoom::level(app * f64::from(self.density().view));
+        if let (true, Some(host)) = (rezoom(&self.zoom, level, again), self.host()) {
+            host.set_zoom_level(level);
+        }
+    }
+
     pub(crate) fn heard(&self, received: Option<crate::socket::Received>) {
         use crate::socket::Received;
         let heard = match received {
@@ -403,6 +415,7 @@ impl Page {
             hidden: Cell::new(!window.is_visible()),
             size: Cell::new((800, 600)),
             scale: Cell::new(window.scale_factor()),
+            zoom: Cell::default(),
             frame: RefCell::default(),
             popup: RefCell::default(),
             popup_rect: Cell::default(),
@@ -578,7 +591,8 @@ impl Page {
             ..Default::default()
         };
         let mouse = self.mouse(event.position, flags(&control, None));
-        host.send_mouse_wheel_event(Some(&mouse), 0, crate::zoom::wheel(event.delta));
+        let delta = crate::zoom::wheel(event.delta) as f32 * self.shared.density().view;
+        host.send_mouse_wheel_event(Some(&mouse), 0, delta.round() as i32);
     }
 
     /// Where the page is, as last emitted.
@@ -665,12 +679,6 @@ impl Page {
             self.told = state.clone();
             cx.emit(state);
         }
-        if let Some(host) = self.shared.host() {
-            let level = crate::zoom::level(crate::zoomed());
-            if (host.zoom_level() - level).abs() > f64::EPSILON {
-                host.set_zoom_level(level);
-            }
-        }
         if self.shared.dirty.replace(false) {
             cx.notify();
         }
@@ -684,9 +692,10 @@ impl Page {
 
     fn mouse(&self, position: Point<Pixels>, modifiers: u32) -> cef::MouseEvent {
         let at = position - self.origin.get();
+        let view = self.shared.density().view;
         cef::MouseEvent {
-            x: at.x.as_f32() as i32,
-            y: at.y.as_f32() as i32,
+            x: (at.x.as_f32() * view) as i32,
+            y: (at.y.as_f32() * view) as i32,
             modifiers,
         }
     }
@@ -972,7 +981,7 @@ impl Render for Page {
             }))
             .on_scroll(cx.listener(|this, event: &ScrollEvent, _, _| {
                 if let Some(host) = this.shared.host() {
-                    let delta = event.delta.pixel_delta(px(40.));
+                    let delta = event.delta.pixel_delta(px(40.)) * this.shared.density().view;
                     let mouse = this.mouse(event.position, flags(&event.modifiers, None));
                     host.send_mouse_wheel_event(
                         Some(&mouse),
@@ -1031,6 +1040,29 @@ impl Render for Page {
 /// A `<select>` popup's x, y, width and height in page pixels.
 type PopupRect = (i32, i32, i32, i32);
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Density {
+    pub(crate) told: f32,
+    pub(crate) view: f32,
+}
+
+pub(crate) fn density(scale: f32) -> Density {
+    match cfg!(target_os = "linux") {
+        true => Density {
+            told: 1.,
+            view: scale,
+        },
+        false => Density {
+            told: scale,
+            view: 1.,
+        },
+    }
+}
+
+pub(crate) fn rezoom(last: &Cell<Option<f64>>, level: f64, again: bool) -> bool {
+    last.replace(Some(level)) != Some(level) || again
+}
+
 #[derive(Debug, PartialEq)]
 pub(crate) struct Tell {
     pub(crate) screen: bool,
@@ -1063,14 +1095,16 @@ fn paint(
     window: &mut Window,
 ) {
     let scale = window.scale_factor();
-    let logical = (
-        bounds.size.width.as_f32().round() as i32,
-        bounds.size.height.as_f32().round() as i32,
+    let view = density(scale).view;
+    let now = (
+        (bounds.size.width.as_f32() * view).round() as i32,
+        (bounds.size.height.as_f32() * view).round() as i32,
     );
-    let told = tell(&shared.scale, &shared.size, scale, logical);
+    let told = tell(&shared.scale, &shared.size, scale, now);
     if let Some(host) = shared.host() {
         if told.screen {
             host.notify_screen_info_changed();
+            shared.zoom(crate::zoomed(), false);
         }
         if told.resize {
             host.was_resized();
@@ -1081,8 +1115,8 @@ fn paint(
     }
     if let Some((popup, (x, y, width, height))) = popup {
         let at = Bounds::new(
-            bounds.origin + point(px(x as f32), px(y as f32)),
-            size(px(width as f32), px(height as f32)),
+            bounds.origin + point(px(x as f32 / view), px(y as f32 / view)),
+            size(px(width as f32 / view), px(height as f32 / view)),
         );
         let _ = window.paint_image(at, at, Corners::default(), popup, 0, false);
     }

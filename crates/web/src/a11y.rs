@@ -57,7 +57,7 @@ impl Accessibility {
 // own the same way); keep the built nodes per tree change if a long page
 // shows in frame times while a reader is attached
 pub(crate) fn children(shared: &Shared, tree: &mut A11ySubtreeBuilder) {
-    let clicks = shared.a11y.tree.borrow().build(tree, shared.scale.get());
+    let clicks = shared.a11y.tree.borrow().build(tree, shared.density().told);
     shared.a11y.clicks.replace(clicks);
 }
 
