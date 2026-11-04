@@ -6,7 +6,6 @@ use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
 
 use cef::{ImplBrowser as _, ImplBrowserHost as _, ImplFrame as _};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -45,7 +44,7 @@ pub(crate) struct Shared {
     pub(crate) asks: RefCell<crate::asks::Asks>,
     /// The newest frame CEF painted, not yet shown.
     pub(crate) frames: crate::frame::Frames,
-    pub(crate) popup: RefCell<Option<Arc<RenderImage>>>,
+    pub(crate) popup: crate::frame::Frames,
     /// The `<select>` popup's rect in page coordinates, while it is open.
     pub(crate) popup_rect: Cell<Option<PopupRect>>,
     pub(crate) dirty: Cell<bool>,
@@ -150,6 +149,31 @@ impl Shared {
         self.closed.set(true);
     }
 
+    /// Gives the page's browser up for a new one at the address it is at, which paints on the
+    /// CPU: `browser`, the page's own, handed over a shared texture that was refused.
+    pub(crate) fn paint_on_cpu(&self, browser: Option<&cef::Browser>) {
+        let held = self.browser.borrow().as_ref().map(|held| held.identifier());
+        let painted = browser.map(|browser| browser.identifier());
+        let is_held = held.is_some() && held == painted;
+        if is_held {
+            self.remake_current();
+        }
+    }
+
+    fn remake_current(&self) {
+        let browser = self.browser.borrow_mut().take();
+        let Some(browser) = browser else {
+            return;
+        };
+        let sent = self.sent.borrow_mut().take();
+        let address = sent.unwrap_or_else(|| {
+            (browser.main_frame())
+                .map(|frame| cef::CefString::from(&frame.url()).to_string())
+                .unwrap_or_default()
+        });
+        self.remake(browser, address);
+    }
+
     /// Gives `browser` up for a new one made with the page's served prefixes
     /// now, opening the address asked for since or else `address`: a
     /// renderer only ever learns its browser's list as it is made, so a
@@ -236,7 +260,7 @@ impl Shared {
     pub(crate) fn forget(&self) {
         self.browser.borrow_mut().take();
         self.frames.clear();
-        self.popup.borrow_mut().take();
+        self.popup.clear();
     }
 
     /// Asks for the browser of the pending address, in its profile's
@@ -378,7 +402,7 @@ pub struct Page {
     shared: Rc<Shared>,
     focus: FocusHandle,
     shown: Option<crate::frame::Frame>,
-    popup_shown: Option<Arc<RenderImage>>,
+    popup_shown: Option<crate::frame::Frame>,
     /// The canvas origin in window coordinates, for mouse positions.
     origin: Rc<Cell<Point<Pixels>>>,
     /// The composition CEF holds, in UTF-16 units of the marked text.
@@ -435,7 +459,7 @@ impl Page {
             fullscreen: Cell::default(),
             asks,
             frames: crate::frame::Frames::default(),
-            popup: RefCell::default(),
+            popup: crate::frame::Frames::default(),
             popup_rect: Cell::default(),
             dirty: Cell::default(),
             take_focus: Cell::default(),
@@ -489,10 +513,10 @@ impl Page {
             }),
             cx.on_release_in(window, |this: &mut Self, window, _| {
                 if let Some(frame) = this.shown.take() {
-                    frame.release(window);
+                    frame.release(None, window);
                 }
                 if let Some(popup) = this.popup_shown.take() {
-                    let _ = window.drop_image(popup);
+                    popup.release(None, window);
                 }
             }),
         ];
@@ -557,16 +581,7 @@ impl Page {
             return;
         }
         *self.shared.serves.borrow_mut() = prefixes;
-        let browser = self.shared.browser.borrow_mut().take();
-        if let Some(browser) = browser {
-            let sent = self.shared.sent.borrow_mut().take();
-            let address = sent.unwrap_or_else(|| {
-                (browser.main_frame())
-                    .map(|frame| cef::CefString::from(&frame.url()).to_string())
-                    .unwrap_or_default()
-            });
-            self.shared.remake(browser, address);
-        }
+        self.shared.remake_current();
     }
 
     pub fn accept(&self, socket: u32) {
@@ -781,6 +796,7 @@ impl Page {
         }
         if hidden {
             self.shared.frames.drop_buffers();
+            self.shared.popup.drop_buffers();
         }
     }
 
@@ -1073,19 +1089,19 @@ impl Render for Page {
         if let Some(frame) = self.shared.frames.take() {
             let replaced = self.shown.replace(frame);
             if let Some(old) = replaced {
-                old.release(window);
+                old.release(self.shown.as_ref(), window);
             }
         }
-        let popup = self.shared.popup.borrow_mut().take();
-        if let Some(image) = popup
-            && let Some(old) = self.popup_shown.replace(image)
-        {
-            let _ = window.drop_image(old);
+        if let Some(frame) = self.shared.popup.take() {
+            let replaced = self.popup_shown.replace(frame);
+            if let Some(old) = replaced {
+                old.release(self.popup_shown.as_ref(), window);
+            }
         }
         if self.shared.popup_rect.get().is_none()
             && let Some(old) = self.popup_shown.take()
         {
-            let _ = window.drop_image(old);
+            old.release(None, window);
         }
         let asked = self.shared.menu.borrow_mut().take();
         if let Some(asked) = asked {
@@ -1305,7 +1321,7 @@ fn paint(
     shared: &Shared,
     bounds: Bounds<Pixels>,
     image: Option<crate::frame::Frame>,
-    popup: Option<(Arc<RenderImage>, PopupRect)>,
+    popup: Option<(crate::frame::Frame, PopupRect)>,
     window: &mut Window,
 ) {
     let scale = window.scale_factor();
@@ -1332,7 +1348,7 @@ fn paint(
             bounds.origin + point(px(x as f32 / view), px(y as f32 / view)),
             size(px(width as f32 / view), px(height as f32 / view)),
         );
-        let _ = window.paint_image(at, at, Corners::default(), popup, 0, false);
+        popup.paint(at, window);
     }
 }
 

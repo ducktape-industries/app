@@ -3241,10 +3241,14 @@ dependencies = [
  "ducktape-gpui-linux",
  "futures",
  "gpui-kit",
+ "gpui-pre-wgpu",
  "image",
+ "log",
+ "objc2 0.6.4",
  "objc2-core-foundation",
  "objc2-core-video",
  "objc2-io-surface",
+ "objc2-metal 0.3.2",
  "serde",
  "serde_json",
  "url",
@@ -5287,6 +5291,7 @@ name = "gpui-pre-wgpu"
 version = "0.3.10"
 dependencies = [
  "anyhow",
+ "ash",
  "bytemuck",
  "cosmic-text",
  "etagere",
@@ -7705,6 +7710,7 @@ dependencies = [
  "block2 0.6.2",
  "objc2 0.6.4",
  "objc2-foundation 0.3.2",
+ "objc2-io-surface",
 ]
 
 [[package]]

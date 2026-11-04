@@ -1,3 +1,16 @@
 # gpui-pre-wgpu, ducktape's
 
 gpui-pre-wgpu as the gpui-pre fork carried it (moved here from duck://duckpond-725bcad1/forge/gpui-pre vendor/gpui-pre-wgpu at cc1441fd, J-857), for vendor/gpui-mobile: its headless renderer is behind an `offscreen` feature instead of `test-support` / `bench-support`, a constructor takes the wgpu instance (iOS needs Metal), and methods release its render target and clear its sprite atlas between captures.
+
+## Changes
+
+- **Frames in dmabufs (Linux, J-884).** The web view's pages arrive as dmabufs CEF's GPU process
+  rendered (`OnAcceleratedPaint`). On Vulkan, `create_device` opens the device with
+  VK_KHR_external_memory_fd, VK_EXT_external_memory_dma_buf, VK_EXT_image_drm_format_modifier and
+  VK_EXT_queue_family_foreign (and what they build on) where the adapter offers them (`dmabuf::open_device`), else as before.
+  `copy_dmabuf` imports a frame (its memory released with the texture; planes are one buffer when
+  their fds open the same file), acquires it from the foreign queue family, copies it on the GPU
+  into a texture of its own, releases it back and waits for the copy, so CEF may reuse the buffer once its callback
+  returns. That texture is registered under a placeholder `RenderImage`'s id, and `WgpuAtlas`
+  hands it out as that image's tile, so `paint_image` draws it with no upload.
+  `imports_dmabufs` says whether the device can.

@@ -1,11 +1,15 @@
 // Modified for gpui-pre (snapshot of zed@08cbb88): adapt device queues and sRGB detection to wgpu 30.0.1.
 use anyhow::{Context as _, Result};
 use etagere::{BucketedAtlasAllocator, size2};
+#[cfg(target_os = "linux")]
+use gpui::ImageId;
 use gpui::{
     AtlasBackend, AtlasKey, AtlasState, AtlasTextureId, AtlasTextureKind, AtlasTextureList,
     AtlasTile, Bounds, DevicePixels, PlatformAtlas, Point, Size,
 };
 use parking_lot::Mutex;
+#[cfg(target_os = "linux")]
+use std::collections::HashMap;
 use std::{borrow::Cow, ops, sync::Arc};
 
 use crate::WgpuContext;
@@ -37,6 +41,9 @@ struct WgpuAtlasTextures {
     storage: WgpuAtlasStorage,
     pending_uploads: Vec<PendingUpload>,
     next_texture_generation: u64,
+    /// The tiles of images drawn from a texture of their own (`crate::dmabuf`).
+    #[cfg(target_os = "linux")]
+    external: HashMap<ImageId, AtlasTile>,
 }
 
 pub struct WgpuTextureInfo {
@@ -60,6 +67,8 @@ impl WgpuAtlas {
             storage: WgpuAtlasStorage::default(),
             pending_uploads: Vec::new(),
             next_texture_generation: 0,
+            #[cfg(target_os = "linux")]
+            external: HashMap::new(),
         })))
     }
 
@@ -95,6 +104,8 @@ impl WgpuAtlas {
         self.0.lock().clear(|textures| {
             textures.storage = WgpuAtlasStorage::default();
             textures.pending_uploads.clear();
+            #[cfg(target_os = "linux")]
+            textures.external.clear();
         });
     }
 
@@ -107,6 +118,8 @@ impl WgpuAtlas {
             textures.color_texture_format = context.color_texture_format();
             textures.storage = WgpuAtlasStorage::default();
             textures.pending_uploads.clear();
+            #[cfg(target_os = "linux")]
+            textures.external.clear();
         });
     }
 }
@@ -117,11 +130,21 @@ impl PlatformAtlas for WgpuAtlas {
         key: AtlasKey,
         build: &mut dyn FnMut() -> Result<Option<(Size<DevicePixels>, Cow<'a, [u8]>)>>,
     ) -> Result<Option<AtlasTile>> {
-        self.0.lock().get_or_insert_with(key, build)
+        let mut lock = self.0.lock();
+        #[cfg(target_os = "linux")]
+        if let Some(tile) = lock.backend.external_tile(&key) {
+            return Ok(Some(tile));
+        }
+        lock.get_or_insert_with(key, build)
     }
 
     fn remove(&self, key: &AtlasKey) {
-        self.0.lock().remove(key);
+        let mut lock = self.0.lock();
+        #[cfg(target_os = "linux")]
+        if lock.backend.remove_external(key) {
+            return;
+        }
+        lock.remove(key);
     }
 }
 
@@ -160,6 +183,40 @@ impl AtlasBackend for WgpuAtlasTextures {
 }
 
 impl WgpuAtlasTextures {
+    /// The tile of an image whose texture is its own, placed the first time it is asked for.
+    #[cfg(target_os = "linux")]
+    fn external_tile(&mut self, key: &AtlasKey) -> Option<AtlasTile> {
+        let AtlasKey::Image(params) = key else {
+            return None;
+        };
+        if let Some(tile) = self.external.get(&params.image_id) {
+            return Some(tile.clone());
+        }
+        let texture = crate::dmabuf::texture(params.image_id)?;
+        let size = Size {
+            width: DevicePixels(texture.width() as i32),
+            height: DevicePixels(texture.height() as i32),
+        };
+        let format = texture.format();
+        let tile = self
+            .place(AtlasTextureKind::Polychrome, texture, format, size)
+            .allocate(size)?;
+        self.external.insert(params.image_id, tile.clone());
+        Some(tile)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn remove_external(&mut self, key: &AtlasKey) -> bool {
+        let AtlasKey::Image(params) = key else {
+            return false;
+        };
+        let Some(tile) = self.external.remove(&params.image_id) else {
+            return false;
+        };
+        AtlasBackend::remove(self, tile);
+        true
+    }
+
     fn allocate(
         &mut self,
         size: Size<DevicePixels>,
@@ -217,6 +274,16 @@ impl WgpuAtlasTextures {
             view_formats: &[],
         });
 
+        self.place(kind, texture, format, size)
+    }
+
+    fn place(
+        &mut self,
+        kind: AtlasTextureKind,
+        texture: wgpu::Texture,
+        format: wgpu::TextureFormat,
+        size: Size<DevicePixels>,
+    ) -> &mut WgpuAtlasTexture {
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
 
         let texture_list = &mut self.storage[kind];

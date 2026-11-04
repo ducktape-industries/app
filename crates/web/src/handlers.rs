@@ -112,6 +112,7 @@ pub(crate) fn hide(host: &BrowserHost, hidden: bool) {
 pub(crate) fn create(shared: &Rc<Shared>, url: &str, context: Option<RequestContext>) -> bool {
     let window_info = WindowInfo {
         windowless_rendering_enabled: 1,
+        shared_texture_enabled: crate::frame::accelerated() as c_int,
         ..Default::default()
     };
     let settings = BrowserSettings {
@@ -297,7 +298,7 @@ wrap_render_handler! {
             &self,
             _browser: Option<&mut Browser>,
             type_: PaintElementType,
-            dirty_rects: Option<&[Rect]>,
+            _dirty_rects: Option<&[Rect]>,
             buffer: *const u8,
             width: c_int,
             height: c_int,
@@ -308,17 +309,34 @@ wrap_render_handler! {
             let length = width as usize * height as usize * 4;
             // SAFETY: CEF passes a width x height BGRA buffer, valid for this call
             let bytes = unsafe { std::slice::from_raw_parts(buffer, length) };
-            if type_ == PaintElementType::POPUP {
-                let image = crate::frame::image(bytes, width, height);
-                if image.is_some() {
-                    *self.shared.popup.borrow_mut() = image;
-                }
-            } else {
-                let dirty = dirty_rects.unwrap_or_default();
-                self.shared.frames.painted(dirty, bytes, width, height);
+            frames(&self.shared, type_).painted(bytes, width, height);
+            self.shared.dirty.set(true);
+        }
+
+        fn on_accelerated_paint(
+            &self,
+            browser: Option<&mut Browser>,
+            type_: PaintElementType,
+            _dirty_rects: Option<&[Rect]>,
+            info: Option<&AcceleratedPaintInfo>,
+        ) {
+            let Some(info) = info else {
+                return;
+            };
+            let taken = frames(&self.shared, type_).shared(info);
+            if !taken {
+                self.shared.paint_on_cpu(browser.as_deref());
             }
             self.shared.dirty.set(true);
         }
+    }
+}
+
+fn frames(shared: &Shared, type_: PaintElementType) -> &crate::frame::Frames {
+    if type_ == PaintElementType::POPUP {
+        &shared.popup
+    } else {
+        &shared.frames
     }
 }
 

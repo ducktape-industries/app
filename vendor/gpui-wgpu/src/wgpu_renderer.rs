@@ -335,6 +335,8 @@ impl WgpuRenderer {
             }
             None => ctx_ref.insert(WgpuContext::new(instance, &surface, compositor_gpu)?),
         };
+        #[cfg(target_os = "linux")]
+        crate::dmabuf::remember(&gpu_context);
 
         let atlas = Arc::new(WgpuAtlas::from_context(context));
 
