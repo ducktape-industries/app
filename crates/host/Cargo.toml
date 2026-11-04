@@ -112,7 +112,7 @@ sha2.workspace = true
 identity.workspace = true
 # feature `passkey` only: a passkey's answer read and checked, and the frame it signs
 # (`backend/passkey.rs`)
-keyscheme = { git = "duck://duckpond-725bcad1/forge/core", rev = "a5f54dfe2df3ea3fd7c78a933cfd996684474fca", package = "keyscheme", optional = true }
+keyscheme = { git = "duck://duckpond-725bcad1/forge/core", rev = "5463ca72c27295d9a1bb1d51d2f689c02a4c3fcd", package = "keyscheme", optional = true }
 # feature `recovery` only: the words, and the key they hold signing the frame that joins
 keystore = { workspace = true, optional = true }
 commonware-cryptography = { workspace = true, optional = true }
@@ -124,10 +124,10 @@ base64.workspace = true
 blob.workspace = true
 # a notifier's answers and turn (`view_wire::notifier`); the tests' borsh too
 borsh.workspace = true
-programs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "1bd154847c078e61832d023ebf0de4556a147e44", package = "programs" }
-chat = { git = "duck://duckpond-725bcad1/forge/programs", rev = "1bd154847c078e61832d023ebf0de4556a147e44", package = "chat" }
+programs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8139f0df28ea609475ff20eed1f6b31ae6847277", package = "programs" }
+chat = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8139f0df28ea609475ff20eed1f6b31ae6847277", package = "chat" }
 # the guide's model turns (`backend/guide.rs`): the harness wire, and a turn sealed to a gateway
-model-wire = { git = "duck://duckpond-725bcad1/forge/programs", rev = "1bd154847c078e61832d023ebf0de4556a147e44", package = "model-wire" }
+model-wire = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8139f0df28ea609475ff20eed1f6b31ae6847277", package = "model-wire" }
 rand.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -174,9 +174,9 @@ borsh-json.workspace = true
 rt = { package = "ducktape-rt", path = "../rt" }
 view-runner = { path = "../view-runner" }
 # an artifact's file read and followed (`runtime/kernel/node/artifact.rs`): the files program's own query and reply
-files = { git = "duck://duckpond-725bcad1/forge/programs", rev = "1bd154847c078e61832d023ebf0de4556a147e44", package = "files" }
+files = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8139f0df28ea609475ff20eed1f6b31ae6847277", package = "files" }
 # the team Start sets up (`backend/founding.rs` `configure_team`): its members, their tools and configuration text
-harness = { git = "duck://duckpond-725bcad1/forge/programs", rev = "1bd154847c078e61832d023ebf0de4556a147e44", package = "harness" }
+harness = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8139f0df28ea609475ff20eed1f6b31ae6847277", package = "harness" }
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 # feature `call` only: a view's voice call (`runtime/kernel/voice.rs`, in a browser `voice_page.rs`)
 ducktape-voice-call = { path = "../voice-call", optional = true }
@@ -213,11 +213,11 @@ tokio = { version = "1", features = ["net", "test-util"] }
 # `backend/live/client.rs`'s test node: a self-signed certificate of an ed25519 key, as halo makes its own
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
 # the live tests' node: its key's verifier, as the handshake pins it
-keyscheme = { git = "duck://duckpond-725bcad1/forge/core", rev = "a5f54dfe2df3ea3fd7c78a933cfd996684474fca", package = "keyscheme", features = ["testkit"] }
+keyscheme = { git = "duck://duckpond-725bcad1/forge/core", rev = "5463ca72c27295d9a1bb1d51d2f689c02a4c3fcd", package = "keyscheme", features = ["testkit"] }
 # the passkey tests' keys and signatures
 p256 = "0.13"
 # the consent card's words for a validators' vote
-valset = { git = "duck://duckpond-725bcad1/forge/programs", rev = "1bd154847c078e61832d023ebf0de4556a147e44", package = "valset" }
+valset = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8139f0df28ea609475ff20eed1f6b31ae6847277", package = "valset" }
 # the tests' keys: commonware's ed25519, through noded-client's impl
 commonware-cryptography.workspace = true
 commonware-codec.workspace = true
@@ -230,7 +230,7 @@ gpui-kit = { version = "=0.8.1", features = ["test-support"] }
 ducktape-a11y-platform = { path = "../a11y-platform", features = ["test-support"] }
 # a fake node's changes socket (`runtime/kernel/node/tests.rs`)
 tokio-tungstenite.workspace = true
-blobs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "1bd154847c078e61832d023ebf0de4556a147e44", package = "blobs" }
+blobs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8139f0df28ea609475ff20eed1f6b31ae6847277", package = "blobs" }
 
 # a browser login's way back to this computer (`backend/founding.rs` `came_back`)
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

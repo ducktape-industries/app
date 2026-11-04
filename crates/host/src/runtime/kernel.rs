@@ -25,12 +25,7 @@ pub(super) type Answer = Result<Vec<u8>, wire::Error>;
 // The kinds this host answers (`host.methods`): every method but those its
 // build or its platform has none of, the ones `answer` hands back as
 // unknown (`return false`) where they are.
-const NOT_HOSTED_YET: [&str; 4] = [
-    methods::NotifyNeeds::KIND,
-    methods::VaultCall::KIND,
-    methods::SessionWatch::KIND,
-    methods::SessionSendInput::KIND,
-];
+const NOT_HOSTED_YET: [&str; 2] = [methods::NotifyNeeds::KIND, methods::VaultCall::KIND];
 
 fn hosted(floats: bool, fanned: bool) -> Vec<String> {
     let floating = ["host.float", "host.unfloat", "host.placement"];
@@ -471,6 +466,7 @@ pub(super) fn answer(
             methods::LinkPane::KIND,
             Intent::OpenPaneInFront,
         ),
+        (Capability::Link, "press") => press_link(view, id, payload),
         (Capability::Link, "window") => open_link(
             view,
             id,
@@ -711,6 +707,30 @@ fn open_link(
     }
     view.intents.push(opened(link));
     view.reply(id, Ok(Vec::new()));
+}
+
+fn press_link(view: &mut View, id: u64, payload: &[u8]) {
+    let link = match methods::decode::<String>(payload) {
+        Ok(link) => link,
+        Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
+    };
+    if !openable(&link) {
+        let refused = "`link.press` presses a duck:// or https:// link";
+        return view.refuse(id, refusal::MALFORMED_REQUEST, refused.to_owned());
+    }
+    if !view.take_activation() {
+        let refused = "`link.press` needs a press or key";
+        return view.refuse(id, refusal::NEEDS_GESTURE, refused.to_owned());
+    }
+    let held = std::mem::take(&mut view.held);
+    let pressed = match held.secondary {
+        true => {
+            view.intents.push(opened_by(held)(link));
+            methods::Pressed::Opened
+        }
+        false => methods::Pressed::Preview { at: held.at },
+    };
+    view.reply(id, Ok(methods::encode(&pressed)));
 }
 
 /// Whether `link.open` may open `link`: `duck://` or `https://` with

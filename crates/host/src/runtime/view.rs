@@ -75,10 +75,11 @@ pub(super) enum Snapshot {
     Refused(String),
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Holding {
     pub secondary: bool,
     pub shift: bool,
+    pub at: Option<(f32, f32)>,
 }
 
 /// One instantiated view: its wasm store and exports, the last frame it

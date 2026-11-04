@@ -123,7 +123,16 @@ impl ViewTree {
     }
 
     pub fn activate_holding(&self, held: gpui_kit::Modifiers) {
+        self.activate_holding_at(held, None);
+    }
+
+    pub fn activate_holding_at(
+        &self,
+        held: gpui_kit::Modifiers,
+        at: Option<gpui_kit::Point<gpui_kit::Pixels>>,
+    ) {
         self.held.set(crate::runtime::Holding {
+            at: at.map(|at| (f32::from(at.x), f32::from(at.y))),
             secondary: if matches!(crate::render::key_os(), gpui_kit::OperatingSystem::Mac) {
                 held.platform
             } else {

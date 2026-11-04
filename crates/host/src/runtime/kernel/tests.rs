@@ -1036,6 +1036,7 @@ fn a_link_pressed_holding_the_secondary_key_opens_in_a_new_pane() {
     let secondary = crate::runtime::Holding {
         secondary: true,
         shift: false,
+        at: None,
     };
     let mut view = view();
     for (id, held, kind) in [
@@ -1066,6 +1067,45 @@ fn a_link_pressed_holding_the_secondary_key_opens_in_a_new_pane() {
         ]
     );
     view.answer(open(5, "link.pane"), &None);
+    assert_eq!(
+        refusal_code(&mut view).as_deref(),
+        Some(refusal::NEEDS_GESTURE)
+    );
+}
+
+#[test]
+fn a_pressed_link_opens_a_pane_under_the_secondary_key_and_is_left_to_preview_otherwise() {
+    let room = "duck://chat/room/7";
+    let press = |id| wire::Request {
+        id,
+        kind: "link.press".into(),
+        payload: methods::encode(&room.to_owned()),
+    };
+    let mut view = view();
+    view.activation = Some(Instant::now());
+    view.held = crate::runtime::Holding {
+        at: Some((12., 34.)),
+        ..Default::default()
+    };
+    view.answer(press(1), &None);
+    let previewed: methods::Pressed = answered(&mut view);
+    assert_eq!(
+        previewed,
+        methods::Pressed::Preview {
+            at: Some((12., 34.))
+        }
+    );
+    assert!(view.intents.is_empty(), "a plain press opens nothing");
+    view.activation = Some(Instant::now());
+    view.held = crate::runtime::Holding {
+        secondary: true,
+        ..Default::default()
+    };
+    view.answer(press(2), &None);
+    let opened: methods::Pressed = answered(&mut view);
+    assert_eq!(opened, methods::Pressed::Opened);
+    assert_eq!(view.intents, [Intent::OpenPaneBehind(room.into())]);
+    view.answer(press(3), &None);
     assert_eq!(
         refusal_code(&mut view).as_deref(),
         Some(refusal::NEEDS_GESTURE)

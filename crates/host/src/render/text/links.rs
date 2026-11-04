@@ -25,7 +25,7 @@ pub struct Links {
     pub down: Down,
 }
 
-pub(super) type Press = Rc<dyn Fn(usize, gpui_kit::Modifiers, &mut App)>;
+pub(super) type Press = Rc<dyn Fn(usize, gpui_kit::Modifiers, Option<Point<Pixels>>, &mut App)>;
 
 pub type Down = Rc<Cell<Option<(usize, Point<Pixels>)>>>;
 
@@ -62,9 +62,9 @@ impl ViewTree {
         let view = cx.entity().downgrade();
         let press: Press = {
             let view = view.clone();
-            Rc::new(move |index, held, cx| {
+            Rc::new(move |index, held, at, cx| {
                 let _ = view.update(cx, |this, cx| {
-                    this.activate_holding(held);
+                    this.activate_holding_at(held, at);
                     cx.emit(wire::Event::Select {
                         handler,
                         index: index as u32,
@@ -123,7 +123,7 @@ impl ViewTree {
                             "end" => last,
                             "enter" | "space" => {
                                 cx.stop_propagation();
-                                press(at, event.keystroke.modifiers, cx);
+                                press(at, event.keystroke.modifiers, None, cx);
                                 return;
                             }
                             _ => return,
@@ -234,7 +234,7 @@ impl Linked {
                 return;
             }
             if !super::dragged_over_words(from, event.position, window, cx) {
-                press(index, event.modifiers, cx);
+                press(index, event.modifiers, Some(event.position), cx);
             }
         });
     }
