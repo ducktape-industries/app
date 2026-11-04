@@ -872,10 +872,21 @@ pub async fn accounts(
         .map_err(|error| error.to_string())
 }
 
-pub fn sealed(seal: [u8; 32], secret: &str) -> Result<Sealed, String> {
-    let (from, text) =
-        node_seal::seal(seal, secret.as_bytes()).map_err(|unsealed| unsealed.to_string())?;
-    Ok(Sealed { from, text })
+pub(super) fn seeds() -> delivery::Seeds {
+    delivery::Seeds {
+        ephemeral: rand::random(),
+        file_key: rand::random(),
+        nonce: rand::random(),
+    }
+}
+
+pub fn sealed(recipient: [u8; 32], secret: &str) -> Result<Sealed, String> {
+    let file = delivery::seal(recipient, &seeds(), secret.as_bytes());
+    let file = file.map_err(|refused| refused.to_string())?;
+    Ok(Sealed {
+        to: recipient,
+        file,
+    })
 }
 
 pub fn login_facts(plan: Plan, name: &str) -> String {
@@ -1024,13 +1035,13 @@ mod tests {
     }
 
     #[test]
-    fn a_secret_sealed_for_the_node_opens_only_with_its_seal_key() {
-        let node = node_seal::SealKey::from_seed([7; 32]);
-        let sealed = sealed(node.public(), "sk-ant-secret").unwrap();
-        let opened = node.open(sealed.from, &sealed.text).unwrap();
-        assert_eq!(opened, b"sk-ant-secret");
-        let stranger = node_seal::SealKey::from_seed([8; 32]);
-        assert!(stranger.open(sealed.from, &sealed.text).is_err());
+    fn a_secret_sealed_for_the_node_opens_only_with_its_one_time_key() {
+        let asked = delivery::Pending::from_seed([7; 32]);
+        let sealed = sealed(asked.recipient(), "sk-ant-secret").unwrap();
+        assert_eq!(sealed.to, asked.recipient());
+        let stranger = delivery::Pending::from_seed([8; 32]);
+        assert!(stranger.accept(&sealed.file).is_err());
+        assert_eq!(asked.accept(&sealed.file).unwrap(), b"sk-ant-secret");
     }
 
     #[test]

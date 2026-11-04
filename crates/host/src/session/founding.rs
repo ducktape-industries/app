@@ -10,7 +10,8 @@ use crate::backend::founding::{self, Plan};
 use crate::contract::{Installed, LocalNode};
 use gpui_kit::{App, Context, Entity, Subscription, Task};
 use noded_client::wire::{
-    AccountsAnswer, AccountsAsk, Found, ListedAccount, Offered as Offering, SetupAnswer, SetupAsk,
+    AccountsAnswer, AccountsAsk, Found, ListedAccount, Offered as Offering, Sealed, SetupAnswer,
+    SetupAsk,
 };
 
 pub const OFFERED: [(&str, &str); 2] = [("anthropic", "Claude"), ("openai", "ChatGPT")];
@@ -39,7 +40,6 @@ pub struct FoundingState {
     pub endpoint: String,
     pub node: Vec<u8>,
     pub machine: Option<Vec<u8>>,
-    pub seal: [u8; 32],
     pub halo: Vec<String>,
     pub halo_picked: Option<usize>,
     pub services: Vec<String>,
@@ -521,13 +521,12 @@ impl Founding {
     ) {
         self.call = None;
         match answer {
-            Ok(SetupAnswer::Facts { node, seal, halo }) => {
+            Ok(SetupAnswer::Facts { node, halo }) => {
                 self.edit(
                     |state| {
                         state.busy = false;
                         state.endpoint = origin;
                         state.node = node;
-                        state.seal = seal;
                         state.halo_picked = (!halo.is_empty()).then_some(0);
                         state.halo = halo;
                         state.install.clear();
@@ -703,11 +702,7 @@ impl Founding {
     ) {
         self.found_call = None;
         match answer {
-            Ok(SetupAnswer::Founded {
-                node,
-                seal,
-                machine,
-            }) => {
+            Ok(SetupAnswer::Founded { node, machine }) => {
                 self.code = None;
                 self.chosen = None;
                 self.pending = Some(Work::Account);
@@ -757,7 +752,6 @@ impl Founding {
                         state.busy = false;
                         state.network = network;
                         state.node = node;
-                        state.seal = seal;
                         state.machine = machine;
                         state.steps = steps;
                     },
@@ -1187,29 +1181,40 @@ impl Founding {
         }));
     }
 
+    fn reach(&self, cx: &Context<Self>) -> Reach {
+        let unfounded = self
+            .code
+            .clone()
+            .map(|code| (self.state.endpoint.clone(), code));
+        let account = self.account.read(cx);
+        Reach {
+            unfounded,
+            client: account.client(),
+            network: account.network().to_owned(),
+        }
+    }
+
     fn accounts_ask(
         &self,
         ask: AccountsAsk,
         cx: &Context<Self>,
     ) -> impl Future<Output = Result<AccountsAnswer, String>> + 'static {
-        let unfounded = self
-            .code
-            .clone()
-            .map(|code| (self.state.endpoint.clone(), code));
-        let (client, network) = {
-            let account = self.account.read(cx);
-            (account.client(), account.network().to_owned())
-        };
-        async move {
-            let Some((endpoint, code)) = unfounded else {
-                return founding::accounts(&client, &network, ask).await;
-            };
-            match founding::set_up(&endpoint, &code, &SetupAsk::Accounts(ask)).await? {
-                SetupAnswer::Accounts(answered) => Ok(answered),
-                SetupAnswer::Refused(why) => Err(why),
-                other => Err(format!("the node answered {other:?}")),
-            }
-        }
+        let reach = self.reach(cx);
+        async move { reach.ask(ask).await }
+    }
+
+    fn ask_sealed(
+        &mut self,
+        secret: String,
+        ask: impl FnOnce(Sealed) -> AccountsAsk + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.begin(cx);
+        let reach = self.reach(cx);
+        let job = async move { reach.sealed(&secret, ask).await };
+        self.call = Some(spawn_on_runtime(cx, job, move |this, answer, cx| {
+            this.answered(None, answer, cx)
+        }));
     }
 
     fn await_login(&mut self, login: String, url: String, cx: &mut Context<Self>) {
@@ -1258,15 +1263,10 @@ impl Founding {
     ) {
         self.call = None;
         match answer {
-            Ok(AccountsAnswer::Accounts {
-                accounts,
-                next,
-                seal,
-            }) => {
+            Ok(AccountsAnswer::Accounts { accounts, next }) => {
                 self.edit(
                     |state| {
                         state.busy = false;
-                        state.seal = seal;
                         if after.is_none() {
                             state.accounts.clear();
                         }
@@ -1297,6 +1297,9 @@ impl Founding {
                 "The node answered with its local tools, not its accounts.",
                 cx,
             ),
+            Ok(AccountsAnswer::Recipient { .. }) => {
+                self.fail("The node answered with a recipient, not its accounts.", cx)
+            }
             Err(error) => self.fail(error, cx),
         }
     }
@@ -1312,25 +1315,6 @@ impl Founding {
             },
             cx,
         );
-    }
-
-    fn sealed(
-        &mut self,
-        secret: &str,
-        cx: &mut Context<Self>,
-    ) -> Option<noded_client::wire::Sealed> {
-        let unread = self.state.seal == [0; 32];
-        if unread {
-            self.fail("The node's models have not loaded yet.", cx);
-            return None;
-        }
-        match founding::sealed(self.state.seal, secret) {
-            Ok(sealed) => Some(sealed),
-            Err(error) => {
-                self.fail(error, cx);
-                None
-            }
-        }
     }
 
     pub fn begin_login(&mut self, name: String, cx: &mut Context<Self>) {
@@ -1355,14 +1339,9 @@ impl Founding {
         if pasted.is_empty() {
             return self.fail("Paste the code, or the address the browser ended on.", cx);
         }
-        let Some(pasted) = self.sealed(pasted, cx) else {
-            return;
-        };
-        let ask = AccountsAsk::FinishLogin {
-            login: login.id,
-            pasted,
-        };
-        self.ask_node(None, ask, cx);
+        let login = login.id;
+        let ask = move |pasted| AccountsAsk::FinishLogin { login, pasted };
+        self.ask_sealed(pasted.to_owned(), ask, cx);
     }
 
     pub fn pick_api(&mut self, api: Api, cx: &mut Context<Self>) {
@@ -1393,22 +1372,52 @@ impl Founding {
             return self.fail("Paste the API key.", cx);
         }
         let (header, value) = api.credential(key);
-        let Some(key) = self.sealed(&value, cx) else {
-            return;
-        };
-        let ask = AccountsAsk::AddKey {
+        let (service, header) = (api.service().to_owned(), header.to_owned());
+        let ask = move |key| AccountsAsk::AddKey {
             name,
-            service: api.service().to_owned(),
+            service,
             base,
-            header: header.to_owned(),
+            header,
             key,
             headers: Vec::new(),
         };
-        self.ask_node(None, ask, cx);
+        self.ask_sealed(value.to_string(), ask, cx);
     }
 
     pub fn remove(&mut self, name: String, cx: &mut Context<Self>) {
         self.ask_node(None, AccountsAsk::Remove { name }, cx);
+    }
+}
+
+struct Reach {
+    unfounded: Option<(String, node_seal::SetupCode)>,
+    client: noded_client::Client,
+    network: String,
+}
+
+impl Reach {
+    async fn ask(&self, ask: AccountsAsk) -> Result<AccountsAnswer, String> {
+        let Some((endpoint, code)) = &self.unfounded else {
+            return founding::accounts(&self.client, &self.network, ask).await;
+        };
+        match founding::set_up(endpoint, code, &SetupAsk::Accounts(ask)).await? {
+            SetupAnswer::Accounts(answered) => Ok(answered),
+            SetupAnswer::Refused(why) => Err(why),
+            other => Err(format!("the node answered {other:?}")),
+        }
+    }
+
+    async fn sealed(
+        &self,
+        secret: &str,
+        ask: impl FnOnce(Sealed) -> AccountsAsk,
+    ) -> Result<AccountsAnswer, String> {
+        let recipient = match self.ask(AccountsAsk::Recipient).await? {
+            AccountsAnswer::Recipient { recipient } => recipient,
+            other => return Err(format!("the node answered {other:?} for a recipient")),
+        };
+        let sealed = founding::sealed(recipient, secret)?;
+        self.ask(ask(sealed)).await
     }
 }
 

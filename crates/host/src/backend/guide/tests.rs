@@ -3,8 +3,11 @@ use model_wire::{Block, Class, Failure, Lane, Stop, Usage};
 
 fn sealed_to(key: [u8; 32], event: &Event) -> Vec<u8> {
     let plain = serde_json::to_vec(event).unwrap();
-    let (from, text) = node_seal::seal(key, &plain).unwrap();
-    [from.as_slice(), &text].concat()
+    delivery::seal(key, &seeds(), &plain).unwrap()
+}
+
+fn reply_key() -> Pending {
+    Pending::from_seed([3; 32])
 }
 
 fn reply() -> Reply {
@@ -25,24 +28,22 @@ fn reply() -> Reply {
 
 #[test]
 fn an_answer_sealed_to_the_turns_one_time_key_opens_to_its_reply() {
-    let reply_key = SealKey::from_seed([3; 32]);
-    let body = sealed_to(reply_key.public(), &Event::Reply(reply()));
-    assert_eq!(opened(&reply_key, 200, &body), Ok(reply()));
+    let body = sealed_to(reply_key().recipient(), &Event::Reply(reply()));
+    assert_eq!(opened(reply_key(), 200, &body), Ok(reply()));
 }
 
 #[test]
 fn an_answer_sealed_to_another_key_a_failure_or_a_refusal_is_no_reply() {
-    let reply_key = SealKey::from_seed([3; 32]);
-    let other = SealKey::from_seed([4; 32]);
-    let elsewhere = sealed_to(other.public(), &Event::Reply(reply()));
-    assert!(opened(&reply_key, 200, &elsewhere).is_err());
+    let other = Pending::from_seed([4; 32]);
+    let elsewhere = sealed_to(other.recipient(), &Event::Reply(reply()));
+    assert!(opened(reply_key(), 200, &elsewhere).is_err());
     let failure = Failure::new(Class::Wire, "no account answered");
-    let failed = sealed_to(reply_key.public(), &Event::Failed(failure));
+    let failed = sealed_to(reply_key().recipient(), &Event::Failed(failure));
     assert_eq!(
-        opened(&reply_key, 200, &failed),
+        opened(reply_key(), 200, &failed),
         Err("no account answered".to_owned())
     );
-    let refused = opened(&reply_key, 400, b"a sealed turn starts with its key");
+    let refused = opened(reply_key(), 400, b"a sealed turn starts with its key");
     assert_eq!(
         refused,
         Err("the gateway answered 400: a sealed turn starts with its key".to_owned())

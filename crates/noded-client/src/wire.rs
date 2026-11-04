@@ -19,7 +19,7 @@ use crate::{SignError, Signer};
 pub mod storage;
 pub mod traffic;
 
-pub const NODE_CONTRACT: u32 = 11;
+pub const NODE_CONTRACT: u32 = 12;
 pub const FRAME_NAMESPACE: &[u8] = b"ducktape:frame";
 pub const QUERY_NAMESPACE: &[u8] = b"ducktape:query";
 pub const EGRESS_READ_NAMESPACE: &[u8] = b"ducktape:egress-read";
@@ -180,16 +180,14 @@ pub enum SetupAsk {
 /// What the setup channel answers.
 #[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 pub enum SetupAnswer {
-    /// The node's key, its seal key and its halo address candidates.
+    /// The node's key and its halo address candidates.
     Facts {
         node: Vec<u8>,
-        seal: [u8; 32],
         halo: Vec<String>,
     },
     /// Founded: the node runs the network now.
     Founded {
         node: Vec<u8>,
-        seal: [u8; 32],
         machine: Option<Vec<u8>>,
     },
     /// Not founded, and why.
@@ -198,16 +196,15 @@ pub enum SetupAnswer {
     /// Joined: the node serves the network's egress as a halo node now.
     Joined {
         node: Vec<u8>,
-        seal: [u8; 32],
     },
     Catalog(Vec<Offered>),
 }
 
-/// A secret sealed to a node's seal key under a one-time key.
+/// A secret as an age file sealed to the one-time recipient the node handed out for it.
 #[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 pub struct Sealed {
-    pub from: [u8; 32],
-    pub text: Vec<u8>,
+    pub to: [u8; 32],
+    pub file: Vec<u8>,
 }
 
 /// An ask on the model accounts a node serves.
@@ -248,6 +245,8 @@ pub enum AccountsAsk {
         manager: u64,
         agents: Vec<u64>,
     },
+    /// A one-time recipient to seal one secret to.
+    Recipient,
 }
 
 /// A model account as a list names it.
@@ -262,11 +261,10 @@ pub struct ListedAccount {
 /// What the model accounts endpoint answers.
 #[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 pub enum AccountsAnswer {
-    /// A page of accounts and the node's seal key.
+    /// A page of accounts.
     Accounts {
         accounts: Vec<ListedAccount>,
         next: Option<String>,
-        seal: [u8; 32],
     },
     /// A login begun: the page to sign in at.
     Begun {
@@ -283,6 +281,10 @@ pub enum AccountsAnswer {
     },
     LocalTools {
         service: Option<String>,
+    },
+    /// The one-time recipient the node waits on for one secret.
+    Recipient {
+        recipient: [u8; 32],
     },
 }
 

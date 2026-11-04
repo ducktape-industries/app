@@ -169,7 +169,9 @@ noded-client = { path = "../noded-client" }
 # a session's state track, each object checked against its leader node's key (`runtime/kernel/session.rs`):
 # a verifier only, holding no key, so the host stays key-blind (tools/dep-gate.sh row 1)
 ed25519-dalek = "2.2"
-node-seal = { git = "duck://duckpond-725bcad1/forge/core", rev = "09cfd89c47ad2d687bc1a5ddea21b64cdb272f97", package = "node-seal" }
+node-seal = { git = "duck://duckpond-725bcad1/forge/core", rev = "cfac359431d61ee30961191968fa73af2880a454", package = "node-seal" }
+# a secret on its way to a node: an age file sealed to the one-time recipient the node hands out
+delivery = { git = "duck://duckpond-725bcad1/forge/core", rev = "cfac359431d61ee30961191968fa73af2880a454", package = "delivery" }
 borsh-json.workspace = true
 rt = { package = "ducktape-rt", path = "../rt" }
 view-runner = { path = "../view-runner" }

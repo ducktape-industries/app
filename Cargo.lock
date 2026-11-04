@@ -2527,6 +2527,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "delivery"
+version = "0.1.0"
+source = "git+duck://duckpond-725bcad1/forge/core?rev=cfac359431d61ee30961191968fa73af2880a454#cfac359431d61ee30961191968fa73af2880a454"
+dependencies = [
+ "base64 0.22.1",
+ "chacha20poly1305 0.11.0",
+ "hkdf 0.12.4",
+ "sha2 0.10.9",
+ "x25519-dalek",
+]
+
+[[package]]
 name = "der"
 version = "0.7.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3035,6 +3047,7 @@ dependencies = [
  "chat",
  "commonware-codec",
  "commonware-cryptography",
+ "delivery",
  "describe",
  "design",
  "ducklink",
@@ -7058,13 +7071,12 @@ dependencies = [
 [[package]]
 name = "node-seal"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/core?rev=09cfd89c47ad2d687bc1a5ddea21b64cdb272f97#09cfd89c47ad2d687bc1a5ddea21b64cdb272f97"
+source = "git+duck://duckpond-725bcad1/forge/core?rev=cfac359431d61ee30961191968fa73af2880a454#cfac359431d61ee30961191968fa73af2880a454"
 dependencies = [
  "chacha20poly1305 0.10.1",
  "rand 0.8.8",
  "sha2 0.10.9",
  "thiserror 2.0.20",
- "x25519-dalek",
 ]
 
 [[package]]

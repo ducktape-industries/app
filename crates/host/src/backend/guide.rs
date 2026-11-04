@@ -1,16 +1,15 @@
 //! The guide's model turns, sealed on this device: each goes to a sealed gateway (harness
 //! `SetGateway`) through harness `Ask`, and its answer opens only with the turn's one-time key.
+use delivery::Pending;
 use futures::StreamExt as _;
 use model_wire::{Event, Reply, Request, SealedTurn};
-use node_seal::SealKey;
 use serde_json::{Value, json};
 
 use super::RpcClient;
-use super::founding::{applied, queried};
+use super::founding::{applied, queried, seeds};
 
 const HARNESS: &str = "harness";
 const SEALED_ANSWERS: &[u8] = b"sealed-answer/";
-const ONE_TIME_KEY: usize = 32;
 
 /// A sealed gateway: its name, the model it asks, and the key a turn is sealed to.
 #[derive(Clone, Debug, PartialEq)]
@@ -60,14 +59,16 @@ pub async fn ask(
     gateway: &Gateway,
     turn: Request,
 ) -> Result<Reply, String> {
-    let reply_key = SealKey::from_seed(rand::random());
+    let reply_key = Pending::from_seed(rand::random());
     let sealed = SealedTurn {
-        reply_to: reply_key.public(),
+        reply_to: reply_key.recipient(),
         turn,
     };
     let plain = serde_json::to_vec(&sealed).map_err(|error| error.to_string())?;
-    let (from, text) = node_seal::seal(gateway.key, &plain).map_err(|error| error.to_string())?;
-    let body = [from.as_slice(), &text].concat();
+    let seeds = seeds();
+    let from = delivery::public(&seeds.ephemeral);
+    let file = delivery::seal(gateway.key, &seeds, &plain).map_err(|error| error.to_string())?;
+    let body = [from.as_slice(), &file].concat();
     let mut wrote = client
         .changed_keys(HARNESS)
         .await
@@ -79,7 +80,7 @@ pub async fn ask(
     loop {
         let answer = answered(client, network, thread).await?;
         if let Some((_, status, body)) = answer.filter(|(turn, _, _)| *turn == from) {
-            return opened(&reply_key, status, &body);
+            return opened(reply_key, status, &body);
         }
         let mut answers_moved = false;
         while !answers_moved {
@@ -117,16 +118,13 @@ async fn answered(
     }
 }
 
-fn opened(reply_key: &SealKey, status: u64, body: &[u8]) -> Result<Reply, String> {
+fn opened(reply_key: Pending, status: u64, body: &[u8]) -> Result<Reply, String> {
     if status != 200 {
         let said = String::from_utf8_lossy(body);
         return Err(format!("the gateway answered {status}: {said}"));
     }
-    let (from, text) = body
-        .split_first_chunk::<ONE_TIME_KEY>()
-        .ok_or_else(|| "the gateway's answer is shorter than its one-time key".to_owned())?;
     let plain = reply_key
-        .open(*from, text)
+        .accept(body)
         .map_err(|unsealed| format!("the gateway's answer does not open: {unsealed}"))?;
     match serde_json::from_slice(&plain).map_err(|error| error.to_string())? {
         Event::Reply(reply) => Ok(reply),
