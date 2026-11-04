@@ -904,6 +904,7 @@ impl Founding {
             if local {
                 let agents = team.iter().map(|member| member.account).collect();
                 let ask = AccountsAsk::LocalTools {
+                    service: harness::team::LOCAL_SERVICE.to_owned(),
                     dir: Some(folder),
                     manager: root,
                     agents,

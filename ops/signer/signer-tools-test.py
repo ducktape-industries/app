@@ -805,26 +805,26 @@ class Hold(unittest.TestCase):
         self.rig = Rig(Path(self.temp.name))
         self.build = self.rig.inputs / "build"
         (self.build / "held").mkdir(parents=True)
-        (self.build / "held" / "ducktape-local-harness-linux-x86_64").write_bytes(b"harness")
+        (self.build / "held" / "ducktape-harness-extension-local-linux-x86_64").write_bytes(b"harness")
         (self.build / "contract.txt").write_text("12\n")
 
     def tearDown(self):
         self.temp.cleanup()
 
     def test_it_puts_each_file_under_its_contract_then_the_record_naming_each(self):
-        ran = self.rig.run("hold.sh", SIGNER_ENV_CLIENT="local-harness")
+        ran = self.rig.run("hold.sh", SIGNER_ENV_CLIENT="harness-extension-local")
         self.assertEqual(ran.returncode, 0, said(ran))
         uploads = self.rig.entries("aws")
         self.assertEqual([entry["argv"][3] for entry in uploads],
-                         ["s3://ducktape-bucket/contract/12/local-harness/ducktape-local-harness-linux-x86_64",
-                          "s3://ducktape-bucket/contract/12/local-harness.json.sig",
-                          "s3://ducktape-bucket/contract/12/local-harness.json"])
-        url = "https://dl.ducktape.industries/contract/12/local-harness/ducktape-local-harness-linux-x86_64"
+                         ["s3://ducktape-bucket/contract/12/harness-extension-local/ducktape-harness-extension-local-linux-x86_64",
+                          "s3://ducktape-bucket/contract/12/harness-extension-local.json.sig",
+                          "s3://ducktape-bucket/contract/12/harness-extension-local.json"])
+        url = "https://dl.ducktape.industries/contract/12/harness-extension-local/ducktape-harness-extension-local-linux-x86_64"
         [signing] = self.rig.entries("sign-record")
         self.assertEqual(signing["signed"], uploads[2]["sent"])
         self.assertEqual(json.loads(uploads[2]["sent"]), {
-            "client": "local-harness", "contract": 12, "commit": COMMIT,
-            "files": {"ducktape-local-harness-linux-x86_64": {"url": url, "sha256": hashlib.sha256(b"harness").hexdigest(), "size": 7}}})
+            "client": "harness-extension-local", "contract": 12, "commit": COMMIT,
+            "files": {"ducktape-harness-extension-local-linux-x86_64": {"url": url, "sha256": hashlib.sha256(b"harness").hexdigest(), "size": 7}}})
         for value in SECRETS.values():
             self.assertNotIn(value, said(ran))
 
@@ -841,8 +841,8 @@ class Hold(unittest.TestCase):
         self.assertEqual(self.rig.entries(), [])
 
     def test_a_build_that_kept_nothing_holds_nothing(self):
-        (self.build / "held" / "ducktape-local-harness-linux-x86_64").unlink()
-        ran = self.rig.run("hold.sh", SIGNER_ENV_CLIENT="local-harness")
+        (self.build / "held" / "ducktape-harness-extension-local-linux-x86_64").unlink()
+        ran = self.rig.run("hold.sh", SIGNER_ENV_CLIENT="harness-extension-local")
         self.assertNotEqual(ran.returncode, 0)
         self.assertEqual(self.rig.entries(), [])
 

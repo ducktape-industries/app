@@ -17,13 +17,13 @@ job that kept nothing would refuse `publish`. The three signing jobs name `signe
 `testflight.sh`, signs and uploads the phone's TestFlight builds for `testflight.toml`'s `upload`
 job (a `testflight` dispatch), which names signer-eddy too. Two more serve a contract roll:
 `switch.sh` for `switch.toml` (a `switch` dispatch once duckpond answers the new contract) and
-`hold.sh` for `release-web.toml` and services' `release-local-harness.toml`. They share `r2.sh`,
+`hold.sh` for `release-web.toml` and services' `release-harness-extension-local.toml`. They share `r2.sh`,
 which writes `contract/<N>/<client>.json` in R2, the record core's `ducktape roll` waits on for
-each client (desktop-stable, desktop-nightly, phone, web, local-harness) before it stamps N, after
+each client (desktop-stable, desktop-nightly, phone, web, harness-extension-local) before it stamps N, after
 `<client>.json.sig`, the release key's signature over the record's bytes under its own namespace
 (`RECORD_NS`, so no record signature is a release signature): `r2.sh` builds
 `sign-record` (crates/updater) from the signer's checkout before it reads the key, as
-`release-manifest` builds `publish-release`, and local-harness takes no build whose record that
+`release-manifest` builds `publish-release`, and harness-extension-local takes no build whose record that
 signature does not verify under the key installs pin.
 
 | Tool | Reads | Writes in `out` |
@@ -77,7 +77,7 @@ signature does not verify under the key installs pin.
   page, when its sequence is newer, and `phone` uploads the held archive through `testflight.sh`
   once its sha256 is the record's. It asks for no tag: the hold did.
 - **hold** publishes a client nothing offers by itself: the web page, which the deploy takes from
-  its record, and local-harness, which takes its build from its record when its node answers a
+  its record, and harness-extension-local, which takes its build from its record when its node answers a
   newer contract. N is what the build job wrote in `contract.txt`.
 - **testflight** unpacks the archive the `archive` job packed (`ops/testflight-archive.sh` on the
   mac relay), takes its build number (`CFBundleVersion`, the commit's committer time) and runs
