@@ -127,6 +127,8 @@ unsafe extern "C" fn ducktape_pages_state(
         can_go_forward: forward != 0,
         height: None,
         loaded,
+        icon_png: Vec::new(),
+        found: None,
     };
     ducktape_web::tell(page, Told::State(state));
 }

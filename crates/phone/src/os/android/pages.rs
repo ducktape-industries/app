@@ -178,6 +178,8 @@ pub extern "system" fn Java_industries_ducktape_mobile_Native_pageState<'caller>
             can_go_forward: flags & 4 != 0,
             height: None,
             loaded,
+            icon_png: Vec::new(),
+            found: None,
         };
         ducktape_web::tell(page as u64, Told::State(state));
         Ok(())
