@@ -541,6 +541,54 @@ fn a_saved_node_that_answers_another_chain_is_taken_up_afresh(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
+fn a_switch_to_a_network_signed_in_on_here_lands_on_its_desk(cx: &mut TestAppContext) {
+    let _seat = crate::backend::seat_serial();
+    cx.executor().allow_parking();
+    const SIGNED_IN: &str = "http://127.0.0.1:17";
+    saved(SIGNED_IN, true, [0; 32]);
+    let (session, _, _heads) = following(|_| Ok(testnet(7)), cx);
+    let (other, _) = source(|_| Ok(status(7)));
+    session.update(cx, |session, cx| {
+        session.connect_through(SIGNED_IN.into(), other, cx)
+    });
+    assert!(state(&session, cx).connecting);
+    cx.run_until_parked();
+    let landed = state(&session, cx);
+    assert!(landed.connected && !landed.connecting);
+    assert_eq!(landed.connected_rpc, SIGNED_IN);
+    let shown = screen(&session, cx);
+    assert!(on_desk(shown), "the switch showed the key step: {shown:?}");
+}
+
+#[gpui_kit::test]
+fn a_second_node_of_the_network_in_hand_keeps_the_screen_it_was_on(cx: &mut TestAppContext) {
+    let _seat = crate::backend::seat_serial();
+    cx.executor().allow_parking();
+    const FIRST: &str = "http://127.0.0.1:18";
+    const SECOND: &str = "http://127.0.0.1:20";
+    let session = cx.update(session);
+    let (first, _) = source(|_| Ok(status(7)));
+    session.update(cx, |session, cx| {
+        session.connect_through(FIRST.into(), first, cx)
+    });
+    cx.run_until_parked();
+    let before = screen(&session, cx);
+    assert!(!on_desk(before), "{before:?}");
+    saved(SECOND, true, [0; 32]);
+    let (second, _) = source(|_| Ok(status(7)));
+    session.update(cx, |session, cx| {
+        session.connect_through(SECOND.into(), second, cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(state(&session, cx).connected_rpc, SECOND);
+    assert_eq!(
+        screen(&session, cx),
+        before,
+        "another node of the same network moved the screen"
+    );
+}
+
+#[gpui_kit::test]
 fn a_saved_network_never_signed_in_waits_on_the_key_step(cx: &mut TestAppContext) {
     let _seat = crate::backend::seat_serial();
     cx.executor().allow_parking();

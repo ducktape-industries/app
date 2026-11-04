@@ -711,6 +711,12 @@ impl Session {
             return;
         }
         self.attempt_choice = None;
+        let signed_in = backend::recent_endpoints().iter().any(|known| {
+            known.url == origin
+                && known.network == network
+                && known.genesis == Some(status.genesis)
+                && known.signed_in
+        });
         let left = self.account.update(cx, |account, cx| {
             account.take_up(keyring, client.clone(), network.clone(), cx)
         });
@@ -741,6 +747,9 @@ impl Session {
         self.hand_runtime(&client, &network, &chain, cx);
         cx.emit(SessionEvent::Connected);
         self.account.update(cx, |account, cx| {
+            if signed_in && left {
+                account.presume(cx);
+            }
             account.open_device_key(cx);
             account.resolve(cx);
         });
