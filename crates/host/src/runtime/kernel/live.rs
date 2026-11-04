@@ -576,6 +576,11 @@ impl HostPublication {
     pub fn heard(&mut self) -> Option<TrackHeard> {
         self.heard.try_recv().ok()
     }
+
+    #[cfg_attr(any(not(feature = "call"), feature = "browser"), allow(dead_code))]
+    pub(crate) async fn next_heard(&mut self) -> Option<TrackHeard> {
+        self.heard.recv().await
+    }
 }
 
 impl Drop for HostPublication {
@@ -591,6 +596,7 @@ impl Drop for HostPublication {
 pub struct HostSubscription {
     items: mpsc::Receiver<Subscribed>,
     task: rt::task::Task,
+    rejoin: mpsc::UnboundedSender<()>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -603,6 +609,11 @@ impl HostSubscription {
     #[cfg_attr(not(feature = "call"), allow(dead_code))]
     pub(crate) async fn recv(&mut self) -> Option<Subscribed> {
         self.items.recv().await
+    }
+
+    #[cfg_attr(any(not(feature = "call"), feature = "browser"), allow(dead_code))]
+    pub(crate) fn rejoin(&self) {
+        let _ = self.rejoin.send(());
     }
 
     /// What ends the subscription from another thread than the one that
@@ -737,15 +748,26 @@ impl HostLive {
     /// first asked.
     pub fn subscribe(&self, track: &LiveTrack, from: Start) -> HostSubscription {
         let (give, items) = mpsc::channel(CONSUMED_BACKLOG);
+        let (rejoin, rejoined) = mpsc::unbounded_channel();
         let live = self.clone();
         let track = track.clone();
         let task = rt::task::spawn(async move {
-            live.subscribing(track, from, give).await;
+            live.subscribing(track, from, give, rejoined).await;
         });
-        HostSubscription { items, task }
+        HostSubscription {
+            items,
+            task,
+            rejoin,
+        }
     }
 
-    async fn subscribing(self, track: LiveTrack, from: Start, give: mpsc::Sender<Subscribed>) {
+    async fn subscribing(
+        self,
+        track: LiveTrack,
+        from: Start,
+        give: mpsc::Sender<Subscribed>,
+        mut rejoined: mpsc::UnboundedReceiver<()>,
+    ) {
         let ended = |code: &str| {
             Subscribed::Heard(TrackHeard::Ended {
                 code: code.to_owned(),
@@ -771,9 +793,11 @@ impl HostLive {
             let refused = match session.open(open).await {
                 Ok(mut request) => {
                     request.latest.queue(CONSUMED_BACKLOG);
+                    while rejoined.try_recv().is_ok() {}
                     loop {
                         let item = tokio::select! {
                             biased;
+                            Some(()) = rejoined.recv() => break None,
                             heard = request.heard.recv() => match heard {
                                 Some(Heard::Subscribed { .. }) => tell(TrackHeard::Up { subscribers: 0 }),
                                 Some(Heard::Waiting) => tell(TrackHeard::Waiting),

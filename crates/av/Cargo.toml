@@ -80,6 +80,10 @@ tracing = { workspace = true, optional = true }
 # a sound file's bytes as samples (`src/sound.rs`): WAV, FLAC, Ogg Vorbis
 # and MP3, pure Rust (MPL-2.0)
 symphonia = { version = "0.5", default-features = false, features = ["wav", "pcm", "adpcm", "flac", "ogg", "vorbis", "mp3"], optional = true }
+# a feed's wake, awaited by the piece that draws its pictures and by a call's encoder; under
+# Wayland also the ScreenCast portal's answers
+futures-channel = { version = "0.3", optional = true }
+futures-lite = { version = "2", optional = true }
 
 # Every OS but the browser: gpui-kit as the app names it; microphones and
 # speakers through cpal (ALSA on Linux, Core Audio on macOS and iOS, AAudio
@@ -110,8 +114,6 @@ x11rb = { version = "0.13", optional = true }
 # under Wayland, the ScreenCast portal over D-Bus (pure Rust, already in the app's graph through
 # gpui) and the PipeWire stream it hands over, libpipewire loaded at run time
 ashpd = { version = "0.13", default-features = false, features = ["async-io", "screencast"], optional = true }
-futures-channel = { version = "0.3", optional = true }
-futures-lite = { version = "2", optional = true }
 libloading = { version = "0.8", optional = true }
 pulseaudio = { version = "0.3", optional = true }
 # a call's picture: Cisco's prebuilt OpenH264 (the one build Cisco's

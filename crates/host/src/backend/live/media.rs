@@ -186,6 +186,11 @@ impl Reassembler {
         self.armed = false;
         self.gathering = None;
     }
+
+    #[cfg_attr(feature = "browser", allow(dead_code))]
+    pub(crate) fn armed(&self) -> bool {
+        self.armed
+    }
 }
 
 #[derive(Default)]
@@ -328,6 +333,31 @@ impl Ladder {
         self.at -= 1;
         self.clean_since = now;
         Some(self.rung())
+    }
+}
+
+const EARLY_PICTURE_SLACK_DIVISOR: u32 = 4;
+
+/// Which captured pictures a publisher sends: one per interval of its rung's rate, each
+/// judged as it comes, never on a clock of its own.
+#[derive(Default)]
+#[cfg_attr(feature = "browser", allow(dead_code))]
+pub(crate) struct Pace {
+    due: Option<Instant>,
+}
+
+#[cfg_attr(feature = "browser", allow(dead_code))]
+impl Pace {
+    pub(crate) fn admits(&mut self, at: Instant, fps: u32) -> bool {
+        let interval = Duration::from_secs(1) / fps.max(1);
+        let slack = interval / EARLY_PICTURE_SLACK_DIVISOR;
+        let due = self.due.unwrap_or(at);
+        let too_early = at + slack < due;
+        if too_early {
+            return false;
+        }
+        self.due = Some(due.max(at) + interval);
+        true
     }
 }
 
@@ -532,5 +562,33 @@ mod tests {
         let mut ladder = Ladder::new(Instant::now(), PictureKind::Screen);
         assert_eq!(ladder.rung(), top);
         assert_eq!(ladder.cut(Instant::now()), Some(SCREEN_RUNGS[1]));
+    }
+
+    fn sent_of(fps: u32, arrivals_ms: &[u64]) -> Vec<u64> {
+        let start = Instant::now();
+        let mut pace = Pace::default();
+        arrivals_ms
+            .iter()
+            .copied()
+            .filter(|ms| pace.admits(start + Duration::from_millis(*ms), fps))
+            .collect()
+    }
+
+    #[test]
+    fn a_camera_at_the_rungs_rate_sends_every_picture_through_its_jitter() {
+        let arrivals = [0, 70, 130, 205, 266, 330];
+        assert_eq!(sent_of(15, &arrivals), arrivals);
+    }
+
+    #[test]
+    fn a_camera_at_twice_the_rungs_rate_sends_every_other_picture() {
+        let arrivals: Vec<u64> = (0..12).map(|n| n * 100 / 3).collect();
+        assert_eq!(sent_of(15, &arrivals), [0, 66, 133, 200, 266, 333]);
+    }
+
+    #[test]
+    fn a_camera_slower_than_its_rung_sends_every_picture_and_starts_again_after_a_stall() {
+        let arrivals = [0, 83, 166, 250, 600, 633, 666];
+        assert_eq!(sent_of(15, &arrivals), [0, 83, 166, 250, 600, 666]);
     }
 }

@@ -201,8 +201,8 @@ impl VideoReceiver {
                 return;
             }
             let shown = picture(rgba, recv.width(), recv.height(), false);
-            *feed.picture.lock().expect("feed picture") = Some(shown);
-            feed.status.lock().expect("feed status").0 = super::Status::Live;
+            feed.show(shown);
+            feed.set_status(super::Status::Live);
         });
         *recv.borrow_mut() = Some(VideoRecv::new(&picture).map_err(said)?);
         Ok(Self {

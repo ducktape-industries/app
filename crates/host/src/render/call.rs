@@ -157,12 +157,13 @@ mod inner {
     use super::shared::*;
     use super::*;
     use crate::backend::live::media::{
-        AudioNumbering, Chunker, FRESH, Frame, GOP, Ladder, PictureKind, Reassembler, Rung,
+        AudioNumbering, Chunker, FRESH, Frame, GOP, Ladder, Pace, PictureKind, Reassembler, Rung,
     };
     use crate::backend::live::{Data, Mode, Object, Pushed, Start};
     use crate::runtime::{HostLive, HostPublication, Subscribed, TrackHeard};
     use ducktape_av::codec::{AudioEncoder, FRAME, VideoDecoder, VideoEncoder};
     use ducktape_av::{CameraFeed, MicFeed, Speaking, Status, voice};
+    use futures::channel::oneshot;
     use view_wire::methods::LiveTrack;
 
     const MIC_WAIT: Duration = Duration::from_millis(100);
@@ -176,6 +177,17 @@ mod inner {
         muted: Arc<AtomicBool>,
         stop: Arc<AtomicBool>,
         sound: Option<Sounding>,
+        _ending: Option<oneshot::Sender<()>>,
+    }
+
+    /// What woke a camera's publisher.
+    enum CameraWoke {
+        /// A captured picture was left for the encoder.
+        Picture,
+        /// The node said something of the track.
+        Heard(TrackHeard),
+        /// The piece let the publication go, or the track's channel ended.
+        Ended,
     }
 
     struct Sounding {
@@ -273,10 +285,12 @@ mod inner {
             self.publishers.remove(path);
             let feed = camera.read(cx).feed().clone();
             let publication = live.publish(track, Mode::Stream, VIDEO_PRIORITY);
-            let publisher = Publisher::new(track.clone(), camera.entity_id());
-            let (standing, stop) = (publisher.standing.clone(), publisher.stop.clone());
+            let mut publisher = Publisher::new(track.clone(), camera.entity_id());
+            let (ending, ended) = oneshot::channel();
+            publisher._ending = Some(ending);
+            let standing = publisher.standing.clone();
             spawn("call-camera", move || {
-                publish_camera(feed, publication, standing, stop, kind);
+                publish_camera(feed, publication, standing, ended, kind);
             });
             self.publishers.insert(path.clone(), publisher);
             self.ensure_poll(cx);
@@ -403,6 +417,7 @@ mod inner {
                 muted: Arc::new(AtomicBool::new(false)),
                 stop: Arc::new(AtomicBool::new(false)),
                 sound: None,
+                _ending: None,
             }
         }
     }
@@ -648,7 +663,7 @@ mod inner {
         feed: Arc<CameraFeed>,
         mut publication: HostPublication,
         standing: Arc<Mutex<Standing>>,
-        stop: Arc<AtomicBool>,
+        mut ended: oneshot::Receiver<()>,
         kind: PictureKind,
     ) {
         let started = Instant::now();
@@ -662,17 +677,33 @@ mod inner {
                 None
             }
         };
+        let mut pictures = feed.listen_as_encoder();
         feed.tapped.store(encoder.is_some(), Ordering::Relaxed);
         let mut sent = ducktape_av::fake::tap("sent.log");
         let mut chunker = Chunker::default();
         let mut subscribers = 0u32;
         let mut up = false;
         let mut want_key = false;
-        let mut next_frame = started;
+        let mut pace = Pace::default();
         let mut last: Option<ducktape_av::Picture> = None;
         let mut shape = (0u32, 0u32);
-        while !stop.load(Ordering::Relaxed) {
-            while let Some(heard) = publication.heard() {
+        loop {
+            let woke = futures::executor::block_on(async {
+                let heard = futures::FutureExt::fuse(publication.next_heard());
+                let mut picture = futures::StreamExt::next(&mut pictures);
+                futures::pin_mut!(heard);
+                futures::select_biased! {
+                    _ = &mut ended => CameraWoke::Ended,
+                    heard = heard => heard.map_or(CameraWoke::Ended, CameraWoke::Heard),
+                    picture = picture => picture.map_or(CameraWoke::Ended, |()| CameraWoke::Picture),
+                }
+            });
+            let mut heard_first = match woke {
+                CameraWoke::Ended => break,
+                CameraWoke::Heard(heard) => Some(heard),
+                CameraWoke::Picture => None,
+            };
+            while let Some(heard) = heard_first.take().or_else(|| publication.heard()) {
                 let mut word = lock(&standing);
                 match &heard {
                     TrackHeard::Up { subscribers: n } => {
@@ -701,12 +732,7 @@ mod inner {
                 apply(encoder, rung, kind.size(rung, shape.0, shape.1));
                 lock(&standing).detail = less(&ladder);
             }
-            if next_frame > now {
-                std::thread::sleep((next_frame - now).min(Duration::from_millis(20)));
-                continue;
-            }
-            next_frame = now + Duration::from_millis(1000 / u64::from(ladder.rung().fps));
-            let taken = feed.tap.lock().expect("feed tap").take();
+            let taken = feed.take_tap();
             let fresh = taken.is_some();
             if let Some(mut picture) = taken {
                 if feed.mirror.load(Ordering::Relaxed) {
@@ -720,7 +746,8 @@ mod inner {
             if !up || subscribers == 0 {
                 continue;
             }
-            let sends = fresh || want_key;
+            let paced = fresh && pace.admits(now, ladder.rung().fps);
+            let sends = paced || want_key;
             if !sends {
                 continue;
             }
@@ -920,6 +947,7 @@ mod inner {
         let mut shown = ducktape_av::fake::tap("video.log");
         let mut got = ducktape_av::fake::tap("recv.log");
         let mut frames = Reassembler::default();
+        let mut showing = false;
         while let Some(item) = futures::executor::block_on(subscription.recv()) {
             match &item {
                 Subscribed::Heard(heard) => tap(&mut got, format_args!("heard {heard:?}")),
@@ -938,12 +966,20 @@ mod inner {
                     }
                     if matches!(heard, TrackHeard::Up { .. }) {
                         frames.reset();
+                        showing = false;
                         decoder = decoder.and_then(|_| VideoDecoder::new().ok());
                     }
                     word.track = heard;
                 }
                 Subscribed::Data(data) => {
-                    let Some(frame) = frames.push(data) else {
+                    let frame = frames.push(data);
+                    let lost_its_place = showing && !frames.armed();
+                    if lost_its_place {
+                        showing = false;
+                        subscription.rejoin();
+                        continue;
+                    }
+                    let Some(frame) = frame else {
                         continue;
                     };
                     let Some(decoder) = &mut decoder else {
@@ -951,13 +987,14 @@ mod inner {
                     };
                     match decoder.decode(&frame.data) {
                         Ok(Some(picture)) => {
+                            showing = true;
                             if shown.is_some()
                                 && let Some(n) = ducktape_av::fake::read_stamp(&picture)
                             {
                                 tap(&mut shown, format_args!("{n}"));
                             }
-                            *feed.picture.lock().expect("feed picture") = Some(picture);
-                            feed.status.lock().expect("feed status").0 = Status::Live;
+                            feed.show(picture);
+                            feed.set_status(Status::Live);
                             lock(&standing).status = Status::Live;
                         }
                         Ok(None) => {}

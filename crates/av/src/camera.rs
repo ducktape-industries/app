@@ -22,7 +22,7 @@ pub struct Camera {
     asked: bool,
     told: crate::State,
     _capture: Option<Task<()>>,
-    _poll: Task<()>,
+    _heard: Task<()>,
 }
 
 impl EventEmitter<crate::State> for Camera {}
@@ -60,10 +60,13 @@ impl Camera {
             }
         })
         .detach();
-        let _poll = cx.spawn(async move |this, cx| {
+        let mut changed = feed.listen_as_piece();
+        let _heard = cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor().timer(crate::POLL).await;
-                if this.update(cx, |this, cx| this.poll(cx)).is_err() {
+                if this.update(cx, |this, cx| this.heard(cx)).is_err() {
+                    break;
+                }
+                if futures_lite::StreamExt::next(&mut changed).await.is_none() {
                     break;
                 }
             }
@@ -75,7 +78,7 @@ impl Camera {
             asked: false,
             told: crate::State::default(),
             _capture: None,
-            _poll,
+            _heard,
         }
     }
 
@@ -124,8 +127,8 @@ impl Camera {
         self.feed.stop.load(Ordering::Relaxed)
     }
 
-    fn poll(&mut self, cx: &mut Context<Self>) {
-        let (status, device) = self.feed.status.lock().expect("feed status").clone();
+    fn heard(&mut self, cx: &mut Context<Self>) {
+        let (status, device) = self.feed.status();
         let state = crate::State {
             status,
             device,
@@ -136,7 +139,7 @@ impl Camera {
             cx.emit(state);
             cx.notify();
         }
-        if self.feed.picture.lock().expect("feed picture").is_some() {
+        if self.feed.has_picture() {
             match self.asked {
                 false => {
                     self.asked = true;
@@ -158,7 +161,7 @@ impl Render for Camera {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         self.asked = false;
         self.feed.wanted.store(true, Ordering::Relaxed);
-        let fresh = self.feed.picture.lock().expect("feed picture").take();
+        let fresh = self.feed.take_picture();
         if let Some(picture) = fresh
             && let Some(pixels) =
                 image::ImageBuffer::from_raw(picture.width, picture.height, picture.bgra)

@@ -5,6 +5,8 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
+use futures_channel::mpsc as wake;
+
 /// One camera, microphone or speaker: `id` opens it, `name` is shown.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Device {
@@ -108,9 +110,9 @@ impl Picture {
 #[derive(Default)]
 pub struct CameraFeed {
     /// The status and the device's name.
-    pub status: Mutex<(Status, String)>,
+    status: Mutex<(Status, String)>,
     /// The newest picture, not yet shown: the latest wins.
-    pub picture: Mutex<Option<Picture>>,
+    picture: Mutex<Option<Picture>>,
     pub mirror: AtomicBool,
     /// Whether the piece is being drawn: its pictures are wanted. Off, the
     /// thread still drains the camera but converts nothing (a hidden or
@@ -122,9 +124,78 @@ pub struct CameraFeed {
     /// picture, as it was shown (mirrored if asked), not yet taken; set
     /// only while `tapped`, which keeps the thread converting when the
     /// piece is not drawn.
-    pub tap: Mutex<Option<Picture>>,
+    tap: Mutex<Option<Picture>>,
     pub tapped: AtomicBool,
     pub sound: Sound,
+    piece_wake: Wake,
+    encoder_wake: Wake,
+}
+
+/// One reader's wake: told on each change, the changes it has not heard yet coalesced into
+/// one; a reader that listens again takes the place of the one before.
+#[derive(Default)]
+struct Wake(Mutex<Option<wake::Sender<()>>>);
+
+impl Wake {
+    fn tell(&self) {
+        if let Some(listener) = self.0.lock().expect("feed wake").as_mut() {
+            let _ = listener.try_send(());
+        }
+    }
+
+    fn listen(&self) -> wake::Receiver<()> {
+        let (listener, heard) = wake::channel(0);
+        *self.0.lock().expect("feed wake") = Some(listener);
+        heard
+    }
+}
+
+impl CameraFeed {
+    pub fn status(&self) -> (Status, String) {
+        self.status.lock().expect("feed status").clone()
+    }
+
+    pub fn set_status(&self, status: Status) {
+        self.status.lock().expect("feed status").0 = status;
+        self.piece_wake.tell();
+    }
+
+    pub fn set_device(&self, name: String) {
+        self.status.lock().expect("feed status").1 = name;
+        self.piece_wake.tell();
+    }
+
+    pub fn show(&self, picture: Picture) {
+        *self.picture.lock().expect("feed picture") = Some(picture);
+        self.piece_wake.tell();
+    }
+
+    pub(crate) fn has_picture(&self) -> bool {
+        self.picture.lock().expect("feed picture").is_some()
+    }
+
+    pub(crate) fn take_picture(&self) -> Option<Picture> {
+        self.picture.lock().expect("feed picture").take()
+    }
+
+    pub(crate) fn listen_as_piece(&self) -> wake::Receiver<()> {
+        self.piece_wake.listen()
+    }
+
+    pub(crate) fn leave_tap(&self, picture: Picture) {
+        *self.tap.lock().expect("feed tap") = Some(picture);
+        self.encoder_wake.tell();
+    }
+
+    #[cfg(feature = "call")]
+    pub fn take_tap(&self) -> Option<Picture> {
+        self.tap.lock().expect("feed tap").take()
+    }
+
+    #[cfg(feature = "call")]
+    pub fn listen_as_encoder(&self) -> wake::Receiver<()> {
+        self.encoder_wake.listen()
+    }
 }
 
 pub const SOUND_FRAME: usize = 960;

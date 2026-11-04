@@ -133,7 +133,7 @@ fn run_camera(device: Option<String>, feed: Arc<CameraFeed>) {
     let feed = &*feed;
     #[cfg(feature = "call")]
     if crate::fake::on() {
-        feed.status.lock().expect("feed status").1 = "Fake camera".into();
+        feed.set_device("Fake camera".into());
         return stream(crate::fake::Bars::new(), feed);
     }
     let mut listed = cameras().unwrap_or_default().into_iter();
@@ -142,18 +142,18 @@ fn run_camera(device: Option<String>, feed: Arc<CameraFeed>) {
         None => listed.next(),
     };
     let Some(found) = found else {
-        return set(&feed.status, Status::NoDevice);
+        return feed.set_status(Status::NoDevice);
     };
     if !platform::camera_allowed() {
-        return set(&feed.status, Status::Denied);
+        return feed.set_status(Status::Denied);
     }
     if feed.let_go() {
         return;
     }
-    feed.status.lock().expect("feed status").1 = found.device.name.clone();
+    feed.set_device(found.device.name.clone());
     match platform::open(&found.handle) {
         Ok(camera) => stream(camera, feed),
-        Err(status) => set(&feed.status, status),
+        Err(status) => feed.set_status(status),
     }
 }
 
@@ -205,7 +205,7 @@ pub(crate) fn start_screen(feed: Arc<CameraFeed>) {
 fn shared(opened: Result<impl Source, Status>, feed: &CameraFeed) {
     match opened {
         Ok(screen) => stream(screen, feed),
-        Err(status) => set(&feed.status, status),
+        Err(status) => feed.set_status(status),
     }
 }
 
@@ -239,21 +239,21 @@ pub(crate) fn stream(mut camera: impl Source, feed: &CameraFeed) {
             },
             Ok(got) => {
                 if last.is_none() {
-                    set(&feed.status, Status::Live);
+                    feed.set_status(Status::Live);
                 }
                 last = Some(Instant::now());
                 if let Got::Picture(picture) = got {
                     if feed.tapped.load(Ordering::Relaxed) {
-                        *feed.tap.lock().expect("feed tap") = Some(picture.clone());
+                        feed.leave_tap(picture.clone());
                     }
-                    *feed.picture.lock().expect("feed picture") = Some(picture);
+                    feed.show(picture);
                 }
             }
         }
     };
     drop(camera);
     if let Some(status) = ended {
-        set(&feed.status, status);
+        feed.set_status(status);
     }
 }
 
@@ -902,7 +902,7 @@ mod tests {
     }
 
     fn status(feed: &CameraFeed) -> Status {
-        feed.status.lock().unwrap().0.clone()
+        feed.status().0
     }
 
     fn until(what: &str, holds: impl Fn() -> bool) -> Instant {
@@ -1004,7 +1004,7 @@ mod tests {
             run.released.load(Ordering::SeqCst),
             "told Gone before release"
         );
-        assert!(run.feed.picture.lock().unwrap().is_some());
+        assert!(run.feed.has_picture());
         let (_, last) = run.delivered.lock().unwrap().expect("frames came");
         assert!(
             gone - last > CAMERA_FRAME_SILENCE_TIMEOUT,
@@ -1023,7 +1023,7 @@ mod tests {
             })
         });
         assert_eq!(status(&run.feed), Status::Live);
-        assert!(run.feed.picture.lock().unwrap().is_none());
+        assert!(!run.feed.has_picture());
         run.feed.stop();
         until("released", || run.released.load(Ordering::SeqCst));
         assert!(

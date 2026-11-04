@@ -445,15 +445,16 @@ fn start_cam(
     spawn_local(async move {
         let (shown, fed, gone) = (slot.clone(), feed.clone(), feed.clone());
         let frame = Closure::new(move || show(&shown, &fed));
-        let ended = Closure::new(move || set(&gone.status, Status::Gone(String::new())));
+        let ended = Closure::new(move || gone.set_status(Status::Gone(String::new())));
         let heard = feed.clone();
         let sound = Closure::new(move |samples: Float32Array| heard.sound.push(&samples.to_vec()));
         let opened = match JsFuture::from(open(&frame, &ended, &sound)).await {
             Ok(opened) => opened,
-            Err(error) => return set(&feed.status, refused(&error)),
+            Err(error) => return feed.set_status(refused(&error)),
         };
         let cam: Cam = opened.unchecked_into();
-        *feed.status.lock().expect("feed status") = (Status::Live, cam.label());
+        feed.set_device(cam.label());
+        feed.set_status(Status::Live);
         CAMERAS.with_borrow_mut(|cameras| cameras.insert(key(&feed), cam.clone()));
         let stream = CamStream {
             cam,
@@ -495,9 +496,9 @@ fn show(slot: &Rc<RefCell<Option<CamStream>>>, feed: &Arc<CameraFeed>) {
     let mirror = feed.mirror.load(Ordering::Relaxed);
     let shown = picture(rgba, stream.cam.width(), stream.cam.height(), mirror);
     if tapped {
-        *feed.tap.lock().expect("feed tap") = Some(shown.clone());
+        feed.leave_tap(shown.clone());
     }
-    *feed.picture.lock().expect("feed picture") = Some(shown);
+    feed.show(shown);
 }
 
 #[cfg(test)]
