@@ -74,7 +74,6 @@ pub(crate) enum Spot {
     Appearance(crate::backend::Appearance),
     OtherNetwork,
     Help,
-    Guide,
     FillWindow,
     HoldWindow,
     KeepOnTop,

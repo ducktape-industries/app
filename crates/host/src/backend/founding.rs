@@ -14,7 +14,6 @@ use serde_json::{Value, json};
 
 use harness::team;
 
-use super::guide::{hex, unhex};
 use super::{RpcClient, rpc_client, seated_frame, seated_signer, views};
 
 const MODELS_PAGE: u64 = 100;
@@ -663,6 +662,46 @@ pub fn handed_over(members: &[Member], founder: u64) -> Vec<Value> {
         .collect()
 }
 
+pub async fn greet(
+    client: &RpcClient,
+    network: &str,
+    founder: u64,
+    chief: &Member,
+) -> Result<String, String> {
+    let room = chat::dm_channel_id(founder, chief.account);
+    let dm = json!({"create_dm_channel": {"counterpart": chief.account, "name": chief.name}});
+    sent(client, network, chat::PROGRAM, dm)
+        .await
+        .map_err(|refusal| refusal.sentence)?;
+    let place = json!({"channel": {"channel": room}});
+    let bind = json!({"open_thread": {"agent": chief.account, "place": place}});
+    once(sent(client, network, harness::PROGRAM, bind).await)?;
+    let told = founded(founder, chief.account, &room);
+    once(sent(client, network, chat::PROGRAM, told).await)?;
+    Ok(room)
+}
+
+fn once(sent: Result<(), abi::Refusal>) -> Result<(), String> {
+    match sent {
+        Err(refusal) if refusal.reason != abi::reason::ALREADY_EXISTS => Err(refusal.sentence),
+        _ => Ok(()),
+    }
+}
+
+fn founded(founder: u64, chief: u64, room: &str) -> Value {
+    let notice = json!({
+        "kind": "network",
+        "group": "founded",
+        "subject": "This network was just founded",
+        "detail": "Its founder is in this DM, and nobody has asked for anything yet.",
+        "link": null,
+        "status": "note",
+        "concerns": [chief],
+    });
+    let id = format!("founded-{founder}");
+    json!({"notify": {"channel_id": room, "message_id": id, "notice": notice, "thread": null}})
+}
+
 async fn write_files<Put, Held>(
     client: &RpcClient,
     network: &str,
@@ -880,6 +919,17 @@ pub(super) fn seeds() -> delivery::Seeds {
     }
 }
 
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn unhex(text: &str) -> Option<Vec<u8>> {
+    let pairs = (0..text.len()).step_by(2);
+    pairs
+        .map(|at| u8::from_str_radix(text.get(at..at + 2)?, 16).ok())
+        .collect()
+}
+
 pub fn sealed(recipient: [u8; 32], secret: &str) -> Result<Sealed, String> {
     let file = delivery::seal(recipient, &seeds(), secret.as_bytes());
     let file = file.map_err(|refused| refused.to_string())?;
@@ -1006,6 +1056,37 @@ mod tests {
         ];
         assert!(handed_over(&rooted, 20).is_empty());
         assert!(handed_over(&[], 20).is_empty());
+    }
+
+    #[test]
+    fn the_founders_notice_is_posted_once_in_the_dm_and_concerns_the_chief() {
+        let told = founded(12, 30, "dm-12-30");
+        assert_eq!(told.pointer("/notify/channel_id"), Some(&json!("dm-12-30")));
+        assert_eq!(
+            told.pointer("/notify/message_id"),
+            Some(&json!("founded-12"))
+        );
+        assert_eq!(told.pointer("/notify/notice/concerns"), Some(&json!([30])));
+    }
+
+    #[test]
+    fn a_retried_greeting_goes_on_past_what_already_landed() {
+        let refused = |reason| Err(abi::Refusal::new(reason, "refused".to_owned()));
+        assert_eq!(once(Ok(())), Ok(()));
+        assert_eq!(once(refused(abi::reason::ALREADY_EXISTS)), Ok(()));
+        assert_eq!(
+            once(refused(abi::reason::UNAUTHORIZED)),
+            Err("refused".to_owned())
+        );
+    }
+
+    #[test]
+    fn bytes_go_out_as_the_hex_they_come_back_as() {
+        let bytes = vec![0, 15, 16, 255];
+        assert_eq!(hex(&bytes), "000f10ff");
+        assert_eq!(unhex("000f10ff"), Some(bytes));
+        assert_eq!(unhex("0g"), None);
+        assert_eq!(unhex("abc"), None);
     }
 
     #[test]

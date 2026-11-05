@@ -21,7 +21,7 @@ use super::super::{
     PaneMessage, WindowKey, WindowKind, WindowRoot, chord_label, layout, pane_drag, pane_hold,
     panes, theme,
 };
-use super::{ArtifactPane, EmptyPane, GuidePane, HelpPane, MemoryPane, OverlayLayer};
+use super::{ArtifactPane, EmptyPane, HelpPane, MemoryPane, OverlayLayer};
 use crate::a11y::Control as _;
 use crate::a11y::Named as _;
 use crate::runtime::Seat;
@@ -217,10 +217,6 @@ impl PaneLayer {
                     Some(seat) => Body::Seat(Observed::new(&seat, cx)),
                     None if program == layout::HELP => {
                         Body::Help(cx.new(|cx| HelpPane::new(&account, &prefs, key, cx)))
-                    }
-                    None if program == layout::GUIDE => {
-                        let guiding = app.guide.clone();
-                        Body::Guide(cx.new(|cx| GuidePane::new(&guiding, &prefs, key, window, cx)))
                     }
                     None if program == layout::MEMORY => {
                         Body::Memory(cx.new(|_| MemoryPane::new(&app, key)))
@@ -418,7 +414,6 @@ enum Body {
     Seat(Observed<Seat>),
     Empty(Entity<EmptyPane>),
     Help(Entity<HelpPane>),
-    Guide(Entity<GuidePane>),
     Memory(Entity<MemoryPane>),
     Artifact(Entity<super::ArtifactPane>),
     Settings(Entity<OverlayLayer>),
@@ -486,9 +481,6 @@ impl PaneView {
                 }
             }
             Body::Help(help) => AnyView::from(help.clone())
-                .cached(StyleRefinement::default().size_full())
-                .into_any_element(),
-            Body::Guide(guide) => AnyView::from(guide.clone())
                 .cached(StyleRefinement::default().size_full())
                 .into_any_element(),
             Body::Empty(empty) => AnyView::from(empty.clone())

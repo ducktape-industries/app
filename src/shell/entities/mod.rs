@@ -20,10 +20,9 @@ pub(crate) use dot::DotSlot;
 #[cfg(test)]
 pub(crate) use ducktape_host::session::AccountStep;
 pub(crate) use ducktape_host::session::{
-    Account, AccountEvent, AccountState, Api, Chain, Common, Founding, FoundingState, HARNESS,
-    ModelKind, Net, NodeAt, Notifications, Observed, Prefs, Progress, Rail, Screen, Seats, Secret,
-    Session, SessionEvent, SessionState, Shared, Slice, Start, Tab, Toast, permission,
-    spawn_on_runtime,
+    Account, AccountEvent, AccountState, Api, Chain, Common, Founding, FoundingState, ModelKind,
+    Net, NodeAt, Notifications, Observed, Prefs, Progress, Rail, Screen, Seats, Secret, Session,
+    SessionEvent, SessionState, Shared, Slice, Start, Tab, Toast, permission, spawn_on_runtime,
 };
 pub(crate) use front::{Front, Listed, Popped};
 pub(crate) use overlays::{Overlay, Overlays, Popover, SettingsPage, Spot, SpotRow};
@@ -47,7 +46,6 @@ use gpui_kit::{App, AppContext as _, Entity};
 pub(crate) struct Entities {
     shared: Shared,
     pub(crate) windows: Entity<Windows>,
-    pub(crate) guide: Entity<crate::shell::guide::Guiding>,
 }
 
 impl std::ops::Deref for Entities {
@@ -63,12 +61,7 @@ impl Entities {
         let windows = cx.new(|cx| Windows::new(shared.common.clone(), shared.net.clone(), cx));
         let desk_seats = cx.new(|cx| DeskSeats::new(&windows, cx));
         windows.update(cx, |windows, _| windows.followed_by(desk_seats));
-        let guide = windows.read(cx).guide().clone();
-        Self {
-            shared,
-            windows,
-            guide,
-        }
+        Self { shared, windows }
     }
 
     #[cfg(test)]

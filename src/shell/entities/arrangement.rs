@@ -1,7 +1,7 @@
 //! The windows each network last had, as `windows.json` beside the prefs keeps them: every window's
 //! bounds and full size, its panes, and the route each pane's view showed. Layout only, no view's
 //! state; `Windows` keeps it as the windows move and takes it up once a network's desk first shows.
-use crate::ui::layout::{Frame, Layout, Pane};
+use crate::ui::layout::{self, Frame, Layout, Pane};
 use gpui_kit::{Bounds, Pixels, WindowBounds, point, px, size};
 use serde::{Deserialize, Serialize};
 
@@ -142,9 +142,11 @@ impl KeptDesk {
     }
 
     pub(crate) fn layout(&self) -> Layout {
-        let panes = self.panes.iter().map(KeptPane::pane).collect();
+        let made = |pane: &&KeptPane| !layout::retired(&pane.program);
+        let focused = self.panes.iter().take(self.focused).filter(made).count();
+        let panes = self.panes.iter().filter(made).map(KeptPane::pane).collect();
         let desk = self.desk.filter(|(w, h)| w.is_finite() && h.is_finite());
-        Layout::restored(panes, self.focused, self.filled, desk)
+        Layout::restored(panes, focused, self.filled, desk)
     }
 }
 
@@ -171,5 +173,31 @@ impl KeptPane {
         pane.by_hand = self.by_hand;
         pane.showing = self.showing.clone().filter(|showing| !showing.is_empty());
         pane
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_kept_pane_naming_a_host_view_no_build_makes_is_left_out() {
+        let pane = |program: &str| KeptPane {
+            program: program.to_owned(),
+            frame: None,
+            z: 0,
+            by_hand: false,
+            showing: None,
+        };
+        let desk = KeptDesk {
+            panes: vec![pane("ducktape:guide"), pane("ducktape:help"), pane("chat")],
+            focused: 2,
+            filled: false,
+            desk: None,
+        };
+        let layout = desk.layout();
+        let programs: Vec<&str> = layout.panes.iter().map(|pane| pane.program).collect();
+        assert_eq!(programs, ["ducktape:help", "chat"]);
+        assert_eq!(layout.focused, 1);
     }
 }

@@ -44,9 +44,17 @@ pub(super) fn application() -> gpui_kit::Application {
     ))))
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(all(feature = "ax-door", any(target_os = "linux", target_os = "macos")))]
 fn door(platform: std::rc::Rc<dyn gpui_kit::Platform>) -> std::rc::Rc<dyn gpui_kit::Platform> {
     crate::ax::wrap(platform)
+}
+
+#[cfg(all(
+    not(feature = "ax-door"),
+    any(target_os = "linux", target_os = "macos")
+))]
+fn door(platform: std::rc::Rc<dyn gpui_kit::Platform>) -> std::rc::Rc<dyn gpui_kit::Platform> {
+    platform
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]

@@ -900,7 +900,8 @@ impl Founding {
         let node = self.state.node.clone();
         let job = async move {
             let team = founding::team_accounts(&client, &network, founder).await?;
-            let root = team.first().ok_or("the team has no members")?.account;
+            let chief = team.first().ok_or("the team has no members")?;
+            let root = chief.account;
             if local {
                 let agents = team.iter().map(|member| member.account).collect();
                 let ask = AccountsAsk::LocalTools {
@@ -922,16 +923,16 @@ impl Founding {
             };
             let model = (provider.as_str(), model.as_str());
             founding::configure_team(&client, &network, founder, &team, model, local, put).await?;
-            Ok(team)
+            founding::greet(&client, &network, founder, chief).await
         };
         self.begin(cx);
         self.call = Some(spawn_on_runtime(
             cx,
             job,
-            move |this, set_up: Result<Vec<founding::Member>, String>, cx| {
+            move |this, set_up: Result<String, String>, cx| {
                 this.call = None;
                 match set_up {
-                    Ok(team) => {
+                    Ok(room) => {
                         this.listing = None;
                         this.edit(
                             |state| {
@@ -941,9 +942,7 @@ impl Founding {
                             cx,
                         );
                         this.account.update(cx, |account, cx| account.show_desk(cx));
-                        if let Some(first) = team.first() {
-                            open(first.account.to_string(), cx);
-                        }
+                        open(room, cx);
                     }
                     Err(error) => this.fail(error, cx),
                 }

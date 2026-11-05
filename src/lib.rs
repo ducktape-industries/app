@@ -1,6 +1,7 @@
 // the host core, shared with the phone: `crate::render`, `crate::runtime`,
 // ... name its modules, so the shell reads as it did when they were here
 #[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(test, feature = "ax-door"))]
 use ducktape_host::ax;
 use ducktape_host::{a11y, fonts, perf, render, runtime};
 mod backend;

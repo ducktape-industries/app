@@ -3,7 +3,7 @@
 //! serves.
 
 use super::super::super::entities::{
-    Api, Founding, FoundingState, HARNESS, ModelKind, NodeAt, Progress, Start, Tab,
+    Api, Founding, FoundingState, ModelKind, NodeAt, Progress, Start, Tab,
 };
 use super::super::super::ink::{self, *};
 use super::super::super::theme;
@@ -21,9 +21,10 @@ const SIGNS: [(ModelKind, &str); 4] = [
     (ModelKind::Local, "Add a local server"),
 ];
 
-fn harness_link(chain: &str, route: &str) -> Option<String> {
-    let tail: Vec<&str> = route.split('/').collect();
-    ducklink::mint(chain, HARNESS, &tail)
+const CHAT: &str = "chat";
+
+fn room_link(chain: &str, room: &str) -> Option<String> {
+    ducklink::mint(chain, CHAT, &[room])
 }
 
 struct Typed {
@@ -1045,9 +1046,9 @@ impl LauncherLayer {
             [&self.fields.local_folder],
             move |founding, [folder], cx| {
                 let (windows, session) = (windows.clone(), session.clone());
-                let open = move |route: String, cx: &mut App| {
+                let open = move |room: String, cx: &mut App| {
                     let chain = session.read(cx).get().chain.clone();
-                    if let Some(link) = harness_link(&chain, &route) {
+                    if let Some(link) = room_link(&chain, &room) {
                         windows.update(cx, |windows, cx| windows.open_link(&link, None, cx));
                     }
                 };
@@ -1225,18 +1226,9 @@ fn choice(
 #[cfg(test)]
 mod tests {
     #[test]
-    fn a_local_team_route_mints_a_link_that_reads_back_as_the_route() {
-        let route = "team-local/chief=21,tech=22,reviewer=23/anthropic/claude-opus-5";
-        let link = super::harness_link("halving#9a3b4797", route).expect("a link");
+    fn the_founders_dm_mints_a_chat_link_to_its_room() {
+        let link = super::room_link("halving#9a3b4797", "dm-20-21").expect("a link");
         let parsed = ducklink::Link::parse(&link).expect("it parses");
-        assert_eq!(parsed.tail.join("/"), route);
-    }
-
-    #[test]
-    fn a_model_named_with_a_slash_keeps_it() {
-        let route = "team/local/org/model";
-        let link = super::harness_link("halving#9a3b4797", route).expect("a link");
-        let parsed = ducklink::Link::parse(&link).expect("it parses");
-        assert_eq!(parsed.tail.join("/"), route);
+        assert_eq!(parsed.tail.join("/"), "dm-20-21");
     }
 }

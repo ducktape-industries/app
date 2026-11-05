@@ -116,7 +116,6 @@ fn index(rows: &[RailRow], open: &[Listed], closed: &[String]) -> Vec<Entry> {
             layout::HELP => "Help",
             layout::MEMORY => "Memory",
             layout::ARTIFACT => "Artifact",
-            layout::GUIDE => "Guide",
             layout::SETTINGS => "Settings",
             program => crate::runtime::named(program),
         };
@@ -173,7 +172,6 @@ impl Entry {
             (Row::Window(instance), layout::HELP) => format!("rail-help/{instance}"),
             (Row::Window(instance), layout::MEMORY) => format!("rail-memory/{instance}"),
             (Row::Window(instance), layout::ARTIFACT) => format!("rail-artifact/{instance}"),
-            (Row::Window(instance), layout::GUIDE) => format!("rail-guide/{instance}"),
             (Row::Window(instance), layout::SETTINGS) => format!("rail-settings/{instance}"),
             (Row::Window(instance), layout::EMPTY) => format!("rail-new/{instance}"),
             (Row::Window(instance), program) => {

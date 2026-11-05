@@ -298,20 +298,20 @@ pub struct Door<'a> {
     pub stopped: &'a dyn Fn(&App) -> Vec<Stopped>,
 }
 
-#[cfg(feature = "guide")]
+#[cfg(feature = "ax-door")]
 thread_local! {
     static PLATFORM: std::cell::RefCell<Option<Rc<ducktape_a11y_platform::A11yPlatform>>> =
         const { std::cell::RefCell::new(None) };
 }
 
-#[cfg(feature = "guide")]
+#[cfg(feature = "ax-door")]
 pub fn wrap(platform: Rc<dyn gpui_kit::Platform>) -> Rc<dyn gpui_kit::Platform> {
     let wrapped = ducktape_a11y_platform::A11yPlatform::new(platform);
     PLATFORM.with(|kept| kept.replace(Some(wrapped.clone())));
     wrapped
 }
 
-#[cfg(feature = "guide")]
+#[cfg(feature = "ax-door")]
 pub fn reach(window: AnyWindowHandle) -> Option<Rc<WindowA11y>> {
     PLATFORM.with(|kept| kept.borrow().as_ref()?.window(window))
 }

@@ -15,7 +15,6 @@
 //! it (`panes.rs`, `pane_hold.rs`), and the switch timer.
 
 use super::super::entities::{Desk, Entities, Observed, Overlay, Overlays, Prefs, Screen, Slice};
-use super::super::guide::Ring;
 use super::super::{WindowKey, WindowKind, ink, layout, theme};
 use super::{
     BAR, Chrome, LauncherLayer, OverlayLayer, PaneLayer, StatusDot, ToastView, sidebar_width,
@@ -41,7 +40,6 @@ pub(in crate::shell) struct WindowRoot {
     /// What is open over the desk: the key context says so.
     pub(in crate::shell) overlays: Observed<Overlays>,
     prefs: Observed<Slice<Prefs>>,
-    ring: Observed<Slice<Option<Ring>>>,
     /// The menu bar or the sidebar, and its menus (the console only).
     pub(in crate::shell) chrome: Option<Entity<Chrome>>,
     /// The panes, drawn: one `PaneView` per pane, the keys' handoff between
@@ -86,7 +84,6 @@ impl WindowRoot {
             .expect("a window's entities are made as it is asked for")
             .clone();
         let (screen, prefs) = (app.screen.clone(), app.prefs.clone());
-        let ring = app.guide.read(cx).ring().clone();
         let (desk, overlays) = (own.desk.clone(), own.overlays.clone());
         let console = kind == WindowKind::Console;
         let alone = matches!(kind, WindowKind::Dialog(_));
@@ -137,7 +134,6 @@ impl WindowRoot {
             screen: Observed::new(&screen, cx),
             overlays: Observed::new(&overlays, cx),
             prefs: Observed::new(&prefs, cx),
-            ring: Observed::new(&ring, cx),
             chrome,
             panes,
             overlay_layer,
@@ -350,7 +346,6 @@ impl Render for WindowRoot {
             ducktape_host::theme::chosen(cx),
             self.prefs.read(cx).get().dark(),
         );
-        let ring = (*self.ring.read(cx).get()).filter(|ring| ring.window == self.key);
         let mut root = div();
         root.text_style().font_fallbacks = Some(crate::fonts::fallback_chain());
         root.text_style().font_family = Some(theme::FAMILY_UI.into());
@@ -368,33 +363,5 @@ impl Render for WindowRoot {
             .text_color(ink.ink)
             .track_focus(&self.focus)
             .child(content)
-            .children(ring.map(|ring| ringed(ring, &ink)))
     }
-}
-
-fn ringed(ring: Ring, ink: &ink::Ink) -> impl IntoElement {
-    let mark = div()
-        .absolute()
-        .top(px(-12.))
-        .left(px(-12.))
-        .size(px(22.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded_full()
-        .bg(ink.ink)
-        .text_color(ink.bg)
-        .text_size(px(12.))
-        .child(ring.mark.to_string());
-    let ring = div()
-        .absolute()
-        .left(ring.bounds.origin.x)
-        .top(ring.bounds.origin.y)
-        .w(ring.bounds.size.width)
-        .h(ring.bounds.size.height)
-        .border_2()
-        .border_color(ink.ink)
-        .rounded(px(6.))
-        .child(mark);
-    deferred(ring).with_priority(HOST_BAND + 2)
 }

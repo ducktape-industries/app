@@ -118,12 +118,6 @@ impl SpotlightState {
         ));
         rows.push(row(
             "Actions",
-            "Guide".into(),
-            "Ask your guide".into(),
-            Spot::Guide,
-        ));
-        rows.push(row(
-            "Actions",
             "Ducktape settings".into(),
             "theme, networks".into(),
             Spot::Settings,
