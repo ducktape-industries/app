@@ -166,14 +166,15 @@ pub trait OsServices: Send + Sync + 'static {
     }
 }
 
-/// A shell's player of video files ([`OsServices::videos`]): the host fetches each video's file
-/// and places, pauses and fits the movie this opens on it.
+/// A shell's player of video files ([`OsServices::videos`]): the host reads each video's bytes
+/// from the network as the movie asks for them, and places, pauses and fits the movie this opens.
 #[cfg(all(feature = "av", not(feature = "browser")))]
 pub trait Videos: Send + Sync {
-    /// A movie of the file `file` answers, played from when it is in place unless `paused`.
+    /// A movie of the file named `name`, read through `bytes` as it plays, unless `paused`.
     fn open(
         &self,
-        file: crate::runtime::pictures::Filed,
+        name: &str,
+        bytes: std::sync::Arc<dyn ducktape_av::MovieBytes>,
         paused: bool,
         fit: gpui_kit::ObjectFit,
         cx: &mut gpui_kit::App,

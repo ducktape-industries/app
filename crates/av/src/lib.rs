@@ -147,7 +147,7 @@ pub use meter::Meter;
 #[cfg(feature = "call")]
 pub use meter::Speaking;
 #[cfg(not(target_family = "wasm"))]
-pub use movie::{Movie, PLAYS_VIDEO};
+pub use movie::{Movie, MovieBytes, MovieEnd, MoviePiece, PLAYS_VIDEO};
 pub use sound::Sound;
 
 #[cfg(any(target_os = "ios", target_os = "android"))]

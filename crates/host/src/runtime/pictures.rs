@@ -30,69 +30,43 @@ pub type Checked = Result<(), &'static str>;
 
 pub type Read = futures::future::BoxFuture<'static, Result<Vec<u8>, String>>;
 
-pub type Filed = futures::future::BoxFuture<'static, Result<Fetched, String>>;
+/// Each blob's body a stream read hands over, in order, as it lands.
+pub type Each = Box<dyn FnMut(Vec<u8>) + Send>;
 
-/// A file the host wrote from the network's blobs: removed from the device when dropped.
-pub struct Fetched(std::path::PathBuf);
+/// How a stream read ended: every blob handed over, or why not.
+pub type Ended = Box<dyn FnOnce(Result<(), String>) + Send>;
 
-impl Fetched {
-    fn create(&self) -> std::io::Result<std::fs::File> {
-        if let Some(folder) = self.0.parent() {
-            std::fs::create_dir_all(folder)?;
-        }
-        std::fs::File::create(&self.0)
-    }
-}
+/// A stream read's task, stopped when dropped.
+pub struct Streaming(rt::task::Task);
 
-impl AsRef<std::path::Path> for Fetched {
-    fn as_ref(&self) -> &std::path::Path {
-        &self.0
-    }
-}
-
-impl Drop for Fetched {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-    }
-}
-
-/// A fetch's task, stopped when what waits for it drops it.
-struct Aborts(rt::task::Task);
-
-impl Drop for Aborts {
+impl Drop for Streaming {
     fn drop(&mut self) {
         self.0.abort();
     }
 }
 
+type Stream = dyn Fn(Vec<abi::BlobId>, Each, Ended) -> Streaming + Send + Sync;
+
 #[derive(Clone)]
 pub struct PictureReader {
     read: Arc<dyn Fn(Vec<abi::BlobId>) -> Read + Send + Sync>,
-    file: Arc<dyn Fn(Vec<abi::BlobId>, std::path::PathBuf) -> Filed + Send + Sync>,
+    stream: Arc<Stream>,
 }
 
 impl PictureReader {
     pub fn on(network: &Arc<super::Network>) -> Self {
         let on = super::roster::On::of(network);
-        let filing = on.clone();
+        let streaming = on.clone();
         Self {
             read: Arc::new(move |ids| {
                 let on = on.clone();
                 answered(async move { read_blobs(on, ids).await })
             }),
-            file: Arc::new(move |ids, path| {
-                let on = filing.clone();
-                let (tell, heard) = futures::channel::oneshot::channel();
-                let fetching = Aborts(rt::task::spawn(async move {
-                    let _ = tell.send(file_blobs(on, ids, path).await);
-                }));
-                Box::pin(async move {
-                    let fetched = heard
-                        .await
-                        .unwrap_or_else(|_| Err("the fetch stopped before it answered".into()));
-                    drop(fetching);
-                    fetched
-                })
+            stream: Arc::new(move |ids, each, end| {
+                let on = streaming.clone();
+                Streaming(rt::task::spawn(async move {
+                    end(stream_blobs(on, ids, each).await)
+                }))
             }),
         }
     }
@@ -103,14 +77,18 @@ impl PictureReader {
         let reads = read.clone();
         Self {
             read,
-            file: Arc::new(move |ids, path| {
-                let bytes = reads(ids);
-                Box::pin(async move {
-                    let bytes = bytes.await?;
-                    let fetched = Fetched(path);
-                    std::fs::write(&fetched.0, bytes).map_err(|error| error.to_string())?;
-                    Ok(fetched)
-                })
+            stream: Arc::new(move |ids, mut each, end| {
+                let reads = reads.clone();
+                Streaming(rt::task::spawn(async move {
+                    let streamed: Result<(), String> = async {
+                        for id in ids {
+                            each(reads(vec![id]).await?);
+                        }
+                        Ok(())
+                    }
+                    .await;
+                    end(streamed)
+                }))
             }),
         }
     }
@@ -119,9 +97,10 @@ impl PictureReader {
         (self.read)(ids)
     }
 
-    /// The blobs `ids`, in order, written as one file at `path`, which answers once it is whole.
-    pub fn file(&self, ids: Vec<abi::BlobId>, path: std::path::PathBuf) -> Filed {
-        (self.file)(ids, path)
+    /// The blobs `ids` read in one stream, each body handed to `each` as it lands, then `end`;
+    /// dropping the answer stops it.
+    pub fn stream(&self, ids: Vec<abi::BlobId>, each: Each, end: Ended) -> Streaming {
+        (self.stream)(ids, each, end)
     }
 }
 
@@ -166,13 +145,14 @@ async fn read_blobs(on: super::roster::On, ids: Vec<abi::BlobId>) -> Result<Vec<
     Ok(gathered.picture)
 }
 
-async fn file_blobs(
+async fn stream_blobs(
     on: super::roster::On,
     ids: Vec<abi::BlobId>,
-    path: std::path::PathBuf,
-) -> Result<Fetched, String> {
-    let fetched = Fetched(path);
-    let mut out = fetched.create().map_err(|error| error.to_string())?;
+    mut each: Each,
+) -> Result<(), String> {
+    if ids.is_empty() {
+        return Ok(());
+    }
     let unread = |error| crate::backend::refused(error).message;
     let client = on
         .get()
@@ -190,16 +170,9 @@ async fn file_blobs(
             gathered.take(&piece)?;
         }
         gathered.blob_end()?;
-        let body = gathered.picture;
-        out = rt::task::blocking(move || {
-            use std::io::Write as _;
-            out.write_all(&body).map(|()| out)
-        })
-        .await
-        .map_err(|error| error.to_string())?
-        .map_err(|error| error.to_string())?;
+        each(gathered.picture);
     }
-    Ok(fetched)
+    Ok(())
 }
 
 pub(crate) struct Gathered {

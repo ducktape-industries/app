@@ -1,6 +1,6 @@
-//! The view's video pieces (`wire::Node::Video`): each node's file fetched from the network into a
-//! file of the host's own and played there by the shell's player (`contract::Videos`), from the
-//! frame that first has the node to the frame that no longer does; a shell with none tells the view so.
+//! The view's video pieces (`wire::Node::Video`): each node's file played by the shell's player
+//! (`contract::Videos`), which reads the ranges it plays from the file's chunks on the network, from
+//! the frame that first has the node to the frame that no longer does; a shell with none says so.
 
 use super::*;
 
@@ -98,18 +98,14 @@ impl ViewTree {
             .is_none_or(|playing| playing.file != *file);
         if again {
             self.videos.pieces.remove(&path);
-            let ids = file
-                .blobs
-                .iter()
-                .copied()
-                .map(abi::BlobId::Sha256)
-                .collect();
-            let fetched: crate::runtime::pictures::Filed = match &self.reader {
-                Some(reader) => reader.file(ids, video_place(file)),
-                None => Box::pin(async { Err("This window reads no files.".to_owned()) }),
+            let chunks = Chunks {
+                reader: self.reader.clone(),
+                ids: (file.blobs.iter().copied())
+                    .map(abi::BlobId::Sha256)
+                    .collect(),
             };
             let (paused, opened) = (*paused, fit());
-            let movie = videos.open(fetched, paused, opened, cx);
+            let movie = videos.open(&file.name, std::sync::Arc::new(chunks), paused, opened, cx);
             let on_state = std::rc::Rc::new(std::cell::Cell::new(*on_state));
             let heard = on_state.clone();
             let _state = cx.subscribe(&movie, move |_, _, state, cx| {
@@ -138,17 +134,58 @@ impl ViewTree {
 }
 
 #[cfg(all(feature = "av", not(feature = "browser")))]
-fn video_place(file: &wire::VideoFile) -> std::path::PathBuf {
-    static PLACED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let placed = PLACED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let extension: String = (file.name.rsplit_once('.'))
-        .map_or("", |(_, extension)| extension)
-        .chars()
-        .filter(char::is_ascii_alphanumeric)
-        .collect();
-    std::env::temp_dir()
-        .join(format!("ducktape-videos-{}", std::process::id()))
-        .join(format!("{placed}.{extension}"))
+struct Chunks {
+    reader: Option<crate::runtime::pictures::PictureReader>,
+    ids: Vec<abi::BlobId>,
+}
+
+#[cfg(all(feature = "av", not(feature = "browser")))]
+const UNREAD: &str = "This window reads no files.";
+
+#[cfg(all(feature = "av", not(feature = "browser")))]
+impl ducktape_av::MovieBytes for Chunks {
+    fn length(&self, answer: Box<dyn FnOnce(Result<u64, String>) + Send>) {
+        let Some(reader) = &self.reader else {
+            return answer(Err(UNREAD.into()));
+        };
+        let Some(last) = self.ids.last() else {
+            return answer(Ok(0));
+        };
+        let before = (self.ids.len() as u64 - 1) * files::CHUNK_SIZE;
+        let read = reader.read(vec![*last]);
+        rt::task::spawn(async move { answer(read.await.map(|body| before + body.len() as u64)) });
+    }
+
+    fn read(
+        &self,
+        offset: u64,
+        len: u64,
+        mut piece: ducktape_av::MoviePiece,
+        end: ducktape_av::MovieEnd,
+    ) -> Box<dyn Send> {
+        let Some(reader) = &self.reader else {
+            end(Err(UNREAD.into()));
+            return Box::new(());
+        };
+        let stop = offset.saturating_add(len);
+        let first = offset / files::CHUNK_SIZE;
+        let last = (stop.saturating_sub(1) / files::CHUNK_SIZE).max(first);
+        let ids = (self.ids.iter().copied())
+            .skip(first as usize)
+            .take((last - first + 1) as usize)
+            .collect();
+        let mut at = first * files::CHUNK_SIZE;
+        let each = Box::new(move |body: Vec<u8>| {
+            let size = body.len() as u64;
+            let from = offset.saturating_sub(at).min(size) as usize;
+            let to = stop.saturating_sub(at).min(size) as usize;
+            if from < to {
+                piece(&body[from..to]);
+            }
+            at += size;
+        });
+        Box::new(reader.stream(ids, each, end))
+    }
 }
 
 #[cfg(test)]

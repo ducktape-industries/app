@@ -141,13 +141,14 @@ struct Movies;
 impl ducktape_host::contract::Videos for Movies {
     fn open(
         &self,
-        file: ducktape_host::runtime::pictures::Filed,
+        name: &str,
+        bytes: std::sync::Arc<dyn ducktape_av::MovieBytes>,
         paused: bool,
         fit: gpui_kit::ObjectFit,
         cx: &mut gpui_kit::App,
     ) -> gpui_kit::Entity<ducktape_av::Movie> {
         use gpui_kit::AppContext as _;
-        cx.new(|cx| ducktape_av::Movie::new(file, paused, fit, cx))
+        cx.new(|cx| ducktape_av::Movie::new(bytes, name, paused, fit, cx))
     }
 }
 

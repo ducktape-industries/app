@@ -1,24 +1,27 @@
-//! A video file through AVFoundation's player: it decodes the file, plays its sound and keeps its
-//! time; its pictures come out of a video output as BGRA, turned upright by a composition of the
-//! file's own tracks.
+//! A video file through AVFoundation: an image generator draws its first picture as its poster and
+//! a player, made at each play from the start, decodes it, plays its sound and keeps its time; both
+//! read each range they ask for through a resource loader of ours from the file's `MovieBytes`.
+use std::collections::HashMap;
 use std::ffi::c_void;
-use std::path::Path;
 use std::ptr::NonNull;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use block2::RcBlock;
+use dispatch2::{DispatchQueue, DispatchRetained};
 use objc2::rc::{Allocated, Retained};
 use objc2::runtime::{AnyObject, Bool, NSObjectProtocol, ProtocolObject};
-use objc2::{class, msg_send};
-use objc2_core_media::CMTime;
+use objc2::{AllocAnyThread, DefinedClass, class, define_class, msg_send};
+use objc2_av_foundation::AVAssetResourceLoaderDelegate;
+use objc2_core_media::{CMTime, kCMTimeZero};
 use objc2_core_video::{
     CVPixelBuffer, kCVPixelBufferPixelFormatTypeKey, kCVPixelFormatType_32BGRA,
 };
 use objc2_foundation::{
-    NSDictionary, NSError, NSNotification, NSNotificationCenter, NSNumber, NSString,
+    NSDictionary, NSError, NSNotification, NSNotificationCenter, NSNumber, NSObject, NSString,
 };
 
+use super::MovieBytes;
 use crate::backend::Picture;
 
 #[link(name = "CoreFoundation", kind = "framework")]
@@ -26,38 +29,86 @@ unsafe extern "C" {
     fn CFRelease(object: *const c_void);
 }
 
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGImageGetWidth(image: *const c_void) -> usize;
+    fn CGImageGetHeight(image: *const c_void) -> usize;
+    fn CGColorSpaceCreateDeviceRGB() -> *mut c_void;
+    fn CGColorSpaceRelease(space: *mut c_void);
+    fn CGBitmapContextCreate(
+        data: *mut c_void,
+        width: usize,
+        height: usize,
+        bits: usize,
+        row: usize,
+        space: *mut c_void,
+        info: u32,
+    ) -> *mut c_void;
+    fn CGContextDrawImage(context: *mut c_void, rect: Rect, image: *const c_void);
+    fn CGContextRelease(context: *mut c_void);
+}
+
+#[repr(C)]
+struct Rect {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
 const ENDED: &str = "AVPlayerItemDidPlayToEndTimeNotification";
 const FAILED: &str = "AVPlayerItemFailedToPlayToEndTimeNotification";
 const ITEM_FAILED: isize = 2;
+const ADDRESS: &str = "ducktape-movie://file";
+const PREMULTIPLIED_FIRST: u32 = 2;
+const LITTLE_32: u32 = 2 << 12;
 
 pub(super) struct Player {
+    asset: Retained<AnyObject>,
+    heard: Arc<dyn Fn() + Send + Sync>,
+    ended: Arc<AtomicBool>,
+    poster: Arc<Mutex<Option<Picture>>>,
+    playing: Option<Playing>,
+    posters: Option<Retained<AnyObject>>,
+    loader: Retained<Loader>,
+    _queue: DispatchRetained<DispatchQueue>,
+}
+
+struct Playing {
     player: Retained<AnyObject>,
     item: Retained<AnyObject>,
     output: Retained<AnyObject>,
-    ended: Arc<AtomicBool>,
     observers: Vec<Retained<ProtocolObject<dyn NSObjectProtocol>>>,
     #[cfg(target_os = "ios")]
     _sound: crate::ios::Active,
 }
 
-// SAFETY: the player, its item and its output are made on one thread and then used only from the
-// thread that holds the `Player`; AVFoundation allows each of them on any one thread at a time
+// SAFETY: the asset, the generator, the player, its item and its output are made on one thread and
+// then used only from the thread that holds the `Player`; AVFoundation allows each of them on any
+// one thread at a time
 unsafe impl Send for Player {}
 
 impl Player {
-    pub(super) fn open(path: &Path, heard: Box<dyn Fn() + Send + Sync>) -> Result<Self, String> {
-        #[cfg(target_os = "ios")]
-        let _sound = crate::ios::activate(None).map_err(|status| match status {
-            crate::Status::Failed(why) => why,
-            _ => "The phone's sound is taken by something else.".to_owned(),
-        })?;
+    pub(super) fn open(
+        bytes: Arc<dyn MovieBytes>,
+        name: &str,
+        poster: bool,
+        heard: Box<dyn Fn() + Send + Sync>,
+    ) -> Result<Self, String> {
         let unopened = || "The system can't open this video.".to_owned();
-        let path = path.to_str().ok_or_else(unopened)?;
-        let path = NSString::from_str(path);
-        // SAFETY: AVFoundation's documented constructors and setters, each on an object made here
-        let (player, item, output) = unsafe {
+        let queue = DispatchQueue::new("industries.ducktape.movie", None);
+        let loader = Loader::new(Loading {
+            bytes,
+            kind: kind(name),
+            length: Arc::default(),
+            reads: Arc::default(),
+        });
+        let address = NSString::from_str(ADDRESS);
+        // SAFETY: AVFoundation's documented constructors and setters, each on an object made here;
+        // the loader and its queue live as long as the asset's player, which holds them
+        let asset = unsafe {
             let url: Option<Retained<AnyObject>> =
-                msg_send![class!(NSURL), fileURLWithPath: &*path];
+                msg_send![class!(NSURL), URLWithString: &*address];
             let url = url.ok_or_else(unopened)?;
             let asset: Option<Retained<AnyObject>> = msg_send![
                 class!(AVURLAsset),
@@ -65,12 +116,113 @@ impl Player {
                 options: None::<&AnyObject>
             ];
             let asset = asset.ok_or_else(unopened)?;
+            let resources: Option<Retained<AnyObject>> = msg_send![&*asset, resourceLoader];
+            let resources = resources.ok_or_else(unopened)?;
+            let _: () = msg_send![&*resources, setDelegate: &*loader, queue: &*queue];
+            asset
+        };
+        let heard: Arc<dyn Fn() + Send + Sync> = Arc::from(heard);
+        let drawn = Arc::default();
+        let posters = (poster)
+            .then(|| posters(&asset, Arc::clone(&drawn), heard.clone()))
+            .flatten();
+        Ok(Self {
+            asset,
+            heard,
+            ended: Arc::new(AtomicBool::new(false)),
+            poster: drawn,
+            playing: None,
+            posters,
+            loader,
+            _queue: queue,
+        })
+    }
+
+    pub(super) fn play(&mut self) -> Result<(), String> {
+        if self.playing.is_none() {
+            self.ended.store(false, Ordering::Relaxed);
+            self.playing = Some(self.playing()?);
+        }
+        if let Some(playing) = &self.playing {
+            // SAFETY: AVPlayer's documented `play`
+            unsafe { msg_send![&*playing.player, play] }
+        }
+        Ok(())
+    }
+
+    pub(super) fn finish(&mut self) {
+        self.playing = None;
+    }
+
+    pub(super) fn pause(&self) {
+        if let Some(playing) = &self.playing {
+            // SAFETY: AVPlayer's documented `pause`
+            unsafe { msg_send![&*playing.player, pause] }
+        }
+    }
+
+    pub(super) fn poster(&self) -> Option<Picture> {
+        self.poster.lock().expect("movie poster").take()
+    }
+
+    pub(super) fn picture(&self) -> Option<Picture> {
+        let playing = self.playing.as_ref()?;
+        // SAFETY: the item's clock and its output's documented copy of the picture for that time,
+        // a buffer the caller owns and releases below
+        unsafe {
+            let now: CMTime = msg_send![&*playing.item, currentTime];
+            let fresh: Bool = msg_send![&*playing.output, hasNewPixelBufferForItemTime: now];
+            if !fresh.as_bool() {
+                return None;
+            }
+            let copied: *mut CVPixelBuffer = msg_send![
+                &*playing.output,
+                copyPixelBufferForItemTime: now,
+                itemTimeForDisplay: std::ptr::null_mut::<CMTime>()
+            ];
+            let copied = NonNull::new(copied)?;
+            let picture = crate::apple::picture(copied.as_ref(), false);
+            CFRelease(copied.as_ptr().cast());
+            picture
+        }
+    }
+
+    pub(super) fn failure(&self) -> Option<String> {
+        let playing = self.playing.as_ref()?;
+        // SAFETY: AVPlayerItem's documented `status` and `error`
+        unsafe {
+            let status: isize = msg_send![&*playing.item, status];
+            if status != ITEM_FAILED {
+                return None;
+            }
+            let error: Option<Retained<NSError>> = msg_send![&*playing.item, error];
+            Some(match error {
+                Some(error) => error.localizedDescription().to_string(),
+                None => "The system can't play this video.".to_owned(),
+            })
+        }
+    }
+
+    pub(super) fn ended(&self) -> bool {
+        self.ended.load(Ordering::Relaxed)
+    }
+
+    fn playing(&self) -> Result<Playing, String> {
+        #[cfg(target_os = "ios")]
+        let _sound = crate::ios::activate(None).map_err(|status| match status {
+            crate::Status::Failed(why) => why,
+            _ => "The phone's sound is taken by something else.".to_owned(),
+        })?;
+        let unplayed = || "The system can't play this video.".to_owned();
+        let asset = &*self.asset;
+        // SAFETY: AVFoundation's documented constructors and setters, each on an object made here
+        let (player, item, output) = unsafe {
             let item: Option<Retained<AnyObject>> =
-                msg_send![class!(AVPlayerItem), playerItemWithAsset: &*asset];
-            let item = item.ok_or_else(unopened)?;
+                msg_send![class!(AVPlayerItem), playerItemWithAsset: asset];
+            let item = item.ok_or_else(unplayed)?;
             let upright: Option<Retained<AnyObject>> = msg_send![
                 class!(AVMutableVideoComposition),
-                videoCompositionWithPropertiesOfAsset: &*asset
+                videoCompositionWithPropertiesOfAsset: asset
             ];
             if let Some(upright) = upright {
                 let _: () = msg_send![&*item, setVideoComposition: &*upright];
@@ -78,19 +230,17 @@ impl Player {
             let allocated: Allocated<AnyObject> = msg_send![class!(AVPlayerItemVideoOutput), alloc];
             let output: Option<Retained<AnyObject>> =
                 msg_send![allocated, initWithPixelBufferAttributes: &*bgra()];
-            let output = output.ok_or_else(unopened)?;
+            let output = output.ok_or_else(unplayed)?;
             let _: () = msg_send![&*item, addOutput: &*output];
             let player: Option<Retained<AnyObject>> =
                 msg_send![class!(AVPlayer), playerWithPlayerItem: &*item];
-            (player.ok_or_else(unopened)?, item, output)
+            (player.ok_or_else(unplayed)?, item, output)
         };
-        let ended = Arc::new(AtomicBool::new(false));
-        let heard: Arc<dyn Fn() + Send + Sync> = Arc::from(heard);
         let center = NSNotificationCenter::defaultCenter();
         let observers = [(ENDED, true), (FAILED, false)]
             .into_iter()
             .map(|(name, ends)| {
-                let (ended, heard) = (ended.clone(), heard.clone());
+                let (ended, heard) = (self.ended.clone(), self.heard.clone());
                 let told = RcBlock::new(move |_: NonNull<NSNotification>| {
                     if ends {
                         ended.store(true, Ordering::Relaxed);
@@ -109,69 +259,30 @@ impl Player {
                 }
             })
             .collect();
-        Ok(Self {
+        Ok(Playing {
             player,
             item,
             output,
-            ended,
             observers,
             #[cfg(target_os = "ios")]
             _sound,
         })
     }
-
-    pub(super) fn play(&self) {
-        // SAFETY: AVPlayer's documented `play`
-        unsafe { msg_send![&*self.player, play] }
-    }
-
-    pub(super) fn pause(&self) {
-        // SAFETY: AVPlayer's documented `pause`
-        unsafe { msg_send![&*self.player, pause] }
-    }
-
-    pub(super) fn picture(&self) -> Option<Picture> {
-        // SAFETY: the item's clock and its output's documented copy of the picture for that time,
-        // a buffer the caller owns and releases below
-        unsafe {
-            let now: CMTime = msg_send![&*self.item, currentTime];
-            let fresh: Bool = msg_send![&*self.output, hasNewPixelBufferForItemTime: now];
-            if !fresh.as_bool() {
-                return None;
-            }
-            let copied: *mut CVPixelBuffer = msg_send![
-                &*self.output,
-                copyPixelBufferForItemTime: now,
-                itemTimeForDisplay: std::ptr::null_mut::<CMTime>()
-            ];
-            let copied = NonNull::new(copied)?;
-            let picture = crate::apple::picture(copied.as_ref(), false);
-            CFRelease(copied.as_ptr().cast());
-            picture
-        }
-    }
-
-    pub(super) fn failure(&self) -> Option<String> {
-        // SAFETY: AVPlayerItem's documented `status` and `error`
-        unsafe {
-            let status: isize = msg_send![&*self.item, status];
-            if status != ITEM_FAILED {
-                return None;
-            }
-            let error: Option<Retained<NSError>> = msg_send![&*self.item, error];
-            Some(match error {
-                Some(error) => error.localizedDescription().to_string(),
-                None => "The system can't play this video.".to_owned(),
-            })
-        }
-    }
-
-    pub(super) fn ended(&self) -> bool {
-        self.ended.load(Ordering::Relaxed)
-    }
 }
 
 impl Drop for Player {
+    fn drop(&mut self) {
+        self.playing = None;
+        if let Some(posters) = &self.posters {
+            // SAFETY: AVAssetImageGenerator's documented cancel of what it has yet to draw
+            unsafe { msg_send![&**posters, cancelAllCGImageGeneration] }
+        }
+        let reads = std::mem::take(&mut *self.loader.ivars().reads.lock().expect("movie reads"));
+        drop(reads);
+    }
+}
+
+impl Drop for Playing {
     fn drop(&mut self) {
         let center = NSNotificationCenter::defaultCenter();
         for observer in &self.observers {
@@ -187,6 +298,81 @@ impl Drop for Player {
     }
 }
 
+fn posters(
+    asset: &AnyObject,
+    poster: Arc<Mutex<Option<Picture>>>,
+    heard: Arc<dyn Fn() + Send + Sync>,
+) -> Option<Retained<AnyObject>> {
+    // SAFETY: AVAssetImageGenerator's documented constructor, setter and asynchronous draw; the
+    // generator copies the block and calls it once, on a thread of its own, with an image it owns
+    unsafe {
+        let generator: Option<Retained<AnyObject>> =
+            msg_send![class!(AVAssetImageGenerator), assetImageGeneratorWithAsset: asset];
+        let generator = generator?;
+        let _: () = msg_send![&*generator, setAppliesPreferredTrackTransform: Bool::YES];
+        let start: Option<Retained<AnyObject>> =
+            msg_send![class!(NSValue), valueWithCMTime: kCMTimeZero];
+        let times: Option<Retained<AnyObject>> =
+            msg_send![class!(NSArray), arrayWithObject: &*start?];
+        let drawn = RcBlock::new(
+            move |_: CMTime, image: *const c_void, _: CMTime, _: isize, _: *mut AnyObject| {
+                if let Some(picture) = picture_of(image) {
+                    *poster.lock().expect("movie poster") = Some(picture);
+                    heard();
+                }
+            },
+        );
+        let _: () = msg_send![
+            &*generator,
+            generateCGImagesAsynchronouslyForTimes: &*times?,
+            completionHandler: &*drawn
+        ];
+        Some(generator)
+    }
+}
+
+fn picture_of(image: *const c_void) -> Option<Picture> {
+    if image.is_null() {
+        return None;
+    }
+    // SAFETY: CoreGraphics' documented drawing of the image into a bitmap of ours, BGRA in its
+    // rows, top to bottom; the context and its colour space are released here
+    unsafe {
+        let (width, height) = (CGImageGetWidth(image), CGImageGetHeight(image));
+        if width == 0 || height == 0 {
+            return None;
+        }
+        let mut bgra = vec![0u8; width * height * 4];
+        let space = CGColorSpaceCreateDeviceRGB();
+        let context = CGBitmapContextCreate(
+            bgra.as_mut_ptr().cast(),
+            width,
+            height,
+            8,
+            width * 4,
+            space,
+            PREMULTIPLIED_FIRST | LITTLE_32,
+        );
+        CGColorSpaceRelease(space);
+        if context.is_null() {
+            return None;
+        }
+        let whole = Rect {
+            x: 0.,
+            y: 0.,
+            width: width as f64,
+            height: height as f64,
+        };
+        CGContextDrawImage(context, whole, image);
+        CGContextRelease(context);
+        Some(Picture {
+            width: width as u32,
+            height: height as u32,
+            bgra,
+        })
+    }
+}
+
 fn bgra() -> Retained<NSDictionary<NSString, AnyObject>> {
     // SAFETY: a CFString is an NSString (toll-free bridged)
     let key: &NSString =
@@ -194,4 +380,209 @@ fn bgra() -> Retained<NSDictionary<NSString, AnyObject>> {
     let bgra = NSNumber::new_u32(kCVPixelFormatType_32BGRA);
     let bgra: &AnyObject = &bgra;
     NSDictionary::<NSString, AnyObject>::from_slices(&[key], &[bgra])
+}
+
+fn kind(name: &str) -> &'static str {
+    let extension = name.rsplit_once('.').map(|(_, extension)| extension);
+    match extension.map(str::to_ascii_lowercase).as_deref() {
+        Some("mp4") => "public.mpeg-4",
+        Some("m4v") => "com.apple.m4v-video",
+        _ => "com.apple.quicktime-movie",
+    }
+}
+
+struct Loading {
+    bytes: Arc<dyn MovieBytes>,
+    kind: &'static str,
+    length: Arc<Mutex<Option<u64>>>,
+    reads: Arc<Mutex<HashMap<usize, Box<dyn Send>>>>,
+}
+
+define_class!(
+    // SAFETY: NSObject has no subclassing requirements, and `Loader` does not implement `Drop`.
+    #[unsafe(super(NSObject))]
+    #[name = "DucktapeMovieBytes"]
+    #[ivars = Loading]
+    struct Loader;
+
+    unsafe impl NSObjectProtocol for Loader {}
+
+    unsafe impl AVAssetResourceLoaderDelegate for Loader {
+        #[unsafe(method(resourceLoader:shouldWaitForLoadingOfRequestedResource:))]
+        fn asked(&self, _: &AnyObject, request: &AnyObject) -> Bool {
+            // SAFETY: the request AVFoundation lends for this call, kept until it is answered
+            let request =
+                unsafe { Retained::retain(request as *const AnyObject as *mut AnyObject) };
+            match request {
+                Some(request) => {
+                    self.load(Arc::new(Asked(request)));
+                    Bool::YES
+                }
+                None => Bool::NO,
+            }
+        }
+
+        #[unsafe(method(resourceLoader:didCancelLoadingRequest:))]
+        fn cancelled(&self, _: &AnyObject, request: &AnyObject) {
+            let stopped = (self.ivars().reads.lock().expect("movie reads")).remove(&key(request));
+            drop(stopped);
+        }
+    }
+);
+
+impl Loader {
+    fn new(loading: Loading) -> Retained<Self> {
+        let this = Self::alloc().set_ivars(loading);
+        // SAFETY: NSObject's init
+        unsafe { msg_send![super(this), init] }
+    }
+
+    fn load(&self, asked: Arc<Asked>) {
+        let Loading {
+            bytes,
+            kind,
+            length,
+            reads,
+        } = self.ivars();
+        let (reader, kind, known, reads) = (bytes.clone(), *kind, length.clone(), reads.clone());
+        let then = move |length: Result<u64, String>| {
+            let length = match length {
+                Ok(length) => length,
+                Err(why) => return asked.fail(&why),
+            };
+            *known.lock().expect("movie length") = Some(length);
+            asked.describe(kind, length);
+            let Some((offset, len)) = asked.range(length).filter(|(_, len)| *len > 0) else {
+                return asked.finish();
+            };
+            let key = asked.key();
+            let ended = Arc::new(AtomicBool::new(false));
+            let (to, done, open) = (asked.clone(), ended.clone(), reads.clone());
+            let piece = Box::new(move |piece: &[u8]| to.respond(piece));
+            let to = asked.clone();
+            let end = Box::new(move |result: Result<(), String>| {
+                done.store(true, Ordering::Release);
+                let read = open.lock().expect("movie reads").remove(&key);
+                drop(read);
+                match result {
+                    Ok(()) => to.finish(),
+                    Err(why) => to.fail(&why),
+                }
+            });
+            let read = reader.read(offset, len, piece, end);
+            let mut open = reads.lock().expect("movie reads");
+            if !ended.load(Ordering::Acquire) && !asked.cancelled() {
+                open.insert(key, read);
+            }
+        };
+        let cached = *length.lock().expect("movie length");
+        match cached {
+            Some(length) => then(Ok(length)),
+            None => bytes.length(Box::new(then)),
+        }
+    }
+}
+
+fn key(request: &AnyObject) -> usize {
+    request as *const AnyObject as usize
+}
+
+struct Asked(Retained<AnyObject>);
+
+// SAFETY: a loading request takes each answer, one message, on any thread
+unsafe impl Send for Asked {}
+unsafe impl Sync for Asked {}
+
+impl Asked {
+    fn key(&self) -> usize {
+        key(&self.0)
+    }
+
+    fn cancelled(&self) -> bool {
+        // SAFETY: AVAssetResourceLoadingRequest's documented `isCancelled`
+        let cancelled: Bool = unsafe { msg_send![&*self.0, isCancelled] };
+        cancelled.as_bool()
+    }
+
+    fn describe(&self, kind: &str, length: u64) {
+        // SAFETY: the request's documented content information, which it asks for when present
+        unsafe {
+            let information: Option<Retained<AnyObject>> =
+                msg_send![&*self.0, contentInformationRequest];
+            if let Some(information) = information {
+                let kind = NSString::from_str(kind);
+                let length = i64::try_from(length).unwrap_or(i64::MAX);
+                let _: () = msg_send![&*information, setContentType: &*kind];
+                let _: () = msg_send![&*information, setContentLength: length];
+                let _: () = msg_send![&*information, setByteRangeAccessSupported: Bool::YES];
+            }
+        }
+    }
+
+    fn range(&self, length: u64) -> Option<(u64, u64)> {
+        // SAFETY: the request's documented data request and its range
+        unsafe {
+            let data: Option<Retained<AnyObject>> = msg_send![&*self.0, dataRequest];
+            let data = data?;
+            let offset: i64 = msg_send![&*data, requestedOffset];
+            let asked: isize = msg_send![&*data, requestedLength];
+            let to_end: Bool = msg_send![&*data, requestsAllDataToEndOfResource];
+            let offset = u64::try_from(offset).unwrap_or(0).min(length);
+            let left = length - offset;
+            let len = match to_end.as_bool() {
+                true => left,
+                false => u64::try_from(asked).unwrap_or(0).min(left),
+            };
+            Some((offset, len))
+        }
+    }
+
+    fn respond(&self, piece: &[u8]) {
+        if self.cancelled() {
+            return;
+        }
+        // SAFETY: NSData copies the piece; the data request takes it in order
+        unsafe {
+            let data: Option<Retained<AnyObject>> = msg_send![&*self.0, dataRequest];
+            let Some(data) = data else {
+                return;
+            };
+            let bytes: Option<Retained<AnyObject>> = msg_send![
+                class!(NSData),
+                dataWithBytes: piece.as_ptr().cast::<c_void>(),
+                length: piece.len()
+            ];
+            if let Some(bytes) = bytes {
+                let _: () = msg_send![&*data, respondWithData: &*bytes];
+            }
+        }
+    }
+
+    fn finish(&self) {
+        if !self.cancelled() {
+            // SAFETY: AVAssetResourceLoadingRequest's documented `finishLoading`
+            unsafe { msg_send![&*self.0, finishLoading] }
+        }
+    }
+
+    fn fail(&self, why: &str) {
+        if self.cancelled() {
+            return;
+        }
+        let described = NSString::from_str("NSLocalizedDescription");
+        let why = NSString::from_str(why);
+        let why: &AnyObject = &why;
+        let about = NSDictionary::<NSString, AnyObject>::from_slices(&[&*described], &[why]);
+        let domain = NSString::from_str("industries.ducktape.movie");
+        // SAFETY: NSError's documented constructor and the request's documented failure
+        unsafe {
+            let error: Option<Retained<NSError>> = msg_send![
+                class!(NSError),
+                errorWithDomain: &*domain,
+                code: 1isize,
+                userInfo: &*about
+            ];
+            let _: () = msg_send![&*self.0, finishLoadingWithError: error.as_deref()];
+        }
+    }
 }

@@ -1,5 +1,6 @@
 //! A video file played in a gpui window: the system's player decodes it, plays its sound and keeps
-//! its time, and the picture it holds for the moment is drawn each time the window draws a frame.
+//! its time, reading the file's bytes range by range as it needs them ([`MovieBytes`]), and the
+//! picture it holds for the moment is drawn each time the window draws a frame.
 use std::sync::Arc;
 
 use gpui_kit::*;
@@ -15,11 +16,27 @@ use apple::Player;
 /// Whether this build plays video files ([`Movie`]).
 pub const PLAYS_VIDEO: bool = cfg!(any(target_os = "macos", target_os = "ios"));
 
-/// One video file, played from when its file is in place until dropped. Emits its [`crate::State`]:
-/// Starting, Live once a picture is drawn, Gone at its end, Failed with why.
+/// Each piece of a range a [`MovieBytes`] read hands over, in order, as it lands.
+pub type MoviePiece = Box<dyn FnMut(&[u8]) + Send>;
+
+/// How a [`MovieBytes`] read ended: every byte of its range handed over, or why not.
+pub type MovieEnd = Box<dyn FnOnce(Result<(), String>) + Send>;
+
+/// A video file's bytes where they are kept, read as the player asks for them.
+pub trait MovieBytes: Send + Sync + 'static {
+    /// The file's length, answered once it is known.
+    fn length(&self, answer: Box<dyn FnOnce(Result<u64, String>) + Send>);
+    /// The `len` bytes from `offset`, handed to `piece` as they land and then to `end`; dropping
+    /// what it returns stops the read.
+    fn read(&self, offset: u64, len: u64, piece: MoviePiece, end: MovieEnd) -> Box<dyn Send>;
+}
+
+/// One video file, named `name` (its kind is its extension), read from its bytes until dropped:
+/// opened paused, its first picture as its poster; once played, the parts it plays. Emits its
+/// [`crate::State`]: Starting, Live once a played picture is drawn, Gone at its end (its player
+/// let go), Failed with why; played again after its end, it starts over. Dropped, its reads stop.
 pub struct Movie {
     player: Option<Player>,
-    _file: Option<Box<dyn AsRef<std::path::Path> + Send>>,
     shown: Option<Arc<RenderImage>>,
     fit: ObjectFit,
     paused: bool,
@@ -31,8 +48,9 @@ pub struct Movie {
 impl EventEmitter<crate::State> for Movie {}
 
 impl Movie {
-    pub fn new<File: AsRef<std::path::Path> + Send + 'static>(
-        file: impl std::future::Future<Output = Result<File, String>> + Send + 'static,
+    pub fn new(
+        bytes: Arc<dyn MovieBytes>,
+        name: &str,
         paused: bool,
         fit: ObjectFit,
         cx: &mut Context<Self>,
@@ -44,15 +62,13 @@ impl Movie {
         })
         .detach();
         let (tell, mut heard) = futures_channel::mpsc::unbounded::<()>();
+        let name = name.to_owned();
         let _opening = cx.spawn(async move |this, cx| {
             let opening = cx.background_spawn(async move {
-                let file = file.await?;
                 let told = Box::new(move || {
                     let _ = tell.unbounded_send(());
                 });
-                let player = Player::open(file.as_ref(), told)?;
-                let file: Box<dyn AsRef<std::path::Path> + Send> = Box::new(file);
-                Ok::<_, String>((player, file))
+                Player::open(bytes, &name, paused, told)
             });
             let opened = opening.await;
             let _ = this.update(cx, |movie, cx| movie.opened(opened, cx));
@@ -64,7 +80,6 @@ impl Movie {
         });
         Self {
             player: None,
-            _file: None,
             shown: None,
             fit,
             paused,
@@ -79,13 +94,27 @@ impl Movie {
             return;
         }
         self.paused = paused;
-        if let Some(player) = &self.player {
-            match paused {
-                true => player.pause(),
-                false => player.play(),
-            }
+        if !paused && matches!(self.told.status, Status::Gone(_)) {
+            self.told = crate::State::default();
         }
+        self.apply(cx);
         cx.notify();
+    }
+
+    fn apply(&mut self, cx: &mut Context<Self>) {
+        let Some(player) = self.player.as_mut() else {
+            return;
+        };
+        let played = match self.paused {
+            true => {
+                player.pause();
+                Ok(())
+            }
+            false => player.play(),
+        };
+        if let Err(why) = played {
+            self.tell(Status::Failed(why), cx);
+        }
     }
 
     pub fn set_fit(&mut self, fit: ObjectFit, cx: &mut Context<Self>) {
@@ -100,18 +129,11 @@ impl Movie {
         &self.told
     }
 
-    fn opened(
-        &mut self,
-        opened: Result<(Player, Box<dyn AsRef<std::path::Path> + Send>), String>,
-        cx: &mut Context<Self>,
-    ) {
+    fn opened(&mut self, opened: Result<Player, String>, cx: &mut Context<Self>) {
         match opened {
-            Ok((player, file)) => {
-                if !self.paused {
-                    player.play();
-                }
+            Ok(player) => {
                 self.player = Some(player);
-                self._file = Some(file);
+                self.apply(cx);
                 cx.notify();
             }
             Err(why) => self.tell(Status::Failed(why), cx),
@@ -119,14 +141,21 @@ impl Movie {
     }
 
     fn heard(&mut self, cx: &mut Context<Self>) {
-        let Some(player) = &self.player else {
+        let Some(player) = self.player.as_mut() else {
             return;
         };
-        if let Some(why) = player.failure() {
-            self.tell(Status::Failed(why), cx);
-        } else if player.ended() {
-            self.tell(Status::Gone(String::new()), cx);
+        let over = match player.failure() {
+            Some(why) => Some(Status::Failed(why)),
+            None if player.ended() => {
+                player.finish();
+                Some(Status::Gone(String::new()))
+            }
+            None => None,
+        };
+        if let Some(status) = over {
+            self.tell(status, cx);
         }
+        cx.notify();
     }
 
     fn tell(&mut self, status: Status, cx: &mut Context<Self>) {
@@ -164,6 +193,9 @@ impl Render for Movie {
                 }
                 self.tell(Status::Live, cx);
             }
+        } else if self.shown.is_none() {
+            let poster = self.player.as_ref().and_then(Player::poster);
+            self.shown = poster.and_then(rendered);
         }
         drawn(self.shown.clone(), &self.fit)
     }
@@ -174,11 +206,22 @@ struct Player;
 
 #[cfg(not(any(target_os = "macos", target_os = "ios")))]
 impl Player {
-    fn open(_: &std::path::Path, _: Box<dyn Fn() + Send + Sync>) -> Result<Self, String> {
+    fn open(
+        _: Arc<dyn MovieBytes>,
+        _: &str,
+        _: bool,
+        _: Box<dyn Fn() + Send + Sync>,
+    ) -> Result<Self, String> {
         Err("This device plays no videos here yet.".into())
     }
-    fn play(&self) {}
+    fn play(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+    fn finish(&mut self) {}
     fn pause(&self) {}
+    fn poster(&self) -> Option<crate::backend::Picture> {
+        None
+    }
     fn picture(&self) -> Option<crate::backend::Picture> {
         None
     }
