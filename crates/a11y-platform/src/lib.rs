@@ -67,6 +67,7 @@ pub struct WindowA11y {
     drew_in_this_request: Cell<bool>,
     woken_in_this_request: Cell<bool>,
     wrapped_adapter_active: Arc<AtomicBool>,
+    wrapped_adapter_needs_whole: Arc<AtomicBool>,
     hidden: Cell<bool>,
     waiting_anywhere: Rc<RefCell<Vec<oneshot::Sender<()>>>>,
 }
@@ -175,26 +176,28 @@ struct Held {
 }
 
 impl Held {
-    fn new(update: accesskit::TreeUpdate) -> Self {
-        let mut held = Self {
+    fn empty(update: &accesskit::TreeUpdate) -> Self {
+        Self {
             nodes: HashMap::new(),
             tree: None,
             tree_id: update.tree_id,
             focus: update.focus,
-        };
-        held.apply(update);
-        held
+        }
     }
 
-    fn apply(&mut self, update: accesskit::TreeUpdate) {
-        let adopted: HashSet<accesskit::NodeId> = update
+    fn apply(&mut self, update: accesskit::TreeUpdate) -> accesskit::TreeUpdate {
+        let changed: Vec<(accesskit::NodeId, accesskit::Node)> = update
             .nodes
+            .into_iter()
+            .filter(|(id, node)| self.nodes.get(id) != Some(node))
+            .collect();
+        let adopted: HashSet<accesskit::NodeId> = changed
             .iter()
             .flat_map(|(_, node)| node.children().iter().copied())
             .collect();
         let mut dropped = Vec::new();
-        for (id, node) in update.nodes {
-            if let Some(old) = self.nodes.insert(id, node) {
+        for (id, node) in &changed {
+            if let Some(old) = self.nodes.insert(*id, node.clone()) {
                 dropped.extend_from_slice(old.children());
             }
         }
@@ -207,10 +210,14 @@ impl Held {
             }
         }
         if update.tree.is_some() {
-            self.tree = update.tree;
+            self.tree.clone_from(&update.tree);
         }
         self.tree_id = update.tree_id;
         self.focus = update.focus;
+        accesskit::TreeUpdate {
+            nodes: changed,
+            ..update
+        }
     }
 
     fn whole(&self) -> accesskit::TreeUpdate {
@@ -243,13 +250,18 @@ fn tell(waiting: &RefCell<Vec<oneshot::Sender<()>>>) {
     }
 }
 
-fn handed_on(kept: Arc<Mutex<A11yCallbacks>>, adapter_active: Arc<AtomicBool>) -> A11yCallbacks {
+fn handed_on(
+    kept: Arc<Mutex<A11yCallbacks>>,
+    adapter_active: Arc<AtomicBool>,
+    adapter_needs_whole: Arc<AtomicBool>,
+) -> A11yCallbacks {
     let activation = kept.clone();
     let action = kept.clone();
     let activated = adapter_active.clone();
     A11yCallbacks {
         activation: Box::new(move || {
             activated.store(true, Ordering::SeqCst);
+            adapter_needs_whole.store(true, Ordering::SeqCst);
             (activation.lock().activation)()
         }),
         action: Box::new(move |request| (action.lock().action)(request)),
@@ -868,18 +880,28 @@ impl PlatformWindow for A11yWindow {
     fn a11y_init(&self, callbacks: A11yCallbacks) {
         let kept = Arc::new(Mutex::new(callbacks));
         *self.a11y.callbacks.borrow_mut() = Some(kept.clone());
-        self.inner
-            .a11y_init(handed_on(kept, self.a11y.wrapped_adapter_active.clone()));
+        self.inner.a11y_init(handed_on(
+            kept,
+            self.a11y.wrapped_adapter_active.clone(),
+            self.a11y.wrapped_adapter_needs_whole.clone(),
+        ));
     }
     fn a11y_tree_update(&self, tree_update: accesskit::TreeUpdate) {
+        let mut held_tree = self.a11y.tree.borrow_mut();
+        let held = held_tree.get_or_insert_with(|| Held::empty(&tree_update));
+        let changed = held.apply(tree_update);
         let wrapped_adapter_active = self.a11y.wrapped_adapter_active.load(Ordering::SeqCst);
-        let handed_on = wrapped_adapter_active.then(|| tree_update.clone());
-        let mut held = self.a11y.tree.borrow_mut();
-        match held.as_mut() {
-            Some(held) => held.apply(tree_update),
-            None => *held = Some(Held::new(tree_update)),
-        }
-        drop(held);
+        let handed_on = wrapped_adapter_active.then(|| {
+            let needs_whole = self
+                .a11y
+                .wrapped_adapter_needs_whole
+                .swap(false, Ordering::SeqCst);
+            match needs_whole {
+                true => held.whole(),
+                false => changed,
+            }
+        });
+        drop(held_tree);
         tell(&self.a11y.waiting_for_a_tree);
         if let Some(tree_update) = handed_on {
             self.inner.a11y_tree_update(tree_update);
@@ -891,5 +913,69 @@ impl PlatformWindow for A11yWindow {
     #[cfg(feature = "test-support")]
     fn render_to_image(&self, scene: &Scene) -> anyhow::Result<image::RgbaImage> {
         self.inner.render_to_image(scene)
+    }
+}
+
+#[cfg(test)]
+mod held_tests {
+    use super::*;
+    use accesskit::{Node, NodeId, Role, Tree, TreeUpdate};
+
+    fn update(nodes: Vec<(NodeId, Node)>) -> TreeUpdate {
+        TreeUpdate {
+            nodes,
+            tree: Some(Tree::new(NodeId(0))),
+            tree_id: accesskit::TreeId::ROOT,
+            focus: NodeId(0),
+        }
+    }
+
+    fn parent(children: &[u64]) -> Node {
+        let mut node = Node::new(Role::Group);
+        node.set_children(children.iter().copied().map(NodeId).collect::<Vec<_>>());
+        node
+    }
+
+    fn named(label: &str) -> Node {
+        let mut node = Node::new(Role::Label);
+        node.set_label(label);
+        node
+    }
+
+    fn ids(update: &TreeUpdate) -> Vec<u64> {
+        update.nodes.iter().map(|(id, _)| id.0).collect()
+    }
+
+    #[test]
+    fn a_frame_hands_on_only_the_nodes_it_changed() {
+        let first = update(vec![
+            (NodeId(0), parent(&[1, 2])),
+            (NodeId(1), named("one")),
+            (NodeId(2), named("two")),
+        ]);
+        let mut held = Held::empty(&first);
+        assert_eq!(ids(&held.apply(first)), vec![0, 1, 2]);
+        let second = update(vec![
+            (NodeId(0), parent(&[1, 2])),
+            (NodeId(1), named("one")),
+            (NodeId(2), named("deux")),
+        ]);
+        assert_eq!(ids(&held.apply(second)), vec![2]);
+        assert_eq!(ids(&held.whole()), vec![1, 2, 0]);
+    }
+
+    #[test]
+    fn a_child_its_parent_lets_go_leaves_the_held_tree() {
+        let first = update(vec![
+            (NodeId(0), parent(&[1, 2])),
+            (NodeId(1), named("one")),
+            (NodeId(2), named("two")),
+        ]);
+        let mut held = Held::empty(&first);
+        held.apply(first);
+        let second = update(vec![(NodeId(0), parent(&[1])), (NodeId(1), named("one"))]);
+        assert_eq!(ids(&held.apply(second)), vec![0]);
+        assert_eq!(ids(&held.whole()), vec![1, 0]);
+        assert!(!held.nodes.contains_key(&NodeId(2)));
     }
 }
