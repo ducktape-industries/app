@@ -8,7 +8,7 @@ change = ["opened", "updated"]
 channel = "ci"
 
 # The one CI of this repository: no test file names the live node, then format and lint, in three
-# jobs that run at once, and ducktape-host and ducktape-av compiled for macOS on a Mac runner. It runs no tests: the workspace's library tests still hold modules that
+# jobs that run at once, and ducktape-host and ducktape-av compiled for macOS and ducktape-phone for iOS on a Mac runner. It runs no tests: the workspace's library tests still hold modules that
 # bind sockets or drive real peers (noded-client net, voice-call, ...), and a test step comes back
 # only once what it selects is isolated unit tests. ducktape-web's cef lib is linted under
 # ducktape-host's web feature, which turns on the same features of it.
@@ -44,6 +44,7 @@ runs-on = ["mac-cargo"]
 timeout-minutes = 75
 steps = [
     "cargo check --locked -p ducktape-host -p ducktape-av",
+    "IPHONEOS_DEPLOYMENT_TARGET=15.0 cargo check --locked -p ducktape-phone --lib --target aarch64-apple-ios",
 ]
 
 [[jobs]]
