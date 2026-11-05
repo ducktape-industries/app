@@ -334,6 +334,7 @@ impl View {
         fresh.hosts = view.hosts.clone();
         fresh.min_width = view.min_width;
         fresh.width = view.width;
+        fresh.height = view.height;
         fresh.wire = view.wire.clone();
         fresh.code = Some(Box::new(view.clone()));
         fresh.deployed(view.hash);
@@ -732,6 +733,7 @@ impl View {
             hosts,
             min_width,
             width,
+            height,
             wire,
             code,
             hash,
@@ -815,7 +817,7 @@ impl View {
             (name.clone(), icon.clone(), *tint, description.clone());
         let group = group.clone();
         let (capabilities, hosts) = (capabilities.clone(), hosts.clone());
-        let (min_width, width, wire) = (*min_width, *width, wire.clone());
+        let (min_width, width, height, wire) = (*min_width, *width, *height, wire.clone());
         let (code, hash, notifier, recipient) = (code.clone(), *hash, *notifier, recipient.clone());
         let fanout = fanout.as_ref().map(|seat| seat.fanout());
         async move {
@@ -832,6 +834,7 @@ impl View {
             sibling.hosts = hosts;
             sibling.min_width = min_width;
             sibling.width = width;
+            sibling.height = height;
             sibling.wire = wire;
             sibling.code = code;
             sibling.hash = hash;
@@ -1021,6 +1024,7 @@ impl View {
         view.hosts = listing.hosts;
         view.min_width = listing.min_width;
         view.width = listing.width;
+        view.height = listing.height;
         view.wire = listing.wire;
         super::web::seen(program, &view.capabilities);
         super::opens::seen(program, view_wire::manifest::read_opens(bytes));
@@ -1125,6 +1129,7 @@ impl View {
             hosts: Vec::new(),
             min_width: 0,
             width: None,
+            height: None,
             // the manifest's, once `load` reads it
             wire: wire::WIRE_LEVEL.to_string(),
             code: None,
@@ -1348,6 +1353,7 @@ fn view_code(
         description: listing.description,
         min_width: listing.min_width,
         width: listing.width,
+        height: listing.height,
         capabilities: listing.capabilities,
         hosts: listing.hosts,
         wire: listing.wire,

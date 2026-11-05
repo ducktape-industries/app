@@ -264,16 +264,18 @@ impl WindowRoot {
     }
 
     fn another_window(&self, window: &gpui_kit::Window, cx: &mut Context<Self>) {
+        let desk = self.desk.read(cx).get();
+        let focused = desk
+            .panes
+            .get(desk.focused)
+            .filter(|pane| pane.program != layout::EMPTY)
+            .map(|pane| (pane.program, pane.instance));
+        let program = focused.map(|(program, _)| program);
         let at = super::windows::cascade(
             window.bounds(),
             window.display(cx).map(|display| display.bounds()),
+            super::windows::popout_extent(program, focused.map(|(_, instance)| instance)),
         );
-        let desk = self.desk.read(cx).get();
-        let program = desk
-            .panes
-            .get(desk.focused)
-            .map(|pane| pane.program)
-            .filter(|program| *program != layout::EMPTY);
         let windows = self.app.windows.clone();
         cx.defer(move |cx| {
             windows.update(cx, |windows, cx| match program {

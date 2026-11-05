@@ -302,6 +302,7 @@ pub struct Listing {
     pub description: String,
     pub min_width: u32,
     pub width: Option<u32>,
+    pub height: Option<u32>,
     pub capabilities: Vec<Capability>,
     pub hosts: Vec<String>,
     pub wire: String,
@@ -318,6 +319,7 @@ fn manifest_of(bytes: &[u8]) -> Listing {
             description: manifest.description,
             min_width: manifest.min_width,
             width: manifest.width,
+            height: view_wire::manifest::read_height(bytes),
             capabilities: manifest.capabilities,
             hosts: view_wire::manifest::read_hosts(bytes),
             group: view_wire::manifest::read_group(bytes),
@@ -342,6 +344,7 @@ pub fn listing(program: &str) -> Option<Listing> {
                 description: $held.description.clone(),
                 min_width: $held.min_width,
                 width: $held.width,
+                height: $held.height,
                 capabilities: $held.capabilities.clone(),
                 hosts: $held.hosts.clone(),
                 wire: $held.wire.clone(),
@@ -442,21 +445,33 @@ pub fn min_width(program: &str, instance: Option<u64>) -> Option<f32> {
         })
 }
 
-/// The width, in px, a desk window holding `program`'s view opens at, once
-/// one of its seats holds it drawn or compiled; `None` while it loads,
-/// failed, has none, or its manifest leaves it to the app's share.
-pub fn width(program: &str, instance: Option<u64>) -> Option<f32> {
+fn window_size(program: &str, instance: Option<u64>) -> (Option<f32>, Option<f32>) {
     let network = seating(program, instance);
     let registry = lock(&network.seats);
-    registry
+    let said = registry
         .iter()
         .filter(|((name, _), _)| *name == program)
         .find_map(|(_, seat)| match &lock(seat).slot {
-            Slot::Ready(view) => view.width,
-            Slot::Compiled(view) => view.width,
+            Slot::Ready(view) => Some((view.width, view.height)),
+            Slot::Compiled(view) => Some((view.width, view.height)),
+            Slot::Listed(listing) | Slot::Compiling(listing) => {
+                Some((listing.width, listing.height))
+            }
             _ => None,
-        })
-        .map(|width| width as f32)
+        });
+    let (width, height) = said.unwrap_or_default();
+    (
+        width.map(|width| width as f32),
+        height.map(|height| height as f32),
+    )
+}
+
+pub fn width(program: &str, instance: Option<u64>) -> Option<f32> {
+    window_size(program, instance).0
+}
+
+pub fn height(program: &str, instance: Option<u64>) -> Option<f32> {
+    window_size(program, instance).1
 }
 
 fn seating(program: &str, instance: Option<u64>) -> Arc<Network> {
@@ -599,6 +614,17 @@ pub fn seat_grouped_for_test(program: &'static str, name: &str, group: &str) {
     let listing = Box::new(Listing {
         name: name.into(),
         group: Some(group.into()),
+        ..Default::default()
+    });
+    seat_slot_for_test(program, Slot::Listed(listing));
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn seat_sized_for_test(program: &'static str, width: Option<u32>, height: Option<u32>) {
+    let listing = Box::new(Listing {
+        name: program.into(),
+        width,
+        height,
         ..Default::default()
     });
     seat_slot_for_test(program, Slot::Listed(listing));

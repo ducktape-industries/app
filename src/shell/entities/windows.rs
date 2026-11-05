@@ -130,6 +130,7 @@ pub(crate) struct Windows {
 /// view is laid out down to.
 struct Floated {
     program: &'static str,
+    instance: u64,
     min_width: f32,
     /// Keeps where the window is, for the next float (`watch_float`);
     /// it goes with the float.
@@ -745,9 +746,8 @@ impl Windows {
             WindowKind::Console if launcher => {
                 size(px(layers::LAUNCHER_SIZE.0), px(layers::LAUNCHER_SIZE.1))
             }
-            WindowKind::Console | WindowKind::View { .. } => {
-                size(px(windows::WINDOW_SIZE.0), px(windows::WINDOW_SIZE.1))
-            }
+            WindowKind::Console => size(px(windows::WINDOW_SIZE.0), px(windows::WINDOW_SIZE.1)),
+            WindowKind::View { program } => windows::popout_extent(Some(program), None),
             WindowKind::Dialog(overlay) => {
                 let (wide, tall) = layers::dialog_size(overlay);
                 size(px(wide), px(tall))
@@ -1475,6 +1475,7 @@ impl Windows {
         let min_width = f32::from(min.width);
         let floated = Floated {
             program,
+            instance,
             min_width,
             moves: None,
         };
@@ -1532,14 +1533,20 @@ impl Windows {
     }
 
     fn stays_out(&mut self, key: WindowKey, cx: &mut Context<Self>) {
-        self.floats.remove(&key);
+        let floated = self
+            .floats
+            .remove(&key)
+            .map(|floated| (floated.program, floated.instance));
+        let extent = windows::popout_extent(
+            floated.map(|(program, _)| program),
+            floated.map(|(_, instance)| instance),
+        );
         if self.on_top.contains(&key) {
             self.set_on_top(key, false, cx);
         }
         if let Some(handle) = self.handles.get(&key).copied() {
             cx.defer(move |cx| {
                 let _ = handle.update(cx, |_, window, cx| {
-                    let extent = size(px(windows::WINDOW_SIZE.0), px(windows::WINDOW_SIZE.1));
                     let to = Bounds::new(window.bounds().origin, extent);
                     if let Err(error) = windows::set_bounds(window, to, cx) {
                         tracing::warn!(target: "ducktape::app", reason = "set_bounds_failed", %error, "a float stayed at its size as it became a pop-out");

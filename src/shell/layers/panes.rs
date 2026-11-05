@@ -29,9 +29,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashMap;
 
-pub(in crate::shell) const TITLE: f32 = 32.;
+pub(in crate::shell) use layout::{BORDER, TITLE};
 pub(in crate::shell) const FILL_STRIP: f32 = 36.;
-pub(in crate::shell) const BORDER: f32 = 1.;
 
 pub(in crate::shell) fn view_body(
     on_desk: bool,

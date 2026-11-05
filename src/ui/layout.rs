@@ -13,6 +13,8 @@ pub(crate) const KEEP: f32 = 96.;
 const CASCADE: f32 = 28.;
 const NEW_WINDOW_DESK_SHARE: (f32, f32) = (0.6, 0.7);
 pub(crate) const INSET: f32 = 12.;
+pub(crate) const TITLE: f32 = 32.;
+pub(crate) const BORDER: f32 = 1.;
 pub(crate) use crate::render::GRAB;
 
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -120,7 +122,14 @@ impl Pane {
         let view = self
             .is_view()
             .then(|| crate::runtime::width(self.program, Some(self.instance)));
-        view.flatten().map(|width| width + 2.)
+        view.flatten().map(|width| width + 2. * BORDER)
+    }
+
+    pub(crate) fn height(&self) -> Option<f32> {
+        let view = self
+            .is_view()
+            .then(|| crate::runtime::height(self.program, Some(self.instance)));
+        view.flatten().map(|height| height + 2. * BORDER + TITLE)
     }
 }
 
@@ -459,12 +468,16 @@ impl Layout {
                 .max_by_key(|pane| pane.z)
                 .and_then(|pane| pane.frame);
             let pane = &self.panes[index];
-            let w = (desk.0 * NEW_WINDOW_DESK_SHARE.0)
-                .round()
-                .max(pane.width().unwrap_or(0.))
+            let w = pane
+                .width()
+                .unwrap_or((desk.0 * NEW_WINDOW_DESK_SHARE.0).round())
                 .max(pane.min_width())
                 .min(desk.0.max(MIN_WIDTH));
-            let h = (desk.1 * NEW_WINDOW_DESK_SHARE.1).round().max(MIN_HEIGHT);
+            let h = pane
+                .height()
+                .unwrap_or((desk.1 * NEW_WINDOW_DESK_SHARE.1).round())
+                .max(MIN_HEIGHT)
+                .min(desk.1.max(MIN_HEIGHT));
             let frame = match beneath {
                 None => Frame {
                     x: ((desk.0 - w) / 2.).round(),
@@ -488,15 +501,20 @@ impl Layout {
             let Some(mut frame) = pane.frame else {
                 continue;
             };
-            if !pane.by_hand
-                && let Some(width) = pane.width()
-            {
-                let w = width.min(desk.0.max(MIN_WIDTH));
-                if w > frame.w {
-                    let x = frame.x - ((w - frame.w) / 2.).round();
-                    frame.x = x.min(desk.0 - w).max(0.);
-                    frame.w = w;
-                }
+            let sized_by_its_view = !pane.by_hand;
+            let width = pane.width().filter(|_| sized_by_its_view);
+            if let Some(width) = width {
+                let w = width.max(pane.min_width()).min(desk.0.max(MIN_WIDTH));
+                let x = frame.x + ((frame.w - w) / 2.).round();
+                frame.x = x.min(desk.0 - w).max(0.);
+                frame.w = w;
+            }
+            let height = pane.height().filter(|_| sized_by_its_view);
+            if let Some(height) = height {
+                let h = height.max(MIN_HEIGHT).min(desk.1.max(MIN_HEIGHT));
+                let y = frame.y + ((frame.h - h) / 2.).round();
+                frame.y = y.min(desk.1 - h).max(0.);
+                frame.h = h;
             }
             pane.frame = Some(frame.clamped(desk, pane.min_width()));
         }

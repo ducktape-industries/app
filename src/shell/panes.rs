@@ -62,6 +62,10 @@ impl WindowRoot {
                         pane.map_or(super::windows::POPOUT_MIN, |pane| {
                             super::windows::popout_min(pane.program, Some(pane.instance))
                         }),
+                        super::windows::popout_extent(
+                            pane.map(|pane| pane.program),
+                            pane.map(|pane| pane.instance),
+                        ),
                     ))
                 });
                 windows.update(cx, |windows, cx| {

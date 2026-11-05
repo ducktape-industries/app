@@ -25,6 +25,22 @@ pub(in crate::shell) fn popout_min(program: &str, instance: Option<u64>) -> f32 
         .map_or(POPOUT_MIN, |min_width| min_width.max(POPOUT_MIN))
 }
 
+pub(in crate::shell) fn popout_extent(
+    program: Option<&str>,
+    instance: Option<u64>,
+) -> Size<Pixels> {
+    let Some(program) = program else {
+        return size(px(WINDOW_SIZE.0), px(WINDOW_SIZE.1));
+    };
+    let width = crate::runtime::width(program, instance).unwrap_or(WINDOW_SIZE.0);
+    let height = crate::runtime::height(program, instance)
+        .map_or(WINDOW_SIZE.1, |height| height + layout::TITLE);
+    size(
+        px(width.max(popout_min(program, instance))),
+        px(height.max(POPOUT_MIN)),
+    )
+}
+
 pub(in crate::shell) fn popout_size(program: &str, instance: u64) -> Size<Pixels> {
     size(px(popout_min(program, Some(instance))), px(POPOUT_MIN))
 }
@@ -48,8 +64,8 @@ pub(in crate::shell) fn min_size(kind: super::WindowKind) -> Size<Pixels> {
 pub(in crate::shell) fn cascade(
     source: Bounds<Pixels>,
     display: Option<Bounds<Pixels>>,
+    extent: Size<Pixels>,
 ) -> Bounds<Pixels> {
-    let extent = size(px(WINDOW_SIZE.0), px(WINDOW_SIZE.1));
     let origin = point(source.origin.x + px(CASCADE), source.origin.y + px(CASCADE));
     inside(origin, extent, display)
 }
@@ -88,9 +104,10 @@ pub(in crate::shell) fn unseated(
     frame: Option<layout::Frame>,
     display: Option<Bounds<Pixels>>,
     min_w: f32,
+    opening: Size<Pixels>,
 ) -> Bounds<Pixels> {
     let Some(frame) = frame else {
-        return cascade(source, display);
+        return cascade(source, display, opening);
     };
     let extent = size(px(frame.w.max(min_w)), px(frame.h.max(POPOUT_MIN)));
     let origin = point(
@@ -104,10 +121,14 @@ pub(in crate::shell) fn unseated(
 /// off an edge, and never past its top-left corner.
 fn inside(
     mut origin: Point<Pixels>,
-    extent: Size<Pixels>,
+    mut extent: Size<Pixels>,
     display: Option<Bounds<Pixels>>,
 ) -> Bounds<Pixels> {
     if let Some(display) = display {
+        extent = size(
+            extent.width.min(display.size.width),
+            extent.height.min(display.size.height),
+        );
         let right = display.origin.x + display.size.width - extent.width;
         let bottom = display.origin.y + display.size.height - extent.height;
         origin.x = origin.x.min(right).max(display.origin.x);
@@ -896,6 +917,7 @@ mod tests {
             Some(seat),
             Some(display),
             POPOUT_MIN,
+            popout_extent(None, None),
         );
         assert_eq!(at, frame(300., 100. + bar.top + 50., 900., 600.));
         assert!(
@@ -910,6 +932,7 @@ mod tests {
             Some(seat),
             Some(display),
             POPOUT_MIN,
+            popout_extent(None, None),
         );
         assert_eq!(at, frame(200. + side.left + 100., 150., 900., 600.));
         // no narrower than its view: a 500 px frame of a view laid out from 680
@@ -920,6 +943,7 @@ mod tests {
             Some(narrow),
             Some(display),
             680.,
+            popout_extent(None, None),
         );
         assert_eq!(at.size.width, px(680.));
     }
@@ -949,11 +973,27 @@ mod tests {
             (frame(0., 0., 1024., 700.), small, (0., 0.)),
         ] {
             assert_eq!(
-                cascade(source, Some(on)).origin,
+                cascade(source, Some(on), popout_extent(None, None)).origin,
                 point(px(at.0), px(at.1)),
                 "{source:?} on {on:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_popout_opens_at_its_views_size_clipped_to_the_display() {
+        let share = size(px(WINDOW_SIZE.0), px(WINDOW_SIZE.1));
+        assert_eq!(popout_extent(None, None), share);
+        assert_eq!(popout_extent(Some("popout-unsized-view"), None), share);
+        crate::runtime::seat_sized_for_test("popout-phone-view", Some(420), Some(780));
+        let phone = popout_extent(Some("popout-phone-view"), None);
+        assert_eq!(phone, size(px(POPOUT_MIN), px(780. + layout::TITLE)));
+        crate::runtime::seat_sized_for_test("popout-tall-view", None, Some(900));
+        let tall = popout_extent(Some("popout-tall-view"), None);
+        assert_eq!(tall, size(px(WINDOW_SIZE.0), px(900. + layout::TITLE)));
+        let small = frame(0., 0., 1024., 700.);
+        let at = cascade(small, Some(small), phone);
+        assert_eq!(at, frame(32., 0., POPOUT_MIN, 700.));
     }
 
     /// Keep on Top on X11 is EWMH's state request to the window manager:

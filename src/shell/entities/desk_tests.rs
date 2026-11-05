@@ -97,6 +97,56 @@ fn a_window_widens_to_its_view_once_the_view_is_seated(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
+fn a_window_opens_at_the_size_its_view_says_clipped_to_the_desk(cx: &mut TestAppContext) {
+    for (program, seated_first, desk_size, said, opened) in [
+        (
+            "sized-phone-view",
+            true,
+            (1600., 1000.),
+            (Some(420), Some(780)),
+            [589., 93., 422., 814.],
+        ),
+        (
+            "sized-late-phone-view",
+            false,
+            (1600., 1000.),
+            (Some(420), Some(780)),
+            [589., 93., 422., 814.],
+        ),
+        (
+            "sized-clipped-view",
+            true,
+            (800., 600.),
+            (Some(420), Some(780)),
+            [189., 0., 422., 600.],
+        ),
+        (
+            "sized-wide-view",
+            true,
+            (2560., 1400.),
+            (Some(1200), None),
+            [679., 210., 1202., 980.],
+        ),
+    ] {
+        let seat = || crate::runtime::seat_sized_for_test(program, said.0, said.1);
+        if seated_first {
+            seat();
+        }
+        let desk = cx.new(|_| Desk::new(Layout::default()));
+        desk.update(cx, |desk, cx| {
+            desk.resize(desk_size, cx);
+            desk.seed(program, cx);
+        });
+        if !seated_first {
+            seat();
+        }
+        desk.update(cx, |desk, cx| desk.settle(cx));
+        let frame = layout(&desk, cx).panes[0].frame.unwrap();
+        assert_eq!([frame.x, frame.y, frame.w, frame.h], opened, "{program}");
+    }
+}
+
+#[gpui_kit::test]
 fn a_cleared_desk_keeps_its_measure_and_seeds_again(cx: &mut TestAppContext) {
     let desk = desk(cx);
     desk.update(cx, |desk, cx| desk.clear(cx));

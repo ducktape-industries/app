@@ -798,6 +798,7 @@ fn an_old_manifest_naming_targets_still_loads() {
             description: "From before.".into(),
             min_width: 480,
             width: None,
+            height: None,
             capabilities: vec![methods::Capability::Op, methods::Capability::Program],
             hosts: Vec::new(),
             wire: "0123abcd".into(),
