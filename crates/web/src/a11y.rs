@@ -294,7 +294,8 @@ impl PageTree {
                 .or_default()
                 .apply(update);
         }
-        if let Some(tree) = self.trees.get_mut(&change.ax_tree_id) {
+        let changed_tree = self.trees.get_mut(&change.ax_tree_id).filter(|_| changed);
+        if let Some(tree) = changed_tree {
             tree.prune();
         }
         self.count(changed)
