@@ -264,7 +264,10 @@ wrap_render_handler! {
         }
 
         fn on_scroll_offset_changed(&self, _browser: Option<&mut Browser>, x: f64, y: f64) {
-            self.shared.a11y.tree.borrow_mut().scrolled(x, y);
+            let scrolled = self.shared.a11y.tree.borrow_mut().scrolled(x, y);
+            if scrolled {
+                self.shared.dirty.set(true);
+            }
         }
 
         fn view_rect(&self, _browser: Option<&mut Browser>, rect: Option<&mut Rect>) {

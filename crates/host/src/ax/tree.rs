@@ -5,7 +5,7 @@
 //! gives each node its stable id. The rest are the shapes of answers:
 //! [`compact`], [`offers`], [`delta`], [`nearest`].
 use super::*;
-use gpui_kit::accesskit::{HasPopup, Invalid, Live, Orientation};
+use gpui_kit::accesskit::{Affine, HasPopup, Invalid, Live, Orientation, Rect};
 
 pub(super) const ACTIONS: [(Action, &str); 9] = [
     (Action::Click, "press"),
@@ -144,6 +144,14 @@ impl Properties {
     }
 }
 
+fn in_window(node: &gpui_kit::accesskit::Node, inherited: Affine) -> (Affine, Option<Rect>) {
+    let transform = node.transform().map_or(inherited, |own| inherited * *own);
+    let rect = node
+        .bounds()
+        .map(|rect| transform.transform_rect_bbox(rect));
+    (transform, rect)
+}
+
 /// The visible nodes of `window`'s last tree, in tree order; empty before
 /// the window has built one. An active modal returns only its reachable
 /// subtree, matching what the door promises a screen reader can reach.
@@ -167,7 +175,15 @@ pub fn snapshot(
     let mut out: Vec<AxNode> = Vec::new();
     let mut paths: Vec<(String, Vec<String>)> = Vec::new();
     let mut parents: Vec<Option<usize>> = Vec::new();
-    type Frame = (NodeId, String, String, Vec<String>, Option<usize>, String);
+    type Frame = (
+        NodeId,
+        String,
+        String,
+        Vec<String>,
+        Option<usize>,
+        String,
+        Affine,
+    );
     let mut stack: Vec<Frame> = Vec::new();
     let root = update.tree.as_ref().map_or(NodeId(0), |tree| tree.root);
     let push_children = |stack: &mut Vec<Frame>,
@@ -175,7 +191,8 @@ pub fn snapshot(
                          prefix: &str,
                          scope: &str,
                          path: &[String],
-                         parent: Option<usize>| {
+                         parent: Option<usize>,
+                         transform: Affine| {
         let Some(node) = nodes.get(&id) else { return };
         let mut seen: HashMap<Role, usize> = HashMap::new();
         let segments: Vec<String> = node
@@ -203,6 +220,7 @@ pub fn snapshot(
                 path.to_vec(),
                 parent,
                 segment,
+                transform,
             ));
         }
     };
@@ -220,10 +238,19 @@ pub fn snapshot(
             Vec::new(),
             None,
             String::new(),
+            Affine::IDENTITY,
         )),
-        None => push_children(&mut stack, root, &format!("{name}:"), name, &[], None),
+        None => push_children(
+            &mut stack,
+            root,
+            &format!("{name}:"),
+            name,
+            &[],
+            None,
+            Affine::IDENTITY,
+        ),
     }
-    while let Some((id, prefix, scope, mut path, parent, segment)) = stack.pop() {
+    while let Some((id, prefix, scope, mut path, parent, segment, inherited)) = stack.pop() {
         let Some(node) = nodes.get(&id) else { continue };
         if node.is_hidden() {
             continue;
@@ -249,7 +276,7 @@ pub fn snapshot(
                 (prefix, scope, path)
             }
         };
-        let rect = node.bounds();
+        let (transform, rect) = in_window(node, inherited);
         let shown = rect.is_none_or(|r| {
             r.width() > 0.
                 && r.height() > 0.
@@ -259,7 +286,7 @@ pub fn snapshot(
                 && r.y0 < height
         });
         let ancestor = if shown { Some(out.len()) } else { parent };
-        push_children(&mut stack, id, &prefix, &scope, &path, ancestor);
+        push_children(&mut stack, id, &prefix, &scope, &path, ancestor, transform);
         if !shown {
             continue;
         }
@@ -549,4 +576,20 @@ pub(super) fn nearest(id: &str, nodes: &[AxNode]) -> Vec<String> {
         .take(5)
         .map(|(_, node)| node.id.clone())
         .collect()
+}
+
+#[cfg(test)]
+mod in_window_tests {
+    use super::*;
+
+    #[test]
+    fn a_node_is_placed_by_every_transform_above_it() {
+        let mut root = gpui_kit::accesskit::Node::new(Role::Group);
+        root.set_transform(Affine::translate((100., -300.)));
+        let mut link = gpui_kit::accesskit::Node::new(Role::Link);
+        link.set_bounds(Rect::new(10., 900., 50., 920.));
+        let (onto_page, _) = in_window(&root, Affine::IDENTITY);
+        let (_, placed) = in_window(&link, onto_page);
+        assert_eq!(placed, Some(Rect::new(110., 600., 150., 620.)));
+    }
 }

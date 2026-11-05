@@ -1,25 +1,15 @@
-//! The page's own accessibility tree, under the page's node in the app's.
-//!
-//! While the app's accessibility is active (an assistive tool is attached),
-//! Chromium builds the page's tree ([`Accessibility::follow`]) and sends it as
-//! serialized `AXTreeUpdate`s, a CEF value this file reads as JSON. A
-//! [`PageTree`] keeps it, CEF-free: one tree per document (the page's, and
-//! an iframe's own), changed node by node as Chromium's own applier changes
-//! it. [`PageTree::build`] hands it to gpui as the synthetic children of
-//! the page's node: roles, names, values and states as Chromium has them,
-//! bounds in window pixels, the page's focus as that node's active
-//! descendant (accesskit's adapters report it as the focused node), and a
-//! reader's Click on a node with a default action as a click at its centre.
-//! The rest of a reader's actions are not offered: CEF's browser host has
-//! no call that performs an accessibility action.
+//! The page's own accessibility tree, as Chromium sends it while an assistive tool is
+//! attached: kept per document, built into accesskit nodes once per change, and given to
+//! gpui each frame as the page node's synthetic children, set in the window by the root.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use gpui_kit::accesskit::{self, Action, NodeId, Role, Toggled};
+use gpui_kit::accesskit::{self, Action, Affine, NodeId, Role, Toggled};
 use gpui_kit::{A11ySubtreeBuilder, FocusHandle, Window};
 use serde::Deserialize;
+use serde::de::{IntoDeserializer, value::StrDeserializer};
 
 use crate::page::Shared;
 
@@ -29,6 +19,7 @@ use crate::page::Shared;
 pub(crate) struct Accessibility {
     pub(crate) tree: RefCell<PageTree>,
     on: Cell<bool>,
+    built: RefCell<Option<Built>>,
     /// Each node a reader may Click and the page point it clicks, as the
     /// last build made them.
     clicks: RefCell<Vec<(NodeId, (f64, f64))>>,
@@ -47,17 +38,27 @@ impl Accessibility {
         self.on.set(active);
         if !active {
             self.tree.replace(PageTree::default());
+            self.built.replace(None);
         }
     }
 }
 
-/// The page's tree as the synthetic children of the page's node (`tree`'s
-/// parent); a click lands at `shared`'s scale.
-// ponytail: every frame the page draws rebuilds every node (gpui builds its
-// own the same way); keep the built nodes per tree change if a long page
-// shows in frame times while a reader is attached
 pub(crate) fn children(shared: &Shared, tree: &mut A11ySubtreeBuilder) {
-    let clicks = shared.a11y.tree.borrow().build(tree, shared.density().told);
+    let page = shared.a11y.tree.borrow();
+    let parent = tree.synthetic_node_id(());
+    let mut built = shared.a11y.built.borrow_mut();
+    let is_current = built
+        .as_ref()
+        .is_some_and(|built| built.is_of(&page, parent));
+    if !is_current {
+        let id = |document: &str, node: i32| tree.synthetic_node_id((document, node));
+        *built = Some(page.build(parent, &id));
+    }
+    let piece = tree.parent_node().bounds();
+    let clicks = match (built.as_ref(), piece) {
+        (Some(built), Some(piece)) => built.push(tree, piece, page.scroll, shared.density().told),
+        _ => Vec::new(),
+    };
     shared.a11y.clicks.replace(clicks);
 }
 
@@ -118,7 +119,7 @@ struct TreeData {
 
 /// One node as Chromium serializes it (`AXNodeData`), with the attributes
 /// this file reads; its location is relative to its offset container's.
-#[derive(Clone, Deserialize)]
+#[derive(Clone, PartialEq, Deserialize)]
 struct Data {
     id: i32,
     role: String,
@@ -140,7 +141,7 @@ impl Data {
     }
 }
 
-#[derive(Clone, Default, Deserialize)]
+#[derive(Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Attributes {
     name: Option<String>,
@@ -159,7 +160,7 @@ struct Attributes {
     child_tree_id: Option<String>,
 }
 
-#[derive(Clone, Copy, Default, Deserialize)]
+#[derive(Clone, Copy, Default, PartialEq, Deserialize)]
 struct Location {
     x: f64,
     y: f64,
@@ -192,26 +193,42 @@ struct Tree {
 }
 
 impl Tree {
-    fn apply(&mut self, update: Update) {
-        match update.node_id_to_clear {
-            0 => {}
-            clear if clear == self.root => self.nodes.clear(),
-            clear => {
-                if let Some(node) = self.nodes.get_mut(&clear) {
-                    node.child_ids.clear();
-                }
+    fn apply(&mut self, update: Update) -> bool {
+        let mut changed = false;
+        let cleared = match update.node_id_to_clear {
+            0 => None,
+            clear if clear == self.root => {
+                changed |= !self.nodes.is_empty();
+                self.nodes.clear();
+                None
             }
-        }
+            clear => Some(clear),
+        };
         if update.root_id != 0 {
+            changed |= self.root != update.root_id;
             self.root = update.root_id;
         }
         if let Some(data) = update.tree_data {
+            let is_same_focus = self.focus == data.focus_id;
+            let is_same_focused_tree = self.focused_tree == data.focused_tree_id;
+            changed |= !(is_same_focus && is_same_focused_tree);
             self.focus = data.focus_id;
             self.focused_tree = data.focused_tree_id;
         }
+        let mut cleared_is_resent = false;
         for node in update.nodes {
+            cleared_is_resent |= cleared == Some(node.id);
+            changed |= self.nodes.get(&node.id) != Some(&node);
             self.nodes.insert(node.id, node);
         }
+        let cleared_kept = cleared
+            .filter(|_| !cleared_is_resent)
+            .and_then(|clear| self.nodes.get_mut(&clear));
+        if let Some(node) = cleared_kept {
+            changed |= !node.child_ids.is_empty();
+            node.child_ids.clear();
+        }
+        changed
     }
 
     /// Drops every node the root no longer reaches.
@@ -239,14 +256,16 @@ pub(crate) struct PageTree {
     /// updates on as an empty location change, so it comes from the render
     /// handler's `on_scroll_offset_changed`.
     scroll: (f64, f64),
+    changes_applied: u64,
 }
 
 impl PageTree {
     /// Chromium's `OnAccessibilityTreeChange`, as JSON.
-    pub(crate) fn changed(&mut self, json: &str) {
+    pub(crate) fn changed(&mut self, json: &str) -> bool {
         let Ok(change) = serde_json::from_str::<TreeChange>(json) else {
-            return;
+            return false;
         };
+        let mut changed = false;
         for update in change.updates {
             let top = update
                 .tree_data
@@ -256,11 +275,13 @@ impl PageTree {
             if top && self.top.as_ref() != Some(&change.ax_tree_id) {
                 self.trees.clear();
                 self.top = Some(change.ax_tree_id.clone());
+                changed = true;
             }
             // ponytail: an iframe's tree stays until the next top document,
             // even once its iframe is gone; prune by `childTreeId` if pages
             // that churn iframes grow it
-            self.trees
+            changed |= self
+                .trees
                 .entry(change.ax_tree_id.clone())
                 .or_default()
                 .apply(update);
@@ -268,119 +289,168 @@ impl PageTree {
         if let Some(tree) = self.trees.get_mut(&change.ax_tree_id) {
             tree.prune();
         }
+        self.count(changed)
     }
 
     /// Chromium's `OnAccessibilityLocationChange`, as JSON.
-    pub(crate) fn moved(&mut self, json: &str) {
+    pub(crate) fn moved(&mut self, json: &str) -> bool {
         let Ok(moves) = serde_json::from_str::<Vec<Moved>>(json) else {
-            return;
+            return false;
         };
+        let mut changed = false;
         for moved in moves {
             let node = self
                 .trees
                 .get_mut(&moved.ax_tree_id)
                 .and_then(|tree| tree.nodes.get_mut(&moved.id));
             if let Some(node) = node {
-                node.location = moved.new_location.bounds;
-                node.offset_container_id = moved.new_location.offset_container_id;
+                let held = (node.location, node.offset_container_id);
+                let told = (
+                    moved.new_location.bounds,
+                    moved.new_location.offset_container_id,
+                );
+                changed |= held != told;
+                (node.location, node.offset_container_id) = told;
             }
         }
+        self.count(changed)
     }
 
     /// The top document scrolled to `x`, `y`.
-    pub(crate) fn scrolled(&mut self, x: f64, y: f64) {
+    pub(crate) fn scrolled(&mut self, x: f64, y: f64) -> bool {
+        let is_new_scroll = self.scroll != (x, y);
         self.scroll = (x, y);
+        is_new_scroll
     }
 
-    /// Pushes the page's nodes as `tree`'s synthetic children: the top
-    /// document's root becomes the parent's only child, and the page's
-    /// focus its active descendant. Chromium's places and scroll offsets are
-    /// device pixels, as the window's are; a page point (a click) is
-    /// `scale` of them. Returns each node a reader may Click, with the page
-    /// point it clicks.
-    pub(crate) fn build(
-        &self,
-        tree: &mut A11ySubtreeBuilder,
-        scale: f32,
-    ) -> Vec<(NodeId, (f64, f64))> {
-        let Some(top) = self.top.as_deref() else {
-            return Vec::new();
-        };
-        let Some(piece) = tree.parent_node().bounds() else {
-            return Vec::new();
-        };
+    fn build(&self, parent: NodeId, id: &dyn Fn(&str, i32) -> NodeId) -> Built {
         let mut build = Build {
             page: self,
-            piece,
-            scale: f64::from(scale),
+            id,
             nodes: Vec::new(),
             seen: HashSet::new(),
-            clicks: Vec::new(),
         };
-        let roots = self
-            .trees
-            .get(top)
-            .map(|document| build.node(tree, top, document.root, (0., 0.)))
+        let top = self
+            .top
+            .as_deref()
+            .and_then(|top| self.trees.get_key_value(top))
+            .map(|(top, document)| (top.as_str(), document));
+        let roots = top
+            .map(|(top, document)| build.node(top, document.root, (0., 0.)))
             .unwrap_or_default();
-        let focus = self.trees.get(top).map(|document| {
+        let focus = top.map(|(top, document)| {
             let held = document.focused_tree.as_deref().unwrap_or(top);
             let focus = self.trees.get(held).map_or(0, |held| held.focus);
-            id(tree, held, focus)
+            id(held, focus)
         });
-        // the focus is named only on a node in the tree, not on one that
-        // was left out (ignored, invisible)
-        let focus = focus.filter(|focus| build.nodes.iter().any(|(id, _)| id == focus));
-        for (id, node) in build.nodes {
-            tree.push_child(id, node);
+        let focus = focus.filter(|focus| build.nodes.iter().any(|built| built.id == *focus));
+        for built in &mut build.nodes {
+            built.root = roots.contains(&built.id);
         }
-        // `push_child` lists every node under the page's node; only the
-        // root is its child
-        let parent = tree.parent_node();
-        parent.set_children(roots);
-        if let Some(focus) = focus {
-            parent.set_active_descendant(focus);
+        Built {
+            changes_applied: self.changes_applied,
+            parent,
+            nodes: build.nodes,
+            roots,
+            focus,
         }
-        build.clicks
+    }
+
+    fn count(&mut self, changed: bool) -> bool {
+        self.changes_applied += u64::from(changed);
+        changed
     }
 }
 
-/// The id of node `node` of document `tree` under the page's node.
-fn id(builder: &A11ySubtreeBuilder, tree: &str, node: i32) -> NodeId {
-    builder.synthetic_node_id((tree, node))
+/// The page's nodes as one change of its tree made them, placed on the page unscrolled.
+struct Built {
+    changes_applied: u64,
+    parent: NodeId,
+    nodes: Vec<BuiltNode>,
+    roots: Vec<NodeId>,
+    focus: Option<NodeId>,
+}
+
+/// One built node, with the unscrolled page place a reader's Click on it clicks.
+struct BuiltNode {
+    id: NodeId,
+    node: accesskit::Node,
+    root: bool,
+    viewport: Option<accesskit::Rect>,
+    centre: Option<(f64, f64)>,
+}
+
+impl Built {
+    fn is_of(&self, page: &PageTree, parent: NodeId) -> bool {
+        let is_same_change = self.changes_applied == page.changes_applied;
+        is_same_change && self.parent == parent
+    }
+
+    fn push(
+        &self,
+        tree: &mut A11ySubtreeBuilder,
+        piece: accesskit::Rect,
+        scroll: (f64, f64),
+        scale: f32,
+    ) -> Vec<(NodeId, (f64, f64))> {
+        let scale = f64::from(scale);
+        let onto_page = Affine::new([1., 0., 0., 1., piece.x0 - scroll.0, piece.y0 - scroll.1]);
+        let mut clicks = Vec::new();
+        for built in &self.nodes {
+            let mut node = built.node.clone();
+            if built.root {
+                node.set_transform(onto_page);
+            }
+            if let Some(viewport) = built.viewport {
+                node.set_bounds(accesskit::Rect {
+                    x0: viewport.x0 + scroll.0,
+                    y0: viewport.y0 + scroll.1,
+                    x1: viewport.x1 + scroll.0,
+                    y1: viewport.y1 + scroll.1,
+                });
+            }
+            let at = built.centre.map(|(x, y)| (x - scroll.0, y - scroll.1));
+            if let Some(at) = at.filter(|&at| shows(piece, at)) {
+                node.add_action(Action::Click);
+                clicks.push((built.id, (at.0 / scale, at.1 / scale)));
+            }
+            tree.push_child(built.id, node);
+        }
+        let parent = tree.parent_node();
+        parent.set_children(self.roots.clone());
+        if let Some(focus) = self.focus {
+            parent.set_active_descendant(focus);
+        }
+        clicks
+    }
 }
 
 /// One build of a page's nodes.
 struct Build<'a> {
     page: &'a PageTree,
-    /// The page's node, in window pixels.
-    piece: accesskit::Rect,
-    /// Window pixels per page point.
-    scale: f64,
-    nodes: Vec<(NodeId, accesskit::Node)>,
+    id: &'a dyn Fn(&str, i32) -> NodeId,
+    nodes: Vec<BuiltNode>,
     seen: HashSet<NodeId>,
-    clicks: Vec<(NodeId, (f64, f64))>,
 }
 
 impl Build<'_> {
     /// The nodes that stand for node `node` of document `tree`: itself, or,
     /// for a node Chromium marks ignored, its kept descendants. `origin` is
     /// the document's place on the page (an iframe's, for its document).
-    fn node(
-        &mut self,
-        builder: &A11ySubtreeBuilder,
-        tree: &str,
-        node: i32,
-        origin: (f64, f64),
-    ) -> Vec<NodeId> {
+    fn node(&mut self, tree: &str, node: i32, origin: (f64, f64)) -> Vec<NodeId> {
         let Some(document) = self.page.trees.get(tree) else {
             return Vec::new();
         };
         let Some(data) = document.nodes.get(&node) else {
             return Vec::new();
         };
-        let id = id(builder, tree, node);
-        // a node reached twice would be listed under two parents
-        if data.role == "inlineTextBox" || !self.seen.insert(id) {
+        let id = (self.id)(tree, node);
+        let is_inline_text_box = data.role == "inlineTextBox";
+        if is_inline_text_box {
+            return Vec::new();
+        }
+        let is_reached_twice = !self.seen.insert(id);
+        if is_reached_twice {
             return Vec::new();
         }
         let top = self.page.top.as_deref() == Some(tree);
@@ -388,35 +458,35 @@ impl Build<'_> {
         let mut children: Vec<NodeId> = data
             .child_ids
             .iter()
-            .flat_map(|&child| self.node(builder, tree, child, origin))
+            .flat_map(|&child| self.node(tree, child, origin))
             .collect();
         if let Some(inner) = &data.attributes.child_tree_id
             && let Some(document) = self.page.trees.get(inner)
         {
             let inner = inner.clone();
-            children.extend(self.node(builder, &inner, document.root, (place.x, place.y)));
+            children.extend(self.node(&inner, document.root, (place.x, place.y)));
         }
         if data.has("ignored") || data.has("invisible") {
             return children;
         }
         let mut converted = convert(data);
         converted.set_children(children);
-        let shown = self.bounds(place);
-        // a default action is a click at the node's centre, while that is
-        // on the page
-        let centre = (place.x + place.width / 2., place.y + place.height / 2.);
-        if data.attributes.default_action_verb.is_some() && self.shows(centre) {
-            converted.add_action(Action::Click);
-            self.clicks
-                .push((id, (centre.0 / self.scale, centre.1 / self.scale)));
+        converted.set_bounds(rect(place));
+        let is_top_root = top && node == document.root;
+        if is_top_root {
+            converted.set_clips_children();
         }
-        converted.set_bounds(shown);
-        self.nodes.push((id, converted));
+        let centre = (place.x + place.width / 2., place.y + place.height / 2.);
+        self.nodes.push(BuiltNode {
+            id,
+            node: converted,
+            root: false,
+            viewport: is_top_root.then(|| rect(place)),
+            centre: data.attributes.default_action_verb.as_ref().map(|_| centre),
+        });
         vec![id]
     }
 
-    /// Where `data` is on the page, in device pixels: its location, plus
-    /// each offset container's, less what each has scrolled.
     fn place(&self, document: &Tree, data: &Data, top: bool, origin: (f64, f64)) -> Location {
         let (mut x, mut y) = (data.location.x + origin.0, data.location.y + origin.1);
         let (mut at, mut container) = (data.id, data.offset_container_id);
@@ -432,7 +502,7 @@ impl Build<'_> {
             // ponytail: an inner scroller's offset is as of its last update;
             // only the top document's follows every scroll
             let (scroll_x, scroll_y) = match top && container == document.root {
-                true => self.page.scroll,
+                true => (0., 0.),
                 false => (
                     holder.attributes.scroll_x.unwrap_or(0.),
                     holder.attributes.scroll_y.unwrap_or(0.),
@@ -448,27 +518,21 @@ impl Build<'_> {
             ..data.location
         }
     }
+}
 
-    /// Whether page place `(x, y)` is on the page's node.
-    fn shows(&self, (x, y): (f64, f64)) -> bool {
-        let piece = self.piece;
-        let (x, y) = (piece.x0 + x, piece.y0 + y);
-        (piece.x0..piece.x1).contains(&x) && (piece.y0..piece.y1).contains(&y)
+fn rect(place: Location) -> accesskit::Rect {
+    accesskit::Rect {
+        x0: place.x,
+        y0: place.y,
+        x1: place.x + place.width,
+        y1: place.y + place.height,
     }
+}
 
-    /// A page place in window pixels, clipped to the page's node: a node
-    /// scrolled out of the page is an empty box at its edge.
-    fn bounds(&self, place: Location) -> accesskit::Rect {
-        let piece = self.piece;
-        let clamp_x = |x: f64| (piece.x0 + x).clamp(piece.x0, piece.x1);
-        let clamp_y = |y: f64| (piece.y0 + y).clamp(piece.y0, piece.y1);
-        accesskit::Rect {
-            x0: clamp_x(place.x),
-            y0: clamp_y(place.y),
-            x1: clamp_x(place.x + place.width),
-            y1: clamp_y(place.y + place.height),
-        }
-    }
+fn shows(piece: accesskit::Rect, (x, y): (f64, f64)) -> bool {
+    let is_across_the_page = (0.0..piece.x1 - piece.x0).contains(&x);
+    let is_down_the_page = (0.0..piece.y1 - piece.y0).contains(&y);
+    is_across_the_page && is_down_the_page
 }
 
 /// A Chromium node as an accesskit node: role, name, value and states.
@@ -541,8 +605,10 @@ fn role(data: &Data) -> Role {
         "textFieldWithComboBox" => Role::EditableComboBox,
         "comboBoxSelect" | "comboBoxMenuButton" | "popUpButton" => Role::ComboBox,
         "toggleButton" => Role::Button,
-        role => serde_json::from_value(serde_json::Value::String(role.to_owned()))
-            .unwrap_or(Role::GenericContainer),
+        role => {
+            let named: StrDeserializer<'_, serde::de::value::Error> = role.into_deserializer();
+            Role::deserialize(named).unwrap_or(Role::GenericContainer)
+        }
     }
 }
 
@@ -584,14 +650,73 @@ mod cef_side {
 
         impl AccessibilityHandler {
             fn on_accessibility_tree_change(&self, value: Option<&mut Value>) {
-                self.shared.a11y.tree.borrow_mut().changed(&json(value));
-                self.shared.dirty.set(true);
+                let changed = self.shared.a11y.tree.borrow_mut().changed(&json(value));
+                if changed {
+                    self.shared.dirty.set(true);
+                }
             }
 
             fn on_accessibility_location_change(&self, value: Option<&mut Value>) {
-                self.shared.a11y.tree.borrow_mut().moved(&json(value));
-                self.shared.dirty.set(true);
+                let moved = self.shared.a11y.tree.borrow_mut().moved(&json(value));
+                if moved {
+                    self.shared.dirty.set(true);
+                }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PAGE: &str = r#"{"ax_tree_id":"top","updates":[{"root_id":1,"tree_data":{"focus_id":1},"nodes":[{"id":1,"role":"rootWebArea","child_ids":[2],"location":{"x":0,"y":0,"width":800,"height":600}},{"id":2,"role":"link","attributes":{"name":"Next","defaultActionVerb":"jump"},"location":{"x":10,"y":900,"width":40,"height":20},"offset_container_id":1}]}]}"#;
+
+    const LINK_MOVED: &str = r#"[{"ax_tree_id":"top","id":2,"new_location":{"bounds":{"x":10,"y":950,"width":40,"height":20},"offset_container_id":1}}]"#;
+
+    fn id(document: &str, node: i32) -> NodeId {
+        let document = u64::from(document != "top");
+        NodeId((document << 32) | u64::from(node.unsigned_abs()))
+    }
+
+    #[test]
+    fn a_tree_sent_again_changes_nothing() {
+        let mut page = PageTree::default();
+        assert!(page.changed(PAGE));
+        assert!(!page.changed(PAGE));
+        assert_eq!(page.changes_applied, 1);
+    }
+
+    #[test]
+    fn a_place_told_again_changes_nothing() {
+        let mut page = PageTree::default();
+        page.changed(PAGE);
+        assert!(page.moved(LINK_MOVED));
+        assert!(!page.moved(LINK_MOVED));
+        assert!(!page.moved("[]"));
+        assert_eq!(page.changes_applied, 2);
+    }
+
+    #[test]
+    fn a_scroll_leaves_the_built_nodes_unscrolled() {
+        let mut page = PageTree::default();
+        page.changed(PAGE);
+        let before = page.build(NodeId(0), &id);
+        page.scrolled(0., 300.);
+        let after = page.build(NodeId(0), &id);
+        let link = |built: &Built| {
+            let link = built.nodes.iter().find(|node| node.id == id("top", 2));
+            link.map(|link| (link.node.bounds(), link.centre))
+        };
+        assert_eq!(link(&before), link(&after));
+        let unscrolled = accesskit::Rect {
+            x0: 10.,
+            y0: 900.,
+            x1: 50.,
+            y1: 920.,
+        };
+        assert_eq!(link(&after), Some((Some(unscrolled), Some((30., 910.)))));
+        let root = after.nodes.iter().find(|node| node.root);
+        assert!(root.is_some_and(|root| root.node.clips_children() && root.viewport.is_some()));
     }
 }
