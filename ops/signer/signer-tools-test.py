@@ -422,7 +422,7 @@ class Mirror(unittest.TestCase):
         ran = self.rig.run("r2-mirror.sh", SIGNER_ENV_CHANNEL="nightly")
         self.assertEqual(ran.returncode, 0, said(ran))
         uploads = self.rig.entries("aws")
-        self.assertEqual(len(uploads), 4, "the release and the page")
+        self.assertEqual(len(uploads), 6, "the release, the page, then the record's signature and the record")
         release = [uploads[0], uploads[1], uploads[3]]
         names = [Path(entry["argv"][2]).name for entry in release]
         self.assertEqual(names, order, "the names and order publish-release printed, the channel file last of all")
@@ -431,6 +431,11 @@ class Mirror(unittest.TestCase):
             self.assertEqual(Path(entry["argv"][2]).read_bytes(), handed)
         sent = Path(uploads[3]["argv"][2]).read_text()
         self.assertEqual(sent, (self.rig.inputs / "publish" / "nightly.json").read_text(), "the signed channel file, byte for byte")
+        self.assertEqual([entry["argv"][3] for entry in uploads[4:]],
+                         ["s3://ducktape-bucket/contract/11/desktop-nightly.json.sig", "s3://ducktape-bucket/contract/11/desktop-nightly.json"])
+        self.assertEqual(json.loads(uploads[5]["sent"]), {"client": "desktop-nightly", "contract": 11, "commit": COMMIT,
+                                                         "channel_file": "https://dl.ducktape.industries/app/nightly.json",
+                                                         "sequence": 1792500000})
         page = uploads[2]["argv"]
         self.assertEqual(page[3], "s3://ducktape-bucket/app/index.html")
         self.assertEqual(page[page.index("--content-type") + 1], "text/html; charset=utf-8")
@@ -452,9 +457,17 @@ class Mirror(unittest.TestCase):
         for value in SECRETS.values():
             self.assertNotIn(value, said(ran))
 
-    def test_it_mirrors_nothing_the_mirror_already_publishes(self):
+    def test_over_the_same_sequence_it_writes_only_the_record(self):
         self.rig.published("stable")
         ran = self.rig.run("r2-mirror.sh", SIGNER_ENV_CHANNEL="stable", STUB_MIRRORED="1792500000")
+        self.assertEqual(ran.returncode, 0, said(ran))
+        self.assertEqual([entry["argv"][3] for entry in self.rig.entries("aws")],
+                         ["s3://ducktape-bucket/contract/11/desktop-stable.json.sig", "s3://ducktape-bucket/contract/11/desktop-stable.json"],
+                         "the release is out already, so a rerun records it")
+
+    def test_it_mirrors_nothing_over_a_newer_published_sequence(self):
+        self.rig.published("stable")
+        ran = self.rig.run("r2-mirror.sh", SIGNER_ENV_CHANNEL="stable", STUB_MIRRORED="1792500001")
         self.assertEqual(ran.returncode, 0, said(ran))
         self.assertIn("not mirrored", ran.stdout)
         self.assertEqual(self.rig.entries("aws"), [])
@@ -464,7 +477,7 @@ class Mirror(unittest.TestCase):
         self.rig.published("stable")
         ran = self.rig.run("r2-mirror.sh", SIGNER_ENV_CHANNEL="stable", STUB_MIRRORED="1792499999")
         self.assertEqual(ran.returncode, 0, said(ran))
-        self.assertEqual(len(self.rig.entries("aws")), 4)
+        self.assertEqual(len(self.rig.entries("aws")), 6)
 
     def test_stable_lists_both_channels_by_their_signed_urls(self):
         self.rig.published("stable")
@@ -692,6 +705,10 @@ class TestFlight(unittest.TestCase):
         commit = "c0ffee" * 6 + "c0ff"
         self.assertEqual(publish, {"tag": {"name": "testflight/1792500000",
                                            "message": f"TestFlight build 1792500000 of {commit}", "time": 1792500000}})
+        uploads = self.rig.entries("aws")
+        self.assertEqual([entry["argv"][3] for entry in uploads],
+                         ["s3://ducktape-bucket/contract/11/phone.json.sig", "s3://ducktape-bucket/contract/11/phone.json"])
+        self.assertEqual(json.loads(uploads[1]["sent"]), {"client": "phone", "contract": 11, "commit": commit, "build": 1792500000})
 
     def test_held_it_puts_the_archive_in_the_mirror_with_its_record_and_uploads_nothing(self):
         self.rig.verdict("held 12 (https://node.example speaks contract 11)")

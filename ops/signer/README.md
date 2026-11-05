@@ -30,9 +30,9 @@ signature does not verify under the key installs pin.
 |---|---|---|
 | `developer-id.sh` | `inputs/macos/`: `ducktape-app-unsigned.app.tar.gz`, `entitlements.plist`, `helper-entitlements.plist` | `ducktape-app-aarch64-apple-darwin.dmg` (signed, notarized, stapled) and `ducktape-app-aarch64-apple-darwin.app.tar.gz` (the update archive) |
 | `release-manifest.sh` | `inputs/linux/plan.json` and `ducktape-app-x86_64-unknown-linux-gnu.tar.gz`, `inputs/macos-sign/ducktape-app-aarch64-apple-darwin.app.tar.gz`, `SIGNER_ENV_CHANNEL` | `<channel>.json`, `record.json`, `publish.json` and `upload-order` |
-| `r2-mirror.sh` | `inputs/publish/<channel>.json` and `upload-order`, the same two archives, `inputs/contract/contract.txt`, `SIGNER_ENV_CHANNEL` | nothing; it uploads to R2 the archives, the download page `index.html` (`download-page.py`: this channel file, and the other channel and both node releases as the mirror holds them, each linked by the urls it names and left out while one of them doesn't answer), and the channel file last, so a failed upload is mirrored again by a rerun; on `held N` the channel file goes to `app/contract/<N>/<channel>.json` with no page, then the record `contract/<N>/desktop-<channel>.json` |
+| `r2-mirror.sh` | `inputs/publish/<channel>.json` and `upload-order`, the same two archives, `inputs/contract/contract.txt`, `SIGNER_ENV_CHANNEL` | nothing; it uploads to R2 the archives, the download page `index.html` (`download-page.py`: this channel file, and the other channel and both node releases as the mirror holds them, each linked by the urls it names and left out while one of them doesn't answer), and the channel file after them, so a failed upload is mirrored again by a rerun; on `held N` the channel file goes to `app/contract/<N>/<channel>.json` with no page; either way the record `contract/<N>/desktop-<channel>.json` comes last, alone over a channel file of the same sequence |
 | `ducktape-mirror.sh` | core's release-ducktape outputs: `inputs/programs/` (`programs-<sha256>.tar.zst`, `programs.sha256`, `release.json`), `inputs/web/` (`web-<sha256>.tar.zst`, `web.sha256`) and `inputs/<platform>/ducktape-<platform>` with its `.sha256` for `linux-x86_64`, `linux-aarch64` and `macos-aarch64` | nothing; it uploads to R2 under `ducktape/`, or `ducktape/nightly/` for `SIGNER_ENV_CHANNEL` `nightly`, and the download page to `app/index.html` |
-| `testflight.sh` | `inputs/archive/Ducktape.xcarchive.tar.gz`, `inputs/contract/contract.txt` | `publish.json`, asking for the tag `testflight/<build>`; on `live` it uploads to TestFlight, on `held N` it puts the archive at `contract/<N>/phone/` in R2 with the record `contract/<N>/phone.json` |
+| `testflight.sh` | `inputs/archive/Ducktape.xcarchive.tar.gz`, `inputs/contract/contract.txt` | `publish.json`, asking for the tag `testflight/<build>`; on `live N` it uploads to TestFlight, then writes the record `contract/<N>/phone.json` naming the build; on `held N` it puts the archive at `contract/<N>/phone/` in R2 with the record `contract/<N>/phone.json` |
 | `switch.sh` | `inputs/contract/contract.txt` (`live N` only), `SIGNER_ENV_CHANNEL` | nothing; `stable` or `nightly` copies `app/contract/<N>/<channel>.json` over `app/<channel>.json`, with the download page, when it is newer; `phone` fetches the held archive, checks its sha256 against `contract/<N>/phone.json` and uploads it with `testflight.sh` |
 | `hold.sh` | `inputs/build/contract.txt` (N) and every file under `inputs/build/held/`, `SIGNER_ENV_CLIENT` | nothing; it puts each file at `contract/<N>/<client>/` in R2, then the record `contract/<N>/<client>.json` naming each by url, sha256 and size |
 
@@ -70,12 +70,15 @@ signature does not verify under the key installs pin.
   and the channel file last, and only when the mirror's `<channel>.json` publishes an older
   sequence.
   On `held N` it puts the channel file at `app/contract/<N>/<channel>.json` instead (its sequence
-  read there), leaves the page and the channel file installed apps read as they are, and writes the
-  record `contract/<N>/desktop-<channel>.json` last.
+  read there) and leaves the page and the channel file installed apps read as they are. Either way it
+  writes the record `contract/<N>/desktop-<channel>.json` last, naming the channel file and its
+  sequence; over a channel file of the same sequence it uploads only that record, so a rerun records
+  a release that is already out.
 - **switch** runs only on the contract job's `live N`: once duckpond answers N, `stable` and
   `nightly` copy the channel file held for N over the one installed apps read, after the download
   page, when its sequence is newer, and `phone` uploads the held archive through `testflight.sh`
-  once its sha256 is the record's. It asks for no tag: the hold did.
+  once its sha256 is the record's, that run's record replacing the held one. It asks for no tag: the
+  hold did.
 - **hold** publishes a client nothing offers by itself: the web page, which the deploy takes from
   its record, and harness-extension-local, which takes its build from its record when its node answers a
   newer contract. N is what the build job wrote in `contract.txt`.
@@ -83,8 +86,8 @@ signature does not verify under the key installs pin.
   mac relay), takes its build number (`CFBundleVersion`, the commit's committer time) and runs
   `xcodebuild -exportArchive` with destination `upload`, team `8464KRUNQG` and the notary key, which
   signs with a cloud-managed distribution certificate (`-allowProvisioningUpdates`; the key's role
-  must be Admin, or App Manager with access to those certificates). Then it asks the signer for the
-  tag `testflight/<build>` on the commit, which watch's TestFlight changelog reads. TestFlight refuses
+  must be Admin, or App Manager with access to those certificates). Then it writes the record
+  `contract/<N>/phone.json` naming the build and asks the signer for the tag `testflight/<build>` on the commit, which watch's TestFlight changelog reads. TestFlight refuses
   a build number it already has, so a second run of one commit fails at the upload. On `held N` it
   reads no App Store Connect key and uploads nothing to TestFlight: it puts the archive at
   `contract/<N>/phone/` in R2 with the record `contract/<N>/phone.json`, for `switch` at the roll.
