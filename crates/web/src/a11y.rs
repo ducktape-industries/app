@@ -216,7 +216,15 @@ impl Tree {
             self.focused_tree = data.focused_tree_id;
         }
         let mut cleared_is_resent = false;
-        for node in update.nodes {
+        for mut node in update.nodes {
+            let is_inline_text_box = node.role == "inlineTextBox";
+            if is_inline_text_box {
+                continue;
+            }
+            let is_static_text = node.role == "staticText";
+            if is_static_text {
+                node.child_ids.clear();
+            }
             cleared_is_resent |= cleared == Some(node.id);
             changed |= self.nodes.get(&node.id) != Some(&node);
             self.nodes.insert(node.id, node);
@@ -445,10 +453,6 @@ impl Build<'_> {
             return Vec::new();
         };
         let id = (self.id)(tree, node);
-        let is_inline_text_box = data.role == "inlineTextBox";
-        if is_inline_text_box {
-            return Vec::new();
-        }
         let is_reached_twice = !self.seen.insert(id);
         if is_reached_twice {
             return Vec::new();
@@ -685,6 +689,21 @@ mod tests {
         assert!(page.changed(PAGE));
         assert!(!page.changed(PAGE));
         assert_eq!(page.changes_applied, 1);
+    }
+
+    #[test]
+    fn a_text_box_chromium_makes_anew_changes_nothing() {
+        let text = |box_id: i32| {
+            format!(
+                r#"{{"ax_tree_id":"top","updates":[{{"root_id":1,"tree_data":{{"focus_id":1}},"nodes":[{{"id":1,"role":"rootWebArea","child_ids":[3]}},{{"id":3,"role":"staticText","attributes":{{"name":"Save"}},"child_ids":[{box_id}]}},{{"id":{box_id},"role":"inlineTextBox"}}]}}]}}"#
+            )
+        };
+        let mut page = PageTree::default();
+        assert!(page.changed(&text(-7)));
+        assert!(!page.changed(&text(-8)));
+        let held = &page.trees["top"];
+        assert!(held.nodes[&3].child_ids.is_empty());
+        assert!(!held.nodes.contains_key(&-8));
     }
 
     #[test]
