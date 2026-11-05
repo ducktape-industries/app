@@ -31,7 +31,7 @@ signature does not verify under the key installs pin.
 | `developer-id.sh` | `inputs/macos/`: `ducktape-app-unsigned.app.tar.gz`, `entitlements.plist`, `helper-entitlements.plist` | `ducktape-app-aarch64-apple-darwin.dmg` (signed, notarized, stapled) and `ducktape-app-aarch64-apple-darwin.app.tar.gz` (the update archive) |
 | `release-manifest.sh` | `inputs/linux/plan.json` and `ducktape-app-x86_64-unknown-linux-gnu.tar.gz`, `inputs/macos-sign/ducktape-app-aarch64-apple-darwin.app.tar.gz`, `SIGNER_ENV_CHANNEL` | `<channel>.json`, `record.json`, `publish.json` and `upload-order` |
 | `r2-mirror.sh` | `inputs/publish/<channel>.json` and `upload-order`, the same two archives, `inputs/contract/contract.txt`, `SIGNER_ENV_CHANNEL` | nothing; it uploads to R2 the archives, the download page `index.html` (`download-page.py`: this channel file, and the other channel and both node releases as the mirror holds them, each linked by the urls it names and left out while one of them doesn't answer), and the channel file after them, so a failed upload is mirrored again by a rerun; on `held N` the channel file goes to `app/contract/<N>/<channel>.json` with no page; either way the record `contract/<N>/desktop-<channel>.json` comes last, alone over a channel file of the same sequence |
-| `ducktape-mirror.sh` | core's release-ducktape outputs: `inputs/programs/` (`programs-<sha256>.tar.zst`, `programs.sha256`, `release.json`), `inputs/web/` (`web-<sha256>.tar.zst`, `web.sha256`) and `inputs/<platform>/ducktape-<platform>` with its `.sha256` for `linux-x86_64`, `linux-aarch64` and `macos-aarch64` | nothing; it uploads to R2 under `ducktape/`, or `ducktape/nightly/` for `SIGNER_ENV_CHANNEL` `nightly`, and the download page to `app/index.html` |
+| `ducktape-mirror.sh` | core's release-ducktape outputs: `inputs/programs/` (`programs-<sha256>.tar.zst`, `programs.sha256`, `release.json`), `inputs/web/` (`web-<sha256>.tar.zst`, `web.sha256`) and `inputs/<platform>/ducktape-<platform>` and `halo-<platform>`, each with its `.sha256`, for `linux-x86_64`, `linux-aarch64` and `macos-aarch64` | nothing; it uploads to R2 under `ducktape/`, or `ducktape/nightly/` for `SIGNER_ENV_CHANNEL` `nightly`, and the download page to `app/index.html` |
 | `testflight.sh` | `inputs/archive/Ducktape.xcarchive.tar.gz`, `inputs/contract/contract.txt` | `publish.json`, asking for the tag `testflight/<build>`; on `live N` it uploads to TestFlight, then writes the record `contract/<N>/phone.json` naming the build; on `held N` it puts the archive at `contract/<N>/phone/` in R2 with the record `contract/<N>/phone.json` |
 | `switch.sh` | `inputs/contract/contract.txt` (`live N` only), `SIGNER_ENV_CHANNEL` | nothing; `stable` or `nightly` copies `app/contract/<N>/<channel>.json` over `app/<channel>.json`, with the download page, when it is newer; `phone` fetches the held archive, checks its sha256 against `contract/<N>/phone.json` and uploads it with `testflight.sh` |
 | `hold.sh` | `inputs/build/contract.txt` (N) and every file under `inputs/build/held/`, `SIGNER_ENV_CLIENT` | nothing; it puts each file at `contract/<N>/<client>/` in R2, then the record `contract/<N>/<client>.json` naming each by url, sha256 and size |
@@ -56,9 +56,10 @@ signature does not verify under the key installs pin.
   `release-ducktape-nightly.toml` builds, under `ducktape/nightly/` (core `ops/README.md` § A
   ducktape release). It checks each file against its sha256, then uploads to that folder in R2: the
   programs and web packs first (immutable, named by their sha256, which each binary's build names),
-  then each `ducktape-<platform>` and its `.sha256`, then the download page to `app/index.html`
-  (`download-page.py`), then `release.json`: the core commit and its time, and under `binaries`
-  each binary's url, sha256 and size. It reads that folder's `release.json`
+  then each platform's `ducktape-<platform>` and `halo-<platform>` (the halo binary), each with its
+  `.sha256`, then the download page to `app/index.html` (`download-page.py`), then `release.json`:
+  the core commit and its time, under `binaries` each ducktape binary's url, sha256 and size, and
+  under `halo` each halo binary's. It reads that folder's `release.json`
   from the bucket itself, not through the CDN: a missing key is no release yet; one naming a time
   not older than this release's uploads nothing; any other answer, or a file with no time, stops
   the run having uploaded nothing.

@@ -288,10 +288,11 @@ class Rig:
         for platform in DUCKTAPE_PLATFORMS:
             folder = self.inputs / platform
             folder.mkdir(parents=True)
-            name = f"ducktape-{platform}"
-            binary = f"{platform} node".encode()
-            (folder / name).write_bytes(binary)
-            (folder / f"{name}.sha256").write_text(f"{hashlib.sha256(binary).hexdigest()}  {name}\n")
+            for kind in ("ducktape", "halo"):
+                name = f"{kind}-{platform}"
+                binary = f"{platform} {kind}".encode()
+                (folder / name).write_bytes(binary)
+                (folder / f"{name}.sha256").write_text(f"{hashlib.sha256(binary).hexdigest()}  {name}\n")
         return [f"programs-{pack_sha}.tar.zst", f"web-{page_sha}.tar.zst"]
 
     def published(self, channel, sequence=1792500000):
@@ -595,8 +596,8 @@ class DucktapeMirror(unittest.TestCase):
         self.assertEqual(ran.returncode, 0, said(ran))
         uploads = self.uploads()
         names = [Path(entry["argv"][2]).name for entry in uploads]
-        binaries = [name for platform in DUCKTAPE_PLATFORMS
-                    for name in (f"ducktape-{platform}", f"ducktape-{platform}.sha256")]
+        binaries = [name for platform in DUCKTAPE_PLATFORMS for kind in ("ducktape", "halo")
+                    for name in (f"{kind}-{platform}", f"{kind}-{platform}.sha256")]
         self.assertEqual(names, [*packs, *binaries, "index.html", "release.json"])
         for entry in uploads:
             argv = entry["argv"]
@@ -609,10 +610,11 @@ class DucktapeMirror(unittest.TestCase):
                                             "AWS_SECRET_ACCESS_KEY": SECRETS["r2-secret-access-key"]})
         release = json.loads(Path(uploads[-1]["argv"][2]).read_text())
         for platform in DUCKTAPE_PLATFORMS:
-            binary = self.rig.inputs / platform / f"ducktape-{platform}"
-            self.assertEqual(release["binaries"][platform], {"url": f"https://dl.ducktape.industries/ducktape/ducktape-{platform}",
-                                                             "sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
-                                                             "size": binary.stat().st_size})
+            for kind, key in (("ducktape", "binaries"), ("halo", "halo")):
+                binary = self.rig.inputs / platform / f"{kind}-{platform}"
+                self.assertEqual(release[key][platform], {"url": f"https://dl.ducktape.industries/ducktape/{kind}-{platform}",
+                                                          "sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
+                                                          "size": binary.stat().st_size})
         page = Path(uploads[-2]["argv"][2]).read_text()
         self.assertIn('<section id="node-release"><h3>Release <span class="version">', page)
         self.assertIn(f'href="{release["binaries"]["linux-aarch64"]["url"]}"', page)
@@ -630,7 +632,7 @@ class DucktapeMirror(unittest.TestCase):
         self.rig.ducktape_release()
         ran = self.rig.run("ducktape-mirror.sh", STUB_BUCKET_RELEASE=json.dumps({"time": 1792499999}))
         self.assertEqual(ran.returncode, 0, said(ran))
-        self.assertEqual(len(self.uploads()), 10)
+        self.assertEqual(len(self.uploads()), 16)
 
     def test_the_nightly_goes_under_ducktape_nightly_and_leaves_the_release_as_it_is(self):
         self.rig.ducktape_release()

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The signer's ducktape-mirror tool: `ducktape-mirror.sh <inputs> <out>` uploads a ducktape release (core's release-ducktape workflow, or with CHANNEL nightly its nightly) to the R2 mirror under ducktape/ (ducktape/nightly/): the programs and web packs, each node binary with its .sha256, the download page (download-page.py), and release.json, naming each binary's url, last.
+# The signer's ducktape-mirror tool: `ducktape-mirror.sh <inputs> <out>` uploads a ducktape release (core's release-ducktape workflow, or with CHANNEL nightly its nightly) to the R2 mirror under ducktape/ (ducktape/nightly/): the programs and web packs, each node binary and halo binary with its .sha256, the download page (download-page.py), and release.json, naming each binary's url, last.
 # It mirrors only over a release the bucket itself holds as older (a missing release.json is none), stops on any other read, and reads the R2 credentials from the keychain (README.md).
 set -euo pipefail
 inputs=${1:?the inputs folder the signer hands over}
@@ -26,7 +26,7 @@ def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 programs = inputs / "programs"
 release = json.loads((programs / "release.json").read_text())
-order, binaries = [], {}
+order, binaries, halos = [], {}, {}
 for packed in ("programs", "web"):
     pack_sha = (inputs / packed / f"{packed}.sha256").read_text().split()[0]
     pack = inputs / packed / f"{packed}-{pack_sha}.tar.zst"
@@ -35,16 +35,18 @@ for packed in ("programs", "web"):
     shutil.copy(pack, staged / pack.name)
     order.append(pack.name)
 for platform in platforms:
-    name = f"ducktape-{platform}"
-    binary = inputs / platform / name
-    written = (inputs / platform / f"{name}.sha256").read_text().split()
-    if not binary.is_file() or written != [sha(binary), name]:
-        sys.exit(f"ducktape-mirror: {name}.sha256 does not name the {name} handed over")
-    binaries[platform] = {"url": f"{mirror}/{name}", "sha256": written[0], "size": binary.stat().st_size}
-    for file in (name, f"{name}.sha256"):
-        shutil.copy(inputs / platform / file, staged / file)
-        order.append(file)
+    for kind, listed in (("ducktape", binaries), ("halo", halos)):
+        name = f"{kind}-{platform}"
+        binary = inputs / platform / name
+        written = (inputs / platform / f"{name}.sha256").read_text().split()
+        if not binary.is_file() or written != [sha(binary), name]:
+            sys.exit(f"ducktape-mirror: {name}.sha256 does not name the {name} handed over")
+        listed[platform] = {"url": f"{mirror}/{name}", "sha256": written[0], "size": binary.stat().st_size}
+        for file in (name, f"{name}.sha256"):
+            shutil.copy(inputs / platform / file, staged / file)
+            order.append(file)
 release["binaries"] = binaries
+release["halo"] = halos
 (staged / "release.json").write_text(json.dumps(release) + "\n")
 order.append("release.json")
 (staged / "order").write_text("\n".join(order) + "\n")
