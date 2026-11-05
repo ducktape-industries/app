@@ -142,8 +142,52 @@ impl Drop for Inner {
 enum Path {
     #[cfg(not(feature = "browser"))]
     Quic(quinn::Connection),
-    /// The websocket's writer queue.
-    Ws(mpsc::UnboundedSender<WsFrame>),
+    /// The websocket's writer queues.
+    Ws(WsOut),
+}
+
+/// What a websocket session's publications hand its writer, a frame at a time, each waiting
+/// while the writer has not taken its last: datagrams on a lane the writer takes first, groups
+/// on another. A publication that waits fills its own queue ([`Outbox`]), the one bound of
+/// what it has not sent, which sheds as over QUIC.
+struct WsOut {
+    groups: mpsc::Sender<WsFrame>,
+    datagrams: mpsc::Sender<WsFrame>,
+}
+
+/// The writer's end of a [`WsOut`].
+struct WsQueue {
+    groups: mpsc::Receiver<WsFrame>,
+    datagrams: mpsc::Receiver<WsFrame>,
+}
+
+impl WsOut {
+    async fn group(&self, conn: &Conn, frame: WsFrame) -> bool {
+        handed(conn, &self.groups, frame).await
+    }
+
+    async fn datagram(&self, conn: &Conn, frame: WsFrame) -> bool {
+        handed(conn, &self.datagrams, frame).await
+    }
+}
+
+async fn handed(conn: &Conn, lane: &mpsc::Sender<WsFrame>, frame: WsFrame) -> bool {
+    tokio::select! {
+        biased;
+        _ = conn.closing() => false,
+        sent = lane.send(frame) => sent.is_ok(),
+    }
+}
+
+fn ws_queue() -> (WsOut, WsQueue) {
+    let (groups, queued_groups) = mpsc::channel(1);
+    let (datagrams, queued_datagrams) = mpsc::channel(1);
+    let out = WsOut { groups, datagrams };
+    let queue = WsQueue {
+        groups: queued_groups,
+        datagrams: queued_datagrams,
+    };
+    (out, queue)
 }
 
 impl Path {
@@ -1208,7 +1252,8 @@ async fn over_ws(
         .await
         .map_err(|_| unavailable("the node's live socket did not open in time"))?
         .map_err(|error| unavailable(format!("the node serves no live socket: {error}")))?;
-    let (frames, queue) = mpsc::unbounded_channel();
+    bound_the_unsent_bytes(socket.get_ref());
+    let (frames, queue) = ws_queue();
     let (control, controls) = mpsc::unbounded_channel();
     let link = Link::Ws {
         socket: Box::new(socket),
@@ -1217,6 +1262,42 @@ async fn over_ws(
     };
     handshaken(link, hello, node, Path::Ws(frames), None, control, client).await
 }
+
+#[cfg(not(feature = "browser"))]
+fn bound_the_unsent_bytes(stream: &tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>) {
+    let tcp = match stream {
+        tokio_tungstenite::MaybeTlsStream::Plain(tcp) => tcp,
+        tokio_tungstenite::MaybeTlsStream::Rustls(tls) => tls.get_ref().0,
+        _ => return,
+    };
+    unsent_at_most(tcp, live_wire::WS_MESSAGE);
+}
+
+#[cfg(all(
+    not(feature = "browser"),
+    any(target_os = "linux", target_os = "macos", target_os = "ios")
+))]
+fn unsent_at_most(tcp: &tokio::net::TcpStream, bytes: usize) {
+    use std::os::fd::AsRawFd as _;
+    let bytes = libc::c_int::try_from(bytes).unwrap_or(libc::c_int::MAX);
+    let size = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
+    // SAFETY: the socket's own open descriptor, and an int option of the size given
+    let _ = unsafe {
+        libc::setsockopt(
+            tcp.as_raw_fd(),
+            libc::IPPROTO_TCP,
+            libc::TCP_NOTSENT_LOWAT,
+            (&raw const bytes).cast(),
+            size,
+        )
+    };
+}
+
+#[cfg(all(
+    not(feature = "browser"),
+    not(any(target_os = "linux", target_os = "macos", target_os = "ios"))
+))]
+fn unsent_at_most(_: &tokio::net::TcpStream, _: usize) {}
 
 #[cfg(feature = "browser")]
 async fn over_ws(
@@ -1229,7 +1310,7 @@ async fn over_ws(
         .await
         .map_err(|_| unavailable("the node's live socket did not open in time"))?
         .map_err(|error| unavailable(format!("the node serves no live socket: {error}")))?;
-    let (frames, queue) = mpsc::unbounded_channel();
+    let (frames, queue) = ws_queue();
     let (control, controls) = mpsc::unbounded_channel();
     let link = Link::Ws {
         socket: Box::new(Socket { sender, stream }),
@@ -1289,8 +1370,8 @@ enum Link {
         >,
         #[cfg(feature = "browser")]
         socket: Box<Socket>,
-        /// Frames to the node (data and control alike), in order.
-        queue: mpsc::UnboundedReceiver<WsFrame>,
+        /// Data frames to the node: datagrams first, then groups in order.
+        queue: WsQueue,
         /// Control messages, wrapped into frames on the way out.
         controls: mpsc::UnboundedReceiver<Control>,
     },
@@ -1469,7 +1550,7 @@ impl Link {
 #[cfg(not(feature = "browser"))]
 fn run_ws<S>(
     socket: tokio_tungstenite::WebSocketStream<S>,
-    mut queue: mpsc::UnboundedReceiver<WsFrame>,
+    mut queue: WsQueue,
     mut controls: mpsc::UnboundedReceiver<Control>,
     conn: Arc<Conn>,
 ) where
@@ -1480,14 +1561,14 @@ fn run_ws<S>(
     conn.task(tokio::spawn(async move {
         let mut ping = tokio::time::interval(KEEP_ALIVE);
         loop {
-            // control first: an answer never waits behind a group
             let message = tokio::select! {
                 biased;
                 _ = writer.closing() => break,
                 Some(control) = controls.recv() => {
                     Message::Binary(abi::encode(&WsFrame::Control(control)))
                 }
-                Some(frame) = queue.recv() => Message::Binary(abi::encode(&frame)),
+                Some(datagram) = queue.datagrams.recv() => Message::Binary(abi::encode(&datagram)),
+                Some(frame) = queue.groups.recv() => Message::Binary(abi::encode(&frame)),
                 _ = ping.tick() => Message::Ping(Vec::new()),
             };
             if sink.send(message).await.is_err() {
@@ -1518,7 +1599,7 @@ fn run_ws<S>(
 #[cfg(feature = "browser")]
 fn run_ws(
     socket: Socket,
-    mut queue: mpsc::UnboundedReceiver<WsFrame>,
+    mut queue: WsQueue,
     mut controls: mpsc::UnboundedReceiver<Control>,
     conn: Arc<Conn>,
 ) {
@@ -1530,7 +1611,8 @@ fn run_ws(
                 biased;
                 _ = writer.closing() => break,
                 Some(control) = controls.recv() => WsFrame::Control(control),
-                Some(frame) = queue.recv() => frame,
+                Some(datagram) = queue.datagrams.recv() => datagram,
+                Some(frame) = queue.groups.recv() => frame,
                 else => break,
             };
             if sender.unbounded_send(abi::encode(&frame)).is_err() {
@@ -1781,11 +1863,14 @@ async fn write(conn: Arc<Conn>, alias: oneshot::Receiver<Alias>, objects: Arc<Ou
                         let _ = stream.reset(0u32.into());
                     }
                     (Path::Ws(frames), Some(_)) => {
-                        let _ = frames.send(WsFrame::Group {
+                        let cut = WsFrame::Group {
                             header: GroupHeader { alias, group },
                             objects: Vec::new(),
                             end: Ending::Cut,
-                        });
+                        };
+                        if !frames.group(&conn, cut).await {
+                            return;
+                        }
                     }
                     _ => {}
                 }
@@ -1816,10 +1901,13 @@ async fn write(conn: Arc<Conn>, alias: oneshot::Receiver<Alias>, objects: Arc<Ou
                     group,
                     object,
                 };
-                let _ = frames.send(WsFrame::Datagram {
+                let datagram = WsFrame::Datagram {
                     header,
                     payload: body,
-                });
+                };
+                if !frames.datagram(&conn, datagram).await {
+                    return;
+                }
             }
             #[cfg(not(feature = "browser"))]
             (Path::Quic(connection), Mode::Stream) => {
@@ -1849,24 +1937,30 @@ async fn write(conn: Arc<Conn>, alias: oneshot::Receiver<Alias>, objects: Arc<Ou
             (Path::Ws(frames), Mode::Stream) => {
                 let header = |group| GroupHeader { alias, group };
                 if let Some((before, _)) = open.take_if(|(at, _)| *at != group) {
-                    let _ = frames.send(WsFrame::Group {
+                    let ended = WsFrame::Group {
                         header: header(before),
                         objects: Vec::new(),
                         end: Ending::Complete,
-                    });
+                    };
+                    if !frames.group(&conn, ended).await {
+                        return;
+                    }
                 }
                 let objects = match body.is_empty() && end {
                     true => Vec::new(),
                     false => vec![body],
                 };
-                let _ = frames.send(WsFrame::Group {
+                let frame = WsFrame::Group {
                     header: header(group),
                     objects,
                     end: match end {
                         true => Ending::Complete,
                         false => Ending::More,
                     },
-                });
+                };
+                if !frames.group(&conn, frame).await {
+                    return;
+                }
                 open = (!end).then_some((group, None));
             }
         }

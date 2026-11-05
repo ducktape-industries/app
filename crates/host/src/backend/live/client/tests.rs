@@ -1109,7 +1109,7 @@ fn the_largest_object_framed_fits_the_nodes_websocket_cap() {
 /// the node's `Subscribed`: the connection and the subscription's request.
 fn ws_conn() -> (Conn, Request) {
     let (control, _controls) = mpsc::unbounded_channel();
-    let (frames, _queue) = mpsc::unbounded_channel();
+    let (frames, _queue) = ws_queue();
     std::mem::forget((_controls, _queue));
     let conn = Conn {
         path: Path::Ws(frames),
@@ -1434,7 +1434,7 @@ async fn the_websocket_is_kept_alive_and_a_silent_one_ends() {
     let app = WebSocketStream::from_raw_socket(app, Role::Client, None).await;
     let mut node = WebSocketStream::from_raw_socket(node, Role::Server, None).await;
     let (control, controls) = mpsc::unbounded_channel();
-    let (frames, queue) = mpsc::unbounded_channel();
+    let (frames, queue) = ws_queue();
     let conn = Arc::new(Conn {
         path: Path::Ws(frames),
         udp: None,
@@ -1467,7 +1467,7 @@ async fn a_closed_websocket_session_sends_its_close_frame_at_once() {
     let app = WebSocketStream::from_raw_socket(app, Role::Client, None).await;
     let mut node = WebSocketStream::from_raw_socket(node, Role::Server, None).await;
     let (control, controls) = mpsc::unbounded_channel();
-    let (frames, queue) = mpsc::unbounded_channel();
+    let (frames, queue) = ws_queue();
     let conn = Arc::new(Conn {
         path: Path::Ws(frames),
         udp: None,
@@ -1514,4 +1514,52 @@ async fn a_closed_quic_session_is_freed() {
         "still held: strong {}",
         weak.strong_count()
     );
+}
+
+/// Over the websocket a datagram waits for the writer on a lane of its own: a group the writer
+/// has not taken holds no datagram back, and the next datagram waits as a group does, so the
+/// voice's own queue is the one that fills.
+#[tokio::test]
+async fn a_websocket_datagram_waits_for_the_writer_on_its_own_lane() {
+    let (conn, _request) = ws_conn();
+    let Path::Ws(out) = &conn.path else {
+        unreachable!("a websocket session");
+    };
+    let group = WsFrame::Group {
+        header: GroupHeader { alias: 1, group: 0 },
+        objects: vec![vec![0]],
+        end: Ending::More,
+    };
+    assert!(out.group(&conn, group).await);
+    let datagram = |object| WsFrame::Datagram {
+        header: DatagramHeader {
+            alias: 2,
+            group: 0,
+            object,
+        },
+        payload: vec![0],
+    };
+    assert!(out.datagram(&conn, datagram(0)).await);
+    let waiting = out.datagram(&conn, datagram(1));
+    let waited = tokio::time::timeout(std::time::Duration::ZERO, waiting).await;
+    assert!(waited.is_err(), "the next datagram waits for the writer");
+}
+
+/// A websocket writer that has not taken a group frame holds its publication back: the next
+/// waits, so the publication's own queue fills and abandons a group, as over QUIC.
+#[tokio::test]
+async fn a_websocket_group_frame_waits_for_the_writer() {
+    let (conn, _request) = ws_conn();
+    let Path::Ws(out) = &conn.path else {
+        unreachable!("a websocket session");
+    };
+    let frame = |group| WsFrame::Group {
+        header: GroupHeader { alias: 1, group },
+        objects: vec![vec![0]],
+        end: Ending::More,
+    };
+    assert!(out.group(&conn, frame(0)).await);
+    let waiting = out.group(&conn, frame(1));
+    let waited = tokio::time::timeout(std::time::Duration::ZERO, waiting).await;
+    assert!(waited.is_err(), "the second frame waits for the writer");
 }

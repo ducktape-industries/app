@@ -8,7 +8,9 @@ use std::collections::BTreeMap;
 
 /// Packets held before the first plays: 60 ms.
 pub const DEPTH: usize = 3;
-/// The most held, after losses: 200 ms.
+/// The most held, after losses: 200 ms; also how far a backlog may run past the depth before
+/// it is cut to the depth, so a burst after a stall or a sender's faster clock adds no lasting
+/// delay while a bunched arrival within it plays whole.
 pub const MAX_DEPTH: usize = 10;
 /// A packet this far behind the next is a sender numbering again from
 /// the start (one audio group), not a late one: play starts over.
@@ -74,6 +76,7 @@ impl Jitter {
         let Some(next) = self.next else {
             return Pop::Empty;
         };
+        let next = self.cut_a_backlog(next);
         if let Some(packet) = self.held.remove(&next) {
             self.next = Some(next + 1);
             return Pop::Packet(packet);
@@ -94,6 +97,21 @@ impl Jitter {
         Pop::Lost {
             next: self.held.get(&(next + 1)).cloned(),
         }
+    }
+
+    fn cut_a_backlog(&mut self, next: u64) -> u64 {
+        let Some(&newest) = self.held.keys().next_back() else {
+            return next;
+        };
+        let behind = (newest + 1).saturating_sub(next);
+        let backlog = behind.saturating_sub(self.depth as u64);
+        if backlog <= MAX_DEPTH as u64 {
+            return next;
+        }
+        let caught_up = (newest + 1).saturating_sub(self.depth as u64);
+        self.held = self.held.split_off(&caught_up);
+        self.next = Some(caught_up);
+        caught_up
     }
 }
 
@@ -150,17 +168,84 @@ mod tests {
         for seq in 0..3 {
             assert_eq!(jitter.pop(), Pop::Packet(packet(seq)));
         }
-        for seq in 10..20 {
+        for seq in 6..11 {
             jitter.push(seq, packet(seq));
         }
         assert_eq!(
             jitter.pop(),
             Pop::Lost {
-                next: Some(packet(10))
+                next: Some(packet(6))
             }
         );
-        assert_eq!(jitter.pop(), Pop::Packet(packet(10)));
+        assert_eq!(jitter.pop(), Pop::Packet(packet(6)));
         assert_eq!(jitter.depth, DEPTH, "no deeper for a jump");
+    }
+
+    #[test]
+    fn a_backlog_past_the_most_held_is_cut_to_the_depth() {
+        let mut jitter = Jitter::default();
+        for seq in 0..3 {
+            jitter.push(seq, packet(seq));
+        }
+        assert_eq!(jitter.pop(), Pop::Packet(packet(0)));
+        for seq in 3..20 {
+            jitter.push(seq, packet(seq));
+        }
+        for seq in 17..20 {
+            assert_eq!(jitter.pop(), Pop::Packet(packet(seq)));
+        }
+        assert_eq!(jitter.pop(), Pop::Empty);
+    }
+
+    #[test]
+    fn a_sender_a_packet_ahead_every_second_never_holds_past_the_most() {
+        let mut jitter = Jitter::default();
+        let mut sent = 0u64;
+        let mut played = Vec::new();
+        for frame in 0..1000u64 {
+            let extra = u64::from(frame % 50 == 0);
+            for _ in 0..1 + extra {
+                jitter.push(sent, packet(sent));
+                sent += 1;
+            }
+            if let Pop::Packet(packet) = jitter.pop() {
+                played.push(packet);
+            }
+            assert!(
+                jitter.held.len() <= jitter.depth + MAX_DEPTH,
+                "at frame {frame}"
+            );
+        }
+        assert!(played.len() > 990, "{} played", played.len());
+    }
+
+    #[test]
+    fn at_its_deepest_a_bunched_arrival_plays_every_packet() {
+        let mut jitter = Jitter {
+            depth: MAX_DEPTH,
+            ..Jitter::default()
+        };
+        let mut sent = 0u64;
+        let mut played = Vec::new();
+        for frame in 0..200u64 {
+            let bunch = match frame % 4 {
+                0 => 3,
+                2 => 1,
+                _ => 0,
+            };
+            for _ in 0..bunch {
+                jitter.push(sent, packet(sent));
+                sent += 1;
+            }
+            match jitter.pop() {
+                Pop::Packet(packet) => played.push(packet),
+                Pop::Lost { .. } => panic!("a packet lost at frame {frame}"),
+                Pop::Empty => {}
+            }
+        }
+        let in_order: Vec<_> = (0..played.len() as u64).map(packet).collect();
+        assert_eq!(played, in_order);
+        assert!(played.len() > 180, "{} played", played.len());
     }
 
     #[test]

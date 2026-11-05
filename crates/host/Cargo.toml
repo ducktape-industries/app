@@ -44,6 +44,7 @@ live-client = [
     "dep:rustls",
     "dep:webpki",
     "dep:tokio-tungstenite",
+    "dep:libc",
 ]
 # `socket.open` and `socket.send`: a view's websocket to a host its manifest lists, natively over
 # tungstenite and with `browser` over the page's own WebSocket (`rt::socket`). Without it the host
