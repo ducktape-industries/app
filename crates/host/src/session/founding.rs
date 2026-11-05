@@ -923,7 +923,7 @@ impl Founding {
             };
             let model = (provider.as_str(), model.as_str());
             founding::configure_team(&client, &network, founder, &team, model, local, put).await?;
-            founding::greet(&client, &network, founder, chief).await
+            founding::greet(&client, &network, founder, chief, local).await
         };
         self.begin(cx);
         self.call = Some(spawn_on_runtime(

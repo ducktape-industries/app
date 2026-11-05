@@ -1226,9 +1226,9 @@ fn choice(
 #[cfg(test)]
 mod tests {
     #[test]
-    fn the_founders_dm_mints_a_chat_link_to_its_room() {
-        let link = super::room_link("halving#9a3b4797", "dm-20-21").expect("a link");
+    fn the_founders_room_mints_a_chat_link_to_it() {
+        let link = super::room_link("halving#9a3b4797", "founders").expect("a link");
         let parsed = ducklink::Link::parse(&link).expect("it parses");
-        assert_eq!(parsed.tail.join("/"), "dm-20-21");
+        assert_eq!(parsed.tail.join("/"), "founders");
     }
 }

@@ -537,7 +537,7 @@ pub fn team_files(
         let Some((_, prompt)) = team::MEMBERS.iter().find(|(member, _)| *member == name) else {
             continue;
         };
-        let configuration = team::configuration(prompt, provider, model);
+        let configuration = team::configuration(name, prompt, provider, model);
         wanted.push((team::path(name), configuration.into_bytes()));
         if local {
             for (tool, text) in team::LOCAL_TOOLS {
@@ -662,23 +662,26 @@ pub fn handed_over(members: &[Member], founder: u64) -> Vec<Value> {
         .collect()
 }
 
+use harness::team::FOUNDERS;
+
 pub async fn greet(
     client: &RpcClient,
     network: &str,
     founder: u64,
     chief: &Member,
+    local: bool,
 ) -> Result<String, String> {
-    let room = chat::dm_channel_id(founder, chief.account);
-    let dm = json!({"create_dm_channel": {"counterpart": chief.account, "name": chief.name}});
-    sent(client, network, chat::PROGRAM, dm)
-        .await
-        .map_err(|refusal| refusal.sentence)?;
-    let place = json!({"channel": {"channel": room}});
+    once(sent(client, network, chat::PROGRAM, founders_room()).await)?;
+    let place = json!({"channel": {"channel": FOUNDERS}});
     let bind = json!({"open_thread": {"agent": chief.account, "place": place}});
     once(sent(client, network, harness::PROGRAM, bind).await)?;
-    let told = founded(founder, chief.account, &room);
+    let told = founded(founder, chief.account, local);
     once(sent(client, network, chat::PROGRAM, told).await)?;
-    Ok(room)
+    Ok(FOUNDERS.to_owned())
+}
+
+fn founders_room() -> Value {
+    json!({"create_channel": {"channel_id": FOUNDERS, "name": FOUNDERS, "post_policy": "open"}})
 }
 
 fn once(sent: Result<(), abi::Refusal>) -> Result<(), String> {
@@ -688,18 +691,23 @@ fn once(sent: Result<(), abi::Refusal>) -> Result<(), String> {
     }
 }
 
-fn founded(founder: u64, chief: u64, room: &str) -> Value {
+fn founded(founder: u64, chief: u64, local: bool) -> Value {
+    let detail = if local {
+        "Nobody has asked for anything yet. The agents can work on a computer: a folder on the one it was founded from."
+    } else {
+        "Nobody has asked for anything yet, and the agents have no computer to work on."
+    };
     let notice = json!({
         "kind": "network",
         "group": "founded",
         "subject": "This network was just founded",
-        "detail": "Its founder is in this DM, and nobody has asked for anything yet.",
+        "detail": detail,
         "link": null,
         "status": "note",
         "concerns": [chief],
     });
     let id = format!("founded-{founder}");
-    json!({"notify": {"channel_id": room, "message_id": id, "notice": notice, "thread": null}})
+    json!({"notify": {"channel_id": FOUNDERS, "message_id": id, "notice": notice, "thread": null}})
 }
 
 async fn write_files<Put, Held>(
@@ -1017,7 +1025,7 @@ mod tests {
             ]
         );
         let (_, chief) = team::MEMBERS[0];
-        let configured = team::configuration(chief, "anthropic", "claude-opus-5");
+        let configured = team::configuration("chief", chief, "anthropic", "claude-opus-5");
         assert_eq!(away[0].1, configured.into_bytes());
         let here = team_files(&members, "anthropic", "claude-opus-5", true);
         assert_eq!(here.len(), 2 * (1 + team::LOCAL_TOOLS.len()));
@@ -1059,9 +1067,37 @@ mod tests {
     }
 
     #[test]
-    fn the_founders_notice_is_posted_once_in_the_dm_and_concerns_the_chief() {
-        let told = founded(12, 30, "dm-12-30");
-        assert_eq!(told.pointer("/notify/channel_id"), Some(&json!("dm-12-30")));
+    fn the_founders_room_is_open_to_every_poster() {
+        let room = founders_room();
+        assert_eq!(
+            room.pointer("/create_channel/channel_id"),
+            Some(&json!(FOUNDERS))
+        );
+        assert_eq!(
+            room.pointer("/create_channel/post_policy"),
+            Some(&json!("open"))
+        );
+    }
+
+    #[test]
+    fn the_founded_notice_says_whether_the_agents_can_work_on_a_computer() {
+        let detail = |local| founded(12, 30, local)["notify"]["notice"]["detail"].clone();
+        assert!(
+            detail(true)
+                .as_str()
+                .is_some_and(|d| d.contains("can work on a computer"))
+        );
+        assert!(
+            detail(false)
+                .as_str()
+                .is_some_and(|d| d.contains("no computer"))
+        );
+    }
+
+    #[test]
+    fn the_founded_notice_is_posted_once_in_founders_and_concerns_the_chief() {
+        let told = founded(12, 30, false);
+        assert_eq!(told.pointer("/notify/channel_id"), Some(&json!(FOUNDERS)));
         assert_eq!(
             told.pointer("/notify/message_id"),
             Some(&json!("founded-12"))
