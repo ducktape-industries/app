@@ -364,6 +364,7 @@ impl ViewTree {
     /// camera and microphone it opened closes, and every track ends.
     pub fn release_media(&mut self) {
         self.media.release();
+        self.videos.release();
         self.calls.release();
     }
 

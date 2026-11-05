@@ -133,8 +133,8 @@ objc2 = { version = "0.6", optional = true }
 block2 = { version = "0.6", optional = true }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSString", "NSArray", "NSDictionary", "NSError", "NSNotification", "NSObject", "NSOperation", "NSValue"], optional = true }
 objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "dispatch2", "objc2-core-media", "AVCaptureDevice", "AVCaptureInput", "AVCaptureOutputBase", "AVCaptureSession", "AVCaptureSessionPreset", "AVCaptureVideoDataOutput", "AVError", "AVMediaFormat"], optional = true }
-objc2-core-media = { version = "0.3", default-features = false, features = ["std", "objc2-core-video", "CMSampleBuffer", "CMTime"], optional = true }
-objc2-core-video = { version = "0.3", default-features = false, features = ["std", "CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVReturn"], optional = true }
+objc2-core-media = { version = "0.3", default-features = false, features = ["std", "objc2", "objc2-core-video", "CMSampleBuffer", "CMTime"], optional = true }
+objc2-core-video = { version = "0.3", default-features = false, features = ["std", "objc2", "CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVReturn"], optional = true }
 dispatch2 = { version = "0.3", default-features = false, features = ["std", "objc2"], optional = true }
 # a call's picture: VideoToolbox's H.264 (Apple's licence), the frames as
 # CoreMedia sample buffers, their settings as CoreFoundation values

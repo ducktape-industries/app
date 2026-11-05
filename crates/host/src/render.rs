@@ -70,6 +70,7 @@ mod tips;
 mod tooltip_containment;
 mod uniform;
 mod variable_list;
+mod video;
 pub mod web;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -348,6 +349,8 @@ pub struct ViewTree {
     webs: web::Pages,
     /// The camera and microphone pieces' devices (`av.rs`).
     media: av::Media,
+    /// The video pieces' players (`video.rs`).
+    videos: video::Videos,
     /// The pieces that publish or play a live track (`call.rs`), and the
     /// live session they open tracks on (none for a tree no view seats).
     calls: call::Calls,
@@ -523,6 +526,7 @@ impl ViewTree {
             sensors: HashMap::new(),
             webs: Default::default(),
             media: Default::default(),
+            videos: Default::default(),
             calls: Default::default(),
             live: None,
             pictures: Default::default(),
@@ -713,6 +717,7 @@ impl ViewTree {
             Node::Microphone { .. } => self.microphone(node, window, cx),
             Node::Remote { .. } => self.remote(node, cx),
             Node::Artifact { .. } => self.artifact(node, window, cx),
+            Node::Video { .. } => self.video(node, cx),
         };
         let element = match std::mem::replace(&mut self.pressed_at, outer_pressed_at) {
             Some(at) => accessibility::Measured { element, at }.into_any_element(),

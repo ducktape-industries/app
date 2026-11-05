@@ -30,34 +30,113 @@ pub type Checked = Result<(), &'static str>;
 
 pub type Read = futures::future::BoxFuture<'static, Result<Vec<u8>, String>>;
 
+pub type Filed = futures::future::BoxFuture<'static, Result<Fetched, String>>;
+
+/// A file the host wrote from the network's blobs: removed from the device when dropped.
+pub struct Fetched(std::path::PathBuf);
+
+impl Fetched {
+    fn create(&self) -> std::io::Result<std::fs::File> {
+        if let Some(folder) = self.0.parent() {
+            std::fs::create_dir_all(folder)?;
+        }
+        std::fs::File::create(&self.0)
+    }
+}
+
+impl AsRef<std::path::Path> for Fetched {
+    fn as_ref(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for Fetched {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// A fetch's task, stopped when what waits for it drops it.
+struct Aborts(rt::task::Task);
+
+impl Drop for Aborts {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 #[derive(Clone)]
-pub struct PictureReader(Arc<dyn Fn(Vec<abi::BlobId>) -> Read + Send + Sync>);
+pub struct PictureReader {
+    read: Arc<dyn Fn(Vec<abi::BlobId>) -> Read + Send + Sync>,
+    file: Arc<dyn Fn(Vec<abi::BlobId>, std::path::PathBuf) -> Filed + Send + Sync>,
+}
 
 impl PictureReader {
     pub fn on(network: &Arc<super::Network>) -> Self {
         let on = super::roster::On::of(network);
-        Self(Arc::new(move |ids| {
-            let on = on.clone();
-            let (tell, heard) = futures::channel::oneshot::channel();
-            rt::task::spawn(async move {
-                let _ = tell.send(read_blobs(on, ids).await);
-            });
-            Box::pin(async move {
-                heard
-                    .await
-                    .unwrap_or_else(|_| Err("the read stopped before it answered".into()))
-            })
-        }))
+        let filing = on.clone();
+        Self {
+            read: Arc::new(move |ids| {
+                let on = on.clone();
+                answered(async move { read_blobs(on, ids).await })
+            }),
+            file: Arc::new(move |ids, path| {
+                let on = filing.clone();
+                let (tell, heard) = futures::channel::oneshot::channel();
+                let fetching = Aborts(rt::task::spawn(async move {
+                    let _ = tell.send(file_blobs(on, ids, path).await);
+                }));
+                Box::pin(async move {
+                    let fetched = heard
+                        .await
+                        .unwrap_or_else(|_| Err("the fetch stopped before it answered".into()));
+                    drop(fetching);
+                    fetched
+                })
+            }),
+        }
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn of(read: impl Fn(Vec<abi::BlobId>) -> Read + Send + Sync + 'static) -> Self {
-        Self(Arc::new(read))
+        let read: Arc<dyn Fn(Vec<abi::BlobId>) -> Read + Send + Sync> = Arc::new(read);
+        let reads = read.clone();
+        Self {
+            read,
+            file: Arc::new(move |ids, path| {
+                let bytes = reads(ids);
+                Box::pin(async move {
+                    let bytes = bytes.await?;
+                    let fetched = Fetched(path);
+                    std::fs::write(&fetched.0, bytes).map_err(|error| error.to_string())?;
+                    Ok(fetched)
+                })
+            }),
+        }
     }
 
     pub fn read(&self, ids: Vec<abi::BlobId>) -> Read {
-        (self.0)(ids)
+        (self.read)(ids)
     }
+
+    /// The blobs `ids`, in order, written as one file at `path`, which answers once it is whole.
+    pub fn file(&self, ids: Vec<abi::BlobId>, path: std::path::PathBuf) -> Filed {
+        (self.file)(ids, path)
+    }
+}
+
+fn answered<T: Send + 'static>(
+    work: impl std::future::Future<Output = Result<T, String>> + rt::MaybeSend + 'static,
+) -> futures::future::BoxFuture<'static, Result<T, String>> {
+    let (tell, heard) = futures::channel::oneshot::channel();
+    rt::task::spawn(async move {
+        let _ = tell.send(work.await);
+    });
+    Box::pin(async move {
+        heard
+            .await
+            .unwrap_or_else(|_| Err("the read stopped before it answered".into()))
+    })
 }
 
 pub fn blob_id(id: &str) -> Option<abi::BlobId> {
@@ -85,6 +164,42 @@ async fn read_blobs(on: super::roster::On, ids: Vec<abi::BlobId>) -> Result<Vec<
         gathered.blob_end()?;
     }
     Ok(gathered.picture)
+}
+
+async fn file_blobs(
+    on: super::roster::On,
+    ids: Vec<abi::BlobId>,
+    path: std::path::PathBuf,
+) -> Result<Fetched, String> {
+    let fetched = Fetched(path);
+    let mut out = fetched.create().map_err(|error| error.to_string())?;
+    let unread = |error| crate::backend::refused(error).message;
+    let client = on
+        .get()
+        .and_then(|network| network.connection.lock().expect("views rpc").client.clone())
+        .ok_or_else(|| "the app is on no network".to_owned())?;
+    let mut blobs = client.blobs_stream(&ids).await.map_err(unread)?;
+    for _ in &ids {
+        match blobs.next_blob().await.map_err(unread)? {
+            Some(true) => {}
+            Some(false) => return Err("the node holds no such blob".into()),
+            None => return Err("the node's answer ended before every blob".into()),
+        }
+        let mut gathered = Gathered::new(u64::MAX);
+        while let Some(piece) = blobs.piece().await.map_err(unread)? {
+            gathered.take(&piece)?;
+        }
+        gathered.blob_end()?;
+        let body = gathered.picture;
+        out = rt::task::blocking(move || {
+            use std::io::Write as _;
+            out.write_all(&body).map(|()| out)
+        })
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())?;
+    }
+    Ok(fetched)
 }
 
 pub(crate) struct Gathered {

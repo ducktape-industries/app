@@ -20,3 +20,7 @@ valid rate range; the host adds no floor or recovery timer. A new publication
 starts at the ordinary voice rate. Stream-mode video retains its group-cut
 feedback and existing quality ladder. This describes local send pressure,
 not receiver-loss feedback or WebSocket congestion control.
+
+## Video files
+
+`Movie` plays a video file the host has put in place (`Node::Video`, `crates/host/src/render/video.rs`). On macOS and iOS AVFoundation's player decodes it (HEVC and H.264 alike), plays its sound and keeps its time; a composition of the file's own tracks turns its pictures upright, and a video output hands them over as BGRA. The piece takes the picture for the moment each time the window draws a frame while it plays, and asks for the next frame only then; paused or ended, it asks for none. The player's end and failure notifications tell the piece it is over. On iOS the piece holds the app's audio session while it plays. `PLAYS_VIDEO` is false elsewhere, and the host tells the view `Unsupported` without fetching the file.

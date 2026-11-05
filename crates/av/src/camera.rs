@@ -171,20 +171,29 @@ impl Render for Camera {
                 let _ = window.drop_image(old);
             }
         }
-        let image = self.shown.clone();
-        let fit = again(&self.fit);
-        canvas(
-            |_, _, _| {},
-            move |bounds, (), window, _| {
-                let Some(image) = image else { return };
-                let at = fit.get_bounds(bounds, image.size(0));
-                window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                    let _ = window.paint_image(at, at, Corners::default(), image, 0, false);
-                });
-            },
-        )
-        .size_full()
+        drawn(self.shown.clone(), &self.fit)
     }
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn rendered(picture: crate::backend::Picture) -> Option<Arc<RenderImage>> {
+    let pixels = image::ImageBuffer::from_raw(picture.width, picture.height, picture.bgra)?;
+    Some(Arc::new(RenderImage::new(vec![image::Frame::new(pixels)])))
+}
+
+pub(crate) fn drawn(image: Option<Arc<RenderImage>>, fit: &ObjectFit) -> Canvas<()> {
+    let fit = again(fit);
+    canvas(
+        |_, _, _| {},
+        move |bounds, (), window, _| {
+            let Some(image) = image else { return };
+            let at = fit.get_bounds(bounds, image.size(0));
+            window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                let _ = window.paint_image(at, at, Corners::default(), image, 0, false);
+            });
+        },
+    )
+    .size_full()
 }
 
 fn again(fit: &ObjectFit) -> ObjectFit {

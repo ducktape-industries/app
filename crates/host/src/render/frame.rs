@@ -261,6 +261,7 @@ impl ViewTree {
         self.sensors.retain(|key, _| sensors.contains(key));
         self.webs.retain(&root);
         self.media.retain(&root);
+        self.videos.retain(&root);
         self.calls.retain(&root);
         self.sync_lists(&root);
         let touched = self.arrived(&mut root, &styles, touched);

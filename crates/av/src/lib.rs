@@ -92,6 +92,8 @@ mod mac;
 mod meter;
 #[cfg(all(feature = "call", not(target_family = "wasm")))]
 pub mod mixer;
+#[cfg(not(target_family = "wasm"))]
+mod movie;
 #[cfg(target_os = "android")]
 mod projection;
 #[cfg(target_os = "linux")]
@@ -144,6 +146,8 @@ pub const SCREEN_SOUND: bool = cfg!(any(target_os = "macos", target_family = "wa
 pub use meter::Meter;
 #[cfg(feature = "call")]
 pub use meter::Speaking;
+#[cfg(not(target_family = "wasm"))]
+pub use movie::{Movie, PLAYS_VIDEO};
 pub use sound::Sound;
 
 #[cfg(any(target_os = "ios", target_os = "android"))]
