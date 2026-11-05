@@ -1,6 +1,6 @@
 //! The view's video pieces (`wire::Node::Video`): each node's file fetched from the network into a
-//! file of the host's own and played there by `ducktape_av::Movie`, from the frame that first has
-//! the node to the frame that no longer does; a host that plays no video tells the view so.
+//! file of the host's own and played there by the shell's player (`contract::Videos`), from the
+//! frame that first has the node to the frame that no longer does; a shell with none tells the view so.
 
 use super::*;
 
@@ -85,10 +85,10 @@ impl ViewTree {
         else {
             unreachable!()
         };
-        if !ducktape_av::PLAYS_VIDEO {
+        let Some(videos) = crate::contract::os().videos() else {
             self.unplayed(node, cx);
             return None;
-        }
+        };
         let path = self.authored_path.clone();
         let fit = || super::pictures::primitive_object_fit(*object_fit);
         let again = self
@@ -109,7 +109,7 @@ impl ViewTree {
                 None => Box::pin(async { Err("This window reads no files.".to_owned()) }),
             };
             let (paused, opened) = (*paused, fit());
-            let movie = cx.new(|cx| ducktape_av::Movie::new(fetched, paused, opened, cx));
+            let movie = videos.open(fetched, paused, opened, cx);
             let on_state = std::rc::Rc::new(std::cell::Cell::new(*on_state));
             let heard = on_state.clone();
             let _state = cx.subscribe(&movie, move |_, _, state, cx| {
@@ -151,7 +151,7 @@ fn video_place(file: &wire::VideoFile) -> std::path::PathBuf {
         .join(format!("{placed}.{extension}"))
 }
 
-#[cfg(all(test, not(any(target_os = "macos", target_os = "ios"))))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

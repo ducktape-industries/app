@@ -6,8 +6,8 @@
 # the script. Rows whose subject does not exist yet (the phone crate, the
 # views lock) say SKIP.
 #
-# Run from the repository root before every push (CI is off; the app has
-# no Makefile, so this is the gate itself):
+# The gates workflow's first job runs it on every push and change, and the
+# TestFlight archive before it builds; by hand, from the repository root:
 #   tools/dep-gate.sh
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"

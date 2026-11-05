@@ -146,6 +146,12 @@ pub trait OsServices: Send + Sync + 'static {
     fn passkeys(&self) -> Option<&dyn Passkeys> {
         None
     }
+    /// The shell's player of video files; `None`, the default, where it plays none: a view's
+    /// video then hears Unsupported.
+    #[cfg(all(feature = "av", not(feature = "browser")))]
+    fn videos(&self) -> Option<&dyn Videos> {
+        None
+    }
     /// The host's update notice picked (its row or its banner): the newest
     /// build runs in place of this one where the shell takes it at a word (a
     /// page loads itself again), and `true`. `false`, the default: the app's
@@ -158,6 +164,20 @@ pub trait OsServices: Send + Sync + 'static {
     fn memory(&self, _regions: bool) -> Option<crate::memory::OsMemory> {
         None
     }
+}
+
+/// A shell's player of video files ([`OsServices::videos`]): the host fetches each video's file
+/// and places, pauses and fits the movie this opens on it.
+#[cfg(all(feature = "av", not(feature = "browser")))]
+pub trait Videos: Send + Sync {
+    /// A movie of the file `file` answers, played from when it is in place unless `paused`.
+    fn open(
+        &self,
+        file: crate::runtime::pictures::Filed,
+        paused: bool,
+        fit: gpui_kit::ObjectFit,
+        cx: &mut gpui_kit::App,
+    ) -> gpui_kit::Entity<ducktape_av::Movie>;
 }
 
 /// A node installed on this computer: the latest ducktape release fetched, then registered with

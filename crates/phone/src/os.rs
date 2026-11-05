@@ -723,6 +723,23 @@ fn show_banner(payload: &str) -> bool {
     }
 }
 
+#[cfg(target_os = "ios")]
+struct Movies;
+
+#[cfg(target_os = "ios")]
+impl ducktape_host::contract::Videos for Movies {
+    fn open(
+        &self,
+        file: ducktape_host::runtime::pictures::Filed,
+        paused: bool,
+        fit: gpui_kit::ObjectFit,
+        cx: &mut gpui_kit::App,
+    ) -> gpui_kit::Entity<ducktape_av::Movie> {
+        use gpui_kit::AppContext as _;
+        cx.new(|cx| ducktape_av::Movie::new(file, paused, fit, cx))
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 impl OsServices for PhoneOs {
     fn dirs(&self) -> &Dirs {
@@ -807,6 +824,11 @@ impl OsServices for PhoneOs {
     fn artifacts(&self) -> Option<&dyn ducktape_host::contract::Artifacts> {
         cfg!(target_os = "ios")
             .then_some(&PhoneArtifacts as &dyn ducktape_host::contract::Artifacts)
+    }
+
+    #[cfg(target_os = "ios")]
+    fn videos(&self) -> Option<&dyn ducktape_host::contract::Videos> {
+        Some(&Movies)
     }
 
     fn memory(&self, _regions: bool) -> Option<ducktape_host::memory::OsMemory> {

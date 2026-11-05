@@ -7,7 +7,8 @@ change = ["opened", "updated"]
 [notify]
 channel = "ci"
 
-# The one CI of this repository: no test file names the live node, then format and lint, in three
+# The one CI of this repository: no test file names the live node, the dependency-direction gate the
+# TestFlight archive runs (tools/dep-gate.sh), then format and lint, in three
 # jobs that run at once, and ducktape-host and ducktape-av compiled for macOS and ducktape-phone for iOS on a Mac runner. It runs no tests: the workspace's library tests still hold modules that
 # bind sockets or drive real peers (noded-client net, voice-call, ...), and a test step comes back
 # only once what it selects is isolated unit tests. ducktape-web's cef lib is linted under
@@ -22,6 +23,7 @@ steps = [
 hits=$(git grep -nI -e 'duckpond[.]ducktape[.]industries' -- '*tests/*' '*tests.rs' '*_test.rs' '*/e2e/*' '*test*.sh' '*test*.py' '*.test.*' '*.spec.*' || true)
 if [ -n "$hits" ]; then printf '%s\\n' "$hits"; echo 'a test names the live node: tests found a local network and never run on duckpond'; exit 1; fi
 """,
+    "tools/dep-gate.sh",
     "cargo fmt --all --check",
     "cargo clippy --locked --workspace --all-targets -- -D warnings",
     "cargo clippy --locked --workspace --all-targets --features ax-door -- -D warnings",

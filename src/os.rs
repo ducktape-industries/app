@@ -134,6 +134,23 @@ fn reader_key() -> commonware_cryptography::ed25519::PrivateKey {
         .expect("32 random bytes decode")
 }
 
+#[cfg(feature = "av")]
+struct Movies;
+
+#[cfg(feature = "av")]
+impl ducktape_host::contract::Videos for Movies {
+    fn open(
+        &self,
+        file: ducktape_host::runtime::pictures::Filed,
+        paused: bool,
+        fit: gpui_kit::ObjectFit,
+        cx: &mut gpui_kit::App,
+    ) -> gpui_kit::Entity<ducktape_av::Movie> {
+        use gpui_kit::AppContext as _;
+        cx.new(|cx| ducktape_av::Movie::new(file, paused, fit, cx))
+    }
+}
+
 impl OsServices for DesktopOs {
     fn dirs(&self) -> &Dirs {
         &self.dirs
@@ -183,6 +200,11 @@ impl OsServices for DesktopOs {
 
     fn passkeys(&self) -> Option<&dyn Passkeys> {
         Some(&crate::backend::auth_page::AuthPage)
+    }
+
+    #[cfg(feature = "av")]
+    fn videos(&self) -> Option<&dyn ducktape_host::contract::Videos> {
+        ducktape_av::PLAYS_VIDEO.then_some(&Movies as &dyn ducktape_host::contract::Videos)
     }
 
     #[cfg(unix)]
