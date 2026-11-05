@@ -120,11 +120,7 @@ fn booted(
     let url_windows = windows.downgrade();
     cx.spawn(async move |cx: &mut AsyncApp| {
         while let Some(urls) = urls.next().await {
-            let result = url_windows.update(cx, |windows, cx| {
-                for url in urls {
-                    windows.open_link(&url, None, cx);
-                }
-            });
+            let result = url_windows.update(cx, |windows, cx| windows.hold_links(urls, cx));
             if result.is_err() {
                 break;
             }

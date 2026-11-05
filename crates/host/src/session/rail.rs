@@ -5,7 +5,7 @@
 //! (the session empties the roster then); the badges come from each view's
 //! `Intent::Badge` (`Seats`), and go when the network is left.
 use super::{Session, SessionEvent};
-use crate::runtime::{Link, Network, RailRow, Roster};
+use crate::runtime::{Link, Network, Prep, RailRow, Roster};
 use futures::StreamExt as _;
 use futures::channel::mpsc::UnboundedReceiver;
 use gpui_kit::{Context, Entity, Subscription, Task};
@@ -79,6 +79,14 @@ impl Rail {
     /// Whether the node lists `program`.
     pub fn lists(&self, program: &str) -> bool {
         self.roster.lists(program)
+    }
+
+    pub fn decides(&self, link: &str) -> bool {
+        let Link::Web(url) = self.parse_link(link) else {
+            return true;
+        };
+        crate::render::web::view_for(&url).is_some_and(|view| self.lists(view))
+            || self.rows.iter().all(|row| row.prep == Prep::Settled)
     }
 
     pub fn rows(&self) -> &[RailRow] {

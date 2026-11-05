@@ -252,8 +252,37 @@ fn a_link_opens_the_seat_and_a_bad_one_toasts(cx: &mut TestAppContext) {
 fn an_https_link_opens_in_the_web_view_else_in_the_system_browser(cx: &mut TestAppContext) {
     use view_wire::methods::Capability;
     let (app, key) = console(cx);
+    crate::render::web::seen("web-link-test", &[Capability::Host]);
+    app.session.update(cx, |session, cx| {
+        let state = SessionState {
+            connected: true,
+            ..SessionState::default()
+        };
+        session.seed(state, cx)
+    });
     listed(&app, &["web-link-test"], cx);
+    app.screen
+        .update(cx, |screen, cx| screen.set(super::Screen::Desk, cx));
+    let handed = vec!["--flag".to_string(), "https://example.com/held".to_string()];
+    app.windows
+        .update(cx, |windows, cx| windows.hold_links(handed, cx));
+    cx.run_until_parked();
+    assert_eq!(
+        cx.opened_url(),
+        None,
+        "handed on before the views were read"
+    );
+    assert_eq!(routed(&app, key, "web-link-test", cx), None);
     crate::render::web::seen("web-link-test", &[Capability::Host, Capability::Browse]);
+    listed(&app, &["web-link-test", "chat"], cx);
+    cx.run_until_parked();
+    if cfg!(feature = "web") {
+        assert_eq!(
+            routed(&app, key, "web-link-test", cx).as_deref(),
+            Some("https://example.com/held")
+        );
+        assert_eq!(cx.opened_url(), None);
+    }
     let open = |link: &str, cx: &mut TestAppContext| {
         app.windows
             .update(cx, |windows, cx| windows.open_link(link, None, cx))
@@ -1670,7 +1699,16 @@ fn a_switch_takes_the_followed_chains_log_in_memory(cx: &mut TestAppContext) {
 fn a_link_a_later_launch_hands_over_reaches_its_pane_whole(cx: &mut TestAppContext) {
     const PROGRAM: &str = "handed-over-link";
     let (app, console) = console(cx);
+    app.session.update(cx, |session, cx| {
+        let state = SessionState {
+            connected: true,
+            ..SessionState::default()
+        };
+        session.seed(state, cx)
+    });
     listed(&app, &[PROGRAM], cx);
+    app.screen
+        .update(cx, |screen, cx| screen.set(super::Screen::Desk, cx));
     let desk = desk_of(&app, console, cx);
     let (dir, sockets) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let first = crate::profile::Launch::default();

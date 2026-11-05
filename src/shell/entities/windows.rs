@@ -1888,8 +1888,7 @@ impl Windows {
     }
 
     pub(crate) fn hold_links(&mut self, args: Vec<String>, cx: &mut Context<Self>) {
-        let links = args.into_iter().filter(|arg| arg.starts_with("duck:"));
-        self.held.extend(links);
+        self.held.extend(args.into_iter().filter(|arg| a_link(arg)));
         self.open_held(cx);
     }
 
@@ -1905,7 +1904,11 @@ impl Windows {
         if !ready {
             return;
         }
-        for link in std::mem::take(&mut self.held) {
+        let held = std::mem::take(&mut self.held);
+        let rail = self.home.rail.read(cx);
+        let (now, later): (Vec<_>, Vec<_>) = held.into_iter().partition(|link| rail.decides(link));
+        self.held = later;
+        for link in now {
             self.open_link(&link, None, cx);
         }
     }
@@ -1913,13 +1916,11 @@ impl Windows {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn launched(&mut self, launch: crate::shell::Launch, cx: &mut Context<Self>) {
         self.come_forward(launch.activation, cx);
-        let linked = launch.args.iter().any(|arg| arg.starts_with("duck:"));
+        let linked = launch.args.iter().any(|arg| a_link(arg));
         if self.headless_desk() && !linked {
             self.show_spotlight(cx);
         }
-        for link in launch.args {
-            self.open_link(&link, None, cx);
-        }
+        self.hold_links(launch.args, cx);
     }
 
     fn come_forward(&mut self, token: Option<String>, cx: &mut Context<Self>) {
@@ -2845,6 +2846,13 @@ fn post(posted: Posted) {
     if !sent {
         tracing::error!(target: "ducktape::app", reason = "native_shell_closed", "a link could not be delivered");
     }
+}
+
+fn a_link(arg: &str) -> bool {
+    ["duck:", "http://", "https://"].iter().any(|scheme| {
+        arg.get(..scheme.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(scheme))
+    })
 }
 
 #[cfg(test)]
