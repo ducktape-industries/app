@@ -505,20 +505,21 @@ pub(super) fn mounted(
     program: &'static str,
     instance: u64,
 ) -> Arc<Mutex<Mounted>> {
-    let code = network.roster.code(program);
     let mut registry = lock(&network.seats);
     let seat = registry.remove(&(program, 0)).unwrap_or_else(Mounted::seat);
     registry.insert((program, instance), seat.clone());
     let snapshot = lock(&network.connection).clone();
+    let listing = network.roster.program_listing(program);
+    let code = listing.code();
     let mut locked = lock(&seat);
     locked.instance = instance;
     if let Slot::Ready(view) = &mut locked.slot {
         view.instance = instance;
     }
     let first = locked.generation == 0;
-    let listed = !network.roster.lock().is_empty();
-    let asked = asks_now(snapshot.client.is_some(), code.is_some(), listed)
-        || view_override(program).is_some();
+    let overridden = view_override(program).is_some();
+    let roster_answered = listing.read() || overridden;
+    let asked = snapshot.client.is_some() && listing.read() || overridden;
     let compiled = matches!(locked.slot, Slot::Compiled(_));
     let components = snapshot.components.clone();
     let reading = !first
@@ -526,7 +527,7 @@ pub(super) fn mounted(
             locked.slot,
             Slot::Loading | Slot::Fetching { .. } | Slot::Read
         );
-    let load = (first && asked || compiled || reading).then(|| {
+    let load = (first && asked || roster_answered && (compiled || reading)).then(|| {
         locked.rev = snapshot.rev;
         Load {
             program,
@@ -553,21 +554,17 @@ pub(super) fn mounted(
     seat
 }
 
-fn asks_now(connected: bool, listed_here: bool, roster_read: bool) -> bool {
-    connected && (listed_here || roster_read)
-}
-
 /// Retry, as a failed or stopped tab offers it: the seat's view is asked for
 /// again now, under a new generation, past any hold-off a block's retries
 /// left. A failure goes back to loading, and a stopped view gives up its
 /// seat, so what lands is a fresh instance rather than a swap against it.
 pub fn retry(network: &Network, program: &'static str, instance: u64) {
-    let code = network.roster.code(program);
     let registry = lock(&network.seats);
     let Some(seat) = registry.get(&(program, instance)).cloned() else {
         return;
     };
     let snapshot = lock(&network.connection).clone();
+    let listing = network.roster.program_listing(program);
     let mut locked = lock(&seat);
     let stopped = matches!(&locked.slot, Slot::Ready(view) if view.fault.is_some());
     if stopped || matches!(locked.slot, Slot::Failed(_)) {
@@ -579,12 +576,16 @@ pub fn retry(network: &Network, program: &'static str, instance: u64) {
     drop(locked);
     drop(registry);
     rail_moved();
+    let answered = listing.read() || view_override(program).is_some();
+    if snapshot.client.is_some() && !answered {
+        return;
+    }
     queue(Load {
         program,
         seat,
         generation,
         asked_of: snapshot,
-        code,
+        code: listing.code(),
     });
 }
 

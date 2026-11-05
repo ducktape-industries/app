@@ -253,12 +253,20 @@ fn a_seat_claimed_mid_read_is_loaded_while_another_read_hangs() {
         landed(&lock(&seat))
     );
     node.wait_for_held(|held| held == 1);
+    super::super::roster::roster().list_for_test(crate::backend::views::Program {
+        name: PROGRAM.into(),
+        code,
+        bare: true,
+    });
     lock(super::registry()).insert((PROGRAM, 0), seat);
     let opened = mounted(crate::runtime::in_hand(), PROGRAM, 7401);
     // with no node in a test, the pane's own load fails, offering Retry
     wait_for_seat(&opened, |seat| matches!(seat.slot, Slot::Failed(_)));
-    assert_eq!(node.held().0, 1, "the other read stopped hanging");
     lock(super::registry()).remove(&(PROGRAM, 7401));
+    super::super::roster::roster()
+        .lock()
+        .retain(|program| program.name != PROGRAM);
+    assert_eq!(node.held().0, 1, "the other read stopped hanging");
 }
 
 /// Claim: a read that panics is that program's failure, as a loader's
@@ -1723,13 +1731,11 @@ fn a_pane_opens_its_compiled_view_at_once() {
             .join(abi::hex(code.digest())),
     );
     // the app's roster lists it, and its seat is the app's
-    super::super::roster::roster()
-        .lock()
-        .push(crate::backend::views::Program {
-            name: PROGRAM.into(),
-            code,
-            bare: true,
-        });
+    super::super::roster::roster().list_for_test(crate::backend::views::Program {
+        name: PROGRAM.into(),
+        code,
+        bare: true,
+    });
     lock(registry()).insert((PROGRAM, 0), seat);
     let opened = mounted(crate::runtime::in_hand(), PROGRAM, 7101);
     let polled = futures::FutureExt::now_or_never(start_in(opened.clone(), PROGRAM));
@@ -1764,13 +1770,11 @@ fn a_seat_let_go_steps_back_to_its_code_and_stays_listed() {
     let seat = lock(&seats)[&(PROGRAM, 0)].clone();
     wait_for_seat(&seat, |seat| !seat.slot.loading());
     drop(node);
-    super::super::roster::roster()
-        .lock()
-        .push(crate::backend::views::Program {
-            name: PROGRAM.into(),
-            code,
-            bare: true,
-        });
+    super::super::roster::roster().list_for_test(crate::backend::views::Program {
+        name: PROGRAM.into(),
+        code,
+        bare: true,
+    });
     lock(registry()).insert((PROGRAM, 0), seat);
     let opened = mounted(crate::runtime::in_hand(), PROGRAM, 7201);
     let started = futures::FutureExt::now_or_never(start_in(opened.clone(), PROGRAM)).is_some()
@@ -1843,12 +1847,20 @@ fn a_seat_is_startable_only_compiled_out_of_the_blob_asked_for() {
 #[test]
 fn a_pane_starts_the_view_its_seat_compiled() {
     const PROGRAM: &str = "claimed-compiled-seat";
+    super::super::roster::roster().list_for_test(crate::backend::views::Program {
+        name: PROGRAM.into(),
+        code: blob_id(PROGRAM.as_bytes()),
+        bare: true,
+    });
     let preloaded = Mounted::seat();
     lock(&preloaded).slot = Slot::Compiled(ViewCode::for_test("Claimed", "", 320));
     lock(registry()).insert((PROGRAM, 0), preloaded);
     let seat = mounted(crate::runtime::in_hand(), PROGRAM, 7001);
     wait_for_seat(&seat, |seat| matches!(seat.slot, Slot::Failed(_)));
     lock(registry()).remove(&(PROGRAM, 7001));
+    super::super::roster::roster()
+        .lock()
+        .retain(|program| program.name != PROGRAM);
 }
 
 /// A pane that claims a seat while its preload is on the way: the preload
@@ -1934,18 +1946,88 @@ fn a_load_from_a_node_the_app_left_starts_no_other() {
     );
 }
 
+fn network_asking(asked_of: &Connection) -> Arc<crate::runtime::Network> {
+    let network = crate::runtime::Network::new(false);
+    let mut connection = lock(&network.connection);
+    let (rev, on) = (connection.rev, connection.on.clone());
+    *connection = Connection {
+        rev,
+        on,
+        ..asked_of.clone()
+    };
+    drop(connection);
+    network
+}
+
+fn network_on_an_unasked_node() -> Arc<crate::runtime::Network> {
+    let unasked = Connection {
+        client: Some(crate::backend::RpcClient::new(
+            "http://127.0.0.1:9".to_owned(),
+        )),
+        ..Connection::default()
+    };
+    network_asking(&unasked)
+}
+
 #[test]
-fn a_pane_mounted_before_the_roster_is_read_waits_for_the_read() {
-    assert!(!super::asks_now(false, true, true), "asked of no node");
-    assert!(
-        !super::asks_now(true, false, false),
-        "a pane failed as not listed before its network's roster was read"
+fn a_pane_mounted_before_its_networks_roster_is_read_is_loaded_by_the_read() {
+    const PROGRAM: &str = "seat-tests-mounted-before-read";
+    let view = view_declaring("Before read", "", Tint::None, "");
+    let listed = ::programs::View {
+        name: PROGRAM.into(),
+        view: blob_id(&view),
+    };
+    let node = FakeNode::new(Vec::new(), vec![listed], vec![view]);
+    let network = network_asking(&node.asked_of);
+    let seat = mounted(&network, PROGRAM, 7);
+    assert_eq!(
+        lock(&seat).generation,
+        0,
+        "a pane was loaded before its network's roster was read"
     );
-    assert!(super::asks_now(true, true, true));
+    let asked_of = lock(&network.connection).clone();
+    handle().block_on(read_roster(asked_of, &network.roster, &network.seats));
+    wait_for_seat(&seat, |seat| {
+        !matches!(
+            seat.slot,
+            Slot::Loading | Slot::Fetching { .. } | Slot::Read
+        )
+    });
     assert!(
-        super::asks_now(true, false, true),
-        "a program the read roster leaves out is never said to be"
+        !matches!(lock(&seat).slot, Slot::Failed(_)),
+        "{}",
+        landed(&lock(&seat))
     );
+}
+
+#[test]
+fn a_seat_claimed_mid_read_is_not_loaded_before_the_roster_is_read() {
+    const PROGRAM: &str = "seat-tests-claimed-before-relist";
+    let network = network_on_an_unasked_node();
+    let preloaded = Mounted::seat();
+    let generation = lock(&preloaded).start();
+    lock(&preloaded).slot = Slot::Read;
+    lock(&network.seats).insert((PROGRAM, 0), preloaded);
+    let seat = mounted(&network, PROGRAM, 9);
+    assert_eq!(
+        lock(&seat).generation,
+        generation,
+        "a pane loaded its seat with no code before the roster was read"
+    );
+    assert!(lock(&seat).slot.loading(), "{}", landed(&lock(&seat)));
+}
+
+#[test]
+fn a_view_the_read_roster_leaves_out_is_not_listed() {
+    const PROGRAM: &str = "seat-tests-left-out";
+    let network = network_on_an_unasked_node();
+    network
+        .roster
+        .relist_from(&Roster::listing(&["seat-tests-listed-instead"]));
+    let seat = mounted(&network, PROGRAM, 8);
+    wait_for_seat(&seat, |seat| {
+        matches!(seat.slot, Slot::Failed(Failure::NotListed(_)))
+    });
 }
 
 #[test]

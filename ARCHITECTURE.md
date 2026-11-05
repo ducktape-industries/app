@@ -347,7 +347,9 @@ the pane draws: the load's stage words while loading; the network's word
 for `Slot::Empty` ("This network has no `<program>` view. An admin can
 activate a deployment that ships one."); or a `Failure` with a
 title and Retry — `Unreachable` (node or blob), `HashMismatch`,
-`NotListed`, `Trapped` (a wasm trap, the panic message
+`NotListed` (a read roster leaves the program out; a pane claimed before
+its network's roster is read stays loading, and the read loads it),
+`Trapped` (a wasm trap, the panic message
 from `HostState::panic` when there is one), `Refused` (bytes this build does
 not run, or a load overtaken), `Wire` (built against another wire than
 this app's). A failed candidate's code is held off (`seat::Retry`) until

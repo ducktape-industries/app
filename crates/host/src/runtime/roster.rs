@@ -382,6 +382,7 @@ struct Bound {
     roles: Option<abi::Roles>,
     renames: Vec<(String, String)>,
     due: Due,
+    read: bool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -390,6 +391,30 @@ enum Due {
     Unknown,
     Never,
     At(u64),
+}
+
+/// What a network's roster says of one program.
+#[derive(Clone, Copy)]
+pub(super) enum ProgramListing {
+    /// No read of the node has listed the network's programs yet.
+    NotRead,
+    /// A read listed the network's programs, and this one is not among them.
+    Absent,
+    /// The code the read roster names for it, and whether it is a view-only entry.
+    Code(abi::BlobId, bool),
+}
+
+impl ProgramListing {
+    pub(super) fn read(self) -> bool {
+        !matches!(self, ProgramListing::NotRead)
+    }
+
+    pub(super) fn code(self) -> Option<(abi::BlobId, bool)> {
+        match self {
+            ProgramListing::Code(code, bare) => Some((code, bare)),
+            ProgramListing::NotRead | ProgramListing::Absent => None,
+        }
+    }
 }
 
 impl Roster {
@@ -455,6 +480,7 @@ impl Roster {
                     bare: false,
                 }),
         );
+        roster.bound().read = true;
         roster
     }
 
@@ -463,10 +489,20 @@ impl Roster {
     pub fn relist_from(&self, listed: &Roster) {
         let programs = listed.lock().clone();
         relist(self, programs);
+        self.bound().read = true;
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn list_for_test(&self, program: crate::backend::views::Program) {
+        self.lock().push(program);
+        self.bound().read = true;
     }
 
     pub(crate) fn clear(&self) {
-        self.bound().due = Due::Unknown;
+        let mut bound = self.bound();
+        bound.due = Due::Unknown;
+        bound.read = false;
+        drop(bound);
         relist(self, Vec::new());
     }
 
@@ -475,6 +511,15 @@ impl Roster {
             .iter()
             .find(|entry| entry.name == program)
             .map(|entry| (entry.code, entry.bare))
+    }
+
+    pub(super) fn program_listing(&self, program: &str) -> ProgramListing {
+        let read = self.bound().read;
+        match self.code(program) {
+            _ if !read => ProgramListing::NotRead,
+            Some((code, bare)) => ProgramListing::Code(code, bare),
+            None => ProgramListing::Absent,
+        }
     }
 
     pub(super) fn runs(&self, code: &abi::BlobId) -> bool {
@@ -896,6 +941,7 @@ pub(super) async fn read_roster(
         drop(bound);
         if crate::contract::os().limits().preload == crate::contract::Preload::Headless {
             relist(roster, programs.clone());
+            roster.bound().read = true;
             return Some(programs);
         }
         let mut registry = lock(registry);
@@ -920,6 +966,7 @@ pub(super) async fn read_roster(
             }
             std::mem::replace(&mut *listed, programs.clone())
         };
+        roster.bound().read = true;
         if previous != programs {
             rail_moved();
         }
