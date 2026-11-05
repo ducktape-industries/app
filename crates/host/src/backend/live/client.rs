@@ -1270,34 +1270,8 @@ fn bound_the_unsent_bytes(stream: &tokio_tungstenite::MaybeTlsStream<tokio::net:
         tokio_tungstenite::MaybeTlsStream::Rustls(tls) => tls.get_ref().0,
         _ => return,
     };
-    unsent_at_most(tcp, live_wire::WS_MESSAGE);
+    rt::net::unsent_at_most(tcp, live_wire::WS_MESSAGE);
 }
-
-#[cfg(all(
-    not(feature = "browser"),
-    any(target_os = "linux", target_os = "macos", target_os = "ios")
-))]
-fn unsent_at_most(tcp: &tokio::net::TcpStream, bytes: usize) {
-    use std::os::fd::AsRawFd as _;
-    let bytes = libc::c_int::try_from(bytes).unwrap_or(libc::c_int::MAX);
-    let size = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
-    // SAFETY: the socket's own open descriptor, and an int option of the size given
-    let _ = unsafe {
-        libc::setsockopt(
-            tcp.as_raw_fd(),
-            libc::IPPROTO_TCP,
-            libc::TCP_NOTSENT_LOWAT,
-            (&raw const bytes).cast(),
-            size,
-        )
-    };
-}
-
-#[cfg(all(
-    not(feature = "browser"),
-    not(any(target_os = "linux", target_os = "macos", target_os = "ios"))
-))]
-fn unsent_at_most(_: &tokio::net::TcpStream, _: usize) {}
 
 #[cfg(feature = "browser")]
 async fn over_ws(

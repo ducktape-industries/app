@@ -1,7 +1,8 @@
 # ducktape-rt: the process's runtime where targets differ, the one place a runtime target cfg lives:
 # the future and stream a client hands on (`Fut`, `BoxStream`, `MaybeSend`), time (`time`), where a task
 # runs (`task`) and the process's own facts (`process`): tokio's and libc's natively, the page's in a browser;
-# and in a browser a WebSocket to any host (`socket`), which natively a caller opens with tungstenite.
+# natively a TCP socket's unsent bound (`net`); and in a browser a WebSocket to any host (`socket`), which
+# natively a caller opens with tungstenite.
 
 [package]
 name = "ducktape-rt"
