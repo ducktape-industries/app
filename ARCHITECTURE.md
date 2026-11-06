@@ -411,6 +411,15 @@ its meaning; the host and the views name the const, never the string.
    the confirmed layer (`Layer::Confirmed`): what blocks wrote, the state
    `program.changes` reports, so a frame the preconfirmed layer ran and a
    block then ran otherwise never shows.
+   Every other read of a node (blocks, frames, blobs, the catalog, proofs,
+   traffic, storage, and the `/v1/changes` and `/v1/watch` sockets) carries
+   a read pass as `?read=`: a `Frame::read` under `READ_NAMESPACE`
+   (`ducktape:read`), naming nothing it reads, signed by the same key
+   `backend::query_signer` picks for the network (`Client::reading_as`, set
+   by `backend::rpc_client`). The client keeps one pass while its anchor is
+   in the window and signs a new one past it, or once on an `anchor`
+   refusal. A network that sets read lists answers each read by what the
+   pass's key may read; one with none ignores the pass.
    A write (`op.submit`): `backend::seated_frame` reads `/v1/status` and
    anchors the frame at the tip it reports (`backend::anchor`:
    `Tip{height, id: tip}`), then `Frame::sign` builds `Body{scheme: Ed25519,

@@ -165,6 +165,8 @@ impl std::fmt::Display for Asked {
     }
 }
 
+pub type Readers = std::sync::Arc<dyn Fn(&str) -> std::sync::Arc<dyn Signer> + Send + Sync>;
+
 #[derive(Clone)]
 pub struct Client {
     http: net::Net,
@@ -174,6 +176,9 @@ pub struct Client {
     newest: std::sync::Arc<std::sync::Mutex<Option<Tip>>>,
     roles: std::sync::Arc<std::sync::Mutex<Option<abi::Roles>>>,
     served: std::sync::Arc<std::sync::Mutex<Option<capabilities::Capabilities>>>,
+    readers: Option<Readers>,
+    network: std::sync::Arc<std::sync::Mutex<Option<String>>>,
+    pass: std::sync::Arc<std::sync::Mutex<Option<(Tip, String)>>>,
 }
 
 impl Client {
@@ -187,7 +192,15 @@ impl Client {
             newest: Default::default(),
             roles: Default::default(),
             served: Default::default(),
+            readers: None,
+            network: Default::default(),
+            pass: Default::default(),
         }
+    }
+
+    pub fn reading_as(mut self, readers: Readers) -> Client {
+        self.readers = Some(readers);
+        self
     }
 
     pub fn endpoint(&self) -> &str {
@@ -202,6 +215,10 @@ impl Client {
         let status: Status = answered(self.reads.get(&self.url(route::STATUS))).await?;
         self.heard(status.anchor());
         self.heard_roles(&status.roles);
+        *self
+            .network
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(status.network.clone());
         Ok(status)
     }
 
@@ -271,11 +288,11 @@ impl Client {
     }
 
     pub async fn traffic(&self, ask: &wire::traffic::Ask) -> Result<wire::traffic::Page> {
-        self.post(route::TRAFFIC, ask).await
+        self.read_post(route::TRAFFIC, ask).await
     }
 
     pub async fn storage(&self, ask: &wire::storage::Ask) -> Result<wire::storage::Page> {
-        self.post(route::STORAGE, ask).await
+        self.read_post(route::STORAGE, ask).await
     }
 
     pub async fn live_port(&self) -> Result<Option<u16>> {
@@ -399,23 +416,21 @@ impl Client {
     /// ([`BlobStream::next`]), never held whole; `None` when the node holds
     /// no such blob.
     pub async fn blob_stream(&self, id: BlobId) -> Result<Option<BlobStream>> {
-        let url = self.url(route::BLOB_GET);
-        let asked = self.reads.post(&url, abi::encode(&id));
-        let answer = accepted(asked.await?).await?;
+        let answer = self.read_stream(route::BLOB_GET, abi::encode(&id)).await?;
         BlobStream::of(answer.pieces()).await
     }
 
     pub async fn blobs_stream(&self, ids: &[BlobId]) -> Result<BlobsStream> {
-        let url = self.url(route::BLOBS);
-        let asked = self.reads.post(&url, abi::encode(&ids.to_vec()));
-        BlobsStream::of(accepted(asked.await?).await?.pieces()).await
+        let answer = self
+            .read_stream(route::BLOBS, abi::encode(&ids.to_vec()))
+            .await?;
+        BlobsStream::of(answer.pieces()).await
     }
 
     pub async fn blob_ranges_stream(&self, ranges: &[(BlobId, u64, u64)]) -> Result<BlobsStream> {
-        let url = self.url(route::BLOBS_RANGES);
-        let asked = self.reads.post(&url, abi::encode(&ranges.to_vec()));
+        let answer = self.read_stream(route::BLOBS_RANGES, abi::encode(&ranges.to_vec()));
         let lengths = ranges.iter().map(|(_, _, length)| *length).collect();
-        BlobsStream::with_lengths(accepted(asked.await?).await?.pieces(), Some(lengths)).await
+        BlobsStream::with_lengths(answer.await?.pieces(), Some(lengths)).await
     }
 
     /// A blob upload: `frame`, a signed blobs-role `Put` naming each blob's
@@ -435,27 +450,27 @@ impl Client {
     }
 
     pub async fn prove<B: BorshSerialize, T: BorshDeserialize>(&self, asked: &B) -> Result<T> {
-        self.post(route::PROVE, asked).await
+        self.read_post(route::PROVE, asked).await
     }
 
     pub async fn blocks(&self, page: &Blocks) -> Result<Page> {
-        self.post(route::BLOCKS, page).await
+        self.read_post(route::BLOCKS, page).await
     }
 
     pub async fn block(&self, ask: &BlockAsk) -> Result<Option<Finalized>> {
-        self.post(route::BLOCK, ask).await
+        self.read_post(route::BLOCK, ask).await
     }
 
     pub async fn tx(&self, ask: &TxAsk) -> Result<Option<Located>> {
-        self.post(route::TX, ask).await
+        self.read_post(route::TX, ask).await
     }
 
     pub async fn block_facts(&self, ask: &FactsAsk) -> Result<FactsPage> {
-        self.post(route::BLOCK_FACTS, ask).await
+        self.read_post(route::BLOCK_FACTS, ask).await
     }
 
     pub async fn txs(&self, range: &TxRange) -> Result<TxPage> {
-        self.post(route::TXS, range).await
+        self.read_post(route::TXS, range).await
     }
 
     /// Each block's writes to `program`, values and all.
@@ -482,12 +497,8 @@ impl Client {
         program: &str,
         capabilities: &capabilities::Capabilities,
     ) -> Result<(Watching, impl Stream<Item = Result<Pushed>> + Unpin + use<>)> {
-        let base = self.base.replacen("http", "ws", 1);
-        let url = format!(
-            "{base}{}/{program}{}",
-            route::WATCH,
-            capabilities.watch_query()
-        );
+        let path = format!("{}/{program}{}", route::WATCH, capabilities.watch_query());
+        let url = self.socket(&path).await;
         let probe = self.url(route::STATUS);
         let (sending, socket) = self.http.duplex(&url, &probe, self.idle, self.idle).await?;
         let pushed = socket
@@ -569,7 +580,7 @@ impl Client {
         &self,
         path: String,
     ) -> Result<impl Stream<Item = Result<T>> + Unpin> {
-        let url = format!("{}{path}", self.base.replacen("http", "ws", 1));
+        let url = self.socket(&path).await;
         let probe = self.url(route::STATUS);
         let socket = self
             .http
@@ -589,7 +600,7 @@ impl Client {
     }
 
     pub async fn catalog(&self, asked: &wire::CatalogAsk) -> Result<wire::CatalogPage> {
-        self.post(route::CATALOG, asked).await
+        self.read_post(route::CATALOG, asked).await
     }
 
     pub async fn catalog_put(&self, frame: Vec<u8>) -> Result<Submitted> {
@@ -619,6 +630,101 @@ impl Client {
 
     async fn post_raw<T: BorshDeserialize>(&self, route: &str, body: Vec<u8>) -> Result<T> {
         answered(self.http.post(&self.url(route), body)).await
+    }
+
+    async fn read_post<B: BorshSerialize, T: BorshDeserialize>(
+        &self,
+        route: &str,
+        body: &B,
+    ) -> Result<T> {
+        let body = abi::encode(body);
+        self.read(route, |url| {
+            let body = body.clone();
+            async move { answered(self.http.post(&url, body)).await }
+        })
+        .await
+    }
+
+    async fn read_stream(&self, route: &str, body: Vec<u8>) -> Result<net::Answer> {
+        self.read(route, |url| {
+            let body = body.clone();
+            async move { accepted(self.reads.post(&url, body).await?).await }
+        })
+        .await
+    }
+
+    async fn socket(&self, path: &str) -> String {
+        let pass = self.pass().await;
+        self.passed(path, pass.as_deref()).replacen("http", "ws", 1)
+    }
+
+    async fn read<T, F, Answer>(&self, path: &str, ask: F) -> Result<T>
+    where
+        F: Fn(String) -> Answer,
+        Answer: std::future::Future<Output = Result<T>>,
+    {
+        let sent = self.pass().await;
+        let answer = ask(self.passed(path, sent.as_deref())).await;
+        let anchor_refused = matches!(
+            &answer,
+            Err(Error::Refused(refusal)) if refusal.reason == abi::reason::ANCHOR
+        );
+        let pass_aged_out = anchor_refused && sent.is_some();
+        if !pass_aged_out {
+            return answer;
+        }
+        *self
+            .pass
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        self.status().await?;
+        let fresh = self.pass().await;
+        ask(self.passed(path, fresh.as_deref())).await
+    }
+
+    fn passed(&self, path: &str, pass: Option<&str>) -> String {
+        let url = self.url(path);
+        let Some(pass) = pass else {
+            return url;
+        };
+        let joint = match path.contains('?') {
+            true => '&',
+            false => '?',
+        };
+        format!("{url}{joint}{}={pass}", wire::READ_PARAM)
+    }
+
+    async fn pass(&self) -> Option<String> {
+        let readers = self.readers.clone()?;
+        let anchor = self.anchor().await.ok()?;
+        let kept = self
+            .pass
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let kept_in_window = kept.filter(|(at, _)| anchor.height < at.height + wire::ANCHOR_WINDOW);
+        if let Some((_, pass)) = kept_in_window {
+            return Some(pass);
+        }
+        let heard = self
+            .network
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let network = match heard {
+            Some(network) => network,
+            None => self.status().await.ok()?.network,
+        };
+        let signer = readers(&network);
+        let frame = Frame::read(signer.as_ref(), network.as_bytes(), anchor)
+            .await
+            .ok()?;
+        let pass = hex::hex_encode(&frame.encode());
+        *self
+            .pass
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((anchor, pass.clone()));
+        Some(pass)
     }
 }
 
@@ -887,6 +993,48 @@ mod tests {
         stream.write_all(reply.as_bytes()).await.unwrap();
         stream.write_all(&answer).await.unwrap();
         (head, body)
+    }
+
+    #[tokio::test]
+    async fn a_read_carries_its_readers_pass_until_the_pass_ages_out() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let readers: Readers = std::sync::Arc::new(|_: &str| {
+            let signer: std::sync::Arc<dyn Signer> = std::sync::Arc::new(FixedSigner);
+            signer
+        });
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let client = Client::new(base.clone()).reading_as(readers);
+        *client.network.lock().unwrap() = Some("net".into());
+        let anchor = Tip {
+            height: 5,
+            id: [4; 32],
+        };
+        client.heard(anchor);
+        let served = tokio::spawn(served_once(listener, abi::encode(&7u8)));
+        assert_eq!(client.prove::<u8, u8>(&1).await.unwrap(), 7);
+        let (head, _) = served.await.unwrap();
+        let target = head.split(' ').nth(1).unwrap();
+        let (asked, pass) = target.split_once("?read=").unwrap();
+        assert_eq!(asked, route::PROVE);
+        let frame: Frame = abi::decode(&hex::hex_decode(pass).unwrap()).unwrap();
+        assert_eq!(frame.body.anchor, anchor);
+        assert_eq!(frame.body.network, b"net");
+        assert_eq!(frame.body.signer, [1; 32]);
+        let last = anchor.height + wire::ANCHOR_WINDOW - 1;
+        client.heard(Tip {
+            height: last,
+            id: [5; 32],
+        });
+        assert_eq!(client.pass().await.as_deref(), Some(pass));
+        let aged = Tip {
+            height: last + 1,
+            id: [6; 32],
+        };
+        client.heard(aged);
+        let renewed = client.pass().await.unwrap();
+        let frame: Frame = abi::decode(&hex::hex_decode(&renewed).unwrap()).unwrap();
+        assert_eq!(frame.body.anchor, aged);
+        assert_eq!(Client::new(base).pass().await, None);
     }
 
     /// An upload is the frame's length (u32 LE), the frame, then each blob

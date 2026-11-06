@@ -23,6 +23,8 @@ pub const NODE_CONTRACT: u32 = 12;
 pub const FRAME_NAMESPACE: &[u8] = b"ducktape:frame";
 pub const QUERY_NAMESPACE: &[u8] = b"ducktape:query";
 pub const EGRESS_READ_NAMESPACE: &[u8] = b"ducktape:egress-read";
+pub const READ_NAMESPACE: &[u8] = b"ducktape:read";
+pub const READ_PARAM: &str = "read";
 
 pub mod route {
     pub const STATUS: &str = "/v1/status";
@@ -461,6 +463,23 @@ impl Frame {
         .await
     }
 
+    pub async fn read(
+        signer: &dyn Signer,
+        network: &[u8],
+        anchor: Tip,
+    ) -> Result<Frame, SignError> {
+        Frame::signed(
+            READ_NAMESPACE,
+            signer,
+            network,
+            anchor,
+            None,
+            "",
+            Vec::new(),
+        )
+        .await
+    }
+
     async fn signed(
         namespace: &[u8],
         signer: &dyn Signer,
@@ -893,6 +912,22 @@ mod tests {
             futures::executor::block_on(Frame::query(&key, b"net", anchor, "demo", vec![1]))
                 .unwrap();
         let reference = Commonware::sign(&key, QUERY_NAMESPACE, &frame.body.preimage());
+        assert_eq!(frame.proof, reference.as_ref());
+    }
+
+    #[cfg(feature = "commonware")]
+    #[test]
+    fn a_read_pass_signs_under_its_own_namespace_and_names_nothing_it_reads() {
+        use commonware_cryptography::{Signer as Commonware, ed25519};
+        let key = ed25519::PrivateKey::from_seed(7);
+        let anchor = Tip {
+            height: 3,
+            id: [4; 32],
+        };
+        let frame = futures::executor::block_on(Frame::read(&key, b"net", anchor)).unwrap();
+        assert_eq!(frame.body.target, "");
+        assert!(frame.body.payload.is_empty());
+        let reference = Commonware::sign(&key, READ_NAMESPACE, &frame.body.preimage());
         assert_eq!(frame.proof, reference.as_ref());
     }
 

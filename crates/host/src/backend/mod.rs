@@ -69,7 +69,7 @@ pub fn auth_page() -> String {
 /// A client for the node at `base`, timed as `io.rpc_client`.
 pub fn rpc_client(base: impl Into<String>) -> RpcClient {
     let _timed = crate::perf::time(crate::perf::Key::Shell, "io.rpc_client");
-    RpcClient::new(base)
+    RpcClient::new(base).reading_as(std::sync::Arc::new(query_signer))
 }
 
 /// The roles a test node's status names.
