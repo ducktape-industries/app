@@ -937,17 +937,12 @@ impl LauncherLayer {
             choice(id, title, words, state.start == start, pick, &ink)
         };
         let cards = div().flex().gap(px(8.)).children([
-            card(Start::Team, "Built-in agents", "Three agents that work as a team, made now. Work starts at once, and each turn spends model calls."),
+            card(Start::Team, "Built-in agents", "Agents that work as a team, made now. Work starts at once, and each turn spends model calls."),
             card(Start::Barebones, "Barebones", "No agents. For people who chat, share files and use forge, or who want to build their own agent from scratch. No model calls at all. Make agents any time under Agents."),
         ]);
         let mut body = vec![cards.into_any_element()];
         if state.start == Start::Team {
-            let team = [
-                ("chief", "The one you talk to. Turns what you ask into jobs, hands them out and tells you when each is done."),
-                ("tech", "Does the work: writes the code and files, runs them, and opens each change."),
-                ("reviewer", "Reads each change before it lands and sends it back when something is wrong."),
-            ]
-            .map(|(name, words)| {
+            let member = |name: &str, about: &str| {
                 div()
                     .flex()
                     .flex_col()
@@ -955,10 +950,26 @@ impl LauncherLayer {
                     .py(px(8.))
                     .border_b_1()
                     .border_color(ink.line)
-                    .child(sans(500, 15.).child(name))
-                    .child(sans(400, 13.).text_color(ink.muted).child(words))
+                    .child(sans(500, 15.).child(SharedString::from(name.to_owned())))
+                    .child(
+                        sans(400, 13.)
+                            .text_color(ink.muted)
+                            .child(SharedString::from(about.to_owned())),
+                    )
                     .into_any_element()
-            });
+            };
+            let team: Vec<AnyElement> = match &state.onboarding {
+                Some(Ok(onboarding)) => (onboarding.members.iter())
+                    .map(|seeded| member(&seeded.name, &seeded.about))
+                    .collect(),
+                Some(Err(why)) => vec![
+                    sans(400, 13.)
+                        .text_color(ink.muted)
+                        .child(SharedString::from(why.clone()))
+                        .into_any_element(),
+                ],
+                None => Vec::new(),
+            };
             body.push(
                 field(
                     "start-team-label",
@@ -1055,7 +1066,8 @@ impl LauncherLayer {
                 founding.start(folder, open, cx)
             },
         );
-        let unready = state.start == Start::Team && state.model.is_none();
+        let onboarded = matches!(state.onboarding, Some(Ok(_)));
+        let unready = state.start == Start::Team && (state.model.is_none() || !onboarded);
         body.push(
             buttons([ink::button(
                 "start-begin",

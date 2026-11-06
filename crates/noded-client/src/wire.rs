@@ -164,6 +164,27 @@ pub struct Join {
     pub operator: Vec<u8>,
 }
 
+/// A page of the onboarding the release channel's newest programs pack carries, after a path.
+#[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+pub struct OnboardingAsk {
+    pub after: Option<String>,
+    pub limit: u32,
+}
+
+/// The onboarding's files in path order, and the last one's path when more follow.
+#[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+pub struct OnboardingPage {
+    pub files: Vec<OnboardingFile>,
+    pub next: Option<String>,
+}
+
+/// One onboarding file, by its path under the pack's `onboarding/`.
+#[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+pub struct OnboardingFile {
+    pub path: String,
+    pub bytes: Vec<u8>,
+}
+
 /// An ask on an unfounded node's setup channel.
 #[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 pub enum SetupAsk {
@@ -175,6 +196,8 @@ pub enum SetupAsk {
     /// Join a network that runs already, as its halo node.
     Join(Join),
     Catalog,
+    /// A page of what Start seeds a new network with.
+    Onboarding(OnboardingAsk),
 }
 
 /// What the setup channel answers.
@@ -198,6 +221,7 @@ pub enum SetupAnswer {
         node: Vec<u8>,
     },
     Catalog(Vec<Offered>),
+    Onboarding(OnboardingPage),
 }
 
 /// A secret as an age file sealed to the one-time recipient the node handed out for it.

@@ -6,14 +6,15 @@ use std::sync::Arc;
 
 use node_seal::SetupCode;
 use noded_client::wire::{
-    AccountsAnswer, AccountsAsk, CONSENT, ConsentAsk, ConsentKey, MODEL_ACCOUNTS, Sealed,
-    SetupAnswer, SetupAsk, compute_service,
+    AccountsAnswer, AccountsAsk, CONSENT, ConsentAsk, ConsentKey, MODEL_ACCOUNTS, OnboardingAsk,
+    Sealed, SetupAnswer, SetupAsk, compute_service,
 };
 use noded_client::{Error, Signer};
 use serde_json::{Value, json};
 
-use harness::team;
+use harness::config::{Config, Pin};
 
+use super::onboarding::{Onboarding, Seeded};
 use super::{RpcClient, rpc_client, seated_frame, seated_signer, views};
 
 const MODELS_PAGE: u64 = 100;
@@ -27,6 +28,7 @@ const BUILDS: &str = "compute-builds";
 const OWNERSHIP: &str = "ownership";
 const TEAM_POLICY: &str = "Team";
 const PAGE: u64 = 100;
+const ONBOARDING_PAGE: u32 = 100;
 const CHUNK: usize = 1 << 20;
 #[cfg(not(target_arch = "wasm32"))]
 const HEAD_BYTES: usize = 16 * 1024;
@@ -67,12 +69,34 @@ pub async fn set_up(
             Error::Failed { status: 410, .. } => {
                 "This node is founded already. Connect to it instead.".to_owned()
             }
+            Error::Failed { status: 400, .. } => {
+                "This node is older than the app. Update it, then try again.".to_owned()
+            }
             error => error.to_string(),
         })?;
     let opened = code
         .open(&answered)
         .map_err(|unsealed| unsealed.to_string())?;
     abi::decode(&opened).map_err(|refusal| refusal.sentence)
+}
+
+pub async fn onboarding(endpoint: &str, code: &SetupCode) -> Result<Onboarding, String> {
+    let mut files = Vec::new();
+    let mut after = None;
+    loop {
+        let limit = ONBOARDING_PAGE;
+        let ask = SetupAsk::Onboarding(OnboardingAsk { after, limit });
+        let page = match set_up(endpoint, code, &ask).await? {
+            SetupAnswer::Onboarding(page) => page,
+            SetupAnswer::Refused(why) => return Err(why),
+            _ => return Err("The node answered something other than its onboarding.".to_owned()),
+        };
+        files.extend(page.files);
+        after = page.next;
+        if after.is_none() {
+            return Onboarding::read(&files);
+        }
+    }
 }
 
 pub async fn founder_key(network: &str, founded: u64) -> Result<Arc<dyn Signer>, String> {
@@ -412,12 +436,13 @@ pub async fn team_accounts(
     client: &RpcClient,
     network: &str,
     founder: u64,
+    onboarding: &Onboarding,
 ) -> Result<Vec<Member>, String> {
     let identity = client
         .bound(abi::role::IDENTITY)
         .await
         .map_err(|error| error.to_string())?;
-    let names = team_names();
+    let names = onboarding.names();
     let Some((root, rest)) = names.split_first() else {
         return Ok(Vec::new());
     };
@@ -522,30 +547,57 @@ pub fn live_agents(managed: &Value) -> Vec<(String, u64)> {
     items.into_iter().flatten().filter_map(live).collect()
 }
 
-fn team_names() -> Vec<&'static str> {
-    team::MEMBERS.iter().map(|(name, _)| *name).collect()
-}
-
 pub fn team_files(
+    onboarding: &Onboarding,
     members: &[Member],
-    provider: &str,
-    model: &str,
+    (provider, model): (&str, &str),
     local: bool,
 ) -> Vec<(String, Vec<u8>)> {
     let mut wanted = Vec::new();
     for Member { name, .. } in members {
-        let Some((_, prompt)) = team::MEMBERS.iter().find(|(member, _)| *member == name) else {
+        let seeded = onboarding
+            .members
+            .iter()
+            .find(|seeded| seeded.name == *name);
+        let Some(seeded) = seeded else {
             continue;
         };
-        let configuration = team::configuration(name, prompt, provider, model);
-        wanted.push((team::path(name), configuration.into_bytes()));
+        let configuration = configuration(onboarding, seeded, provider, model);
+        wanted.push((configuration_path(name), configuration.into_bytes()));
         if local {
-            for (tool, text) in team::LOCAL_TOOLS {
-                wanted.push((team::tool_path(name, tool), text.as_bytes().to_vec()));
+            for (tool, text) in &onboarding.tools {
+                wanted.push((tool_path(name, tool), text.as_bytes().to_vec()));
             }
         }
     }
     wanted
+}
+
+fn configuration(onboarding: &Onboarding, seeded: &Seeded, provider: &str, model: &str) -> String {
+    let config = Config {
+        model: model.to_owned(),
+        max_tokens: onboarding.max_tokens,
+        wait: None,
+        thinking: None,
+        server_tools: Vec::new(),
+        listen: seeded.listen.clone(),
+        compact_at: None,
+        system: seeded.prompt.trim().to_owned(),
+        single_conversation: false,
+    };
+    let pin = Pin {
+        provider: Some(provider.to_owned()),
+        ..Pin::default()
+    };
+    config.write(&pin)
+}
+
+fn configuration_path(name: &str) -> String {
+    format!("/shared/agents/{name}/agent.md")
+}
+
+fn tool_path(name: &str, tool: &str) -> String {
+    format!("/home/{name}/tools/{tool}.toml")
 }
 
 pub fn put_change(path: &str, size: usize, chunks: &[[u8; 32]]) -> Value {
@@ -587,8 +639,7 @@ pub async fn configure_team<Put, Held>(
     network: &str,
     founder: u64,
     members: &[Member],
-    (provider, model): (&str, &str),
-    local: bool,
+    wanted: &[(String, Vec<u8>)],
     put: Put,
 ) -> Result<(), String>
 where
@@ -599,8 +650,7 @@ where
     let Some(root) = members.first().map(|member| member.account) else {
         return Ok(());
     };
-    let wanted = team_files(members, provider, model, local);
-    write_files(client, network, &wanted, put).await?;
+    write_files(client, network, wanted, put).await?;
     let identity = client
         .bound(abi::role::IDENTITY)
         .await
@@ -613,7 +663,7 @@ where
     let access = roles.bound(abi::role::ACCESS).ok().cloned();
     let policy = team_policy(client, network, founder, root).await?;
     for member in members {
-        let path = team::path(&member.name);
+        let path = configuration_path(&member.name);
         if let Some(access) = &access {
             let list = json!({"listed": [{"account": root}]});
             let list = json!({"set": {"program": files::PROGRAM, "key": path, "list": list}});
@@ -662,26 +712,24 @@ pub fn handed_over(members: &[Member], founder: u64) -> Vec<Value> {
         .collect()
 }
 
-use harness::team::FOUNDERS;
-
 pub async fn greet(
     client: &RpcClient,
     network: &str,
     founder: u64,
     chief: &Member,
-    local: bool,
+    room: &str,
 ) -> Result<String, String> {
-    once(sent(client, network, chat::PROGRAM, founders_room()).await)?;
-    let place = json!({"channel": {"channel": FOUNDERS}});
+    once(sent(client, network, chat::PROGRAM, open_room(room)).await)?;
+    let place = json!({"channel": {"channel": room}});
     let bind = json!({"open_thread": {"agent": chief.account, "place": place}});
     once(sent(client, network, harness::PROGRAM, bind).await)?;
-    let told = founded(founder, chief.account, local);
+    let told = founded(founder, chief.account, room);
     once(sent(client, network, chat::PROGRAM, told).await)?;
-    Ok(FOUNDERS.to_owned())
+    Ok(room.to_owned())
 }
 
-fn founders_room() -> Value {
-    json!({"create_channel": {"channel_id": FOUNDERS, "name": FOUNDERS, "post_policy": "open"}})
+fn open_room(room: &str) -> Value {
+    json!({"create_channel": {"channel_id": room, "name": room, "post_policy": "open"}})
 }
 
 fn once(sent: Result<(), abi::Refusal>) -> Result<(), String> {
@@ -691,12 +739,8 @@ fn once(sent: Result<(), abi::Refusal>) -> Result<(), String> {
     }
 }
 
-fn founded(founder: u64, chief: u64, local: bool) -> Value {
-    let detail = if local {
-        "Nobody has asked for anything yet. The agents can work on a computer: a folder on the one it was founded from."
-    } else {
-        "Nobody has asked for anything yet, and the agents have no computer to work on."
-    };
+fn founded(founder: u64, chief: u64, room: &str) -> Value {
+    let detail = "Nobody has asked for anything yet.";
     let notice = json!({
         "kind": "network",
         "group": "founded",
@@ -707,7 +751,7 @@ fn founded(founder: u64, chief: u64, local: bool) -> Value {
         "concerns": [chief],
     });
     let id = format!("founded-{founder}");
-    json!({"notify": {"channel_id": FOUNDERS, "message_id": id, "notice": notice, "thread": null}})
+    json!({"notify": {"channel_id": room, "message_id": id, "notice": notice, "thread": null}})
 }
 
 async fn write_files<Put, Held>(
@@ -1010,12 +1054,14 @@ mod tests {
 
     #[test]
     fn each_member_gets_its_configuration_and_on_this_computer_its_tools() {
+        let onboarding = crate::backend::onboarding::seeded();
         let members = vec![
             member("chief", 21, 20),
             member("tech", 22, 20),
             member("stranger", 30, 20),
         ];
-        let away = team_files(&members, "anthropic", "claude-opus-5", false);
+        let model = ("anthropic", "claude-opus-5");
+        let away = team_files(&onboarding, &members, model, false);
         let paths: Vec<&str> = away.iter().map(|(path, _)| path.as_str()).collect();
         assert_eq!(
             paths,
@@ -1024,16 +1070,20 @@ mod tests {
                 "/shared/agents/tech/agent.md"
             ]
         );
-        let (_, chief) = team::MEMBERS[0];
-        let configured = team::configuration("chief", chief, "anthropic", "claude-opus-5");
-        assert_eq!(away[0].1, configured.into_bytes());
-        let here = team_files(&members, "anthropic", "claude-opus-5", true);
-        assert_eq!(here.len(), 2 * (1 + team::LOCAL_TOOLS.len()));
+        let (config, pin) = Config::parse_pinned(&away[0].1).unwrap();
+        assert_eq!(config.system, "You are chief.");
+        assert_eq!(config.listen, ["founders"]);
+        assert_eq!(config.max_tokens, 32000);
+        assert_eq!(config.model, "claude-opus-5");
+        assert_eq!(pin.provider.as_deref(), Some("anthropic"));
+        let (tech, _) = Config::parse_pinned(&away[1].1).unwrap();
+        assert!(tech.listen.is_empty());
+        let here = team_files(&onboarding, &members, model, true);
+        assert_eq!(here.len(), 2 * (1 + onboarding.tools.len()));
         assert!(
             here.iter()
                 .any(|(path, _)| path == "/home/tech/tools/bash.toml")
         );
-        assert_eq!(team_names(), ["chief", "tech", "reviewer"]);
     }
 
     fn member(name: &str, account: u64, manager: u64) -> Member {
@@ -1067,11 +1117,11 @@ mod tests {
     }
 
     #[test]
-    fn the_founders_room_is_open_to_every_poster() {
-        let room = founders_room();
+    fn the_room_it_greets_in_is_open_to_every_poster() {
+        let room = open_room("founders");
         assert_eq!(
             room.pointer("/create_channel/channel_id"),
-            Some(&json!(FOUNDERS))
+            Some(&json!("founders"))
         );
         assert_eq!(
             room.pointer("/create_channel/post_policy"),
@@ -1080,24 +1130,9 @@ mod tests {
     }
 
     #[test]
-    fn the_founded_notice_says_whether_the_agents_can_work_on_a_computer() {
-        let detail = |local| founded(12, 30, local)["notify"]["notice"]["detail"].clone();
-        assert!(
-            detail(true)
-                .as_str()
-                .is_some_and(|d| d.contains("can work on a computer"))
-        );
-        assert!(
-            detail(false)
-                .as_str()
-                .is_some_and(|d| d.contains("no computer"))
-        );
-    }
-
-    #[test]
-    fn the_founded_notice_is_posted_once_in_founders_and_concerns_the_chief() {
-        let told = founded(12, 30, false);
-        assert_eq!(told.pointer("/notify/channel_id"), Some(&json!(FOUNDERS)));
+    fn the_founded_notice_is_posted_once_in_its_room_and_concerns_the_chief() {
+        let told = founded(12, 30, "founders");
+        assert_eq!(told.pointer("/notify/channel_id"), Some(&json!("founders")));
         assert_eq!(
             told.pointer("/notify/message_id"),
             Some(&json!("founded-12"))

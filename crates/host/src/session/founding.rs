@@ -7,6 +7,7 @@ use std::future::Future;
 
 use super::{Account, Link, Screen, Session, SessionState, Slice, spawn_on_runtime};
 use crate::backend::founding::{self, Plan};
+use crate::backend::onboarding::Onboarding;
 use crate::contract::{Installed, LocalNode};
 use gpui_kit::{App, Context, Entity, Subscription, Task};
 use noded_client::wire::{
@@ -60,6 +61,7 @@ pub struct FoundingState {
     pub asking: bool,
     pub model: Option<usize>,
     pub local: bool,
+    pub onboarding: Option<Result<Onboarding, String>>,
     pub tab: Tab,
     pub place: NodeAt,
     pub install: Vec<Step>,
@@ -541,9 +543,12 @@ impl Founding {
                 self.fail("This node is founded already. Connect to it instead.", cx)
             }
             Ok(SetupAnswer::Refused(why)) => self.fail(why, cx),
-            Ok(SetupAnswer::Accounts(_) | SetupAnswer::Joined { .. } | SetupAnswer::Catalog(_)) => {
-                self.fail("The node answered something other than its facts.", cx)
-            }
+            Ok(
+                SetupAnswer::Accounts(_)
+                | SetupAnswer::Joined { .. }
+                | SetupAnswer::Catalog(_)
+                | SetupAnswer::Onboarding(_),
+            ) => self.fail("The node answered something other than its facts.", cx),
             Err(error) => self.fail(error, cx),
         }
     }
@@ -553,26 +558,35 @@ impl Founding {
             return;
         };
         let endpoint = self.state.endpoint.clone();
-        let work = async move { founding::set_up(&endpoint, &code, &SetupAsk::Catalog).await };
+        let work = async move {
+            let catalog = founding::set_up(&endpoint, &code, &SetupAsk::Catalog).await?;
+            let onboarding = founding::onboarding(&endpoint, &code).await;
+            Ok::<_, String>((catalog, onboarding))
+        };
         self.cataloging = Some(spawn_on_runtime(cx, work, |this, answer, cx| {
             this.catalogued(answer, cx)
         }));
     }
 
-    fn catalogued(&mut self, answer: Result<SetupAnswer, String>, cx: &mut Context<Self>) {
+    fn catalogued(
+        &mut self,
+        answer: Result<(SetupAnswer, Result<Onboarding, String>), String>,
+        cx: &mut Context<Self>,
+    ) {
         self.cataloging = None;
         match answer {
-            Ok(SetupAnswer::Catalog(catalog)) => {
+            Ok((SetupAnswer::Catalog(catalog), onboarding)) => {
                 self.edit(
                     |state| {
                         let founded = catalog.iter().filter(|offered| offered.founded);
                         state.picked = founded.map(|offered| offered.id.clone()).collect();
                         state.catalog = Some(catalog);
+                        state.onboarding = Some(onboarding);
                     },
                     cx,
                 );
             }
-            Ok(SetupAnswer::Refused(why)) => self.fail(why, cx),
+            Ok((SetupAnswer::Refused(why), _)) => self.fail(why, cx),
             Ok(_) => self.fail("The node answered something other than its catalog.", cx),
             Err(error) => self.fail(error, cx),
         }
@@ -765,7 +779,8 @@ impl Founding {
                 SetupAnswer::Facts { .. }
                 | SetupAnswer::Accounts(_)
                 | SetupAnswer::Joined { .. }
-                | SetupAnswer::Catalog(_),
+                | SetupAnswer::Catalog(_)
+                | SetupAnswer::Onboarding(_),
             ) => self.fail("The node did not found the network.", cx),
             Ok(SetupAnswer::Refused(why)) => self.fail(why, cx),
             Err(error) => self.fail(error, cx),
@@ -898,14 +913,19 @@ impl Founding {
             (account.client(), account.network().to_owned())
         };
         let node = self.state.node.clone();
+        let onboarding = match self.state.onboarding.clone() {
+            Some(Ok(onboarding)) => onboarding,
+            Some(Err(why)) => return self.fail(why, cx),
+            None => return self.fail("The node gave nothing to start the team with.", cx),
+        };
         let job = async move {
-            let team = founding::team_accounts(&client, &network, founder).await?;
+            let team = founding::team_accounts(&client, &network, founder, &onboarding).await?;
             let chief = team.first().ok_or("the team has no members")?;
             let root = chief.account;
             if local {
                 let agents = team.iter().map(|member| member.account).collect();
                 let ask = AccountsAsk::LocalTools {
-                    service: harness::team::LOCAL_SERVICE.to_owned(),
+                    service: onboarding.service.clone(),
                     dir: Some(folder),
                     manager: root,
                     agents,
@@ -922,8 +942,9 @@ impl Founding {
                 crate::runtime::put_bytes(client.clone(), network.clone(), blobs)
             };
             let model = (provider.as_str(), model.as_str());
-            founding::configure_team(&client, &network, founder, &team, model, local, put).await?;
-            founding::greet(&client, &network, founder, chief, local).await
+            let wanted = founding::team_files(&onboarding, &team, model, local);
+            founding::configure_team(&client, &network, founder, &team, &wanted, put).await?;
+            founding::greet(&client, &network, founder, chief, &onboarding.room).await
         };
         self.begin(cx);
         self.call = Some(spawn_on_runtime(

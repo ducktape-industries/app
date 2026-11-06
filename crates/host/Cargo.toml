@@ -127,6 +127,7 @@ chat = { git = "duck://duckpond-725bcad1/forge/programs", rev = "bdeecd077f39c68
 rand.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+toml = "0.9"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"], optional = true }
 usvg = { version = "0.46.0", default-features = false, features = ["text", "system-fonts"], optional = true }
 resvg = { version = "0.46.0", default-features = false, features = ["text", "raster-images"], optional = true }
