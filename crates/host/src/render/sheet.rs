@@ -171,7 +171,12 @@ impl ViewTree {
         let style = self.style(*style);
         let path = self.authored_path.clone();
         let body = self.body.unwrap_or_else(|| window.viewport_size());
-        let compact = f64::from(f32::from(body.width)) < design::width::COMPACT_BELOW;
+        let (body_width_in_view_pixels, _) = super::zoom::viewport_in_view_pixels(
+            f32::from(body.width),
+            f32::from(body.height),
+            self.text_scale,
+        );
+        let compact = f64::from(body_width_in_view_pixels) < design::width::COMPACT_BELOW;
         let palette = crate::theme::palette(cx);
         let moves = compact && crate::contract::os().facts().touch_first;
         let now = motion::now(cx);

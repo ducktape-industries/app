@@ -818,6 +818,11 @@ impl Seat {
         } else {
             width.max(self.layout_min(view))
         };
+        let (width, height) = crate::render::zoom::viewport_in_view_pixels(
+            width,
+            height,
+            crate::session::text_scale(cx),
+        );
         let root = f32::from(gpui_kit::component::Theme::global(cx).font_size);
         view.sync_viewport(width, height, root);
         let again = match view.begin_redraw(props) {
@@ -1027,7 +1032,10 @@ impl Seat {
         // (a microphone's monitor, a recording) may start
         let pressed = view.pressed();
         let min_width = self.layout_min(view);
-        let body = view.viewport_sent;
+        let zoom = crate::session::text_scale(cx);
+        let body = view
+            .viewport_sent
+            .map(|body| crate::render::zoom::body_in_window_pixels(body, zoom));
         let first_tree = ticks == 0 && view.ticks == 1;
         // a Back still queued has not been answered by this frame
         let back_queued = view
@@ -1261,7 +1269,9 @@ impl Seat {
                     view.seated_generation() == generation && Arc::ptr_eq(&alive, &view.alive);
                 if current {
                     crate::send_trace::input(view.perf_key(), this.revision, event);
-                    view.pending.push(event.clone());
+                    let zoom = crate::session::text_scale(cx);
+                    view.pending
+                        .push(crate::render::zoom::in_view_pixels(event.clone(), zoom));
                 }
                 drop(locked);
                 this.turn(cx);

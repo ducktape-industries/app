@@ -72,6 +72,7 @@ mod uniform;
 mod variable_list;
 mod video;
 pub mod web;
+pub(crate) mod zoom;
 
 #[cfg(any(test, feature = "test-support"))]
 mod test_support;

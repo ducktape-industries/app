@@ -282,13 +282,14 @@ impl ViewTree {
         let Some(handle) = self.scrolls.get(target) else {
             return Err("the target is no scroller with an id".into());
         };
+        let zoom = self.text_scale.unwrap_or(1.);
         let maximum = handle.max_offset();
         let next = match request {
             ScrollRequest::Relative(x, y) => {
                 point(-px(x * f32::from(maximum.x)), -px(y * f32::from(maximum.y)))
             }
-            ScrollRequest::Absolute(x, y) => point(-px(x), -px(y)),
-            ScrollRequest::By(x, y) => handle.offset() - point(px(x), px(y)),
+            ScrollRequest::Absolute(x, y) => point(-px(x * zoom), -px(y * zoom)),
+            ScrollRequest::By(x, y) => handle.offset() - point(px(x * zoom), px(y * zoom)),
             ScrollRequest::End => -maximum,
         };
         handle.set_offset(point(

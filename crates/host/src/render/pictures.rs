@@ -279,7 +279,7 @@ impl ViewTree {
         };
         let mut root = div().relative().overflow_hidden();
         *root.style() = Arc::unwrap_or_clone(self.style(*style));
-        let commands = commands.clone();
+        let commands = super::zoom::canvas_in_window_pixels(commands, self.text_scale);
         if native_canvas_commands(&commands) {
             return root
                 .child(

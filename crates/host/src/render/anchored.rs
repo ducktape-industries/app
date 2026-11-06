@@ -28,6 +28,7 @@ impl ViewTree {
             unreachable!()
         };
         self.block_floating();
+        let zoom = self.text_scale.unwrap_or(1.);
         let anchor = match anchor {
             wire::Anchor::TopLeft => Anchor::TopLeft,
             wire::Anchor::TopRight => Anchor::TopRight,
@@ -40,10 +41,10 @@ impl ViewTree {
         };
         let margin = match fit {
             wire::AnchoredFitMode::SnapToWindowWithMargin([top, right, bottom, left]) => Edges {
-                top: px(*top),
-                right: px(*right),
-                bottom: px(*bottom),
-                left: px(*left),
+                top: px(*top * zoom),
+                right: px(*right * zoom),
+                bottom: px(*bottom * zoom),
+                left: px(*left * zoom),
             },
             wire::AnchoredFitMode::SnapToWindow | wire::AnchoredFitMode::SwitchAnchor => {
                 Default::default()
@@ -55,9 +56,9 @@ impl ViewTree {
                 .map(|child| self.node(child, window, cx))
                 .collect(),
             anchor,
-            position: position.map(|[x, y]| point(px(x), px(y))),
+            position: position.map(|[x, y]| point(px(x * zoom), px(y * zoom))),
             local: *position_mode == wire::AnchoredPositionMode::Local,
-            offset: offset.map_or_else(Point::default, |[x, y]| point(px(x), px(y))),
+            offset: offset.map_or_else(Point::default, |[x, y]| point(px(x * zoom), px(y * zoom))),
             margin,
         }
         .into_any_element()
