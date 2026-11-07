@@ -598,7 +598,9 @@ pub(super) fn code_digest(code: &abi::BlobId) -> [u8; 32] {
     digest
 }
 
-/// The programs the rail lists, in roster order, with the name each one's
+/// The programs the rail lists, in the rail's order (the views no group
+/// holds, by their manifest's `order` and then the roster's; then each
+/// group by name, its members the same way), with the name each one's
 /// view gives itself (its program name until the manifest is read) and
 /// whether it has a view at all.
 #[derive(Clone, Debug, PartialEq)]
@@ -688,7 +690,7 @@ impl Roster {
             .map(|program| intern(&program.name))
             .collect();
         let registry = lock(seats);
-        programs
+        let mut rows: Vec<((Option<String>, u32), RailRow)> = programs
             .into_iter()
             .map(|program| {
                 let seat = registry
@@ -740,7 +742,14 @@ impl Roster {
                     Some(Slot::Listed(listing) | Slot::Compiling(listing)) => listing.group.clone(),
                     _ => None,
                 };
-                RailRow {
+                let order = match seat.as_ref().map(|seat| &seat.slot) {
+                    Some(Slot::Ready(view)) => view.order,
+                    Some(Slot::Compiled(view)) => view.order,
+                    Some(Slot::Listed(listing) | Slot::Compiling(listing)) => listing.order,
+                    _ => None,
+                };
+                let place = (group.clone(), order.unwrap_or(u32::MAX));
+                let row = RailRow {
                     program,
                     label,
                     icon,
@@ -751,9 +760,12 @@ impl Roster {
                     empty,
                     pending,
                     prep,
-                }
+                };
+                (place, row)
             })
-            .collect()
+            .collect();
+        rows.sort_by(|(one, _), (other, _)| one.cmp(other));
+        rows.into_iter().map(|(_, row)| row).collect()
     }
 
     /// The one reading of a link, against the views this roster lists.
@@ -1373,6 +1385,54 @@ mod rail_tests {
         };
         assert_eq!(row(&seat, read), (false, true, Prep::Waiting));
         assert_eq!(row(&seat, Slot::Empty), (true, false, Prep::Settled));
+    }
+
+    #[test]
+    fn the_rail_lists_the_ordered_views_then_the_rest_then_each_group_by_name() {
+        let listed = |order: Option<u32>, group: Option<&str>| {
+            let seat = Mounted::seat();
+            lock(&seat).slot = Slot::Listed(Box::new(Listing {
+                name: "Listed".into(),
+                order,
+                group: group.map(str::to_owned),
+                ..Default::default()
+            }));
+            seat
+        };
+        let seats = [
+            ("rail-order-more", listed(None, Some("More"))),
+            ("rail-order-second", listed(Some(2), None)),
+            ("rail-order-loose", listed(None, None)),
+            ("rail-order-monitor", listed(None, Some("Monitor"))),
+            ("rail-order-first", listed(Some(1), None)),
+        ];
+        for (program, seat) in &seats {
+            lock(registry()).insert((*program, 0), seat.clone());
+        }
+        let rail: Vec<&str> = Roster::listing(&[
+            "rail-order-more",
+            "rail-order-second",
+            "rail-order-loose",
+            "rail-order-monitor",
+            "rail-order-first",
+        ])
+        .rail()
+        .into_iter()
+        .map(|row| row.program)
+        .collect();
+        for (program, _) in &seats {
+            lock(registry()).remove(&(*program, 0));
+        }
+        assert_eq!(
+            rail,
+            [
+                "rail-order-first",
+                "rail-order-second",
+                "rail-order-loose",
+                "rail-order-monitor",
+                "rail-order-more",
+            ]
+        );
     }
 
     #[test]

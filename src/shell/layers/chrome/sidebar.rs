@@ -51,7 +51,7 @@ enum Kind {
     Loose,
 }
 
-fn index(rows: &[RailRow], open: &[Listed], closed: &[String]) -> Vec<Entry> {
+fn index(rows: &[RailRow], open: &[Listed], open_groups: &[String]) -> Vec<Entry> {
     let mut untitled: Vec<&'static str> = Vec::new();
     let mut said = |label: &str, window: &Listed| {
         let ordinal = window.title.is_none().then(|| {
@@ -62,7 +62,7 @@ fn index(rows: &[RailRow], open: &[Listed], closed: &[String]) -> Vec<Entry> {
     };
     let mut entries = Vec::new();
     let rows: Vec<&RailRow> = rows.iter().filter(|row| !row.empty).collect();
-    for shown in grouped(&rows, open, closed) {
+    for shown in grouped(&rows, open, open_groups) {
         let (row, member) = match shown {
             Shown::Group(group, is_open) => {
                 entries.push(Entry {
@@ -136,7 +136,7 @@ enum Shown<'a> {
     Program(&'a RailRow, bool),
 }
 
-fn grouped<'a>(rows: &[&'a RailRow], open: &[Listed], closed: &[String]) -> Vec<Shown<'a>> {
+fn grouped<'a>(rows: &[&'a RailRow], open: &[Listed], open_groups: &[String]) -> Vec<Shown<'a>> {
     let mut shown = Vec::new();
     let mut groups: Vec<&'a str> = Vec::new();
     for &row in rows {
@@ -148,7 +148,7 @@ fn grouped<'a>(rows: &[&'a RailRow], open: &[Listed], closed: &[String]) -> Vec<
             continue;
         }
         groups.push(group);
-        let is_open = !closed.iter().any(|it| it == group);
+        let is_open = open_groups.iter().any(|it| it == group);
         shown.push(Shown::Group(group, is_open));
         for &member in rows.iter().filter(|it| it.group.as_deref() == Some(group)) {
             let has_windows = open.iter().any(|it| it.program == member.program);
@@ -310,8 +310,8 @@ impl Chrome {
     }
 
     fn list(&self, bar: &Bar, ink: &Ink, cx: &mut Context<Self>) -> Stateful<Div> {
-        let closed = self.prefs.read(cx).get().closed_groups.clone();
-        let entries = index(&bar.rows, &bar.listed, &closed);
+        let open_groups = self.prefs.read(cx).get().open_groups.clone();
+        let entries = index(&bar.rows, &bar.listed, &open_groups);
         let keys: Vec<Row> = entries.iter().map(|entry| entry.row).collect();
         let active = self
             .rail_cursor
@@ -735,7 +735,7 @@ mod tests {
     }
 
     #[test]
-    fn a_group_lists_its_views_under_it_and_closed_lists_those_with_windows() {
+    fn a_group_is_closed_until_opened_and_closed_lists_its_views_with_windows() {
         let grouped = |program, label| RailRow {
             group: Some("Monitor".into()),
             ..row(program, label)
@@ -749,7 +749,7 @@ mod tests {
         ];
         let open = [window("valset", 1, None), window("chat", 2, None)];
         assert_eq!(
-            said(&index(&rows, &open, &[])),
+            said(&index(&rows, &open, &["Monitor".to_owned()])),
             [
                 (0, "Chat", Row::Program("chat")),
                 (3, "Monitor", Row::Group("Monitor")),
@@ -760,7 +760,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            said(&index(&rows, &open, &["Monitor".to_owned()])),
+            said(&index(&rows, &open, &[])),
             [
                 (0, "Chat", Row::Program("chat")),
                 (3, "Monitor", Row::Group("Monitor")),

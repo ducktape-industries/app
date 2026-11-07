@@ -20,7 +20,7 @@ pub struct Prefs {
     pub layout: Option<Layout>,
     pub launcher_shortcut: Option<String>,
     pub sidebar_width: Option<f32>,
-    pub closed_groups: Vec<String>,
+    pub open_groups: Vec<String>,
     /// Read off disk once, and again only after a notice setting was saved.
     pub notify: notify::Settings,
     /// Debug mode (the phone's App settings): the perf counters on
@@ -91,7 +91,7 @@ impl Prefs {
             layout: backend::load_layout(),
             launcher_shortcut: backend::load_launcher_shortcut(),
             sidebar_width: backend::load_sidebar_width(),
-            closed_groups: backend::load_closed_groups(),
+            open_groups: backend::load_open_groups(),
             notify: notify::Settings::load(),
             debug: backend::load_debug(),
             text_size: TextSize::of_points(backend::load_text_size()),
@@ -150,15 +150,15 @@ impl Slice<Prefs> {
 
     pub fn toggle_group(&mut self, group: &str, cx: &mut Context<Self>) {
         let _timed = timed();
-        let mut closed = self.get().closed_groups.clone();
-        match closed.iter().position(|it| it == group) {
+        let mut open = self.get().open_groups.clone();
+        match open.iter().position(|it| it == group) {
             Some(at) => {
-                closed.remove(at);
+                open.remove(at);
             }
-            None => closed.push(group.to_owned()),
+            None => open.push(group.to_owned()),
         }
-        backend::save_closed_groups(&closed);
-        self.edit(|prefs| prefs.closed_groups = closed, cx);
+        backend::save_open_groups(&open);
+        self.edit(|prefs| prefs.open_groups = open, cx);
     }
 
     pub fn set_layout(&mut self, layout: Layout, cx: &mut Context<Self>) {
@@ -228,7 +228,7 @@ impl Slice<Prefs> {
                 prefs.layout = loaded.layout;
                 prefs.launcher_shortcut = loaded.launcher_shortcut;
                 prefs.sidebar_width = loaded.sidebar_width;
-                prefs.closed_groups = loaded.closed_groups;
+                prefs.open_groups = loaded.open_groups;
                 prefs.notify = loaded.notify;
                 prefs.debug = loaded.debug;
                 prefs.text_size = loaded.text_size;

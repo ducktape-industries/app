@@ -795,6 +795,7 @@ fn an_old_manifest_naming_targets_still_loads() {
             icon: String::new(),
             tint: view_wire::manifest::Tint::Teal,
             group: None,
+            order: None,
             description: "From before.".into(),
             min_width: 480,
             width: None,

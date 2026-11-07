@@ -299,6 +299,7 @@ pub struct Listing {
     pub icon: String,
     pub tint: Tint,
     pub group: Option<String>,
+    pub order: Option<u32>,
     pub description: String,
     pub min_width: u32,
     pub width: Option<u32>,
@@ -323,6 +324,7 @@ fn manifest_of(bytes: &[u8]) -> Listing {
             capabilities: manifest.capabilities,
             hosts: view_wire::manifest::read_hosts(bytes),
             group: view_wire::manifest::read_group(bytes),
+            order: view_wire::manifest::read_order(bytes),
             wire: manifest.wire_id,
         })
         .unwrap_or_default()
@@ -341,6 +343,7 @@ pub fn listing(program: &str) -> Option<Listing> {
                 icon: $held.icon.clone(),
                 tint: $held.tint,
                 group: $held.group.clone(),
+                order: $held.order,
                 description: $held.description.clone(),
                 min_width: $held.min_width,
                 width: $held.width,

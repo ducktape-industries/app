@@ -176,20 +176,17 @@ pub fn save_sidebar_width(width: f32) -> bool {
     edit_prefs(|prefs| prefs["sidebar_width"] = serde_json::json!(width))
 }
 
-pub fn load_closed_groups() -> Vec<String> {
+pub fn load_open_groups() -> Vec<String> {
     let prefs = read_prefs().unwrap_or_default();
-    let listed = prefs["closed_groups"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default();
+    let listed = prefs["open_groups"].as_array().cloned().unwrap_or_default();
     listed
         .iter()
         .filter_map(|group| group.as_str().map(str::to_owned))
         .collect()
 }
 
-pub fn save_closed_groups(groups: &[String]) -> bool {
-    edit_prefs(|prefs| prefs["closed_groups"] = serde_json::json!(groups))
+pub fn save_open_groups(groups: &[String]) -> bool {
+    edit_prefs(|prefs| prefs["open_groups"] = serde_json::json!(groups))
 }
 
 /// Whether the launcher's drawings move; on unless turned off.

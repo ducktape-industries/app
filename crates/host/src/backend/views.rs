@@ -13,7 +13,8 @@
 //!
 //! Nothing here knows a program by name: the roster's order (programs by
 //! name, then view-only entries by name, as the programs role answers them) is the
-//! rail's order, the manifest inside the view names the tab.
+//! rail's order where the views' manifests name no `order` or `group`
+//! (`Roster::rail`), the manifest inside the view names the tab.
 
 mod components;
 pub use components::{Component, Components};

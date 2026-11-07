@@ -329,6 +329,7 @@ impl View {
         fresh.icon = view.icon.clone();
         fresh.tint = view.tint;
         fresh.group = view.group.clone();
+        fresh.order = view.order;
         fresh.description = view.description.clone();
         fresh.capabilities = view.capabilities.clone();
         fresh.hosts = view.hosts.clone();
@@ -728,6 +729,7 @@ impl View {
             icon,
             tint,
             group,
+            order,
             description,
             capabilities,
             hosts,
@@ -815,7 +817,7 @@ impl View {
         let (code_hash, connection) = (running.code_hash(), connection.clone());
         let (name, icon, tint, description) =
             (name.clone(), icon.clone(), *tint, description.clone());
-        let group = group.clone();
+        let (group, order) = (group.clone(), *order);
         let (capabilities, hosts) = (capabilities.clone(), hosts.clone());
         let (min_width, width, height, wire) = (*min_width, *width, *height, wire.clone());
         let (code, hash, notifier, recipient) = (code.clone(), *hash, *notifier, recipient.clone());
@@ -829,6 +831,7 @@ impl View {
             sibling.icon = icon;
             sibling.tint = tint;
             sibling.group = group;
+            sibling.order = order;
             sibling.description = description;
             sibling.capabilities = capabilities;
             sibling.hosts = hosts;
@@ -1019,6 +1022,7 @@ impl View {
         view.icon = listing.icon;
         view.tint = listing.tint;
         view.group = listing.group;
+        view.order = listing.order;
         view.description = listing.description;
         view.capabilities = listing.capabilities;
         view.hosts = listing.hosts;
@@ -1124,6 +1128,7 @@ impl View {
             icon: String::new(),
             tint: Tint::None,
             group: None,
+            order: None,
             description: String::new(),
             capabilities: Vec::new(),
             hosts: Vec::new(),
@@ -1350,6 +1355,7 @@ fn view_code(
         icon: listing.icon,
         tint: listing.tint,
         group: listing.group,
+        order: listing.order,
         description: listing.description,
         min_width: listing.min_width,
         width: listing.width,

@@ -110,7 +110,7 @@ sha2.workspace = true
 identity.workspace = true
 # feature `passkey` only: a passkey's answer read and checked, and the frame it signs
 # (`backend/passkey.rs`)
-keyscheme = { git = "duck://duckpond-725bcad1/forge/core", rev = "a101daa499a81caff9441fe32f97e1bf937fb500", package = "keyscheme", optional = true }
+keyscheme = { git = "duck://duckpond-725bcad1/forge/core", rev = "eb9af7072a051320626cd09f1462359231d8b514", package = "keyscheme", optional = true }
 # feature `recovery` only: the words, and the key they hold signing the frame that joins
 keystore = { workspace = true, optional = true }
 commonware-cryptography = { workspace = true, optional = true }
@@ -122,8 +122,8 @@ base64.workspace = true
 blob.workspace = true
 # a notifier's answers and turn (`view_wire::notifier`); the tests' borsh too
 borsh.workspace = true
-programs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "bdeecd077f39c68c164ad147ea053bd449bb7ef4", package = "programs" }
-chat = { git = "duck://duckpond-725bcad1/forge/programs", rev = "bdeecd077f39c68c164ad147ea053bd449bb7ef4", package = "chat" }
+programs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "572b5f76bda31c4c5446392d7d09e36736bc8d54", package = "programs" }
+chat = { git = "duck://duckpond-725bcad1/forge/programs", rev = "572b5f76bda31c4c5446392d7d09e36736bc8d54", package = "chat" }
 rand.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -173,9 +173,9 @@ borsh-json.workspace = true
 rt = { package = "ducktape-rt", path = "../rt" }
 view-runner = { path = "../view-runner" }
 # an artifact's file read and followed (`runtime/kernel/node/artifact.rs`): the files program's own query and reply
-files = { git = "duck://duckpond-725bcad1/forge/programs", rev = "bdeecd077f39c68c164ad147ea053bd449bb7ef4", package = "files" }
+files = { git = "duck://duckpond-725bcad1/forge/programs", rev = "572b5f76bda31c4c5446392d7d09e36736bc8d54", package = "files" }
 # the team Start sets up (`backend/founding.rs` `configure_team`): its members, their tools and configuration text
-harness = { git = "duck://duckpond-725bcad1/forge/programs", rev = "bdeecd077f39c68c164ad147ea053bd449bb7ef4", package = "harness" }
+harness = { git = "duck://duckpond-725bcad1/forge/programs", rev = "572b5f76bda31c4c5446392d7d09e36736bc8d54", package = "harness" }
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 # feature `call` only: a view's voice call (`runtime/kernel/voice.rs`, in a browser `voice_page.rs`)
 ducktape-voice-call = { path = "../voice-call", optional = true }
@@ -212,11 +212,11 @@ tokio = { version = "1", features = ["net", "test-util"] }
 # `backend/live/client.rs`'s test node: a self-signed certificate of an ed25519 key, as halo makes its own
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
 # the live tests' node: its key's verifier, as the handshake pins it
-keyscheme = { git = "duck://duckpond-725bcad1/forge/core", rev = "a101daa499a81caff9441fe32f97e1bf937fb500", package = "keyscheme", features = ["testkit"] }
+keyscheme = { git = "duck://duckpond-725bcad1/forge/core", rev = "eb9af7072a051320626cd09f1462359231d8b514", package = "keyscheme", features = ["testkit"] }
 # the passkey tests' keys and signatures
 p256 = "0.13"
 # the consent card's words for a validators' vote
-valset = { git = "duck://duckpond-725bcad1/forge/programs", rev = "bdeecd077f39c68c164ad147ea053bd449bb7ef4", package = "valset" }
+valset = { git = "duck://duckpond-725bcad1/forge/programs", rev = "572b5f76bda31c4c5446392d7d09e36736bc8d54", package = "valset" }
 # the tests' keys: commonware's ed25519, through noded-client's impl
 commonware-cryptography.workspace = true
 commonware-codec.workspace = true
@@ -229,7 +229,7 @@ gpui-kit = { version = "=0.8.1", features = ["test-support"] }
 ducktape-a11y-platform = { path = "../a11y-platform", features = ["test-support"] }
 # a fake node's changes socket (`runtime/kernel/node/tests.rs`)
 tokio-tungstenite.workspace = true
-blobs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "bdeecd077f39c68c164ad147ea053bd449bb7ef4", package = "blobs" }
+blobs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "572b5f76bda31c4c5446392d7d09e36736bc8d54", package = "blobs" }
 
 # a browser login's way back to this computer (`backend/founding.rs` `came_back`)
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
