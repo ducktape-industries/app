@@ -42,13 +42,17 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/ducktape-sign.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 sign=(--force --sign "$identity")
 if [[ "$identity" != - ]]; then sign+=(--timestamp --options runtime); fi
-if [[ -n "${DUCKTAPE_CODESIGN_KEYCHAIN:-}" ]]; then sign+=(--keychain "$DUCKTAPE_CODESIGN_KEYCHAIN"); fi
+cms=(-D)
+if [[ -n "${DUCKTAPE_CODESIGN_KEYCHAIN:-}" ]]; then
+  sign+=(--keychain "$DUCKTAPE_CODESIGN_KEYCHAIN")
+  cms+=(-k "$DUCKTAPE_CODESIGN_KEYCHAIN")
+fi
 entitlements=${DUCKTAPE_ENTITLEMENTS:-$repo/packaging/entitlements.plist}
 helper_entitlements=${DUCKTAPE_HELPER_ENTITLEMENTS:-$repo/packaging/helper-entitlements.plist}
 bundle_id=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$contents/Info.plist")
 if [[ -n "$profile" ]]; then
   cp "$profile" "$contents/embedded.provisionprofile"
-  security cms -D -i "$contents/embedded.provisionprofile" > "$work/profile.plist"
+  security cms "${cms[@]}" -i "$contents/embedded.provisionprofile" > "$work/profile.plist"
   team=$(/usr/libexec/PlistBuddy -c "Print :TeamIdentifier:0" "$work/profile.plist")
   app_id="$team.$bundle_id"
   cp "$entitlements" "$work/entitlements.plist"
