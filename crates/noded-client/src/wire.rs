@@ -19,7 +19,7 @@ use crate::{SignError, Signer};
 pub mod storage;
 pub mod traffic;
 
-pub const NODE_CONTRACT: u32 = 12;
+pub const NODE_CONTRACT: u32 = 13;
 pub const FRAME_NAMESPACE: &[u8] = b"ducktape:frame";
 pub const QUERY_NAMESPACE: &[u8] = b"ducktape:query";
 pub const EGRESS_READ_NAMESPACE: &[u8] = b"ducktape:egress-read";

@@ -5,7 +5,7 @@ version = 4
 [[package]]
 name = "abi"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/core?rev=683c274452217851968a41a0967384c03b5a6721#683c274452217851968a41a0967384c03b5a6721"
+source = "git+duck://duckpond-725bcad1/forge/core?rev=a101daa499a81caff9441fe32f97e1bf937fb500#a101daa499a81caff9441fe32f97e1bf937fb500"
 dependencies = [
  "borsh",
  "sha2 0.10.9",
@@ -14,7 +14,7 @@ dependencies = [
 [[package]]
 name = "abi"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/core?rev=a101daa499a81caff9441fe32f97e1bf937fb500#a101daa499a81caff9441fe32f97e1bf937fb500"
+source = "git+duck://duckpond-725bcad1/forge/core?rev=eb9af7072a051320626cd09f1462359231d8b514#eb9af7072a051320626cd09f1462359231d8b514"
 dependencies = [
  "borsh",
  "sha2 0.10.9",
@@ -6319,9 +6319,9 @@ dependencies = [
 [[package]]
 name = "keyscheme"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/core?rev=683c274452217851968a41a0967384c03b5a6721#683c274452217851968a41a0967384c03b5a6721"
+source = "git+duck://duckpond-725bcad1/forge/core?rev=a101daa499a81caff9441fe32f97e1bf937fb500#a101daa499a81caff9441fe32f97e1bf937fb500"
 dependencies = [
- "abi 0.1.0 (git+duck://duckpond-725bcad1/forge/core?rev=683c274452217851968a41a0967384c03b5a6721)",
+ "abi 0.1.0 (git+duck://duckpond-725bcad1/forge/core?rev=a101daa499a81caff9441fe32f97e1bf937fb500)",
  "base64 0.22.1",
  "borsh",
  "commonware-codec",
@@ -6339,9 +6339,9 @@ dependencies = [
 [[package]]
 name = "keyscheme"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/core?rev=a101daa499a81caff9441fe32f97e1bf937fb500#a101daa499a81caff9441fe32f97e1bf937fb500"
+source = "git+duck://duckpond-725bcad1/forge/core?rev=eb9af7072a051320626cd09f1462359231d8b514#eb9af7072a051320626cd09f1462359231d8b514"
 dependencies = [
- "abi 0.1.0 (git+duck://duckpond-725bcad1/forge/core?rev=a101daa499a81caff9441fe32f97e1bf937fb500)",
+ "abi 0.1.0 (git+duck://duckpond-725bcad1/forge/core?rev=eb9af7072a051320626cd09f1462359231d8b514)",
  "base64 0.22.1",
  "borsh",
  "commonware-codec",
@@ -6530,14 +6530,14 @@ dependencies = [
 [[package]]
 name = "light"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/core?rev=683c274452217851968a41a0967384c03b5a6721#683c274452217851968a41a0967384c03b5a6721"
+source = "git+duck://duckpond-725bcad1/forge/core?rev=eb9af7072a051320626cd09f1462359231d8b514#eb9af7072a051320626cd09f1462359231d8b514"
 dependencies = [
- "abi 0.1.0 (git+duck://duckpond-725bcad1/forge/core?rev=683c274452217851968a41a0967384c03b5a6721)",
+ "abi 0.1.0 (git+duck://duckpond-725bcad1/forge/core?rev=eb9af7072a051320626cd09f1462359231d8b514)",
  "borsh",
  "commonware-codec",
  "commonware-cryptography",
  "commonware-storage",
- "keyscheme 0.1.0 (git+duck://duckpond-725bcad1/forge/core?rev=683c274452217851968a41a0967384c03b5a6721)",
+ "keyscheme 0.1.0 (git+duck://duckpond-725bcad1/forge/core?rev=eb9af7072a051320626cd09f1462359231d8b514)",
  "thiserror 2.0.20",
 ]
 

@@ -116,7 +116,7 @@ keystore = { workspace = true, optional = true }
 commonware-cryptography = { workspace = true, optional = true }
 commonware-codec = { workspace = true, optional = true }
 # feature `light` only
-light = { git = "duck://duckpond-725bcad1/forge/core", rev = "683c274452217851968a41a0967384c03b5a6721", package = "light", optional = true }
+light = { git = "duck://duckpond-725bcad1/forge/core", rev = "eb9af7072a051320626cd09f1462359231d8b514", package = "light", optional = true }
 base64.workspace = true
 # The roster's full query surface: its programs and its view-only entries.
 blob.workspace = true
