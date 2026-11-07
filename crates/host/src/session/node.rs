@@ -859,17 +859,20 @@ impl Session {
         }
         let heads = (self.heads_of)(&self.state.connected_rpc);
         self.follow = Some(cx.spawn(async move |this, cx| {
-            let mut heard = heads();
-            while let Some(item) = on_runtime(heard.next()).await {
-                let told = this.update(cx, |this, cx| match item {
-                    Ok(head) => this.head_heard(head, cx),
-                    Err(error) => this.heads_lost(error, cx),
-                });
-                if told.is_err() {
-                    return;
+            on_runtime(async move {
+                let mut heard = heads();
+                while let Some(item) = heard.next().await {
+                    let told = this.update(cx, |this, cx| match item {
+                        Ok(head) => this.head_heard(head, cx),
+                        Err(error) => this.heads_lost(error, cx),
+                    });
+                    if told.is_err() {
+                        return;
+                    }
                 }
-            }
-            let _ = this.update(cx, |this, cx| this.heads_ended(cx));
+                let _ = this.update(cx, |this, cx| this.heads_ended(cx));
+            })
+            .await
         }));
     }
 

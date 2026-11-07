@@ -108,14 +108,44 @@ pub fn blocking<T: MaybeSend + 'static>(
 }
 
 #[cfg(not(target_family = "wasm"))]
-pub async fn entered<T>(work: impl Future<Output = T>) -> T {
-    let runtime = handle();
-    let mut work = std::pin::pin!(work);
-    std::future::poll_fn(|context| {
-        let _entered = runtime.enter();
-        work.as_mut().poll(context)
-    })
-    .await
+pub struct Entered<F> {
+    runtime: tokio::runtime::Handle,
+    work: Option<Pin<Box<F>>>,
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub fn entered<F: Future>(work: F) -> Entered<F> {
+    Entered {
+        runtime: handle(),
+        work: Some(Box::pin(work)),
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl<F: Future> Future for Entered<F> {
+    type Output = F::Output;
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<F::Output> {
+        let this = &mut *self;
+        let _entered = this.runtime.enter();
+        let work = this
+            .work
+            .as_mut()
+            .expect("an entered future is not polled after it answered");
+        let answer = work.as_mut().poll(cx);
+        if answer.is_ready() {
+            this.work = None;
+        }
+        answer
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl<F> Drop for Entered<F> {
+    fn drop(&mut self) {
+        let _entered = self.runtime.enter();
+        self.work = None;
+    }
 }
 
 #[cfg(target_family = "wasm")]

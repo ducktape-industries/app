@@ -107,6 +107,27 @@ mod native {
         let inside = block_on(super::entered(async { in_a_runtime() }));
         assert_eq!((outside, inside), (false, true));
     }
+
+    #[test]
+    fn an_entered_future_dropped_unanswered_is_dropped_inside_the_io_loop() {
+        use futures::FutureExt as _;
+        struct Held(std::sync::mpsc::Sender<bool>);
+        impl Drop for Held {
+            fn drop(&mut self) {
+                let _ = self.0.send(tokio::runtime::Handle::try_current().is_ok());
+            }
+        }
+        let (tell, told) = std::sync::mpsc::channel();
+        let held = Held(tell);
+        let mut work = super::entered(async move {
+            let _held = held;
+            std::future::pending::<()>().await
+        });
+        assert!((&mut work).now_or_never().is_none());
+        assert!(tokio::runtime::Handle::try_current().is_err());
+        drop(work);
+        assert_eq!(told.try_recv(), Ok(true));
+    }
 }
 
 #[cfg(target_family = "wasm")]

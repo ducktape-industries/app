@@ -935,7 +935,7 @@ and `shell/layers/launcher/` (screens), `shell/layers/overlays/approve.rs`;
   frame, lock released. A swap's snapshot, restore and first frame are
   begun from the window thread too (`seat::swap_in`); the loader thread
   takes the mutex only to park the prepared code and to install a load. The entities' `Task`s (`spawn_on_runtime`) are polled
-  on the window thread (HTTP bodies decode there). A call draws only the
+  and dropped on the window thread inside the kernel's runtime (HTTP bodies decode there). A call draws only the
   layers observing the entities it moved, and nothing beats for the whole
   app: a status poll that finds the height where it was notifies nobody.
   `Roster::rail()`,

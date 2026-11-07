@@ -85,7 +85,7 @@ impl<T: 'static> Observed<T> {
     }
 }
 
-/// Polls `work` with the views kernel's tokio runtime entered: its timers
+/// Polls and drops `work` with the views kernel's tokio runtime entered: its timers
 /// and sockets need the runtime, and the window thread is not one of its
 /// threads.
 pub async fn on_runtime<R>(work: impl Future<Output = R>) -> R {
