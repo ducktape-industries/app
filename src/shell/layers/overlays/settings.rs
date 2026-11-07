@@ -1,13 +1,13 @@
-//! Settings: the app's own, in a dialog over the desk (the Settings
-//! board). The account's settings are the network's, in its program;
-//! these are this device's.
+//! Settings, in a dialog over the desk (the Settings board): this device's
+//! own pages, and the views that hold the account's and this node's, each
+//! drawn in the page area as a pane draws it.
 
 use super::super::super::ink::{self, Ink, mono, sans, words};
 use super::super::Inset;
 use super::super::fields::TextField;
 use super::{DIALOG_EDGE, OverlayLayer, dialog_fit, scrim};
 use crate::a11y::Control as _;
-use crate::shell::entities::{Overlay, Prefs, SettingsPage, Slice};
+use crate::shell::entities::{Overlay, Overlays, Prefs, SettingsPage, Slice};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{App, Context, Window};
 use std::cell::Cell;
@@ -95,40 +95,34 @@ impl OverlayLayer {
             ducktape_host::theme::chosen(cx),
             self.prefs.read(cx).get().dark(),
         );
-        let pages = [
-            (
-                "settings/appearance",
-                "Appearance",
-                SettingsPage::Appearance,
-            ),
-            (
-                "settings/notifications",
-                "Notifications",
-                SettingsPage::Notifications,
-            ),
-            ("settings/networks", "Networks", SettingsPage::Networks),
-            ("settings/updates", "Updates", SettingsPage::Updates),
-            ("settings/about", "About", SettingsPage::About),
-        ];
-        #[cfg(target_arch = "wasm32")]
-        let pages: Vec<_> = pages
-            .into_iter()
-            .filter(|(_, _, page)| *page != SettingsPage::Updates)
-            .collect();
+        let pages = self.pages(cx);
         let at = pages
             .iter()
-            .position(|(_, _, page)| *page == shown)
+            .position(|(_, _, page, _)| *page == shown)
             .unwrap_or_default();
         let stop = self.stop("settings-nav", cx);
-        let nav = pages
-            .iter()
-            .map(|&(id, label, page)| {
-                let overlays = self.overlays.entity().clone();
-                let on = shown == page;
+        let mut nav: Vec<AnyElement> = Vec::new();
+        let mut eyebrow = "";
+        for (id, label, page, group) in pages.iter().cloned() {
+            if group != eyebrow {
+                eyebrow = group;
+                nav.push(
+                    sans(500, 11.)
+                        .px(px(14.))
+                        .pt(px(12.))
+                        .pb(px(4.))
+                        .text_color(ink.muted)
+                        .child(group)
+                        .into_any_element(),
+                );
+            }
+            let (overlays, net) = (self.overlays.entity().clone(), self.net.clone());
+            let on = shown == page;
+            nav.push(
                 crate::a11y::roving_item(
                     sans(400, 14.)
                         .id(id)
-                        .control(Role::Tab, label)
+                        .control(Role::Tab, label.clone())
                         .aria_selected(on)
                         .px(px(14.))
                         .py(px(8.))
@@ -139,17 +133,14 @@ impl OverlayLayer {
                         })
                         .when(on, |row| row.bg(ink.surface))
                         .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                        .on_click(move |_, _, cx| {
-                            overlays.update(cx, |overlays, cx| {
-                                overlays.open(Overlay::Settings(page), cx)
-                            })
-                        })
+                        .on_click(move |_, _, cx| Overlays::open_page(&overlays, page, &net, cx))
                         .child(label),
                     on.then_some(&stop),
                     ink.ink,
                 )
-            })
-            .collect::<Vec<_>>();
+                .into_any_element(),
+            );
+        }
         let rows = match shown {
             SettingsPage::Appearance => self.appearance_page(&ink, window, cx),
             SettingsPage::Notifications => self.notifications_page(&ink, cx),
@@ -159,7 +150,9 @@ impl OverlayLayer {
             #[cfg(target_arch = "wasm32")]
             SettingsPage::Updates => Vec::new(),
             SettingsPage::About => self.about_page(&ink, cx),
+            SettingsPage::View { .. } => Vec::new(),
         };
+        let hosted = self.hosted_page(shown, cx);
         let page = &mut self.settings_rows;
         while page.rows.len() < rows.len() {
             page.rows.push(cx.focus_handle().tab_stop(false));
@@ -206,7 +199,7 @@ impl OverlayLayer {
                 .track_focus(handle)
                 .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
         });
-        let picked = self.overlays.entity().clone();
+        let (picked, picked_net) = (self.overlays.entity().clone(), self.net.clone());
         let body = div()
             .id("settings-body")
             .flex_1()
@@ -222,12 +215,7 @@ impl OverlayLayer {
                     &stop,
                     accesskit::Orientation::Vertical,
                     [at, pages.len()],
-                    move |to, _, cx| {
-                        let page = pages[to].2;
-                        picked.update(cx, |overlays, cx| {
-                            overlays.open(Overlay::Settings(page), cx)
-                        })
-                    },
+                    move |to, _, cx| Overlays::open_page(&picked, pages[to].2, &picked_net, cx),
                 )
                 .w(px(180.))
                 .h_full()
@@ -241,8 +229,9 @@ impl OverlayLayer {
                 .border_color(ink.line)
                 .children(nav),
             )
-            .child(
-                div()
+            .child(match hosted {
+                Some(hosted) => hosted,
+                None => div()
                     .id("settings-page")
                     .flex_1()
                     .min_w_0()
@@ -253,8 +242,9 @@ impl OverlayLayer {
                     .track_scroll(&page.scroll)
                     .px(px(32.))
                     .py(px(24.))
-                    .children(rows),
-            );
+                    .children(rows)
+                    .into_any_element(),
+            });
         let shut = self.overlays.entity().clone();
         let surface = ink.surface;
         let inset = self.inset(window, cx);
@@ -338,6 +328,141 @@ impl OverlayLayer {
                     .child(body)
                     .into_any_element(),
             },
+        )
+    }
+
+    fn pages(
+        &self,
+        cx: &App,
+    ) -> Vec<(
+        gpui_kit::SharedString,
+        gpui_kit::SharedString,
+        SettingsPage,
+        &'static str,
+    )> {
+        let roles = (self.net.chain.read(cx).node.as_ref()).map(|node| node.roles.clone());
+        let rows = self.rail.read(cx).rows();
+        let bound = |role| {
+            let program = crate::runtime::intern(roles.as_ref()?.bound(role).ok()?);
+            let row = rows
+                .iter()
+                .find(|row| row.program == program && !row.empty)?;
+            Some(row.program)
+        };
+        let (account, node) = (bound(abi::role::PROGRAMS), bound(abi::role::VALIDATORS));
+        let view = |program, route| SettingsPage::View { program, route };
+        let device = "This device";
+        let mut pages = vec![
+            (
+                "settings/appearance".into(),
+                "Appearance".into(),
+                SettingsPage::Appearance,
+                device,
+            ),
+            (
+                "settings/notifications".into(),
+                "Notifications".into(),
+                SettingsPage::Notifications,
+                device,
+            ),
+        ];
+        #[cfg(not(target_arch = "wasm32"))]
+        pages.push((
+            "settings/updates".into(),
+            "Updates".into(),
+            SettingsPage::Updates,
+            device,
+        ));
+        if let Some(program) = account {
+            for (id, label, route) in [
+                ("settings/profile", "Profile and keys", "account"),
+                ("settings/agents", "My agents", "agents"),
+                ("settings/policies", "Policies and invites", "policies"),
+            ] {
+                pages.push((
+                    id.into(),
+                    label.into(),
+                    view(program, Some(route)),
+                    "Account",
+                ));
+            }
+        }
+        let grouped = rows
+            .iter()
+            .filter(|row| row.in_settings() && !row.empty && Some(row.program) != account);
+        for row in grouped {
+            let id = format!("settings/view/{}", crate::runtime::slug(row.program));
+            let label = row.label.clone().into();
+            pages.push((id.into(), label, view(row.program, None), "Account"));
+        }
+        pages.push((
+            "settings/networks".into(),
+            "Networks".into(),
+            SettingsPage::Networks,
+            "Network",
+        ));
+        if let Some(program) = node {
+            pages.push((
+                "settings/this-node".into(),
+                "This node".into(),
+                view(program, Some("here")),
+                "Network",
+            ));
+        }
+        pages.push((
+            "settings/about".into(),
+            "About".into(),
+            SettingsPage::About,
+            "",
+        ));
+        pages
+    }
+
+    fn hosted_page(
+        &mut self,
+        shown: SettingsPage,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui_kit::AnyElement> {
+        use gpui_kit::*;
+        if !matches!(shown, SettingsPage::View { .. }) {
+            return None;
+        }
+        let hosted = self.overlays.read(cx).hosted()?;
+        let seat = self.net.seats.read(cx).seat(hosted.instance);
+        let followed = self.hosted_seat.as_ref().map(|(instance, _)| *instance);
+        if let Some(seat) = &seat
+            && followed != Some(hosted.instance)
+        {
+            seat.update(cx, |seat, cx| seat.set_keys_free(true, cx));
+            let following = cx.observe(seat, |_, _, cx| cx.notify());
+            self.hosted_seat = Some((hosted.instance, following));
+        }
+        let overlays = self.overlays.entity().clone();
+        let measure = canvas(
+            move |bounds, window, cx| {
+                let body = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+                let hosted = overlays.read(cx).hosted();
+                if hosted.is_some_and(|hosted| hosted.body != Some(body)) {
+                    window.on_next_frame(move |_, cx| {
+                        overlays.update(cx, |overlays, cx| overlays.measured_hosted(body, cx))
+                    });
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full();
+        let drawn = seat.map(|seat| super::super::panes::seat_element(&seat, cx));
+        Some(
+            div()
+                .id("settings-page")
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .relative()
+                .child(measure)
+                .children(drawn)
+                .into_any_element(),
         )
     }
 

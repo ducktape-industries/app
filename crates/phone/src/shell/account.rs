@@ -1,10 +1,12 @@
-//! The Account tab (board `24-account-b`, the owner's pick of 2026-10-18):
-//! one scrolled page of what the shell owns, nothing pushed over it but
-//! the Account program. Its big title is the account's name by its avatar,
-//! "account N · network" under it; then the Account program's row (keys,
-//! agents and invites: only that program reads them), Add a device (while
-//! this phone holds an account); This phone (the device, its key, where
-//! the key is kept); Network (the one in hand, Switch network…);
+//! The Settings tab (board `24-account-b`, the owner's pick of 2026-10-18;
+//! J-922's Settings): one scrolled page of what the shell owns, nothing
+//! pushed over it but the views it opens. Its big title is the account's name
+//! by its avatar, "account N · network" under it; then Account: Profile and
+//! keys, My agents, Policies and invites (the programs role's view, opened at
+//! each route), every view of the group Settings, Add a device (while this
+//! phone holds an account); This phone (the device, its key, where the key is
+//! kept); Network (the one in hand, Switch network…, This node: the
+//! validators role's view at `here`);
 //! Appearance (System, Light or Dark, the look and its tune, and debug mode's
 //! switch); the app's version at the foot. Add a device and Switch network
 //! open as sheets over it (`Sheet::AddDevice`, `Sheet::Switch`). The Expo
@@ -90,26 +92,70 @@ pub fn tab(
             .active(|style| style.opacity(look::PRESSED))
             .child(chevron(palette))
     };
-    let account_program = shared
-        .chain
-        .read(cx)
-        .node
-        .as_ref()
-        .and_then(|node| node.roles.bound(abi::role::PROGRAMS).ok().cloned());
-    let listed = account_program.and_then(|program| home::row_of(shared, &program, cx));
-    let program = listed.map(|shown| {
-        let program = shown.program;
-        let said = "Keys, agents and invites, in the Account program.";
-        let keys = row(
-            "account/program",
-            "icons/key-round.svg",
-            "Keys and agents",
+    let roles = (shared.chain.read(cx).node.as_ref()).map(|node| node.roles.clone());
+    let bound = |role| {
+        roles
+            .as_ref()
+            .and_then(|roles| roles.bound(role).ok().cloned())
+    };
+    let account_view = bound(abi::role::PROGRAMS).and_then(|view| home::row_of(shared, &view, cx));
+    let node_view = bound(abi::role::VALIDATORS).and_then(|view| home::row_of(shared, &view, cx));
+    let account_program = account_view.as_ref().map(|shown| shown.program);
+    let mut program: Vec<Stateful<Div>> = Vec::new();
+    if let Some(view) = account_program {
+        let sections = [
+            (
+                "account/profile",
+                "icons/key-round.svg",
+                "Profile and keys",
+                "Your picture, name and keys.",
+                "account",
+            ),
+            (
+                "account/agents",
+                "icons/circle-user.svg",
+                "My agents",
+                "The agents your account manages.",
+                "agents",
+            ),
+            (
+                "account/policies",
+                "icons/lock.svg",
+                "Policies and invites",
+                "Who may write what you own, and invites.",
+                "policies",
+            ),
+        ];
+        for (id, icon, title, said, route) in sections {
+            let section = row(id, icon, title, Some(caption(said, palette)), palette);
+            let open = cx.listener(move |root, _, _, cx| root.open_at(view, route, cx));
+            program.push(opens(section, title).on_click(open));
+        }
+    }
+    let grouped: Vec<_> = (shared.rail.read(cx).rows().iter())
+        .filter(|row| row.in_settings() && !row.empty && Some(row.program) != account_program)
+        .map(|row| (row.program, ducktape_host::runtime::intern(&row.label)))
+        .collect();
+    for (view, title) in grouped {
+        let id = ducktape_host::runtime::intern(&format!("account/view/{view}"));
+        let section = row(id, "icons/key-round.svg", title, None, palette);
+        let open = cx.listener(move |root, _, _, cx| {
+            root.open(view, cx);
+        });
+        program.push(opens(section, title).on_click(open));
+    }
+    let this_node = node_view.map(|shown| {
+        let view = shown.program;
+        let said = "Its storage and traffic, in Nodes.";
+        let node = row(
+            "account/this-node",
+            "icons/server.svg",
+            "This node",
             Some(caption(said, palette)),
             palette,
         );
-        opens(keys, "Keys and agents").on_click(cx.listener(move |root, _, _, cx| {
-            root.open(program, cx);
-        }))
+        let open = cx.listener(move |root, _, _, cx| root.open_at(view, "here", cx));
+        opens(node, "This node").on_click(open)
     });
     let on_an_account = me.is_some();
     let add = me.map(|_| {
@@ -275,6 +321,9 @@ pub fn tab(
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
+                .when(!program.is_empty(), |page| {
+                    page.child(about::section("Account", None, palette))
+                })
                 .children(program)
                 .children(add)
                 .children(make_a_recovery_key(on_an_account, palette, cx))
@@ -286,6 +335,7 @@ pub fn tab(
                 .child(network)
                 .children(verification)
                 .child(switch)
+                .children(this_node)
                 .child(about::section("Appearance", None, palette))
                 .child(appearance(shared, palette, cx))
                 .child(look_rows(shared, palette, cx))

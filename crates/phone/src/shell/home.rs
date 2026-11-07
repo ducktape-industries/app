@@ -74,7 +74,7 @@ pub fn listed(shared: &Shared, cx: &App) -> Vec<RailRow> {
         .read(cx)
         .rows()
         .iter()
-        .filter(|row| !row.empty)
+        .filter(|row| !row.empty && !row.in_settings())
         .cloned()
         .collect()
 }
@@ -1075,7 +1075,7 @@ pub fn tab_bar(
         (
             Tab::Account,
             "tab/account",
-            "Account",
+            "Settings",
             "icons/circle-user.svg",
         ),
     ];

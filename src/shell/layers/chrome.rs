@@ -1301,7 +1301,7 @@ impl Tab<'_> {
 
 fn shelf<'a>(rows: &[&'a crate::runtime::RailRow]) -> Vec<Tab<'a>> {
     let mut shelf: Vec<Tab<'a>> = Vec::new();
-    for &row in rows {
+    for &row in rows.iter().filter(|row| !row.in_settings()) {
         let Some(group) = row.group.as_deref() else {
             shelf.push(Tab::Program(row));
             continue;

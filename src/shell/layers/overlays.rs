@@ -16,8 +16,8 @@
 //! Also the scrim and card every dialog on it is dressed in (`scrim`).
 
 use super::super::entities::{
-    Account, Entities, Notifications, Observed, Overlay, Overlays, Prefs, Rail, Screen, Session,
-    Slice, Spot, Spotlight, WindowEntities,
+    Account, Entities, Net, Notifications, Observed, Overlay, Overlays, Prefs, Rail, Screen,
+    Session, Slice, Spot, Spotlight, WindowEntities,
 };
 use super::super::{WindowKey, theme};
 use super::fields::NativeInput;
@@ -58,6 +58,8 @@ pub(in crate::shell) struct OverlayLayer {
     spotlight_rows: gpui_kit::ScrollHandle,
     settings_rows: settings::Page,
     settings_moved: settings::Moved,
+    net: Net,
+    hosted_seat: Option<(u64, Subscription)>,
     stops: HashMap<gpui_kit::SharedString, FocusHandle>,
     covered: Option<Overlay>,
     pub(in crate::shell) refocus: Option<FocusHandle>,
@@ -66,7 +68,7 @@ pub(in crate::shell) struct OverlayLayer {
     menu: FocusHandle,
     card: FocusHandle,
     alone: bool,
-    _subscriptions: [Subscription; 4],
+    _subscriptions: [Subscription; 5],
 }
 
 impl EventEmitter<Shown> for OverlayLayer {}
@@ -145,6 +147,11 @@ impl OverlayLayer {
             cx.subscribe_in(&cx.entity(), window, |this, _, _: &Shown, window, cx| {
                 this.entered(window, cx)
             }),
+            cx.observe(&own.net.seats, |this, _, cx| {
+                if this.overlays.read(cx).hosted().is_some() {
+                    cx.notify();
+                }
+            }),
         ];
         cx.defer_in(window, |this, window, cx| this.moved(window, cx));
         Self {
@@ -166,6 +173,8 @@ impl OverlayLayer {
             spotlight_rows: Default::default(),
             settings_rows: Default::default(),
             settings_moved: Default::default(),
+            net: own.net.clone(),
+            hosted_seat: None,
             stops: HashMap::new(),
             covered: None,
             refocus: None,

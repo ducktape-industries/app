@@ -139,7 +139,7 @@ enum Shown<'a> {
 fn grouped<'a>(rows: &[&'a RailRow], open: &[Listed], open_groups: &[String]) -> Vec<Shown<'a>> {
     let mut shown = Vec::new();
     let mut groups: Vec<&'a str> = Vec::new();
-    for &row in rows {
+    for &row in rows.iter().filter(|row| !row.in_settings()) {
         let Some(group) = row.group.as_deref() else {
             shown.push(Shown::Program(row, false));
             continue;

@@ -407,6 +407,41 @@ impl Render for PaneLayer {
     }
 }
 
+pub(in crate::shell) fn seat_element(entity: &Entity<Seat>, cx: &App) -> AnyElement {
+    let seat = entity.read(cx);
+    crate::perf::count(
+        crate::perf::Key::View {
+            program: seat.program(),
+            instance: seat.instance(),
+        },
+        "draws",
+        1,
+    );
+    match (seat.standin(), seat.tree()) {
+        (Some(standin), _) => standin.element(entity.clone(), cx),
+        (None, Some(tree)) => {
+            let view = AnyView::from(tree.clone()).cached(StyleRefinement::default().size_full());
+            let mut context = KeyContext::default();
+            context.set("ducktape_view", format!("view{}", seat.instance()));
+            div()
+                .id(seat.ax_mark())
+                .key_context(context)
+                .size_full()
+                .overflow_hidden()
+                .overflow_x_scroll()
+                .child(
+                    div()
+                        .size_full()
+                        .min_w(px(seat.min_width()))
+                        .occlude()
+                        .child(crate::render::seated(tree, view.into_any_element())),
+                )
+                .into_any_element()
+        }
+        (None, None) => div().size_full().into_any_element(),
+    }
+}
+
 /// What a pane shows: its seat's tree or standin, the app's own Help, or
 /// an empty window's finder, each a cached view of its own; or debug mode's
 /// Memory window, uncached, so it reads on every frame the window draws.
@@ -444,42 +479,7 @@ pub(in crate::shell) struct PaneView {
 impl PaneView {
     fn body(&self, cx: &mut Context<Self>) -> AnyElement {
         match &self.body {
-            Body::Seat(seat) => {
-                let entity = seat.entity().clone();
-                let seat = seat.read(cx);
-                crate::perf::count(
-                    crate::perf::Key::View {
-                        program: seat.program(),
-                        instance: seat.instance(),
-                    },
-                    "draws",
-                    1,
-                );
-                match (seat.standin(), seat.tree()) {
-                    (Some(standin), _) => standin.element(entity, cx),
-                    (None, Some(tree)) => {
-                        let view = AnyView::from(tree.clone())
-                            .cached(StyleRefinement::default().size_full());
-                        let mut context = KeyContext::default();
-                        context.set("ducktape_view", format!("view{}", seat.instance()));
-                        div()
-                            .id(seat.ax_mark())
-                            .key_context(context)
-                            .size_full()
-                            .overflow_hidden()
-                            .overflow_x_scroll()
-                            .child(
-                                div()
-                                    .size_full()
-                                    .min_w(px(seat.min_width()))
-                                    .occlude()
-                                    .child(crate::render::seated(tree, view.into_any_element())),
-                            )
-                            .into_any_element()
-                    }
-                    (None, None) => div().size_full().into_any_element(),
-                }
-            }
+            Body::Seat(seat) => seat_element(seat.entity(), cx),
             Body::Help(help) => AnyView::from(help.clone())
                 .cached(StyleRefinement::default().size_full())
                 .into_any_element(),

@@ -52,6 +52,11 @@ pub(crate) fn retired(program: &str) -> bool {
     program.starts_with("ducktape:") && ![HELP, MEMORY, ARTIFACT, SETTINGS].contains(&program)
 }
 
+pub(crate) fn fresh_instance() -> u64 {
+    static NEXT_INSTANCE: AtomicU64 = AtomicU64::new(1);
+    NEXT_INSTANCE.fetch_add(1, Ordering::Relaxed)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Pane {
     /// The program shown, or [`EMPTY`] / [`HELP`] / [`MEMORY`] / [`ARTIFACT`] / [`SETTINGS`]:
@@ -67,10 +72,9 @@ pub(crate) struct Pane {
 
 impl Pane {
     pub(crate) fn new(program: &'static str) -> Self {
-        static NEXT_INSTANCE: AtomicU64 = AtomicU64::new(1);
         Self {
             program,
-            instance: NEXT_INSTANCE.fetch_add(1, Ordering::Relaxed),
+            instance: fresh_instance(),
             frame: None,
             z: 0,
             title: None,

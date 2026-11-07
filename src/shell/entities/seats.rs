@@ -5,7 +5,7 @@
 //! not, kept on top or not), and answers what a seat asks of the
 //! windows (`SeatsEvent`): a title to the desk holding its pane, a view
 //! seated to the desks holding it, a link or a float to `Windows`.
-use super::{Desk, Seats, Windows};
+use super::{Desk, Hosted, Overlays, Seats, Windows};
 use crate::runtime::{Placed, WindowKey};
 use crate::shell::WindowKind;
 use crate::shell::layers::view_body;
@@ -18,6 +18,7 @@ pub(crate) struct DeskSeats {
     windows: WeakEntity<Windows>,
     desks: BTreeMap<WindowKey, Subscription>,
     heard: Vec<(Entity<Seats>, Subscription)>,
+    settings: Vec<(Entity<Overlays>, Option<Hosted>, Subscription)>,
     _observing: Subscription,
 }
 
@@ -27,6 +28,7 @@ impl DeskSeats {
             windows: windows.downgrade(),
             desks: BTreeMap::new(),
             heard: Vec::new(),
+            settings: Vec::new(),
             _observing: cx.observe(windows, |this, windows, cx| {
                 this.windows_moved(&windows, cx)
             }),
@@ -65,6 +67,26 @@ impl DeskSeats {
                 self.heard.push((seats, answering));
             }
         }
+        let every = windows.read(cx).every_settings();
+        self.settings.retain(|(held, ..)| every.contains(held));
+        for overlays in every {
+            if self.settings.iter().any(|(held, ..)| *held == overlays) {
+                continue;
+            }
+            let hosted = overlays.read(cx).hosted();
+            let hearing = cx.observe(&overlays, |this, overlays, cx| {
+                let now = overlays.read(cx).hosted();
+                let held = this
+                    .settings
+                    .iter_mut()
+                    .find(|(held, ..)| *held == overlays);
+                let moved = held.is_some_and(|held| std::mem::replace(&mut held.1, now) != now);
+                if moved {
+                    this.reconcile(cx);
+                }
+            });
+            self.settings.push((overlays, hosted, hearing));
+        }
         self.reconcile(cx);
     }
 
@@ -75,7 +97,8 @@ impl DeskSeats {
         let keeps_above = crate::shell::windows::can_keep_above(cx);
         let (layouts, handles, front, nets) = {
             let windows = windows.read(cx);
-            let layouts: BTreeMap<WindowKey, (Layout, bool, Placed, Entity<Seats>)> = windows
+            type Held = (Layout, bool, Placed, Entity<Seats>, Option<Hosted>);
+            let layouts: BTreeMap<WindowKey, Held> = windows
                 .by_window()
                 .iter()
                 .map(|(key, own)| {
@@ -87,7 +110,11 @@ impl DeskSeats {
                         hidden: !windows.presented(*key),
                     };
                     let layout = own.desk.read(cx).get().clone();
-                    (*key, (layout, on_desk, placed, own.net.seats.clone()))
+                    let hosted = windows
+                        .settings_over(*key)
+                        .and_then(|overlays| overlays.read(cx).hosted());
+                    let held = (layout, on_desk, placed, own.net.seats.clone(), hosted);
+                    (*key, held)
                 })
                 .collect();
             let nets: Vec<Entity<Seats>> =
@@ -98,7 +125,7 @@ impl DeskSeats {
             .into_iter()
             .map(|seats| (seats, BTreeMap::new()))
             .collect();
-        for (key, (layout, on_desk, placed, seats)) in &layouts {
+        for (key, (layout, on_desk, placed, seats, hosted)) in &layouts {
             let Some((_, places)) = wanted.iter_mut().find(|(held, _)| held == seats) else {
                 continue;
             };
@@ -118,6 +145,10 @@ impl DeskSeats {
                     ..*placed
                 };
                 places.insert(pane.instance, (pane.program, window, placed));
+            }
+            if let Some(hosted) = hosted {
+                let window = window.map(|window| (window, hosted.body, in_front));
+                places.insert(hosted.instance, (hosted.program, window, *placed));
             }
         }
         for (seats, places) in wanted {

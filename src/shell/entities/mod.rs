@@ -25,7 +25,7 @@ pub(crate) use ducktape_host::session::{
     SessionEvent, SessionState, Shared, Slice, Start, Tab, Toast, permission, spawn_on_runtime,
 };
 pub(crate) use front::{Front, Listed, Popped};
-pub(crate) use overlays::{Overlay, Overlays, Popover, SettingsPage, Spot, SpotRow};
+pub(crate) use overlays::{Hosted, Overlay, Overlays, Popover, SettingsPage, Spot, SpotRow};
 pub(crate) use seats::DeskSeats;
 pub(crate) use spotlight::Spotlight;
 pub(crate) use windows::{Posted, Windows, open_banner, posted};

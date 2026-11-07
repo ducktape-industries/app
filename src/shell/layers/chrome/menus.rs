@@ -183,7 +183,13 @@ impl Chrome {
                 "Account",
                 self.closing(
                     menu,
-                    self.on_windows(move |windows, cx| windows.select_view(view, cx)),
+                    self.on_windows(move |windows, cx| {
+                        let page = crate::shell::entities::SettingsPage::View {
+                            program: view,
+                            route: Some("account"),
+                        };
+                        windows.open_settings(Some(page), cx)
+                    }),
                 ),
                 ink,
             )

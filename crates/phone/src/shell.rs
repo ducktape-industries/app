@@ -893,6 +893,12 @@ impl Root {
         instance
     }
 
+    fn open_at(&mut self, program: &'static str, route: &str, cx: &mut Context<Self>) {
+        let instance = self.open(program, cx);
+        let network = ducktape_host::runtime::in_hand();
+        ducktape_host::runtime::route_to(network, program, instance, route.to_owned());
+    }
+
     fn open_new(&mut self, program: &'static str, cx: &mut Context<Self>) -> u64 {
         self.set_sheet(None, cx);
         let from = self.page(cx);

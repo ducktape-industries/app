@@ -37,7 +37,7 @@ impl OverlayLayer {
         let overlays = self.overlays.entity().clone();
         let answer = move |yes: bool, cx: &mut App| {
             consent::answer(ask, yes);
-            let front = consent::front().map(|(id, _)| id);
+            let front = consent::front_asker();
             overlays.update(cx, |overlays, cx| overlays.follow_consent(front, cx));
         };
         let approved = {

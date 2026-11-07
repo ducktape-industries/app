@@ -539,6 +539,24 @@ impl Windows {
         self.console.and_then(|key| self.by_window.get(&key))
     }
 
+    pub(crate) fn settings_over(&self, key: WindowKey) -> Option<&Entity<Overlays>> {
+        let own = self.by_window.get(&key)?;
+        match own.kind {
+            WindowKind::Console => Some(&own.overlays),
+            WindowKind::View { program } if program == layout::SETTINGS => Some(&self.settings),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn every_settings(&self) -> Vec<Entity<Overlays>> {
+        let consoles = self
+            .by_window
+            .values()
+            .filter(|own| own.kind == WindowKind::Console);
+        let consoles = consoles.map(|own| own.overlays.clone());
+        consoles.chain([self.settings.clone()]).collect()
+    }
+
     /// The windows as the AX door names them, each name kept for the
     /// window's life: the console "console", any other "console<key>"; in a
     /// run, "console2", "console3", … as they open, a closed one's name
@@ -659,7 +677,7 @@ impl Windows {
                 // a view's ask waits its turn behind whatever the person has
                 // open (`sync_consent`): the desk clear, the front ask shows
                 if open.is_none() && this.console == Some(key) {
-                    let front = crate::runtime::consent::front().map(|(id, _)| id);
+                    let front = crate::runtime::consent::front_asker();
                     overlays.update(cx, |overlays, cx| overlays.follow_consent(front, cx));
                 }
                 if open.is_some() && desk.read(cx).get().held.is_some() {
@@ -1069,19 +1087,23 @@ impl Windows {
     /// left. The launcher's screens draw it too, so it opens before any
     /// network is joined.
     pub(crate) fn open_settings(&mut self, page: Option<SettingsPage>, cx: &mut Context<Self>) {
-        if self.headless_desk() {
-            self.settings.update(cx, |overlays, cx| match page {
-                Some(page) => overlays.open(Overlay::Settings(page), cx),
-                None => overlays.open_settings(cx),
-            });
-            return self.own_window_seat(layout::SETTINGS, None, false, None, cx);
+        let headless = self.headless_desk();
+        if !headless {
+            self.raise_console(cx);
         }
-        self.raise_console(cx);
-        if let Some(own) = self.console_own() {
-            own.overlays.update(cx, |overlays, cx| match page {
-                Some(page) => overlays.open(Overlay::Settings(page), cx),
-                None => overlays.open_settings(cx),
-            });
+        let overlays = match headless {
+            true => Some(self.settings.clone()),
+            false => self.console_own().map(|own| own.overlays.clone()),
+        };
+        if let Some(overlays) = overlays {
+            let home = self.home.clone();
+            match page {
+                Some(page) => Overlays::open_page(&overlays, page, &home, cx),
+                None => overlays.update(cx, |overlays, cx| overlays.open_settings(cx)),
+            }
+        }
+        if headless {
+            self.own_window_seat(layout::SETTINGS, None, false, None, cx);
         }
     }
 
@@ -1205,9 +1227,9 @@ impl Windows {
     /// it under a press meant for that. It opens over a bare desk, or once
     /// the open dialog closes (`make_own`'s observer).
     pub(crate) fn sync_consent(&mut self, cx: &mut Context<Self>) {
-        let front = crate::runtime::consent::front().map(|(id, _)| id);
+        let front = crate::runtime::consent::front_asker();
         let host = match self.headless_desk() {
-            true => self.consent_window(front, cx),
+            true => self.consent_window(front.map(|(ask, _)| ask), cx),
             false => self.console,
         };
         let Some(own) = host.and_then(|key| self.by_window.get(&key)) else {

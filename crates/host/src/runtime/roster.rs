@@ -632,6 +632,14 @@ pub struct RailRow {
     pub prep: Prep,
 }
 
+const SETTINGS_GROUP: &str = "Settings";
+
+impl RailRow {
+    pub fn in_settings(&self) -> bool {
+        self.group.as_deref() == Some(SETTINGS_GROUP)
+    }
+}
+
 /// How far a program's code has come on this device ([`RailRow::prep`]),
 /// least far first. A roster read reads every program's bytes before any is
 /// prepared ([`super::seat::read_ahead`]): `Reading` is that first half,
@@ -684,6 +692,12 @@ impl Roster {
     fn rail_among(&self, seats: &Registry) -> Vec<RailRow> {
         let _timed = crate::perf::time(crate::perf::Key::Shell, "rail");
         crate::perf::count(crate::perf::Key::Shell, "rail.calls", 1);
+        let account = (self.roles()).and_then(|roles| {
+            roles
+                .bound(abi::role::PROGRAMS)
+                .ok()
+                .map(|name| intern(name))
+        });
         let programs: Vec<&'static str> = self
             .lock()
             .iter()
@@ -741,6 +755,10 @@ impl Roster {
                     Some(Slot::Compiled(view)) => view.group.clone(),
                     Some(Slot::Listed(listing) | Slot::Compiling(listing)) => listing.group.clone(),
                     _ => None,
+                };
+                let group = match Some(program) == account {
+                    true => Some(SETTINGS_GROUP.to_owned()),
+                    false => group,
                 };
                 let order = match seat.as_ref().map(|seat| &seat.slot) {
                     Some(Slot::Ready(view)) => view.order,
@@ -1333,6 +1351,21 @@ mod rail_tests {
         assert!(!row.empty);
         assert!(row.pending, "whether it ships a view is not known yet");
         assert_eq!(row.prep, Prep::Reading, "no seat yet: its bytes not read");
+    }
+
+    #[test]
+    fn the_programs_roles_view_and_the_settings_group_list_in_settings() {
+        let (account, other) = ("rail-tests-programs-role", "rail-tests-other");
+        let roster = Roster::listing(&[account, other]);
+        roster.bind(Some(abi::Roles::from_iter([(
+            abi::role::PROGRAMS,
+            account,
+        )])));
+        let rows = roster.rail();
+        let row = |name: &str| rows.iter().find(|row| row.program == name).expect("listed");
+        assert_eq!(row(account).group.as_deref(), Some(SETTINGS_GROUP));
+        assert!(row(account).in_settings());
+        assert!(!row(other).in_settings());
     }
 
     #[test]

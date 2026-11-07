@@ -950,6 +950,74 @@ fn a_views_ask_never_replaces_an_open_dialog(cx: &mut TestAppContext) {
     cx.run_until_parked();
 }
 
+#[gpui_kit::test]
+fn an_ask_from_the_view_settings_shows_covers_settings_and_settings_comes_back(
+    cx: &mut TestAppContext,
+) {
+    use super::SettingsPage;
+    use crate::runtime::consent;
+    let (app, key) = console(cx);
+    let overlays = app
+        .windows
+        .read_with(cx, |windows, _| windows.own(key).unwrap().overlays.clone());
+    let open = |cx: &TestAppContext| overlays.read_with(cx, |it, _| *it.get());
+    let page = SettingsPage::View {
+        program: "hosted-view",
+        route: Some("agents"),
+    };
+    app.windows
+        .update(cx, |windows, cx| windows.open_settings(Some(page), cx));
+    cx.run_until_parked();
+    let hosted = overlays.read_with(cx, |it, _| it.hosted()).expect("a seat");
+    let words = consent::Words {
+        title: consent::ACCOUNT,
+        said: "hosted-view asks to suspend agent #3.".into(),
+        id: None,
+        shown: Some("#3".into()),
+        described: false,
+        card: Default::default(),
+        removal: None,
+    };
+    let _other = consent::queue("chat", hosted.instance + 1, words.clone()).expect("queued");
+    app.windows
+        .update(cx, |windows, cx| windows.sync_consent(cx));
+    cx.run_until_parked();
+    assert_eq!(
+        open(cx),
+        Some(Overlay::Settings(page)),
+        "another view's ask waits behind Settings"
+    );
+    let (other, _) = consent::front().expect("waiting");
+    consent::answer(other, false);
+    let _told = consent::queue("hosted-view", hosted.instance, words).expect("queued");
+    app.windows
+        .update(cx, |windows, cx| windows.sync_consent(cx));
+    cx.run_until_parked();
+    let (asked, _) = consent::front().expect("waiting");
+    assert_eq!(
+        open(cx),
+        Some(Overlay::Consent(asked)),
+        "the card covers Settings"
+    );
+    let seated = |cx: &TestAppContext| {
+        app.seats
+            .read_with(cx, |seats, _| seats.seat(hosted.instance).is_some())
+    };
+    assert!(seated(cx), "the asking seat lives while its card shows");
+    assert!(!consent::answer(asked, true));
+    app.windows
+        .update(cx, |windows, cx| windows.sync_consent(cx));
+    cx.run_until_parked();
+    assert_eq!(
+        open(cx),
+        Some(Overlay::Settings(page)),
+        "Settings came back"
+    );
+    let instance = overlays.read_with(cx, |it, _| it.hosted().map(|it| it.instance));
+    assert_eq!(instance, Some(hosted.instance), "the same seat");
+    assert!(seated(cx));
+}
+
 /// A card whose request is gone (refused after it was queued, or its view
 /// torn down) follows it off: the shell's sync closes it, and nothing is
 /// left for Approve to tell.
@@ -2095,6 +2163,39 @@ fn headless_spotlight_is_a_window_of_its_own_that_goes_once_closed(cx: &mut Test
     app.prefs.update(cx, |prefs, cx| {
         prefs.set_layout(crate::backend::Layout::MenuBar, cx)
     });
+}
+
+#[gpui_kit::test]
+fn a_view_section_of_settings_seats_its_view_until_an_app_page_shows(cx: &mut TestAppContext) {
+    use super::SettingsPage;
+    let (app, _) = console(cx);
+    app.screen
+        .update(cx, |screen, cx| screen.set(super::Screen::Desk, cx));
+    cx.run_until_parked();
+    let page = SettingsPage::View {
+        program: "hosted-view",
+        route: Some("agents"),
+    };
+    app.windows
+        .update(cx, |windows, cx| windows.open_settings(Some(page), cx));
+    cx.run_until_parked();
+    let hosted = app.windows.read_with(cx, |windows, cx| {
+        let key = windows.console().expect("the console");
+        let overlays = windows.settings_over(key)?;
+        overlays.read(cx).hosted()
+    });
+    let hosted = hosted.expect("Settings holds a seat for the view");
+    assert_eq!(hosted.program, "hosted-view");
+    let seated = |cx: &TestAppContext| {
+        app.seats
+            .read_with(cx, |seats, _| seats.seat(hosted.instance).is_some())
+    };
+    assert!(seated(cx), "the seat is placed");
+    let about = Some(SettingsPage::About);
+    app.windows
+        .update(cx, |windows, cx| windows.open_settings(about, cx));
+    cx.run_until_parked();
+    assert!(!seated(cx), "an app page lets the seat go");
 }
 
 #[gpui_kit::test]

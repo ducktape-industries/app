@@ -49,8 +49,10 @@ What the app deliberately does not know:
   from the view's manifest. Two *system* programs are named, by role and
   nothing else: the identity role (the host's `backend/passkey.rs`, `backend/join.rs`:
   accounts and keys) and the programs role (`backend/views.rs`: the roster
-  query; `shell/layers/chrome/menus.rs` and the phone's Account tab open
-  its view), each at the id the node's `/v1/status` binds to the role
+  query; Settings' Account sections, `shell/layers/chrome/menus.rs` and the
+  phone's Settings tab open its view, and the roster lists it in the group
+  `Settings`), and the validators role (Settings' This node opens its view
+  at `here`), each at the id the node's `/v1/status` binds to the role
   (`noded_client::Client::bound`, `role_query`), so a renamed role program
   is followed with no app release.
 - **No payload.** `program.query` and `op.submit` carry `Call{target, body}`;
@@ -1082,13 +1084,18 @@ House words, and where one word means several things.
   runtime registry and the one a link's route waits under.
 - **split / cycle / fill / measure** — pane geometry operations in
   `ui/layout.rs`. `split` adds a pane.
-- **rail / RailRow** — the roster-ordered program list the menu bar shows
-  as tabs and the sidebar as rows, each program's windows under it (the
-  desk's, then its pop-outs'). A view whose manifest names a group
+- **rail / RailRow** — the program list the menu bar shows as tabs and the
+  sidebar as rows, each program's windows under it (the desk's, then its
+  pop-outs'): the views no group holds by their manifest's `order`, then
+  each group by name. A view whose manifest names a group
   (`RailRow::group`, view-wire's `manifest::group`) is listed in the
-  sidebar under that group's row (`rail-group/<group>`), which opens and
-  closes on a click and is kept closed in prefs.json (`closed_groups`); a
-  closed group still lists its views with a window open. A phone's Home
+  sidebar under that group's row (`rail-group/<group>`), closed until a
+  click opens it, the groups opened kept in prefs.json (`open_groups`); a
+  closed group still lists its views with a window open. The group
+  `Settings` (`RailRow::in_settings`; the programs role's view is put in
+  it) is no row, tab or tile: Settings lists those views among its
+  sections and draws the one picked in its page area (`Overlays::hosted`,
+  placed by `DeskSeats`). A phone's Home
   shows the group as one tile opening a page of its views (`Page::Group`,
   `crates/phone/src/shell/group.rs`), the menu bar draws the group as one tab where its first view's tab stood (`rail-group/<group>`), whose menu (`Popover::Group`) lists its views and opens the one picked as its tab would, and Search names a grouped view's
   group beside it

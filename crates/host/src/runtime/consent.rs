@@ -337,6 +337,10 @@ pub fn front() -> Option<(u64, Words)> {
     lock().front().map(|ask| (ask.id, ask.words.clone()))
 }
 
+pub fn front_asker() -> Option<(u64, u64)> {
+    lock().front().map(|ask| (ask.id, ask.instance))
+}
+
 /// The person's answer to ask `id`: Approve (`true`) lets the op's task go
 /// on to sign, anything else refuses it. An id that is not the front's is
 /// one already answered, and nothing happens. Answers whether another
