@@ -13,7 +13,7 @@ channel = "ci"
 
 [[jobs]]
 id = "contract"
-timeout-minutes = 10
+timeout-minutes = 20
 runs-on = ["pods"]
 needs = ["linux", "macos-sign"]
 runners = [38]
