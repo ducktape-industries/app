@@ -40,7 +40,8 @@ else
 </dict>
 </plist>
 EOF
-  xcodebuild -exportArchive -archivePath "$archive" -exportOptionsPlist "$work/options.plist" -exportPath "$work/export" \
+  xcodebuild=$(command -v xcodebuild)
+  PATH="/usr/bin:$PATH" "$xcodebuild" -exportArchive -archivePath "$archive" -exportOptionsPlist "$work/options.plist" -exportPath "$work/export" \
     -allowProvisioningUpdates -authenticationKeyPath "$work/key.p8" -authenticationKeyID "$key_id" \
     -authenticationKeyIssuerID "$issuer"
   r2_open

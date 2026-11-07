@@ -80,7 +80,8 @@ print(os.environ["STUB_BUILD"] if "ApplicationProperties.CFBundleVersion" in sys
 args = sys.argv[1:]
 log("xcodebuild", key=Path(args[args.index("-authenticationKeyPath") + 1]).read_text(),
     options=Path(args[args.index("-exportOptionsPlist") + 1]).read_text(),
-    unpacked=(Path(args[args.index("-archivePath") + 1]) / "Info.plist").exists())
+    unpacked=(Path(args[args.index("-archivePath") + 1]) / "Info.plist").exists(),
+    path_head=os.environ["PATH"].split(":")[0])
 """,
     "swift": """
 args = sys.argv[1:]
@@ -697,6 +698,7 @@ class TestFlight(unittest.TestCase):
         argv = export["argv"]
         self.assertEqual(argv[0], "-exportArchive")
         self.assertTrue(export["unpacked"], "the archive is unpacked before the export")
+        self.assertEqual(export["path_head"], "/usr/bin", "the export pairs /usr/bin/rsync with the system rsync")
         self.assertIn("-allowProvisioningUpdates", argv)
         self.assertEqual(argv[argv.index("-authenticationKeyID") + 1], SECRETS["notary-key-id"])
         self.assertEqual(argv[argv.index("-authenticationKeyIssuerID") + 1], SECRETS["notary-issuer"])

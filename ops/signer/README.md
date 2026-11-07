@@ -97,7 +97,8 @@ signature does not verify under the key installs pin.
 
 The tools run from a checkout of app at a fixed `main` commit, never the built one: its path in the
 signer's `config.json`, with `cargo`, `python3`, `swift`, `aws` and Xcode's tools on the
-LaunchAgent's `PATH`. `r2-mirror` takes the channels' branches as `release-manifest` does:
+LaunchAgent's `PATH`; `testflight` exports with `/usr/bin` first, since Xcode's export pairs
+`/usr/bin/rsync` with the first `rsync` on `PATH`. `r2-mirror` takes the channels' branches as `release-manifest` does:
 
 ```json
 "repos": {"app": {"developer-id": ["main", "dev"], "testflight": ["main", "dev"],
