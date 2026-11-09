@@ -438,6 +438,13 @@ pub(super) fn answer(
             node::catalog_put,
             "host_call.op.catalog_put",
         ),
+        (Capability::Op, "model_accounts") => {
+            let own = props
+                .as_deref()
+                .and_then(|props| wire::methods::decode::<wire::methods::Session>(props).ok())
+                .and_then(|session| session.account);
+            node::spawn_model_accounts(view, id, payload, own)
+        }
         (Capability::Blob, "get") => spawn_asked(view, id, payload, blob_get, "host_call.blob.get"),
         (Capability::Link, "read") => {
             spawn_asked(view, id, payload, link_read, "host_call.link.read")

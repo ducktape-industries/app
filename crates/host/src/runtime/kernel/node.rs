@@ -11,11 +11,13 @@ use super::*;
 use noded_client::wire as noded;
 use view_wire::methods::Method as _;
 
+mod accounts;
 pub mod artifact;
 mod catalog;
 mod processing;
 mod storage;
 mod traffic;
+pub(super) use accounts::spawn_model_accounts;
 pub(super) use catalog::{catalog, catalog_put};
 pub(super) use processing::slow_blocks;
 pub(super) use storage::storage;
@@ -106,23 +108,7 @@ pub(super) fn spawn_consented(
     call: methods::Call,
     words: consent::Words,
 ) {
-    if !view.take_activation() {
-        view.refuse(
-            id,
-            refusal::NEEDS_GESTURE,
-            "this op asks the person and needs a press or key",
-        );
-        return;
-    }
-    if !backend::seated(&view.connection.network) {
-        view.refuse(
-            id,
-            refusal::SESSION_LOCKED,
-            "this device's key is locked; unlock it first",
-        );
-        return;
-    }
-    if connected(view, id).is_none() {
+    if !may_ask(view, id) {
         return;
     }
     let asking = Asking {
@@ -130,7 +116,7 @@ pub(super) fn spawn_consented(
         program: view.program,
         instance: view.instance,
         words,
-        call,
+        call: Some(call),
     };
     spawn_method(
         view,
@@ -142,6 +128,26 @@ pub(super) fn spawn_consented(
     );
 }
 
+fn may_ask(view: &mut View, id: u64) -> bool {
+    if !view.take_activation() {
+        view.refuse(
+            id,
+            refusal::NEEDS_GESTURE,
+            "this op asks the person and needs a press or key",
+        );
+        return false;
+    }
+    if !backend::seated(&view.connection.network) {
+        view.refuse(
+            id,
+            refusal::SESSION_LOCKED,
+            "this device's key is locked; unlock it first",
+        );
+        return false;
+    }
+    connected(view, id).is_some()
+}
+
 /// A consented op's ask, made by its task: the card goes up only once its
 /// words are whole, and goes with the task (aborted with its view, the ask
 /// is never queued or is withdrawn).
@@ -151,7 +157,7 @@ struct Asking {
     program: &'static str,
     instance: u64,
     words: consent::Words,
-    call: methods::Call,
+    call: Option<methods::Call>,
 }
 
 impl Asking {
@@ -168,11 +174,15 @@ impl Asking {
             mut words,
             call,
         } = self;
-        if let Some(removal) = words.removal.clone() {
+        if let Some(removal) = words.removal.clone()
+            && let Some(call) = &call
+        {
             let keys = held_keys(node, &call.target, removal.account).await;
             words.removing(&keys, &node.signer().public_key());
         }
-        if words.described {
+        if words.described
+            && let Some(call) = call
+        {
             let len = call.body.len();
             let described = super::describe::described(node, &call.target, call.body)
                 .await

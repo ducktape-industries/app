@@ -25,6 +25,10 @@
 //! closed any other way, or a window to ask in missing, refuses the view
 //! `consent_refused`; nothing is signed. One ask waits per view at a time:
 //! a second while one waits is refused as it would be queued.
+//!
+//! A view's change to the connected node's model accounts (`op.model_accounts`) is asked the same
+//! way ([`model_accounts`]): the frame carries the person's own signature, so the node cannot tell
+//! a view's ask from theirs, and a member is told there that the node's operator can read it.
 use std::collections::VecDeque;
 use std::ops::Range;
 use std::sync::{Mutex, OnceLock};
@@ -209,6 +213,91 @@ fn ask_title(verb: &str, what: &str) -> String {
         Some((_, rest)) => format!("{verb}: {rest}"),
         None => format!("{verb}: {what}"),
     }
+}
+
+pub fn model_accounts(
+    program: &str,
+    ask: &view_wire::methods::ModelAccountsAsk,
+    member: bool,
+    own: Option<u64>,
+) -> Option<Words> {
+    use view_wire::methods::ModelAccountsAsk as Ask;
+    const PROGRAM: &str = "Program ";
+    let users = |service: &str| match service.contains('.') {
+        true => "your agents",
+        false => "every agent",
+    };
+    let readable = match member {
+        true => " This node's operator can read it.",
+        false => "",
+    };
+    let (asks, shown, title, named, warning, verb, danger) = match ask {
+        Ask::Held { .. } | Ask::FinishLogin { .. } => return None,
+        Ask::AddKey { name, service, .. } => (
+            "to add an API key to this node",
+            Some(format!("{name} · {service}")),
+            format!("Add model account: {name}"),
+            vec![Fact::new("Service", service, true)],
+            format!("The node answers {} with this key.{readable}", users(service)),
+            "Add",
+            false,
+        ),
+        Ask::BeginLogin { name, service, .. } => (
+            "to sign a subscription in on this node",
+            Some(format!("{name} · {service}")),
+            format!("Sign in model account: {name}"),
+            vec![Fact::new("Service", service, true)],
+            format!(
+                "The node answers {} with this subscription.{readable}",
+                users(service)
+            ),
+            "Sign in",
+            false,
+        ),
+        Ask::Remove { name } => (
+            "to remove a model account from this node",
+            Some(name.clone()),
+            format!("Remove model account: {name}"),
+            Vec::new(),
+            "Agents stop using this account on this node.".to_owned(),
+            "Remove",
+            true,
+        ),
+        Ask::MembersAdd { add: true } => (
+            "to let members add model accounts to this node",
+            None,
+            "Let members add model accounts".to_owned(),
+            Vec::new(),
+            "Any account of this network can add model accounts to this node, and sees only its own."
+                .to_owned(),
+            "Allow",
+            false,
+        ),
+        Ask::MembersAdd { add: false } => (
+            "to stop members adding model accounts to this node",
+            None,
+            "Stop members adding model accounts".to_owned(),
+            Vec::new(),
+            "The accounts members added stay until they or you remove them.".to_owned(),
+            "Stop",
+            false,
+        ),
+    };
+    Some(Words {
+        title: NETWORK,
+        said: format!("{PROGRAM}{program} asks {asks}. {warning} Approve only if you meant to."),
+        id: Some(PROGRAM.len()..PROGRAM.len() + program.len()),
+        shown,
+        described: false,
+        card: Card {
+            title,
+            facts: [named, vec![signs(own)]].concat(),
+            warning,
+            verb,
+            danger,
+        },
+        removal: None,
+    })
 }
 
 fn signs(own: Option<u64>) -> Fact {

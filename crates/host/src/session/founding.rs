@@ -1321,6 +1321,9 @@ impl Founding {
             Ok(AccountsAnswer::Recipient { .. }) => {
                 self.fail("The node answered with a recipient, not its accounts.", cx)
             }
+            Ok(AccountsAnswer::Held { .. } | AccountsAnswer::MembersAdd { .. }) => {
+                self.fail("The node answered a held page, not its accounts.", cx)
+            }
             Err(error) => self.fail(error, cx),
         }
     }

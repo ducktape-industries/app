@@ -434,11 +434,8 @@ impl LauncherLayer {
                     .child(spin::drawing(&self.spin)),
             )
             .child(tag("caption", caption, &ink));
-        let reading = div()
-            .id(id)
-            .flex_1()
-            .min_w_0()
-            .overflow_y_scroll()
+        let column = div()
+            .flex_shrink_0()
             .pt(px(if tight { 24. } else { 32. }))
             .px(px(40.))
             .pb(px(32.))
@@ -458,6 +455,14 @@ impl LauncherLayer {
                     .children(lead.map(|text| ink::lead("lead", text, &ink))),
             )
             .children(body);
+        let reading = div()
+            .id(id)
+            .flex_1()
+            .min_w_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .child(column);
         div()
             .id("launcher")
             .size_full()
