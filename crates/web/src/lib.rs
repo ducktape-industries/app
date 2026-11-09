@@ -144,9 +144,8 @@ pub fn origin(address: &str) -> Option<String> {
         .then(|| format!("{}/", origin.ascii_serialization()))
 }
 
-/// Whether a page may load `address`: `https://` or `duck://` with a host, or `http://`
-/// on this machine (`localhost`, a loopback address), never with a user
-/// name or password, no control characters.
+const THE_ENGINE_LOADS_PLAIN_HTTP: bool = cfg!(feature = "cef");
+
 /// Read with the WHATWG parser, as Chromium reads it, so the host checked
 /// is the host loaded. The one rule every load and every navigation of a
 /// page is held to.
@@ -163,6 +162,7 @@ pub fn loadable(address: &str) -> bool {
     match (url.scheme(), url.host()) {
         ("https", Some(_)) => true,
         ("duck", Some(url::Host::Domain(name))) => !name.is_empty() && url.port().is_none(),
+        ("http", Some(_)) if THE_ENGINE_LOADS_PLAIN_HTTP => true,
         ("http", Some(url::Host::Domain(name))) => name == "localhost",
         ("http", Some(url::Host::Ipv4(ip))) => ip.is_loopback(),
         ("http", Some(url::Host::Ipv6(ip))) => ip.is_loopback(),
@@ -518,6 +518,37 @@ mod native_tests {
         assert!(!loads("duck://duckpond-725bcad1/files/shared/a.html"));
         assert!(!loads("http://example.com/"));
     }
+
+    #[test]
+    fn a_phone_page_loads_plain_http_only_from_this_machine() {
+        for address in [
+            "http://127.0.0.1:8765/page.html",
+            "http://127.0.0.2/",
+            "http://localhost/",
+            "http://[::1]:8000/",
+            "http://localhost\\@evil.com/",
+        ] {
+            assert!(loads(address), "{address}");
+        }
+        for address in [
+            "http://example.com",
+            "http://localhost:80@evil.com/",
+            "http://evil.com\\@localhost/",
+            "http://evil.com\\.localhost/",
+            "http://localhost.evil.com/",
+            "http://127.0.0.1.nip.io/",
+            "http://[::2]/",
+            "http://[::ffff:127.0.0.1]/",
+            "http://0.0.0.0/",
+            "http://0/",
+            "http://l\u{43e}calhost/",
+            "http://xn--lcalhost-nbh/",
+            "http://foo.localhost/",
+            "http://localhost./",
+        ] {
+            assert!(!loads(address), "{address}");
+        }
+    }
 }
 
 #[cfg(all(test, feature = "cef"))]
@@ -606,7 +637,7 @@ mod tests {
     }
 
     #[test]
-    fn only_https_and_this_machines_http_load() {
+    fn https_http_and_duck_load_and_nothing_else() {
         for address in [
             "https://example.com",
             "https://ko.wikipedia.org/wiki/한글",
@@ -618,6 +649,11 @@ mod tests {
             "http://[::1]:8000/",
             // `\` is `/` in an http address: this is localhost's path
             "http://localhost\\@evil.com/",
+            "http://example.com",
+            "http://neverssl.com/a?b",
+            "http://192.168.1.1/",
+            "http://localhost.evil.com/",
+            "http://0.0.0.0/",
             "duck://duckpond-725bcad1/files/shared/plan.html",
             "duck://duckpond-725bcad1/blobs/00ff",
         ] {
@@ -627,32 +663,16 @@ mod tests {
             "",
             "https://",
             "example.com",
-            "http://example.com",
+            "http://",
+            "http://user:secret@example.com/",
             // user info: the host is evil.com
             "http://localhost:80@evil.com/",
             "http://127.0.0.1@evil.com/",
             "https://user:secret@example.com/",
             "https://user@example.com/",
-            // `\` ends the host: evil.com
-            "http://evil.com\\@localhost/",
-            "http://evil.com\\.localhost/",
-            "http://localhost.evil.com/",
-            "http://127.0.0.1.nip.io/",
-            "http://[::2]/",
             // not http(s), whatever follows
             "view-source:https://example.com/",
             "view-source:http://localhost/",
-            // an IPv4-mapped loopback is no IPv6 loopback
-            "http://[::ffff:127.0.0.1]/",
-            // every address of this machine, and of every other
-            "http://0.0.0.0/",
-            "http://0/",
-            // Cyrillic `о`: the parser makes it punycode, not localhost
-            "http://l\u{43e}calhost/",
-            "http://xn--lcalhost-nbh/",
-            // a name under localhost is the resolver's to place
-            "http://foo.localhost/",
-            "http://localhost./",
             "file:///etc/passwd",
             "javascript:alert(1)",
             "data:text/html,hi",

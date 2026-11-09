@@ -763,7 +763,7 @@ impl Page {
                     "An artifact opens another address only when you click a link to it; not {url}"
                 )
             }
-            Refusal::Unloadable => format!("Only https:// pages open here; not {url}"),
+            Refusal::Unloadable => format!("Only http, https and duck pages open here; not {url}"),
         })
     }
 
