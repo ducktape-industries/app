@@ -416,8 +416,6 @@ pub struct Page {
     window_hidden: bool,
     new_windows_out: bool,
     dragging: bool,
-    fullscreen_shown: bool,
-    fullscreen_entered: bool,
     _focus_events: [Subscription; 2],
     _window_events: [Subscription; 2],
 }
@@ -438,10 +436,6 @@ impl Page {
         let root = profile.parent().unwrap_or(&profile).to_path_buf();
         let unavailable = crate::start(&root, cx).err();
         let asks = RefCell::new(crate::asks::Asks::new(crate::answers(&profile)));
-        cx.on_release_in(window, |page: &mut Page, window, _| {
-            page.leave_window_fullscreen(window)
-        })
-        .detach();
         let shared = Rc::new(Shared {
             browser: RefCell::default(),
             profile,
@@ -534,8 +528,6 @@ impl Page {
             window_hidden: !window.is_visible(),
             new_windows_out: false,
             dragging: false,
-            fullscreen_shown: false,
-            fullscreen_entered: false,
             _focus_events,
             _window_events,
         };
@@ -706,29 +698,6 @@ impl Page {
         }
         if let Some(host) = self.shared.host() {
             host.exit_fullscreen(1);
-        }
-    }
-
-    fn follow_fullscreen(&mut self, window: &mut Window) {
-        let fullscreen = self.shared.fullscreen.get();
-        if fullscreen == self.fullscreen_shown {
-            return;
-        }
-        self.fullscreen_shown = fullscreen;
-        let window_fullscreen = window.is_fullscreen();
-        let enters = fullscreen && !window_fullscreen;
-        let leaves = !fullscreen && self.fullscreen_entered && window_fullscreen;
-        let toggles = enters || leaves;
-        if toggles {
-            window.toggle_fullscreen();
-        }
-        self.fullscreen_entered = enters || (fullscreen && self.fullscreen_entered);
-    }
-
-    fn leave_window_fullscreen(&mut self, window: &mut Window) {
-        let entered_here = self.fullscreen_entered && window.is_fullscreen();
-        if entered_here {
-            window.toggle_fullscreen();
         }
     }
 
@@ -1133,8 +1102,6 @@ impl Render for Page {
         let download_bar = (!downloads.is_empty()).then(|| downloads_bar(&downloads, cx));
         let asked = self.shared.asks.borrow().shown();
         let ask_bar = asked.map(|asked| ask_bar(asked, cx));
-        self.follow_fullscreen(window);
-        let fullscreen = self.fullscreen_shown;
         // the context menu sits beside the page, not in it: the page's node
         // lists only the page's own tree to assistive technology, and keys
         // pressed in the menu do not bubble into the page
@@ -1240,25 +1207,6 @@ impl Render for Page {
             })
             .children(ask_bar)
             .children(download_bar);
-        let page = match fullscreen {
-            true => {
-                let screen = window.viewport_size();
-                let over_the_window = div()
-                    .w(screen.width)
-                    .h(screen.height)
-                    .bg(black())
-                    .child(page);
-                deferred(
-                    anchored()
-                        .position_mode(AnchoredPositionMode::Window)
-                        .position(Point::default())
-                        .child(over_the_window),
-                )
-                .with_priority(1)
-                .into_any_element()
-            }
-            false => page.into_any_element(),
-        };
         div()
             .size_full()
             .child(page)

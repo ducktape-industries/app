@@ -32,8 +32,8 @@ takes back, forward, reload, stop, find, zoom and print. Nothing here knows of v
   saved.
 - Files dragged in from the system go to the page as CEF's drag target (a site's upload by
   drop); the page's icon is downloaded through CEF and handed on as PNG in `PageState`; a page
-  asking for fullscreen (a video's) fills the window, which goes fullscreen, until the page leaves
-  it, Escape is pressed or the page closes.
+  asking for fullscreen (a video's) fills only the area it is drawn in, never the app window, until
+  the page leaves it or Escape is pressed: window fullscreen is the app's alone.
 - A `duck://` address is answered by what the app hands `serve` (`scheme.rs`), never by the web.
 - `shutdown` after gpui returns: browsers closed, pumped until each has, then CEF.
 
