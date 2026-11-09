@@ -106,15 +106,24 @@ impl OverlayLayer {
         for (id, label, page, group) in pages.iter().cloned() {
             if group != eyebrow {
                 eyebrow = group;
-                nav.push(
-                    sans(500, 11.)
-                        .px(px(14.))
-                        .pt(px(12.))
-                        .pb(px(4.))
-                        .text_color(ink.muted)
-                        .child(group)
+                let above = match nav.is_empty() {
+                    true => design::spacing::LG,
+                    false => design::spacing::XL,
+                };
+                let head = mono(500, design::type_scale::CAPTION as f32)
+                    .px(px(14.))
+                    .pt(px(above as f32))
+                    .pb(px(design::spacing::XS as f32))
+                    .text_color(ink.muted);
+                nav.push(match group.is_empty() {
+                    true => head.into_any_element(),
+                    false => head
+                        .id(format!("settings-group/{group}"))
+                        .control(Role::Heading, group)
+                        .aria_level(2)
+                        .child(group.to_uppercase())
                         .into_any_element(),
-                );
+                });
             }
             let (overlays, net) = (self.overlays.entity().clone(), self.net.clone());
             let on = shown == page;
