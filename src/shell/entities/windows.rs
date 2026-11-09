@@ -333,6 +333,9 @@ impl Windows {
             self.take_up(cx);
         }
         self.swap_console(cx);
+        if now {
+            self.raise_console(cx);
+        }
         self.open_switched(cx);
         self.open_held(cx);
         self.settle_console(cx);
@@ -1129,6 +1132,11 @@ impl Windows {
     /// The reader's account (`host.show`): the console bar's account menu,
     /// over the console, raised.
     pub(crate) fn show_account(&mut self, cx: &mut Context<Self>) {
+        let account = self.home.account.clone();
+        let no_key_seated = account.read(cx).get().signer_key.is_empty();
+        if no_key_seated {
+            return account.update(cx, |account, cx| account.sign_in(cx));
+        }
         if self.headless_desk() {
             self.in_dialog(Overlay::Menu(super::Popover::Account), cx);
             return;

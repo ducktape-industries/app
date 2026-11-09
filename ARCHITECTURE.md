@@ -757,8 +757,15 @@ Connect ─► /v1/status ─► keyring::bind ─► device key ─► account?
    device key. The legacy file is opened once by `Account::unlock(password)`
    (`key_dir::open_password_locked`) and moved into the OS store (`device_key::save`, which keeps a key only
    where none is kept yet). `Account::lock` calls `lock_signer`, which unseats
-   every network's key, and returns to `Screen::Unlock` (leaving a network
-   unseats its key alone, `unseat`); `browse_without_key` opens the desk read-only.
+   every network's key, and returns to `Screen::Unlock` (a session leaving a
+   network drops only its own hold, `unseat`: the key stays seated while another
+   session on that network holds it, `hold_seat`); `browse_without_key` opens the
+   desk read-only. A network saved as signed in lands on the desk at once: while
+   its key opens every window shows a loading state in place of the panes
+   (`AccountState::desk_waits_on_key`), and a key that fails to open or needs its
+   password shows `Screen::Unlock` in a console raised for it, in every layout.
+   "Sign in" always opens the key afresh, and so does `host.show` `Place::Account`
+   while no key is seated.
 3. **Account** (`backend/identity.rs` `account_of_key` →
    `Account::resolved`). A key with an account goes to `Screen::Desk`; one
    without goes to `Screen::Account`, which offers:

@@ -5,7 +5,7 @@
 use noded_client::SignError;
 use noded_client::hex::hex_encode;
 use noded_client::wire::{Frame, Tip, salt};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use view_wire::Error;
 use view_wire::methods::refusal;
@@ -14,6 +14,7 @@ use super::{RpcClient, refused};
 
 struct Signer {
     key: Arc<dyn noded_client::Signer>,
+    holders: BTreeSet<u64>,
 }
 
 static SIGNERS: std::sync::Mutex<BTreeMap<String, Signer>> = std::sync::Mutex::new(BTreeMap::new());
@@ -41,11 +42,13 @@ pub fn seated(network: &str) -> bool {
 #[cfg(any(test, feature = "test-support"))]
 pub fn seat_serial() -> SeatSerial {
     static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    SeatSerial(
+    let serial = SeatSerial(
         SERIAL
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()),
-    )
+    );
+    seats().clear();
+    serial
 }
 
 /// One test's hold on the seat ([`seat_serial`]): held across the test's
@@ -59,7 +62,12 @@ fn locked_seat() -> Error {
 
 pub async fn seat_key(network: &str, key: Arc<dyn noded_client::Signer>) -> String {
     let pubkey = hex_encode(&key.public_key());
-    seats().insert(network.to_owned(), Signer { key });
+    let mut seats = seats();
+    let holders = seats
+        .remove(network)
+        .map(|seat| seat.holders)
+        .unwrap_or_default();
+    seats.insert(network.to_owned(), Signer { key, holders });
     pubkey
 }
 
@@ -70,8 +78,23 @@ pub async fn lock_signer() -> bool {
     held
 }
 
-pub fn unseat(network: &str) -> bool {
-    seats().remove(network).is_some()
+pub fn hold_seat(network: &str, holder: u64) {
+    if let Some(seat) = seats().get_mut(network) {
+        seat.holders.insert(holder);
+    }
+}
+
+pub fn unseat(network: &str, holder: u64) -> bool {
+    let mut seats = seats();
+    let Some(seat) = seats.get_mut(network) else {
+        return false;
+    };
+    seat.holders.remove(&holder);
+    let held_by_another = !seat.holders.is_empty();
+    if held_by_another {
+        return false;
+    }
+    seats.remove(network).is_some()
 }
 
 /// The seated key as the signer of a flow that waits between its
@@ -227,6 +250,22 @@ mod tests {
         assert!(seated_signer("a").is_err());
     }
 
+    #[tokio::test]
+    async fn a_seat_two_sessions_hold_stays_until_the_last_one_leaves() {
+        let _serial = seat_serial();
+        seat_key("shared", Arc::new(ed25519::PrivateKey::from_seed(8))).await;
+        hold_seat("shared", 1);
+        seat_key("shared", Arc::new(ed25519::PrivateKey::from_seed(8))).await;
+        hold_seat("shared", 2);
+        assert!(
+            !unseat("shared", 1),
+            "one session leaving dropped the seat the other holds"
+        );
+        assert!(seated("shared"));
+        assert!(unseat("shared", 2));
+        assert!(!seated("shared"));
+    }
+
     fn node_binding(identity: &'static str) -> RpcClient {
         use std::io::{BufRead as _, Write as _};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -284,7 +323,7 @@ mod tests {
         let queries = |network| noded_client::Signer::public_key(&*query_signer(network)).to_vec();
         assert_eq!((queries("b"), queries("c")), (public(6), reader));
         assert!(seated_sign(&public(5), b"ns", b"message").await.is_ok());
-        assert!(unseat("a"));
+        assert!(unseat("a", 1));
         assert!(!seated("a") && seated("b"), "leaving a keeps b's key");
         assert!(seated_sign(&public(5), b"ns", b"message").await.is_err());
         seat_key("a", Arc::new(ed25519::PrivateKey::from_seed(5))).await;

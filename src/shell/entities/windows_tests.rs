@@ -1991,6 +1991,25 @@ fn headless_puts_each_program_in_a_window_of_its_own_and_closes_the_empty_consol
 }
 
 #[gpui_kit::test]
+fn headless_brings_up_the_key_step_in_a_console_once_the_seat_locks(cx: &mut TestAppContext) {
+    let _seat = crate::backend::seat_serial();
+    let (app, _) = console(cx);
+    app.screen
+        .update(cx, |screen, cx| screen.set(super::Screen::Desk, cx));
+    cx.run_until_parked();
+    app.prefs.update(cx, |prefs, cx| {
+        prefs.set_layout(crate::backend::Layout::Headless, cx)
+    });
+    cx.run_until_parked();
+    let emptied = app.windows.read_with(cx, |windows, _| windows.console());
+    assert_eq!(emptied, None);
+    app.account.update(cx, |account, cx| account.lock(cx));
+    cx.run_until_parked();
+    let console = app.windows.read_with(cx, |windows, _| windows.console());
+    assert!(console.is_some(), "the key step had no window to show in");
+}
+
+#[gpui_kit::test]
 fn headless_spotlight_called_over_another_app_hands_it_back_unless_ours_came_forward(
     cx: &mut TestAppContext,
 ) {
@@ -2310,6 +2329,8 @@ fn headless_opens_each_dialog_in_a_window_of_its_own_and_never_the_console(
 ) {
     use super::{Popover, SettingsPage};
     let (app, _) = console(cx);
+    app.account
+        .update(cx, |account, cx| account.unlocked("ab".into(), cx));
     app.screen
         .update(cx, |screen, cx| screen.set(super::Screen::Desk, cx));
     app.prefs.update(cx, |prefs, cx| {

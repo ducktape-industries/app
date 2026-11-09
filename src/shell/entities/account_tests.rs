@@ -827,6 +827,41 @@ fn a_new_account_opens_on_help(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn sign_in_opens_the_key_again_while_an_earlier_open_never_answers(cx: &mut TestAppContext) {
+    let _seat = backend::seat_serial();
+    cx.executor().allow_parking();
+    let (account, screen) = fresh(cx);
+    account.update(cx, |account, cx| {
+        account.seed_network(UNREACHABLE_NODE, "testkit", "hung-testkit");
+        let hung = super::AccountState {
+            seating: true,
+            ..Default::default()
+        };
+        account.seed(hung, None, None, cx);
+    });
+    account.update(cx, |account, cx| account.sign_in(cx));
+    assert_eq!(shown(&screen, cx), "Unlock");
+    cx.run_until_parked();
+    assert!(
+        !state(&account, cx).signer_key.is_empty(),
+        "Sign in waited on the open that never answers"
+    );
+}
+
+#[gpui_kit::test]
+fn the_account_place_asked_with_no_key_seated_is_the_key_step(cx: &mut TestAppContext) {
+    let _seat = backend::seat_serial();
+    let (entities, _) = desktop(cx);
+    entities
+        .screen
+        .update(cx, |screen, cx| screen.set(Screen::Desk, cx));
+    entities
+        .windows
+        .update(cx, |windows, cx| windows.show_account(cx));
+    assert_eq!(shown(&entities.screen, cx), "Unlock");
+}
+
+#[gpui_kit::test]
 fn unlocked_notes_the_public_half(cx: &mut TestAppContext) {
     let (account, _) = fresh(cx);
     account.update(cx, |account, cx| account.unlocked("cd".into(), cx));

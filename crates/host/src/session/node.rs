@@ -602,10 +602,10 @@ impl Session {
         self.hand_runtime(&client, &network, &chain, cx);
         cx.emit(SessionEvent::Connected);
         self.account.update(cx, |account, cx| {
+            account.open_device_key(cx);
             if saved.signed_in {
                 account.presume(cx);
             }
-            account.open_device_key(cx);
             account.resolve(cx);
         });
         self.confirming = true;
@@ -746,11 +746,12 @@ impl Session {
         }
         self.hand_runtime(&client, &network, &chain, cx);
         cx.emit(SessionEvent::Connected);
+        let lands_on_its_desk = signed_in && left;
         self.account.update(cx, |account, cx| {
-            if signed_in && left {
+            account.open_device_key(cx);
+            if lands_on_its_desk {
                 account.presume(cx);
             }
-            account.open_device_key(cx);
             account.resolve(cx);
         });
         self.source = Some(source);

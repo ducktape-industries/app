@@ -4,7 +4,6 @@ use super::arrangement::{Arrangement, Open, on_a_display};
 use super::tests::{desk_of, entities};
 use super::{Entities, Screen, SessionState, Windows};
 use crate::runtime::WindowKey;
-use crate::shell::WindowKind;
 use crate::ui::layout::{Frame, Layout};
 use gpui_kit::{Bounds, Pixels, TestAppContext, WindowBounds, point, px, size};
 
@@ -21,10 +20,11 @@ fn launched(chain: &str, cx: &mut TestAppContext) -> (Entities, WindowKey) {
     app.screen.update(cx, |screen, cx| {
         screen.set(Screen::Connect, cx);
     });
-    let console = app.windows.update(cx, |windows, cx| {
-        windows.open(WindowKind::Console, None, None, cx)
-    });
     cx.run_until_parked();
+    let console = app
+        .windows
+        .read_with(cx, |windows, _| windows.console())
+        .expect("the launcher came up in a console");
     let state = SessionState {
         connected: true,
         chain: chain.into(),

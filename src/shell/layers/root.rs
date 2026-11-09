@@ -14,7 +14,9 @@
 //! window answers (`keys.rs`), the pane messages the layers send through
 //! it (`panes.rs`, `pane_hold.rs`), and the switch timer.
 
-use super::super::entities::{Desk, Entities, Observed, Overlay, Overlays, Prefs, Screen, Slice};
+use super::super::entities::{
+    Account, Desk, Entities, Observed, Overlay, Overlays, Prefs, Screen, Slice,
+};
 use super::super::{WindowKey, WindowKind, ink, layout, theme};
 use super::{
     BAR, Chrome, LauncherLayer, OverlayLayer, PaneLayer, StatusDot, ToastView, sidebar_width,
@@ -40,6 +42,7 @@ pub(in crate::shell) struct WindowRoot {
     /// What is open over the desk: the key context says so.
     pub(in crate::shell) overlays: Observed<Overlays>,
     prefs: Observed<Slice<Prefs>>,
+    account: Observed<Account>,
     /// The menu bar or the sidebar, and its menus (the console only).
     pub(in crate::shell) chrome: Option<Entity<Chrome>>,
     /// The panes, drawn: one `PaneView` per pane, the keys' handoff between
@@ -134,6 +137,7 @@ impl WindowRoot {
             screen: Observed::new(&screen, cx),
             overlays: Observed::new(&overlays, cx),
             prefs: Observed::new(&prefs, cx),
+            account: Observed::new(&app.account, cx),
             chrome,
             panes,
             overlay_layer,
@@ -273,6 +277,10 @@ impl Render for WindowRoot {
         let overlays = self.overlay_layer.clone().map(|layer_view| {
             deferred(AnyView::from(layer_view).cached(layer())).with_priority(HOST_BAND)
         });
+        let ink = ink::Ink::of(
+            ducktape_host::theme::chosen(cx),
+            self.prefs.read(cx).get().dark(),
+        );
         let content = match (launcher, &self.launcher) {
             _ if matches!(self.kind, WindowKind::Dialog(_)) => div()
                 .size_full()
@@ -321,6 +329,10 @@ impl Render for WindowRoot {
                             true => style.w(px(wide)).h_full(),
                         })
                     });
+                let desk = match self.account.read(cx).get().desk_waits_on_key() {
+                    true => key_opening(&ink),
+                    false => self.panes.clone().into_any_element(),
+                };
                 let console = div().id("console").size_full().flex().on_action(
                     |_: &gpui_kit::base::input::Copy, window, cx| {
                         crate::render::pointer::copy(window, cx)
@@ -335,7 +347,7 @@ impl Render for WindowRoot {
                     .child(crate::render::pointer::Layer)
                     .children(chrome)
                     // the panes: a layer of their own, measuring the desk they sit on
-                    .child(seat.child(self.panes.clone()))
+                    .child(seat.child(desk))
                     .children(overlays)
                     .children(
                         (self.dot.clone())
@@ -346,10 +358,6 @@ impl Render for WindowRoot {
                     .into_any_element()
             }
         };
-        let ink = ink::Ink::of(
-            ducktape_host::theme::chosen(cx),
-            self.prefs.read(cx).get().dark(),
-        );
         let mut root = div();
         root.text_style().font_fallbacks = Some(crate::fonts::fallback_chain());
         root.text_style().font_family = Some(theme::FAMILY_UI.into());
@@ -368,4 +376,17 @@ impl Render for WindowRoot {
             .track_focus(&self.focus)
             .child(content)
     }
+}
+
+fn key_opening(ink: &ink::Ink) -> gpui_kit::AnyElement {
+    use gpui_kit::InteractiveElement as _;
+    div()
+        .id("key-opening")
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_color(ink.muted)
+        .child("Opening this device's key…")
+        .into_any_element()
 }

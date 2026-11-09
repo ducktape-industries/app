@@ -56,6 +56,20 @@ pub struct AccountState {
     pub passkey_waiting: bool,
     /// Help greets a new account rather than titling itself.
     pub welcome: bool,
+    pub presumed_signed_in: bool,
+}
+
+impl AccountState {
+    pub fn desk_waits_on_key(&self) -> bool {
+        let no_key_seated = self.signer_key.is_empty();
+        self.presumed_signed_in && no_key_seated && self.seating
+    }
+
+    fn seat_locked(&self) -> bool {
+        let no_key_seated = self.signer_key.is_empty();
+        let open_ended = !self.seating;
+        self.presumed_signed_in && no_key_seated && open_ended
+    }
 }
 
 /// What other entities do for the account: `Toast` shows the notice,
@@ -83,7 +97,6 @@ pub struct Account {
     call: Option<Task<()>>,
     link: Option<Task<()>>,
     passkey: Option<Task<()>>,
-    presumed: bool,
     unanswered: bool,
     guest: Option<(u64, String)>,
 }
@@ -110,7 +123,6 @@ impl Account {
             call: None,
             link: None,
             passkey: None,
-            presumed: false,
             unanswered: false,
             guest: None,
         }
@@ -161,7 +173,9 @@ impl Account {
     fn show(&self, screen: Screen, cx: &mut Context<Self>) {
         let asked =
             !contract::os().facts().one_layout && self.prefs.read(cx).get().layout.is_none();
+        let seat_locked = self.state.seat_locked();
         let screen = match screen {
+            Screen::Desk if seat_locked => Screen::Unlock { awaiting: false },
             Screen::Desk if asked => Screen::Layout,
             screen => screen,
         };
@@ -172,6 +186,12 @@ impl Account {
 
     fn node(&self) -> &str {
         self.client.endpoint()
+    }
+
+    fn show_presumed_desk(&self, cx: &mut Context<Self>) {
+        if self.state.presumed_signed_in {
+            self.show(Screen::Desk, cx);
+        }
     }
 
     /// The step's failure goes with the next keystroke in any of its fields.
@@ -225,7 +245,7 @@ impl Account {
     /// lookup in flight lands and is discarded by `resolved`'s node and
     /// key check.
     pub fn presume(&mut self, cx: &mut Context<Self>) {
-        self.presumed = true;
+        self.edit(|state| state.presumed_signed_in = true, cx);
         self.show(Screen::Desk, cx);
     }
 
@@ -235,11 +255,10 @@ impl Account {
         self.call = None;
         self.link = None;
         self.passkey = None;
-        self.presumed = false;
         self.unanswered = false;
         self.phrase = None;
         self.client = backend::rpc_client("");
-        backend::unseat(&self.network);
+        backend::unseat(&self.network, cx.entity_id().as_u64());
         self.network.clear();
         self.keyring.clear();
         self.approve_code.clear();
@@ -265,11 +284,9 @@ impl Account {
     /// once, which the shell's own step asks.
     pub fn open_device_key(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
-        if self.state.seating
-            || self.state.locked
-            || !self.state.signer_key.is_empty()
-            || self.keyring.is_empty()
-        {
+        let seated = !self.state.signer_key.is_empty();
+        let nothing_to_open = self.state.locked || seated || self.keyring.is_empty();
+        if nothing_to_open {
             return;
         }
         self.edit(|state| state.seating = true, cx);
@@ -304,8 +321,12 @@ impl Account {
             }
             Ok(None) => {
                 self.edit(|state| state.key_exists = true, cx);
+                self.show_presumed_desk(cx);
             }
-            Err(error) => self.fail(error, cx),
+            Err(error) => {
+                self.fail(error, cx);
+                self.show_presumed_desk(cx);
+            }
         }
     }
 
@@ -351,11 +372,15 @@ impl Account {
             },
             cx,
         );
+        backend::hold_seat(&self.network, cx.entity_id().as_u64());
         if !self.keyring.is_empty() {
             backend::note_device_key(&self.keyring, &self.state.signer_key);
         }
-        if !self.presumed && self.screen(cx) != Screen::Connect {
-            self.show(Screen::Unlock { awaiting: true }, cx);
+        let shows_connect = self.screen(cx) == Screen::Connect;
+        match (self.state.presumed_signed_in, shows_connect) {
+            (true, _) => self.show(Screen::Desk, cx),
+            (false, false) => self.show(Screen::Unlock { awaiting: true }, cx),
+            (false, true) => {}
         }
         self.resolve(cx);
     }
@@ -378,10 +403,10 @@ impl Account {
     /// as its row was picked: `layers::Chrome`.)
     pub fn lock(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
-        self.presumed = false;
         self.edit(
             |state| {
                 state.locked = true;
+                state.presumed_signed_in = false;
                 state.signer_key.clear();
                 state.account = None;
             },
@@ -396,6 +421,7 @@ impl Account {
     /// node's answer is on its way: that answer decides.
     pub fn browse_without_key(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
+        self.edit(|state| state.presumed_signed_in = false, cx);
         if self.screen(cx) != (Screen::Unlock { awaiting: true }) {
             self.show(Screen::Desk, cx);
         }
@@ -493,7 +519,10 @@ impl Account {
             return;
         }
         backend::note_signed_in(node, account.is_some());
-        if std::mem::take(&mut self.presumed) && account.is_none() {
+        let was_presumed = self.state.presumed_signed_in;
+        self.edit(|state| state.presumed_signed_in = false, cx);
+        let presumed_without_account = was_presumed && account.is_none();
+        if presumed_without_account {
             self.show(
                 Screen::Account {
                     step: AccountStep::Name,

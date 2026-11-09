@@ -630,6 +630,75 @@ fn a_presumed_desk_whose_key_holds_no_account_goes_to_the_account_step(cx: &mut 
     );
 }
 
+#[gpui_kit::test]
+fn a_presumed_desk_whose_key_does_not_open_shows_the_key_step_until_sign_in_opens_it(
+    cx: &mut TestAppContext,
+) {
+    let _seat = crate::backend::seat_serial();
+    cx.executor().allow_parking();
+    const SAVED: &str = "http://127.0.0.1:41";
+    saved(SAVED, true, [0; 32]);
+    let session = cx.update(session);
+    let (source, _) = source(|_| Ok(status(7)));
+    session.update(cx, |session, cx| {
+        session.connect_through(SAVED.into(), source, cx)
+    });
+    let (_, account, _) = session.read_with(cx, |session, _| session.parts());
+    let waits = |cx: &mut TestAppContext| {
+        account.read_with(cx, |account, _| account.get().desk_waits_on_key())
+    };
+    let opening = screen(&session, cx);
+    assert!(
+        on_desk(opening) && waits(cx),
+        "the opening key showed no loading state: {opening:?}"
+    );
+    account.update(cx, |account, cx| {
+        account.device_key_answered(Err("the system did not hand it over".into()), cx)
+    });
+    assert_eq!(screen(&session, cx), Screen::Unlock { awaiting: false });
+    account.update(cx, |account, cx| account.device_key_answered(Ok(None), cx));
+    assert_eq!(screen(&session, cx), Screen::Unlock { awaiting: false });
+    account.update(cx, |account, cx| account.sign_in(cx));
+    cx.run_until_parked();
+    let key = account.read_with(cx, |account, _| account.get().signer_key.clone());
+    assert!(!key.is_empty(), "Sign in did not open the key again");
+    let shown = screen(&session, cx);
+    assert!(
+        on_desk(shown),
+        "the opened key left the key step up: {shown:?}"
+    );
+    assert!(!waits(cx), "the opened key left the loading state up");
+}
+
+#[gpui_kit::test]
+fn a_session_dropped_from_a_network_leaves_the_seat_another_session_holds(cx: &mut TestAppContext) {
+    let _seat = crate::backend::seat_serial();
+    cx.executor().allow_parking();
+    const SAVED: &str = "http://127.0.0.1:42";
+    saved(SAVED, true, [0; 32]);
+    let on_saved = |cx: &mut TestAppContext| {
+        let session = cx.update(session);
+        let (source, _) = source(|_| Ok(status(7)));
+        session.update(cx, |session, cx| {
+            session.connect_through(SAVED.into(), source, cx)
+        });
+        session
+    };
+    let staying = on_saved(cx);
+    let candidate = on_saved(cx);
+    cx.run_until_parked();
+    candidate.update(cx, |session, cx| session.disconnect(cx));
+    let (_, account, _) = staying.read_with(cx, |session, _| session.parts());
+    let key = account.read_with(cx, |account, _| account.get().signer_key.clone());
+    assert!(!key.is_empty());
+    assert!(
+        crate::backend::seated("testkit"),
+        "the dropped session took the seat of the one that stays"
+    );
+    staying.update(cx, |session, cx| session.disconnect(cx));
+    assert!(!crate::backend::seated("testkit"));
+}
+
 thread_local! {
     static WATCHED: RefCell<Vec<(String, tokio::sync::mpsc::Sender<()>)>> =
         const { RefCell::new(Vec::new()) };
