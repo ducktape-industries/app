@@ -32,6 +32,10 @@ mod window {
         ) -> Option<R> {
             None
         }
+
+        pub(crate) fn press(&self, _key: &str) -> bool {
+            false
+        }
     }
 
     #[derive(Default)]

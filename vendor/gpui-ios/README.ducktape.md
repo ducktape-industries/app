@@ -55,6 +55,15 @@ was (its one symlink, `LICENSE-APACHE`, copied as the file it named); the commit
   (`UIPasteboard setData:forPasteboardType:` with the format's type, the ones gpui's macOS
   pasteboard names), so a picture a view copies pastes in another app; zed's writes text only.
 
+- `src/ios/text_input.rs`, `src/ios/window.rs`, `tests/text_input.rs`: the software keyboard's Return
+  (`insertText:` of `"\n"`) and delete (`deleteBackward`) reach GPUI first as `enter` and
+  `backspace` key presses (`IosWindowState::press`, a `KeyDown` and then its `KeyUp` through the
+  window's input callback), as a hardware key does on the desktop platforms and as `Window::dispatch_keystroke`
+  does: only when nothing handles the press is the text inserted or deleted as before. While a
+  composition is marked, or no field takes text, they stay text edits. zed's crate sends no key
+  events at all, so a field's key bindings and an app's interceptors (a claimed Enter, Backspace at
+  a field's start) never saw them. The test fixture's window answers no press.
+
 The rest of `src/` and `tests/` is verbatim.
 
 ## `unsafe` in this crate

@@ -14,11 +14,11 @@ use super::text_input::TextInputView;
 use super::{CallbackSlot, IosDisplay, platform::IosPlatformState};
 use gpui::{
     AnyWindowHandle, Bounds, Capslock, DevicePixels, DispatchEventResult, DisplayId, Edges,
-    GpuSpecs, Modifiers, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput,
-    PlatformInputHandler, PlatformWindow, Point, PromptButton, PromptLevel, RequestFrameOptions,
-    Scene, Size, TextInputConfiguration, TextInputStateChange, TouchEvent, TouchId, TouchPhase,
-    WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowInsets,
-    WindowParams, WindowVisibility, px, size,
+    GpuSpecs, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, Pixels, PlatformAtlas,
+    PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point, PromptButton,
+    PromptLevel, RequestFrameOptions, Scene, Size, TextInputConfiguration, TextInputStateChange,
+    TouchEvent, TouchId, TouchPhase, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
+    WindowControlArea, WindowInsets, WindowParams, WindowVisibility, px, size,
 };
 use gpui_apple::metal_renderer::{Context as MetalContext, MetalRenderer};
 use objc2::rc::Retained;
@@ -638,6 +638,26 @@ impl IosWindowState {
         callback: impl FnOnce(&mut PlatformInputHandler) -> R,
     ) -> Option<R> {
         self.input_handler.with(callback)
+    }
+
+    pub(super) fn press(&self, key: &str) -> bool {
+        let keystroke = Keystroke {
+            modifiers: Modifiers::default(),
+            key: key.into(),
+            key_char: None,
+        };
+        let down = PlatformInput::KeyDown(KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        let handled = self
+            .input_callback
+            .with(|callback| callback(down))
+            .is_some_and(|result| !result.propagate);
+        let up = PlatformInput::KeyUp(KeyUpEvent { keystroke });
+        self.input_callback.with(|callback| callback(up));
+        handled
     }
 
     /// Notify the window when its UIKit scene becomes active or inactive.

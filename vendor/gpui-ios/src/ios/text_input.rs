@@ -246,10 +246,17 @@ define_class!(
         }
         #[unsafe(method(insertText:))]
         fn insert_text(&self, text: &NSString) {
-            self.edit(|handler| handler.replace_text_in_range(None, &text.to_string()));
+            let text = text.to_string();
+            if text == "\n" && self.press("enter") {
+                return;
+            }
+            self.edit(|handler| handler.replace_text_in_range(None, &text));
         }
         #[unsafe(method(deleteBackward))]
         fn delete_backward(&self) {
+            if self.press("backspace") {
+                return;
+            }
             self.edit(|handler| {
                 let Some(selection) = handler.selected_text_range(false) else { return; };
                 let mut range = selection.range;
@@ -626,6 +633,19 @@ impl TextInputView {
             }
         });
         self.ivars().native_edit.set(previous);
+    }
+
+    fn press(&self, key: &str) -> bool {
+        let typing = self.with_handler(|handler| {
+            handler.query_accepts_focused_text_input() && handler.marked_text_range().is_none()
+        });
+        if typing != Some(true) {
+            return false;
+        }
+        self.ivars()
+            .window
+            .with_window(|window| window.press(key))
+            .unwrap_or(false)
     }
 
     fn document_range(&self) -> Option<Range<usize>> {
