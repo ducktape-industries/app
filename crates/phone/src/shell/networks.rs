@@ -184,8 +184,7 @@ impl Root {
             .child(
                 look::text(look::CAPTION, FontWeight::MEDIUM, palette.muted()).child("Networks"),
             );
-        let add = super::sheet::row("networks/add", None, "Add a network", None, palette)
-            .on_click(cx.listener(|root, _, window, cx| root.add_network(window, cx)));
+        let add = add_row(palette, cx);
         let panel = div()
             .id("networks")
             .control(Role::Dialog, "Networks")
@@ -249,6 +248,7 @@ fn network_row(
     let initial: String = name.chars().take(1).flat_map(char::to_uppercase).collect();
     let id = SharedString::from(format!("networks/{at}"));
     let selector = id.to_string();
+    let (tile, label) = (format!("{selector}/mark"), format!("{selector}/label"));
     let url = node.url.clone();
     let spoken = match current {
         true => format!("{name}, current"),
@@ -266,20 +266,14 @@ fn network_row(
         .border_b_1()
         .border_color(palette.border())
         .active(|style| style.opacity(look::PRESSED))
+        .child(mark(
+            tile,
+            look::text(look::BODY, FontWeight::MEDIUM, palette.foreground()).child(initial),
+            palette,
+        ))
         .child(
             div()
-                .size(px(MARK))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(palette.surface_raised())
-                .child(
-                    look::text(look::BODY, FontWeight::MEDIUM, palette.foreground()).child(initial),
-                ),
-        )
-        .child(
-            div()
+                .debug_selector(move || label)
                 .flex_1()
                 .min_w_0()
                 .flex()
@@ -306,4 +300,47 @@ fn network_row(
         })
         .on_click(cx.listener(move |root, _, _, cx| root.pick_network(url.clone(), current, cx)))
         .into_any_element()
+}
+
+fn add_row(palette: Palette, cx: &mut Context<Root>) -> AnyElement {
+    div()
+        .id("networks/add")
+        .control(Role::Button, "Add a network")
+        .debug_selector(|| "networks/add".to_owned())
+        .h(px(look::SHEET_ROW))
+        .flex()
+        .items_center()
+        .gap(px(look::gap::LG))
+        .px(px(look::GUTTER))
+        .active(|style| style.opacity(look::PRESSED))
+        .child(mark(
+            "networks/add/mark".to_owned(),
+            svg()
+                .path("icons/plus.svg")
+                .size(px(look::ICON_ROW))
+                .text_color(palette.foreground()),
+            palette,
+        ))
+        .child(
+            look::text(look::BODY, FontWeight::NORMAL, palette.foreground())
+                .debug_selector(|| "networks/add/label".to_owned())
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child("Add a network"),
+        )
+        .on_click(cx.listener(|root, _, window, cx| root.add_network(window, cx)))
+        .into_any_element()
+}
+
+fn mark(selector: String, glyph: impl IntoElement, palette: Palette) -> Div {
+    div()
+        .debug_selector(move || selector)
+        .size(px(MARK))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(palette.surface_raised())
+        .child(glyph)
 }

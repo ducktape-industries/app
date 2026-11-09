@@ -4804,6 +4804,55 @@ mod tests {
         );
     }
 
+    #[gpui_kit::test]
+    fn the_drawers_add_row_lines_up_with_the_network_rows(cx: &mut TestAppContext) {
+        use ducktape_host::backend::RecentEndpoint;
+        let (root, _, cx) = phone(cx);
+        let shared = root.read_with(cx, |root, _| root.shared.clone());
+        let mut known = shared
+            .session
+            .read_with(cx, |session, _| session.get().clone());
+        known.recent_endpoints = vec![RecentEndpoint {
+            url: "http://127.0.0.1:1".into(),
+            network: "testkit".into(),
+            ..RecentEndpoint::default()
+        }];
+        shared
+            .session
+            .update(cx, |session, cx| session.seed(known, cx));
+        run_out(cx);
+        let width = root.read_with(cx, |root, _| root.width);
+        root.update(cx, |root, cx| root.drag(width * 0.75, 0., cx));
+        let_go(&root, cx);
+        run_out(cx);
+        cx.update(ducktape_host::render::draw_frame);
+        let bounds = |id: &'static str, cx: &mut VisualTestContext| {
+            cx.debug_bounds(id)
+                .unwrap_or_else(|| panic!("{id} not drawn"))
+        };
+        let (add, tile) = (bounds("networks/add", cx), bounds("networks/add/mark", cx));
+        let label = bounds("networks/add/label", cx);
+        let (initial, name) = (
+            bounds("networks/0/mark", cx),
+            bounds("networks/0/label", cx),
+        );
+        assert_eq!(add.size.height, px(look::SHEET_ROW), "the add row's height");
+        assert_eq!(
+            tile.origin.x - add.origin.x,
+            px(look::GUTTER),
+            "the + tile's inset"
+        );
+        assert_eq!(
+            (tile.origin.x, tile.size),
+            (initial.origin.x, initial.size),
+            "the + tile beside a network's initial"
+        );
+        assert_eq!(
+            label.origin.x, name.origin.x,
+            "the label off the names' column"
+        );
+    }
+
     /// The tab beside slides in next to the one on screen under the finger,
     /// the bar staying still under both; let go short (or ended by the OS),
     /// the tab on screen slides back from the finger at its speed; a short
