@@ -35,12 +35,7 @@ fn web(link: &str) -> Option<url::Url> {
 }
 
 fn reachable(url: &url::Url) -> bool {
-    let literal = match url.host() {
-        Some(url::Host::Ipv4(ip)) => Some(IpAddr::V4(ip)),
-        Some(url::Host::Ipv6(ip)) => Some(IpAddr::V6(ip)),
-        Some(url::Host::Domain(_)) | None => None,
-    };
-    literal.is_none_or(public)
+    rt::http::literal(url).is_none_or(public)
 }
 
 fn public(ip: IpAddr) -> bool {
@@ -72,47 +67,6 @@ fn public_v6(ip: Ipv6Addr) -> bool {
     !(local || unrouted)
 }
 
-#[cfg(not(target_family = "wasm"))]
-struct PublicOnly;
-
-#[cfg(not(target_family = "wasm"))]
-impl reqwest::dns::Resolve for PublicOnly {
-    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
-        let host = name.as_str().to_owned();
-        Box::pin(async move {
-            let found = tokio::net::lookup_host((host.as_str(), 0)).await?;
-            let public: Vec<std::net::SocketAddr> =
-                found.filter(|address| public(address.ip())).collect();
-            if public.is_empty() {
-                return Err(format!("{host} has no public address").into());
-            }
-            let addresses: reqwest::dns::Addrs = Box::new(public.into_iter());
-            Ok(addresses)
-        })
-    }
-}
-
-#[cfg(not(target_family = "wasm"))]
-fn client() -> reqwest::Result<reqwest::Client> {
-    let hop = reqwest::redirect::Policy::custom(|attempt| {
-        if reachable(attempt.url()) {
-            return reqwest::redirect::Policy::default().redirect(attempt);
-        }
-        let why = format!("{} is not a public address", attempt.url());
-        attempt.error(why)
-    });
-    reqwest::Client::builder()
-        .redirect(hop)
-        .no_proxy()
-        .dns_resolver(std::sync::Arc::new(PublicOnly))
-        .build()
-}
-
-#[cfg(target_family = "wasm")]
-fn client() -> reqwest::Result<reqwest::Client> {
-    reqwest::Client::builder().build()
-}
-
 fn content_range(value: &str) -> Option<(u64, Option<u64>)> {
     let (span, total) = value.strip_prefix("bytes ")?.split_once('/')?;
     let (start, _) = span.split_once('-')?;
@@ -121,7 +75,7 @@ fn content_range(value: &str) -> Option<(u64, Option<u64>)> {
 
 async fn fetched(url: url::Url, offset: u64, limit: u64) -> Answer {
     let last = offset.saturating_add(limit).saturating_sub(1);
-    let response = client()
+    let response = rt::http::client(public)
         .map_err(host_fault)?
         .get(url)
         .header(reqwest::header::RANGE, format!("bytes={offset}-{last}"))
@@ -226,13 +180,5 @@ mod tests {
         assert!(!reachable(&url("http://169.254.169.254/latest/meta-data/")));
         assert!(reachable(&url("https://1.1.1.1/")));
         assert!(reachable(&url("https://example.com/")));
-    }
-
-    #[cfg(not(target_family = "wasm"))]
-    #[tokio::test]
-    async fn a_name_with_no_public_address_does_not_resolve() {
-        use reqwest::dns::Resolve as _;
-        let name: reqwest::dns::Name = "localhost".parse().unwrap();
-        assert!(PublicOnly.resolve(name).await.is_err());
     }
 }

@@ -2,7 +2,7 @@
 # the future and stream a client hands on (`Fut`, `BoxStream`, `MaybeSend`), time (`time`), where a task
 # runs (`task`) and the process's own facts (`process`): tokio's and libc's natively, the page's in a browser;
 # natively a TCP socket's unsent bound (`net`); and in a browser a WebSocket to any host (`socket`), which
-# natively a caller opens with tungstenite.
+# natively a caller opens with tungstenite; and with `http` an HTTP client held to an address rule (`http`).
 
 [package]
 name = "ducktape-rt"
@@ -10,8 +10,12 @@ edition.workspace = true
 version.workspace = true
 publish = false
 
+[features]
+http = ["dep:reqwest"]
+
 [dependencies]
 futures.workspace = true
+reqwest = { workspace = true, optional = true }
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 tokio = { version = "1", features = ["net", "rt", "time"] }

@@ -1,7 +1,9 @@
 //! The process's runtime where targets differ: the futures and streams a client hands on, time, where a task runs,
-//! what the process knows of itself, natively a TCP socket's unsent bound and, in a browser, a WebSocket to any host.
-//! Natively `Send`, tokio's and libc's; in a browser the page's, on its one thread.
+//! what the process knows of itself, natively a TCP socket's unsent bound, in a browser a WebSocket to any host,
+//! and with `http` an HTTP client held to an address rule. Natively `Send`, tokio's and libc's; in a browser the page's.
 
+#[cfg(feature = "http")]
+pub mod http;
 #[cfg(not(target_family = "wasm"))]
 pub mod net;
 pub mod process;

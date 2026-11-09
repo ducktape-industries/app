@@ -3192,6 +3192,7 @@ dependencies = [
  "gloo-timers",
  "js-sys",
  "libc",
+ "reqwest",
  "tokio",
  "wasm-bindgen",
  "wasm-bindgen-futures",

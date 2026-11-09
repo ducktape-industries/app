@@ -96,7 +96,7 @@ pub(super) fn open(view: &mut View, id: u64, payload: &[u8]) {
                     };
                     let _ = match opened {
                         Ok(sdp) => reply.send(call.answer(sdp).await),
-                        Err(why) => reply.send(Err(Refused::Malformed(why.into()))),
+                        Err(why) => reply.send(Err(Refused::Malformed(why))),
                     };
                     continue;
                 }

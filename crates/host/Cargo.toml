@@ -173,7 +173,7 @@ node-seal = { git = "duck://duckpond-725bcad1/forge/core", rev = "cfac359431d61e
 # a secret on its way to a node: an age file sealed to the one-time recipient the node hands out
 delivery = { git = "duck://duckpond-725bcad1/forge/core", rev = "7ae424f353f7681089a196a6d650ccb0e915198e", package = "delivery" }
 borsh-json.workspace = true
-rt = { package = "ducktape-rt", path = "../rt" }
+rt = { package = "ducktape-rt", path = "../rt", features = ["http"] }
 view-runner = { path = "../view-runner" }
 # an artifact's file read and followed (`runtime/kernel/node/artifact.rs`): the files program's own query and reply
 files = { git = "duck://duckpond-725bcad1/forge/programs", rev = "6ca3643ae09e131ddef23a29debfd53392a7fc66", package = "files" }
