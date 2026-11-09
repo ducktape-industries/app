@@ -23,6 +23,10 @@
 //! `POST /v1/seen` (`attend.rs`), checked by the same rules ([`signed_by`],
 //! [`Door::acting`]) under their own namespaces.
 //!
+//! `GET /v1/health` asks each followed network's node for its status: 200
+//! when every node speaks pushd's contract, else 503, a line a network
+//! either way, so a node that moved on is seen rather than retried quietly.
+//!
 //! An empty token is the device leaving: its row stays as a tombstone (its
 //! `at` is what refuses a replay of the token it withdrew), and nothing is
 //! sent to it. A token registered under another key (the phone seated
@@ -388,6 +392,39 @@ impl Followed {
         *lock(&self.chain) = Some(answer.clone());
         Some(answer)
     }
+
+    async fn health(&self) -> Result<String, String> {
+        let contract = self.client.status().await.map(|status| status.contract);
+        said(&self.name, contract.map_err(|error| error.to_string()))
+    }
+}
+
+fn said(name: &str, contract: Result<u32, String>) -> Result<String, String> {
+    let speaks = noded_client::wire::NODE_CONTRACT;
+    match contract {
+        Ok(contract) if contract == speaks => Ok(format!(
+            "{name}: node speaks contract {contract}, pushd speaks {speaks}"
+        )),
+        Ok(contract) => Err(format!(
+            "{name}: node speaks contract {contract}, pushd speaks {speaks}"
+        )),
+        Err(error) => Err(format!("{name}: the node did not answer: {error}")),
+    }
+}
+
+fn health(said: Vec<Result<String, String>>) -> (u16, String) {
+    if said.is_empty() {
+        return (503, "pushd follows no network\n".into());
+    }
+    let status = match said.iter().all(Result::is_ok) {
+        true => 200,
+        false => 503,
+    };
+    let lines = said
+        .into_iter()
+        .map(|line| line.unwrap_or_else(|line| line) + "\n")
+        .collect();
+    (status, lines)
 }
 
 #[derive(Default)]
@@ -629,6 +666,13 @@ impl Door {
         lock(&self.counts).take(client_address_from_trusted_loopback_proxy(headers, peer))
     }
 
+    async fn health(&self) -> Response<Full<Bytes>> {
+        let said =
+            futures::future::join_all(self.networks.iter().map(|network| network.health())).await;
+        let (status, lines) = health(said);
+        reply(status, lines)
+    }
+
     /// How long the door waits for what it was asked to read.
     pub(crate) fn deadline(&self) -> Duration {
         self.deadline
@@ -665,6 +709,10 @@ impl Door {
         let (method, path) = (request.method().clone(), request.uri().path().to_owned());
         match (method.as_str(), path.as_str()) {
             ("GET", "/") => reply(200, "pushd\n".into()),
+            ("GET", "/v1/health") => match self.admits(request.headers(), peer) {
+                true => self.health().await,
+                false => reply(429, "too many asks: retry in a minute\n".into()),
+            },
             ("GET", path) if path == ATTEND_ROUTE => {
                 crate::attend::upgrade(self.clone(), request, peer)
             }
@@ -1303,5 +1351,30 @@ mod tests {
         let kept = vec![(17, "cc".repeat(32))];
         assert_eq!(devices.accounts(), kept);
         assert_eq!(Devices::load(&file).unwrap().accounts(), kept);
+    }
+
+    #[test]
+    fn health_is_whole_only_while_every_node_speaks_pushds_contract() {
+        let speaks = noded_client::wire::NODE_CONTRACT;
+        let same = said("duckpond", Ok(speaks));
+        let older = said("dachshund", Ok(speaks - 1));
+        let gone = said("gone", Err("connection refused".into()));
+        let line = |contract| format!("node speaks contract {contract}, pushd speaks {speaks}");
+        assert_eq!(
+            health(vec![same.clone()]),
+            (200, format!("duckpond: {}\n", line(speaks)))
+        );
+        assert_eq!(
+            health(vec![same, older, gone]),
+            (
+                503,
+                format!(
+                    "duckpond: {}\ndachshund: {}\ngone: the node did not answer: connection refused\n",
+                    line(speaks),
+                    line(speaks - 1)
+                )
+            )
+        );
+        assert_eq!(health(Vec::new()).0, 503);
     }
 }
