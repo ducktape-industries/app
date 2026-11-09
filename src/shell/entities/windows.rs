@@ -1173,6 +1173,7 @@ impl Windows {
         self.handed_back
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn titled(&self, cx: &App) -> Vec<(u64, String)> {
         let rail = self.home.rail.read(cx).rows();
         self.by_window
