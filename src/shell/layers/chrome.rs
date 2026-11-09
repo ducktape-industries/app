@@ -694,7 +694,7 @@ impl Chrome {
                         )
                         .relative()
                         .top(px(-5.))
-                        .ml(px(-8.))
+                        .ml(px(2.))
                         .min_w(px(14.))
                         .h(px(14.))
                         .line_height(px(14.))

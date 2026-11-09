@@ -318,8 +318,34 @@ fn a_headless_pop_out_carries_the_bell_status_and_account_in_its_header(cx: &mut
     });
 }
 
+fn badge_beside_the_bell(nodes: &serde_json::Value, layout: &str) {
+    let edges = |tool: &str| -> [f64; 4] {
+        let node = (nodes.as_array().unwrap().iter())
+            .find(|node| node["id"].as_str().is_some_and(|id| id.ends_with(tool)))
+            .unwrap_or_else(|| panic!("no {tool} in the {layout}: {nodes}"));
+        std::array::from_fn(|n| node["bounds"][n].as_f64().unwrap())
+    };
+    let bell = edges("rail-notifications");
+    let badge = edges("rail-unread");
+    let status = edges("rail-connection");
+    let into = badge[0] - bell[0] - (bell[2] - badge[2]);
+    assert!(
+        into >= 16.,
+        "{layout}: the 99+ badge starts {into}px into the bell's content, over its icon"
+    );
+    assert!(
+        badge[2] <= bell[2] && bell[2] <= status[0],
+        "{layout}: the 99+ badge ends at {}, the bell at {}, the node status starts at {}",
+        badge[2],
+        bell[2],
+        status[0]
+    );
+}
+
 #[gpui_kit::test]
-fn a_headless_headers_dot_and_full_badge_keep_their_places(cx: &mut TestAppContext) {
+fn a_full_badge_clears_bell_and_status_in_every_layout_and_the_headless_dot_keeps_its_place(
+    cx: &mut TestAppContext,
+) {
     let (app, key, view, mut native) = console(cx);
     settle(&mut native);
     set_motion(&app, false, &mut native);
@@ -334,6 +360,24 @@ fn a_headless_headers_dot_and_full_badge_keep_their_places(cx: &mut TestAppConte
     app.notifications.update(&mut native, |notifications, cx| {
         _ = notifications.refresh(cx)
     });
+    for (layout, named) in [
+        (crate::backend::Layout::MenuBar, "menu bar"),
+        (crate::backend::Layout::Sidebar, "sidebar"),
+    ] {
+        TestAppContext::update(&native, |cx| {
+            app.prefs
+                .update(cx, |prefs, cx| prefs.set_layout(layout, cx))
+        });
+        native.run_until_parked();
+        let nodes = native.update(draw);
+        badge_beside_the_bell(&nodes, named);
+    }
+    TestAppContext::update(&native, |cx| {
+        app.prefs.update(cx, |prefs, cx| {
+            prefs.set_layout(crate::backend::Layout::MenuBar, cx)
+        })
+    });
+    native.run_until_parked();
     let (popped_key, popped_handle, _) = pop_out(&app, key, &view, &mut native);
     TestAppContext::update(&native, |cx| {
         app.prefs.update(cx, |prefs, cx| {
@@ -346,19 +390,7 @@ fn a_headless_headers_dot_and_full_badge_keep_their_places(cx: &mut TestAppConte
         draw(window, cx)
     })
     .unwrap();
-    let edges = |tool: &str| -> (f64, f64) {
-        let node = (nodes.as_array().unwrap().iter())
-            .find(|node| node["id"].as_str().is_some_and(|id| id.ends_with(tool)))
-            .unwrap_or_else(|| panic!("no {tool} in the header: {nodes}"));
-        let edge = |n: usize| node["bounds"][n].as_f64().unwrap();
-        (edge(0), edge(2))
-    };
-    let (_, badge) = edges("rail-unread");
-    let (status, _) = edges("rail-connection");
-    assert!(
-        badge <= status,
-        "the 99+ badge ends at {badge}, over the node status from {status}"
-    );
+    badge_beside_the_bell(&nodes, "headless header");
     let slot = app
         .windows
         .read_with(&native, |windows, cx| {
