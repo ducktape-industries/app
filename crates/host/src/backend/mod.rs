@@ -26,6 +26,7 @@ mod prefs;
 #[cfg(feature = "recovery")]
 pub mod recovery;
 mod session;
+pub mod sign_in;
 pub mod views;
 
 /// Where the host keeps its files: the shell's word (`contract::Dirs`).

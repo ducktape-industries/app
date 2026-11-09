@@ -1,4 +1,4 @@
-//! Artifacts on this host: what a page's `duck://` address answers (`read`),
+//! Artifacts on this host: what a page's `duck://` address answers (`read`, a range `range`),
 //! read-only from the connected node, a folder's entries a page at a time (`list`),
 //! and the follower that tells a page its file changed (`follow`).
 use super::*;
@@ -24,8 +24,6 @@ enum Source {
     File(String),
     Member { zip_path: String, member: String },
     Blob(abi::BlobId),
-    Egress { service: String, path: String },
-    Moved(String),
 }
 
 type Archive = zip::ZipArchive<std::io::Cursor<std::sync::Arc<[u8]>>>;
@@ -110,20 +108,6 @@ fn source(address: &str) -> Option<(ducklink::ChainId, Source)> {
             let digest = noded_client::hex::hex_decode(hex).ok()?;
             Source::Blob(abi::BlobId::Sha256(digest.try_into().ok()?))
         }
-        (Some(ArtifactKind::Egress), tail) => {
-            let (service, path) = egress_route(&link.chain.to_string(), &link.program, tail)?;
-            let names_a_folder = folder.is_some() && path != "/";
-            match (folder, tail) {
-                (None, [_]) => Source::Moved(format!("{address}/")),
-                _ => Source::Egress {
-                    service,
-                    path: match names_a_folder {
-                        true => format!("{path}/"),
-                        false => path,
-                    },
-                },
-            }
-        }
         _ => return None,
     };
     Some((link.chain, source))
@@ -155,7 +139,6 @@ fn in_files(tail: &[String], folder: bool) -> Option<Source> {
 enum ArtifactKind {
     File,
     Blob,
-    Egress,
 }
 
 fn roster_on(chain: &ducklink::ChainId) -> crate::runtime::Roster {
@@ -173,111 +156,17 @@ fn reads_as(roster: &crate::runtime::Roster, program: &str) -> Option<ArtifactKi
         .roles()
         .and_then(|roles| roles.bound(abi::role::BLOBS).ok().cloned())
         .unwrap_or_else(|| "blobs".to_owned());
-    let egress = roster
-        .roles()
-        .and_then(|roles| roles.bound(abi::role::EGRESS).ok().cloned())
-        .unwrap_or_else(|| "egress".to_owned());
     let files = program == roster.current(files::PROGRAM);
     let blobs = program == roster.current(&blobs);
-    let egress = program == roster.current(&egress);
-    match (files, blobs, egress) {
-        (true, _, _) => Some(ArtifactKind::File),
-        (_, true, _) => Some(ArtifactKind::Blob),
-        (_, _, true) => Some(ArtifactKind::Egress),
+    match (files, blobs) {
+        (true, _) => Some(ArtifactKind::File),
+        (_, true) => Some(ArtifactKind::Blob),
         _ => None,
     }
 }
 
 pub fn serves(address: &str) -> bool {
     source(address).is_some()
-}
-
-pub fn opens_as_page(address: &str) -> bool {
-    matches!(
-        source(address),
-        Some((_, Source::Egress { .. } | Source::Moved(_)))
-    )
-}
-
-async fn egress_whole(node: &Node, service: &str, path: &str) -> Read {
-    let mut gathering = Gathering::new(crate::backend::memory_bounds().view_bytes);
-    loop {
-        let ask = noded::ReadAsk {
-            path: path.to_owned(),
-            offset: gathering.offset,
-            limit: gathering.room(),
-        };
-        let signer = node.signer();
-        let fetched = node
-            .client
-            .egress_read(&*signer, node.network.as_bytes(), service, &ask)
-            .await;
-        let fetched = match fetched {
-            Ok(fetched) => fetched,
-            Err(noded_client::Asked::Unsigned(refusal)) => return said(401, refusal.0),
-            Err(noded_client::Asked::Node(error)) => return failed(refused(error)),
-        };
-        if let Some(read) = gathering.took(
-            path,
-            fetched.status,
-            fetched.content_type,
-            &fetched.body,
-            fetched.next,
-        ) {
-            return read;
-        }
-    }
-}
-
-struct Gathering {
-    most: u64,
-    offset: u64,
-    first: Option<(u16, Option<String>)>,
-    body: Vec<u8>,
-}
-
-impl Gathering {
-    fn new(most: u64) -> Self {
-        Self {
-            most,
-            offset: 0,
-            first: None,
-            body: Vec::new(),
-        }
-    }
-
-    fn room(&self) -> u64 {
-        self.most.saturating_sub(self.body.len() as u64).max(1)
-    }
-
-    fn took(
-        &mut self,
-        path: &str,
-        status: u16,
-        content_type: Option<String>,
-        body: &[u8],
-        next: Option<u64>,
-    ) -> Option<Read> {
-        let (status, content_type) = self.first.get_or_insert((status, content_type)).clone();
-        self.body.extend_from_slice(body);
-        let past_what_a_page_holds = self.body.len() as u64 >= self.most;
-        match (next, past_what_a_page_holds) {
-            (Some(next), false) => {
-                self.offset = next;
-                None
-            }
-            (Some(_), true) => Some(said(413, format!("{path} is larger than a page holds"))),
-            (None, _) => Some(Read {
-                status: match status {
-                    206 => 200,
-                    status => status,
-                },
-                mime: content_type.unwrap_or_else(|| mime(path).to_owned()),
-                body: std::mem::take(&mut self.body),
-                location: None,
-            }),
-        }
-    }
 }
 
 fn said(status: u16, words: String) -> Read {
@@ -527,18 +416,66 @@ pub async fn read(address: String) -> Read {
             Ok(None) => said(404, format!("the network holds no blob {address}")),
             Err(error) => failed(crate::backend::refused(error)),
         },
-        Source::Egress { service, path } => egress_whole(node, &service, &path).await,
-        Source::Moved(to) => Read {
-            status: 308,
-            mime: "text/plain; charset=utf-8".to_owned(),
-            body: Vec::new(),
-            location: Some(to),
-        },
     }
 }
 
 pub fn spawn_read(address: String, answer: impl FnOnce(Read) + Send + 'static) {
     rt::task::spawn(async move { answer(read(address).await) });
+}
+
+pub struct Ranged {
+    pub status: u16,
+    pub mime: String,
+    pub total: Option<u64>,
+    pub body: Vec<u8>,
+    pub next: Option<u64>,
+}
+
+fn sliced(read: Read, offset: u64, limit: u64) -> Ranged {
+    let total = read.body.len() as u64;
+    let start = offset.min(total);
+    let end = start.saturating_add(limit).min(total);
+    Ranged {
+        status: read.status,
+        mime: read.mime,
+        total: Some(total),
+        body: read.body[start as usize..end as usize].to_vec(),
+        next: (end < total).then_some(end),
+    }
+}
+
+pub async fn range(address: String, offset: u64, limit: u64) -> Ranged {
+    let Some((chain, Source::File(path))) = source(&address) else {
+        return sliced(read(address).await, offset, limit);
+    };
+    let node = match on_network(&chain) {
+        Ok(node) => node,
+        Err(read) => return sliced(read, 0, u64::MAX),
+    };
+    let query = files::Query::Read {
+        path: path.clone(),
+        at: None,
+        offset,
+        len: limit,
+    };
+    match ask(&node, query).await {
+        Ok(files::Reply::Contents(contents)) => {
+            let end = contents.offset + contents.bytes.len() as u64;
+            Ranged {
+                status: 200,
+                mime: mime(&path).to_owned(),
+                total: Some(contents.size),
+                body: contents.bytes,
+                next: (!contents.eof).then_some(end),
+            }
+        }
+        Ok(_) => sliced(
+            said(502, "files answered a read with another reply".into()),
+            0,
+            u64::MAX,
+        ),
+        Err(refusal) => sliced(failed(refusal), 0, u64::MAX),
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -604,7 +541,7 @@ pub fn folder(address: &str) -> Option<String> {
     let path = match source {
         Source::File(path) => path,
         Source::Member { zip_path, .. } => zip_path,
-        Source::Blob(_) | Source::Egress { .. } | Source::Moved(_) => return None,
+        Source::Blob(_) => return None,
     };
     let written = address.split(['?', '#']).next().unwrap_or_default();
     let link = ducklink::Link::parse(written.trim_end_matches('/')).ok()?;
@@ -648,7 +585,7 @@ pub fn follow(address: &str) -> Option<(Following, mpsc::UnboundedReceiver<()>)>
     let path = match source {
         Source::File(path) => path,
         Source::Member { zip_path, .. } => zip_path,
-        Source::Blob(_) | Source::Egress { .. } | Source::Moved(_) => return None,
+        Source::Blob(_) => return None,
     };
     let node = on_network(&chain).ok()?;
     let (changed, heard) = mpsc::unbounded();
@@ -1029,65 +966,6 @@ mod zip_tests {
     }
 
     #[test]
-    fn an_egress_link_names_its_service_and_the_path_it_reads_as_a_page() {
-        let on = |tail: &str| format!("duck://duckpond-725bcad1/egress/{tail}");
-        let egress = |service: &str, path: &str| {
-            Some(Source::Egress {
-                service: service.into(),
-                path: path.into(),
-            })
-        };
-        for (address, read) in [
-            (on("share/duck.png"), egress("share", "/duck.png")),
-            (on("share/app/"), egress("share", "/app/")),
-            (on("share/"), egress("share", "/")),
-            (on("share"), Some(Source::Moved(on("share/")))),
-            (on("share/a%20b.html?x=1"), egress("share", "/a%20b.html")),
-        ] {
-            assert_eq!(
-                source(&address).map(|(_, source)| source),
-                read,
-                "{address}"
-            );
-        }
-        assert!(opens_as_page(&on("share/index.html")));
-        assert!(opens_as_page(&on("share")));
-        assert!(!opens_as_page(
-            "duck://duckpond-725bcad1/files/shared/plan.html"
-        ));
-    }
-
-    #[test]
-    fn a_resource_read_whole_in_ranges_answers_whole_with_the_type_its_service_gave() {
-        let mut gathering = Gathering::new(u64::MAX);
-        let html = Some("text/html".to_owned());
-        assert!(
-            gathering
-                .took("/app/", 206, html, b"<p>", Some(3))
-                .is_none()
-        );
-        assert_eq!(gathering.offset, 3);
-        let Some(read) = gathering.took("/app/", 206, None, b"hi", None) else {
-            panic!("the read did not end at the last range");
-        };
-        assert_eq!(
-            (read.status, read.mime.as_str(), read.body.as_slice()),
-            (200, "text/html", &b"<p>hi"[..])
-        );
-    }
-
-    #[test]
-    fn a_refusal_keeps_its_status_and_a_resource_past_a_page_answers_413() {
-        let refused = Gathering::new(u64::MAX).took("/gone.png", 404, None, b"", None);
-        assert_eq!(
-            refused.map(|read| (read.status, read.mime)),
-            Some((404, "image/png".to_owned()))
-        );
-        let large = Gathering::new(4).took("/big.png", 206, None, b"12345", Some(5));
-        assert_eq!(large.map(|read| read.status), Some(413));
-    }
-
-    #[test]
     fn a_zip_answers_each_member_with_its_type_and_nothing_else() {
         let Ok(archive) = unpack(site(), "/shared/site.zip") else {
             panic!("the site did not read as a zip");
@@ -1186,6 +1064,27 @@ mod reads_tests {
         assert!(holds_its_id(&id, &framed));
         assert!(!holds_its_id(&id, b"artifact 5\0jello"));
         assert!(!holds_its_id(&abi::BlobId::Sha1([0; 20]), &framed));
+    }
+
+    #[test]
+    fn a_range_is_the_asked_slice_of_a_read_and_says_where_the_next_starts() {
+        let read = || Read {
+            status: 200,
+            mime: "image/png".into(),
+            body: b"0123456789".to_vec(),
+            location: None,
+        };
+        let first = sliced(read(), 0, 4);
+        assert_eq!(
+            (first.body, first.total, first.next),
+            (b"0123".to_vec(), Some(10), Some(4))
+        );
+        let last = sliced(read(), 8, 4);
+        assert_eq!((last.body, last.next), (b"89".to_vec(), None));
+        let past = sliced(read(), 12, 4);
+        assert_eq!((past.body, past.next), (Vec::new(), None));
+        let refused = sliced(said(404, "gone".into()), 0, u64::MAX);
+        assert_eq!((refused.status, refused.body), (404, b"gone".to_vec()));
     }
 
     #[test]

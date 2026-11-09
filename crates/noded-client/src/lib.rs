@@ -21,6 +21,7 @@ pub mod ids;
 pub mod join;
 pub mod keyring;
 mod net;
+pub mod oauth;
 pub mod relay;
 pub mod wire;
 pub mod words;
@@ -340,35 +341,6 @@ impl Client {
         }
     }
 
-    pub async fn egress_read(
-        &self,
-        signer: &dyn Signer,
-        network: &[u8],
-        service: &str,
-        ask: &wire::ReadAsk,
-    ) -> std::result::Result<wire::Fetched, Asked> {
-        let payload = abi::encode(ask);
-        let anchor = self.anchor().await.map_err(Asked::Node)?;
-        let frame = Frame::egress_read(signer, network, anchor, service, payload.clone())
-            .await
-            .map_err(Asked::Unsigned)?;
-        match self.post_raw(route::EGRESS_READ, frame.encode()).await {
-            Err(Error::Refused(refusal)) if refusal.reason == abi::reason::ANCHOR => {
-                let fresh = self.status().await.map_err(Asked::Node)?.anchor();
-                if fresh == anchor {
-                    return Err(Asked::Node(Error::Refused(refusal)));
-                }
-                let frame = Frame::egress_read(signer, network, fresh, service, payload)
-                    .await
-                    .map_err(Asked::Unsigned)?;
-                self.post_raw(route::EGRESS_READ, frame.encode())
-                    .await
-                    .map_err(Asked::Node)
-            }
-            answer => answer.map_err(Asked::Node),
-        }
-    }
-
     pub async fn ask_frame(
         &self,
         signer: &dyn Signer,
@@ -593,10 +565,6 @@ impl Client {
     pub async fn setup(&self, closed: Vec<u8>) -> Result<Vec<u8>> {
         let answer = accepted(self.http.post(&self.url(route::SETUP), closed).await?).await?;
         Ok(answer.bytes().await?.to_vec())
-    }
-
-    pub async fn model_accounts(&self, frame: Vec<u8>) -> Result<wire::AccountsAnswer> {
-        self.post_raw(route::MODEL_ACCOUNTS, frame).await
     }
 
     pub async fn catalog(&self, asked: &wire::CatalogAsk) -> Result<wire::CatalogPage> {

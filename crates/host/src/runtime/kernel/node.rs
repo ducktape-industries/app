@@ -11,14 +11,16 @@ use super::*;
 use noded_client::wire as noded;
 use view_wire::methods::Method as _;
 
-mod accounts;
 pub mod artifact;
 mod catalog;
+mod link;
+mod model_seal;
 mod processing;
 mod storage;
 mod traffic;
-pub(super) use accounts::spawn_model_accounts;
-pub(super) use catalog::{catalog, catalog_put};
+pub(super) use catalog::{catalog, catalog_put, hold_codes as held_codes};
+pub(super) use link::link_read;
+pub(super) use model_seal::model_seal;
 pub(super) use processing::slow_blocks;
 pub(super) use storage::storage;
 pub(super) use traffic::traffic;
@@ -1658,6 +1660,21 @@ async fn bundle_held(
     ))
 }
 
+pub async fn hold_codes(
+    client: RpcClient,
+    network: String,
+    codes: Vec<blob::contract::Entry>,
+) -> Result<(), String> {
+    let node = Node {
+        client,
+        network,
+        on: super::super::roster::On::default(),
+    };
+    held_codes(&node, codes)
+        .await
+        .map_err(|refusal| refusal.message)
+}
+
 pub async fn put_bytes(
     client: RpcClient,
     network: String,
@@ -1844,70 +1861,6 @@ pub(super) fn blob_get(node: Node, ask: Vec<u8>) -> Answered {
             noded_client::wire::unframe(&framed).ok_or_else(|| host_fault("blob has no header"))?;
         Ok(methods::encode(&Some(body.to_vec())))
     })
-}
-
-pub(super) fn link_read(node: Node, ask: Vec<u8>) -> Answered {
-    Box::pin(async move {
-        let ask: methods::LinkAsk =
-            methods::decode(&ask).map_err(|_| malformed("link.read takes a LinkAsk"))?;
-        let egress = node
-            .roster()
-            .roles()
-            .and_then(|roles| roles.get(abi::role::EGRESS).map(ToString::to_string));
-        let chain = node.on.chain().unwrap_or_default();
-        let (service, path) = egress_target(egress.as_deref(), &chain, &ask.link)?;
-        let read = noded::ReadAsk {
-            path,
-            offset: ask.offset,
-            limit: ask.limit,
-        };
-        let fetched = node
-            .client
-            .egress_read(&*node.signer(), node.network.as_bytes(), &service, &read)
-            .await
-            .map_err(|asked| match asked {
-                noded_client::Asked::Unsigned(refusal) => {
-                    wire::Error::new(refusal::SESSION_LOCKED, refusal.0)
-                }
-                noded_client::Asked::Node(error) => refused(error),
-            })?;
-        Ok(methods::encode(&methods::LinkContent {
-            status: fetched.status,
-            content_type: fetched.content_type,
-            total: fetched.total,
-            body: fetched.body,
-            next: fetched.next,
-        }))
-    })
-}
-
-pub(super) fn egress_target(
-    egress: Option<&str>,
-    chain: &str,
-    link: &str,
-) -> Result<(String, String), wire::Error> {
-    let unread = || malformed("only an egress link on this network is read off chain");
-    let parsed = ducklink::Link::parse(link).map_err(|_| unread())?;
-    let names_egress = egress == Some(parsed.program.as_str());
-    let on_this_chain = parsed.chain.to_string() == chain;
-    let readable = names_egress && on_this_chain;
-    if !readable {
-        return Err(unread());
-    }
-    egress_route(chain, &parsed.program, &parsed.tail).ok_or_else(unread)
-}
-
-fn egress_route(chain: &str, program: &str, tail: &[String]) -> Option<(String, String)> {
-    let service = tail.first()?;
-    let tail: Vec<&str> = tail.iter().map(String::as_str).collect();
-    let whole = ducklink::mint(chain, program, &tail)?;
-    let named = ducklink::mint(chain, program, &tail[..1])?;
-    let path = whole.strip_prefix(&named)?;
-    let path = match path.is_empty() {
-        true => "/".to_owned(),
-        false => path.to_owned(),
-    };
-    Some((service.clone(), path))
 }
 
 pub(super) fn status(node: Node, ask: Vec<u8>) -> Answered {

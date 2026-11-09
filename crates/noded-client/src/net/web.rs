@@ -33,10 +33,15 @@ impl Net {
         self.send(url, "POST", Some(body), None, false).await
     }
 
-    pub(crate) async fn post_form(&self, url: &str, form: String) -> Result<Answer> {
-        let kind = Some("application/x-www-form-urlencoded");
-        self.send(url, "POST", Some(JsValue::from_str(&form)), kind, false)
-            .await
+    pub(crate) async fn post_text(&self, url: &str, kind: &str, text: String) -> Result<Answer> {
+        self.send(
+            url,
+            "POST",
+            Some(JsValue::from_str(&text)),
+            Some(kind),
+            false,
+        )
+        .await
     }
 
     pub(crate) async fn post_stream(

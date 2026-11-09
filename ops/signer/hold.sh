@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The signer's hold tool: `hold.sh <inputs> <out>` puts a client's build in the mirror for the contract it speaks, with the record a roll onto that contract waits on (r2.sh): every file under inputs/build/held/, for the client env CLIENT names and the contract inputs/build/contract.txt names.
-# It serves the clients nothing offers by itself (web, which a deploy takes from its record, and harness-extension-local, which takes it from its record on a newer node), and reads the R2 credentials from the keychain (ops/signer/README.md).
+# It serves the client nothing offers by itself (web, which a deploy takes from its record), and reads the R2 credentials from the keychain (ops/signer/README.md).
 set -euo pipefail
 inputs=${1:?the inputs folder the signer hands over}
 out=${2:?the folder the signer keeps}

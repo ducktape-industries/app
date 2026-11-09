@@ -1,4 +1,4 @@
-//! `voice.open`, `voice.answer`, `voice.send` and `voice.mute`: a view's call
+//! `voice.*` (open, answer, seal, accept, send, mute): a view's call
 //! (`ducktape_voice_call`, on a thread of its own) on the app's one voice I/O: the microphone encoded
 //! as Opus into the call, the call's audio on the speaker. Dropping `voice.open` hangs up.
 use std::collections::HashMap;
@@ -26,6 +26,8 @@ enum Mic {
 struct Held {
     call: Call,
     mic: sync_mpsc::Sender<Mic>,
+    offer: String,
+    pending: Option<delivery::Pending>,
 }
 
 struct Ending(sync_mpsc::Sender<Mic>);
@@ -40,9 +42,9 @@ impl Drop for Ending {
 pub(in crate::runtime) struct Calls(HashMap<u64, Held>);
 
 impl Calls {
-    fn live(&mut self, call: u64) -> Option<&Held> {
+    fn live(&mut self, call: u64) -> Option<&mut Held> {
         self.0.retain(|_, held| !held.call.ended());
-        self.0.get(&call)
+        self.0.get_mut(&call)
     }
 }
 
@@ -83,6 +85,8 @@ pub(super) fn open(view: &mut View, id: u64, payload: &[u8]) {
         Held {
             call,
             mic: mic.clone(),
+            offer: offer.clone(),
+            pending: None,
         },
     );
     spawn_host_subscription(view, id, move |mut items| async move {
@@ -140,6 +144,42 @@ pub(super) fn answer(view: &mut View, id: u64, payload: &[u8]) {
         return no_call(view, id, ask.call);
     };
     spawn_reply(view, id, async move { replied(call.answer(ask.sdp).await) });
+}
+
+pub(super) fn seal(view: &mut View, id: u64, payload: &[u8]) {
+    let ask = match methods::decode::<methods::VoiceSeal>(payload) {
+        Ok(ask) => ask,
+        Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
+    };
+    let Some(held) = view.voice_calls.live(ask.call) else {
+        return no_call(view, id, ask.call);
+    };
+    let sealed = super::voice_seal::sealed(&ask.node, &ask.program, &held.offer);
+    let answer = sealed.map(|(offer, pending)| {
+        let to = pending.recipient().to_vec();
+        held.pending = Some(pending);
+        methods::encode(&methods::VoiceSealed { offer, to })
+    });
+    view.reply(id, answer.map_err(malformed));
+}
+
+pub(super) fn accept(view: &mut View, id: u64, payload: &[u8]) {
+    let ask = match methods::decode::<methods::VoiceAccept>(payload) {
+        Ok(ask) => ask,
+        Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
+    };
+    let Some(held) = view.voice_calls.live(ask.call) else {
+        return no_call(view, id, ask.call);
+    };
+    let call = held.call.clone();
+    let opened = match held.pending.take() {
+        Some(pending) => super::voice_seal::opened(pending, &ask.sealed),
+        None => Err(format!("call {}'s offer was not sealed", ask.call)),
+    };
+    match opened {
+        Ok(sdp) => spawn_reply(view, id, async move { replied(call.answer(sdp).await) }),
+        Err(why) => view.refuse(id, refusal::MALFORMED_REQUEST, why),
+    }
 }
 
 pub(super) fn send(view: &mut View, id: u64, payload: &[u8]) {
@@ -275,7 +315,13 @@ mod tests {
         let (_offer, call, _told) =
             ducktape_voice_call::start("oai-events".into(), Box::new(|_, _| {})).unwrap();
         let (mic, changes) = sync_mpsc::channel();
-        view.voice_calls.0.insert(1, Held { call, mic });
+        let held = Held {
+            call,
+            mic,
+            offer: String::new(),
+            pending: None,
+        };
+        view.voice_calls.0.insert(1, held);
         let muting = methods::VoiceMute {
             call: 1,
             muted: true,
@@ -288,6 +334,46 @@ mod tests {
         };
         mute(&mut view, 8, &methods::encode(&unknown));
         assert!(changes.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_sealed_offer_keeps_the_calls_one_time_key_until_its_answer_takes_it() {
+        let mut view = crate::runtime::kernel::tests::view();
+        let (offer, call, _told) =
+            ducktape_voice_call::start("oai-events".into(), Box::new(|_, _| {})).unwrap();
+        let (mic, _changes) = sync_mpsc::channel();
+        let held = Held {
+            call,
+            mic,
+            offer,
+            pending: None,
+        };
+        view.voice_calls.0.insert(1, held);
+        let node = ed25519_dalek::SigningKey::from_bytes(&[7; 32])
+            .verifying_key()
+            .to_bytes()
+            .to_vec();
+        let sealing = methods::VoiceSeal {
+            call: 1,
+            node,
+            program: "speech".into(),
+        };
+        seal(&mut view, 7, &methods::encode(&sealing));
+        assert!(
+            view.voice_calls
+                .live(1)
+                .is_some_and(|held| held.pending.is_some())
+        );
+        let answering = methods::VoiceAccept {
+            call: 1,
+            sealed: b"not sealed".to_vec(),
+        };
+        accept(&mut view, 8, &methods::encode(&answering));
+        assert!(
+            view.voice_calls
+                .live(1)
+                .is_some_and(|held| held.pending.is_none())
+        );
     }
 
     #[test]

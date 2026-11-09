@@ -1,26 +1,28 @@
-//! Founding a network from this app and keeping its node's model accounts: the setup code's
-//! channel to an unfounded node, the founding, the services and routes set up once the founder's
-//! account is made, and the accounts the node serves models with.
+//! Founding a network from this app and the model accounts its node holds: the setup code's
+//! channel to an unfounded node, the founding, the halo code placed and the routes set once the
+//! founder's account is made, and the accounts the model program keeps for that node.
 
 use std::collections::BTreeSet;
 use std::future::Future;
 
 use super::{Account, Link, Screen, Session, SessionState, Slice, spawn_on_runtime};
-use crate::backend::founding::{self, Plan};
+use crate::backend::founding::{self, ModelAccount};
 use crate::backend::onboarding::Onboarding;
+use crate::backend::sign_in::{self, Keyed, Wire};
 use crate::contract::{Installed, LocalNode};
 use gpui_kit::{App, Context, Entity, Subscription, Task};
-use noded_client::wire::{
-    AccountsAnswer, AccountsAsk, Found, ListedAccount, Offered as Offering, Sealed, SetupAnswer,
-    SetupAsk,
-};
+use noded_client::wire::{Found, Offered as Offering, SetupAnswer, SetupAsk};
+use serde_json::Value;
+use view_wire::methods::{ModelPlan, ModelTo};
 
 pub const OFFERED: [(&str, &str); 2] = [("anthropic", "Claude"), ("openai", "ChatGPT")];
 pub const HARNESS: &str = "harness";
+const COMPUTE: &str = "compute";
+const MODEL: &str = "model";
+const WORKSPACE: &str = "workspace";
 const ACCOUNT_STEP: usize = 1;
 const VOTE_STEP: usize = 2;
 const COMPUTE_STEP: usize = 3;
-const RUNNER: &str = "actions-pods";
 const INSTALL: [(&str, &str); 3] = [
     (
         "Download ducktape",
@@ -40,16 +42,16 @@ const ANSWERING_STEP: usize = 2;
 pub struct FoundingState {
     pub endpoint: String,
     pub node: Vec<u8>,
-    pub machine: Option<Vec<u8>>,
+    pub halo_key: Vec<u8>,
+    pub read: Vec<String>,
     pub halo: Vec<String>,
     pub halo_picked: Option<usize>,
-    pub services: Vec<String>,
     pub network: String,
     pub busy: bool,
     pub error: String,
     pub steps: Vec<Step>,
-    pub accounts: Vec<ListedAccount>,
-    pub more: Option<String>,
+    pub accounts: Vec<ModelAccount>,
+    pub more: Option<Value>,
     pub kind: ModelKind,
     pub api: Api,
     pub login: Option<Login>,
@@ -139,27 +141,15 @@ impl FoundingState {
         }
         running
     }
-
-    pub fn signed_services(&self) -> Vec<String> {
-        let signed = |service: &&str| {
-            self.accounts
-                .iter()
-                .any(|account| account.service == *service)
-        };
-        OFFERED
-            .iter()
-            .map(|(service, _)| *service)
-            .filter(signed)
-            .map(str::to_owned)
-            .collect()
-    }
 }
 
-/// A login begun on the node: its id and the page to sign in at.
+/// A browser sign-in begun: its id, the page to sign in at, and the account it makes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Login {
     pub id: String,
     pub url: String,
+    pub provider: String,
+    pub name: String,
 }
 
 /// Which way a model is added.
@@ -194,19 +184,10 @@ impl Api {
         }
     }
 
-    fn base(self) -> &'static str {
+    fn wire(self) -> Wire {
         match self {
-            Api::Anthropic => "https://api.anthropic.com",
-            Api::OpenAi => "https://api.openai.com/v1",
-        }
-    }
-
-    fn credential(self, key: &str) -> (&'static str, String) {
-        let keyless = key.is_empty();
-        match self {
-            Api::Anthropic => ("x-api-key", key.to_owned()),
-            Api::OpenAi if keyless => ("authorization", String::new()),
-            Api::OpenAi => ("authorization", format!("Bearer {key}")),
+            Api::Anthropic => Wire::Anthropic,
+            Api::OpenAi => Wire::OpenAi,
         }
     }
 }
@@ -238,11 +219,11 @@ enum Work {
     /// The founder's account made.
     Account,
     Vote,
-    /// This node's machine offered as compute and routed to.
+    /// compute's halo code placed on the founder's node, and its runs offered there.
     Compute,
-    /// The nth service registered and served by this node.
-    Serve(usize),
-    /// The nth provider routed to its service.
+    /// model's halo code placed on the founder's node.
+    Model,
+    /// The nth offered provider routed over the harness wire.
     Route(usize),
 }
 
@@ -250,38 +231,34 @@ enum Work {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Setup {
     computes: bool,
-    services: usize,
-    routes: bool,
+    models: bool,
+    routes: usize,
 }
 
 impl Work {
     fn step(self, setup: Setup) -> usize {
-        let served = COMPUTE_STEP + usize::from(setup.computes);
+        let placed = COMPUTE_STEP + usize::from(setup.computes);
         match self {
             Work::Account => ACCOUNT_STEP,
             Work::Vote => VOTE_STEP,
             Work::Compute => COMPUTE_STEP,
-            Work::Serve(_) => served,
-            Work::Route(_) => served + 1,
+            Work::Model => placed,
+            Work::Route(_) => placed + usize::from(setup.models),
         }
     }
 
     fn next(self, setup: Setup) -> Option<Work> {
-        let Setup {
-            computes,
-            services,
-            routes,
-        } = setup;
-        let more = |nth: usize| nth + 1 < services;
-        let serving = (services > 0).then_some(Work::Serve(0));
+        let routing = (setup.routes > 0).then_some(Work::Route(0));
+        let modeling = match setup.models {
+            true => Some(Work::Model),
+            false => routing,
+        };
         match self {
             Work::Account => Some(Work::Vote),
-            Work::Vote if computes => Some(Work::Compute),
-            Work::Vote | Work::Compute => serving,
-            Work::Serve(nth) if more(nth) => Some(Work::Serve(nth + 1)),
-            Work::Serve(_) if routes => Some(Work::Route(0)),
-            Work::Serve(_) => None,
-            Work::Route(nth) if more(nth) => Some(Work::Route(nth + 1)),
+            Work::Vote if setup.computes => Some(Work::Compute),
+            Work::Vote | Work::Compute => modeling,
+            Work::Model => routing,
+            Work::Route(nth) if nth + 1 < setup.routes => Some(Work::Route(nth + 1)),
             Work::Route(_) => None,
         }
     }
@@ -294,13 +271,11 @@ pub struct Founding {
     account: Entity<Account>,
     code: Option<node_seal::SetupCode>,
     chosen: Option<(String, u64)>,
-    serving: Vec<String>,
     pending: Option<Work>,
     founder: Option<u64>,
     call: Option<Task<()>>,
     found_call: Option<Task<()>>,
     cataloging: Option<Task<()>>,
-    waiting: Option<Task<()>>,
     catching: Option<Task<()>>,
     listing: Option<Task<()>>,
     naming: Option<(String, String)>,
@@ -328,13 +303,11 @@ impl Founding {
             account,
             code: None,
             chosen: None,
-            serving: Vec::new(),
             pending: None,
             founder: None,
             call: None,
             found_call: None,
             cataloging: None,
-            waiting: None,
             catching: None,
             listing: None,
             naming: None,
@@ -536,7 +509,6 @@ impl Founding {
                     cx,
                 );
                 self.show(Screen::Found, cx);
-                self.list(None, cx);
                 self.load_catalog(cx);
             }
             Ok(SetupAnswer::Founded { .. }) => {
@@ -544,10 +516,7 @@ impl Founding {
             }
             Ok(SetupAnswer::Refused(why)) => self.fail(why, cx),
             Ok(
-                SetupAnswer::Accounts(_)
-                | SetupAnswer::Joined { .. }
-                | SetupAnswer::Catalog(_)
-                | SetupAnswer::Onboarding(_),
+                SetupAnswer::Joined { .. } | SetupAnswer::Catalog(_) | SetupAnswer::Onboarding(_),
             ) => self.fail("The node answered something other than its facts.", cx),
             Err(error) => self.fail(error, cx),
         }
@@ -688,7 +657,6 @@ impl Founding {
         self.chosen = Some((network.clone(), time));
         self.begin(cx);
         let (endpoint, named, at) = (self.state.endpoint.clone(), network.clone(), halo.clone());
-        let services = self.state.signed_services();
         let picked = self.state.picked.clone();
         let work = async move {
             let founder = founding::founder_key(&named, time).await?;
@@ -697,7 +665,6 @@ impl Founding {
                 time,
                 founder: founder.public_key().to_vec(),
                 halo: at,
-                services,
                 picked,
             };
             founding::set_up(&endpoint, &code, &SetupAsk::Found(found)).await
@@ -716,13 +683,15 @@ impl Founding {
     ) {
         self.found_call = None;
         match answer {
-            Ok(SetupAnswer::Founded { node, machine }) => {
+            Ok(SetupAnswer::Founded {
+                node,
+                halo: key,
+                read,
+            }) => {
                 self.code = None;
                 self.chosen = None;
                 self.pending = Some(Work::Account);
-                self.serving = self.state.signed_services();
                 self.naming = None;
-                let served = self.serving.join(" and ");
                 let mut steps = vec![
                     step(
                         "Network founded",
@@ -740,24 +709,25 @@ impl Founding {
                         Progress::Waiting,
                     ),
                 ];
-                if machine.is_some() {
+                if self.state.runs(COMPUTE) {
                     steps.push(step(
                         "Compute",
                         "This computer runs the work agents and checks send".to_owned(),
                         Progress::Waiting,
                     ));
                 }
-                if !self.serving.is_empty() {
+                if self.state.runs(MODEL) {
                     steps.push(step(
-                        "Model services",
-                        format!("{served} on this node"),
+                        "Models",
+                        "This node holds the model accounts you add".to_owned(),
                         Progress::Waiting,
                     ));
                 }
-                if !self.serving.is_empty() && self.state.runs(HARNESS) {
+                if self.state.runs(HARNESS) {
+                    let routed = OFFERED.map(|(_, title)| title).join(" and ");
                     steps.push(step(
                         "Agent routes",
-                        format!("{served} over the harness wire"),
+                        format!("{routed} over the harness wire"),
                         Progress::Waiting,
                     ));
                 }
@@ -766,7 +736,8 @@ impl Founding {
                         state.busy = false;
                         state.network = network;
                         state.node = node;
-                        state.machine = machine;
+                        state.halo_key = key;
+                        state.read = read;
                         state.steps = steps;
                     },
                     cx,
@@ -777,7 +748,6 @@ impl Founding {
             }
             Ok(
                 SetupAnswer::Facts { .. }
-                | SetupAnswer::Accounts(_)
                 | SetupAnswer::Joined { .. }
                 | SetupAnswer::Catalog(_)
                 | SetupAnswer::Onboarding(_),
@@ -788,13 +758,12 @@ impl Founding {
     }
 
     pub fn finish_setting_up(&mut self, cx: &mut Context<Self>) {
-        let agents = self.state.runs(HARNESS) && !self.serving.is_empty();
-        if !agents {
+        if !self.state.runs(HARNESS) {
             return self.account.update(cx, |account, cx| account.show_desk(cx));
         }
         self.show(Screen::Start, cx);
-        self.begin(cx);
-        self.list_models(Some(self.serving.clone()), cx);
+        self.list(None, cx);
+        self.list_models(None, cx);
     }
 
     pub fn pick_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
@@ -904,6 +873,13 @@ impl Founding {
         if local && folder.is_empty() {
             return self.fail("Name the folder the agents work in.", cx);
         }
+        let unplaced = local & !self.state.runs(WORKSPACE);
+        if unplaced {
+            return self.fail(
+                "This network was founded without Workspace, so its agents can't work on this computer.",
+                cx,
+            );
+        }
         let founder = match self.account.read(cx).get().account {
             Some(Some((number, _))) => number,
             _ => return self.fail("Your account is not made yet.", cx),
@@ -912,7 +888,7 @@ impl Founding {
             let account = self.account.read(cx);
             (account.client(), account.network().to_owned())
         };
-        let node = self.state.node.clone();
+        let halo = self.state.halo_key.clone();
         let onboarding = match self.state.onboarding.clone() {
             Some(Ok(onboarding)) => onboarding,
             Some(Err(why)) => return self.fail(why, cx),
@@ -921,28 +897,17 @@ impl Founding {
         let job = async move {
             let team = founding::team_accounts(&client, &network, founder, &onboarding).await?;
             let chief = team.first().ok_or("the team has no members")?;
-            let root = chief.account;
             if local {
-                let agents = team.iter().map(|member| member.account).collect();
-                let ask = AccountsAsk::LocalTools {
-                    service: onboarding.service.clone(),
-                    dir: Some(folder),
-                    manager: root,
-                    agents,
-                };
-                let service = match founding::accounts(&client, &network, ask).await? {
-                    AccountsAnswer::LocalTools {
-                        service: Some(service),
-                    } => service,
-                    other => return Err(format!("the node answered {other:?}")),
-                };
-                founding::serve(&client, &network, &service, &node).await?;
+                let agents: Vec<u64> = team.iter().map(|member| member.account).collect();
+                founding::place(&client, &network, &halo, WORKSPACE, Some(folder)).await?;
+                founding::allow(&client, &network, &halo, &agents).await?;
             }
             let put = |blobs: Vec<(String, Vec<u8>)>| {
                 crate::runtime::put_bytes(client.clone(), network.clone(), blobs)
             };
             let model = (provider.as_str(), model.as_str());
-            let wanted = founding::team_files(&onboarding, &team, model, local);
+            let workspace = local.then_some(halo.as_slice());
+            let wanted = founding::team_files(&onboarding, &team, model, workspace);
             founding::configure_team(&client, &network, founder, &team, &wanted, put).await?;
             founding::greet(&client, &network, founder, chief, &onboarding.room).await
         };
@@ -1035,19 +1000,16 @@ impl Founding {
         let Some(founder) = self.founder else {
             return;
         };
-        let (client, network) = {
-            let account = self.account.read(cx);
-            (account.client(), account.network().to_owned())
-        };
+        let (client, network) = self.reached(cx);
         let node = self.state.node.clone();
-        let machine = self.state.machine.clone().unwrap_or_default();
-        let builds = self.state.runs(RUNNER);
+        let halo = self.state.halo_key.clone();
+        let read = self.state.read.clone();
         let setup = self.setup();
-        let service = match work {
+        let provider = match work {
             Work::Account => return,
-            Work::Vote | Work::Compute => None,
-            Work::Serve(nth) | Work::Route(nth) => match self.serving.get(nth) {
-                Some(service) => Some(service.clone()),
+            Work::Vote | Work::Compute | Work::Model => None,
+            Work::Route(nth) => match OFFERED.get(nth) {
+                Some((provider, _)) => Some(*provider),
                 None => return,
             },
         };
@@ -1061,16 +1023,15 @@ impl Founding {
             cx,
         );
         let job = async move {
-            match (work, service) {
+            match (work, provider) {
                 (Work::Vote, _) => founding::vote(&client, &network, founder, &node).await,
                 (Work::Compute, _) => {
-                    founding::compute(&client, &network, founder, &node, &machine, builds).await
+                    founding::place(&client, &network, &halo, COMPUTE, None).await?;
+                    founding::offer_compute(&client, &network, &halo, &read).await
                 }
-                (Work::Serve(_), Some(service)) => {
-                    founding::serve(&client, &network, &service, &node).await
-                }
-                (Work::Route(_), Some(service)) => {
-                    founding::route(&client, &network, &service).await
+                (Work::Model, _) => founding::place(&client, &network, &halo, MODEL, None).await,
+                (Work::Route(_), Some(provider)) => {
+                    founding::route(&client, &network, provider).await
                 }
                 _ => Ok(()),
             }
@@ -1116,10 +1077,14 @@ impl Founding {
     }
 
     fn setup(&self) -> Setup {
+        let routes = match self.state.runs(HARNESS) {
+            true => OFFERED.len(),
+            false => 0,
+        };
         Setup {
-            computes: self.state.machine.is_some(),
-            services: self.serving.len(),
-            routes: self.state.runs(HARNESS),
+            computes: self.state.runs(COMPUTE),
+            models: self.state.runs(MODEL),
+            routes,
         }
     }
 
@@ -1167,6 +1132,7 @@ impl Founding {
     pub fn leave_models(&mut self, cx: &mut Context<Self>) {
         self.call = None;
         self.listing = None;
+        self.catching = None;
         self.edit(
             |state| {
                 state.busy = false;
@@ -1186,150 +1152,58 @@ impl Founding {
         }
     }
 
-    fn list(&mut self, after: Option<String>, cx: &mut Context<Self>) {
-        let ask = AccountsAsk::List {
-            after: after.clone(),
-            limit: None,
-        };
-        self.ask_node(after, ask, cx);
-    }
-
-    fn ask_node(&mut self, after: Option<String>, ask: AccountsAsk, cx: &mut Context<Self>) {
-        self.begin(cx);
-        let job = self.accounts_ask(ask, cx);
-        self.call = Some(spawn_on_runtime(cx, job, move |this, answer, cx| {
-            this.answered(after, answer, cx)
-        }));
-    }
-
-    fn reach(&self, cx: &Context<Self>) -> Reach {
-        let unfounded = self
-            .code
-            .clone()
-            .map(|code| (self.state.endpoint.clone(), code));
+    fn reached(&self, cx: &Context<Self>) -> (noded_client::Client, String) {
         let account = self.account.read(cx);
-        Reach {
-            unfounded,
-            client: account.client(),
-            network: account.network().to_owned(),
-        }
+        (account.client(), account.network().to_owned())
     }
 
-    fn accounts_ask(
-        &self,
-        ask: AccountsAsk,
-        cx: &Context<Self>,
-    ) -> impl Future<Output = Result<AccountsAnswer, String>> + 'static {
-        let reach = self.reach(cx);
-        async move { reach.ask(ask).await }
+    fn list(&mut self, after: Option<Value>, cx: &mut Context<Self>) {
+        self.begin(cx);
+        let (client, network) = self.reached(cx);
+        let first = after.is_none();
+        let job = async move { founding::model_accounts(&client, &network, after).await };
+        self.call = Some(spawn_on_runtime(cx, job, move |this, listed, cx| {
+            this.call = None;
+            match listed {
+                Ok((accounts, next)) => {
+                    this.edit(
+                        |state| {
+                            state.busy = false;
+                            if first {
+                                state.accounts.clear();
+                            }
+                            state.accounts.extend(accounts);
+                            state.more = next;
+                        },
+                        cx,
+                    );
+                }
+                Err(error) => this.fail(error, cx),
+            }
+        }));
     }
 
-    fn ask_sealed(
+    fn changed(
         &mut self,
-        secret: String,
-        ask: impl FnOnce(Sealed) -> AccountsAsk + 'static,
+        job: impl Future<Output = Result<(), String>> + 'static,
         cx: &mut Context<Self>,
     ) {
         self.begin(cx);
-        let reach = self.reach(cx);
-        let job = async move { reach.sealed(&secret, ask).await };
-        self.call = Some(spawn_on_runtime(cx, job, move |this, answer, cx| {
-            this.answered(None, answer, cx)
-        }));
-    }
-
-    fn await_login(&mut self, login: String, url: String, cx: &mut Context<Self>) {
-        let caught = self.accounts_ask(
-            AccountsAsk::Caught {
-                login: login.clone(),
-            },
-            cx,
-        );
-        self.waiting = Some(spawn_on_runtime(cx, caught, move |this, answer, cx| {
-            this.waiting = None;
+        self.call = Some(spawn_on_runtime(cx, job, |this, done, cx| {
+            this.call = None;
             this.catching = None;
-            let current = this
-                .state
-                .login
-                .as_ref()
-                .is_some_and(|open| open.id == login);
-            if !current {
-                return;
-            }
-            match answer {
-                Ok(_) => {
-                    this.edit(|state| state.login = None, cx);
+            this.edit(|state| state.login = None, cx);
+            match done {
+                Ok(()) => {
                     this.list(None, cx);
+                    this.list_models(None, cx);
                 }
-                Err(error) => {
-                    this.edit(|state| state.login = None, cx);
-                    this.fail(error, cx);
-                }
+                Err(error) => this.fail(error, cx),
             }
         }));
-        let back = async move { founding::came_back(&url).await };
-        self.catching = Some(spawn_on_runtime(cx, back, |this, pasted, cx| {
-            this.catching = None;
-            if let Some(pasted) = pasted {
-                this.finish_login(pasted, cx);
-            }
-        }));
-    }
-
-    fn answered(
-        &mut self,
-        after: Option<String>,
-        answer: Result<AccountsAnswer, String>,
-        cx: &mut Context<Self>,
-    ) {
-        self.call = None;
-        match answer {
-            Ok(AccountsAnswer::Accounts { accounts, next }) => {
-                self.edit(
-                    |state| {
-                        state.busy = false;
-                        if after.is_none() {
-                            state.accounts.clear();
-                        }
-                        state.accounts.extend(accounts);
-                        state.more = next;
-                    },
-                    cx,
-                );
-            }
-            Ok(AccountsAnswer::Begun { login, url }) => {
-                cx.open_url(&url);
-                self.await_login(login.clone(), url.clone(), cx);
-                self.edit(
-                    |state| {
-                        state.busy = false;
-                        state.login = Some(Login { id: login, url });
-                    },
-                    cx,
-                );
-            }
-            Ok(AccountsAnswer::Added { .. } | AccountsAnswer::Removed { .. }) => {
-                self.waiting = None;
-                self.catching = None;
-                self.edit(|state| state.login = None, cx);
-                self.list(None, cx);
-            }
-            Ok(AccountsAnswer::LocalTools { .. }) => self.fail(
-                "The node answered with its local tools, not its accounts.",
-                cx,
-            ),
-            Ok(AccountsAnswer::Recipient { .. }) => {
-                self.fail("The node answered with a recipient, not its accounts.", cx)
-            }
-            Ok(AccountsAnswer::Held { .. } | AccountsAnswer::MembersAdd { .. }) => {
-                self.fail("The node answered a held page, not its accounts.", cx)
-            }
-            Err(error) => self.fail(error, cx),
-        }
     }
 
     pub fn pick_kind(&mut self, kind: ModelKind, cx: &mut Context<Self>) {
-        self.waiting = None;
         self.catching = None;
         self.edit(
             |state| {
@@ -1342,30 +1216,59 @@ impl Founding {
     }
 
     pub fn begin_login(&mut self, name: String, cx: &mut Context<Self>) {
-        let plan = match self.state.kind {
-            ModelKind::ClaudePlan => Plan::Claude,
-            ModelKind::ChatGptPlan => Plan::ChatGpt,
+        let (plan, provider) = match self.state.kind {
+            ModelKind::ClaudePlan => (ModelPlan::Claude, "anthropic"),
+            ModelKind::ChatGptPlan => (ModelPlan::ChatGpt, "openai"),
             ModelKind::ApiKey | ModelKind::Local => return,
         };
         let name = name.trim();
         if name.is_empty() {
             return self.fail("Name the model first.", cx);
         }
-        let facts = founding::login_facts(plan, name);
-        self.ask_node(None, AccountsAsk::BeginLogin { facts }, cx);
+        let begun = match sign_in::begin(plan) {
+            Ok(begun) => begun,
+            Err(failed) => return self.fail(founding::said(failed), cx),
+        };
+        cx.open_url(&begun.url);
+        let login = Login {
+            id: begun.login,
+            url: begun.url.clone(),
+            provider: provider.to_owned(),
+            name: name.to_owned(),
+        };
+        self.edit(
+            |state| {
+                state.busy = false;
+                state.error.clear();
+                state.login = Some(login);
+            },
+            cx,
+        );
+        let url = begun.url;
+        let back = async move { founding::came_back(&url).await };
+        self.catching = Some(spawn_on_runtime(cx, back, |this, pasted, cx| {
+            this.catching = None;
+            if let Some(pasted) = pasted {
+                this.finish_login(pasted, cx);
+            }
+        }));
     }
 
     pub fn finish_login(&mut self, pasted: String, cx: &mut Context<Self>) {
         let Some(login) = self.state.login.clone() else {
             return;
         };
-        let pasted = pasted.trim();
+        let pasted = pasted.trim().to_owned();
         if pasted.is_empty() {
             return self.fail("Paste the code, or the address the browser ended on.", cx);
         }
-        let login = login.id;
-        let ask = move |pasted| AccountsAsk::FinishLogin { login, pasted };
-        self.ask_sealed(pasted.to_owned(), ask, cx);
+        let (client, network) = self.reached(cx);
+        let Login {
+            id, provider, name, ..
+        } = login;
+        let to = ModelTo { provider, name };
+        let job = async move { founding::signed_in(&client, &network, &id, &pasted, to).await };
+        self.changed(job, cx);
     }
 
     pub fn pick_api(&mut self, api: Api, cx: &mut Context<Self>) {
@@ -1387,61 +1290,32 @@ impl Founding {
         let base = match (self.state.kind, base.trim()) {
             (ModelKind::Local, "") => return self.fail("Say where the server answers.", cx),
             (ModelKind::Local, base) => base.trim_end_matches('/').to_owned(),
-            _ => api.base().to_owned(),
+            _ => api.wire().base().to_owned(),
         };
-        let key = key.trim();
+        let key = key.trim().to_owned();
         let keyless = key.is_empty();
         let needs_key = self.state.kind == ModelKind::ApiKey;
         if keyless & needs_key {
             return self.fail("Paste the API key.", cx);
         }
-        let (header, value) = api.credential(key);
-        let (service, header) = (api.service().to_owned(), header.to_owned());
-        let ask = move |key| AccountsAsk::AddKey {
-            name,
-            service,
+        let (client, network) = self.reached(cx);
+        let keyed = Keyed {
+            wire: api.wire(),
             base,
-            header,
             key,
-            headers: Vec::new(),
         };
-        self.ask_sealed(value.to_string(), ask, cx);
+        let to = ModelTo {
+            provider: api.service().to_owned(),
+            name,
+        };
+        let job = async move { founding::keyed(&client, &network, keyed, to).await };
+        self.changed(job, cx);
     }
 
-    pub fn remove(&mut self, name: String, cx: &mut Context<Self>) {
-        self.ask_node(None, AccountsAsk::Remove { name }, cx);
-    }
-}
-
-struct Reach {
-    unfounded: Option<(String, node_seal::SetupCode)>,
-    client: noded_client::Client,
-    network: String,
-}
-
-impl Reach {
-    async fn ask(&self, ask: AccountsAsk) -> Result<AccountsAnswer, String> {
-        let Some((endpoint, code)) = &self.unfounded else {
-            return founding::accounts(&self.client, &self.network, ask).await;
-        };
-        match founding::set_up(endpoint, code, &SetupAsk::Accounts(ask)).await? {
-            SetupAnswer::Accounts(answered) => Ok(answered),
-            SetupAnswer::Refused(why) => Err(why),
-            other => Err(format!("the node answered {other:?}")),
-        }
-    }
-
-    async fn sealed(
-        &self,
-        secret: &str,
-        ask: impl FnOnce(Sealed) -> AccountsAsk,
-    ) -> Result<AccountsAnswer, String> {
-        let recipient = match self.ask(AccountsAsk::Recipient).await? {
-            AccountsAnswer::Recipient { recipient } => recipient,
-            other => return Err(format!("the node answered {other:?} for a recipient")),
-        };
-        let sealed = founding::sealed(recipient, secret)?;
-        self.ask(ask(sealed)).await
+    pub fn remove(&mut self, provider: String, name: String, cx: &mut Context<Self>) {
+        let (client, network) = self.reached(cx);
+        let job = async move { founding::remove_model(&client, &network, &provider, &name).await };
+        self.changed(job, cx);
     }
 }
 
@@ -1717,28 +1591,26 @@ mod tests {
         std::iter::successors(Some(Work::Account), |work| work.next(setup)).collect()
     }
 
-    fn agents(services: usize) -> Setup {
+    fn agents(routes: usize) -> Setup {
         Setup {
             computes: false,
-            services,
-            routes: true,
+            models: true,
+            routes,
         }
     }
 
     #[test]
-    fn a_network_left_without_agents_serves_and_routes_nothing() {
+    fn a_network_left_without_agents_places_and_routes_nothing() {
         let setup = Setup {
-            routes: false,
-            ..agents(2)
+            computes: false,
+            models: false,
+            routes: 0,
         };
-        assert_eq!(
-            walked(setup),
-            [Work::Account, Work::Vote, Work::Serve(0), Work::Serve(1)]
-        );
+        assert_eq!(walked(setup), [Work::Account, Work::Vote]);
     }
 
     #[test]
-    fn the_founders_machine_is_offered_after_the_vote_and_the_steps_after_it_move_down_one() {
+    fn compute_is_placed_after_the_vote_and_the_steps_after_it_move_down_one() {
         let setup = Setup {
             computes: true,
             ..agents(1)
@@ -1747,26 +1619,27 @@ mod tests {
             Work::Account,
             Work::Vote,
             Work::Compute,
-            Work::Serve(0),
+            Work::Model,
             Work::Route(0),
         ];
         assert_eq!(walked(setup), expected);
-        assert_eq!(Work::Serve(0).step(setup), 4);
-        assert_eq!(Work::Serve(0).step(agents(1)), 3);
+        assert_eq!(Work::Model.step(setup), 4);
+        assert_eq!(Work::Model.step(agents(1)), 3);
+        assert_eq!(Work::Route(0).step(setup), 5);
         let alone = Setup {
             computes: true,
-            ..agents(0)
+            models: false,
+            routes: 0,
         };
         assert_eq!(walked(alone), [Work::Account, Work::Vote, Work::Compute]);
     }
 
     #[test]
-    fn the_set_up_serves_every_picked_service_then_routes_each() {
+    fn the_set_up_places_model_then_routes_each_offered_provider() {
         let expected = [
             Work::Account,
             Work::Vote,
-            Work::Serve(0),
-            Work::Serve(1),
+            Work::Model,
             Work::Route(0),
             Work::Route(1),
         ];
@@ -1774,30 +1647,20 @@ mod tests {
     }
 
     #[test]
-    fn an_openai_key_rides_as_a_bearer_and_an_anthropic_key_as_itself() {
+    fn routes_follow_the_vote_where_no_model_is_placed() {
+        let setup = Setup {
+            models: false,
+            ..agents(1)
+        };
+        assert_eq!(walked(setup), [Work::Account, Work::Vote, Work::Route(0)]);
+        assert_eq!(Work::Route(0).step(setup), 3);
+    }
+
+    #[test]
+    fn an_api_key_is_for_its_providers_wire_at_its_base() {
         use super::Api;
-        assert_eq!(
-            Api::OpenAi.credential("sk-1"),
-            ("authorization", "Bearer sk-1".to_owned())
-        );
-        assert_eq!(Api::OpenAi.credential(""), ("authorization", String::new()));
-        assert_eq!(
-            Api::Anthropic.credential("sk-ant"),
-            ("x-api-key", "sk-ant".to_owned())
-        );
-        assert_eq!(Api::OpenAi.base(), "https://api.openai.com/v1");
-    }
-
-    #[test]
-    fn no_service_picked_ends_the_set_up_at_the_founders_vote() {
-        assert_eq!(walked(agents(0)), [Work::Account, Work::Vote]);
-    }
-
-    #[test]
-    fn one_service_picked_is_served_then_routed() {
-        assert_eq!(
-            walked(agents(1)),
-            [Work::Account, Work::Vote, Work::Serve(0), Work::Route(0)]
-        );
+        assert_eq!(Api::OpenAi.service(), "openai");
+        assert_eq!(Api::Anthropic.service(), "anthropic");
+        assert_eq!(Api::OpenAi.wire().base(), "https://api.openai.com/v1");
     }
 }

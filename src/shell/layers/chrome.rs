@@ -1353,7 +1353,7 @@ mod tests {
             row("chat", None),
             row("valset", Some("Monitor")),
             row("forge", None),
-            row("resources", Some("Monitor")),
+            row("compute", Some("Monitor")),
         ];
         let rows: Vec<&RailRow> = rows.iter().collect();
         let shelf = super::shelf(&rows);
@@ -1370,12 +1370,12 @@ mod tests {
             drawn,
             vec![
                 ("chat", vec![]),
-                ("Monitor", vec!["valset", "resources"]),
+                ("Monitor", vec!["valset", "compute"]),
                 ("forge", vec![]),
             ]
         );
         assert!(
-            shelf[1].holds(super::Row::Program("resources")),
+            shelf[1].holds(super::Row::Program("compute")),
             "a focused view of the group lights its tab"
         );
         assert!(!shelf[1].holds(super::Row::Program("chat")));

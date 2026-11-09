@@ -43,6 +43,16 @@ pub(in crate::runtime::kernel) fn catalog_put(node: Node, ask: Vec<u8>) -> Answe
                 })
             })
             .collect::<Result<Vec<_>, wire::Error>>()?;
+        hold_codes(&node, blobs).await?;
+        Ok(methods::OpCatalogPut::encode_reply(&()))
+    })
+}
+
+pub(in crate::runtime::kernel) async fn hold_codes(
+    node: &Node,
+    blobs: Vec<blob::contract::Entry>,
+) -> Result<(), wire::Error> {
+    {
         let roles = node.client.status().await.map_err(refused)?.roles;
         let target = roles
             .bound(abi::role::BLOBS)
@@ -57,18 +67,10 @@ pub(in crate::runtime::kernel) fn catalog_put(node: Node, ask: Vec<u8>) -> Answe
             .catalog_put(frame.encode())
             .await
             .map_err(refused)?;
-        let bundle = landed(
-            &node,
-            &mut blocks,
-            frame.body.id(),
-            frame.body.until(),
-            None,
-        )
-        .await?;
+        let bundle = landed(node, &mut blocks, frame.body.id(), frame.body.until(), None).await?;
         drop(blocks);
-        bundle_held(&mut bundles, bundle).await?;
-        Ok(methods::OpCatalogPut::encode_reply(&()))
-    })
+        bundle_held(&mut bundles, bundle).await
+    }
 }
 
 fn offered(app: noded::Offered) -> methods::catalog::Offered {

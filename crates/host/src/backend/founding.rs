@@ -1,30 +1,28 @@
 //! Founding a network from this app: the setup channel an unfounded node answers under its setup
-//! code, the services and routes a founder sets up once its account is made, and the model
-//! accounts its node keeps.
+//! code, the halo code a founder places on its node once its account is made, the routes and
+//! the model accounts that node holds.
 
 use std::sync::Arc;
 
+use abi::role::halo;
 use node_seal::SetupCode;
-use noded_client::wire::{
-    AccountsAnswer, AccountsAsk, CONSENT, ConsentAsk, ConsentKey, MODEL_ACCOUNTS, OnboardingAsk,
-    Sealed, SetupAnswer, SetupAsk, compute_service,
-};
+use noded_client::wire::{CONSENT, ConsentAsk, OnboardingAsk, SetupAnswer, SetupAsk};
 use noded_client::{Error, Signer};
 use serde_json::{Value, json};
 
 use harness::config::{Config, Pin};
 
 use super::onboarding::{Onboarding, Seeded};
+use super::sign_in::{self, Failed, Keyed, Made};
 use super::{RpcClient, rpc_client, seated_frame, seated_signer, views};
+use view_wire::methods::ModelTo;
 
 const MODELS_PAGE: u64 = 100;
 const VOTER: &str = "validator";
-const PROVIDER: &str = "compute";
-const ROUTER: &str = "compute-route";
-const RESOURCES: &str = "ducktape-industries/resources";
-const KIND: &str = "compute";
-const ROUTED: &str = "compute";
-const BUILDS: &str = "compute-builds";
+const COMPUTE: &str = "compute";
+const MODEL: &str = "model";
+const WORKSPACE: &str = "workspace";
+const RUNS_AT_ONCE: u32 = 1;
 const OWNERSHIP: &str = "ownership";
 const TEAM_POLICY: &str = "Team";
 const PAGE: u64 = 100;
@@ -37,13 +35,14 @@ const CAME_BACK: &str = "<!doctype html><meta charset=utf-8><title>Signed in</ti
 #[cfg(not(target_arch = "wasm32"))]
 const TURNED_AWAY: &str = "<!doctype html><meta charset=utf-8><title>Not signed in</title><p>The sign-in did not finish. Go back to ducktape and try again.</p>";
 
-/// A subscription a person signs in to in the browser.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Plan {
-    /// A Claude plan, served as `anthropic`.
-    Claude,
-    /// A ChatGPT plan, served as `openai`.
-    ChatGpt,
+/// A model account a node holds, as the model program lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModelAccount {
+    pub provider: String,
+    pub name: String,
+    pub base: String,
+    pub kind: String,
+    pub state: String,
 }
 
 pub fn code(text: &str) -> Result<SetupCode, String> {
@@ -137,16 +136,7 @@ pub async fn vote(
         return Ok(());
     }
     let account = agent(client, network, &identity, founder, VOTER).await?;
-    join_key(
-        client,
-        network,
-        &identity,
-        account,
-        node,
-        ConsentKey::Node,
-        "node",
-    )
-    .await
+    join_key(client, network, &identity, account, node, "node").await
 }
 
 async fn agent(
@@ -169,7 +159,6 @@ async fn join_key(
     identity: &str,
     account: u64,
     key: &[u8],
-    signer: ConsentKey,
     label: &str,
 ) -> Result<(), String> {
     let sentence = |refusal: abi::Refusal| refusal.sentence;
@@ -191,7 +180,6 @@ async fn join_key(
         account,
         generation,
         expires_at: u64::MAX,
-        key: signer,
     };
     let frame = seated_frame(client, network, CONSENT, abi::encode(&asked))
         .await
@@ -210,99 +198,258 @@ async fn join_key(
     sent(client, network, identity, add).await.map_err(sentence)
 }
 
-pub async fn compute(
+pub async fn place(
     client: &RpcClient,
     network: &str,
-    founder: u64,
     node: &[u8],
-    machine: &[u8],
-    builds: bool,
+    program: &str,
+    folder: Option<String>,
 ) -> Result<(), String> {
-    let sentence = |refusal: abi::Refusal| refusal.sentence;
-    let identity = client
-        .bound(abi::role::IDENTITY)
+    let signer = seated_signer(network).map_err(|refusal| refusal.message)?;
+    let listed = halo_asked(
+        client,
+        network,
+        &signer,
+        halo::Query::Node { key: node.to_vec() },
+    );
+    if !matches!(listed.await?, halo::Reply::Node(Some(_))) {
+        return Err(
+            "This node has not listed itself on the network yet. Try again once it has.".to_owned(),
+        );
+    }
+    let asked = halo::Query::Code {
+        program: program.to_owned(),
+    };
+    let code = match halo_asked(client, network, &signer, asked).await? {
+        halo::Reply::Code(Some(code)) => code,
+        halo::Reply::Code(None) => {
+            return Err(format!("This network keeps no halo code for {program}."));
+        }
+        other => return Err(format!("halo answered {other:?} for {program}'s code")),
+    };
+    if placed(client, network, &signer, node, program, &code).await? {
+        return Ok(());
+    }
+    let entry = blob::contract::Entry {
+        id: code.code,
+        kind: ::programs::CODE_KIND.to_owned(),
+        len: code.len,
+    };
+    crate::runtime::hold_codes(client.clone(), network.to_owned(), vec![entry]).await?;
+    let place = halo::Op::Place {
+        node: node.to_vec(),
+        program: program.to_owned(),
+        code: code.code,
+        grants: code.grants,
+        folder,
+    };
+    let target = client
+        .bound(abi::role::HALO)
         .await
         .map_err(|error| error.to_string())?;
-    let egress = client
-        .bound(abi::role::EGRESS)
+    submitted(client, network, &target, abi::encode(&place))
         .await
-        .map_err(|error| error.to_string())?;
-    let spec =
-        json!({"lapse": null, "meters": meters(), "notary": null, "slot": "one run", "walk": 100});
-    let kind = json!({"register_kind": {"name": KIND, "spec": spec}});
-    sent(client, network, RESOURCES, kind)
-        .await
-        .map_err(sentence)?;
-    let open = json!({"set_open": {"kind": KIND, "open": true}});
-    sent(client, network, RESOURCES, open)
-        .await
-        .map_err(sentence)?;
-    let provider = agent(client, network, &identity, founder, PROVIDER).await?;
-    let signer = ConsentKey::Machine;
-    join_key(
-        client, network, &identity, provider, machine, signer, "machine",
-    )
-    .await?;
-    let router = agent(client, network, &identity, founder, ROUTER).await?;
-    let script = json!({"calls": egress, "config": ""});
-    let scripted = json!({"set_script": {"account": router, "script": script}});
-    sent(client, network, &identity, scripted)
-        .await
-        .map_err(sentence)?;
-    serve(client, network, &compute_service(node), node).await?;
-    let routed = [Some(ROUTED), builds.then_some(BUILDS)];
-    for name in routed.into_iter().flatten() {
-        register(client, network, &egress, name).await?;
-        let labels = [json!({"is": ["runner", "landlock"]})];
-        let route =
-            json!({"account": router, "class": "", "kind": KIND, "labels": labels, "segment": 2});
-        let routing = json!({"route": {"service": name, "route": route}});
-        sent(client, network, &egress, routing)
-            .await
-            .map_err(sentence)?;
-    }
-    Ok(())
+        .map(|_| ())
+        .map_err(|refusal| refusal.sentence)
 }
 
-async fn register(
+async fn placed(
     client: &RpcClient,
     network: &str,
-    egress: &str,
-    service: &str,
-) -> Result<(), String> {
-    let register = json!({"register": {"service": service}});
-    match sent(client, network, egress, register).await {
-        Ok(()) => Ok(()),
-        Err(refusal) if refusal.reason == abi::reason::ALREADY_EXISTS => Ok(()),
-        Err(refusal) => Err(refusal.sentence),
-    }
-}
-
-fn meters() -> Value {
-    let meter = |name: &str, unit: &str| json!({"checked_by": null, "name": name, "reported_by": "provider", "unit": unit});
-    json!([
-        meter("wall_ms", "ms"),
-        meter("cpu_ms", "ms"),
-        meter("memory_peak", "byte"),
-        meter("disk_written", "byte"),
-        meter("cache_compiled", "unit"),
-    ])
-}
-
-pub async fn serve(
-    client: &RpcClient,
-    network: &str,
-    service: &str,
+    signer: &dyn Signer,
     node: &[u8],
-) -> Result<(), String> {
-    let egress = client
-        .bound(abi::role::EGRESS)
+    program: &str,
+    code: &halo::Code,
+) -> Result<bool, String> {
+    let mut after = None;
+    loop {
+        let asked = halo::Query::Placements {
+            node: node.to_vec(),
+            after,
+            limit: Some(halo::MAX_PAGE),
+        };
+        let (placements, next) = match halo_asked(client, network, signer, asked).await? {
+            halo::Reply::Placements {
+                placements, next, ..
+            } => (placements, next),
+            other => return Err(format!("halo answered {other:?} for the node's placements")),
+        };
+        let same = |placement: &halo::Placement| {
+            placement.program == program && placement.code == code.code
+        };
+        if placements.iter().any(same) {
+            return Ok(true);
+        }
+        match next {
+            Some(next) => after = Some(next),
+            None => return Ok(false),
+        }
+    }
+}
+
+async fn halo_asked(
+    client: &RpcClient,
+    network: &str,
+    signer: &dyn Signer,
+    asked: halo::Query,
+) -> Result<halo::Reply, String> {
+    let answer = client
+        .role_query(
+            noded_client::wire::Layer::Preconfirmed,
+            signer,
+            network.as_bytes(),
+            abi::role::HALO,
+            abi::encode(&asked),
+        )
         .await
-        .map_err(|error| error.to_string())?;
-    register(client, network, &egress, service).await?;
-    let nodes = vec![hex(node)];
-    let assign = json!({"assign": {"service": service, "nodes": nodes}});
-    sent(client, network, &egress, assign)
+        .map_err(|asked| match asked {
+            noded_client::Asked::Unsigned(refusal) => refusal.0,
+            noded_client::Asked::Node(error) => error.to_string(),
+        })?;
+    abi::decode(&answer).map_err(|refusal| refusal.sentence)
+}
+
+pub async fn offer_compute(
+    client: &RpcClient,
+    network: &str,
+    node: &[u8],
+    read: &[String],
+) -> Result<(), String> {
+    let offer = json!({
+        "labels": [],
+        "reserved": false,
+        "capacity": RUNS_AT_ONCE,
+        "read": read,
+        "toolchains": [],
+        "connect": null,
+        "cache_bound": null,
+    });
+    let offered = json!({"offer": {"node": hex(node), "offer": offer}});
+    sent(client, network, COMPUTE, offered)
+        .await
+        .map_err(|refusal| refusal.sentence)
+}
+
+pub async fn allow(
+    client: &RpcClient,
+    network: &str,
+    node: &[u8],
+    agents: &[u64],
+) -> Result<(), String> {
+    let allowed = json!({"allow": {"node": hex(node), "agents": agents}});
+    sent(client, network, WORKSPACE, allowed)
+        .await
+        .map_err(|refusal| refusal.sentence)
+}
+
+pub fn tools_on(text: &str, node: &[u8]) -> String {
+    let named = format!("[[step]]\nworkspace = \"{}\"", hex(node));
+    text.replace("[[step]]", &named)
+}
+
+pub async fn model_accounts(
+    client: &RpcClient,
+    network: &str,
+    after: Option<Value>,
+) -> Result<(Vec<ModelAccount>, Option<Value>), String> {
+    let page = json!({"after": after, "limit": MODELS_PAGE});
+    let reply = queried(client, network, MODEL, json!({"accounts": {"page": page}}))
+        .await
+        .map_err(|refusal| refusal.sentence)?;
+    let rows = reply.pointer("/accounts/items").and_then(Value::as_array);
+    let next = reply
+        .pointer("/accounts/next")
+        .filter(|next| !next.is_null())
+        .cloned();
+    let held = |row: &Value| {
+        let account = row.get("account")?;
+        let word = |field: &str| Some(account.get(field)?.as_str()?.to_owned());
+        let state = match account.get("state")? {
+            Value::String(state) => state.clone(),
+            Value::Object(said) => said
+                .iter()
+                .map(|(state, why)| format!("{state}: {}", why.as_str().unwrap_or_default()))
+                .collect(),
+            _ => return None,
+        };
+        Some(ModelAccount {
+            provider: word("provider")?,
+            name: word("name")?,
+            base: word("base")?,
+            kind: word("kind")?,
+            state,
+        })
+    };
+    Ok((rows.into_iter().flatten().filter_map(held).collect(), next))
+}
+
+pub async fn add_model(
+    client: &RpcClient,
+    network: &str,
+    (provider, name): (&str, &str),
+    made: Made,
+) -> Result<(), String> {
+    let kind = match made.kind {
+        model::Kind::None => "none",
+        model::Kind::Key => "key",
+        model::Kind::Grant => "grant",
+    };
+    let add = json!({"add": {
+        "node": hex(&made.node),
+        "provider": provider,
+        "name": name,
+        "base": made.base,
+        "kind": kind,
+        "sealed": hex(&made.sealed),
+    }});
+    sent(client, network, MODEL, add)
+        .await
+        .map_err(|refusal| refusal.sentence)
+}
+
+pub async fn signed_in(
+    client: &RpcClient,
+    network: &str,
+    login: &str,
+    pasted: &str,
+    to: ModelTo,
+) -> Result<(), String> {
+    let signer = seated_signer(network).map_err(|refusal| refusal.message)?;
+    let (provider, name) = (to.provider.clone(), to.name.clone());
+    let made = sign_in::finish(client, network, &signer, login, pasted, to)
+        .await
+        .map_err(said)?;
+    add_model(client, network, (&provider, &name), made).await
+}
+
+pub async fn keyed(
+    client: &RpcClient,
+    network: &str,
+    keyed: Keyed,
+    to: ModelTo,
+) -> Result<(), String> {
+    let signer = seated_signer(network).map_err(|refusal| refusal.message)?;
+    let (provider, name) = (to.provider.clone(), to.name.clone());
+    let made = sign_in::key(client, network, &signer, keyed, to)
+        .await
+        .map_err(said)?;
+    add_model(client, network, (&provider, &name), made).await
+}
+
+pub fn said(failed: Failed) -> String {
+    match failed {
+        Failed::Asked(sentence) | Failed::Unreached(sentence) => sentence,
+    }
+}
+
+pub async fn remove_model(
+    client: &RpcClient,
+    network: &str,
+    provider: &str,
+    name: &str,
+) -> Result<(), String> {
+    let remove = json!({"remove": {"provider": provider, "name": name}});
+    sent(client, network, MODEL, remove)
         .await
         .map_err(|refusal| refusal.sentence)
 }
@@ -551,7 +698,7 @@ pub fn team_files(
     onboarding: &Onboarding,
     members: &[Member],
     (provider, model): (&str, &str),
-    local: bool,
+    workspace: Option<&[u8]>,
 ) -> Vec<(String, Vec<u8>)> {
     let mut wanted = Vec::new();
     for Member { name, .. } in members {
@@ -564,9 +711,9 @@ pub fn team_files(
         };
         let configuration = configuration(onboarding, seeded, provider, model);
         wanted.push((configuration_path(name), configuration.into_bytes()));
-        if local {
+        if let Some(node) = workspace {
             for (tool, text) in &onboarding.tools {
-                wanted.push((tool_path(name, tool), text.as_bytes().to_vec()));
+                wanted.push((tool_path(name, tool), tools_on(text, node).into_bytes()));
             }
         }
     }
@@ -868,6 +1015,16 @@ pub(crate) async fn applied(
     let payload = interface
         .encode_op(&op)
         .map_err(|fault| unsent(format!("{program} takes no such op: {fault}")))?;
+    submitted(client, network, program, payload).await
+}
+
+async fn submitted(
+    client: &RpcClient,
+    network: &str,
+    program: &str,
+    payload: Vec<u8>,
+) -> Result<Vec<u8>, abi::Refusal> {
+    let unsent = |sentence: String| abi::Refusal::new(abi::reason::INVALID_INPUT, sentence);
     let frame = seated_frame(client, network, program, payload)
         .await
         .map_err(|refusal| unsent(refusal.message))?;
@@ -949,28 +1106,6 @@ pub async fn came_back(_url: &str) -> Option<String> {
     None
 }
 
-pub async fn accounts(
-    client: &RpcClient,
-    network: &str,
-    ask: AccountsAsk,
-) -> Result<AccountsAnswer, String> {
-    let frame = seated_frame(client, network, MODEL_ACCOUNTS, abi::encode(&ask))
-        .await
-        .map_err(|refusal| refusal.message)?;
-    client
-        .model_accounts(frame.encode())
-        .await
-        .map_err(|error| error.to_string())
-}
-
-pub(super) fn seeds() -> delivery::Seeds {
-    delivery::Seeds {
-        ephemeral: rand::random(),
-        file_key: rand::random(),
-        nonce: rand::random(),
-    }
-}
-
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
@@ -980,54 +1115,6 @@ fn unhex(text: &str) -> Option<Vec<u8>> {
     pairs
         .map(|at| u8::from_str_radix(text.get(at..at + 2)?, 16).ok())
         .collect()
-}
-
-pub fn sealed(recipient: [u8; 32], secret: &str) -> Result<Sealed, String> {
-    let file = delivery::seal(recipient, &seeds(), secret.as_bytes());
-    let file = file.map_err(|refused| refused.to_string())?;
-    Ok(Sealed {
-        to: recipient,
-        file,
-    })
-}
-
-pub fn login_facts(plan: Plan, name: &str) -> String {
-    let facts = match plan {
-        Plan::Claude => json!({
-            "name": name,
-            "service": "anthropic",
-            "base": "https://api.anthropic.com",
-            "header": "authorization",
-            "prefix": "Bearer ",
-            "headers": [["anthropic-beta", "oauth-2025-04-20"]],
-            "authorize_url": "https://claude.ai/oauth/authorize",
-            "token_url": "https://platform.claude.com/v1/oauth/token",
-            "client_id": "9d1c250a-e61b-44d9-88ed-5944d1962f5e",
-            "scopes": ["user:profile", "user:inference"],
-            "redirect_uri": "http://localhost:0/callback",
-            "form": false,
-        }),
-        Plan::ChatGpt => json!({
-            "name": name,
-            "service": "openai",
-            "base": "https://chatgpt.com/backend-api/codex",
-            "header": "authorization",
-            "prefix": "Bearer ",
-            "claims": [["chatgpt-account-id", "/https:~1~1api.openai.com~1auth/chatgpt_account_id"]],
-            "authorize_url": "https://auth.openai.com/oauth/authorize",
-            "token_url": "https://auth.openai.com/oauth/token",
-            "client_id": "app_EMoamEEZ73f0CkXaXp7hrann",
-            "scopes": ["openid", "profile", "email", "offline_access"],
-            "redirect_uri": "http://localhost:1455/auth/callback",
-            "form": true,
-            "params": [
-                ["id_token_add_organizations", "true"],
-                ["codex_cli_simplified_flow", "true"],
-                ["originator", "codex_cli_rs"],
-            ],
-        }),
-    };
-    facts.to_string()
 }
 
 #[cfg(test)]
@@ -1061,7 +1148,7 @@ mod tests {
             member("stranger", 30, 20),
         ];
         let model = ("anthropic", "claude-opus-5");
-        let away = team_files(&onboarding, &members, model, false);
+        let away = team_files(&onboarding, &members, model, None);
         let paths: Vec<&str> = away.iter().map(|(path, _)| path.as_str()).collect();
         assert_eq!(
             paths,
@@ -1078,7 +1165,7 @@ mod tests {
         assert_eq!(pin.provider.as_deref(), Some("anthropic"));
         let (tech, _) = Config::parse_pinned(&away[1].1).unwrap();
         assert!(tech.listen.is_empty());
-        let here = team_files(&onboarding, &members, model, true);
+        let here = team_files(&onboarding, &members, model, Some(&[7; 32]));
         assert_eq!(here.len(), 2 * (1 + onboarding.tools.len()));
         assert!(
             here.iter()
@@ -1187,22 +1274,13 @@ mod tests {
     }
 
     #[test]
-    fn a_secret_sealed_for_the_node_opens_only_with_its_one_time_key() {
-        let asked = delivery::Pending::from_seed([7; 32]);
-        let sealed = sealed(asked.recipient(), "sk-ant-secret").unwrap();
-        assert_eq!(sealed.to, asked.recipient());
-        let stranger = delivery::Pending::from_seed([8; 32]);
-        assert!(stranger.accept(&sealed.file).is_err());
-        assert_eq!(asked.accept(&sealed.file).unwrap(), b"sk-ant-secret");
-    }
-
-    #[test]
-    fn each_plan_names_its_service_and_the_account_name_given() {
-        for (plan, service) in [(Plan::Claude, "anthropic"), (Plan::ChatGpt, "openai")] {
-            let facts: Value = serde_json::from_str(&login_facts(plan, "mine")).unwrap();
-            assert_eq!(facts["name"], "mine");
-            assert_eq!(facts["service"], service);
-        }
+    fn each_tool_step_names_the_node_its_workspace_runs_on() {
+        let text = "name = \"read\"\n\n[[step]]\ntool = \"read\"\n";
+        let on = tools_on(text, &[0x0a, 0xff]);
+        assert_eq!(
+            on,
+            "name = \"read\"\n\n[[step]]\nworkspace = \"0aff\"\ntool = \"read\"\n"
+        );
     }
 
     #[test]

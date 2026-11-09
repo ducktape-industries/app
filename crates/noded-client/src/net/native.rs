@@ -30,10 +30,9 @@ impl Net {
         Ok(Answer(self.0.post(url).body(body).send().await?))
     }
 
-    pub(crate) async fn post_form(&self, url: &str, form: String) -> Result<Answer> {
-        let request = self.0.post(url);
-        let request = request.header("content-type", "application/x-www-form-urlencoded");
-        Ok(Answer(request.body(form).send().await?))
+    pub(crate) async fn post_text(&self, url: &str, kind: &str, text: String) -> Result<Answer> {
+        let request = self.0.post(url).header("content-type", kind);
+        Ok(Answer(request.body(text).send().await?))
     }
 
     pub(crate) async fn post_stream(

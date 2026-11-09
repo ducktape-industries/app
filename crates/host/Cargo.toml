@@ -110,20 +110,21 @@ sha2.workspace = true
 identity.workspace = true
 # feature `passkey` only: a passkey's answer read and checked, and the frame it signs
 # (`backend/passkey.rs`)
-keyscheme = { git = "duck://duckpond-725bcad1/forge/core", rev = "eb9af7072a051320626cd09f1462359231d8b514", package = "keyscheme", optional = true }
+keyscheme = { git = "duck://duckpond-725bcad1/forge/core", rev = "7ae424f353f7681089a196a6d650ccb0e915198e", package = "keyscheme", optional = true }
 # feature `recovery` only: the words, and the key they hold signing the frame that joins
 keystore = { workspace = true, optional = true }
 commonware-cryptography = { workspace = true, optional = true }
 commonware-codec = { workspace = true, optional = true }
 # feature `light` only
-light = { git = "duck://duckpond-725bcad1/forge/core", rev = "eb9af7072a051320626cd09f1462359231d8b514", package = "light", optional = true }
+light = { git = "duck://duckpond-725bcad1/forge/core", rev = "7ae424f353f7681089a196a6d650ccb0e915198e", package = "light", optional = true }
 base64.workspace = true
 # The roster's full query surface: its programs and its view-only entries.
 blob.workspace = true
 # a notifier's answers and turn (`view_wire::notifier`); the tests' borsh too
 borsh.workspace = true
-programs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "e0654765156894001d3d7df4818e5593d6ce64a9", package = "programs" }
-chat = { git = "duck://duckpond-725bcad1/forge/programs", rev = "e0654765156894001d3d7df4818e5593d6ce64a9", package = "chat" }
+programs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "6ca3643ae09e131ddef23a29debfd53392a7fc66", package = "programs" }
+chat = { git = "duck://duckpond-725bcad1/forge/programs", rev = "6ca3643ae09e131ddef23a29debfd53392a7fc66", package = "chat" }
+model = { git = "duck://duckpond-725bcad1/forge/programs", rev = "6ca3643ae09e131ddef23a29debfd53392a7fc66", package = "halo-extension-model-contract" }
 rand.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -137,6 +138,8 @@ tokio = { version = "1", features = ["io-util", "macros", "rt", "sync", "time"] 
 live-wire.workspace = true
 # the node address's host, which the QUIC dial resolves: reqwest's own parser, already in the graph
 url = "2"
+# `link.read`'s http(s) links, fetched from this machine (`runtime/kernel/node/link.rs`): the node client's own, already in the graph
+reqwest = { workspace = true, features = ["stream"] }
 tracing.workspace = true
 tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt", "std"] }
 view-wire = { workspace = true, features = ["manifest"] }
@@ -168,16 +171,14 @@ noded-client = { path = "../noded-client" }
 ed25519-dalek = "2.2"
 node-seal = { git = "duck://duckpond-725bcad1/forge/core", rev = "cfac359431d61ee30961191968fa73af2880a454", package = "node-seal" }
 # a secret on its way to a node: an age file sealed to the one-time recipient the node hands out
-delivery = { git = "duck://duckpond-725bcad1/forge/core", rev = "cfac359431d61ee30961191968fa73af2880a454", package = "delivery" }
+delivery = { git = "duck://duckpond-725bcad1/forge/core", rev = "7ae424f353f7681089a196a6d650ccb0e915198e", package = "delivery" }
 borsh-json.workspace = true
 rt = { package = "ducktape-rt", path = "../rt" }
 view-runner = { path = "../view-runner" }
 # an artifact's file read and followed (`runtime/kernel/node/artifact.rs`): the files program's own query and reply
-files = { git = "duck://duckpond-725bcad1/forge/programs", rev = "e0654765156894001d3d7df4818e5593d6ce64a9", package = "files" }
-# a model account's service as egress keeps it (`runtime/kernel/node/accounts.rs`): its query and reply
-egress = { git = "duck://duckpond-725bcad1/forge/programs", rev = "e0654765156894001d3d7df4818e5593d6ce64a9", package = "egress" }
+files = { git = "duck://duckpond-725bcad1/forge/programs", rev = "6ca3643ae09e131ddef23a29debfd53392a7fc66", package = "files" }
 # the team Start sets up (`backend/founding.rs` `configure_team`): its members, their tools and configuration text
-harness = { git = "duck://duckpond-725bcad1/forge/programs", rev = "e0654765156894001d3d7df4818e5593d6ce64a9", package = "harness" }
+harness = { git = "duck://duckpond-725bcad1/forge/programs", rev = "6ca3643ae09e131ddef23a29debfd53392a7fc66", package = "harness" }
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 # feature `call` only: a view's voice call (`runtime/kernel/voice.rs`, in a browser `voice_page.rs`)
 ducktape-voice-call = { path = "../voice-call", optional = true }
@@ -214,11 +215,11 @@ tokio = { version = "1", features = ["net", "test-util"] }
 # `backend/live/client.rs`'s test node: a self-signed certificate of an ed25519 key, as halo makes its own
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
 # the live tests' node: its key's verifier, as the handshake pins it
-keyscheme = { git = "duck://duckpond-725bcad1/forge/core", rev = "eb9af7072a051320626cd09f1462359231d8b514", package = "keyscheme", features = ["testkit"] }
+keyscheme = { git = "duck://duckpond-725bcad1/forge/core", rev = "7ae424f353f7681089a196a6d650ccb0e915198e", package = "keyscheme", features = ["testkit"] }
 # the passkey tests' keys and signatures
 p256 = "0.13"
 # the consent card's words for a validators' vote
-valset = { git = "duck://duckpond-725bcad1/forge/programs", rev = "e0654765156894001d3d7df4818e5593d6ce64a9", package = "valset" }
+valset = { git = "duck://duckpond-725bcad1/forge/programs", rev = "6ca3643ae09e131ddef23a29debfd53392a7fc66", package = "valset" }
 # the tests' keys: commonware's ed25519, through noded-client's impl
 commonware-cryptography.workspace = true
 commonware-codec.workspace = true
@@ -231,7 +232,7 @@ gpui-kit = { version = "=0.8.1", features = ["test-support"] }
 ducktape-a11y-platform = { path = "../a11y-platform", features = ["test-support"] }
 # a fake node's changes socket (`runtime/kernel/node/tests.rs`)
 tokio-tungstenite.workspace = true
-blobs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "e0654765156894001d3d7df4818e5593d6ce64a9", package = "blobs" }
+blobs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "6ca3643ae09e131ddef23a29debfd53392a7fc66", package = "blobs" }
 
 # a browser login's way back to this computer (`backend/founding.rs` `came_back`)
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

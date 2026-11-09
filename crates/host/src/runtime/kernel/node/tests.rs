@@ -2533,39 +2533,3 @@ fn a_view_that_takes_nothing_while_two_blocks_come_gets_one_reread_and_the_newes
         "one re-read and the newest answer"
     );
 }
-
-#[test]
-fn an_egress_link_reads_as_its_service_and_path_on_this_network_only() {
-    let here = "testnet#0a1b2c3d";
-    let link = |program: &str, tail: &[&str]| ducklink::mint(here, program, tail).unwrap();
-    let photo = link("egress", &["photos", "trip", "a b.png"]);
-    assert_eq!(
-        egress_target(Some("egress"), here, &photo).unwrap(),
-        ("photos".to_owned(), "/trip/a%20b.png".to_owned())
-    );
-    let root = link("egress", &["photos"]);
-    assert_eq!(egress_target(Some("egress"), here, &root).unwrap().1, "/");
-    let room = link("chat", &["room"]);
-    assert!(egress_target(Some("egress"), here, &room).is_err());
-    assert!(egress_target(Some("egress"), "elsewhere#0a1b2c3d", &photo).is_err());
-    assert!(egress_target(None, here, &photo).is_err());
-    assert!(egress_target(Some("egress"), here, "https://example.com/a.png").is_err());
-}
-
-#[test]
-fn a_link_is_read_against_the_chain_its_network_is_on_not_the_networks_name() {
-    let network = crate::runtime::roster::Network::new(false);
-    {
-        let mut connection = network.connection.lock().expect("views rpc");
-        connection.network = "testnet".into();
-        connection.chain = "testnet#0a1b2c3d".into();
-    }
-    let on = crate::runtime::roster::On::of(&network);
-    let photo = ducklink::mint("testnet#0a1b2c3d", "egress", &["photos", "a.png"]).unwrap();
-    let chain = on.chain().unwrap_or_default();
-    assert_eq!(
-        egress_target(Some("egress"), &chain, &photo).unwrap(),
-        ("photos".to_owned(), "/a.png".to_owned())
-    );
-    assert!(egress_target(Some("egress"), "testnet", &photo).is_err());
-}

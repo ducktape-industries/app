@@ -22,7 +22,6 @@ pub mod traffic;
 pub const NODE_CONTRACT: u32 = 13;
 pub const FRAME_NAMESPACE: &[u8] = b"ducktape:frame";
 pub const QUERY_NAMESPACE: &[u8] = b"ducktape:query";
-pub const EGRESS_READ_NAMESPACE: &[u8] = b"ducktape:egress-read";
 pub const READ_NAMESPACE: &[u8] = b"ducktape:read";
 pub const READ_PARAM: &str = "read";
 
@@ -31,9 +30,6 @@ pub mod route {
     pub const CAPABILITIES: &str = "/v1/capabilities";
     pub const SUBMIT: &str = "/v1/submit";
     pub const QUERY: &str = "/v1/query";
-    /// An off-chain read of a shared egress service: a frame signed under
-    /// [`super::EGRESS_READ_NAMESPACE`], answered [`super::Fetched`].
-    pub const EGRESS_READ: &str = "/v1/egress/read";
     pub const BLOB_GET: &str = "/v1/blob/get";
     /// A blob upload: a signed blobs-role `Put` and the bytes it names.
     pub const BLOB_PUT: &str = "/v1/blob/put";
@@ -60,36 +56,15 @@ pub mod route {
     pub const BLOBS_RANGES: &str = "/v1/blobs/ranges";
     pub const WATCH: &str = "/v1/watch";
     pub const SETUP: &str = "/v1/setup";
-    pub const MODEL_ACCOUNTS: &str = "/v1/model/accounts";
     pub const CATALOG: &str = "/v1/catalog";
     pub const CATALOG_PUT: &str = "/v1/catalog/put";
     pub const CONSENT: &str = "/v1/consent";
-}
-
-/// What an off-chain egress read asks of a shared service: the GET's path and a byte range.
-#[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
-pub struct ReadAsk {
-    pub path: String,
-    pub offset: u64,
-    pub limit: u64,
-}
-
-/// A shared service's answer to a read: the bytes from the asked offset and where the next read starts.
-#[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
-pub struct Fetched {
-    pub status: u16,
-    pub content_type: Option<String>,
-    pub total: Option<u64>,
-    pub body: Vec<u8>,
-    pub next: Option<u64>,
 }
 
 /// The kernel's table of recent blocks (`host::RECENT`): every block
 /// writes it, so its changes (`/v1/changes/$recent`) come once a block.
 pub const RECENT: &str = "$recent";
 
-/// The target a model accounts ask is signed for.
-pub const MODEL_ACCOUNTS: &str = "$model-accounts";
 pub const CONSENT: &str = "$consent";
 
 /// The network an unfounded node is asked to found.
@@ -99,7 +74,6 @@ pub struct Found {
     pub time: u64,
     pub founder: Vec<u8>,
     pub halo: String,
-    pub services: Vec<String>,
     pub picked: Vec<String>,
 }
 
@@ -108,20 +82,6 @@ pub struct ConsentAsk {
     pub account: u64,
     pub generation: u64,
     pub expires_at: u64,
-    pub key: ConsentKey,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
-pub enum ConsentKey {
-    Node,
-    Machine,
-}
-
-pub fn compute_service(node: &[u8]) -> String {
-    format!(
-        "compute-{}",
-        crate::hex::hex_encode(node.get(..4).unwrap_or(node))
-    )
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
@@ -159,11 +119,11 @@ pub struct Offered {
 }
 
 /// The network an unset node is asked to join as a halo node: the node it reads the chain from,
-/// and the key of the account that keeps its model accounts.
+/// and the account that owns it.
 #[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 pub struct Join {
     pub node: String,
-    pub operator: Vec<u8>,
+    pub owner: abi::role::identity::AccountNumber,
 }
 
 /// A page of the onboarding the release channel's newest programs pack carries, after a path.
@@ -194,7 +154,6 @@ pub enum SetupAsk {
     Facts,
     /// Found the network.
     Found(Found),
-    Accounts(AccountsAsk),
     /// Join a network that runs already, as its halo node.
     Join(Join),
     Catalog,
@@ -213,11 +172,11 @@ pub enum SetupAnswer {
     /// Founded: the node runs the network now.
     Founded {
         node: Vec<u8>,
-        machine: Option<Vec<u8>>,
+        halo: Vec<u8>,
+        read: Vec<String>,
     },
     /// Not founded, and why.
     Refused(String),
-    Accounts(AccountsAnswer),
     /// Joined: the node serves the network's egress as a halo node now.
     Joined {
         node: Vec<u8>,
@@ -231,120 +190,6 @@ pub enum SetupAnswer {
 pub struct Sealed {
     pub to: [u8; 32],
     pub file: Vec<u8>,
-}
-
-/// An ask on the model accounts a node serves.
-#[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
-pub enum AccountsAsk {
-    /// A page of the accounts, after a name.
-    List {
-        after: Option<String>,
-        limit: Option<u32>,
-    },
-    /// An account a key opens.
-    AddKey {
-        name: String,
-        service: String,
-        base: String,
-        header: String,
-        key: Sealed,
-        headers: Vec<(String, String)>,
-    },
-    /// A browser login begun from the provider's facts.
-    BeginLogin {
-        facts: String,
-    },
-    /// A login finished with what the sign-in page showed.
-    FinishLogin {
-        login: String,
-        pasted: Sealed,
-    },
-    /// An account removed.
-    Remove {
-        name: String,
-    },
-    Caught {
-        login: String,
-    },
-    LocalTools {
-        service: String,
-        dir: Option<String>,
-        manager: u64,
-        agents: Vec<u64>,
-    },
-    /// A one-time recipient to seal one secret to.
-    Recipient,
-    Held {
-        after: Option<String>,
-        limit: Option<u32>,
-    },
-    MembersAdd {
-        add: bool,
-    },
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, BorshSerialize, BorshDeserialize)]
-pub enum Asker {
-    Operator,
-    Member(u64),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
-pub struct HeldAccount {
-    pub name: String,
-    pub service: String,
-    pub base: String,
-    pub kind: String,
-    pub owner: Option<u64>,
-    pub needs_login: bool,
-}
-
-/// A model account as a list names it.
-#[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
-pub struct ListedAccount {
-    pub name: String,
-    pub service: String,
-    pub base: String,
-    pub kind: String,
-}
-
-/// What the model accounts endpoint answers.
-#[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
-pub enum AccountsAnswer {
-    /// A page of accounts.
-    Accounts {
-        accounts: Vec<ListedAccount>,
-        next: Option<String>,
-    },
-    /// A login begun: the page to sign in at.
-    Begun {
-        login: String,
-        url: String,
-    },
-    /// An account added.
-    Added {
-        name: String,
-    },
-    /// An account removed.
-    Removed {
-        name: String,
-    },
-    LocalTools {
-        service: Option<String>,
-    },
-    /// The one-time recipient the node waits on for one secret.
-    Recipient {
-        recipient: [u8; 32],
-    },
-    Held {
-        accounts: Vec<HeldAccount>,
-        next: Option<String>,
-        asker: Asker,
-        members_add: bool,
-    },
-    MembersAdd {
-        add: bool,
-    },
 }
 
 /// `host::Layer`: which state a read sees.
@@ -471,25 +316,6 @@ impl Frame {
             anchor,
             None,
             target,
-            payload,
-        )
-        .await
-    }
-
-    pub async fn egress_read(
-        signer: &dyn Signer,
-        network: &[u8],
-        anchor: Tip,
-        service: &str,
-        payload: Vec<u8>,
-    ) -> Result<Frame, SignError> {
-        Frame::signed(
-            EGRESS_READ_NAMESPACE,
-            signer,
-            network,
-            anchor,
-            None,
-            service,
             payload,
         )
         .await

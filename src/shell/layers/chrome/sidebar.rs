@@ -744,7 +744,7 @@ mod tests {
             row("chat", "Chat"),
             grouped("valset", "Nodes"),
             row("files", "Files"),
-            grouped("resources", "Compute"),
+            grouped("compute", "Compute"),
             grouped("explorer", "Explorer"),
         ];
         let open = [window("valset", 1, None), window("chat", 2, None)];
@@ -754,7 +754,7 @@ mod tests {
                 (0, "Chat", Row::Program("chat")),
                 (3, "Monitor", Row::Group("Monitor")),
                 (4, "Nodes", Row::Program("valset")),
-                (4, "Compute", Row::Program("resources")),
+                (4, "Compute", Row::Program("compute")),
                 (4, "Explorer", Row::Program("explorer")),
                 (0, "Files", Row::Program("files")),
             ]

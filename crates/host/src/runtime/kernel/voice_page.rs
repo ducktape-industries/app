@@ -1,4 +1,4 @@
-//! `voice.open`, `voice.answer`, `voice.send` and `voice.mute` in a browser: a view's call on the
+//! `voice.*` (open, answer, seal, accept, send, mute) in a browser: a view's call on the
 //! page's own WebRTC (`ducktape_voice_call`'s web call), its microphone and speaker the page's. The
 //! call lives in `voice.open`'s task, the view holding what it is asked; dropping it hangs up.
 use std::collections::HashMap;
@@ -12,6 +12,12 @@ use super::*;
 
 enum Command {
     Answer(String, oneshot::Sender<Result<(), Refused>>),
+    Seal(
+        Vec<u8>,
+        String,
+        oneshot::Sender<Result<methods::VoiceSealed, String>>,
+    ),
+    Accept(Vec<u8>, oneshot::Sender<Result<(), Refused>>),
     Send(String, oneshot::Sender<Result<(), Refused>>),
     Mute(bool),
 }
@@ -51,14 +57,16 @@ pub(super) fn open(view: &mut View, id: u64, payload: &[u8]) {
                 return items.end(Ok(methods::encode(&closed)));
             }
         };
-        let offered = match call.offer().await {
-            Ok(sdp) => methods::VoiceItem::Offer { sdp },
+        let offer = match call.offer().await {
+            Ok(sdp) => sdp,
             Err(reason) => {
                 call.hang_up();
                 let closed = methods::VoiceItem::Closed { reason };
                 return items.end(Ok(methods::encode(&closed)));
             }
         };
+        let offered = methods::VoiceItem::Offer { sdp: offer.clone() };
+        let mut pending = None;
         if !items.send(Ok(methods::encode(&offered))).await {
             return call.hang_up();
         }
@@ -70,6 +78,26 @@ pub(super) fn open(view: &mut View, id: u64, payload: &[u8]) {
             let item = match event {
                 Event::Asked(Command::Answer(sdp, reply)) => {
                     let _ = reply.send(call.answer(sdp).await);
+                    continue;
+                }
+                Event::Asked(Command::Seal(node, program, reply)) => {
+                    let sealed = super::voice_seal::sealed(&node, &program, &offer);
+                    let _ = reply.send(sealed.map(|(sealed, held)| {
+                        let to = held.recipient().to_vec();
+                        pending = Some(held);
+                        methods::VoiceSealed { offer: sealed, to }
+                    }));
+                    continue;
+                }
+                Event::Asked(Command::Accept(sealed, reply)) => {
+                    let opened = match pending.take() {
+                        Some(held) => super::voice_seal::opened(held, &sealed),
+                        None => Err("this call's offer was not sealed".to_owned()),
+                    };
+                    let _ = match opened {
+                        Ok(sdp) => reply.send(call.answer(sdp).await),
+                        Err(why) => reply.send(Err(Refused::Malformed(why.into()))),
+                    };
                     continue;
                 }
                 Event::Asked(Command::Send(text, reply)) => {
@@ -104,6 +132,40 @@ pub(super) fn answer(view: &mut View, id: u64, payload: &[u8]) {
         Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
     };
     asked(view, id, ask.call, |reply| Command::Answer(ask.sdp, reply));
+}
+
+pub(super) fn seal(view: &mut View, id: u64, payload: &[u8]) {
+    let ask = match methods::decode::<methods::VoiceSeal>(payload) {
+        Ok(ask) => ask,
+        Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
+    };
+    let (reply, answered) = oneshot::channel();
+    let call = ask.call;
+    let command = Command::Seal(ask.node, ask.program, reply);
+    let handed = view
+        .voice_calls
+        .live(call)
+        .is_some_and(|asks| asks.unbounded_send(command).is_ok());
+    if !handed {
+        return no_call(view, id, call);
+    }
+    spawn_reply(view, id, async move {
+        match answered.await {
+            Ok(Ok(sealed)) => Ok(methods::encode(&sealed)),
+            Ok(Err(why)) => Err(malformed(why)),
+            Err(_) => Err(host_fault("the call has ended")),
+        }
+    });
+}
+
+pub(super) fn accept(view: &mut View, id: u64, payload: &[u8]) {
+    let ask = match methods::decode::<methods::VoiceAccept>(payload) {
+        Ok(ask) => ask,
+        Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
+    };
+    asked(view, id, ask.call, |reply| {
+        Command::Accept(ask.sealed, reply)
+    });
 }
 
 pub(super) fn send(view: &mut View, id: u64, payload: &[u8]) {

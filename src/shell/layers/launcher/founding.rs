@@ -252,29 +252,6 @@ impl LauncherLayer {
             ),
             &ink,
         );
-        let mut models = self.account_rows(state, false, &ink);
-        models.push(self.signs(state, 3, &ink));
-        models.extend(self.signing(state, window, cx, &ink));
-        models.push(
-            note(
-                "found-models-caption",
-                "Your browser opens the provider's sign-in and comes back here by itself. The token goes to this node sealed to its key; this device never keeps it. Add more later under Models.",
-                ink.muted,
-            )
-            .into_any_element(),
-        );
-        let services = field(
-            "found-models-label",
-            "Models",
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(8.))
-                .children(models)
-                .into_any_element(),
-            None,
-            &ink,
-        );
         let other = state.halo_picked.is_none().then(|| {
             let other = Typed {
                 key: "found-halo-other",
@@ -311,7 +288,6 @@ impl LauncherLayer {
             Some(self.refusable_field(&fields.network_name, named, name_refused, window, cx, &ink)),
             Some(halo.into_any_element()),
             other,
-            Some(services.into_any_element()),
             Some(
                 lead(
                     "found-founder",
@@ -394,8 +370,10 @@ impl LauncherLayer {
     fn account_rows(&self, state: &FoundingState, removable: bool, ink: &Ink) -> Vec<AnyElement> {
         let danger = ink.danger;
         let rows = state.accounts.iter().map(|account| {
-            let name = account.name.clone();
-            let remove = self.on_founding(move |founding, cx| founding.remove(name.clone(), cx));
+            let (provider, name) = (account.provider.clone(), account.name.clone());
+            let remove = self.on_founding(move |founding, cx| {
+                founding.remove(provider.clone(), name.clone(), cx)
+            });
             div()
                 .id(SharedString::from(format!("model/{}", account.name)))
                 .flex()
@@ -417,8 +395,8 @@ impl LauncherLayer {
                                 .truncate()
                                 .text_color(ink.muted)
                                 .child(format!(
-                                    "{} · {} · {}",
-                                    account.service, account.kind, account.base
+                                    "{} · {} · {} · {}",
+                                    account.provider, account.kind, account.base, account.state
                                 )),
                         ),
                 )
@@ -975,6 +953,32 @@ impl LauncherLayer {
                     "start-team-label",
                     "Your team",
                     div().flex().flex_col().children(team).into_any_element(),
+                    None,
+                    &ink,
+                )
+                .into_any_element(),
+            );
+            let mut accounts = self.account_rows(state, true, &ink);
+            accounts.push(self.signs(state, 3, &ink));
+            accounts.extend(self.signing(state, window, cx, &ink));
+            accounts.push(
+                note(
+                    "start-accounts-caption",
+                    "Your browser opens the provider's sign-in and comes back here by itself. The token goes to your node sealed to its key; this device never keeps it. Add more later under Models.",
+                    ink.muted,
+                )
+                .into_any_element(),
+            );
+            body.push(
+                field(
+                    "start-accounts-label",
+                    "Model accounts",
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.))
+                        .children(accounts)
+                        .into_any_element(),
                     None,
                     &ink,
                 )

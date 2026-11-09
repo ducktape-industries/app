@@ -12,7 +12,6 @@ pub struct Onboarding {
     pub room: String,
     pub max_tokens: u32,
     pub members: Vec<Seeded>,
-    pub service: String,
     pub tools: Vec<(String, String)>,
 }
 
@@ -30,7 +29,7 @@ struct Manifest {
     room: String,
     max_tokens: u32,
     members: Vec<Member>,
-    local: Local,
+    workspace: Workspace,
 }
 
 #[derive(Deserialize)]
@@ -43,8 +42,7 @@ struct Member {
 }
 
 #[derive(Deserialize)]
-struct Local {
-    service: String,
+struct Workspace {
     tools: String,
 }
 
@@ -69,7 +67,7 @@ impl Onboarding {
                 listen: member.listen,
             });
         }
-        let folder = format!("{}/", manifest.local.tools);
+        let folder = format!("{}/", manifest.workspace.tools);
         let mut tools = Vec::new();
         for file in files {
             let Some(name) = file.path.strip_prefix(&folder) else {
@@ -84,7 +82,6 @@ impl Onboarding {
             room: manifest.room,
             max_tokens: manifest.max_tokens,
             members,
-            service: manifest.local.service,
             tools,
         })
     }
@@ -108,7 +105,7 @@ fn packed() -> Vec<OnboardingFile> {
         path: path.to_owned(),
         bytes: text.as_bytes().to_vec(),
     };
-    let manifest = "room = \"founders\"\nmax_tokens = 32000\n\n[[members]]\nname = \"chief\"\nabout = \"The one you talk to.\"\nprompt = \"agents/chief.md\"\nlisten = [\"founders\"]\n\n[[members]]\nname = \"tech\"\nabout = \"Does the work.\"\nprompt = \"agents/tech.md\"\n\n[[members]]\nname = \"reviewer\"\nabout = \"Reads each change.\"\nprompt = \"agents/reviewer.md\"\n\n[local]\nservice = \"harness-extension-local\"\ntools = \"tools\"\n";
+    let manifest = "room = \"founders\"\nmax_tokens = 32000\n\n[[members]]\nname = \"chief\"\nabout = \"The one you talk to.\"\nprompt = \"agents/chief.md\"\nlisten = [\"founders\"]\n\n[[members]]\nname = \"tech\"\nabout = \"Does the work.\"\nprompt = \"agents/tech.md\"\n\n[[members]]\nname = \"reviewer\"\nabout = \"Reads each change.\"\nprompt = \"agents/reviewer.md\"\n\n[workspace]\ntools = \"tools\"\n";
     vec![
         file("agents/chief.md", "You are chief.\n"),
         file("agents/reviewer.md", "You are reviewer.\n"),
@@ -132,7 +129,6 @@ mod tests {
         assert_eq!(onboarding.members[0].listen, ["founders"]);
         assert!(onboarding.members[1].listen.is_empty());
         assert_eq!(onboarding.room, "founders");
-        assert_eq!(onboarding.service, "harness-extension-local");
     }
 
     #[test]

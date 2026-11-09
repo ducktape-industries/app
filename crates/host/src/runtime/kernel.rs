@@ -25,7 +25,7 @@ pub(super) type Answer = Result<Vec<u8>, wire::Error>;
 // The kinds this host answers (`host.methods`): every method but those its
 // build or its platform has none of, the ones `answer` hands back as
 // unknown (`return false`) where they are.
-const NOT_HOSTED_YET: [&str; 2] = [methods::NotifyNeeds::KIND, methods::VaultCall::KIND];
+const NOT_HOSTED_YET: [&str; 1] = [methods::NotifyNeeds::KIND];
 
 fn hosted(floats: bool, fanned: bool) -> Vec<String> {
     let floating = ["host.float", "host.unfloat", "host.placement"];
@@ -37,7 +37,14 @@ fn hosted(floats: bool, fanned: bool) -> Vec<String> {
         "sound.play",
     ];
     let sockets = ["socket.open", "socket.send"];
-    let voices = ["voice.open", "voice.answer", "voice.send", "voice.mute"];
+    let voices = [
+        "voice.open",
+        "voice.answer",
+        "voice.seal",
+        "voice.accept",
+        "voice.send",
+        "voice.mute",
+    ];
     methods::ALL
         .iter()
         .filter(|kind| floats || !floating.contains(kind))
@@ -61,7 +68,9 @@ pub(super) mod socket;
 #[cfg(feature = "call")]
 #[cfg_attr(feature = "browser", path = "kernel/voice_page.rs")]
 pub(super) mod voice;
-pub use node::{Answered, artifact, put_bytes};
+#[cfg(feature = "call")]
+mod voice_seal;
+pub use node::{Answered, artifact, hold_codes, put_bytes};
 #[cfg(feature = "ui")]
 pub(crate) use node::{Writes, writes};
 mod replies;
@@ -244,7 +253,6 @@ pub(super) fn answer(
             view.stream_item(id, methods::encode(&true));
         }
         (Capability::Notify, "needs") => return false,
-        (Capability::Vault, "call") => return false,
         (Capability::Notify, "answered") => {
             if !payload.is_empty() {
                 view.refuse(
@@ -438,13 +446,13 @@ pub(super) fn answer(
             node::catalog_put,
             "host_call.op.catalog_put",
         ),
-        (Capability::Op, "model_accounts") => {
-            let own = props
-                .as_deref()
-                .and_then(|props| wire::methods::decode::<wire::methods::Session>(props).ok())
-                .and_then(|session| session.account);
-            node::spawn_model_accounts(view, id, payload, own)
-        }
+        (Capability::Op, "model_seal") => spawn_asked(
+            view,
+            id,
+            payload,
+            node::model_seal,
+            "host_call.op.model_seal",
+        ),
         (Capability::Blob, "get") => spawn_asked(view, id, payload, blob_get, "host_call.blob.get"),
         (Capability::Link, "read") => {
             spawn_asked(view, id, payload, link_read, "host_call.link.read")
@@ -612,6 +620,10 @@ pub(super) fn answer(
         (Capability::Voice, "send") => voice::send(view, id, payload),
         #[cfg(feature = "call")]
         (Capability::Voice, "mute") => voice::mute(view, id, payload),
+        #[cfg(feature = "call")]
+        (Capability::Voice, "seal") => voice::seal(view, id, payload),
+        #[cfg(feature = "call")]
+        (Capability::Voice, "accept") => voice::accept(view, id, payload),
         (Capability::Host, "random") => random::random(view, id, payload),
         (Capability::Host, "id") => {
             let prefix = methods::decode::<String>(payload).unwrap_or_default();

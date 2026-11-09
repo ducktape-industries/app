@@ -6,6 +6,8 @@
 use std::time::Duration;
 
 use base64::Engine as _;
+
+pub const FORM: &str = "application/x-www-form-urlencoded";
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
 use sha2::{Digest as _, Sha256};
 
@@ -36,7 +38,7 @@ pub fn slot(page: &str, code: &str, side: &str) -> Result<String, String> {
 pub async fn post(client: &crate::Client, url: &str, json: String) -> Result<(), String> {
     let reply = client
         .http()
-        .post_form(url, format!("result={}", url_encode(&json)))
+        .post_text(url, FORM, format!("result={}", url_encode(&json)))
         .await
         .map_err(|_| {
             "Can't reach the auth host. Check the connection and try again.".to_string()
