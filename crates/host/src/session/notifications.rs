@@ -73,6 +73,10 @@ impl Notifications {
         self.unread
     }
 
+    pub fn entries_rev(&self) -> u64 {
+        self.entries_rev
+    }
+
     /// The views waiting for a word on their notices.
     pub fn asking(&self, program: &str) -> bool {
         self.asking.contains(program)

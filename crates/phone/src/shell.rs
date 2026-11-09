@@ -663,6 +663,7 @@ pub struct Root {
     /// Debug mode's numbers, read while the Open tab is on screen.
     readout: debug::Readout,
     home_drawn: home::Drawn,
+    notices: home::Notices,
     held: ducktape_host::a11y::HeldKeys,
     /// The programs Home's caption counts while they are being prepared.
     run: home::Run,
@@ -812,6 +813,7 @@ impl Root {
             appearance,
             readout: debug::Readout::default(),
             home_drawn: home::Drawn::default(),
+            notices: home::Notices::default(),
             held: Default::default(),
             run: home::Run::default(),
             search,
@@ -2289,7 +2291,7 @@ impl Root {
                 let readout = debug.then_some(&self.readout);
                 home::open(&self.shared, &opened, &self.titles, readout, palette, cx)
             }
-            Tab::Notifications => home::notifications(&self.shared, palette, cx),
+            Tab::Notifications => home::notifications(&self.shared, &mut self.notices, palette, cx),
             Tab::Account => {
                 self.read_storage(cx);
                 let storage = self.storage.as_ref().map(|(_, kept)| kept);
@@ -3345,6 +3347,116 @@ mod tests {
         assert!(!dot(cx), "the dot stayed with nothing unread");
         click("notifications/clear-read", cx);
         assert_eq!(read(cx), [] as [bool; 0], "Clear read kept a read row");
+    }
+
+    #[gpui_kit::test]
+    fn a_long_notifications_list_draws_the_rows_on_screen_and_keeps_its_place(
+        cx: &mut TestAppContext,
+    ) {
+        use ducktape_host::runtime::notify::Settings;
+        let _seat = ducktape_host::backend::seat_serial();
+        let (root, _, cx) = phone(cx);
+        let shared = root.read_with(cx, |root, _| root.shared.clone());
+        ducktape_host::runtime::seat_for_test(PROGRAM, 320);
+        shared.rail.update(cx, |rail, cx| {
+            rail.read_off(Roster::listing(&[PROGRAM]), cx)
+        });
+        let settings = Settings {
+            banners: true,
+            in_front: false,
+            views: Default::default(),
+            unasked: None,
+        };
+        let center = shared
+            .notifications
+            .read_with(cx, |it, _| it.center().clone());
+        let notice = |at: i64, tag: &str| view_wire::methods::Notification {
+            title: format!("Notice {at}"),
+            body: "said".into(),
+            tag: tag.into(),
+            ..Default::default()
+        };
+        let post = |at: i64, tag: &str, cx: &mut VisualTestContext| {
+            let _ = center
+                .lock()
+                .post(&settings, PROGRAM, "Test", notice(at, tag), at);
+            shared.notifications.update(cx, |it, cx| _ = it.refresh(cx));
+            run_out(cx);
+        };
+        for at in 1..300 {
+            let tag = match at {
+                10 => "room",
+                _ => "",
+            };
+            let _ = center
+                .lock()
+                .post(&settings, PROGRAM, "Test", notice(at, tag), at);
+        }
+        post(300, "", cx);
+        let tab = cx.debug_bounds("tab/notifications").expect("the tab");
+        cx.simulate_click(tab.center(), gpui_kit::Modifiers::none());
+        run_out(cx);
+        let ids = || -> Vec<u64> { center.lock().entries().map(|entry| entry.id).collect() };
+        let top = |id: u64, cx: &mut VisualTestContext| {
+            let row = format!("notifications/{id}").leak();
+            cx.debug_bounds(row).map(|bounds| bounds.top())
+        };
+        let listed = ids();
+        assert_eq!(listed.len(), 300);
+        let newest = top(listed[0], cx).expect("the newest row not drawn");
+        assert_eq!(top(listed[299], cx), None, "a row far off screen was drawn");
+
+        post(301, "", cx);
+        let listed = ids();
+        assert_eq!(
+            top(listed[0], cx),
+            Some(newest),
+            "a notice arriving at the top did not show there"
+        );
+
+        root.update(cx, |root, cx| {
+            root.notices.state.scroll_to(gpui_kit::ListOffset {
+                item_ix: 150,
+                offset_in_item: gpui_kit::px(0.),
+            });
+            cx.notify();
+        });
+        run_out(cx);
+        let placed = top(listed[150], cx).expect("the row scrolled to not drawn");
+        assert_eq!(
+            top(listed[0], cx),
+            None,
+            "the newest row drawn while scrolled away"
+        );
+
+        post(302, "", cx);
+        assert_eq!(
+            top(listed[150], cx),
+            Some(placed),
+            "a notice arriving moved the rows under the finger"
+        );
+
+        let tagged = center
+            .lock()
+            .entries()
+            .position(|entry| entry.tag.ends_with("room"));
+        assert!(
+            tagged.is_some_and(|at| at > 151),
+            "the tagged row is not below the reader: {tagged:?}"
+        );
+        let tagged_id = ids()[tagged.unwrap_or_default()];
+        post(303, "room", cx);
+        assert_eq!(
+            ids().len(),
+            302,
+            "the tagged notice did not fold into its row"
+        );
+        assert_eq!(ids()[0], tagged_id, "the folded row is not the newest");
+        assert_eq!(
+            top(listed[150], cx),
+            Some(placed),
+            "a notice folding into a row below moved the rows under the finger"
+        );
     }
 
     #[gpui_kit::test]

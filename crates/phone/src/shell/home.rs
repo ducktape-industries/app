@@ -13,16 +13,17 @@ use super::stack::{Opened, Tab};
 use ducktape_host::a11y::Control as _;
 use ducktape_host::runtime::notify::{Entry, wall};
 use ducktape_host::runtime::{Prep, RailRow};
-use ducktape_host::session::{Link, Shared};
+use ducktape_host::session::{Link, Notifications, Shared};
 use gpui_kit::component::RoleOverride;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::{
     AnyElement, App, Context, Div, Entity, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, Role, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled as _, div, px, relative, svg,
+    ListAlignment, ListOffset, ListState, ParentElement as _, Pixels, Role, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, div, list, px, relative, svg,
 };
 use rt::time::Instant;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::ops::Range;
 use std::time::Duration;
 
 /// The label over Home's grid of every program: the store's shape, never
@@ -840,10 +841,16 @@ pub fn open(
 /// read. Which notices there are, their words, their grouping and their
 /// links are each program's own; this list carries them and decides none
 /// of it.
-pub fn notifications(shared: &Shared, palette: Palette, cx: &mut Context<Root>) -> Div {
-    let (entries, unread) = {
+pub fn notifications(
+    shared: &Shared,
+    notices: &mut Notices,
+    palette: Palette,
+    cx: &mut Context<Root>,
+) -> Div {
+    let unread = {
         let notifications = shared.notifications.read(cx);
-        (notifications.entries(), notifications.unread())
+        notices.follow(notifications);
+        notifications.unread()
     };
     let on = {
         let network = shared.session.read(cx).get().network.clone();
@@ -873,7 +880,7 @@ pub fn notifications(shared: &Shared, palette: Palette, cx: &mut Context<Root>) 
         );
     }
     let screen = div().flex_1().min_h_0().flex().flex_col().child(header);
-    if entries.is_empty() {
+    if notices.entries.is_empty() {
         return screen.child(empty(
             "icons/bell.svg",
             "You\u{2019}re all caught up",
@@ -882,35 +889,138 @@ pub fn notifications(shared: &Shared, palette: Palette, cx: &mut Context<Root>) 
         ));
     }
     let now = wall();
-    let clear = entries.iter().any(|entry| entry.read).then(|| {
-        div()
-            .id("notifications/clear-read")
-            .control(Role::Button, "Clear read")
-            .debug_selector(|| "notifications/clear-read".to_owned())
-            .h(px(look::HIT))
-            .px(px(look::GUTTER))
-            .flex()
-            .items_center()
-            .active(|style| style.opacity(look::PRESSED))
-            .child(
-                look::text(look::SECONDARY, FontWeight::MEDIUM, palette.muted())
-                    .child("Clear read"),
-            )
-            .on_click(cx.listener(|root, _, _, cx| root.clear_read(cx)))
+    let root = cx.entity().downgrade();
+    let rows = list(notices.state.clone(), move |index, _, cx| {
+        root.update(cx, |root, cx| {
+            match root.notices.entries.get(index).cloned() {
+                Some(entry) => notice(&root.shared, entry, now, palette, cx).into_any_element(),
+                None => clear_read(palette, cx).into_any_element(),
+            }
+        })
+        .unwrap_or_else(|_| div().into_any_element())
     });
-    let rows: Vec<_> = entries
-        .into_iter()
-        .map(|entry| notice(shared, entry, now, palette, cx))
+    screen.child(rows.flex_1().min_h_0().w_full())
+}
+
+fn clear_read(palette: Palette, cx: &mut Context<Root>) -> Stateful<Div> {
+    div()
+        .id("notifications/clear-read")
+        .control(Role::Button, "Clear read")
+        .debug_selector(|| "notifications/clear-read".to_owned())
+        .h(px(look::HIT))
+        .px(px(look::GUTTER))
+        .flex()
+        .items_center()
+        .active(|style| style.opacity(look::PRESSED))
+        .child(look::text(look::SECONDARY, FontWeight::MEDIUM, palette.muted()).child("Clear read"))
+        .on_click(cx.listener(|root, _, _, cx| root.clear_read(cx)))
+}
+
+/// One item of the Notifications list: a centre row by its id, or Clear read under them.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Listed {
+    Notice(u64),
+    ClearRead,
+}
+
+/// The Notifications tab's list: the centre's rows as last read, at the log's rev read.
+pub(super) struct Notices {
+    pub(super) state: ListState,
+    read_at: Option<u64>,
+    entries: Vec<Entry>,
+    listed: Vec<Listed>,
+}
+
+impl Default for Notices {
+    fn default() -> Self {
+        Self {
+            state: ListState::new(0, ListAlignment::Top, px(0.)),
+            read_at: None,
+            entries: Vec::new(),
+            listed: Vec::new(),
+        }
+    }
+}
+
+impl Notices {
+    fn follow(&mut self, notifications: &Notifications) {
+        let rev = notifications.entries_rev();
+        if self.read_at == Some(rev) {
+            return;
+        }
+        self.read_at = Some(rev);
+        let entries = notifications.entries();
+        let any_read = entries.iter().any(|entry| entry.read);
+        let listed: Vec<Listed> = entries
+            .iter()
+            .map(|entry| Listed::Notice(entry.id))
+            .chain(any_read.then_some(Listed::ClearRead))
+            .collect();
+        let kept = kept_in_order(&self.listed, &listed);
+        let mut was_kept = vec![false; self.listed.len()];
+        let mut is_kept = vec![false; listed.len()];
+        for &(was, is) in &kept {
+            (was_kept[was], is_kept[is]) = (true, true);
+        }
+        let at_newest = self.state.logical_scroll_top() == ListOffset::default();
+        for gone in unkept_runs(&was_kept).into_iter().rev() {
+            self.state.splice(gone, 0);
+        }
+        for came in unkept_runs(&is_kept) {
+            self.state.splice(came.start..came.start, came.len());
+        }
+        if at_newest {
+            self.state.scroll_to(ListOffset::default());
+        }
+        for (was, is) in kept {
+            if self.entries.get(was) != entries.get(is) {
+                self.state.remeasure_items(is..is + 1);
+            }
+        }
+        (self.entries, self.listed) = (entries, listed);
+    }
+}
+
+fn kept_in_order(was: &[Listed], is: &[Listed]) -> Vec<(usize, usize)> {
+    let was_at: HashMap<Listed, usize> = was
+        .iter()
+        .enumerate()
+        .map(|(at, item)| (*item, at))
         .collect();
-    screen.child(
-        div()
-            .id("notifications")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .children(rows)
-            .children(clear),
-    )
+    let both: Vec<(usize, usize)> = is
+        .iter()
+        .enumerate()
+        .filter_map(|(is_at, item)| was_at.get(item).map(|&was_at| (was_at, is_at)))
+        .collect();
+    let mut tails: Vec<usize> = Vec::new();
+    let mut before: Vec<Option<usize>> = vec![None; both.len()];
+    for (index, &(was_at, _)) in both.iter().enumerate() {
+        let place = tails.partition_point(|&tail| both[tail].0 < was_at);
+        before[index] = place.checked_sub(1).map(|prior| tails[prior]);
+        match tails.get_mut(place) {
+            Some(tail) => *tail = index,
+            None => tails.push(index),
+        }
+    }
+    let mut kept = Vec::with_capacity(tails.len());
+    let mut next = tails.last().copied();
+    while let Some(index) = next {
+        kept.push(both[index]);
+        next = before[index];
+    }
+    kept.reverse();
+    kept
+}
+
+fn unkept_runs(kept: &[bool]) -> Vec<Range<usize>> {
+    let mut runs: Vec<Range<usize>> = Vec::new();
+    for (at, _) in kept.iter().enumerate().filter(|(_, kept)| !**kept) {
+        match runs.last_mut() {
+            Some(run) if run.end == at => run.end = at + 1,
+            _ => runs.push(at..at + 1),
+        }
+    }
+    runs
 }
 
 fn notice(
