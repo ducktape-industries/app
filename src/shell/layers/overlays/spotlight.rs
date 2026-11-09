@@ -2,16 +2,16 @@
 
 use super::super::super::ink::*;
 use super::super::fields;
-use super::{OverlayLayer, dialog_fit, run, scrim};
+use super::{OverlayLayer, card_edge, dialog_fit, run, scrim};
 use crate::a11y::Control as _;
 use crate::shell::entities::{Overlay, Spot};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 #[cfg(target_os = "macos")]
-const ANOTHER: &str = "⌘↵ another window";
+const ANOTHER: &str = "⌘↵ for a new window";
 #[cfg(not(target_os = "macos"))]
-const ANOTHER: &str = "ctrl ↵ another window";
+const ANOTHER: &str = "ctrl ↵ for a new window";
 
 impl OverlayLayer {
     pub(super) fn spotlight(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -42,10 +42,7 @@ impl OverlayLayer {
         let mut list = div()
             .id("spotlight-rows")
             .control(Role::ListBox, "Results")
-            .map(|list| match alone {
-                true => list.flex_1(),
-                false => list.max_h(px(380.)),
-            })
+            .when(!alone, |list| list.max_h(px(380.)))
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.spotlight_rows)
@@ -72,15 +69,16 @@ impl OverlayLayer {
             }
             let (overlays, app) = (self.overlays.entity().clone(), self.app.clone());
             let spot = row.spot.clone();
+            let held = row.held;
             let picked = nth == pick;
             let chord = chords
                 .iter()
                 .find(|(name, _)| *name == row.title)
                 .map(|(_, chord)| chord.clone());
-            let hint = match (&row.spot, picked) {
-                (_, false) => "",
-                (Spot::Switch(_), true) => "switch",
-                (_, true) => "↵",
+            let hint = match (picked, held || matches!(row.spot, Spot::Switch(_))) {
+                (false, _) => "",
+                (true, true) => "switch ↵",
+                (true, false) => "↵",
             };
             at.push(if nth == 0 { 0 } else { children });
             children += 1;
@@ -112,7 +110,19 @@ impl OverlayLayer {
                             .text_color(ink.muted)
                             .child(row.meta),
                     )
-                    .child(mono(400, 12.).text_color(ink.muted).child(hint)),
+                    .when(held, |line| {
+                        line.child(
+                            sans(500, 11.)
+                                .flex_none()
+                                .px(px(6.))
+                                .rounded(px(4.))
+                                .border_1()
+                                .border_color(ink.line)
+                                .text_color(ink.muted)
+                                .child("Open window"),
+                        )
+                    })
+                    .child(sans(400, 12.).text_color(ink.muted).child(hint)),
             );
         }
         if count == 0 {
@@ -135,7 +145,6 @@ impl OverlayLayer {
         .aria_expanded(count > 0)
         .flex()
         .flex_col()
-        .when(alone, |combo| combo.flex_1())
         .min_h_0();
         let native = || {
             fields::inspected(
@@ -183,7 +192,15 @@ impl OverlayLayer {
             &ink,
             |card| {
                 let card = match alone {
-                    true => card.size_full(),
+                    true => card
+                        .relative()
+                        .w_full()
+                        .max_h(px(crate::shell::windows::SPOTLIGHT_SIZE.1))
+                        .self_start()
+                        .child(fit_window(
+                            self.spotlight_fit.clone(),
+                            card_edge(Overlay::Spotlight, true),
+                        )),
                     false => card
                         .mt(px(top))
                         .max_h(px(tall))
@@ -218,7 +235,7 @@ impl OverlayLayer {
                 })
                 .child(combo.child(header).child(list))
                 .child(
-                    mono(400, 12.)
+                    sans(400, 12.)
                         .flex_shrink_0()
                         .flex()
                         .gap(px(20.))
@@ -227,13 +244,38 @@ impl OverlayLayer {
                         .border_t_1()
                         .border_color(ink.line)
                         .text_color(ink.muted)
-                        .child("↑↓ move")
-                        .child("↵ open")
+                        .child("↑ ↓ to move")
+                        .child(match headless {
+                            true => "↵ to switch or open",
+                            false => "↵ to open",
+                        })
                         .when(headless, |footer| footer.child(ANOTHER))
-                        .child("esc close"),
+                        .child("esc to close"),
                 )
                 .into_any_element()
             },
         )
     }
+}
+
+fn fit_window(asked: std::rc::Rc<std::cell::Cell<Option<Pixels>>>, edge: f32) -> impl IntoElement {
+    canvas(
+        move |bounds, window, _| {
+            let tall = bounds.size.height + px(2. * edge);
+            if asked.get() == Some(tall) {
+                return;
+            }
+            asked.set(Some(tall));
+            window.on_next_frame(move |window, cx| {
+                let at = window.bounds();
+                let to = Bounds::new(at.origin, size(at.size.width, tall));
+                if let Err(error) = crate::shell::windows::set_bounds(window, to, cx) {
+                    tracing::warn!(target: "ducktape::app", reason = "set_bounds_failed", %error, "Spotlight kept its height");
+                }
+            });
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_full()
 }

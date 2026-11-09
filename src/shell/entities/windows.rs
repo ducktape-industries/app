@@ -1185,6 +1185,21 @@ impl Windows {
             .collect()
     }
 
+    pub(crate) fn held(&self, cx: &App) -> Vec<&'static str> {
+        self.by_window
+            .iter()
+            .filter(|(key, _)| self.console != Some(**key))
+            .flat_map(|(_, own)| {
+                let layout = own.desk.read(cx).get();
+                layout
+                    .panes
+                    .iter()
+                    .map(|pane| pane.program)
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    }
+
     pub(crate) fn show_spotlight(&mut self, cx: &mut Context<Self>) {
         if self.headless() {
             if self.front.is_none() {

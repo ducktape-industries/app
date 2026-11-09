@@ -2173,6 +2173,117 @@ fn headless_spotlight_is_a_window_of_its_own_that_goes_once_closed(cx: &mut Test
 }
 
 #[gpui_kit::test]
+fn headless_spotlight_lists_a_held_program_once_and_is_as_tall_as_its_rows(
+    cx: &mut TestAppContext,
+) {
+    let (app, _) = console(cx);
+    listed(&app, &["chat", "files"], cx);
+    app.screen
+        .update(cx, |screen, cx| screen.set(super::Screen::Desk, cx));
+    app.prefs.update(cx, |prefs, cx| {
+        prefs.set_layout(crate::backend::Layout::Headless, cx)
+    });
+    cx.run_until_parked();
+    let keys = |cx: &TestAppContext| {
+        app.windows.read_with(cx, |windows, _| {
+            windows.by_window().keys().copied().collect::<Vec<_>>()
+        })
+    };
+    let spotlight = |cx: &mut TestAppContext| {
+        let before = keys(cx);
+        app.windows
+            .update(cx, |windows, cx| windows.show_spotlight(cx));
+        cx.run_until_parked();
+        *keys(cx)
+            .iter()
+            .find(|key| !before.contains(key))
+            .expect("a Spotlight window")
+    };
+    let rows = |key: WindowKey, cx: &mut TestAppContext| {
+        let (view, handle) = app.windows.read_with(cx, |windows, _| {
+            (windows.views()[&key].clone(), windows.handles()[&key])
+        });
+        cx.update_window(handle, |_, _, cx| {
+            let root = view.upgrade().expect("its root");
+            let layer = root.read(cx).overlay_layer.clone().expect("its dialogs");
+            layer.read(cx).rows(cx)
+        })
+        .unwrap()
+    };
+    let key = spotlight(cx);
+    let program = rows(key, cx)
+        .iter()
+        .find_map(|row| match row.spot {
+            super::Spot::Open(program) => Some(program),
+            _ => None,
+        })
+        .expect("a program to open");
+    let overlays = app
+        .windows
+        .read_with(cx, |windows, _| windows.own(key).unwrap().overlays.clone());
+    overlays.update(cx, |it, cx| it.close(Overlay::Spotlight, cx));
+    cx.run_until_parked();
+    app.windows
+        .update(cx, |windows, cx| windows.select_view(program, cx));
+    cx.run_until_parked();
+
+    let key = spotlight(cx);
+    let listed = rows(key, cx);
+    let opens: Vec<_> = listed
+        .iter()
+        .filter(|row| row.spot == super::Spot::Open(program))
+        .collect();
+    assert_eq!(opens.len(), 1, "{program} listed once: {listed:?}");
+    assert!(opens[0].held, "{program}'s window is open: {listed:?}");
+    assert!(
+        listed
+            .iter()
+            .filter(|row| row.spot != super::Spot::Open(program))
+            .all(|row| !row.held),
+        "only {program} holds a window: {listed:?}"
+    );
+
+    let handle = app
+        .windows
+        .read_with(cx, |windows, _| windows.handles()[&key]);
+    let mut native = VisualTestContext::from_window(handle, cx);
+    let fit = |native: &mut VisualTestContext| {
+        for _ in 0..3 {
+            native.run_until_parked();
+            native.update(|window, cx| {
+                ducktape_host::render::draw_frame(window, cx);
+                window.simulate_next_frame(cx);
+            });
+        }
+        let card = native
+            .debug_bounds("spotlight")
+            .expect("Spotlight's card")
+            .size
+            .height;
+        let told = crate::shell::windows::BOUNDED.with_borrow(|told| {
+            told.iter()
+                .rev()
+                .find(|(window, _)| *window == handle.window_id())
+                .map(|(_, size)| size.height)
+        });
+        (Some(card), told)
+    };
+    let (card, tall) = fit(&mut native);
+    assert_eq!(tall, card, "the window is asked to be as tall as its card");
+    assert!(tall <= Some(px(crate::shell::windows::SPOTLIGHT_SIZE.1)));
+    native.simulate_input("appearance");
+    let (fewer, shorter) = fit(&mut native);
+    assert_eq!(shorter, fewer, "the window follows its card");
+    assert!(
+        shorter < tall,
+        "fewer rows, a shorter window: {shorter:?} of {tall:?}"
+    );
+    app.prefs.update(cx, |prefs, cx| {
+        prefs.set_layout(crate::backend::Layout::MenuBar, cx)
+    });
+}
+
+#[gpui_kit::test]
 fn a_view_section_of_settings_seats_its_view_until_an_app_page_shows(cx: &mut TestAppContext) {
     use super::SettingsPage;
     let (app, _) = console(cx);

@@ -735,10 +735,6 @@ fn the_unread_badge_has_one_shape_wherever_the_bell_hangs(cx: &mut TestAppContex
         shapes.push((layout, badge["name"].clone(), [at(0), at(1), at(2), at(3)]));
     }
     let [(_, _, one), (_, _, other)] = [&shapes[0], &shapes[1]].map(Clone::clone);
-    let sized = |b: [f64; 4]| (b[2], b[3]);
     let spanned = |b: [f64; 4]| (b[2] - b[0], b[3] - b[1]);
-    assert!(
-        sized(one) == sized(other) || spanned(one) == spanned(other),
-        "{shapes:?}"
-    );
+    assert_eq!(spanned(one), spanned(other), "{shapes:?}");
 }

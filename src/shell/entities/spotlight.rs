@@ -62,40 +62,27 @@ impl SpotlightState {
         account: &AccountState,
         framed: bool,
         on_top: Option<bool>,
-        open: Option<&[(u64, String)]>,
+        held: Option<&[&'static str]>,
     ) -> Vec<SpotRow> {
         let row = |group, title: String, meta: String, spot| SpotRow {
             group,
             title,
             meta,
             spot,
+            held: false,
         };
-        let programs: Vec<SpotRow> = rail
+        let mut rows: Vec<SpotRow> = rail
             .rows()
             .iter()
             .filter(|listed| !listed.empty)
-            .map(|listed| {
-                row(
-                    "Programs",
-                    listed.label.clone(),
-                    listed.group.clone().unwrap_or_else(|| "Open".into()),
-                    Spot::Open(listed.program),
-                )
+            .map(|listed| SpotRow {
+                group: "Programs",
+                title: listed.label.clone(),
+                meta: listed.group.clone().unwrap_or_default(),
+                spot: Spot::Open(listed.program),
+                held: held.is_some_and(|held| held.contains(&listed.program)),
             })
             .collect();
-        let mut rows: Vec<SpotRow> = open
-            .unwrap_or_default()
-            .iter()
-            .map(|(key, label)| {
-                row(
-                    "Open windows",
-                    label.clone(),
-                    "open".into(),
-                    Spot::Raise(*key),
-                )
-            })
-            .collect();
-        rows.extend(programs);
         rows.extend(
             session
                 .recent_endpoints
@@ -122,7 +109,7 @@ impl SpotlightState {
             "theme, networks".into(),
             Spot::Settings,
         ));
-        if open.is_some() {
+        if held.is_some() {
             rows.push(row(
                 "Actions",
                 "Notifications".into(),
@@ -191,7 +178,7 @@ impl SpotlightState {
             String::new(),
             Spot::OtherNetwork,
         ));
-        if open.is_some() {
+        if held.is_some() {
             rows.iter_mut()
                 .filter(|row| row.group == "Actions")
                 .for_each(|row| row.group = "Ducktape");

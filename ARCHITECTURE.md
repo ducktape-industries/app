@@ -651,9 +651,10 @@ draws nothing.
   and closes it, `open_seat` opens every program in its own window,
   `Windows::show_spotlight` opens the launcher as a window of its own
   (`WindowKind::Dialog(Spotlight)`: a popup on macOS, an undecorated
-  normal window on Linux, gone when it closes or loses focus; its rows
-  lead with the open windows, `Spot::Raise`, and ⌘↵ on a program opens
-  another window of it, `Windows::open_another`). Nothing brings the
+  normal window on Linux, gone when it closes or loses focus, as tall as
+  its rows up to `SPOTLIGHT_SIZE`; a program with a window of its own is
+  listed once, marked open (`SpotRow::held`), and ↵ raises that window,
+  ⌘↵ opens another window of it, `Windows::open_another`). Nothing brings the
   console back on the desk: an artifact opens in a window of its own
   (`Windows::artifact_window`, raised when its page is already open);
   Settings is a pop-out like any program's

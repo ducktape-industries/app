@@ -56,6 +56,7 @@ pub(in crate::shell) struct OverlayLayer {
     launcher_shortcut: NativeInput,
     launcher_shortcut_refused: Option<String>,
     spotlight_rows: gpui_kit::ScrollHandle,
+    spotlight_fit: std::rc::Rc<std::cell::Cell<Option<gpui_kit::Pixels>>>,
     settings_rows: settings::Page,
     settings_moved: settings::Moved,
     net: Net,
@@ -171,6 +172,7 @@ impl OverlayLayer {
             launcher_shortcut,
             launcher_shortcut_refused: None,
             spotlight_rows: Default::default(),
+            spotlight_fit: Default::default(),
             settings_rows: Default::default(),
             settings_moved: Default::default(),
             net: own.net.clone(),
@@ -296,18 +298,21 @@ impl OverlayLayer {
         run(self.overlays.entity(), &self.app, picked, cx);
     }
 
-    fn rows(&self, cx: &gpui_kit::App) -> Vec<super::super::entities::SpotRow> {
+    pub(in crate::shell) fn rows(
+        &self,
+        cx: &gpui_kit::App,
+    ) -> Vec<super::super::entities::SpotRow> {
         let windows = self.app.windows.read(cx);
         let on_top = super::super::windows::can_keep_above(cx)
             .then(|| windows.console().is_some_and(|key| windows.on_top(key)));
-        let open = windows.headless().then(|| windows.titled(cx));
+        let held = windows.headless().then(|| windows.held(cx));
         self.spotlight.read(cx).get().rows(
             self.rail.read(cx),
             self.session.read(cx).get(),
             self.account.read(cx).get(),
             self.framed,
             on_top,
-            open.as_deref(),
+            held.as_deref(),
         )
     }
 }
@@ -362,9 +367,6 @@ pub(super) fn run(
             .prefs
             .update(cx, |prefs, cx| prefs.set_appearance(mode, cx)),
         Some(Spot::Help) => app.windows.update(cx, |windows, cx| windows.help_asked(cx)),
-        Some(Spot::Raise(key)) => app.windows.update(cx, |windows, cx| {
-            windows.raise(crate::runtime::WindowKey(key), cx)
-        }),
         Some(Spot::Another(program)) => app
             .windows
             .update(cx, |windows, cx| windows.open_another(program, None, cx)),
@@ -414,6 +416,14 @@ impl Render for OverlayLayer {
 }
 
 const DIALOG_EDGE: f32 = 12.;
+const CARD_EDGE: f32 = 1.5;
+
+pub(in crate::shell) fn card_edge(closes: Overlay, alone: bool) -> f32 {
+    match !alone || (closes == Overlay::Spotlight && !cfg!(target_os = "macos")) {
+        true => CARD_EDGE,
+        false => 0.,
+    }
+}
 
 pub(in crate::shell) fn dialog_size(overlay: Overlay) -> (f32, f32) {
     match overlay {
@@ -449,7 +459,7 @@ pub(in crate::shell) fn scrim(
     let id = id.into();
     let backdrop_id = SharedString::from(format!("{id}-backdrop"));
     let filled = inset.alone;
-    let edged = !filled || (closes == Overlay::Spotlight && !cfg!(target_os = "macos"));
+    let edge = card_edge(closes, filled);
     let overlays = overlays.clone();
     let backdrop = div()
         .id(backdrop_id.clone())
@@ -476,8 +486,8 @@ pub(in crate::shell) fn scrim(
         .flex_col()
         .bg(ink.bg)
         .text_color(ink.ink)
-        .when(edged, |card| {
-            card.border(px(1.5)).border_color(ink.ink).shadow_lg()
+        .when(edge > 0., |card| {
+            card.border(px(edge)).border_color(ink.ink).shadow_lg()
         });
     backdrop
         .child(dress(crate::a11y::modal(card)))

@@ -88,7 +88,6 @@ pub(crate) enum Spot {
     FillWindow,
     HoldWindow,
     KeepOnTop,
-    Raise(u64),
     Another(&'static str),
     Notifications,
     Account,
@@ -100,6 +99,7 @@ pub(crate) struct SpotRow {
     pub(crate) title: String,
     pub(crate) meta: String,
     pub(crate) spot: Spot,
+    pub(crate) held: bool,
 }
 
 pub(crate) struct Overlays {
