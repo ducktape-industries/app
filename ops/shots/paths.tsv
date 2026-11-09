@@ -1,0 +1,16 @@
+# A path prefix of this repository, a tab, and the scenario of ops/shots/ that shoots the screens it draws.
+# ops/ui-shots.sh runs every scenario whose prefix the branch's diff against dev touches.
+src/shell/layers/overlays/settings.rs	settings.json
+src/shell/	desk.json
+src/ui/	desk.json
+src/ui.rs	desk.json
+src/shell.rs	desk.json
+crates/host/src/render/	desk.json
+crates/host/src/theme.rs	desk.json
+crates/host/src/theme.rs	settings.json
+ops/ui-shots.sh	settings.json
+ops/ui-shots.sh	desk.json
+ops/shots/signed-in.json	settings.json
+ops/shots/signed-in.json	desk.json
+ops/shots/settings.json	settings.json
+ops/shots/desk.json	desk.json

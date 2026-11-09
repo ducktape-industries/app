@@ -1,0 +1,24 @@
+{
+ "name": "settings",
+ "about": "Every Settings page, Appearance in light and dark.",
+ "include": ["signed-in.json"],
+ "steps": [
+  {"kind": "key", "say": "open Settings", "keys": "cmd-,"},
+  {"kind": "wait", "say": "Settings is open", "wait": {"role": "Tab", "name": "Appearance"}, "deadline_ms": 30000},
+  {"kind": "press", "say": "Appearance", "id": {"role": "Tab", "name": "Appearance"}},
+  {"kind": "press", "say": "the light theme", "id": {"role": "RadioButton", "name": "Light"}},
+  {"kind": "shot", "say": "Settings › Appearance, light", "name": "settings-appearance-light"},
+  {"kind": "press", "say": "the dark theme", "id": {"role": "RadioButton", "name": "Dark"}},
+  {"kind": "shot", "say": "Settings › Appearance, dark", "name": "settings-appearance-dark"},
+  {"kind": "press", "say": "back to the light theme", "id": {"role": "RadioButton", "name": "Light"}},
+  {"kind": "press", "say": "Notifications", "id": {"role": "Tab", "name": "Notifications"}},
+  {"kind": "shot", "say": "Settings › Notifications", "name": "settings-notifications"},
+  {"kind": "press", "say": "Networks", "id": {"role": "Tab", "name": "Networks"}},
+  {"kind": "shot", "say": "Settings › Networks", "name": "settings-networks"},
+  {"kind": "press", "say": "Updates", "id": {"role": "Tab", "name": "Updates"}},
+  {"kind": "shot", "say": "Settings › Updates", "name": "settings-updates"},
+  {"kind": "press", "say": "About", "id": {"role": "Tab", "name": "About"}},
+  {"kind": "shot", "say": "Settings › About", "name": "settings-about"},
+  {"kind": "key", "say": "close Settings", "keys": "escape"}
+ ]
+}
