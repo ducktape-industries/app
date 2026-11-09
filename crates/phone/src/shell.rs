@@ -3350,6 +3350,62 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn a_notice_wider_than_the_screen_truncates_inside_it(cx: &mut TestAppContext) {
+        use ducktape_host::runtime::notify::Settings;
+        let _seat = ducktape_host::backend::seat_serial();
+        let (root, _, cx) = phone(cx);
+        let shared = root.read_with(cx, |root, _| root.shared.clone());
+        ducktape_host::runtime::seat_for_test(PROGRAM, 320);
+        shared.rail.update(cx, |rail, cx| {
+            rail.read_off(Roster::listing(&[PROGRAM]), cx)
+        });
+        let settings = Settings {
+            banners: true,
+            in_front: false,
+            views: Default::default(),
+            unasked: None,
+        };
+        let center = shared
+            .notifications
+            .read_with(cx, |it, _| it.center().clone());
+        let long = "a notice far wider than any phone ".repeat(40);
+        let post = view_wire::methods::Notification {
+            title: long.clone(),
+            body: long,
+            ..Default::default()
+        };
+        let _ = center.lock().post(&settings, PROGRAM, "Test", post, 100);
+        shared.notifications.update(cx, |it, cx| _ = it.refresh(cx));
+        run_out(cx);
+        let tab = cx.debug_bounds("tab/notifications").expect("the tab");
+        cx.simulate_click(tab.center(), gpui_kit::Modifiers::none());
+        run_out(cx);
+        let width = cx.update(|window, _| window.viewport_size().width);
+        let id = center
+            .lock()
+            .entries()
+            .map(|entry| entry.id)
+            .next()
+            .expect("the notice");
+        let row = cx
+            .debug_bounds(format!("notifications/{id}").leak())
+            .expect("the row drawn");
+        assert!(
+            row.right() <= width,
+            "the row ran to {:?} on a {width:?} screen",
+            row.right()
+        );
+        let mark = cx
+            .debug_bounds("notifications/mark-all")
+            .expect("Mark all read");
+        assert!(
+            mark.right() <= width,
+            "Mark all read sat at {:?} on a {width:?} screen",
+            mark.right()
+        );
+    }
+
+    #[gpui_kit::test]
     fn a_long_notifications_list_draws_the_rows_on_screen_and_keeps_its_place(
         cx: &mut TestAppContext,
     ) {

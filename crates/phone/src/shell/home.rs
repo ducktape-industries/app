@@ -18,8 +18,9 @@ use gpui_kit::component::RoleOverride;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::{
     AnyElement, App, Context, Div, Entity, FontWeight, InteractiveElement as _, IntoElement,
-    ListAlignment, ListOffset, ListState, ParentElement as _, Pixels, Role, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, div, list, px, relative, svg,
+    ListAlignment, ListOffset, ListSizingBehavior, ListState, ParentElement as _, Pixels, Role,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, div, list, px, relative,
+    svg,
 };
 use rt::time::Instant;
 use std::collections::{BTreeMap, HashMap};
@@ -898,8 +899,9 @@ pub fn notifications(
             }
         })
         .unwrap_or_else(|_| div().into_any_element())
-    });
-    screen.child(rows.flex_1().min_h_0().w_full())
+    })
+    .with_sizing_behavior(ListSizingBehavior::Auto);
+    screen.child(rows.flex_1().min_h_0().w_full().min_w_0())
 }
 
 fn clear_read(palette: Palette, cx: &mut Context<Root>) -> Stateful<Div> {
@@ -907,6 +909,7 @@ fn clear_read(palette: Palette, cx: &mut Context<Root>) -> Stateful<Div> {
         .id("notifications/clear-read")
         .control(Role::Button, "Clear read")
         .debug_selector(|| "notifications/clear-read".to_owned())
+        .w_full()
         .h(px(look::HIT))
         .px(px(look::GUTTER))
         .flex()
@@ -1089,6 +1092,7 @@ fn notice(
         .id(SharedString::from(selector.clone()))
         .control(Role::Button, said)
         .debug_selector(move || selector.clone())
+        .w_full()
         .min_h(px(look::ROW_TALL))
         .flex()
         .items_center()
