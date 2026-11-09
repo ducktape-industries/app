@@ -620,19 +620,27 @@ impl TextInputView {
             .flatten()
     }
 
-    fn edit(&self, callback: impl FnOnce(&mut PlatformInputHandler)) {
+    fn native<R>(&self, callback: impl FnOnce() -> R) -> R {
         let previous = self.ivars().native_edit.replace(true);
-        self.with_handler(|handler| {
-            let selected = handler.selected_text_range(false);
-            let marked = handler.marked_text_range();
-            let selection_allowed =
-                selected.is_some_and(|selection| allowed_range(handler, &selection.range));
-            let marked_allowed = marked.is_none_or(|range| allowed_range(handler, &range));
-            if handler.query_accepts_focused_text_input() && selection_allowed && marked_allowed {
-                callback(handler);
-            }
-        });
+        let result = callback();
         self.ivars().native_edit.set(previous);
+        result
+    }
+
+    fn edit(&self, callback: impl FnOnce(&mut PlatformInputHandler)) {
+        self.native(|| {
+            self.with_handler(|handler| {
+                let selected = handler.selected_text_range(false);
+                let marked = handler.marked_text_range();
+                let selection_allowed =
+                    selected.is_some_and(|selection| allowed_range(handler, &selection.range));
+                let marked_allowed = marked.is_none_or(|range| allowed_range(handler, &range));
+                if handler.query_accepts_focused_text_input() && selection_allowed && marked_allowed
+                {
+                    callback(handler);
+                }
+            })
+        });
     }
 
     fn press(&self, key: &str) -> bool {
@@ -642,10 +650,12 @@ impl TextInputView {
         if typing != Some(true) {
             return false;
         }
-        self.ivars()
-            .window
-            .with_window(|window| window.press(key))
-            .unwrap_or(false)
+        self.native(|| {
+            self.ivars()
+                .window
+                .with_window(|window| window.press(key))
+                .unwrap_or(false)
+        })
     }
 
     fn document_range(&self) -> Option<Range<usize>> {
@@ -989,6 +999,7 @@ pub(super) mod tests {
     pub(crate) fn native_protocol_smoke_test(main_thread: MainThreadMarker) {
         stale_native_objects_test(main_thread);
         edit_menu_responder_test(main_thread);
+        keyboard_edit_is_not_echoed_test(main_thread);
         let view = TextInputView::new(CGRect::ZERO, main_thread);
         let position = view.new_position(3);
         assert_eq!(view.validated_offset(&position), Some(3));
@@ -1219,6 +1230,18 @@ pub(super) mod tests {
             "the menu still offered after it was hidden"
         );
         assert_eq!(PICKS.with_borrow(Vec::len), 1);
+    }
+
+    fn keyboard_edit_is_not_echoed_test(main_thread: MainThreadMarker) {
+        let view = TextInputView::new(CGRect::ZERO, main_thread);
+        view.native(|| view.state_changed(TextInputStateChange::ContentChanged));
+        assert!(
+            !view.ivars().content_changed.get() && !view.ivars().selection_changed.get(),
+            "the keyboard's own edit was echoed to its delegate"
+        );
+        assert!(!view.ivars().native_edit.get());
+        view.state_changed(TextInputStateChange::ContentChanged);
+        assert!(view.ivars().content_changed.get() && view.ivars().selection_changed.get());
     }
 
     fn stale_native_objects_test(main_thread: MainThreadMarker) {

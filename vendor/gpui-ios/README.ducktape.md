@@ -62,7 +62,10 @@ was (its one symlink, `LICENSE-APACHE`, copied as the file it named); the commit
   does: only when nothing handles the press is the text inserted or deleted as before. While a
   composition is marked, or no field takes text, they stay text edits. zed's crate sends no key
   events at all, so a field's key bindings and an app's interceptors (a claimed Enter, Backspace at
-  a field's start) never saw them. The test fixture's window answers no press.
+  a field's start) never saw them. A press runs in the same native-edit scope as a text edit, so
+  what the field does with it in place is not echoed to the input delegate: the echo reset the
+  Korean keyboard, which composes a syllable by `deleteBackward` and a fuller `insertText`. The
+  test fixture's window answers no press.
 
 The rest of `src/` and `tests/` is verbatim.
 
