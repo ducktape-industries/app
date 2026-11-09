@@ -344,12 +344,9 @@ pub(super) fn run(
         layout.panes.get(index)?.frame.map(|_| (desk, index))
     };
     match overlays.update(cx, |overlays, cx| overlays.submit(picked, cx)) {
-        Some(Spot::Settings) => match app.windows.read(cx).headless() {
-            true => app
-                .windows
-                .update(cx, |windows, cx| windows.open_settings(None, cx)),
-            false => overlays.update(cx, |overlays, cx| overlays.open_settings(cx)),
-        },
+        Some(Spot::Settings) => app
+            .windows
+            .update(cx, |windows, cx| windows.open_settings(None, cx)),
         Some(Spot::Switch(url)) => app
             .windows
             .update(cx, |windows, cx| windows.switch(url, cx)),

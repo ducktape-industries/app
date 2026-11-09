@@ -312,10 +312,7 @@ fn an_https_link_opens_in_the_web_view_else_in_the_system_browser(cx: &mut TestA
 
 #[gpui_kit::test]
 fn the_update_notice_opens_settings_on_updates(cx: &mut TestAppContext) {
-    let (app, key) = console(cx);
-    let overlays = app
-        .windows
-        .read_with(cx, |windows, _| windows.own(key).unwrap().overlays.clone());
+    let (app, _) = console(cx);
     let token = "mako-banner-7";
     let clicked =
         super::windows::Posted::Banner(crate::runtime::notify::Opened::Updates, Some(token.into()));
@@ -323,7 +320,7 @@ fn the_update_notice_opens_settings_on_updates(cx: &mut TestAppContext) {
         .update(cx, |windows, cx| windows.posted(clicked, cx));
     cx.run_until_parked();
     assert_eq!(
-        overlays.read_with(cx, |it, _| *it.get()),
+        settings_shown(&app, cx),
         Some(Overlay::Settings(super::SettingsPage::Updates))
     );
     let activated = crate::shell::windows::ACTIVATED.with_borrow(|told| told.clone());
@@ -336,13 +333,10 @@ fn the_update_notice_opens_settings_on_updates(cx: &mut TestAppContext) {
 
 /// The updater's notice put into the centre (its row, then `UpdatesMoved`
 /// as its reading moves): the bell's count follows, and the row picked
-/// opens Settings on the console, on its Updates page, as its banner does.
+/// opens Settings in its own window, on its Updates page, as its banner does.
 #[gpui_kit::test]
 fn an_update_notices_row_reaches_the_bell_and_opens_updates(cx: &mut TestAppContext) {
-    let (app, key) = console(cx);
-    let overlays = app
-        .windows
-        .read_with(cx, |windows, _| windows.own(key).unwrap().overlays.clone());
+    let (app, _) = console(cx);
     let unread = |cx: &mut TestAppContext| app.notifications.read_with(cx, |it, _| it.unread());
     let before = unread(cx);
     app.notifications.read_with(cx, |notifications, _| {
@@ -369,7 +363,7 @@ fn an_update_notices_row_reaches_the_bell_and_opens_updates(cx: &mut TestAppCont
         .update(cx, |windows, cx| windows.open_notice(&row, cx));
     cx.run_until_parked();
     assert_eq!(
-        overlays.read_with(cx, |it, _| *it.get()),
+        settings_shown(&app, cx),
         Some(Overlay::Settings(super::SettingsPage::Updates))
     );
 }
@@ -951,7 +945,7 @@ fn a_views_ask_never_replaces_an_open_dialog(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn an_ask_from_the_view_settings_shows_covers_settings_and_settings_comes_back(
+fn an_ask_from_the_view_settings_shows_opens_on_the_console_and_settings_keeps_its_seat(
     cx: &mut TestAppContext,
 ) {
     use super::SettingsPage;
@@ -968,7 +962,12 @@ fn an_ask_from_the_view_settings_shows_covers_settings_and_settings_comes_back(
     app.windows
         .update(cx, |windows, cx| windows.open_settings(Some(page), cx));
     cx.run_until_parked();
-    let hosted = overlays.read_with(cx, |it, _| it.hosted()).expect("a seat");
+    let settings = app.windows.read_with(cx, |windows, _| {
+        let at = settings_window(windows).expect("a Settings window");
+        windows.settings_over(at).unwrap().clone()
+    });
+    let shown = |cx: &TestAppContext| settings.read_with(cx, |it, _| *it.get());
+    let hosted = settings.read_with(cx, |it, _| it.hosted()).expect("a seat");
     let words = consent::Words {
         title: consent::ACCOUNT,
         said: "hosted-view asks to suspend agent #3.".into(),
@@ -978,26 +977,15 @@ fn an_ask_from_the_view_settings_shows_covers_settings_and_settings_comes_back(
         card: Default::default(),
         removal: None,
     };
-    let _other = consent::queue("chat", hosted.instance + 1, words.clone()).expect("queued");
-    app.windows
-        .update(cx, |windows, cx| windows.sync_consent(cx));
-    cx.run_until_parked();
-    assert_eq!(
-        open(cx),
-        Some(Overlay::Settings(page)),
-        "another view's ask waits behind Settings"
-    );
-    let (other, _) = consent::front().expect("waiting");
-    consent::answer(other, false);
     let _told = consent::queue("hosted-view", hosted.instance, words).expect("queued");
     app.windows
         .update(cx, |windows, cx| windows.sync_consent(cx));
     cx.run_until_parked();
     let (asked, _) = consent::front().expect("waiting");
     assert_eq!(
-        open(cx),
-        Some(Overlay::Consent(asked)),
-        "the card covers Settings"
+        (open(cx), shown(cx)),
+        (Some(Overlay::Consent(asked)), Some(Overlay::Settings(page))),
+        "the card is the console's and Settings stays in its window"
     );
     let seated = |cx: &TestAppContext| {
         app.seats
@@ -1009,11 +997,11 @@ fn an_ask_from_the_view_settings_shows_covers_settings_and_settings_comes_back(
         .update(cx, |windows, cx| windows.sync_consent(cx));
     cx.run_until_parked();
     assert_eq!(
-        open(cx),
-        Some(Overlay::Settings(page)),
-        "Settings came back"
+        (open(cx), shown(cx)),
+        (None, Some(Overlay::Settings(page))),
+        "the answered card stayed"
     );
-    let instance = overlays.read_with(cx, |it, _| it.hosted().map(|it| it.instance));
+    let instance = settings.read_with(cx, |it, _| it.hosted().map(|it| it.instance));
     assert_eq!(instance, Some(hosted.instance), "the same seat");
     assert!(seated(cx));
 }
@@ -2180,8 +2168,7 @@ fn a_view_section_of_settings_seats_its_view_until_an_app_page_shows(cx: &mut Te
         .update(cx, |windows, cx| windows.open_settings(Some(page), cx));
     cx.run_until_parked();
     let hosted = app.windows.read_with(cx, |windows, cx| {
-        let key = windows.console().expect("the console");
-        let overlays = windows.settings_over(key)?;
+        let overlays = windows.settings_over(settings_window(windows)?)?;
         overlays.read(cx).hosted()
     });
     let hosted = hosted.expect("Settings holds a seat for the view");
@@ -2196,6 +2183,125 @@ fn a_view_section_of_settings_seats_its_view_until_an_app_page_shows(cx: &mut Te
         .update(cx, |windows, cx| windows.open_settings(about, cx));
     cx.run_until_parked();
     assert!(!seated(cx), "an app page lets the seat go");
+}
+
+/// The window Settings opened in, while one is open.
+fn settings_window(windows: &Windows) -> Option<WindowKey> {
+    let program = crate::ui::layout::SETTINGS;
+    (windows.by_window().iter())
+        .find(|(_, own)| own.kind == WindowKind::View { program })
+        .map(|(key, _)| *key)
+}
+
+/// What the Settings window shows, while one is open.
+fn settings_shown(app: &Entities, cx: &TestAppContext) -> Option<Overlay> {
+    app.windows.read_with(cx, |windows, cx| {
+        *windows
+            .settings_over(settings_window(windows)?)?
+            .read(cx)
+            .get()
+    })
+}
+
+#[gpui_kit::test]
+fn settings_opens_in_a_window_of_its_own_on_every_layouts_desk(cx: &mut TestAppContext) {
+    use super::SettingsPage;
+    use crate::backend::Layout;
+    let (app, key) = console(cx);
+    app.screen
+        .update(cx, |screen, cx| screen.set(super::Screen::Desk, cx));
+    cx.run_until_parked();
+    let shown = |cx: &TestAppContext| {
+        app.windows.read_with(cx, |windows, cx| {
+            let console = *windows.own(key)?.overlays.read(cx).get();
+            let settings =
+                settings_window(windows).and_then(|at| *windows.settings_over(at)?.read(cx).get());
+            Some((console, settings))
+        })
+    };
+    let updates = Some(Overlay::Settings(SettingsPage::Updates));
+    for (layout, named) in [(Layout::MenuBar, "menu bar"), (Layout::Sidebar, "sidebar")] {
+        app.prefs
+            .update(cx, |prefs, cx| prefs.set_layout(layout, cx));
+        cx.run_until_parked();
+        app.windows.update(cx, |windows, cx| {
+            windows.open_settings(Some(SettingsPage::Updates), cx)
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            shown(cx),
+            Some((None, updates)),
+            "{named}: Settings did not open in a window of its own"
+        );
+        let overlays = app.windows.read_with(cx, |windows, _| {
+            let at = settings_window(windows).expect("a Settings window");
+            windows.settings_entities(at).unwrap().overlays.clone()
+        });
+        overlays.update(cx, |it, cx| {
+            it.close(Overlay::Settings(SettingsPage::Updates), cx)
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            app.windows
+                .read_with(cx, |windows, _| settings_window(windows)),
+            None,
+            "{named}: a closed Settings' window stayed"
+        );
+    }
+    app.prefs
+        .update(cx, |prefs, cx| prefs.set_layout(Layout::MenuBar, cx));
+}
+
+#[gpui_kit::test]
+fn headless_opens_a_views_link_pane_in_a_window_of_its_own(cx: &mut TestAppContext) {
+    const PROGRAM: &str = "headless-pane-view";
+    let (app, _) = console(cx);
+    listed(&app, &[PROGRAM], cx);
+    app.screen
+        .update(cx, |screen, cx| screen.set(super::Screen::Desk, cx));
+    app.prefs.update(cx, |prefs, cx| {
+        prefs.set_layout(crate::backend::Layout::Headless, cx)
+    });
+    cx.run_until_parked();
+    let link = format!("duck://{PROGRAM}/room/7");
+    let windows_of = |cx: &TestAppContext| -> Vec<Vec<u64>> {
+        app.windows.read_with(cx, |windows, cx| {
+            (windows.by_window().values())
+                .filter(|own| own.kind == WindowKind::View { program: PROGRAM })
+                .map(|own| {
+                    let panes = &own.desk.read(cx).get().panes;
+                    panes.iter().map(|pane| pane.instance).collect()
+                })
+                .collect()
+        })
+    };
+    app.windows
+        .update(cx, |windows, cx| windows.open_link(&link, None, cx));
+    cx.run_until_parked();
+    let first = windows_of(cx);
+    let [panes] = first.as_slice() else {
+        panic!("one window for the view: {first:?}");
+    };
+    let asking = panes[0];
+    for in_front in [true, false] {
+        app.windows.update(cx, |windows, cx| {
+            windows.open_link_pane(&link, Some((PROGRAM, asking)), in_front, cx)
+        });
+        cx.run_until_parked();
+    }
+    let opened = windows_of(cx);
+    assert_eq!(
+        opened.len(),
+        3,
+        "each new pane did not open a window of its own: {opened:?}"
+    );
+    assert!(
+        opened.iter().all(|panes| panes.len() == 1),
+        "a new pane joined the asking window: {opened:?}"
+    );
+    app.prefs.update(cx, |prefs, cx| {
+        prefs.set_layout(crate::backend::Layout::MenuBar, cx)
+    });
 }
 
 #[gpui_kit::test]

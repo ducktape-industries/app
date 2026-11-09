@@ -337,7 +337,11 @@ impl Render for WindowRoot {
                     // the panes: a layer of their own, measuring the desk they sit on
                     .child(seat.child(self.panes.clone()))
                     .children(overlays)
-                    .children(self.dot.clone().filter(|_| console_chrome || headless))
+                    .children(
+                        (self.dot.clone())
+                            .filter(|_| console_chrome || headless)
+                            .map(|dot| deferred(dot).with_priority(HOST_BAND - 1)),
+                    )
                     .child(toast)
                     .into_any_element()
             }

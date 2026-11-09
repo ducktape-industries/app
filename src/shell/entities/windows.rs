@@ -1083,15 +1083,15 @@ impl Windows {
 
     /// The console brought forward, or opened if there is none (the tray's
     /// Open; a node answering).
-    /// Settings, over the console, raised: on `page`, or where it was last
-    /// left. The launcher's screens draw it too, so it opens before any
-    /// network is joined.
+    /// Settings in a window of its own, raised, in every layout: on `page`,
+    /// or where it was last left. The launcher's screens draw it over the
+    /// console, so it opens before any network is joined.
     pub(crate) fn open_settings(&mut self, page: Option<SettingsPage>, cx: &mut Context<Self>) {
-        let headless = self.headless_desk();
-        if !headless {
+        let windowed = !self.launcher;
+        if !windowed {
             self.raise_console(cx);
         }
-        let overlays = match headless {
+        let overlays = match windowed {
             true => Some(self.settings.clone()),
             false => self.console_own().map(|own| own.overlays.clone()),
         };
@@ -1102,7 +1102,7 @@ impl Windows {
                 None => overlays.update(cx, |overlays, cx| overlays.open_settings(cx)),
             }
         }
-        if headless {
+        if windowed {
             self.own_window_seat(layout::SETTINGS, None, false, None, cx);
         }
     }
@@ -2050,6 +2050,13 @@ impl Windows {
         in_front: bool,
         cx: &mut Context<Self>,
     ) {
+        if in_front && self.active != Some(program) {
+            self.active = Some(program);
+            cx.notify();
+        }
+        if self.headless() {
+            return self.own_window_seat(program, route, true, None, cx);
+        }
         let beside = from.map(|(_, instance)| instance);
         let key = beside
             .and_then(|instance| self.pane_of(instance, cx))
@@ -2059,10 +2066,6 @@ impl Windows {
             return;
         };
         let (desk, net) = (own.desk.clone(), own.net.clone());
-        if in_front && self.active != Some(program) {
-            self.active = Some(program);
-            cx.notify();
-        }
         let instance = desk.update(cx, |desk, cx| desk.open_new(program, beside, in_front, cx));
         if let Some(route) = route {
             crate::runtime::route_to(&net.network, program, instance, route);

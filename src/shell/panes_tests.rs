@@ -1202,7 +1202,20 @@ fn a_bell_row_of_the_updater_opens_settings_updates(cx: &mut TestAppContext) {
     settle(&mut native);
     assert_eq!(
         native.update(|_, cx| *view.read(cx).overlays().read(cx).get()),
-        Some(Overlay::Settings(SettingsPage::Updates))
+        None,
+        "the bell stayed open"
+    );
+    let settings = native.update(|_, cx| {
+        let windows = app.windows.read(cx);
+        let program = crate::ui::layout::SETTINGS;
+        let (key, _) = (windows.by_window().iter())
+            .find(|(_, own)| own.kind == WindowKind::View { program })?;
+        Some(*windows.settings_over(*key)?.read(cx).get())
+    });
+    assert_eq!(
+        settings,
+        Some(Some(Overlay::Settings(SettingsPage::Updates))),
+        "Settings did not open on Updates in a window of its own"
     );
 }
 

@@ -274,9 +274,18 @@ impl Chrome {
                 small_link(
                     "notif-settings",
                     "Notification settings",
-                    Box::new(self.overlaying(|overlays, cx| {
-                        overlays.open(Overlay::Settings(SettingsPage::Notifications), cx)
-                    })),
+                    Box::new({
+                        let close = self.overlaying(|overlays, cx| {
+                            overlays.close(Overlay::Menu(Popover::Notifications), cx)
+                        });
+                        let open = self.on_windows(|windows, cx| {
+                            windows.open_settings(Some(SettingsPage::Notifications), cx)
+                        });
+                        move |cx: &mut App| {
+                            close(cx);
+                            open(cx);
+                        }
+                    }),
                 )
                 .ml_auto()
                 .flex()

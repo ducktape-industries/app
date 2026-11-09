@@ -319,6 +319,85 @@ fn a_headless_pop_out_carries_the_bell_status_and_account_in_its_header(cx: &mut
 }
 
 #[gpui_kit::test]
+fn a_headless_headers_dot_and_full_badge_keep_their_places(cx: &mut TestAppContext) {
+    let (app, key, view, mut native) = console(cx);
+    settle(&mut native);
+    set_motion(&app, false, &mut native);
+    native.update(|_, cx| {
+        let notifications = app.notifications.read(cx);
+        let mut center = notifications.center().lock();
+        let at = crate::runtime::notify::wall();
+        for n in 0..100 {
+            center.post_host("A notice.", "Read it.", &format!("notice-{n}"), at);
+        }
+    });
+    app.notifications.update(&mut native, |notifications, cx| {
+        _ = notifications.refresh(cx)
+    });
+    let (popped_key, popped_handle, _) = pop_out(&app, key, &view, &mut native);
+    TestAppContext::update(&native, |cx| {
+        app.prefs.update(cx, |prefs, cx| {
+            prefs.set_layout(crate::backend::Layout::Headless, cx)
+        })
+    });
+    native.run_until_parked();
+    let nodes = gpui_kit::AppContext::update_window(&mut native, popped_handle, |_, window, cx| {
+        window.simulate_next_frame(cx);
+        draw(window, cx)
+    })
+    .unwrap();
+    let edges = |tool: &str| -> (f64, f64) {
+        let node = (nodes.as_array().unwrap().iter())
+            .find(|node| node["id"].as_str().is_some_and(|id| id.ends_with(tool)))
+            .unwrap_or_else(|| panic!("no {tool} in the header: {nodes}"));
+        let edge = |n: usize| node["bounds"][n].as_f64().unwrap();
+        (edge(0), edge(2))
+    };
+    let (_, badge) = edges("rail-unread");
+    let (status, _) = edges("rail-connection");
+    assert!(
+        badge <= status,
+        "the 99+ badge ends at {badge}, over the node status from {status}"
+    );
+    let slot = app
+        .windows
+        .read_with(&native, |windows, cx| {
+            *windows.own(popped_key).unwrap().dot.read(cx).get()
+        })
+        .expect("the header laid the dot's well out");
+    let (quads, scale) =
+        gpui_kit::AppContext::update_window(&mut native, popped_handle, |_, window, cx| {
+            window.simulate_next_frame(cx);
+            (window.painted_quads(), window.scale_factor())
+        })
+        .unwrap();
+    let x = f32::from(slot.origin.x) + f32::from(slot.size.width) / 2.;
+    let y = f32::from(slot.origin.y) + f32::from(slot.size.height) / 2.;
+    let top = (quads.iter())
+        .filter(|quad| {
+            let (left, top) = (
+                quad.bounds.origin.x.0 / scale,
+                quad.bounds.origin.y.0 / scale,
+            );
+            let right = left + quad.bounds.size.width.0 / scale;
+            let bottom = top + quad.bounds.size.height.0 / scale;
+            (left..=right).contains(&x) && (top..=bottom).contains(&y)
+        })
+        .max_by_key(|quad| quad.order)
+        .expect("something paints where the dot is");
+    let wide = top.bounds.size.width.0 / scale;
+    assert!(
+        wide <= f32::from(slot.size.width),
+        "a quad {wide}px wide paints over the dot"
+    );
+    TestAppContext::update(&native, |cx| {
+        app.prefs.update(cx, |prefs, cx| {
+            prefs.set_layout(crate::backend::Layout::MenuBar, cx)
+        })
+    });
+}
+
+#[gpui_kit::test]
 fn search_from_a_pop_out_opens_spotlight_on_the_console(cx: &mut TestAppContext) {
     let (app, key, view, mut native) = console(cx);
     settle(&mut native);

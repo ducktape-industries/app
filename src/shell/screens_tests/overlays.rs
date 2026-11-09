@@ -405,18 +405,24 @@ fn the_bells_settings_row_opens_the_notifications_page(cx: &mut TestAppContext) 
     native.update(draw);
     native.run_until_parked();
     native.update(draw);
-    assert_eq!(
-        open_now(&view, &mut native),
-        Some(Overlay::Settings(SettingsPage::Notifications))
-    );
-    native.update(|window, cx| {
-        assert!(
-            focus_inside(window, cx, Role::Dialog, "Settings"),
-            "{:?}",
-            focused_node(window, cx)
-        )
+    assert_eq!(open_now(&view, &mut native), None, "the bell stayed open");
+    let settings = native.update(|_, cx| {
+        let windows = view.read(cx).app.windows.read(cx);
+        let program = crate::ui::layout::SETTINGS;
+        let (key, _) = (windows.by_window().iter())
+            .find(|(_, own)| own.kind == crate::shell::WindowKind::View { program })?;
+        Some((
+            windows.handles()[key],
+            *windows.settings_over(*key)?.read(cx).get(),
+        ))
     });
-    let nodes = native.update(draw);
+    let (handle, shown) = settings.expect("Settings opened in a window of its own");
+    assert_eq!(shown, Some(Overlay::Settings(SettingsPage::Notifications)));
+    let nodes = gpui_kit::AppContext::update_window(&mut native, handle, |_, window, cx| {
+        draw(window, cx);
+        crate::shell::layers::tests::natives("shell", window, cx)
+    })
+    .unwrap();
     find(&nodes, "Switch", "Desktop banners");
     find(&nodes, "RadioGroup", "While Ducktape is in front");
 }

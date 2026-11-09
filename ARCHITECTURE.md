@@ -289,7 +289,8 @@ roster ─► blob ─► ducktape.view ─► compile ─► seat ─► tick �
    Escape, typing, an AT press), which the turn carries to
    `view.activation` with the keys held then (`ViewTree::activate_holding`:
    a `link.open` pressed holding ⌘, Ctrl off a Mac, opens in a new pane
-   beside the view, behind it, with Shift in front): `link.open`,
+   beside the view, behind it, with Shift in front; in the headless layout
+   in a window of its own): `link.open`,
    `link.window`, `link.pane` and
    `clipboard.read`/`write` need it fresh (5 s) and take it, one input
    admitting one call. Every focus-moving `host.widget` command and a

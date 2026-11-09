@@ -676,10 +676,12 @@ impl Chrome {
         .aria_expanded(open)
         .child(
             div()
-                .relative()
+                .flex()
+                .items_start()
                 .child(
                     gpui_kit::component::Icon::new(gpui_kit::assets::IconName::Bell)
                         .size(px(16.))
+                        .flex_none()
                         .text_color(ink.muted),
                 )
                 .when(unread > 0, |bell| {
@@ -690,9 +692,9 @@ impl Chrome {
                             accesskit::Live::Polite,
                             format!("{unread} unread notifications"),
                         )
-                        .absolute()
+                        .relative()
                         .top(px(-5.))
-                        .left(px(8.))
+                        .ml(px(-8.))
                         .min_w(px(14.))
                         .h(px(14.))
                         .line_height(px(14.))
@@ -827,7 +829,7 @@ impl Chrome {
             "Ducktape settings".into(),
             false,
             Some(accesskit::HasPopup::Dialog),
-            Box::new(self.overlaying(|overlays, cx| overlays.open_settings(cx))),
+            Box::new(self.on_windows(|windows, cx| windows.open_settings(None, cx))),
             ink,
         )
         .px(px(8.))
