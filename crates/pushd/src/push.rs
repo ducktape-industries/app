@@ -817,10 +817,21 @@ impl Push {
                 (false, true) => "start",
                 (false, false) => return,
             };
-            waiting.started = true;
             (event, waiting.count_and_oldest())
         };
-        self.send(self.live_activity(event, state, Some(notice), now));
+        let taken = self.send(self.live_activity(event, state, Some(notice), now));
+        if !taken || event != "start" {
+            return;
+        }
+        let ended = {
+            let mut waiting = self.waiting_on_you();
+            let emptied = waiting.notices.is_empty();
+            waiting.started = !emptied;
+            emptied.then(|| waiting.count_and_oldest())
+        };
+        if let Some(state) = ended {
+            self.send(self.live_activity("end", state, None, now));
+        }
     }
 
     fn waiting_on_you_went(&self, tag: &str, now: u64) -> bool {
@@ -1945,6 +1956,96 @@ mod tests {
         assert!((sent.iter()).any(|request| request.url.ends_with("/channels")));
         assert!(!(sent.iter()).any(|request| request.url.ends_with("/3/device/ef56")));
         assert!(!(sent.iter()).any(|request| request.url == BROADCAST));
+    }
+
+    #[test]
+    fn a_start_apns_refused_is_sent_again_with_the_next_ask() {
+        #[derive(Default)]
+        struct RefusesTheFirstStart(Mutex<Vec<Request>>);
+        impl Http for RefusesTheFirstStart {
+            fn send(&self, request: &Request) -> Result<Answer, String> {
+                let mut sent = self.0.lock().unwrap();
+                sent.push(request.clone());
+                let start = request.url.ends_with("/3/device/ef56");
+                let starts = (sent.iter())
+                    .filter(|sent| sent.url.ends_with("/3/device/ef56"))
+                    .count();
+                Ok(match start && starts == 1 {
+                    true => Answer {
+                        status: 429,
+                        body: r#"{"reason":"TooManyRequests"}"#.into(),
+                        channel: None,
+                    },
+                    false => Answer {
+                        status: 200,
+                        body: "{}".into(),
+                        channel: (request.url.ends_with("/channels")).then(|| CHANNEL.to_owned()),
+                    },
+                })
+            }
+        }
+        let (mut push, _) = push(&[("apns", "cd34"), ("activity-start", "ef56")]);
+        let refusing = Arc::new(RefusesTheFirstStart::default());
+        push.http = refusing.clone();
+        let ask = |seq: u32| Notice {
+            attention: true,
+            tag: format!("chat/ask/general/{seq}"),
+            ..message(seq)
+        };
+        assert!(push.post(&ask(1), None));
+        assert!(push.post(&ask(2), None));
+        let sent = std::mem::take(&mut *refusing.0.lock().unwrap());
+        let starts: Vec<serde_json::Value> = (sent.iter())
+            .filter(|request| request.url.ends_with("/3/device/ef56"))
+            .map(|request| serde_json::from_slice(&request.body).unwrap())
+            .collect();
+        assert_eq!(starts.len(), 2, "{starts:?}");
+        assert_eq!(starts[1]["aps"]["event"], "start");
+        assert_eq!(starts[1]["aps"]["content-state"]["count"], 2);
+        assert!(!(sent.iter()).any(|request| request.url == BROADCAST));
+    }
+
+    #[test]
+    fn a_notice_seen_while_its_start_is_sent_ends_the_activity() {
+        #[derive(Default)]
+        struct SeenDuringTheStart {
+            sent: Mutex<Vec<Request>>,
+            push: Mutex<Option<Arc<Push>>>,
+        }
+        impl Http for SeenDuringTheStart {
+            fn send(&self, request: &Request) -> Result<Answer, String> {
+                self.sent.lock().unwrap().push(request.clone());
+                if request.url.ends_with("/3/device/ef56") {
+                    let push = self.push.lock().unwrap().take();
+                    if let Some(push) = push {
+                        push.withdraw(CHAIN, "chat/ask/general/1");
+                    }
+                }
+                Ok(Answer {
+                    status: 200,
+                    body: "{}".into(),
+                    channel: (request.url.ends_with("/channels")).then(|| CHANNEL.to_owned()),
+                })
+            }
+        }
+        let (mut push, _) = push(&[("apns", "cd34"), ("activity-start", "ef56")]);
+        let http = Arc::new(SeenDuringTheStart::default());
+        push.http = http.clone();
+        let push = Arc::new(push);
+        *http.push.lock().unwrap() = Some(push.clone());
+        let ask = Notice {
+            attention: true,
+            tag: "chat/ask/general/1".into(),
+            ..message(7)
+        };
+        assert!(push.post(&ask, None));
+        let sent = std::mem::take(&mut *http.sent.lock().unwrap());
+        let ends: Vec<serde_json::Value> = (sent.iter())
+            .filter(|request| request.url == BROADCAST)
+            .map(|request| serde_json::from_slice(&request.body).unwrap())
+            .collect();
+        assert_eq!(ends.len(), 1, "{ends:?}");
+        assert_eq!(ends[0]["aps"]["event"], "end");
     }
 
     #[test]
