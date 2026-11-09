@@ -31,7 +31,7 @@ pub(super) struct Owned {
     pub(super) composites: Vec<(AuthoredPath, FocusHandle)>,
     pub(super) consumers: Vec<super::interactivity::Consumer>,
     pub(super) pictures: HashSet<u64>,
-    pub(super) sideways: Rc<RefCell<Vec<Bounds<Pixels>>>>,
+    pub(super) sideways: Rc<RefCell<Vec<super::SidewaysDrag>>>,
     pub(super) portals: bool,
 }
 
@@ -342,7 +342,7 @@ impl ViewTree {
         self.owner = owner;
     }
 
-    pub(super) fn sideways_drawn(&self) -> Vec<Bounds<Pixels>> {
+    pub(super) fn sideways_drawn(&self) -> Vec<super::SidewaysDrag> {
         (self.owned.values())
             .flat_map(|owned| owned.sideways.borrow().clone())
             .collect()

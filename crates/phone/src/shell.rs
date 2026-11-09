@@ -4709,6 +4709,7 @@ mod tests {
         let [wide] = shown.claimed[..] else {
             panic!("not one box takes a sideways drag: {:?}", shown.claimed);
         };
+        let wide = wide.bounds;
         assert_eq!(wide.size.height, px(100.));
         let rightward = point(px(300.), px(40.));
         assert!(

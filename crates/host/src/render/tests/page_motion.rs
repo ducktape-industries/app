@@ -216,6 +216,47 @@ fn the_page_going_keeps_its_list_where_it_was_left(cx: &mut gpui_kit::TestAppCon
 }
 
 #[gpui_kit::test]
+fn a_pop_gives_the_page_it_uncovers_its_list_where_it_was_left(cx: &mut gpui_kit::TestAppContext) {
+    crate::contract::testing::touch_first_for_test(true);
+    let (tree, mut native) = open(cx, page("rooms", 0));
+    show(&tree, &mut native, page_of("room", 1, vec![rows("room")]));
+    later(&tree, &mut native, crate::motion::idiom().push.duration);
+    let scrolled = gpui_kit::ListOffset {
+        item_ix: 1,
+        offset_in_item: px(30.),
+    };
+    tree.update(&mut native, |tree, _| {
+        let list = tree
+            .variable_lists
+            .values()
+            .next()
+            .expect("the list is drawn");
+        list.state.scroll_to(scrolled);
+    });
+    show(&tree, &mut native, page("thread", 2));
+    later(&tree, &mut native, crate::motion::idiom().push.duration);
+    assert!(tree.read_with(&native, |tree, _| tree.variable_lists.is_empty()));
+
+    show(&tree, &mut native, page_of("room", 1, vec![rows("room")]));
+    let top = tree.read_with(&native, |tree, _| {
+        let list = tree
+            .variable_lists
+            .values()
+            .next()
+            .expect("the room's list is drawn");
+        list.state.logical_scroll_top()
+    });
+    assert_eq!(
+        (top.item_ix, top.offset_in_item),
+        (1, px(30.)),
+        "the room's list started over"
+    );
+    later(&tree, &mut native, crate::motion::idiom().push.duration);
+    assert!(tree.update(&mut native, |tree, cx| tree.drag_page(0.3, 0., cx)));
+    crate::contract::testing::touch_first_for_test(false);
+}
+
+#[gpui_kit::test]
 fn a_press_on_the_page_going_reaches_nothing(cx: &mut gpui_kit::TestAppContext) {
     crate::contract::testing::touch_first_for_test(true);
     let mut control = container_with_style("open", div().w_full().h(px(24.)).style().clone(), []);

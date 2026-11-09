@@ -61,6 +61,7 @@ mod send_trace;
 mod sensors;
 mod sheet;
 mod sideways;
+pub use sideways::SidewaysDrag;
 mod style;
 mod surfaces;
 mod svg_check;

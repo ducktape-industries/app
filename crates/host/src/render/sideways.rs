@@ -1,19 +1,6 @@
-//! What takes a sideways drag itself, as the last draw laid it out, for a
-//! phone's swipe back from anywhere on the screen (the shell asks
-//! [`ViewTree::sideways`]): a swipe that starts on one of these is its, not
-//! Back. Two kinds of node, read from the frame and from gpui's layout,
-//! never from which view drew them:
-//!
-//! - a scroller sideways (`overflow.x: scroll`, with an id) with room to
-//!   scroll there, as gpui laid it out: one whose content fits takes no
-//!   sideways drag, as UIKit's scroll view begins no pan it cannot scroll;
-//! - a node that hears the wheel (`on_scroll_wheel`): on a phone that is a
-//!   finger's pan, whichever way it goes, and the view moves what it likes
-//!   with it (a chart it pans).
-//!
-//! The wire carries no other handler of a dragging finger (a touch drag or
-//! a long press of the view's own). Only a touch-first device marks them:
-//! nothing else swipes back.
+//! What takes a sideways drag itself in the last draw, for the phone's swipe from anywhere: a
+//! sideways scroller with room to scroll takes either way, a node hearing the wheel (a finger's
+//! pan) takes the way its `pans` declares, either way when it declares none.
 use super::*;
 use gpui_kit::Overflow;
 
@@ -28,6 +15,23 @@ impl Sideways {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SidewaysDrag {
+    pub bounds: Bounds<Pixels>,
+    pub only: Option<wire::Pans>,
+}
+
+impl SidewaysDrag {
+    pub fn takes(&self, start: Point<Pixels>, moving_x: Pixels) -> bool {
+        let goes_its_way = match self.only {
+            None => true,
+            Some(wire::Pans::Left) => moving_x < px(0.),
+            Some(wire::Pans::Right) => moving_x > px(0.),
+        };
+        goes_its_way && self.bounds.contains(&start)
+    }
+}
+
 pub(super) fn scrolls_only_sideways(style: &gpui_kit::StyleRefinement) -> bool {
     style.overflow.x == Some(Overflow::Scroll) && style.overflow.y != Some(Overflow::Scroll)
 }
@@ -39,6 +43,7 @@ impl ViewTree {
         style: &gpui_kit::StyleRefinement,
         identified: bool,
         wheel: bool,
+        pans: Option<wire::Pans>,
     ) -> Stateful<Div> {
         let sideways = identified && style.overflow.x == Some(Overflow::Scroll);
         let upright = identified && style.overflow.y == Some(Overflow::Scroll);
@@ -64,6 +69,10 @@ impl ViewTree {
             }
             false => None,
         };
+        let only = match sideways {
+            true => None,
+            false => pans,
+        };
         let drawn = self.owned().sideways.clone();
         let mark = canvas(
             move |bounds, window, _| {
@@ -73,7 +82,10 @@ impl ViewTree {
                 };
                 let shown = bounds.intersect(&window.content_mask().bounds);
                 if takes && shown.size.width > px(0.) && shown.size.height > px(0.) {
-                    drawn.borrow_mut().push(shown);
+                    drawn.borrow_mut().push(SidewaysDrag {
+                        bounds: shown,
+                        only,
+                    });
                 }
             },
             |_, _, _, _| {},
@@ -83,10 +95,7 @@ impl ViewTree {
         element.child(super::layout::over_padding(&style.padding, mark))
     }
 
-    /// The boxes in the last draw that take a sideways drag themselves, in
-    /// window coordinates (see the module): a swipe back does not begin on
-    /// one.
-    pub fn sideways(&self) -> Vec<Bounds<Pixels>> {
+    pub fn sideways(&self) -> Vec<SidewaysDrag> {
         self.sideways_drawn()
     }
 }

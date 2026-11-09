@@ -183,7 +183,7 @@ impl ViewTree {
                 _ => {}
             }
         });
-        self.turn_page(page, cx);
+        self.turn_page(page, &styles, cx);
         self.images.borrow_mut().next_frame();
         root.for_each_mut(&mut |node| {
             if let wire::Node::Image {

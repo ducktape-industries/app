@@ -11,7 +11,7 @@
 //! The left edge's swipe asks nothing: it begins over anything, as UIKit's
 //! does. Either one's release is [`crosses`]'s to judge.
 
-use gpui_kit::{Bounds, Pixels, Point, px};
+use gpui_kit::{Pixels, Point, px};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
@@ -28,7 +28,7 @@ pub struct Shown {
     pub drawer: bool,
     /// The boxes that take a sideways drag themselves, in the window's
     /// points.
-    pub claimed: Vec<Bounds<Pixels>>,
+    pub claimed: Vec<ducktape_host::render::SidewaysDrag>,
 }
 
 static SHOWN: Mutex<Shown> = Mutex::new(Shown {
@@ -95,7 +95,10 @@ fn begins_on(
     sideways
         && goes
         && held < LONG_PRESS
-        && !shown.claimed.iter().any(|claimed| claimed.contains(&start))
+        && !shown
+            .claimed
+            .iter()
+            .any(|claimed| claimed.takes(start, moving.x))
 }
 
 pub(super) fn crosses(x: f32, speed: f32, width: f32) -> bool {
@@ -116,7 +119,7 @@ pub(super) fn unresisted(at: f32, width: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui_kit::{point, size};
+    use gpui_kit::{Bounds, point, size};
 
     fn at(x: f32, y: f32) -> Point<Pixels> {
         point(px(x), px(y))
@@ -129,7 +132,10 @@ mod tests {
             open: true,
             tabs: false,
             drawer: false,
-            claimed: vec![scroller],
+            claimed: vec![ducktape_host::render::SidewaysDrag {
+                bounds: scroller,
+                only: None,
+            }],
         };
         let still = Duration::from_millis(80);
         let begins_on =
@@ -197,6 +203,45 @@ mod tests {
             !begins_on(&open, start, at(300., 0.), still, false),
             "a swipe back began on Android"
         );
+    }
+
+    #[test]
+    fn a_swipe_begins_over_a_pan_that_drags_only_the_other_way() {
+        let row = Bounds::new(at(0., 300.), size(px(400.), px(80.)));
+        let leftward_only = ducktape_host::render::SidewaysDrag {
+            bounds: row,
+            only: Some(view_wire::Pans::Left),
+        };
+        let still = Duration::from_millis(80);
+        let over = at(200., 340.);
+        let open = Shown {
+            open: true,
+            claimed: vec![leftward_only],
+            ..Shown::default()
+        };
+        assert!(
+            begins_on(&open, over, at(300., 0.), still, true),
+            "a swipe back did not begin over a row that drags left"
+        );
+        let tabs = Shown {
+            tabs: true,
+            claimed: vec![leftward_only],
+            ..Shown::default()
+        };
+        assert!(
+            !begins_on(&tabs, over, at(-300., 0.), still, true),
+            "the tabs took the row's own leftward drag"
+        );
+        assert!(begins_on(&tabs, over, at(300., 0.), still, true));
+        let either_way = Shown {
+            open: true,
+            claimed: vec![ducktape_host::render::SidewaysDrag {
+                only: None,
+                ..leftward_only
+            }],
+            ..Shown::default()
+        };
+        assert!(!begins_on(&either_way, over, at(300., 0.), still, true));
     }
 
     #[test]

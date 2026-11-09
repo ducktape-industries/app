@@ -93,7 +93,12 @@ impl ViewTree {
     /// drops what it uncovers and what was deeper, and starts where a
     /// finger let go. A page put in place at the same depth keeps all of
     /// it, a finger on it too.
-    pub(super) fn turn_page(&mut self, page: Option<Shown>, cx: &mut Context<Self>) {
+    pub(super) fn turn_page(
+        &mut self,
+        page: Option<Shown>,
+        styles: &wire::Styles,
+        cx: &mut Context<Self>,
+    ) {
         let was = std::mem::replace(&mut self.page, page);
         let (Some((from, depth)), Some((_, to))) = (was, &self.page) else {
             self.page_motion = None;
@@ -106,6 +111,9 @@ impl ViewTree {
             return;
         }
         let pop = to < depth;
+        if pop {
+            self.take_back_uncovered(to, styles, cx);
+        }
         self.kept.retain(|kept, _| *kept < to.min(depth));
         let (start, velocity) = match (pop, self.finger.take()) {
             (true, Some(finger)) => (finger.progress, finger.speed),
@@ -182,6 +190,30 @@ impl ViewTree {
             velocity,
             tween: None,
             slide,
+        });
+    }
+
+    fn take_back_uncovered(&mut self, depth: u32, styles: &wire::Styles, cx: &mut Context<Self>) {
+        let Some((page, _)) = self.page.clone() else {
+            return;
+        };
+        let Some(uncovered) = self.kept.remove(&depth) else {
+            return;
+        };
+        let around = page[..page.len().saturating_sub(1)].to_vec();
+        let styles_held = styles.extends(uncovered.read(cx).styles.wire());
+        uncovered.update(cx, |kept, _| {
+            for (path, handle) in kept.scrolls.drain() {
+                self.scrolls
+                    .insert([around.as_slice(), path.as_slice()].concat(), handle);
+            }
+            self.uniform_lists.extend(kept.uniform_lists.drain());
+            for (path, mut list) in kept.variable_lists.drain() {
+                if !styles_held {
+                    list.rows.clear();
+                }
+                self.variable_lists.insert(path, list);
+            }
         });
     }
 

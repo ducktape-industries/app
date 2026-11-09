@@ -37,16 +37,16 @@ version = "0.1.0"
 
 # --- sdk-line: crates/sdk of ducktape-industries/programs (view-wire, program, ducklink, design, describe). Every crate of that repo here and below sits on ONE rev, and the views this app seats are built at that rev. One built at another wire level runs all the same (J-085: each side reads what the other appended; the host sends a view only the events its level reads), and a failure of it names both wires and the node (`View::failure`). Which rev and why is in `git log -- Cargo.toml`. ---
 abi = { git = "duck://duckpond-725bcad1/forge/core", rev = "eb9af7072a051320626cd09f1462359231d8b514", package = "abi" }
-view-wire = { git = "duck://duckpond-725bcad1/forge/programs", rev = "1c33ad37f15d2e0374f6ff19d28f708c6a579385", package = "view-wire" }
+view-wire = { git = "duck://duckpond-725bcad1/forge/programs", rev = "e0654765156894001d3d7df4818e5593d6ce64a9", package = "view-wire" }
 # `program::is_name`: the one spelling of a program id
-program = { git = "duck://duckpond-725bcad1/forge/programs", rev = "1c33ad37f15d2e0374f6ff19d28f708c6a579385", package = "program" }
-ducklink = { git = "duck://duckpond-725bcad1/forge/programs", rev = "1c33ad37f15d2e0374f6ff19d28f708c6a579385", package = "ducklink" }
-design = { git = "duck://duckpond-725bcad1/forge/programs", rev = "1c33ad37f15d2e0374f6ff19d28f708c6a579385", package = "design" }
+program = { git = "duck://duckpond-725bcad1/forge/programs", rev = "e0654765156894001d3d7df4818e5593d6ce64a9", package = "program" }
+ducklink = { git = "duck://duckpond-725bcad1/forge/programs", rev = "e0654765156894001d3d7df4818e5593d6ce64a9", package = "ducklink" }
+design = { git = "duck://duckpond-725bcad1/forge/programs", rev = "e0654765156894001d3d7df4818e5593d6ce64a9", package = "design" }
 # `program.describe`: the runner a program's untrusted describe module goes through
-describe = { git = "duck://duckpond-725bcad1/forge/programs", rev = "1c33ad37f15d2e0374f6ff19d28f708c6a579385", package = "describe" }
-borsh-json = { git = "duck://duckpond-725bcad1/forge/programs", rev = "1c33ad37f15d2e0374f6ff19d28f708c6a579385", package = "borsh-json" }
+describe = { git = "duck://duckpond-725bcad1/forge/programs", rev = "e0654765156894001d3d7df4818e5593d6ce64a9", package = "describe" }
+borsh-json = { git = "duck://duckpond-725bcad1/forge/programs", rev = "e0654765156894001d3d7df4818e5593d6ce64a9", package = "borsh-json" }
 # the identity program's own types: the app's passkey lane and `crates/noded-client`'s flows
-identity = { git = "duck://duckpond-725bcad1/forge/programs", rev = "1c33ad37f15d2e0374f6ff19d28f708c6a579385", package = "identity" }
+identity = { git = "duck://duckpond-725bcad1/forge/programs", rev = "e0654765156894001d3d7df4818e5593d6ce64a9", package = "identity" }
 
 # --- node-side: ducktape-industries/ducktape at the rev the programs rev above pins ---
 ducktape-home = { git = "duck://duckpond-725bcad1/forge/core", rev = "eb9af7072a051320626cd09f1462359231d8b514", package = "ducktape-home" }
@@ -126,7 +126,7 @@ sha2.workspace = true
 # Create/AddKey/Consent is the program's bytes.
 keyscheme = { git = "duck://duckpond-725bcad1/forge/core", rev = "eb9af7072a051320626cd09f1462359231d8b514", package = "keyscheme" }
 identity.workspace = true
-valset = { git = "duck://duckpond-725bcad1/forge/programs", rev = "1c33ad37f15d2e0374f6ff19d28f708c6a579385", package = "valset" }
+valset = { git = "duck://duckpond-725bcad1/forge/programs", rev = "e0654765156894001d3d7df4818e5593d6ce64a9", package = "valset" }
 base64.workspace = true
 commonware-cryptography.workspace = true
 commonware-codec.workspace = true
@@ -224,7 +224,7 @@ gpui-kit = { version = "=0.8.1", features = ["test-support"] }
 tempfile.workspace = true
 keyscheme = { git = "duck://duckpond-725bcad1/forge/core", rev = "eb9af7072a051320626cd09f1462359231d8b514", package = "keyscheme", features = ["testkit"] }
 p256 = "0.13"
-programs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "1c33ad37f15d2e0374f6ff19d28f708c6a579385", package = "programs" }
+programs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "e0654765156894001d3d7df4818e5593d6ce64a9", package = "programs" }
 
 [patch.crates-io]
 # each with what it changes in its README.ducktape.md
