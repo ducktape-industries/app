@@ -825,6 +825,7 @@ mod tests {
         std::rc::Rc<std::cell::RefCell<Vec<wire::Event>>>,
     ) {
         use gpui_kit::px;
+        cx.executor().allow_parking();
         cx.update(gpui_kit::init);
         let window = cx.open_window(gpui_kit::size(px(400.), px(300.)), |_, _| {
             ViewTree::new(holder(children))
