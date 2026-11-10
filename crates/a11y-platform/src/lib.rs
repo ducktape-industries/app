@@ -119,7 +119,12 @@ impl WindowA11y {
 
     pub fn next_frame(&self) -> oneshot::Receiver<()> {
         let (tell, told) = oneshot::channel();
-        self.waiting_for_a_frame.borrow_mut().push(tell);
+        match self.hidden.get() {
+            true => {
+                let _ = tell.send(());
+            }
+            false => self.waiting_for_a_frame.borrow_mut().push(tell),
+        }
         told
     }
 
@@ -913,6 +918,31 @@ impl PlatformWindow for A11yWindow {
     #[cfg(feature = "test-support")]
     fn render_to_image(&self, scene: &Scene) -> anyhow::Result<image::RgbaImage> {
         self.inner.render_to_image(scene)
+    }
+}
+
+#[cfg(test)]
+mod frame_tests {
+    use super::*;
+
+    #[test]
+    fn a_hidden_window_owes_no_frame() {
+        let a11y = WindowA11y::default();
+        a11y.visibility_changed(WindowVisibility::Hidden);
+        let mut told = a11y.next_frame();
+        assert_eq!(told.try_recv(), Ok(Some(())));
+    }
+
+    #[test]
+    fn a_shown_window_owes_its_next_presented_frame() {
+        let a11y = WindowA11y::default();
+        a11y.visibility_changed(WindowVisibility::Visible);
+        let mut told = a11y.next_frame();
+        assert_eq!(told.try_recv(), Ok(None));
+        a11y.request_begins();
+        a11y.drawing();
+        a11y.presented();
+        assert_eq!(told.try_recv(), Ok(Some(())));
     }
 }
 

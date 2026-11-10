@@ -8,6 +8,8 @@ src/shell.rs	desk.json
 crates/host/src/render/	desk.json
 crates/host/src/theme.rs	desk.json
 crates/host/src/theme.rs	settings.json
+crates/a11y-platform/	settings.json
+crates/a11y-platform/	desk.json
 ops/ui-shots.sh	settings.json
 ops/ui-shots.sh	desk.json
 ops/shots/signed-in.json	settings.json
