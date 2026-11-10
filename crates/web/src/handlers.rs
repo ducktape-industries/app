@@ -166,11 +166,14 @@ pub(crate) fn commit(host: &BrowserHost, text: &str) {
     host.ime_commit_text(Some(&text.into()), Some(&NO_RANGE), 0);
 }
 
-pub(crate) fn type_text(host: &BrowserHost, text: &str) {
+pub(crate) fn type_text(host: &BrowserHost, text: &str, typed_by: Option<(c_int, u32)>) {
+    let (native_key_code, modifiers) = typed_by.unwrap_or_default();
     for unit in text.encode_utf16() {
         let event = KeyEvent {
             type_: KeyEventType::CHAR,
+            modifiers,
             windows_key_code: unit as c_int,
+            native_key_code,
             character: unit,
             unmodified_character: unit,
             ..Default::default()

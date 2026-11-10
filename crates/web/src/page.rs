@@ -407,6 +407,7 @@ pub struct Page {
     origin: Rc<Cell<Point<Pixels>>>,
     /// The composition CEF holds, in UTF-16 units of the marked text.
     marked: Option<Range<usize>>,
+    key_down_awaiting_text: Cell<Option<(i32, u32)>>,
     /// Why no page can show here (no sandbox helper, CEF did not start).
     unavailable: Option<SharedString>,
     /// The context menu on screen.
@@ -521,6 +522,7 @@ impl Page {
             popup_shown: None,
             origin: Rc::default(),
             marked: None,
+            key_down_awaiting_text: Cell::new(None),
             unavailable,
             menu: None,
             told: PageState::default(),
@@ -701,6 +703,14 @@ impl Page {
         }
     }
 
+    fn modifiers_changed(&self, event: &ModifiersChangedEvent) {
+        if let Some(host) = self.shared.host()
+            && let Some(event) = modifier_key_event(event)
+        {
+            host.send_key_event(Some(&event));
+        }
+    }
+
     fn pinch(&self, event: &PinchEvent) {
         let Some(host) = self.shared.host() else {
             return;
@@ -866,9 +876,6 @@ impl Page {
     }
 
     fn key(&self, keystroke: &Keystroke, down: bool) {
-        let Some(code) = windows_key_code(&keystroke.key) else {
-            return;
-        };
         let Some(host) = self.shared.host() else {
             return;
         };
@@ -876,31 +883,21 @@ impl Page {
         if down && self.edit(keystroke) {
             return;
         }
-        let event = cef::KeyEvent {
-            type_: if down {
-                cef::KeyEventType::RAWKEYDOWN
-            } else {
-                cef::KeyEventType::KEYUP
-            },
-            modifiers: flags(&keystroke.modifiers, None),
-            windows_key_code: code,
-            ..Default::default()
-        };
-        #[cfg(target_os = "macos")]
-        let event = match crate::mac::key(&keystroke.key) {
-            Some((native, character)) => cef::KeyEvent {
-                native_key_code: native,
-                character,
-                unmodified_character: character,
-                ..event
-            },
-            None => return,
+        let event = key_event(keystroke, down);
+        self.key_down_awaiting_text.set(
+            event
+                .as_ref()
+                .filter(|_| down)
+                .map(|event| (event.native_key_code, event.modifiers)),
+        );
+        let Some(event) = event else {
+            return;
         };
         host.send_key_event(Some(&event));
         // Enter's character, `\r`, as a keyboard types it: the page submits a
         // form and breaks a line on it (the keypress), and gpui hands a
         // control key no text to come in as
-        if down && code == 0x0D {
+        if down && keystroke.key == "enter" {
             host.send_key_event(Some(&cef::KeyEvent {
                 type_: cef::KeyEventType::CHAR,
                 character: 0x0D,
@@ -1020,6 +1017,7 @@ fn flags(modifiers: &Modifiers, button: Option<MouseButton>) -> u32 {
 /// gpui key name -> Windows virtual key code, the code CEF's key events
 /// carry. Printable text does not come through here: it arrives as gpui
 /// text input (`replace_text_in_range`), so a key is never typed twice.
+#[cfg(not(target_os = "macos"))]
 fn windows_key_code(key: &str) -> Option<i32> {
     Some(match key {
         "backspace" => 0x08,
@@ -1041,6 +1039,60 @@ fn windows_key_code(key: &str) -> Option<i32> {
             _ => return None,
         },
     })
+}
+
+fn key_event_type(down: bool) -> cef::KeyEventType {
+    if down {
+        cef::KeyEventType::RAWKEYDOWN
+    } else {
+        cef::KeyEventType::KEYUP
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn key_event(keystroke: &Keystroke, down: bool) -> Option<cef::KeyEvent> {
+    let dispatched = if down {
+        crate::mac::Dispatched::Down
+    } else {
+        crate::mac::Dispatched::Up
+    };
+    let key = crate::mac::dispatched(dispatched).or_else(|| crate::mac::key(&keystroke.key))?;
+    Some(cef::KeyEvent {
+        type_: key_event_type(down),
+        modifiers: flags(&keystroke.modifiers, None),
+        native_key_code: key.code,
+        character: key.character,
+        unmodified_character: key.unmodified,
+        ..Default::default()
+    })
+}
+
+#[cfg(not(target_os = "macos"))]
+fn key_event(keystroke: &Keystroke, down: bool) -> Option<cef::KeyEvent> {
+    Some(cef::KeyEvent {
+        type_: key_event_type(down),
+        modifiers: flags(&keystroke.modifiers, None),
+        windows_key_code: windows_key_code(&keystroke.key)?,
+        ..Default::default()
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn modifier_key_event(event: &ModifiersChangedEvent) -> Option<cef::KeyEvent> {
+    let key = crate::mac::dispatched(crate::mac::Dispatched::Flags)
+        .filter(|key| key.code != crate::mac::FUNCTION)?;
+    let caps_lock = u32::from(event.capslock.on);
+    Some(cef::KeyEvent {
+        type_: cef::KeyEventType::RAWKEYDOWN,
+        modifiers: flags(&event.modifiers, None) | caps_lock,
+        native_key_code: key.code,
+        ..Default::default()
+    })
+}
+
+#[cfg(not(target_os = "macos"))]
+fn modifier_key_event(_: &ModifiersChangedEvent) -> Option<cef::KeyEvent> {
+    None
 }
 
 impl Render for Page {
@@ -1176,6 +1228,9 @@ impl Render for Page {
             .on_key_up(
                 cx.listener(|this, event: &KeyUpEvent, _, _| this.key(&event.keystroke, false)),
             )
+            .on_modifiers_changed(cx.listener(|this, event: &ModifiersChangedEvent, _, _| {
+                this.modifiers_changed(event)
+            }))
             .child(
                 canvas(
                     |_, _, _| {},
@@ -1364,7 +1419,7 @@ impl EntityInputHandler for Page {
             // plain typing: the character events a keyboard makes, so the
             // text goes where the page's focus is (a commit with no
             // composition lands in the last text field instead)
-            crate::handlers::type_text(&host, text);
+            crate::handlers::type_text(&host, text, self.key_down_awaiting_text.take());
         }
     }
 

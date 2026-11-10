@@ -41,6 +41,8 @@ cef = [
     "dep:gpui_linux",
     "dep:cef-dll-sys",
     "dep:objc2",
+    "dep:objc2-app-kit",
+    "dep:objc2-foundation",
     "dep:objc2-core-foundation",
     "dep:objc2-core-video",
     "dep:objc2-io-surface",
@@ -98,6 +100,9 @@ objc2-core-video = { version = "0.3.2", default-features = false, features = ["s
 objc2-io-surface = { version = "0.3.2", default-features = false, features = ["std", "IOSurfaceRef", "objc2", "objc2-core-foundation"], optional = true }
 # CEF's IOSurface is copied on the GPU into those buffers
 objc2 = { version = "0.6", optional = true }
+# a key reaches the page as the NSEvent AppKit dispatched (`src/mac.rs`)
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSEvent", "NSGraphicsContext", "NSResponder"], optional = true }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSGeometry", "NSString"], optional = true }
 objc2-metal = { version = "0.3.2", default-features = false, features = ["std", "MTLAllocation", "MTLBlitCommandEncoder", "MTLCommandBuffer", "MTLCommandEncoder", "MTLCommandQueue", "MTLDevice", "MTLPixelFormat", "MTLResource", "MTLTexture", "MTLTypes", "objc2-io-surface"], optional = true }
 
 [dev-dependencies]

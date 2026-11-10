@@ -12,8 +12,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use ducktape_web::{Leave, Loaded, Network, Page, PageState, Served};
 use gpui_kit::{
-    AppContext as _, Context, Entity, IntoElement, Modifiers, ParentElement as _, Point, Render,
-    Styled as _, TestAppContext, VisualTestContext, Window, WindowHandle, div, px,
+    AppContext as _, Context, Entity, IntoElement, KeyUpEvent, Keystroke, Modifiers,
+    ParentElement as _, Point, Render, Styled as _, TestAppContext, VisualTestContext, Window,
+    WindowHandle, div, px,
 };
 
 const INNER: &str = "DUCKTAPE_WEB_LIVE_INNER";
@@ -30,6 +31,9 @@ const OUTLINE: &str = include_str!("../testdata/outline.html");
 const READY: &str = "navigation.addEventListener('navigateerror', () => done('dropped')); new PerformanceObserver((list) => { if (list.getEntriesByName('first-contentful-paint').length) { document.title = 'ready'; } }).observe({ type: 'paint', buffered: true });";
 const SIZE: &str = "<script>const size = () => { document.title = 'size:' + innerHeight + ':' + Math.ceil(document.documentElement.getBoundingClientRect().height); }; addEventListener('resize', size); new ResizeObserver(size).observe(document.documentElement);</script>";
 const SHARED_WORKER: &str = "try { importScripts('http://127.0.0.1:PORT/shared-worker-import'); } catch (error) {} onconnect = (event) => { const port = event.ports[0]; fetch('http://127.0.0.1:PORT/shared-worker', { mode: 'no-cors' }).then(() => port.postMessage('answered'), () => port.postMessage('refused')); };";
+const KEYS: &str = "<!doctype html><meta charset=utf-8><title>loading</title><p>keys</p><input autofocus style=\"position: fixed; inset: 0; background: transparent\"><script>const heard = []; for (const type of ['keydown', 'keypress', 'keyup']) { addEventListener(type, (event) => { heard.push(type + ' ' + event.key + ' ' + event.code); document.title = 'keys:' + heard.join('|'); }, true); } new PerformanceObserver((list) => { if (list.getEntriesByName('first-contentful-paint').length) { document.title = 'ready'; } }).observe({ type: 'paint', buffered: true });</script>";
+const CHROME_HEARS_F: &str = "keydown f KeyF|keypress f KeyF|keyup f KeyF";
+const KEYS_SENTINEL: &str = "|keydown Enter Enter";
 const WORKER: &str = "try { importScripts('http://127.0.0.1:PORT/worker-import'); } catch (error) {} fetch('http://127.0.0.1:PORT/worker', { mode: 'no-cors' }).then(() => postMessage('answered'), () => postMessage('refused'));";
 
 enum Wait {
@@ -470,6 +474,12 @@ fn served(address: &str, ports: &[(String, String)]) -> Served {
             body: b"ok".to_vec(),
             location: None,
         },
+        "keys.html" => Served {
+            status: 200,
+            mime: "text/html; charset=utf-8".to_owned(),
+            body: KEYS.as_bytes().to_vec(),
+            location: None,
+        },
         "missing.html" => Served {
             status: 404,
             mime: "text/plain; charset=utf-8".to_owned(),
@@ -844,6 +854,41 @@ impl Run {
         self.close(window.into());
         verdict
     }
+
+    fn keys(&mut self) -> Verdict {
+        println!("live keys: opens");
+        let (window, page) = self.open(&format!("{SITE}keys.html"));
+        self.visual = Some(VisualTestContext::from_window(window.into(), &self.cx));
+        self.refusal = None;
+        self.until(&page, |run| run.state(&page).title == "ready");
+        if let Some(visual) = self.visual.as_mut() {
+            visual.update(|window, cx| {
+                window.draw(cx).clear(cx);
+            });
+            visual.simulate_click(Point::default(), Modifiers::none());
+            visual.simulate_keystrokes("f");
+            visual.simulate_event(KeyUpEvent {
+                keystroke: Keystroke::parse("f").expect("a keystroke"),
+            });
+            visual.simulate_keystrokes("enter");
+        }
+        self.until(&page, |run| run.state(&page).title.contains(KEYS_SENTINEL));
+        let state = self.state(&page);
+        let heard = state.title.strip_prefix("keys:").unwrap_or_default();
+        let before_the_sentinel = heard.split(KEYS_SENTINEL).next().unwrap_or_default();
+        let missing = (before_the_sentinel != CHROME_HEARS_F).then(|| {
+            format!("the page heard {before_the_sentinel:?}, Chrome hears {CHROME_HEARS_F:?}")
+        });
+        let verdict = Verdict {
+            case: "keys",
+            title: state.title,
+            reached: Vec::new(),
+            missing,
+        };
+        verdict.say();
+        self.close(window.into());
+        verdict
+    }
 }
 
 fn inner() -> i32 {
@@ -908,6 +953,9 @@ fn inner() -> i32 {
     }
     if chosen("missing") {
         verdicts.push(run.missing());
+    }
+    if cfg!(target_os = "macos") && chosen("keys") {
+        verdicts.push(run.keys());
     }
     println!("live: every case");
     for verdict in &verdicts {
