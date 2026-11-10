@@ -196,6 +196,7 @@ fn a_restart_opens_the_windows_it_quit_with(cx_a: &mut TestAppContext, cx_b: &mu
 }
 
 #[gpui_kit::test]
+#[ignore = "starts Chromium, whose unix socket the pods sandbox refuses: integration.toml runs it"]
 fn artifact_windows_popped_out_come_back_after_a_restart(
     cx_a: &mut TestAppContext,
     cx_b: &mut TestAppContext,

@@ -237,17 +237,21 @@ fn a_menu_keeps_the_keys_that_move_inside_it(cx: &mut TestAppContext) {
     native.update(|window, cx| press("notifications", "notif-settings", window, cx));
     native.update(draw);
     native.update(draw);
-    assert_eq!(
-        open_now(&view, &mut native),
-        Some(Overlay::Settings(SettingsPage::Notifications))
-    );
-    native.update(|window, cx| {
-        assert!(
-            focus_inside(window, cx, Role::Dialog, "Settings"),
-            "{:?}",
-            focused_node(window, cx)
-        )
+    assert_eq!(open_now(&view, &mut native), None, "the bell closed");
+    let app = entities(&view, &mut native);
+    let settings = native.update(|_, cx| {
+        let windows = app.windows.read(cx);
+        let console = windows.console();
+        let shown = (windows.by_window().keys())
+            .filter(|key| Some(**key) != console)
+            .find_map(|key| windows.settings_over(*key));
+        shown.and_then(|overlays| *overlays.read(cx).get())
     });
+    assert_eq!(
+        settings,
+        Some(Overlay::Settings(SettingsPage::Notifications)),
+        "Settings opened on its page in a window of its own"
+    );
 }
 
 #[gpui_kit::test]

@@ -361,19 +361,13 @@ CEF is included without extra feature flags. To build the desktop without CEF
 while retaining calls, use `--no-default-features --features av,call`; web and
 artifact pieces then show links and HTTPS opens in the system browser.
 
-`cargo fmt --all -- --check`,
-`cargo clippy --locked --workspace --tests --no-deps -- -D warnings` (and again
-with `--features ax-door`) and `cargo test --locked --workspace --no-fail-fast`
-are what CI runs.
-
-The live artifact-row check can run alone with
-`cargo test --locked -p ducktape-host --test artifact_row --features web,test-support`.
-It waits on page state, paint and link-open events, not synthetic clock advancement.
-Before clicking, both the document's resized viewport and CEF's painted image must
-match the row's height. Load or renderer failure is a test fault. A child exit of
-zero is not enough: the parent also requires the complete success verdict, so an
-interrupted or incomplete run cannot pass. Its outcome guard is covered by
-`cargo test --locked -p ducktape-host --test artifact_row_outcome`.
+CI is `.forge/workflows/gates.toml`, on every push to `dev` and `main` and every
+change: format, clippy (`-D warnings`, native, `ax-door`, the host features and
+the wasm crates) and the unit tests, `cargo test --locked --workspace --lib`.
+A unit test the pods sandbox cannot run (it allows no UDP, no unix socket and no
+Chromium) is `#[ignore]`d with that reason, and
+`.forge/workflows/integration.toml` runs those with `-- --ignored` on the Mac
+runner, on an `integration` dispatch only.
 
 The stable (`main`) and nightly (`dev`) channels (see [Install](#install)) are
 built on forge by `.forge/workflows/release-stable.toml`

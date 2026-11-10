@@ -71,7 +71,28 @@ pub(in crate::runtime) fn read_request(stream: &mut std::net::TcpStream) -> (Str
     }
     let mut body = vec![0; length];
     reader.read_exact(&mut body).unwrap();
-    (request, body)
+    (unpassed(&request), body)
+}
+
+fn unpassed(request: &str) -> String {
+    let pass = format!("{}=", noded_client::wire::READ_PARAM);
+    let Some((method, rest)) = request.split_once(' ') else {
+        return request.to_owned();
+    };
+    let Some((target, version)) = rest.split_once(' ') else {
+        return request.to_owned();
+    };
+    let Some((path, query)) = target.split_once('?') else {
+        return request.to_owned();
+    };
+    let kept: Vec<&str> = query
+        .split('&')
+        .filter(|pair| !pair.starts_with(&pass))
+        .collect();
+    match kept.is_empty() {
+        true => format!("{method} {path} {version}"),
+        false => format!("{method} {path}?{} {version}", kept.join("&")),
+    }
 }
 
 /// A fake node's answer on `stream`: `status`, then `body`.

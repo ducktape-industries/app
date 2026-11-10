@@ -1,0 +1,22 @@
+name = "integration"
+
+[on]
+dispatch = ["integration"]
+
+[notify]
+channel = "ci"
+
+# The library tests the pods sandbox refuses (it allows no UDP and no unix socket), each
+# #[ignore]d with that reason. They run on a hand dispatch only, never per push (orthory, 5640
+# thread: no automatic e2e), on the Mac runner, which has no such sandbox.
+[[jobs]]
+id = "integration"
+runs-on = ["mac-cargo"]
+timeout-minutes = 75
+steps = [
+    "cargo test --locked -p ducktape-host --lib backend::live::client -- --ignored",
+    "cargo test --locked -p ducktape-voice-call --lib -- --ignored",
+    "cargo test --locked -p ducktape-app --lib profile::tests -- --ignored",
+    "cargo test --locked -p ducktape-app --lib windows_tests::a_link_a_later_launch_hands_over -- --ignored",
+    "cargo test --locked -p ducktape-app --lib artifact -- --ignored",
+]

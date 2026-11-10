@@ -60,6 +60,7 @@ fn an_answer_with_no_udp_candidate_or_a_second_answer_is_malformed() {
 }
 
 #[tokio::test]
+#[ignore = "needs UDP, which the pods sandbox refuses: integration.toml runs it"]
 async fn a_call_answered_by_a_peer_on_this_machine_carries_text_and_audio_both_ways() {
     let (played_to, played) = std::sync::mpsc::channel();
     let sink: Played = Box::new(move |_, packet| {
@@ -164,6 +165,7 @@ async fn a_call_answered_by_a_peer_on_this_machine_carries_text_and_audio_both_w
 }
 
 #[test]
+#[ignore = "needs UDP, which the pods sandbox refuses: integration.toml runs it"]
 fn an_answer_refused_as_malformed_leaves_the_offer_open_for_the_right_one() {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -190,6 +192,7 @@ fn an_answer_refused_as_malformed_leaves_the_offer_open_for_the_right_one() {
 }
 
 #[test]
+#[ignore = "needs UDP, which the pods sandbox refuses: integration.toml runs it"]
 fn an_answer_str0m_refuses_while_applying_it_ends_the_call() {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()

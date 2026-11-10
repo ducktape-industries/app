@@ -502,13 +502,13 @@ fn one_fanned_notifier_tells_each_account_in_its_own_name() {
         .flat_map(|(at, account)| {
             let at = at as u64 * 2;
             [
+                addressed(at + 1, *account, "store.set", keep()),
                 addressed(
-                    at + 1,
+                    at + 2,
                     *account,
                     "notify.post",
                     wire::methods::encode(&post),
                 ),
-                addressed(at + 2, *account, "store.set", keep()),
             ]
         })
         .collect();

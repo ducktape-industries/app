@@ -942,6 +942,18 @@ fn programs_swapping(program: &str, at: u64) -> (::program::MockHost, abi::BlobI
         .borrow_mut()
         .siblings
         .insert(MockHost::role(abi::role::BLOBS), held);
+    let readable: Sibling = Box::new(|_, _| {
+        Ok(abi::encode(&::access::Reply::Readable(
+            ::access::Readable {
+                account: None,
+                unread: Vec::new(),
+            },
+        )))
+    });
+    store
+        .borrow_mut()
+        .siblings
+        .insert(MockHost::role(abi::role::ACCESS), readable);
     let swap = Op::ScheduleOver {
         scheduled: Scheduled {
             height: at,

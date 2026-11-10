@@ -84,11 +84,8 @@ fn fake_node(answer: Answer) -> (String, mpsc::Receiver<(String, Vec<u8>)>) {
                 let mut reader = std::io::BufReader::new(&stream);
                 let mut line = String::new();
                 reader.read_line(&mut line).unwrap();
-                let path = line
-                    .split_whitespace()
-                    .nth(1)
-                    .unwrap_or_default()
-                    .to_owned();
+                let target = line.split_whitespace().nth(1).unwrap_or_default();
+                let path = target.split('?').next().unwrap_or_default().to_owned();
                 let mut length = 0;
                 loop {
                     let mut header = String::new();

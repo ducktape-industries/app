@@ -85,15 +85,6 @@ light = ["dep:light"]
 # `wat` turns the test views' text into the wasm a runner takes
 test-support = ["ui", "gpui-kit/test-support", "wasmtime", "dep:wat", "dep:libc", "ducktape-a11y-platform?/test-support"]
 
-[[test]]
-name = "artifact_row"
-harness = false
-required-features = ["web", "test-support"]
-
-[[test]]
-name = "artifact_row_outcome"
-path = "tests/artifact_row/finished.rs"
-
 [dependencies]
 # without gpui-kit's `multithreaded`, which a browser build cannot take on stable; the app and
 # the phone name gpui-kit with it
@@ -232,6 +223,8 @@ gpui-kit = { version = "=0.8.1", features = ["test-support"] }
 ducktape-a11y-platform = { path = "../a11y-platform", features = ["test-support"] }
 # a fake node's changes socket (`runtime/kernel/node/tests.rs`)
 tokio-tungstenite.workspace = true
+# what a signed roster query asks of the access role (`runtime/seat/tests.rs` ProgramsNode)
+access = { git = "duck://duckpond-725bcad1/forge/programs", rev = "9d58a54b890d5b8fe79c5cafa36e84450adf35fb", package = "access" }
 blobs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "9d58a54b890d5b8fe79c5cafa36e84450adf35fb", package = "blobs" }
 
 # a browser login's way back to this computer (`backend/founding.rs` `came_back`)
