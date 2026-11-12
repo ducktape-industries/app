@@ -92,9 +92,9 @@ const CLAUDE: Login = Login {
     token_url: "https://platform.claude.com/v1/oauth/token",
     client_id: "9d1c250a-e61b-44d9-88ed-5944d1962f5e",
     scopes: &["user:profile", "user:inference"],
-    redirect_uri: "http://localhost:0/callback",
+    redirect_uri: "https://platform.claude.com/oauth/code/callback",
     form: false,
-    params: &[],
+    params: &[("code", "true")],
 };
 
 const CHATGPT: Login = Login {
@@ -222,10 +222,7 @@ fn waiting() -> std::sync::MutexGuard<'static, Vec<Waiting>> {
     WAITING.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-pub fn begin(plan: ModelPlan) -> Result<Begun, Failed> {
-    let facts = login(plan);
-    let verifier = random();
-    let state = random();
+fn authorize(facts: &Login, challenge: &str, state: &str) -> Result<String, Failed> {
     let mut url = url::Url::parse(facts.authorize_url)
         .map_err(|error| Failed::Asked(format!("the authorize URL: {error}")))?;
     {
@@ -233,9 +230,9 @@ pub fn begin(plan: ModelPlan) -> Result<Begun, Failed> {
         query.append_pair("response_type", "code");
         query.append_pair("client_id", facts.client_id);
         query.append_pair("redirect_uri", facts.redirect_uri);
-        query.append_pair("code_challenge", &challenge(&verifier));
+        query.append_pair("code_challenge", challenge);
         query.append_pair("code_challenge_method", "S256");
-        query.append_pair("state", &state);
+        query.append_pair("state", state);
         let scoped = !facts.scopes.is_empty();
         if scoped {
             query.append_pair("scope", &facts.scopes.join(" "));
@@ -244,9 +241,17 @@ pub fn begin(plan: ModelPlan) -> Result<Begun, Failed> {
             query.append_pair(name, value);
         }
     }
+    Ok(url.to_string())
+}
+
+pub fn begin(plan: ModelPlan) -> Result<Begun, Failed> {
+    let facts = login(plan);
+    let verifier = random();
+    let state = random();
+    let url = authorize(facts, &challenge(&verifier), &state)?;
     let begun = Begun {
         login: random(),
-        url: url.to_string(),
+        url,
     };
     let mut held = waiting();
     held.retain(|kept| kept.plan != plan);

@@ -47,6 +47,27 @@ fn a_begun_sign_in_asks_for_the_challenge_of_the_verifier_it_keeps() {
 }
 
 #[test]
+fn a_claude_sign_in_comes_back_on_the_page_that_shows_its_code() {
+    let asked_for = authorize(&CLAUDE, "ch4l", "st8").unwrap();
+    let url = url::Url::parse(&asked_for).unwrap();
+    let pairs: Vec<(String, String)> = url.query_pairs().into_owned().collect();
+    let asked = |name: &str| {
+        let found = pairs.iter().find(|(key, _)| key == name);
+        found.map(|(_, value)| value.as_str())
+    };
+    let page = "https://platform.claude.com/oauth/code/callback";
+    assert_eq!(asked("redirect_uri"), Some(page));
+    assert_eq!(asked("code"), Some("true"));
+    assert_eq!(asked("code_challenge"), Some("ch4l"));
+    assert_eq!(asked("state"), Some("st8"));
+    let shown = format!("{page}?code=c0de&state=st8");
+    assert_eq!(
+        pasted_parts(&shown),
+        ("c0de".to_owned(), Some("st8".to_owned()))
+    );
+}
+
+#[test]
 fn a_new_sign_in_of_a_plan_replaces_the_one_before() {
     let first = begin(ModelPlan::Claude).unwrap();
     let second = begin(ModelPlan::Claude).unwrap();
