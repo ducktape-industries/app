@@ -112,3 +112,44 @@ fn a_providers_wire_is_its_name_before_the_member() {
     assert_eq!(Wire::of("openai"), Some(Wire::OpenAi));
     assert_eq!(Wire::of("speech"), None);
 }
+
+#[test]
+fn an_account_goes_to_a_node_of_its_own_before_one_whose_owner_lets_members_add() {
+    let holder = |node: u8, owner: u64, members: bool| Holder {
+        node: vec![node; 32],
+        owner,
+        members,
+    };
+    let holders = [
+        holder(1, 148, true),
+        holder(2, 39, false),
+        holder(3, 15, false),
+    ];
+    assert_eq!(receiving(&holders, 15), Some(vec![3; 32]));
+    assert_eq!(receiving(&holders, 18), Some(vec![1; 32]));
+    assert_eq!(receiving(&holders[1..], 18), None);
+}
+
+#[test]
+fn a_node_halo_no_longer_lists_is_left_out_and_any_other_refusal_stops_the_add() {
+    let node = vec![7; 32];
+    let members = json!({"members": {"owner": 148, "members": true}});
+    let refused = |reason: &str| Err(abi::Refusal::new(reason, "refused"));
+    assert_eq!(
+        holder(node.clone(), Ok(members)),
+        Ok(Some(Holder {
+            node: node.clone(),
+            owner: 148,
+            members: true,
+        }))
+    );
+    assert_eq!(
+        holder(node.clone(), refused(abi::reason::WRONG_STATE)),
+        Ok(None)
+    );
+    assert_eq!(
+        holder(node.clone(), refused(abi::reason::INVALID_INPUT)),
+        Err(Failed::Unreached("refused".to_owned()))
+    );
+    assert!(holder(node, Ok(json!({"members": {}}))).is_err());
+}

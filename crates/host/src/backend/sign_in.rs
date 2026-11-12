@@ -9,9 +9,11 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use noded_client::wire::Layer;
 use noded_client::{Asked, Signer};
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use view_wire::methods::{ModelPlan, ModelTo};
 
+use super::founding::{hex, queried, unhex};
 use super::{RpcClient, seated_key};
 
 #[cfg(test)]
@@ -60,6 +62,13 @@ pub struct Made {
     pub base: String,
     pub kind: model::Kind,
     pub sealed: Vec<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Holder {
+    node: Vec<u8>,
+    owner: u64,
+    members: bool,
 }
 
 struct Login {
@@ -410,11 +419,93 @@ async fn node_of(
     let account = noded_client::identity::account_of_key(client, network, key, signer)
         .await
         .map_err(Failed::Unreached)?;
-    let Some((owner, _)) = account else {
+    let Some((me, _)) = account else {
         return Err(Failed::Asked(
             "the seated key holds no account on this network".to_owned(),
         ));
     };
+    let holders = holders(client, network).await?;
+    match receiving(&holders, me) {
+        Some(node) => Ok(node),
+        None => owned_node(client, network, signer, me).await,
+    }
+}
+
+fn receiving(holders: &[Holder], me: u64) -> Option<Vec<u8>> {
+    let owned = holders.iter().find(|holder| holder.owner == me);
+    let admitting = holders.iter().find(|holder| holder.members);
+    owned.or(admitting).map(|holder| holder.node.clone())
+}
+
+async fn holders(client: &RpcClient, network: &str) -> Result<Vec<Holder>, Failed> {
+    let mut nodes: Vec<Vec<u8>> = Vec::new();
+    let mut after = Value::Null;
+    loop {
+        let page = json!({"after": after, "limit": null});
+        let reply = asked(client, network, json!({"accounts": {"page": page}})).await?;
+        let rows = reply.pointer("/accounts/items").and_then(Value::as_array);
+        let operated = rows.into_iter().flatten().filter_map(|row| {
+            let account = row.get("account")?;
+            let operators = account.get("owner")?.is_null();
+            let node = unhex(account.get("node")?.as_str()?)?;
+            operators.then_some(node)
+        });
+        for node in operated {
+            if !nodes.contains(&node) {
+                nodes.push(node);
+            }
+        }
+        after = reply
+            .pointer("/accounts/next")
+            .cloned()
+            .unwrap_or(Value::Null);
+        if after.is_null() {
+            break;
+        }
+    }
+    let mut holders = Vec::with_capacity(nodes.len());
+    for node in nodes {
+        let query = json!({"members": {"node": hex(&node)}});
+        let answer = queried(client, network, PROGRAM, query).await;
+        if let Some(holder) = holder(node, answer)? {
+            holders.push(holder);
+        }
+    }
+    Ok(holders)
+}
+
+fn holder(node: Vec<u8>, answer: Result<Value, abi::Refusal>) -> Result<Option<Holder>, Failed> {
+    let reply = match answer {
+        Ok(reply) => reply,
+        Err(unlisted) if unlisted.reason == abi::reason::WRONG_STATE => return Ok(None),
+        Err(refusal) => return Err(Failed::Unreached(refusal.sentence)),
+    };
+    let owner = reply.pointer("/members/owner").and_then(Value::as_u64);
+    let members = reply.pointer("/members/members").and_then(Value::as_bool);
+    let (Some(owner), Some(members)) = (owner, members) else {
+        return Err(Failed::Unreached(format!(
+            "model answered {reply} for a node's members"
+        )));
+    };
+    Ok(Some(Holder {
+        node,
+        owner,
+        members,
+    }))
+}
+
+async fn asked(client: &RpcClient, network: &str, query: Value) -> Result<Value, Failed> {
+    queried(client, network, PROGRAM, query)
+        .await
+        .map_err(|refusal| Failed::Unreached(refusal.sentence))
+}
+
+async fn owned_node(
+    client: &RpcClient,
+    network: &str,
+    signer: &dyn Signer,
+    owner: u64,
+) -> Result<Vec<u8>, Failed> {
     let asked = abi::role::halo::Query::NodesOf {
         owner,
         after: None,
@@ -441,7 +532,10 @@ async fn node_of(
     };
     let first = nodes.into_iter().next().map(|node| node.key);
     first.ok_or_else(|| {
-        Failed::Asked("no node of yours is listed yet to hold a model account".to_owned())
+        Failed::Asked(
+            "no node takes your model account: you own none, and no node's owner lets members add"
+                .to_owned(),
+        )
     })
 }
 

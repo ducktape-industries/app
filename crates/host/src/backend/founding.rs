@@ -542,6 +542,7 @@ pub(crate) async fn queried(
         .await
         .map_err(|asked| match asked {
             noded_client::Asked::Unsigned(refusal) => unasked(refusal.0),
+            noded_client::Asked::Node(noded_client::Error::Refused(refusal)) => refusal,
             noded_client::Asked::Node(error) => unasked(error.to_string()),
         })?;
     interface
@@ -1106,11 +1107,11 @@ pub async fn came_back(_url: &str) -> Option<String> {
     None
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-fn unhex(text: &str) -> Option<Vec<u8>> {
+pub(crate) fn unhex(text: &str) -> Option<Vec<u8>> {
     let pairs = (0..text.len()).step_by(2);
     pairs
         .map(|at| u8::from_str_radix(text.get(at..at + 2)?, 16).ok())
