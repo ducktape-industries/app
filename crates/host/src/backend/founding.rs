@@ -22,7 +22,6 @@ const VOTER: &str = "validator";
 const COMPUTE: &str = "compute";
 const MODEL: &str = "model";
 const WORKSPACE: &str = "workspace";
-const RUNS_AT_ONCE: u32 = 1;
 const OWNERSHIP: &str = "ownership";
 const TEAM_POLICY: &str = "Team";
 const PAGE: u64 = 100;
@@ -318,7 +317,6 @@ pub async fn offer_compute(
     let offer = json!({
         "labels": [],
         "reserved": false,
-        "capacity": RUNS_AT_ONCE,
         "read": read,
         "toolchains": [],
         "connect": null,
