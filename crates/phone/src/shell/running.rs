@@ -42,12 +42,20 @@ pub fn body(
             let view = AnyView::from(tree).cached(StyleRefinement::default().size_full());
             let mut context = KeyContext::default();
             context.set("ducktape_view", format!("view{}", seat.instance()));
-            div()
+            let drawn = div()
                 .id(seat.ax_mark())
                 .key_context(context)
-                .size_full()
+                .w_full()
+                .flex_1()
+                .min_h_0()
                 .overflow_hidden()
-                .child(view)
+                .child(view);
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(drawn)
+                .children(seat.notice().element(entity.clone(), cx))
                 .into_any_element()
         }
         (None, None) => opening(row, palette),

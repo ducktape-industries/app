@@ -423,10 +423,12 @@ pub(in crate::shell) fn seat_element(entity: &Entity<Seat>, cx: &App) -> AnyElem
             let view = AnyView::from(tree.clone()).cached(StyleRefinement::default().size_full());
             let mut context = KeyContext::default();
             context.set("ducktape_view", format!("view{}", seat.instance()));
-            div()
+            let drawn = div()
                 .id(seat.ax_mark())
                 .key_context(context)
-                .size_full()
+                .w_full()
+                .flex_1()
+                .min_h_0()
                 .overflow_hidden()
                 .overflow_x_scroll()
                 .child(
@@ -435,7 +437,13 @@ pub(in crate::shell) fn seat_element(entity: &Entity<Seat>, cx: &App) -> AnyElem
                         .min_w(px(seat.min_width()))
                         .occlude()
                         .child(crate::render::seated(tree, view.into_any_element())),
-                )
+                );
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .children(seat.notice().element(entity.clone(), cx))
+                .child(drawn)
                 .into_any_element()
         }
         (None, None) => div().size_full().into_any_element(),

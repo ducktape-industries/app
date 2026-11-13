@@ -23,6 +23,7 @@
 //! seat's waits for the landing and finishes the turn (`landed`), and a
 //! turn asked for meanwhile runs after it, as one asked for during a hold
 //! runs after the draw.
+use super::notice::Notice;
 use super::standin::{Standin, stage_words};
 use super::*;
 use gpui_kit::{AnyWindowHandle, App, Context, Entity, EventEmitter, Subscription};
@@ -171,6 +172,7 @@ pub struct Seat {
     /// `MIN_WINDOW_WIDTH` of the seated view; the pane lays out from it.
     min_width: f32,
     standin: Option<Standin>,
+    notice: Notice,
     ticket: Option<super::report::Ticket>,
     _replies: Option<gpui_kit::Task<()>>,
     /// The seat's load wake (`Mounted.wake`): install, a stage shown, a retry.
@@ -250,11 +252,16 @@ impl Seat {
         let mut woken = lock(&mounted).wake.subscribe();
         let wake = cx.spawn(async move |this, cx| {
             while woken.changed().await.is_ok() {
-                if this.update(cx, |this, cx| this.turn(cx)).is_err() {
+                let heard = this.update(cx, |this, cx| {
+                    this.hear_the_load(cx);
+                    this.turn(cx)
+                });
+                if heard.is_err() {
                     break;
                 }
             }
         });
+        let notice = Notice::of(&lock(&mounted));
         Self {
             program,
             instance,
@@ -284,6 +291,7 @@ impl Seat {
             keys_free: false,
             min_width: 0.,
             standin: None,
+            notice,
             ticket: None,
             _replies: None,
             _wake: wake,
@@ -330,6 +338,18 @@ impl Seat {
 
     pub fn standin(&self) -> Option<&Standin> {
         self.standin.as_ref()
+    }
+
+    pub fn notice(&self) -> &Notice {
+        &self.notice
+    }
+
+    fn hear_the_load(&mut self, cx: &mut Context<Self>) {
+        let notice = Notice::of(&lock(&self.mounted));
+        if self.notice != notice {
+            self.notice = notice;
+            cx.notify();
+        }
     }
 
     pub(super) fn ticket_progress(&self) -> Option<&super::report::Progress> {
@@ -768,7 +788,8 @@ impl Seat {
         // a replacement the loader prepared runs on this thread once the
         // view owes nothing (its handover would refuse): a task the seat
         // does not own, so letting the seat go mid-swap stops nothing
-        if swap.is_some() && view.settled() {
+        let swap_now = swap.as_ref().is_some_and(|parked| parked.ready(view));
+        if swap_now {
             drop(locked);
             cx.spawn(async move |_, cx| {
                 // backgrounded before the task ran: the turn in front again
@@ -858,10 +879,14 @@ impl Seat {
         let (swap, keep) = {
             let locked = lock(&self.mounted);
             match &locked.slot {
-                Slot::Ready(view) if !locked.owned => (
-                    locked.swap.is_some() && view.settled() && !view.ticking(),
-                    locked.swap.is_none() && view.keep_due(),
-                ),
+                Slot::Ready(view) if !locked.owned => {
+                    let swap_ready =
+                        (locked.swap.as_ref()).is_some_and(|parked| parked.ready(view));
+                    (
+                        swap_ready && !view.ticking(),
+                        locked.swap.is_none() && view.keep_due(),
+                    )
+                }
                 _ => (false, false),
             }
         };

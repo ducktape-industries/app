@@ -328,8 +328,16 @@ wasmtime runner, so the whole sequence runs in one poll there; later on a
 runner that answers across a process boundary). The seat does not turn the
 drawn view meanwhile (`Mounted::owned`), so nothing can tick it between
 the snapshot and the install. A view whose snapshot refuses ("its
-replacement waits") keeps its seat and the next block asks again; so does
-one whose instance dies under the snapshot (the death waits on the view,
+replacement waits") keeps its seat; the swap stays parked and is asked
+again once the view has ticked (`Handover::Refused`); a parked swap
+asks the next block again, and one still parked when that load lands,
+the view having ticked since it was parked, starts fresh, without the
+old state (`Handover::Dropped`, logged `view_state_dropped` `drain_bound`).
+While a swap waits, and when newer code fails to load or swap, the pane
+says so in a bar over the drawn view (`seat::Notice`, with Retry), as it
+names the file of a view drawn from `DUCKTAPE_VIEWS_DIR`. One whose
+instance dies under the snapshot keeps its seat and the next block asks
+again (the death waits on the view,
 `View::parked`, and the seat's next turn in front takes it up before
 anything else begins a call: the drawn view revives on a new page, its
 kept batches replayed, SPEC §6.5), and one whose fresh instance dies
@@ -1221,7 +1229,9 @@ House words, and where one word means several things.
   `backend::app_log_path`; state dir): every load logs one
   `view_source` line per outcome with stable fields, plus a `view_load`
   timing line once a fetch began, and the standin's title names the
-  `Failure`. Check in order: is the program in
+  `Failure`. A drawn view that newer code has not replaced says why in a
+  bar over it (`seat::Notice`): its swap waiting (`view_source` state
+  `Waiting`), or the newer code failed. Check in order: is the program in
   the roster (`NotListed`); does the node hold the blob (`Unreachable`);
   does the section exist (`Slot::Empty`); do the bytes hash
   (`HashMismatch`); does the manifest parse (`Refused`); did `init` or a

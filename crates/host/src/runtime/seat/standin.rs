@@ -193,7 +193,7 @@ impl Standin {
     }
 }
 
-fn pressed(label: impl Into<gpui_kit::SharedString>) -> crate::a11y::Native {
+pub(super) fn pressed(label: impl Into<gpui_kit::SharedString>) -> crate::a11y::Native {
     crate::a11y::Native {
         role: Some(gpui_kit::Role::Button),
         label: Some(label.into()),

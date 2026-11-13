@@ -78,13 +78,10 @@ impl View {
             };
             let (hash, prepared) =
                 Self::prepare(&**runner, code, &shown).map_err(before_any_candidate)?;
-            let view = Box::new(view_code(
-                program,
-                runner,
-                None,
-                (hash, prepared.hold),
-                &bytes,
-            ));
+            let view = Box::new(ViewCode {
+                from_file: Some(path.clone()),
+                ..view_code(program, runner, None, (hash, prepared.hold), &bytes)
+            });
             return Ok(match instance == 0 && preload_compiles() {
                 true => Loaded::Compiled(view),
                 false => Loaded::Seat { code: view, shown },
@@ -352,18 +349,31 @@ impl View {
     /// drawn view meanwhile (`Mounted::owned`).
     pub async fn replacement(
         program: &'static str,
-        instance: u64,
         code: &ViewCode,
         alive: &Arc<()>,
         mounted: &Arc<Mutex<Mounted>>,
         shown: &str,
+        handover: Handover,
         timing: &mut LoadTiming,
     ) -> Result<Self, Failure> {
-        let (asked, ambient, connection) = {
+        let (asked, ambient, connection, instance) = {
             let mut locked = lock(mounted);
+            let instance = locked.instance;
             let old = drawn(&mut locked, alive)?;
             let connection = old.connection.current();
-            (old.handover(&code.hash)?, old.ambient(), connection)
+            let asked = match handover {
+                Handover::Dropped => {
+                    state_dropped(
+                        program,
+                        Some(&code.hash),
+                        "drain_bound",
+                        "the drawn view still had work when the next block's load landed",
+                    );
+                    None
+                }
+                Handover::Asked | Handover::Refused => old.handover(&code.hash)?,
+            };
+            (asked, old.ambient(), connection, instance)
         };
         let state = match asked {
             None => None,
@@ -604,7 +614,7 @@ impl View {
             return Ok(None);
         }
         if !self.settled() {
-            return Err(Failure::Refused(
+            return Err(Failure::Waiting(
                 "the view has pending work; its replacement waits".into(),
             ));
         }
@@ -637,7 +647,7 @@ impl View {
                 crate::perf::gauge(key, "snapshot_bytes", snapshot.len() as u64);
                 Ok(Some(snapshot))
             }
-            Ok(Snapshot::Refused(refusal)) => Err(Failure::Refused(format!(
+            Ok(Snapshot::Refused(refusal)) => Err(Failure::Waiting(format!(
                 "the view does not hand its state over yet ({refusal}); its replacement waits"
             ))),
             Err(trap) => {
@@ -1365,6 +1375,7 @@ fn view_code(
         capabilities: listing.capabilities,
         hosts: listing.hosts,
         wire: listing.wire,
+        from_file: None,
     }
 }
 

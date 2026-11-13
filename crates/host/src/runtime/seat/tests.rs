@@ -2064,6 +2064,8 @@ fn a_view_started_on_another_networks_seat_is_on_that_network() {
             generation,
             asked_of,
             timing: LoadTiming::default(),
+            handover: Handover::Asked,
+            ticks: 0,
         }));
     }
     futures::executor::block_on(start_in(seat.clone(), "other-network-view"));
@@ -2153,4 +2155,20 @@ fn only_a_view_the_node_was_asked_for_shows_fetching() {
             "{fetched} {from}"
         );
     }
+}
+
+#[test]
+fn a_view_that_took_work_while_its_replacement_was_prepared_waits_unless_its_handover_was_dropped()
+{
+    let mut old = crate::runtime::kernel::tests::view();
+    old.pending.push(wire::Event::Resync);
+    let alive = old.alive.clone();
+    let mut slot = Slot::Ready(Box::new(old));
+    let fresh = Box::new(crate::runtime::kernel::tests::view());
+    assert!(matches!(
+        swapped(&mut slot, fresh, &alive, Handover::Asked),
+        Err(Failure::Waiting(_))
+    ));
+    let fresh = Box::new(crate::runtime::kernel::tests::view());
+    assert!(swapped(&mut slot, fresh, &alive, Handover::Dropped).is_ok());
 }

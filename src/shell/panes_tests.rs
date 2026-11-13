@@ -2399,3 +2399,37 @@ fn copy_link_copies_the_route_the_panes_view_shows(cx: &mut TestAppContext) {
         Some("duck://testkit-0a1b2c3d/pane-ax-test/agents/17/metrics/7d")
     );
 }
+
+#[gpui_kit::test]
+fn a_view_whose_update_failed_draws_the_notice_over_its_tree(cx: &mut TestAppContext) {
+    const PROGRAM: &str = "pane-outdated-view";
+    let (app, _, view, mut native) = console(cx);
+    crate::runtime::seat_for_test(PROGRAM, 400);
+    pane(&view, PaneMessage::Select(PROGRAM), &mut native);
+    let instance = native.update(|window, cx| {
+        draw(window, cx);
+        let layout = view.read(cx).layout(cx);
+        let pane = layout
+            .panes
+            .iter()
+            .find(|pane| pane.program == PROGRAM)
+            .unwrap();
+        let seat = app.seats.read(cx).seat(pane.instance).unwrap();
+        seat.read(cx).instance()
+    });
+    crate::runtime::outdated_for_test(PROGRAM, instance, "the view trapped in init");
+    native.run_until_parked();
+    let after = native.update(|window, cx| ids(&draw(window, cx)));
+    assert!(
+        after.contains(&"console:view-update".to_owned()),
+        "{after:?}"
+    );
+    assert!(
+        after.contains(&"console:view-update-retry".to_owned()),
+        "{after:?}"
+    );
+    assert!(
+        !after.contains(&"console:view-unavailable".to_owned()),
+        "the view stays drawn under the notice: {after:?}"
+    );
+}

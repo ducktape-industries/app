@@ -74,8 +74,8 @@ pub use seat::{Backgrounded, Placed, Seat, serve_starts};
 pub(crate) use owners::owners as memory_owners;
 use roster::{Connection, code_digest, connection, networks, rail_moved};
 use seat::{
-    Load, LoadTiming, Loaded, Mounted, Registry, Slot, Unloaded, ViewCode, log_source, registry,
-    view_override,
+    Handover, Load, LoadTiming, Loaded, Mounted, Registry, Slot, Unloaded, ViewCode, log_source,
+    registry, view_override,
 };
 pub use view::{Holding, Touched};
 use view::{Redraw, View};
@@ -885,6 +885,14 @@ pub fn declare_for_test(program: &str, capabilities: &[Capability]) {
 
 /// `program`'s seat `instance` traps: its view keeps its tree but shows a
 /// fault from now on, and the seat is woken as a trapping tick would.
+#[cfg(any(test, feature = "test-support"))]
+pub fn outdated_for_test(program: &str, instance: u64, reason: &str) {
+    let registry = registry().lock().unwrap();
+    let mut locked = registry[&(program, instance)].lock().unwrap();
+    locked.outdated = Some(seat::Outdated::Failed(Failure::Refused(reason.into())));
+    locked.wake.send_replace(());
+}
+
 #[cfg(any(test, feature = "test-support"))]
 pub fn fault_for_test(program: &str, instance: u64) {
     let registry = registry().lock().unwrap();

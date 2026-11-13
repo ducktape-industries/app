@@ -2603,6 +2603,8 @@ fn a_parked_start_lands_late_and_a_death_under_its_init_fails_it(cx: &mut TestAp
             generation,
             asked_of: connection().lock().unwrap().clone(),
             timing: LoadTiming::default(),
+            handover: Handover::Asked,
+            ticks: 0,
         }));
     }
     native.update(|_, cx| seat.update(cx, |seat, cx| seat.turn(cx)));
@@ -3289,5 +3291,106 @@ fn a_page_revived_with_a_tick_in_flight_sends_that_tick_whole(cx: &mut TestAppCo
         begun.first(),
         Some(&wire::Event::Resync),
         "the tick begun again on the revived page patches the dead page's tree"
+    );
+}
+
+#[gpui_kit::test]
+fn a_newer_view_that_failed_says_so_over_the_drawn_one_until_one_lands(cx: &mut TestAppContext) {
+    use super::notice::Notice;
+    const PROGRAM: &str = "outdated-notice-test";
+    crate::runtime::seat_for_test(PROGRAM, 320);
+    let (seat, _, native) = open(cx, PROGRAM, false);
+    let mounted = mounted_of(&seat, &native);
+    let failure = Failure::Refused("the view trapped in init".into());
+    {
+        let mut locked = lock(&mounted);
+        locked.load_failed(
+            PROGRAM,
+            Some([7; 32]),
+            Unloaded {
+                hash: Some([7; 32]),
+                failure: failure.clone(),
+            },
+        );
+        locked.wake.send_replace(());
+    }
+    native.run_until_parked();
+    let notice = seat.read_with(&native, |seat, _| seat.notice().clone());
+    assert_eq!(notice.outdated, Some(Outdated::Failed(failure)));
+    assert!(
+        seat.read_with(&native, |s, _| s.tree().is_some() && s.standin().is_none()),
+        "the drawn view stays drawn"
+    );
+    let generation = {
+        let mut locked = lock(&mounted);
+        locked.wake.send_replace(());
+        locked.start()
+    };
+    let load = Load {
+        program: PROGRAM,
+        seat: mounted,
+        generation,
+        asked_of: connection().lock().unwrap().clone(),
+        code: None,
+    };
+    let landed = std::thread::spawn(move || load.land(|_, _| Ok(Loaded::Unchanged))).join();
+    assert!(landed.is_ok());
+    native.run_until_parked();
+    let notice = seat.read_with(&native, |seat, _| seat.notice().clone());
+    assert_eq!(notice, Notice::default());
+}
+
+#[gpui_kit::test]
+fn a_failed_load_of_the_drawn_code_says_nothing_over_it(cx: &mut TestAppContext) {
+    const PROGRAM: &str = "current-notice-test";
+    crate::runtime::seat_for_test(PROGRAM, 320);
+    let (seat, _, native) = open(cx, PROGRAM, false);
+    let mounted = mounted_of(&seat, &native);
+    let blob = ::abi::BlobId::Sha256([7; 32]);
+    {
+        let mut locked = lock(&mounted);
+        let Slot::Ready(view) = &mut locked.slot else {
+            panic!("not seated");
+        };
+        let mut code = ViewCode::for_test("Current", "", 320);
+        code.blob = Some(blob);
+        view.code = Some(code);
+        locked.load_failed(
+            PROGRAM,
+            Some(code_digest(&blob)),
+            Unloaded {
+                hash: None,
+                failure: Failure::Unreachable("no node".into()),
+            },
+        );
+        locked.wake.send_replace(());
+    }
+    native.run_until_parked();
+    let notice = seat.read_with(&native, |seat, _| seat.notice().clone());
+    assert_eq!(notice.outdated, None);
+}
+
+#[gpui_kit::test]
+fn a_view_drawn_from_the_override_names_its_file_over_it(cx: &mut TestAppContext) {
+    const PROGRAM: &str = "override-notice-test";
+    const FILE: &str = "/views/override_notice_test_view.wasm";
+    crate::runtime::seat_for_test(PROGRAM, 320);
+    let (seat, _, native) = open(cx, PROGRAM, false);
+    let mounted = mounted_of(&seat, &native);
+    {
+        let mut locked = lock(&mounted);
+        let Slot::Ready(view) = &mut locked.slot else {
+            panic!("not seated");
+        };
+        let mut code = ViewCode::for_test("Override", "", 320);
+        code.from_file = Some(FILE.into());
+        view.code = Some(code);
+        locked.wake.send_replace(());
+    }
+    native.run_until_parked();
+    let notice = seat.read_with(&native, |seat, _| seat.notice().clone());
+    assert_eq!(
+        notice.from_file.as_deref(),
+        Some(std::path::Path::new(FILE))
     );
 }
