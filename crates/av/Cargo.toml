@@ -150,6 +150,8 @@ objc2-screen-capture-kit = { version = "0.3", default-features = false, features
 # iOS: the app's audio session (a call's category, its routes, its
 # interruptions), which cpal's one audio unit plays through
 [target.'cfg(target_os = "ios")'.dependencies]
+# the device's model (`hw.machine`): only an iPhone has an earpiece
+libc = { workspace = true, optional = true }
 objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "AVAudioSession", "AVAudioSessionRoute", "AVAudioSessionTypes"], optional = true }
 
 # Android: the camera through the NDK's Camera2 (`ndk-sys`, its
