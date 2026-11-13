@@ -158,10 +158,62 @@ async fn a_call_answered_by_a_peer_on_this_machine_carries_text_and_audio_both_w
     assert_eq!(peer_heard, vec![b"hello from the app".to_vec()]);
     assert_eq!(peer_audio.first(), Some(&PACKET.to_vec()));
     assert_eq!(app_audio.first(), Some(&PACKET.to_vec()));
+    assert!(call.farewell("goodbye".into()));
     drop(told);
-    call.0.closed().await;
+    let mut farewell_heard = false;
+    loop {
+        let deadline = loop {
+            match theirs.poll_output().unwrap() {
+                Output::Timeout(at) => break at,
+                Output::Transmit(out) => {
+                    socket
+                        .send_to(&out.contents, out.destination)
+                        .await
+                        .unwrap();
+                }
+                Output::Event(Event::ChannelData(data)) => {
+                    farewell_heard |= data.data.to_vec() == b"goodbye".to_vec();
+                }
+                Output::Event(_) => {}
+            }
+        };
+        tokio::select! {
+            () = call.0.closed() => break,
+            received = socket.recv_from(&mut buffer) => {
+                let (length, source) = received.unwrap();
+                let receive = Receive {
+                    proto: Protocol::Udp,
+                    source,
+                    destination: local,
+                    contents: buffer[..length].try_into().unwrap(),
+                };
+                theirs.handle_input(Input::Receive(Instant::now(), receive)).unwrap();
+            }
+            () = tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)) => {
+                theirs.handle_input(Input::Timeout(Instant::now())).unwrap();
+            }
+        }
+    }
+    assert!(
+        farewell_heard,
+        "the peer heard the farewell before the call let go"
+    );
     assert!(call.ended());
     assert!(!call.speak(PACKET.to_vec()));
+}
+
+#[tokio::test]
+#[ignore = "needs UDP, which the pods sandbox refuses: integration.toml runs it"]
+async fn an_answer_whose_candidates_never_answer_ends_the_call_rather_than_connecting_forever() {
+    let (offer, call, mut told) = start("oai-events".into(), Box::new(|_, _| {})).unwrap();
+    let silent = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let mut theirs = peer();
+    theirs.add_local_candidate(Candidate::host(silent.local_addr().unwrap(), "udp").unwrap());
+    let offer = SdpOffer::from_sdp_string(&offer).unwrap();
+    let answer = theirs.sdp_api().accept_offer(offer).unwrap();
+    call.answer(answer.to_sdp_string()).await.unwrap();
+    let heard = told.recv().await;
+    assert!(matches!(heard, Some(Heard::Closed(_))), "{heard:?}");
 }
 
 #[test]

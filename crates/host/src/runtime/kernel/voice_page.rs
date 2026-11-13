@@ -1,4 +1,4 @@
-//! `voice.*` (open, answer, seal, accept, send, mute) in a browser: a view's call on the
+//! `voice.*` (open, answer, seal, accept, send, mute, farewell) in a browser: a view's call on the
 //! page's own WebRTC (`ducktape_voice_call`'s web call), its microphone and speaker the page's. The
 //! call lives in `voice.open`'s task, the view holding what it is asked; dropping it hangs up.
 use std::collections::HashMap;
@@ -20,6 +20,7 @@ enum Command {
     Accept(Vec<u8>, oneshot::Sender<Result<(), Refused>>),
     Send(String, oneshot::Sender<Result<(), Refused>>),
     Mute(bool),
+    Farewell(String),
 }
 
 enum Event {
@@ -108,6 +109,10 @@ pub(super) fn open(view: &mut View, id: u64, payload: &[u8]) {
                     call.mute(muted);
                     continue;
                 }
+                Event::Asked(Command::Farewell(event)) => {
+                    call.farewell(event);
+                    continue;
+                }
                 Event::Heard(Heard::Connected) => methods::VoiceItem::Connected,
                 Event::Heard(Heard::Event(event)) => methods::VoiceItem::Event(event),
                 Event::Heard(Heard::Microphone(problem)) => {
@@ -185,6 +190,21 @@ pub(super) fn mute(view: &mut View, id: u64, payload: &[u8]) {
         .voice_calls
         .live(ask.call)
         .is_some_and(|asks| asks.unbounded_send(Command::Mute(ask.muted)).is_ok());
+    match handed {
+        true => view.reply(id, Ok(Vec::new())),
+        false => no_call(view, id, ask.call),
+    }
+}
+
+pub(super) fn farewell(view: &mut View, id: u64, payload: &[u8]) {
+    let ask = match methods::decode::<methods::VoiceFarewell>(payload) {
+        Ok(ask) => ask,
+        Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
+    };
+    let handed = view
+        .voice_calls
+        .live(ask.call)
+        .is_some_and(|asks| asks.unbounded_send(Command::Farewell(ask.event)).is_ok());
     match handed {
         true => view.reply(id, Ok(Vec::new())),
         false => no_call(view, id, ask.call),

@@ -583,6 +583,108 @@ pub(super) fn bound(program: &str, roles: Option<&abi::Roles>) -> bool {
     roles.is_some_and(|roles| roles.iter().any(|(_, bound)| bound == program))
 }
 
+pub fn allowing(
+    program: &str,
+    roles: Option<&abi::Roles>,
+    target: &str,
+    own: Option<u64>,
+) -> Result<Option<Words>, String> {
+    let unbound = !bound(program, roles);
+    let Some(roles) = roles.filter(|_| unbound) else {
+        return Ok(None);
+    };
+    let Some((role, _)) = roles.iter().find(|(_, bound)| *bound == target) else {
+        return Ok(None);
+    };
+    let role = role.to_string();
+    let identity_program = roles
+        .bound(abi::role::IDENTITY)
+        .ok()
+        .map_or(identity::PROGRAM, String::as_str);
+    let validators_program = roles.bound(abi::role::VALIDATORS).ok().map(String::as_str);
+    let is_identity = target == identity_program;
+    let is_validators = validators_program == Some(target);
+    if is_identity {
+        return Err(format!("{target}'s ops are confirmed one by one"));
+    }
+    if is_validators {
+        return Err(format!("{target}'s ops are confirmed one by one"));
+    }
+    const PROGRAM: &str = "Program ";
+    let warning = format!(
+        "This phone's key signs {program}'s ops on the {role} role until its window closes. Approve only if you meant to."
+    );
+    Ok(Some(Words {
+        title: NETWORK,
+        said: format!(
+            "{PROGRAM}{program} asks your key to sign its ops on the {role} role while its window is open. Approve only if you meant to."
+        ),
+        id: Some(PROGRAM.len()..PROGRAM.len() + program.len()),
+        shown: None,
+        described: false,
+        card: Card {
+            title: format!("Allow: ops on the {role} role"),
+            facts: vec![Fact::new("Program", target, true), signs(own)],
+            warning,
+            verb: APPROVE,
+            danger: false,
+        },
+        removal: None,
+    }))
+}
+
+/// The role programs the person let one view write while it is open (`op.allow`).
+#[derive(Clone, Debug, Default)]
+pub struct Allowed(std::sync::Arc<Mutex<std::collections::BTreeSet<String>>>);
+
+impl Allowed {
+    pub fn holds(&self, target: &str) -> bool {
+        self.0.lock().is_ok_and(|allowed| allowed.contains(target))
+    }
+
+    pub fn give(&self, target: String) {
+        if let Ok(mut allowed) = self.0.lock() {
+            allowed.insert(target);
+        }
+    }
+}
+
+#[cfg(test)]
+mod allowing_tests {
+    use super::*;
+
+    #[test]
+    fn a_view_bound_to_no_role_is_asked_once_for_a_role_and_never_for_identity_or_votes() {
+        let roles = abi::Roles::from_iter([
+            (abi::role::VALIDATORS, "valset"),
+            (abi::role::IDENTITY, "identity"),
+            (abi::role::EGRESS, "egress"),
+        ]);
+        let words = allowing("speech", Some(&roles), "egress", Some(18))
+            .unwrap()
+            .expect("a role's program asks");
+        assert!(words.said.starts_with("Program speech asks"), "{words:?}");
+        assert_eq!(&words.said[words.id.clone().unwrap()], "speech");
+        assert_eq!(allowing("egress", Some(&roles), "egress", None), Ok(None));
+        assert_eq!(allowing("speech", Some(&roles), "forge", None), Ok(None));
+        assert!(allowing("speech", Some(&roles), "identity", None).is_err());
+        assert!(allowing("speech", Some(&roles), "valset", None).is_err());
+        let doubled = abi::Roles::from_iter([
+            (abi::role::AWAITS, "identity"),
+            (abi::role::IDENTITY, "identity"),
+            (abi::role::BLOBS, "valset"),
+            (abi::role::VALIDATORS, "valset"),
+        ]);
+        assert!(allowing("speech", Some(&doubled), "identity", None).is_err());
+        assert!(allowing("speech", Some(&doubled), "valset", None).is_err());
+        let allowed = Allowed::default();
+        assert!(!allowed.holds("egress"));
+        allowed.give("egress".into());
+        assert!(allowed.holds("egress"));
+        assert!(!allowed.holds("identity"));
+    }
+}
+
 /// What the card shows for an op its target describes: the program's own
 /// title, then its fields, `label value`, on one line; the op's size where
 /// it describes nothing (no describe module, bytes it cannot read, the

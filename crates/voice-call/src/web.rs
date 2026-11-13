@@ -28,6 +28,7 @@ struct Inner {
     muted: Cell<bool>,
     answered: Cell<bool>,
     ended: Cell<bool>,
+    farewell: RefCell<Option<String>>,
     tell: mpsc::UnboundedSender<Heard>,
     handlers: RefCell<Vec<Handler>>,
 }
@@ -60,6 +61,7 @@ pub fn start(
         muted: Cell::new(false),
         answered: Cell::new(false),
         ended: Cell::new(false),
+        farewell: RefCell::default(),
         tell,
         handlers: RefCell::default(),
     }));
@@ -137,6 +139,10 @@ impl Call {
 
     pub fn ended(&self) -> bool {
         self.0.ended.get()
+    }
+
+    pub fn farewell(&self, event: String) {
+        self.0.farewell.replace(Some(event));
     }
 
     pub fn hang_up(&self) {
@@ -243,8 +249,21 @@ impl Inner {
         self.channel.set_onopen(None);
         self.channel.set_onmessage(None);
         self.channel.set_onclose(None);
-        self.channel.close();
-        self.peer.close();
+        let farewell = self.farewell.borrow_mut().take();
+        let open = self.channel.ready_state() == RtcDataChannelState::Open;
+        match (farewell, open) {
+            (Some(event), true) => {
+                let _ = self.channel.send_with_str(&event);
+                let peer = self.peer.clone();
+                let closed = Closure::once_into_js(move || peer.close());
+                self.channel.set_onclose(Some(closed.unchecked_ref()));
+                self.channel.close();
+            }
+            _ => {
+                self.channel.close();
+                self.peer.close();
+            }
+        }
         if let Some(stream) = self.microphone.borrow_mut().take() {
             stop(&stream);
         }

@@ -130,6 +130,44 @@ pub(super) fn spawn_consented(
     );
 }
 
+pub(super) fn allow(view: &mut View, id: u64, payload: &[u8], own: Option<u64>) {
+    let target = match methods::decode::<String>(payload) {
+        Ok(target) => target.trim().to_owned(),
+        Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
+    };
+    if target.is_empty() {
+        return view.refuse(
+            id,
+            refusal::MALFORMED_REQUEST,
+            "`op.allow` names no program",
+        );
+    }
+    let roles = view.connection.on.roster().roles();
+    let words = match consent::allowing(view.program, roles.as_ref(), &target, own) {
+        Ok(Some(words)) if !view.allowed.holds(&target) => words,
+        Ok(_) => return view.reply(id, Ok(Vec::new())),
+        Err(why) => return view.refuse(id, refusal::MALFORMED_REQUEST, why),
+    };
+    if !may_ask(view, id) {
+        return;
+    }
+    let asking = Asking {
+        waiting: consent::waiting(),
+        program: view.program,
+        instance: view.instance,
+        words,
+        call: None,
+    };
+    let allowed = view.allowed.clone();
+    let given = move |_: Node, _: Vec<u8>, _: Claim| -> Answered {
+        Box::pin(async move {
+            allowed.give(target);
+            Ok(Vec::new())
+        })
+    };
+    spawn_method(view, id, payload, given, "host_call.op.allow", Some(asking));
+}
+
 fn may_ask(view: &mut View, id: u64) -> bool {
     if !view.take_activation() {
         view.refuse(

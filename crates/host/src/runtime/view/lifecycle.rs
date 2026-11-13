@@ -800,6 +800,7 @@ impl View {
                 sockets: _,
             #[cfg(feature = "call")]
                 voice_calls: _,
+            allowed: _,
             tasks: _,
             clipboard: _,
             picker: _,
@@ -1196,6 +1197,7 @@ impl View {
             sockets: Default::default(),
             #[cfg(feature = "call")]
             voice_calls: Default::default(),
+            allowed: Default::default(),
             tasks: Vec::new(),
             clipboard: Default::default(),
             picker: Default::default(),

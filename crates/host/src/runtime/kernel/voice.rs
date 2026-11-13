@@ -1,4 +1,4 @@
-//! `voice.*` (open, answer, seal, accept, send, mute): a view's call
+//! `voice.*` (open, answer, seal, accept, send, mute, farewell): a view's call
 //! (`ducktape_voice_call`, on a thread of its own) on the app's one voice I/O: the microphone encoded
 //! as Opus into the call, the call's audio on the speaker. Dropping `voice.open` hangs up.
 use std::collections::HashMap;
@@ -206,6 +206,21 @@ pub(super) fn mute(view: &mut View, id: u64, payload: &[u8]) {
         .voice_calls
         .live(ask.call)
         .is_some_and(|held| held.mic.send(Mic::Muted(ask.muted)).is_ok());
+    match handed {
+        true => view.reply(id, Ok(Vec::new())),
+        false => no_call(view, id, ask.call),
+    }
+}
+
+pub(super) fn farewell(view: &mut View, id: u64, payload: &[u8]) {
+    let ask = match methods::decode::<methods::VoiceFarewell>(payload) {
+        Ok(ask) => ask,
+        Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
+    };
+    let handed = view
+        .voice_calls
+        .live(ask.call)
+        .is_some_and(|held| held.call.farewell(ask.event));
     match handed {
         true => view.reply(id, Ok(Vec::new())),
         false => no_call(view, id, ask.call),

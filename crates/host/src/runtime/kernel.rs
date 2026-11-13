@@ -27,6 +27,13 @@ pub(super) type Answer = Result<Vec<u8>, wire::Error>;
 // unknown (`return false`) where they are.
 const NOT_HOSTED_YET: [&str; 1] = [methods::NotifyNeeds::KIND];
 
+fn seated_account(props: &Option<Vec<u8>>) -> Option<u64> {
+    props
+        .as_deref()
+        .and_then(|props| wire::methods::decode::<wire::methods::Session>(props).ok())
+        .and_then(|session| session.account)
+}
+
 fn hosted(floats: bool, fanned: bool) -> Vec<String> {
     let floating = ["host.float", "host.unfloat", "host.placement"];
     let recipients = ["recipient.list", "recipient.call"];
@@ -44,6 +51,7 @@ fn hosted(floats: bool, fanned: bool) -> Vec<String> {
         "voice.accept",
         "voice.send",
         "voice.mute",
+        "voice.farewell",
     ];
     methods::ALL
         .iter()
@@ -413,14 +421,9 @@ pub(super) fn answer(
             let Some(call) = node::enveloped(view, id, payload) else {
                 return true;
             };
-            // the account the seated key holds, as the app resolved it
-            // (`roster::props`): the card tells the person's own account
-            // from an agent's by it
-            let own = props
-                .as_deref()
-                .and_then(|props| wire::methods::decode::<wire::methods::Session>(props).ok())
-                .and_then(|session| session.account);
+            let own = seated_account(props);
             let roles = view.connection.on.roster().roles();
+            let allowed = view.allowed.holds(&call.target);
             match super::consent::needed(
                 view.program,
                 roles.as_ref(),
@@ -429,9 +432,11 @@ pub(super) fn answer(
                 own,
             ) {
                 None => spawn_submit(view, id, payload),
+                Some(_) if allowed => spawn_submit(view, id, payload),
                 Some(words) => node::spawn_consented(view, id, payload, call, words),
             }
         }
+        (Capability::Op, "allow") => node::allow(view, id, payload, seated_account(props)),
         // blobs put in the person's name, with no card: the host builds
         // the blobs-role op itself from the bytes the view hands it
         // (`node::put`), so a view can only ask it to keep bytes, never
@@ -627,6 +632,8 @@ pub(super) fn answer(
         (Capability::Voice, "seal") => voice::seal(view, id, payload),
         #[cfg(feature = "call")]
         (Capability::Voice, "accept") => voice::accept(view, id, payload),
+        #[cfg(feature = "call")]
+        (Capability::Voice, "farewell") => voice::farewell(view, id, payload),
         (Capability::Host, "random") => random::random(view, id, payload),
         (Capability::Host, "id") => {
             let prefix = methods::decode::<String>(payload).unwrap_or_default();

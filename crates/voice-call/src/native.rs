@@ -22,14 +22,15 @@ enum Command {
     Answer(String, oneshot::Sender<Result<(), Refused>>),
     Send(String, oneshot::Sender<Result<(), Refused>>),
     Speak(Vec<u8>),
+    Farewell(String),
 }
 
 /// Where the packets the peer sends go, each with its sequence number, on the call's thread.
 pub type Played = Box<dyn FnMut(u64, Vec<u8>) + Send>;
 
 /// A caller's handle on a call, from [`start`]: `answer` hands in the peer's SDP, `send` puts text
-/// on the data channel, `speak` one 20 ms Opus packet. The call hangs up once [`start`]'s
-/// [`Heard`] receiver is dropped.
+/// on the data channel, `speak` one 20 ms Opus packet, `farewell` the text it sends as it hangs up.
+/// The call hangs up once [`start`]'s [`Heard`] receiver or every handle is dropped.
 #[derive(Clone)]
 pub struct Call(mpsc::UnboundedSender<Command>);
 
@@ -59,6 +60,10 @@ impl Call {
 
     pub fn speak(&self, packet: Vec<u8>) -> bool {
         self.0.send(Command::Speak(packet)).is_ok()
+    }
+
+    pub fn farewell(&self, event: String) -> bool {
+        self.0.send(Command::Farewell(event)).is_ok()
     }
 
     pub fn ended(&self) -> bool {
@@ -131,6 +136,8 @@ struct Engine {
     connected: bool,
     samples_spoken: u64,
     failed: Option<String>,
+    farewell: Option<String>,
+    leaving: bool,
     tell: mpsc::UnboundedSender<Heard>,
     played: Played,
 }
@@ -147,13 +154,40 @@ impl Engine {
             connected: false,
             samples_spoken: 0,
             failed: None,
+            farewell: None,
+            leaving: false,
             tell,
             played,
         }
     }
 
     fn say(&self, heard: Heard) -> Result<(), String> {
+        if self.leaving {
+            return Ok(());
+        }
         self.tell.send(heard).map_err(|_| "hung up".to_owned())
+    }
+
+    fn leave(&mut self, commands: &mut mpsc::UnboundedReceiver<Command>) -> Option<String> {
+        while let Ok(command) = commands.try_recv() {
+            if let Command::Farewell(event) = command {
+                self.farewell = Some(event);
+            }
+        }
+        let farewell = self.farewell.take().filter(|_| self.connected);
+        let said = farewell.is_some_and(|event| self.sent(&event).is_ok());
+        self.leaving = said;
+        let delivered = self.rtc.channel(self.channel).is_none_or(|mut channel| {
+            channel.set_buffered_amount_low_threshold(0);
+            channel.buffered_amount() == 0
+        });
+        if said && delivered {
+            self.rtc.direct_api().close_data_channel(self.channel);
+        }
+        match said {
+            true => None,
+            false => Some("hung up".to_owned()),
+        }
     }
 
     async fn talk(mut self, mut commands: mpsc::UnboundedReceiver<Command>) -> String {
@@ -163,9 +197,13 @@ impl Engine {
                 Ok(deadline) => deadline,
                 Err(reason) => return reason,
             };
+            let leaving = self.leaving;
             let datagram = tokio::select! {
-                () = self.tell.closed() => return "hung up".to_owned(),
-                command = commands.recv() => match command {
+                () = self.tell.closed(), if !leaving => match self.leave(&mut commands) {
+                    Some(reason) => return reason,
+                    None => continue,
+                },
+                command = commands.recv(), if !leaving => match command {
                     Some(command) => {
                         self.obey(command).await;
                         if let Some(reason) = self.failed.take() {
@@ -173,7 +211,10 @@ impl Engine {
                         }
                         continue;
                     }
-                    None => return "hung up".to_owned(),
+                    None => match self.leave(&mut commands) {
+                        Some(reason) => return reason,
+                        None => continue,
+                    },
                 },
                 heard = received(&self.socket, &mut buffer) => match heard {
                     Ok(datagram) => Some(datagram),
@@ -231,6 +272,10 @@ impl Engine {
                     String::from_utf8_lossy(&data.data).into_owned(),
                 )),
             },
+            Event::ChannelBufferedAmountLow(channel) if channel == self.channel && self.leaving => {
+                self.rtc.direct_api().close_data_channel(self.channel);
+                Ok(())
+            }
             Event::ChannelClose(channel) if channel == self.channel => {
                 Err("the data channel closed".to_owned())
             }
@@ -251,6 +296,7 @@ impl Engine {
                 let _ = reply.send(self.sent(&event));
             }
             Command::Speak(packet) => self.speak(packet),
+            Command::Farewell(event) => self.farewell = Some(event),
         }
     }
 

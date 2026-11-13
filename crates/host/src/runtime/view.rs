@@ -256,6 +256,7 @@ pub(super) struct View {
     pub sockets: kernel::socket::Sockets,
     #[cfg(feature = "call")]
     pub voice_calls: kernel::voice::Calls,
+    pub allowed: super::consent::Allowed,
     pub hosts: Vec<String>,
     /// Pending host requests and subscriptions, each owned by this view
     /// the kernel opened for it: retired with the cancel, and with the view.
