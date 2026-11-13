@@ -197,6 +197,21 @@ pub(super) fn mute(view: &mut View, id: u64, payload: &[u8]) {
     }
 }
 
+pub(super) fn output(view: &mut View, id: u64, payload: &[u8]) {
+    let ask = match methods::decode::<methods::VoiceOutput>(payload) {
+        Ok(ask) => ask,
+        Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
+    };
+    match view.voice_calls.live(ask.call) {
+        Some(_) => view.refuse(
+            id,
+            refusal::HOST_FAULT,
+            "a browser plays a call on the speaker it plays every sound on".to_owned(),
+        ),
+        None => no_call(view, id, ask.call),
+    }
+}
+
 pub(super) fn farewell(view: &mut View, id: u64, payload: &[u8]) {
     let ask = match methods::decode::<methods::VoiceFarewell>(payload) {
         Ok(ask) => ask,

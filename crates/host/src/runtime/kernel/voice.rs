@@ -1,4 +1,4 @@
-//! `voice.*` (open, answer, seal, accept, send, mute, farewell): a view's call
+//! `voice.*` (open, answer, seal, accept, send, mute, output, farewell): a view's call
 //! (`ducktape_voice_call`, on a thread of its own) on the app's one voice I/O: the microphone encoded
 //! as Opus into the call, the call's audio on the speaker. Dropping `voice.open` hangs up.
 use std::collections::HashMap;
@@ -208,6 +208,37 @@ pub(super) fn mute(view: &mut View, id: u64, payload: &[u8]) {
     match handed {
         true => view.reply(id, Ok(Vec::new())),
         false => no_call(view, id, ask.call),
+    }
+}
+
+pub(super) fn output(view: &mut View, id: u64, payload: &[u8]) {
+    let ask = match methods::decode::<methods::VoiceOutput>(payload) {
+        Ok(ask) => ask,
+        Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
+    };
+    if view.voice_calls.live(ask.call).is_none() {
+        return no_call(view, id, ask.call);
+    }
+    let (routed, moved) = tokio::sync::oneshot::channel();
+    voice::route_output(ask.output, move |result| {
+        let _ = routed.send(result);
+    });
+    spawn_reply(view, id, async move {
+        match moved.await {
+            Ok(Ok(())) => Ok(Vec::new()),
+            Ok(Err(status)) => Err(host_fault(speaker_trouble(status))),
+            Err(_) => Err(host_fault(
+                "the call's audio stopped before its speaker moved",
+            )),
+        }
+    });
+}
+
+fn speaker_trouble(status: Status) -> String {
+    match status {
+        Status::NoDevice => "That speaker isn't there now.".to_owned(),
+        Status::Gone(why) | Status::Failed(why) => why,
+        _ => "The speaker didn't open.".to_owned(),
     }
 }
 

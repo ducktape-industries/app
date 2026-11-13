@@ -51,6 +51,7 @@ fn hosted(floats: bool, fanned: bool) -> Vec<String> {
         "voice.accept",
         "voice.send",
         "voice.mute",
+        "voice.output",
         "voice.farewell",
     ];
     methods::ALL
@@ -630,6 +631,8 @@ pub(super) fn answer(
         (Capability::Voice, "send") => voice::send(view, id, payload),
         #[cfg(feature = "call")]
         (Capability::Voice, "mute") => voice::mute(view, id, payload),
+        #[cfg(feature = "call")]
+        (Capability::Voice, "output") => voice::output(view, id, payload),
         #[cfg(feature = "call")]
         (Capability::Voice, "seal") => voice::seal(view, id, payload),
         #[cfg(feature = "call")]

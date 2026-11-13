@@ -58,6 +58,7 @@ pub struct Io {
 struct Devices {
     input: Option<String>,
     output: Option<String>,
+    output_asked: u64,
 }
 
 static IO: Mutex<Weak<Io>> = Mutex::new(Weak::new());
@@ -65,7 +66,12 @@ static IO: Mutex<Weak<Io>> = Mutex::new(Weak::new());
 static DEVICES: Mutex<Devices> = Mutex::new(Devices {
     input: None,
     output: None,
+    output_asked: 0,
 });
+
+type Routed = Box<dyn FnOnce(Result<(), Status>) + Send>;
+
+static ROUTED: Mutex<Vec<(u64, Routed)>> = Mutex::new(Vec::new());
 
 static LIFE: std::sync::OnceLock<fn(bool)> = std::sync::OnceLock::new();
 
@@ -77,11 +83,37 @@ pub fn on_life(told: fn(bool)) {
 }
 
 pub fn select_devices(input: Option<String>, output: Option<String>) {
-    *lock(&DEVICES) = Devices { input, output };
+    let mut devices = lock(&DEVICES);
+    devices.input = input;
+    devices.output = output;
 }
 
 pub fn select_output(output: Option<String>) {
     lock(&DEVICES).output = output;
+}
+
+pub fn route_output(
+    output: Option<String>,
+    told: impl FnOnce(Result<(), Status>) + Send + 'static,
+) {
+    if crate::fake::on() {
+        return told(Ok(()));
+    }
+    let mut devices = lock(&DEVICES);
+    devices.output = output;
+    devices.output_asked += 1;
+    lock(&ROUTED).push((devices.output_asked, Box::new(told)));
+}
+
+fn tell_routed(applied: u64, routed: &Result<(), Status>) {
+    let waiting = std::mem::take(&mut *lock(&ROUTED));
+    let (due, later): (Vec<_>, Vec<_>) = waiting
+        .into_iter()
+        .partition(|(asked, _)| *asked <= applied);
+    lock(&ROUTED).extend(later);
+    for (_, told) in due {
+        told(routed.clone());
+    }
 }
 
 pub fn hold() -> Arc<Io> {
@@ -271,6 +303,7 @@ fn run(io: Weak<Io>) {
     let mut output: Option<(cpal::Stream, platform::Active)> = None;
     let (mut retry_in, mut retry_out) = (Retry::default(), Retry::default());
     let (mut input_device, mut output_device) = (None, None);
+    let mut output_applied = 0;
     platform::call(true);
     loop {
         let Some(io) = io.upgrade() else { break };
@@ -282,6 +315,11 @@ fn run(io: Weak<Io>) {
             retry_in.reset();
         }
         if select_device(&mut output, &mut output_device, &devices.output) {
+            retry_out.reset();
+        }
+        if devices.output_asked != output_applied {
+            output = None;
+            output_applied = devices.output_asked;
             retry_out.reset();
         }
         let now = Instant::now();
@@ -315,9 +353,11 @@ fn run(io: Weak<Io>) {
                     Ok(opened) => {
                         output = Some(opened);
                         io.set_speaker(Status::Live);
+                        tell_routed(output_applied, &Ok(()));
                     }
                     Err(status) => {
                         retry_out.failed(now, &status);
+                        tell_routed(output_applied, &Err(status.clone()));
                         io.set_speaker(status);
                     }
                 }
@@ -333,6 +373,7 @@ fn run(io: Weak<Io>) {
         std::thread::sleep(TICK);
     }
     drop((input, output));
+    lock(&ROUTED).clear();
     platform::call(false);
 }
 
@@ -582,6 +623,30 @@ mod tests {
         assert!(stream.is_none());
         assert_eq!(*lock(&events), ["closed", "closed"]);
         assert_eq!(selected, None);
+    }
+
+    #[test]
+    fn a_routed_output_tells_each_ask_it_covers_once_and_keeps_the_later_ones() {
+        let (told, heard) = mpsc::channel();
+        let first = told.clone();
+        lock(&ROUTED).push((
+            1,
+            Box::new(move |routed| {
+                let _ = first.send((1, routed));
+            }),
+        ));
+        lock(&ROUTED).push((
+            2,
+            Box::new(move |routed| {
+                let _ = told.send((2, routed));
+            }),
+        ));
+        tell_routed(1, &Ok(()));
+        assert_eq!(heard.try_recv(), Ok((1, Ok(()))));
+        assert!(heard.try_recv().is_err());
+        tell_routed(2, &Err(Status::NoDevice));
+        assert_eq!(heard.try_recv(), Ok((2, Err(Status::NoDevice))));
+        assert!(lock(&ROUTED).is_empty());
     }
 
     #[test]

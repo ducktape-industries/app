@@ -9,7 +9,8 @@
 //! ([`configured`]). cpal opens the one audio unit the session routes,
 //! so the devices listed are the session's routes ([`audio_devices`]): a
 //! microphone is one of its inputs, made the preferred one when picked; a
-//! speaker is the loudspeaker (an override when picked) or what the
+//! speaker is the loudspeaker (an override when picked), an iPhone's
+//! earpiece (the loudspeaker default dropped when picked) or what the
 //! current route plays on. A Bluetooth headset is microphone and speaker
 //! at once: picking it for either moves both. The session is active while
 //! a microphone is open or the chime plays ([`activate`]); the last one
@@ -40,8 +41,8 @@ use objc2_avf_audio::{
     AVAudioSessionInterruptionType, AVAudioSessionInterruptionTypeKey,
     AVAudioSessionMediaServicesWereLostNotification,
     AVAudioSessionMediaServicesWereResetNotification, AVAudioSessionModeDefault,
-    AVAudioSessionModeVideoChat, AVAudioSessionPort, AVAudioSessionPortAirPlay,
-    AVAudioSessionPortBluetoothHFP, AVAudioSessionPortBluetoothLE,
+    AVAudioSessionModeVideoChat, AVAudioSessionModeVoiceChat, AVAudioSessionPort,
+    AVAudioSessionPortAirPlay, AVAudioSessionPortBluetoothHFP, AVAudioSessionPortBluetoothLE,
     AVAudioSessionPortBuiltInReceiver, AVAudioSessionPortBuiltInSpeaker,
     AVAudioSessionPortCarAudio, AVAudioSessionPortDescription, AVAudioSessionPortHDMI,
     AVAudioSessionPortHeadphones, AVAudioSessionPortHeadsetMic, AVAudioSessionPortOverride,
@@ -203,18 +204,24 @@ fn configured(record: bool) -> Result<Retained<AVAudioSession>, String> {
             true => AVAudioSessionCategoryPlayAndRecord,
             false => AVAudioSessionCategoryPlayback,
         };
-        let mode = match record && CALL.load(std::sync::atomic::Ordering::Relaxed) {
-            true => AVAudioSessionModeVideoChat,
-            false => AVAudioSessionModeDefault,
+        let on_a_call = record && CALL.load(std::sync::atomic::Ordering::Relaxed);
+        let mode = match (on_a_call, earpiece_picked()) {
+            (true, false) => AVAudioSessionModeVideoChat,
+            (true, true) => AVAudioSessionModeVoiceChat,
+            (false, _) => AVAudioSessionModeDefault,
         };
         (
             category.ok_or("iOS lacks the audio category")?,
             mode.ok_or("iOS has no default audio mode")?,
         )
     };
+    let loudspeaker_by_default = match earpiece_picked() {
+        true => AVAudioSessionCategoryOptions::empty(),
+        false => AVAudioSessionCategoryOptions::DefaultToSpeaker,
+    };
     let options = match record {
         true => {
-            AVAudioSessionCategoryOptions::DefaultToSpeaker
+            loudspeaker_by_default
                 | AVAudioSessionCategoryOptions::AllowBluetoothHFP
                 | AVAudioSessionCategoryOptions::AllowBluetoothA2DP
         }
@@ -223,9 +230,12 @@ fn configured(record: bool) -> Result<Retained<AVAudioSession>, String> {
     // SAFETY: the app's one session, its documented calls (any thread)
     unsafe {
         let session = AVAudioSession::sharedInstance();
+        let held = session.categoryOptions();
+        let loudspeaker = AVAudioSessionCategoryOptions::DefaultToSpeaker;
         let set = *session.category() == *category
             && *session.mode() == *mode
-            && session.categoryOptions().contains(options);
+            && held.contains(options)
+            && held.contains(loudspeaker) == options.contains(loudspeaker);
         if !set {
             session
                 .setCategory_mode_options_error(category, mode, options)
@@ -238,11 +248,82 @@ fn configured(record: bool) -> Result<Retained<AVAudioSession>, String> {
 #[cfg(feature = "call")]
 pub(crate) fn call(on: bool) {
     CALL.store(on, std::sync::atomic::Ordering::Relaxed);
+    EARPIECE_PICKED.store(false, std::sync::atomic::Ordering::Relaxed);
+    let the_earpiece_preferred_an_input =
+        EARPIECE_PREFERRED.swap(false, std::sync::atomic::Ordering::Relaxed);
+    if the_earpiece_preferred_an_input {
+        // SAFETY: the session's documented setter; nil gives the input back
+        // to the system's choice
+        let cleared = unsafe { AVAudioSession::sharedInstance().setPreferredInput_error(None) };
+        if let Err(error) = cleared {
+            tracing::warn!(target: "ducktape::av", error = %said(&error), "the earpiece's microphone stayed preferred");
+        }
+    }
 }
 
 static CALL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 const SPEAKER: &str = "speaker";
+
+const EARPIECE: &str = "earpiece";
+
+static EARPIECE_PICKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+static EARPIECE_PREFERRED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+fn earpiece_picked() -> bool {
+    EARPIECE_PICKED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn has_an_earpiece() -> bool {
+    static PHONE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *PHONE.get_or_init(|| {
+        let model = std::env::var("SIMULATOR_MODEL_IDENTIFIER")
+            .ok()
+            .or_else(machine);
+        model.is_some_and(|model| model.starts_with("iPhone"))
+    })
+}
+
+fn machine() -> Option<String> {
+    let name = c"hw.machine";
+    let mut size: libc::size_t = 0;
+    let none = std::ptr::null_mut();
+    // SAFETY: sysctlbyname's documented size query, with no buffer
+    let sized = unsafe { libc::sysctlbyname(name.as_ptr(), none, &mut size, none, 0) };
+    if sized != 0 {
+        return None;
+    }
+    let mut bytes = vec![0u8; size];
+    // SAFETY: a buffer of the size the query answered
+    let read =
+        unsafe { libc::sysctlbyname(name.as_ptr(), bytes.as_mut_ptr().cast(), &mut size, none, 0) };
+    if read != 0 {
+        return None;
+    }
+    bytes.truncate(size);
+    let model = std::ffi::CStr::from_bytes_until_nul(&bytes).ok()?;
+    Some(model.to_string_lossy().into_owned())
+}
+
+fn playing_on(session: &AVAudioSession) -> String {
+    // SAFETY: the session's documented read, and plain properties of the
+    // ports it lists
+    let named: Vec<String> = unsafe {
+        session
+            .currentRoute()
+            .outputs()
+            .iter()
+            .map(|port| format!("{} ({})", port.portName(), port.portType()))
+            .collect()
+    };
+    named.join(", ")
+}
+
+fn tell_where_the_audio_plays(session: &AVAudioSession) {
+    tracing::info!(target: "ducktape::av", output = %playing_on(session), "the audio plays on");
+}
 
 struct Route {
     audio: AudioDevice,
@@ -299,15 +380,19 @@ fn inputs(session: &AVAudioSession) -> Vec<Route> {
 
 fn outputs(session: &AVAudioSession) -> Vec<Route> {
     // SAFETY: AVFAudio constants
-    let (loudspeaker, headset) = unsafe {
+    let (loudspeaker, headset, receiver) = unsafe {
         (
             AVAudioSessionPortBuiltInSpeaker,
             AVAudioSessionPortBluetoothHFP,
+            AVAudioSessionPortBuiltInReceiver,
         )
     };
     // SAFETY: a plain property of a port the session listed
     let speaker =
         |port: &AVAudioSessionPortDescription| is(&*unsafe { port.portType() }, &[loudspeaker]);
+    // SAFETY: as above
+    let earpiece =
+        |port: &AVAudioSessionPortDescription| is(&*unsafe { port.portType() }, &[receiver]);
     // SAFETY: the session's documented reads
     let playing = unsafe { session.currentRoute().outputs() }.to_vec();
     let mut listed = vec![Route {
@@ -321,10 +406,34 @@ fn outputs(session: &AVAudioSession) -> Vec<Route> {
         },
         prefers: None,
     }];
-    for port in playing.iter().filter(|port| !speaker(port)) {
+    for port in playing
+        .iter()
+        .filter(|port| !speaker(port) && !earpiece(port))
+    {
         listed.push(Route {
             audio: row(port, false, true),
             prefers: None,
+        });
+    }
+    if has_an_earpiece() {
+        // SAFETY: an AVFAudio constant, and a plain property of each port
+        // the session listed
+        let built_in_microphone = unsafe {
+            let built_in = objc2_avf_audio::AVAudioSessionPortBuiltInMic;
+            available(session)
+                .into_iter()
+                .find(|port| is(&port.portType(), &[built_in]))
+        };
+        listed.push(Route {
+            audio: AudioDevice {
+                device: Device {
+                    id: EARPIECE.into(),
+                    name: "Earpiece".into(),
+                    default: playing.iter().any(|port| earpiece(port)),
+                },
+                kind: AudioKind::Earpiece,
+            },
+            prefers: built_in_microphone,
         });
     }
     let replaced = REPLACED.lock().expect("replaced output").clone();
@@ -404,7 +513,19 @@ pub(crate) fn audio_devices() -> Result<(Vec<AudioDevice>, Vec<AudioDevice>), St
 }
 
 pub(crate) fn route(id: Option<&str>, input: bool) -> Option<()> {
+    if let Some(picked) = id.filter(|_| !input) {
+        let earpiece = picked == EARPIECE;
+        EARPIECE_PICKED.store(earpiece, std::sync::atomic::Ordering::Relaxed);
+        EARPIECE_PREFERRED.fetch_or(earpiece, std::sync::atomic::Ordering::Relaxed);
+    }
     let Some(id) = id else {
+        if !input {
+            autoreleasepool(|_| {
+                if let Ok(session) = session() {
+                    tell_where_the_audio_plays(&session);
+                }
+            });
+        }
         return Some(());
     };
     autoreleasepool(|_| {
@@ -431,6 +552,9 @@ pub(crate) fn route(id: Option<&str>, input: bool) -> Option<()> {
         };
         if let Err(error) = routed {
             tracing::warn!(target: "ducktape::av", error = %said(&error), "the audio route stayed");
+        }
+        if !input {
+            tell_where_the_audio_plays(&session);
         }
         Some(())
     })
@@ -808,6 +932,36 @@ mod tests {
                     .contains(AVAudioSessionCategoryOptions::DefaultToSpeaker)
             );
         }
+    }
+
+    #[cfg(feature = "call")]
+    #[test]
+    fn the_earpiece_drops_the_loudspeaker_default_until_the_call_ends() {
+        let _one = ONE_SESSION.lock().unwrap();
+        EARPIECE_PICKED.store(true, std::sync::atomic::Ordering::Relaxed);
+        let earpiece = configured(true).unwrap();
+        // SAFETY: the session's documented read
+        let earpiece = unsafe { earpiece.categoryOptions() };
+        assert!(!earpiece.contains(AVAudioSessionCategoryOptions::DefaultToSpeaker));
+        assert!(route(None, false).is_some());
+        assert!(
+            earpiece_picked(),
+            "a sound naming no speaker leaves the call's pick"
+        );
+        EARPIECE_PREFERRED.store(true, std::sync::atomic::Ordering::Relaxed);
+        call(false);
+        assert!(!earpiece_picked());
+        assert!(!EARPIECE_PREFERRED.load(std::sync::atomic::Ordering::Relaxed));
+        let speaker = configured(true).unwrap();
+        // SAFETY: the session's documented read
+        let speaker = unsafe { speaker.categoryOptions() };
+        assert!(speaker.contains(AVAudioSessionCategoryOptions::DefaultToSpeaker));
+        let listed = audio_devices().unwrap().1;
+        let earpieces = listed
+            .iter()
+            .filter(|output| output.kind == AudioKind::Earpiece)
+            .count();
+        assert_eq!(earpieces, usize::from(has_an_earpiece()));
     }
 
     #[test]

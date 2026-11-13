@@ -230,9 +230,10 @@ newest Linux archive of each channel.
   host the view's manifest lists, once the person allowed exactly those
   hosts on a card, asked again whenever an update changes the list;
   `src/runtime/kernel/socket.rs`) with `host.random`, `voice.open`/`voice.answer`/
-  `voice.seal`/`voice.accept`/`voice.send`/`voice.mute` (with feature `call`: a WebRTC voice
-  call on the app's one voice I/O, Opus both ways and one text data channel, its offer and
-  answer relayed by the view's program; `voice.seal` seals the call's offer to the node its
+  `voice.seal`/`voice.accept`/`voice.send`/`voice.mute`/`voice.output` (with feature `call`: a
+  WebRTC voice call on the app's one voice I/O, Opus both ways and one text data channel, its
+  offer and answer relayed by the view's program; `voice.output` moves a live call to another
+  speaker `microphone.devices` lists, such as an iPhone's earpiece; `voice.seal` seals the call's offer to the node its
   program runs on and `voice.accept` opens the answer with the call's one-time key
   (`src/runtime/kernel/voice_seal.rs`); `src/runtime/kernel/voice.rs` over
   `crates/voice-call`), and
