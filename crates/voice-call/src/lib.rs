@@ -12,11 +12,13 @@ pub use native::{Call, PACKET_SAMPLES, Played, start};
 #[cfg(target_family = "wasm")]
 pub use web::{Call, start};
 
-/// What a call tells its caller, in order: connected, each text the peer sent, its end.
+/// What a call tells its caller, in order: connected, each text the peer sent, losing its path and
+/// finding it again, its end.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Heard {
     /// Media and the data channel are up.
     Connected,
+    Reconnecting,
     /// One text message the peer sent on the data channel.
     Event(String),
     /// The microphone the call opened itself did not open, in words a person reads: a browser's

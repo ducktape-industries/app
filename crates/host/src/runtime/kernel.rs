@@ -77,6 +77,8 @@ pub(super) mod socket;
 #[cfg_attr(feature = "browser", path = "kernel/voice_page.rs")]
 pub(super) mod voice;
 #[cfg(feature = "call")]
+mod voice_items;
+#[cfg(feature = "call")]
 mod voice_seal;
 pub use node::{Answered, artifact, hold_codes, put_bytes};
 #[cfg(feature = "ui")]

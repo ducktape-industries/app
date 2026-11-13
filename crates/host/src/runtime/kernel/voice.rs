@@ -12,6 +12,7 @@ use ducktape_voice_call::{Call, Heard, Played, Refused};
 use tokio::sync::mpsc;
 
 use super::node::{spawn_host_subscription, spawn_reply};
+use super::voice_items::CallPath;
 use super::*;
 
 const VOICE_BITRATE: u32 = 24_000;
@@ -89,18 +90,16 @@ pub(super) fn open(view: &mut View, id: u64, payload: &[u8]) {
             pending: None,
         },
     );
+    let mut path = CallPath::of(&view.wire);
     spawn_host_subscription(view, id, move |mut items| async move {
         let _ending = ending;
         let forwarding = async move {
             while let Some(heard) = told.recv().await {
-                let item = match heard {
-                    Heard::Connected => {
-                        let _ = mic.send(Mic::Connected);
-                        methods::VoiceItem::Connected
-                    }
-                    Heard::Event(event) => methods::VoiceItem::Event(event),
-                    Heard::Microphone(problem) => methods::VoiceItem::Microphone { problem },
-                    Heard::Closed(reason) => methods::VoiceItem::Closed { reason },
+                if heard == Heard::Connected {
+                    let _ = mic.send(Mic::Connected);
+                }
+                let Some(item) = path.told(heard) else {
+                    continue;
                 };
                 if queued.send(item).is_err() {
                     break;

@@ -136,6 +136,7 @@ async fn a_call_answered_by_a_peer_on_this_machine_carries_text_and_audio_both_w
                     call.send("hello from the app".into()).await.unwrap();
                 }
                 Heard::Event(text) => app_heard.push(text),
+                Heard::Reconnecting => panic!("the call lost its path on this machine"),
                 Heard::Microphone(problem) => panic!("the call's microphone: {problem}"),
                 Heard::Closed(reason) => panic!("the call closed: {reason}"),
             },
@@ -200,6 +201,59 @@ async fn a_call_answered_by_a_peer_on_this_machine_carries_text_and_audio_both_w
     );
     assert!(call.ended());
     assert!(!call.speak(PACKET.to_vec()));
+}
+
+#[tokio::test]
+#[ignore = "needs UDP, which the pods sandbox refuses: integration.toml runs it"]
+async fn a_call_whose_peer_goes_quiet_says_reconnecting_and_is_live_again_once_it_answers() {
+    let (offer, call, mut told) = start("oai-events".into(), Box::new(|_, _| {})).unwrap();
+    let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let local = socket.local_addr().unwrap();
+    let mut theirs = peer();
+    theirs.add_local_candidate(Candidate::host(local, "udp").unwrap());
+    let offer = SdpOffer::from_sdp_string(&offer).unwrap();
+    let answer = theirs.sdp_api().accept_offer(offer).unwrap();
+    call.answer(answer.to_sdp_string()).await.unwrap();
+    let mut path = Vec::new();
+    let mut buffer = vec![0; DATAGRAM_BYTES];
+    while path != [Heard::Connected, Heard::Reconnecting, Heard::Connected] {
+        let quiet = path == [Heard::Connected];
+        let deadline = loop {
+            match theirs.poll_output().unwrap() {
+                Output::Timeout(at) => break at,
+                Output::Transmit(out) if !quiet => {
+                    socket
+                        .send_to(&out.contents, out.destination)
+                        .await
+                        .unwrap();
+                }
+                Output::Transmit(_) | Output::Event(_) => {}
+            }
+        };
+        tokio::select! {
+            heard = told.recv() => match heard.unwrap() {
+                Heard::Closed(reason) => panic!("the call closed: {reason}"),
+                Heard::Event(_) => {}
+                heard => path.push(heard),
+            },
+            received = socket.recv_from(&mut buffer) => {
+                let (length, source) = received.unwrap();
+                if !quiet {
+                    let receive = Receive {
+                        proto: Protocol::Udp,
+                        source,
+                        destination: local,
+                        contents: buffer[..length].try_into().unwrap(),
+                    };
+                    theirs.handle_input(Input::Receive(Instant::now(), receive)).unwrap();
+                }
+            }
+            () = tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)) => {
+                theirs.handle_input(Input::Timeout(Instant::now())).unwrap();
+            }
+        }
+    }
+    assert!(!call.ended());
 }
 
 #[tokio::test]

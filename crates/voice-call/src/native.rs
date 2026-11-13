@@ -1,7 +1,7 @@
 //! The native call: str0m on a thread of its own, the caller bringing the sound: the packets it
 //! speaks, and a sink for the packets the peer sends.
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use str0m::change::{SdpAnswer, SdpPendingOffer};
 use str0m::channel::ChannelId;
@@ -15,6 +15,7 @@ use tokio::sync::{mpsc, oneshot};
 use crate::{Heard, Refused};
 
 const DATAGRAM_BYTES: usize = 2000;
+const CONSENT: Duration = Duration::from_secs(30);
 
 pub const PACKET_SAMPLES: u64 = 960;
 
@@ -132,6 +133,10 @@ struct Engine {
     channel: ChannelId,
     pending: Option<SdpPendingOffer>,
     socket: Option<(UdpSocket, SocketAddr)>,
+    remote: Option<SocketAddr>,
+    candidate: Option<Candidate>,
+    lost_at: Option<Instant>,
+    stale: bool,
     opus: Option<Pt>,
     connected: bool,
     samples_spoken: u64,
@@ -150,6 +155,10 @@ impl Engine {
             channel: offered.channel,
             pending: Some(offered.pending),
             socket: None,
+            remote: None,
+            candidate: None,
+            lost_at: None,
+            stale: false,
             opus: None,
             connected: false,
             samples_spoken: 0,
@@ -197,6 +206,15 @@ impl Engine {
                 Ok(deadline) => deadline,
                 Err(reason) => return reason,
             };
+            if self.lost_at.is_some_and(|lost| lost.elapsed() >= CONSENT) {
+                return self.gone();
+            }
+            if std::mem::take(&mut self.stale) {
+                self.repath().await;
+            }
+            let deadline = self
+                .lost_at
+                .map_or(deadline, |lost| deadline.min(lost + CONSENT));
             let leaving = self.leaving;
             let datagram = tokio::select! {
                 () = self.tell.closed(), if !leaving => match self.leave(&mut commands) {
@@ -260,7 +278,21 @@ impl Engine {
     fn heard(&mut self, event: Event) -> Result<(), String> {
         match event {
             Event::IceConnectionStateChange(IceConnectionState::Disconnected) => {
-                Err("disconnected".to_owned())
+                self.stale = true;
+                if self.lost_at.is_some() {
+                    return Ok(());
+                }
+                self.lost_at = Some(Instant::now());
+                match self.connected {
+                    true => self.say(Heard::Reconnecting),
+                    false => Ok(()),
+                }
+            }
+            Event::IceConnectionStateChange(state) if state.is_connected() => {
+                match self.lost_at.take().is_some() && self.connected {
+                    true => self.say(Heard::Connected),
+                    false => Ok(()),
+                }
             }
             Event::ChannelOpen(channel, _) if channel == self.channel => {
                 self.connected = true;
@@ -285,6 +317,36 @@ impl Engine {
             }
             _ => Ok(()),
         }
+    }
+
+    fn gone(&self) -> String {
+        let seconds = CONSENT.as_secs();
+        match self.connected {
+            true => format!("the network was gone for {seconds} s"),
+            false => format!("no path to the voice service answered within {seconds} s"),
+        }
+    }
+
+    async fn repath(&mut self) {
+        let (remote, here, old) = match (self.remote, &self.socket, &self.candidate) {
+            (Some(remote), Some((_, local)), Some(old)) => (remote, local.ip(), old.clone()),
+            _ => return,
+        };
+        let route = route_to(remote).unwrap_or(here);
+        let rebound = match route == here {
+            true => None,
+            false => rebound(route).await,
+        };
+        let candidate = match rebound {
+            Some((socket, bound, candidate)) => {
+                self.socket = Some((socket, bound));
+                candidate
+            }
+            None => old.clone(),
+        };
+        self.rtc.direct_api().invalidate_candidate(&old);
+        self.rtc.add_local_candidate(candidate.clone());
+        self.candidate = Some(candidate);
     }
 
     async fn obey(&mut self, command: Command) {
@@ -315,7 +377,9 @@ impl Engine {
         let Some(pending) = self.pending.take() else {
             return Err(malformed("the call has its answer already"));
         };
-        self.rtc.add_local_candidate(candidate);
+        self.rtc.add_local_candidate(candidate.clone());
+        self.candidate = Some(candidate);
+        self.remote = Some(remote);
         if let Err(error) = self.rtc.sdp_api().accept_answer(pending, answer) {
             let why = error.to_string();
             self.failed = Some(format!("the answer was refused: {why}"));
@@ -387,6 +451,13 @@ fn remote_udp(sdp: &str) -> Option<SocketAddr> {
             let port: u16 = fields.get(5)?.parse().ok()?;
             udp.then_some(SocketAddr::new(ip, port))
         })
+}
+
+async fn rebound(ip: IpAddr) -> Option<(UdpSocket, SocketAddr, Candidate)> {
+    let socket = UdpSocket::bind(SocketAddr::new(ip, 0)).await.ok()?;
+    let bound = socket.local_addr().ok()?;
+    let candidate = Candidate::host(bound, "udp").ok()?;
+    Some((socket, bound, candidate))
 }
 
 fn route_to(remote: SocketAddr) -> Result<IpAddr, Refused> {

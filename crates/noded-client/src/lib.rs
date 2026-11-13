@@ -470,9 +470,17 @@ impl Client {
         capabilities: &capabilities::Capabilities,
     ) -> Result<(Watching, impl Stream<Item = Result<Pushed>> + Unpin + use<>)> {
         let path = format!("{}/{program}{}", route::WATCH, capabilities.watch_query());
-        let url = self.socket(&path).await;
         let probe = self.url(route::STATUS);
-        let (sending, socket) = self.http.duplex(&url, &probe, self.idle, self.idle).await?;
+        let (sending, socket) = self
+            .read(&path, |url| {
+                let probe = probe.clone();
+                async move {
+                    self.http
+                        .duplex(&ws(&url), &probe, self.idle, self.idle)
+                        .await
+                }
+            })
+            .await?;
         let pushed = socket
             .map(|message| message.and_then(|bytes| abi::decode(&bytes).map_err(Error::Decode)));
         Ok((Watching(sending), pushed))
@@ -552,11 +560,16 @@ impl Client {
         &self,
         path: String,
     ) -> Result<impl Stream<Item = Result<T>> + Unpin> {
-        let url = self.socket(&path).await;
         let probe = self.url(route::STATUS);
         let socket = self
-            .http
-            .socket_kept(&url, &probe, self.idle, self.idle)
+            .read(&path, |url| {
+                let probe = probe.clone();
+                async move {
+                    self.http
+                        .socket_kept(&ws(&url), &probe, self.idle, self.idle)
+                        .await
+                }
+            })
             .await?;
         Ok(socket
             .map(|message| message.and_then(|bytes| abi::decode(&bytes).map_err(Error::Decode))))
@@ -619,11 +632,6 @@ impl Client {
             async move { accepted(self.reads.post(&url, body).await?).await }
         })
         .await
-    }
-
-    async fn socket(&self, path: &str) -> String {
-        let pass = self.pass().await;
-        self.passed(path, pass.as_deref()).replacen("http", "ws", 1)
     }
 
     async fn read<T, F, Answer>(&self, path: &str, ask: F) -> Result<T>
@@ -858,6 +866,10 @@ impl Drop for BlobsStream {
     }
 }
 
+fn ws(url: &str) -> String {
+    url.replacen("http", "ws", 1)
+}
+
 fn undecoded(sentence: &str) -> Error {
     Error::Decode(Refusal::new(abi::reason::PROTOCOL, sentence))
 }
@@ -1003,6 +1015,90 @@ mod tests {
         let frame: Frame = abi::decode(&hex::hex_decode(&renewed).unwrap()).unwrap();
         assert_eq!(frame.body.anchor, aged);
         assert_eq!(Client::new(base).pass().await, None);
+    }
+
+    #[tokio::test]
+    async fn a_watch_whose_pass_aged_out_opens_again_on_a_fresh_one() {
+        use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let readers: Readers = std::sync::Arc::new(|_: &str| {
+            let signer: std::sync::Arc<dyn Signer> = std::sync::Arc::new(FixedSigner);
+            signer
+        });
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let client = Client::new(base).reading_as(readers);
+        *client.network.lock().unwrap() = Some("net".into());
+        let slept = Tip {
+            height: 5,
+            id: [4; 32],
+        };
+        client.heard(slept);
+        let fresh = Status {
+            network: "net".into(),
+            time: 1,
+            block_time_ms: 1000,
+            epoch_length: 3,
+            height: 900,
+            tip: [5; 32],
+            root: abi::Root([6; 32]),
+            epoch: 7,
+            identity: vec![8],
+            contract: wire::NODE_CONTRACT,
+            genesis: [9; 32],
+            roles: abi::Roles::from_iter([(abi::role::IDENTITY, "identity")]),
+        };
+        let answers = [
+            (
+                "400 Bad Request",
+                abi::encode(&Refusal::new(abi::reason::ANCHOR, "aged")),
+            ),
+            ("200 OK", abi::encode(&fresh)),
+            (
+                "400 Bad Request",
+                abi::encode(&Refusal::new(abi::reason::PROTOCOL, "stop")),
+            ),
+        ];
+        let served = tokio::spawn(async move {
+            let mut asked = Vec::new();
+            for (status, body) in answers {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut stream = tokio::io::BufReader::new(stream);
+                let mut request = String::new();
+                stream.read_line(&mut request).await.unwrap();
+                let mut line = String::new();
+                while stream.read_line(&mut line).await.unwrap() > 2 {
+                    line.clear();
+                }
+                let head = format!(
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\n\r\n",
+                    body.len()
+                );
+                stream.write_all(head.as_bytes()).await.unwrap();
+                stream.write_all(&body).await.unwrap();
+                asked.push(request);
+            }
+            asked
+        });
+        let watched = client
+            .watch("speech", &capabilities::Capabilities::default())
+            .await;
+        let refused = watched.err().unwrap();
+        assert!(
+            matches!(&refused, Error::Refused(refusal) if refusal.reason == abi::reason::PROTOCOL),
+            "{refused}"
+        );
+        let asked = served.await.unwrap();
+        let anchor_of = |request: &str| {
+            let target = request.split(' ').nth(1).unwrap();
+            let (_, pass) = target
+                .split_once(&format!("{}=", wire::READ_PARAM))
+                .unwrap();
+            let frame: Frame = abi::decode(&hex::hex_decode(pass).unwrap()).unwrap();
+            frame.body.anchor
+        };
+        assert_eq!(anchor_of(&asked[0]), slept);
+        assert!(asked[1].starts_with(&format!("GET {} ", route::STATUS)));
+        assert_eq!(anchor_of(&asked[2]), fresh.anchor());
     }
 
     /// An upload is the frame's length (u32 LE), the frame, then each blob

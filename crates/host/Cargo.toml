@@ -113,9 +113,9 @@ base64.workspace = true
 blob.workspace = true
 # a notifier's answers and turn (`view_wire::notifier`); the tests' borsh too
 borsh.workspace = true
-programs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "41474fce7c978aef84d8f70cc6a8a91adcf46cce", package = "programs" }
-chat = { git = "duck://duckpond-725bcad1/forge/programs", rev = "41474fce7c978aef84d8f70cc6a8a91adcf46cce", package = "chat" }
-model = { git = "duck://duckpond-725bcad1/forge/programs", rev = "41474fce7c978aef84d8f70cc6a8a91adcf46cce", package = "halo-extension-model-contract" }
+programs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "40970c5c589c63c6db3472912e82f713a2390f2d", package = "programs" }
+chat = { git = "duck://duckpond-725bcad1/forge/programs", rev = "40970c5c589c63c6db3472912e82f713a2390f2d", package = "chat" }
+model = { git = "duck://duckpond-725bcad1/forge/programs", rev = "40970c5c589c63c6db3472912e82f713a2390f2d", package = "halo-extension-model-contract" }
 rand.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -167,9 +167,9 @@ borsh-json.workspace = true
 rt = { package = "ducktape-rt", path = "../rt", features = ["http"] }
 view-runner = { path = "../view-runner" }
 # an artifact's file read and followed (`runtime/kernel/node/artifact.rs`): the files program's own query and reply
-files = { git = "duck://duckpond-725bcad1/forge/programs", rev = "41474fce7c978aef84d8f70cc6a8a91adcf46cce", package = "files" }
+files = { git = "duck://duckpond-725bcad1/forge/programs", rev = "40970c5c589c63c6db3472912e82f713a2390f2d", package = "files" }
 # the team Start sets up (`backend/founding.rs` `configure_team`): its members, their tools and configuration text
-harness = { git = "duck://duckpond-725bcad1/forge/programs", rev = "41474fce7c978aef84d8f70cc6a8a91adcf46cce", package = "harness" }
+harness = { git = "duck://duckpond-725bcad1/forge/programs", rev = "40970c5c589c63c6db3472912e82f713a2390f2d", package = "harness" }
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 # feature `call` only: a view's voice call (`runtime/kernel/voice.rs`, in a browser `voice_page.rs`)
 ducktape-voice-call = { path = "../voice-call", optional = true }
@@ -210,7 +210,7 @@ keyscheme = { git = "duck://duckpond-725bcad1/forge/core", rev = "7ae424f353f768
 # the passkey tests' keys and signatures
 p256 = "0.13"
 # the consent card's words for a validators' vote
-valset = { git = "duck://duckpond-725bcad1/forge/programs", rev = "41474fce7c978aef84d8f70cc6a8a91adcf46cce", package = "valset" }
+valset = { git = "duck://duckpond-725bcad1/forge/programs", rev = "40970c5c589c63c6db3472912e82f713a2390f2d", package = "valset" }
 # the tests' keys: commonware's ed25519, through noded-client's impl
 commonware-cryptography.workspace = true
 commonware-codec.workspace = true
@@ -224,8 +224,8 @@ ducktape-a11y-platform = { path = "../a11y-platform", features = ["test-support"
 # a fake node's changes socket (`runtime/kernel/node/tests.rs`)
 tokio-tungstenite.workspace = true
 # what a signed roster query asks of the access role (`runtime/seat/tests.rs` ProgramsNode)
-access = { git = "duck://duckpond-725bcad1/forge/programs", rev = "41474fce7c978aef84d8f70cc6a8a91adcf46cce", package = "access" }
-blobs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "41474fce7c978aef84d8f70cc6a8a91adcf46cce", package = "blobs" }
+access = { git = "duck://duckpond-725bcad1/forge/programs", rev = "40970c5c589c63c6db3472912e82f713a2390f2d", package = "access" }
+blobs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "40970c5c589c63c6db3472912e82f713a2390f2d", package = "blobs" }
 
 # a browser login's way back to this computer (`backend/founding.rs` `came_back`)
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

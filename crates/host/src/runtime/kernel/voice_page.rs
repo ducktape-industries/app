@@ -8,6 +8,7 @@ use futures::StreamExt as _;
 use futures::channel::{mpsc, oneshot};
 
 use super::node::{spawn_host_subscription, spawn_reply};
+use super::voice_items::CallPath;
 use super::*;
 
 enum Command {
@@ -49,6 +50,7 @@ pub(super) fn open(view: &mut View, id: u64, payload: &[u8]) {
     }
     let (asks, asked) = mpsc::unbounded();
     view.voice_calls.0.insert(ask.call, asks);
+    let mut path = CallPath::of(&view.wire);
     spawn_host_subscription(view, id, move |mut items| async move {
         let started = ducktape_voice_call::start(ask.channel, ask.input, ask.output);
         let (call, told) = match started {
@@ -113,15 +115,14 @@ pub(super) fn open(view: &mut View, id: u64, payload: &[u8]) {
                     call.farewell(event);
                     continue;
                 }
-                Event::Heard(Heard::Connected) => methods::VoiceItem::Connected,
-                Event::Heard(Heard::Event(event)) => methods::VoiceItem::Event(event),
-                Event::Heard(Heard::Microphone(problem)) => {
-                    methods::VoiceItem::Microphone { problem }
-                }
                 Event::Heard(Heard::Closed(reason)) => {
                     let closed = methods::VoiceItem::Closed { reason };
                     return items.end(Ok(methods::encode(&closed)));
                 }
+                Event::Heard(heard) => match path.told(heard) {
+                    Some(item) => item,
+                    None => continue,
+                },
             };
             if !items.send(Ok(methods::encode(&item))).await {
                 break;

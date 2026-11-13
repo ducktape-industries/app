@@ -27,6 +27,8 @@ struct Inner {
     microphone: RefCell<Option<web_sys::MediaStream>>,
     muted: Cell<bool>,
     answered: Cell<bool>,
+    open: Cell<bool>,
+    lost: Cell<bool>,
     ended: Cell<bool>,
     farewell: RefCell<Option<String>>,
     tell: mpsc::UnboundedSender<Heard>,
@@ -60,6 +62,8 @@ pub fn start(
         microphone: RefCell::default(),
         muted: Cell::new(false),
         answered: Cell::new(false),
+        open: Cell::new(false),
+        lost: Cell::new(false),
         ended: Cell::new(false),
         farewell: RefCell::default(),
         tell,
@@ -160,6 +164,7 @@ impl Call {
             .peer
             .set_oniceconnectionstatechange(Some(&self.on(|call, _| call.watch())));
         inner.channel.set_onopen(Some(&self.on(|call, _| {
+            call.0.open.set(true);
             call.say(Heard::Connected);
             call.open_microphone();
         })));
@@ -203,12 +208,20 @@ impl Call {
     }
 
     fn watch(&self) {
-        let state = self.0.peer.ice_connection_state();
-        if matches!(
-            state,
-            RtcIceConnectionState::Disconnected | RtcIceConnectionState::Failed
-        ) {
-            self.close("the connection was lost");
+        let inner = &self.0;
+        match inner.peer.ice_connection_state() {
+            RtcIceConnectionState::Failed => self.close("the connection was lost"),
+            RtcIceConnectionState::Disconnected
+                if inner.open.get() && !inner.lost.replace(true) =>
+            {
+                self.say(Heard::Reconnecting)
+            }
+            RtcIceConnectionState::Connected | RtcIceConnectionState::Completed
+                if inner.lost.replace(false) =>
+            {
+                self.say(Heard::Connected)
+            }
+            _ => {}
         }
     }
 
