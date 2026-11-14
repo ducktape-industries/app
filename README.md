@@ -368,7 +368,8 @@ the wasm crates) and the unit tests, `cargo test --locked --workspace --lib`.
 A unit test the pods sandbox cannot run (it allows no UDP, no unix socket and no
 Chromium) is `#[ignore]`d with that reason, and
 `.forge/workflows/integration.toml` runs those with `-- --ignored` on the Mac
-runner, on an `integration` dispatch only.
+runner, on an `integration` dispatch only, each step with the CMake and Ninja
+`ops/cef-tools-macos.sh` fetches first on `PATH`.
 
 The stable (`main`) and nightly (`dev`) channels (see [Install](#install)) are
 built on forge by `.forge/workflows/release-stable.toml`
