@@ -692,6 +692,41 @@ fn a_host_subscription_queues_a_datagram_burst() {
     }
 }
 
+#[test]
+fn a_host_watch_tells_a_rooms_tracks_and_takes_them_down_when_the_session_goes() {
+    let (live, opens) = host_live();
+    let mut tracks = live.tracks("lobby");
+    let (asked, ends) = opened(&opens);
+    assert_eq!(
+        asked,
+        Ask::Watch {
+            namespace: "net#1/huddle/lobby".into()
+        }
+    );
+    ends.heard
+        .send(Heard::Announce {
+            track: Track {
+                namespace: "net#1/huddle/lobby".into(),
+                name: "mic/7".into(),
+            },
+            by: 7,
+            mode: Mode::Datagram,
+            up: true,
+        })
+        .unwrap();
+    let announce = |up| LiveAnnounce {
+        name: "mic/7".into(),
+        by: 7,
+        mode: LiveMode::Datagram,
+        up,
+    };
+    assert_eq!(handle().block_on(tracks.recv()), Some(announce(true)));
+    drop(ends);
+    assert_eq!(handle().block_on(tracks.recv()), Some(announce(false)));
+    let (again, _ends) = opens.recv_timeout(HOLD * 3).expect("watched again");
+    assert_eq!(again, asked);
+}
+
 fn heard_soon(publication: &mut HostPublication) -> TrackHeard {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     loop {

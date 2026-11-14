@@ -54,6 +54,7 @@ fn hosted(floats: bool, fanned: bool) -> Vec<String> {
         "voice.output",
         "voice.farewell",
     ];
+    let rooms = ["voice.lend", "voice.join"];
     methods::ALL
         .iter()
         .filter(|kind| floats || !floating.contains(kind))
@@ -61,6 +62,9 @@ fn hosted(floats: bool, fanned: bool) -> Vec<String> {
         .filter(|kind| cfg!(feature = "av") || !captures.contains(kind))
         .filter(|kind| cfg!(feature = "sockets") || !sockets.contains(kind))
         .filter(|kind| cfg!(feature = "call") || !voices.contains(kind))
+        .filter(|kind| {
+            cfg!(all(feature = "call", not(feature = "browser"))) || !rooms.contains(kind)
+        })
         .filter(|kind| !NOT_HOSTED_YET.contains(*kind))
         .map(|kind| (*kind).to_owned())
         .collect()
@@ -79,6 +83,8 @@ pub(super) mod socket;
 pub(super) mod voice;
 #[cfg(feature = "call")]
 mod voice_items;
+#[cfg(all(feature = "call", not(feature = "browser")))]
+mod voice_room;
 #[cfg(feature = "call")]
 mod voice_seal;
 pub use node::{Answered, artifact, hold_codes, put_bytes};
@@ -639,6 +645,10 @@ pub(super) fn answer(
         (Capability::Voice, "accept") => voice::accept(view, id, payload),
         #[cfg(feature = "call")]
         (Capability::Voice, "farewell") => voice::farewell(view, id, payload),
+        #[cfg(all(feature = "call", not(feature = "browser")))]
+        (Capability::Voice, "lend") => voice_room::lend(view, id, payload),
+        #[cfg(all(feature = "call", not(feature = "browser")))]
+        (Capability::Voice, "join") => voice_room::join(view, id, payload),
         (Capability::Host, "random") => random::random(view, id, payload),
         (Capability::Host, "id") => {
             let prefix = methods::decode::<String>(payload).unwrap_or_default();

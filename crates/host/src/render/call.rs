@@ -118,8 +118,7 @@ mod shared {
     use ducktape_av::Status;
 
     pub(super) const VOICE_BITRATE: u32 = 24_000;
-    pub(super) const VIDEO_PRIORITY: u8 = 128;
-    pub(super) const VOICE_PRIORITY: u8 = 64;
+    pub(super) use crate::backend::live::media::{VIDEO_PRIORITY, VOICE_PRIORITY};
     const LESS_PICTURE: &str = "sending less picture";
 
     #[derive(Clone, Default, PartialEq)]

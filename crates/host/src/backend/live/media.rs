@@ -27,6 +27,8 @@ const _: () = assert!(HEADER + CHUNK <= live_wire::MAX_STREAM_OBJECT);
 const KEY: u8 = 1;
 const LAST: u8 = 2;
 pub(crate) const AUDIO_GROUP: u32 = 50;
+pub(crate) const VIDEO_PRIORITY: u8 = 128;
+pub(crate) const VOICE_PRIORITY: u8 = 64;
 pub(crate) const GOP: Duration = Duration::from_secs(2);
 pub(crate) const FRESH: Duration = Duration::from_millis(500);
 pub(crate) const CLEAN: Duration = Duration::from_secs(15);

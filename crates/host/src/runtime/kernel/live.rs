@@ -832,6 +832,93 @@ impl HostLive {
     }
 }
 
+#[cfg_attr(any(not(feature = "call"), feature = "browser"), allow(dead_code))]
+pub(crate) struct HostTracks {
+    told: mpsc::UnboundedReceiver<LiveAnnounce>,
+    task: rt::task::Task,
+}
+
+#[cfg_attr(any(not(feature = "call"), feature = "browser"), allow(dead_code))]
+impl HostTracks {
+    pub(crate) async fn recv(&mut self) -> Option<LiveAnnounce> {
+        self.told.recv().await
+    }
+}
+
+impl Drop for HostTracks {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+#[cfg_attr(any(not(feature = "call"), feature = "browser"), allow(dead_code))]
+impl HostLive {
+    pub(super) fn of(program: &'static str, on: &super::super::roster::On) -> Self {
+        Self {
+            program,
+            on: on.clone(),
+            fixed: None,
+        }
+    }
+
+    pub(crate) fn tracks(&self, room: &str) -> HostTracks {
+        let (tell, told) = mpsc::unbounded_channel();
+        let live = self.clone();
+        let room = room.to_owned();
+        let task = rt::task::spawn(async move {
+            live.watching(room, tell).await;
+        });
+        HostTracks { told, task }
+    }
+
+    async fn watching(self, room: String, tell: mpsc::UnboundedSender<LiveAnnounce>) {
+        let mut up: Vec<LiveAnnounce> = Vec::new();
+        loop {
+            if let Some((session, chain)) = self.current() {
+                let Ok(namespace) = stamp_room(&chain, self.program, &room) else {
+                    return;
+                };
+                if let Ok(mut request) = session.open(Ask::Watch { namespace }).await {
+                    while let Some(heard) = request.heard.recv().await {
+                        let announce = match heard {
+                            Heard::Announce {
+                                track,
+                                by,
+                                mode,
+                                up,
+                            } => LiveAnnounce {
+                                name: track.name,
+                                by,
+                                mode: live_mode(mode),
+                                up,
+                            },
+                            Heard::Closed(_) => break,
+                            _ => continue,
+                        };
+                        up.retain(|held| held.name != announce.name);
+                        if announce.up {
+                            up.push(announce.clone());
+                        }
+                        if tell.send(announce).is_err() {
+                            return;
+                        }
+                    }
+                }
+            }
+            for mut down in up.drain(..) {
+                down.up = false;
+                if tell.send(down).is_err() {
+                    return;
+                }
+            }
+            if tell.is_closed() {
+                return;
+            }
+            rt::time::sleep(HOLD).await;
+        }
+    }
+}
+
 async fn announced(session: &Arc<dyn Session>, track: &Track) {
     let open = Ask::Watch {
         namespace: track.namespace.clone(),

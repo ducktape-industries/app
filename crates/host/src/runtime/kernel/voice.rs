@@ -1,6 +1,6 @@
 //! `voice.*` (open, answer, seal, accept, send, mute, output, farewell): a view's call
-//! (`ducktape_voice_call`, on a thread of its own) on the app's one voice I/O: the microphone encoded
-//! as Opus into the call, the call's audio on the speaker. Dropping `voice.open` hangs up.
+//! (`ducktape_voice_call`, on a thread of its own) on the app's one voice I/O: the microphone, or a
+//! lent room (`voice_room.rs`), as Opus into it, its audio on the speaker. Dropping it hangs up.
 use std::collections::HashMap;
 use std::sync::mpsc::{self as sync_mpsc, TryRecvError};
 use std::sync::{Arc, OnceLock};
@@ -15,10 +15,10 @@ use super::node::{spawn_host_subscription, spawn_reply};
 use super::voice_items::CallPath;
 use super::*;
 
-const VOICE_BITRATE: u32 = 24_000;
+pub(super) const VOICE_BITRATE: u32 = 24_000;
 const MIC_WAIT: Duration = Duration::from_millis(100);
 
-enum Mic {
+pub(super) enum Mic {
     Connected,
     Muted(bool),
     Ended,
@@ -49,40 +49,86 @@ impl Calls {
     }
 }
 
+pub(super) type Speaks = Box<
+    dyn FnOnce(
+            Call,
+            Arc<OnceLock<voice::Voice>>,
+            sync_mpsc::Receiver<Mic>,
+            mpsc::UnboundedSender<methods::VoiceItem>,
+        ) + Send,
+>;
+
+pub(super) struct Hears {
+    pub(super) speaks: Speaks,
+    pub(super) lent: Option<super::voice_room::Lent>,
+    pub(super) room: Option<super::voice_room::Hearing>,
+}
+
 pub(super) fn open(view: &mut View, id: u64, payload: &[u8]) {
     let ask = match methods::decode::<methods::VoiceOpen>(payload) {
         Ok(ask) => ask,
         Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
     };
-    if view.voice_calls.live(ask.call).is_some() {
-        let open = format!("this view has call {} open already", ask.call);
+    let devices = (ask.input, ask.output);
+    let speaks: Speaks = Box::new(move |call, speaker, changes, trouble| {
+        microphone(devices, call, speaker, changes, trouble)
+    });
+    let hears = || {
+        Ok(Hears {
+            speaks,
+            lent: None,
+            room: None,
+        })
+    };
+    begin(view, id, ask.call, ask.channel, hears);
+}
+
+pub(super) fn begin(
+    view: &mut View,
+    id: u64,
+    number: u64,
+    channel: String,
+    hears: impl FnOnce() -> Result<Hears, String>,
+) {
+    if view.voice_calls.live(number).is_some() {
+        let open = format!("this view has call {number} open already");
         return view.refuse(id, refusal::MALFORMED_REQUEST, open);
     }
+    let Hears {
+        speaks,
+        mut lent,
+        room,
+    } = match hears() {
+        Ok(hears) => hears,
+        Err(why) => return view.refuse(id, refusal::MALFORMED_REQUEST, why),
+    };
     let speaker: Arc<OnceLock<voice::Voice>> = Arc::default();
     let playing = speaker.clone();
     let played: Played = Box::new(move |seq, packet| {
+        if let Some(lent) = &mut lent {
+            lent.play(&packet);
+        }
         if let Some(voice) = playing.get() {
             voice.push(seq, packet);
         }
     });
-    let (offer, call, mut told) = match ducktape_voice_call::start(ask.channel, played) {
+    let (offer, call, mut told) = match ducktape_voice_call::start(channel, played) {
         Ok(started) => started,
-        Err(error) => return view.refuse(id, refusal::HOST_FAULT, error),
+        Err(error) => return failed(view, id, room, error),
     };
     let (mic, changes) = sync_mpsc::channel();
     let (queued, mut queue) = mpsc::unbounded_channel();
     let trouble = queued.clone();
-    let devices = (ask.input, ask.output);
     let speaking = call.clone();
     let spawned = std::thread::Builder::new()
         .name("voice-mic".into())
-        .spawn(move || microphone(devices, speaking, speaker, changes, trouble));
+        .spawn(move || speaks(speaking, speaker, changes, trouble));
     if let Err(error) = spawned {
-        return view.refuse(id, refusal::HOST_FAULT, error.to_string());
+        return failed(view, id, room, error.to_string());
     }
     let ending = Ending(mic.clone());
     view.voice_calls.0.insert(
-        ask.call,
+        number,
         Held {
             call,
             mic: mic.clone(),
@@ -91,8 +137,16 @@ pub(super) fn open(view: &mut View, id: u64, payload: &[u8]) {
         },
     );
     let mut path = CallPath::of(&view.wire);
+    let (mut ends, watch) = room.map(super::voice_room::Hearing::split).unzip();
+    let heard = queued.clone();
     spawn_host_subscription(view, id, move |mut items| async move {
         let _ending = ending;
+        let watching = async move {
+            if let Some(watch) = watch {
+                watch.run(heard).await;
+            }
+            std::future::pending::<()>().await
+        };
         let forwarding = async move {
             while let Some(heard) = told.recv().await {
                 if heard == Heard::Connected {
@@ -113,6 +167,9 @@ pub(super) fn open(view: &mut View, id: u64, payload: &[u8]) {
                 return;
             }
             while let Some(item) = queue.recv().await {
+                if let (methods::VoiceItem::Closed { reason }, Some(ends)) = (&item, &mut ends) {
+                    ends.closed(reason);
+                }
                 let closed = matches!(item, methods::VoiceItem::Closed { .. });
                 let bytes = Ok(methods::encode(&item));
                 if closed {
@@ -126,8 +183,16 @@ pub(super) fn open(view: &mut View, id: u64, payload: &[u8]) {
         tokio::select! {
             () = delivering => {}
             () = forwarding => {}
+            () = watching => {}
         }
     });
+}
+
+fn failed(view: &mut View, id: u64, room: Option<super::voice_room::Hearing>, error: String) {
+    if let Some(mut room) = room {
+        room.closed(&error);
+    }
+    view.refuse(id, refusal::HOST_FAULT, error);
 }
 
 pub(super) fn answer(view: &mut View, id: u64, payload: &[u8]) {

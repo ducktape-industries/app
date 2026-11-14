@@ -236,7 +236,10 @@ newest Linux archive of each channel.
   speaker `microphone.devices` lists, such as an iPhone's earpiece; `voice.seal` seals the call's offer to the node its
   program runs on and `voice.accept` opens the answer with the call's one-time key
   (`src/runtime/kernel/voice_seal.rs`); `src/runtime/kernel/voice.rs` over
-  `crates/voice-call`), and
+  `crates/voice-call`), `voice.lend`/`voice.join` (natively: a view lends a room of its own to
+  one call a view of the program it names joins, which hears the room's tracks the lend names
+  mixed, speaks on the lent track and the speaker, and is told who is here and who speaks;
+  `src/runtime/kernel/voice_room.rs`), and
   `store.secret_get`/`store.secret_set` (a view's secrets in the OS key
   store, one item each under its network, key, program and name, never in
   its store file: `src/runtime/secret.rs` over each shell's
@@ -313,7 +316,7 @@ tracking are [docs/ax.md](docs/ax.md) and [docs/perf.md](docs/perf.md).
 | `crates/host/src/backend/views.rs` | roster → connection-owned view/notifier components and verified blobs |
 | `crates/host/src/backend/session.rs` | the seated key (any `noded_client::Signer`), its frames, preferences |
 | `crates/host/src/backend/live.rs`, `crates/host/src/runtime/kernel/live.rs` | the live session with the node's relay (core's `live-wire`: QUIC, or the websocket) and the `live.*` methods over it |
-| `crates/voice-call`, `crates/host/src/runtime/kernel/voice.rs` | a view's voice call (`voice.*`, feature `call`): `crates/voice-call` runs one WebRTC call (str0m: ICE, DTLS on the app's aws-lc-rs, SRTP, one SCTP text channel) on a thread of its own, the offer made there and the answer handed in; `kernel/voice.rs` answers the methods and bridges the app's one voice I/O (`ducktape_av::voice`), the microphone encoded as Opus into the call and its audio onto the speaker, the microphone released while muted or not yet connected; a call that loses its path says `Reconnecting` (`kernel/voice_items.rs`, to views at wire level 41 on) while it rebinds to the new route, and ends after 30 s without one; dropping `voice.open` hangs up |
+| `crates/voice-call`, `crates/host/src/runtime/kernel/voice.rs` | a view's voice call (`voice.*`, feature `call`): `crates/voice-call` runs one WebRTC call (str0m: ICE, DTLS on the app's aws-lc-rs, SRTP, one SCTP text channel) on a thread of its own, the offer made there and the answer handed in; `kernel/voice.rs` answers the methods and bridges the app's one voice I/O (`ducktape_av::voice`), the microphone encoded as Opus into the call and its audio onto the speaker, the microphone released while muted or not yet connected; a call that loses its path says `Reconnecting` (`kernel/voice_items.rs`, to views at wire level 41 on) while it rebinds to the new route, and ends after 30 s without one; dropping `voice.open` hangs up; `kernel/voice_room.rs` lends a view's room to one `voice.join` call (the room's voices mixed into it, its audio onto the lent track), either end ending the other |
 | `crates/host/src/runtime.rs`, `runtime/` | the wasm view runtime: seats, loads, swaps, the kernel relay |
 | `crates/host/src/render.rs`, `render/` | the wire tree presenter, its text fields the kit's engine holds (IME, caret, clipboard, undo) |
 | `src/os.rs`, `src/backend/` | the desktop's `OsServices` impl (its directories, the freedesktop / macOS banners, invites with the node this machine runs) and what only the desktop runs: the device key, passkeys, recovery keys, `ducktape-app send` (`src/backend/send.rs`) |
