@@ -21,3 +21,14 @@ steps = [
     "tools=$(ops/cef-tools-macos.sh \"${CARGO_TARGET_DIR:-target}/cef-tools\") && PATH=\"$(printf '%s\\n' \"$tools\" | tr '\\n' :)$PATH\" cargo test --locked -p ducktape-app --lib windows_tests::a_link_a_later_launch_hands_over -- --ignored",
     "tools=$(ops/cef-tools-macos.sh \"${CARGO_TARGET_DIR:-target}/cef-tools\") && PATH=\"$(printf '%s\\n' \"$tools\" | tr '\\n' :)$PATH\" cargo test --locked -p ducktape-app --lib artifact -- --ignored",
 ]
+
+# The local node's rehearsal installs a node with launchd, which bootstraps a LaunchAgent only into a
+# logged-in session's gui domain: mac-cargo has none (Bootstrap failed: 125), the test Mac's mac-gui does.
+[[jobs]]
+id = "node"
+runs-on = ["mac-gui"]
+runners = [138]
+timeout-minutes = 75
+steps = [
+    "tools=$(ops/cef-tools-macos.sh \"${CARGO_TARGET_DIR:-target}/cef-tools\") && PATH=\"$(printf '%s\\n' \"$tools\" | tr '\\n' :)$PATH\" env -u DUCKTAPE_HOME cargo test --locked -p ducktape-app --lib backend::local_node -- --ignored",
+]

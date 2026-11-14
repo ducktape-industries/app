@@ -186,7 +186,8 @@ pub trait Videos: Send + Sync {
 pub trait LocalNode: Send + Sync {
     /// The release's `ducktape` for this computer, fetched, checked against its published
     /// sha256 and placed where the service runs it from: answers that path. One placed there
-    /// before is kept as it is and answered.
+    /// before is kept when it is the release's; another is replaced once the node the service
+    /// manager runs from it is stopped, so install starts the release's.
     fn fetch(&self) -> rt::Fut<'static, Result<PathBuf, String>>;
     /// `ducktape service install` run once by the binary at `binary`: what it printed.
     fn install(&self, binary: PathBuf) -> rt::Fut<'static, Result<Installed, String>>;

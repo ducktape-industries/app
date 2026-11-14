@@ -27,6 +27,8 @@ const TEAM_POLICY: &str = "Team";
 const PAGE: u64 = 100;
 const ONBOARDING_PAGE: u32 = 100;
 const CHUNK: usize = 1 << 20;
+const ANOTHER_VERSION: &str =
+    "This node and the app are different versions. Update the node, then try again.";
 #[cfg(not(target_arch = "wasm32"))]
 const HEAD_BYTES: usize = 16 * 1024;
 #[cfg(not(target_arch = "wasm32"))]
@@ -75,7 +77,11 @@ pub async fn set_up(
     let opened = code
         .open(&answered)
         .map_err(|unsealed| unsealed.to_string())?;
-    abi::decode(&opened).map_err(|refusal| refusal.sentence)
+    answer_of(&opened)
+}
+
+fn answer_of(opened: &[u8]) -> Result<SetupAnswer, String> {
+    abi::decode(opened).map_err(|_| ANOTHER_VERSION.to_owned())
 }
 
 pub async fn onboarding(endpoint: &str, code: &SetupCode) -> Result<Onboarding, String> {
@@ -1280,6 +1286,25 @@ mod tests {
             on,
             "name = \"read\"\n\n[[step]]\nworkspace = \"0aff\"\ntool = \"read\"\n"
         );
+    }
+
+    #[test]
+    fn a_setup_answer_in_another_versions_shape_says_the_versions_differ() {
+        #[derive(borsh::BorshSerialize)]
+        enum OlderSetupAnswer {
+            Facts {
+                node: Vec<u8>,
+                seal: [u8; 32],
+                halo: Vec<String>,
+            },
+        }
+        let older = OlderSetupAnswer::Facts {
+            node: vec![7; 32],
+            seal: [9; 32],
+            halo: vec!["127.0.0.1:4000".to_owned()],
+        };
+        let read = answer_of(&borsh::to_vec(&older).unwrap());
+        assert_eq!(read, Err(ANOTHER_VERSION.to_owned()));
     }
 
     #[test]
