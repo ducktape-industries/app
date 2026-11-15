@@ -7,14 +7,10 @@
   {"kind": "wait", "say": "Settings is open", "wait": {"role": "Tab", "name": "Appearance"}, "deadline_ms": 30000},
   {"kind": "press", "say": "Appearance", "id": {"role": "Tab", "name": "Appearance"}},
   {"kind": "press", "say": "the light theme", "id": {"role": "RadioButton", "name": "Light"}},
-  {"kind": "key", "say": "close Settings", "keys": "escape"},
-  {"kind": "wait", "say": "the desk again", "wait": {"role": "TabList", "name": "Programs"}, "deadline_ms": 30000},
   {"kind": "shot", "say": "the desk, light", "name": "desk-light"},
   {"kind": "key", "say": "open Settings", "keys": "cmd-,"},
   {"kind": "wait", "say": "Settings is open", "wait": {"role": "Tab", "name": "Appearance"}, "deadline_ms": 30000},
   {"kind": "press", "say": "the dark theme", "id": {"role": "RadioButton", "name": "Dark"}},
-  {"kind": "key", "say": "close Settings", "keys": "escape"},
-  {"kind": "wait", "say": "the desk again", "wait": {"role": "TabList", "name": "Programs"}, "deadline_ms": 30000},
   {"kind": "shot", "say": "the desk, dark", "name": "desk-dark"}
  ]
 }

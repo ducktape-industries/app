@@ -6,7 +6,7 @@ out=${1:?the folder the check keeps}
 key=${TEST_MAC_KEY:?the test-mac device key the mac-gui runner holds}
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 cd "$repo"
-qa_commit=c255606dc0550cd9962fc1e67fb483a4b91a917e
+qa_commit=d79ecf8a39c4eb4d50f8ba6c98731c5fbb07aa31
 node=https://duckpond.ducktape.industries
 
 git fetch --quiet origin dev
@@ -43,6 +43,10 @@ mkdir -p "$out"
 cp "$run"/transcript.jsonl "$run"/result.json "$out"/
 if [[ -d "$run/shots" ]]; then
   cp "$run"/shots/*.png "$out"/
+fi
+if compgen -G "$run/failing-*" > /dev/null; then
+  mkdir -p "$out/failing"
+  cp "$run"/failing-* "$out/failing/"
 fi
 logs="$repo/target/ui-shots/walk/rig/logs"
 if compgen -G "$logs/*.log" > /dev/null; then

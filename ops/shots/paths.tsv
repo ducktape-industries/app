@@ -2,17 +2,25 @@
 # ops/ui-shots.sh runs every scenario whose prefix the branch's diff against dev touches.
 src/shell/layers/overlays/settings.rs	settings.json
 src/shell/	desk.json
+src/shell/	views.json
 src/ui/	desk.json
+src/ui/	views.json
 src/ui.rs	desk.json
 src/shell.rs	desk.json
 crates/host/src/render/	desk.json
+crates/host/src/render/	views.json
 crates/host/src/theme.rs	desk.json
 crates/host/src/theme.rs	settings.json
+crates/host/src/theme.rs	views.json
 crates/a11y-platform/	settings.json
 crates/a11y-platform/	desk.json
+crates/a11y-platform/	views.json
 ops/ui-shots.sh	settings.json
 ops/ui-shots.sh	desk.json
+ops/ui-shots.sh	views.json
 ops/shots/signed-in.json	settings.json
 ops/shots/signed-in.json	desk.json
+ops/shots/signed-in.json	views.json
 ops/shots/settings.json	settings.json
 ops/shots/desk.json	desk.json
+ops/shots/views.json	views.json
