@@ -7,19 +7,21 @@ use std::sync::Arc;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Progress {
     Ready,
+    Confirming,
     Sending,
     Reported,
     Failed(String),
 }
 
 impl Progress {
-    pub(super) fn can_send(&self) -> bool {
-        matches!(self, Self::Ready | Self::Failed(_))
+    pub(super) fn can_press(&self) -> bool {
+        matches!(self, Self::Ready | Self::Confirming | Self::Failed(_))
     }
 
     pub(super) fn label(&self) -> &'static str {
         match self {
             Self::Ready => "Submit ticket",
+            Self::Confirming => "Send",
             Self::Sending => "Sending…",
             Self::Reported => "Reported to #qa",
             Self::Failed(_) => "Retry ticket",
@@ -27,19 +29,67 @@ impl Progress {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Press {
+    Previewed,
+    Send,
+    Ignored,
+}
+
 pub(super) struct Ticket {
     pub(super) id: String,
     pub(super) progress: Progress,
     pub(super) network: String,
+    header: String,
+    diagnostics: String,
 }
 
 impl Ticket {
-    pub(super) fn new(network: String) -> Self {
+    pub(super) fn new(network: String, header: String, diagnostics: String) -> Self {
         Self {
             id: format!("view-crash-{:032x}", rand::random::<u128>()),
             progress: Progress::Ready,
             network,
+            header,
+            diagnostics,
         }
+    }
+
+    pub(super) fn header(&self) -> &str {
+        &self.header
+    }
+
+    pub(super) fn diagnostics(&self) -> &str {
+        &self.diagnostics
+    }
+
+    pub(super) fn blocks(&self) -> Vec<chat::Block> {
+        vec![
+            chat::Block::paragraph(self.header.clone()),
+            chat::Block::Code {
+                lang: None,
+                text: self.diagnostics.clone(),
+            },
+        ]
+    }
+
+    pub(super) fn press(&mut self) -> Press {
+        match self.progress {
+            Progress::Ready => {
+                self.progress = Progress::Confirming;
+                Press::Previewed
+            }
+            Progress::Confirming | Progress::Failed(_) => Press::Send,
+            Progress::Sending | Progress::Reported => Press::Ignored,
+        }
+    }
+
+    pub(super) fn cancel(&mut self) -> bool {
+        let confirming = self.progress == Progress::Confirming;
+        if confirming {
+            self.progress = Progress::Ready;
+        }
+        confirming
     }
 }
 
@@ -102,7 +152,7 @@ pub(super) async fn send(
     signer: Arc<dyn Signer>,
     network: String,
     id: String,
-    text: String,
+    blocks: Vec<chat::Block>,
 ) -> Result<(), String> {
     if reported(&client, &*signer, &network, &id).await? {
         return Ok(());
@@ -146,7 +196,7 @@ pub(super) async fn send(
         abi::encode(&chat::Op::PostMessage {
             channel_id,
             message_id: id.clone(),
-            blocks: vec![chat::Block::paragraph(text)],
+            blocks,
             thread: None,
         }),
     )
@@ -233,6 +283,52 @@ mod tests {
             ])
             .is_err()
         );
+    }
+
+    fn ticket_blocks() -> Vec<chat::Block> {
+        Ticket::new(
+            "testkit".into(),
+            "View crash: chat".into(),
+            "diagnostics".into(),
+        )
+        .blocks()
+    }
+
+    #[test]
+    fn a_ticket_previews_before_it_sends_and_carries_its_diagnostics_as_code() {
+        let mut ticket = Ticket::new(
+            "testkit".into(),
+            "View crash: chat".into(),
+            "trap stack".into(),
+        );
+        assert_eq!(
+            ticket.blocks(),
+            vec![
+                chat::Block::paragraph("View crash: chat"),
+                chat::Block::Code {
+                    lang: None,
+                    text: "trap stack".into(),
+                },
+            ],
+        );
+        assert!(!ticket.cancel(), "nothing to cancel before the preview");
+        assert_eq!(ticket.press(), Press::Previewed);
+        assert_eq!(ticket.progress, Progress::Confirming);
+        assert!(ticket.cancel());
+        assert_eq!(ticket.progress, Progress::Ready);
+        assert_eq!(ticket.press(), Press::Previewed);
+        assert_eq!(ticket.press(), Press::Send);
+        ticket.progress = Progress::Sending;
+        assert_eq!(ticket.press(), Press::Ignored);
+        assert!(!ticket.cancel());
+        ticket.progress = Progress::Failed("lost".into());
+        assert_eq!(
+            ticket.press(),
+            Press::Send,
+            "a retry resends what was confirmed"
+        );
+        ticket.progress = Progress::Reported;
+        assert_eq!(ticket.press(), Press::Ignored);
     }
 
     #[tokio::test]
@@ -336,7 +432,7 @@ mod tests {
                                 chat::Op::PostMessage {
                                     channel_id: "actual-qa".into(),
                                     message_id: "one-ticket".into(),
-                                    blocks: vec![chat::Block::paragraph("diagnostics")],
+                                    blocks: ticket_blocks(),
                                     thread: None,
                                 }
                             );
@@ -371,7 +467,7 @@ mod tests {
                 signer.clone(),
                 "testkit".into(),
                 "one-ticket".into(),
-                "diagnostics".into(),
+                ticket_blocks(),
             ));
             if !lose_submit_answer {
                 prediction.await.unwrap();
@@ -387,7 +483,7 @@ mod tests {
                 signer,
                 "testkit".into(),
                 "one-ticket".into(),
-                "diagnostics".into(),
+                ticket_blocks(),
             )
             .await
             .unwrap();

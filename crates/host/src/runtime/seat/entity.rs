@@ -352,20 +352,22 @@ impl Seat {
         }
     }
 
-    pub(super) fn ticket_progress(&self) -> Option<&super::report::Progress> {
-        self.ticket.as_ref().map(|ticket| &ticket.progress)
+    pub(super) fn ticket(&self) -> Option<&super::report::Ticket> {
+        self.ticket.as_ref()
     }
 
     pub(super) fn submit_ticket(&mut self, cx: &mut Context<Self>) {
-        use super::report::{self, Progress};
-        let Some(standin) = &self.standin else {
-            return;
-        };
+        use super::report::{self, Press, Progress};
         let Some(ticket) = &mut self.ticket else {
             return;
         };
-        if !ticket.progress.can_send() {
-            return;
+        match ticket.press() {
+            Press::Ignored => return,
+            Press::Previewed => {
+                cx.notify();
+                return;
+            }
+            Press::Send => {}
         }
         let connection = lock(&self.network.connection).clone();
         if connection.network != ticket.network {
@@ -387,14 +389,7 @@ impl Seat {
             cx.notify();
             return;
         };
-        let Some(dump) = &standin.report else {
-            return;
-        };
-        let app = noded_client::wire::client().unwrap_or_else(|| "unknown build".into());
-        let text = format!(
-            "View crash: {}\nApp: {app}\nNetwork: {}\nError: {}\n\nVM diagnostics:\n{dump}",
-            self.program, connection.chain, standin.words,
-        );
+        let blocks = ticket.blocks();
         let id = ticket.id.clone();
         ticket.progress = Progress::Sending;
         cx.notify();
@@ -404,7 +399,7 @@ impl Seat {
                 signer,
                 connection.network,
                 id.clone(),
-                text,
+                blocks,
             ))
             .await;
             let _ = this.update(cx, |this, cx| {
@@ -422,6 +417,15 @@ impl Seat {
             });
         })
         .detach();
+    }
+
+    pub(super) fn cancel_ticket(&mut self, cx: &mut Context<Self>) {
+        let Some(ticket) = &mut self.ticket else {
+            return;
+        };
+        if ticket.cancel() {
+            cx.notify();
+        }
     }
 
     pub fn window(&self) -> Option<AnyWindowHandle> {
@@ -1209,8 +1213,17 @@ impl Seat {
             });
         }
         if self.standin.as_ref() != Some(&standin) {
-            self.ticket = standin.report.as_ref().map(|_| {
-                super::report::Ticket::new(lock(&self.network.connection).network.clone())
+            self.ticket = standin.report.as_ref().map(|diagnostics| {
+                let connection = lock(&self.network.connection);
+                let app = noded_client::wire::client().unwrap_or_else(|| "unknown build".into());
+                super::report::Ticket::new(
+                    connection.network.clone(),
+                    format!(
+                        "View crash: {}\nApp: {app}\nNetwork: {}\nError: {}",
+                        self.program, connection.chain, standin.words,
+                    ),
+                    diagnostics.clone(),
+                )
             });
             self.standin = Some(standin);
             cx.notify();

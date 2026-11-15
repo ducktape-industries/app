@@ -75,6 +75,7 @@ impl Standin {
         entity: gpui_kit::Entity<Seat>,
         cx: &gpui_kit::App,
     ) -> gpui_kit::AnyElement {
+        use gpui_kit::component::ActiveTheme as _;
         use gpui_kit::component::Disableable as _;
         use gpui_kit::component::button::Button;
         use gpui_kit::{
@@ -86,14 +87,20 @@ impl Standin {
             words,
             loading,
             retry: offers_retry,
-            report,
+            report: _,
         } = self.clone();
         let seat = entity.read(cx);
         let network = seat.network();
         let program = seat.program();
         let instance = seat.instance();
         let mark = seat.ax_mark();
-        let progress = seat.ticket_progress().cloned();
+        let ticket = seat.ticket().map(|ticket| {
+            (
+                ticket.progress.clone(),
+                ticket.header().to_owned(),
+                ticket.diagnostics().to_owned(),
+            )
+        });
         let (id, words_id) = match loading {
             true => ("view-loading", "view-loading-stage"),
             false => ("view-unavailable", "view-unavailable-reason"),
@@ -103,7 +110,13 @@ impl Standin {
             None => words.clone(),
         };
         const RETRY: &str = "view-retry";
-        let reason = div().id(id).max_w_full().flex().flex_col().gap_2();
+        let reason = div()
+            .id(id)
+            .max_w_full()
+            .max_h_full()
+            .flex()
+            .flex_col()
+            .gap_2();
         let reason = match loading {
             true => reason,
             false => crate::a11y::live(
@@ -132,33 +145,73 @@ impl Standin {
                     });
                 crate::a11y::inspected(div().id(RETRY).child(button), || pressed("Retry"))
             }))
-            .children(report.map(|_| {
-                let progress = progress.unwrap_or(super::report::Progress::Ready);
+            .children(ticket.map(|(progress, header, diagnostics)| {
                 let error = match &progress {
                     super::report::Progress::Failed(error) => Some(error.clone()),
                     _ => None,
                 };
+                let confirming = progress == super::report::Progress::Confirming;
+                let preview = confirming.then(|| {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .min_h(px(0.))
+                        .gap_2()
+                        .child(crate::a11y::words("view-report-header", header).in_view(program))
+                        .child(
+                            div()
+                                .id("view-report-diagnostics")
+                                .min_h(px(0.))
+                                .overflow_y_scroll()
+                                .p_2()
+                                .rounded(px(4.))
+                                .bg(cx.theme().muted)
+                                .font_family(crate::fonts::FAMILY_MONO)
+                                .child(
+                                    crate::a11y::words("view-report-diagnostics-text", diagnostics)
+                                        .in_view(program),
+                                ),
+                        )
+                });
+                let cancel = confirming.then(|| {
+                    let entity = entity.clone();
+                    let button = Button::new("view-report-cancel")
+                        .accessibility_id(crate::render::in_view(program, "view-report-cancel".into()))
+                        .label("Cancel")
+                        .outline()
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            entity.update(cx, |seat, cx| seat.cancel_ticket(cx));
+                        });
+                    crate::a11y::inspected(div().id("view-report-cancel").child(button), || {
+                        pressed("Cancel")
+                    })
+                });
                 div()
                     .flex()
                     .flex_col()
+                    .min_h(px(0.))
                     .gap_2()
                     .child(crate::a11y::words(
                         "view-report-disclosure",
                         "Sends the app version, view error and VM diagnostics to #qa on this network.",
                     ).in_view(program))
+                    .children(preview)
                     .child({
                         let said = progress.label();
                         let button = Button::new("view-report")
                             .accessibility_id(crate::render::in_view(program, "view-report".into()))
                             .label(said)
-                            .disabled(!progress.can_send())
+                            .disabled(!progress.can_press())
                             .on_click(move |_, _, cx| {
                                 cx.stop_propagation();
                                 entity.update(cx, |seat, cx| seat.submit_ticket(cx));
                             });
-                        crate::a11y::inspected(div().id("view-report").child(button), move || {
-                            pressed(said)
-                        })
+                        let submit =
+                            crate::a11y::inspected(div().id("view-report").child(button), move || {
+                                pressed(said)
+                            });
+                        div().flex().gap_2().child(submit).children(cancel)
                     })
                     .children(error.map(|error| {
                         crate::a11y::words("view-report-error", error).in_view(program)

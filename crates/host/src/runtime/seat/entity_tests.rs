@@ -3394,3 +3394,63 @@ fn a_view_drawn_from_the_override_names_its_file_over_it(cx: &mut TestAppContext
         Some(std::path::Path::new(FILE))
     );
 }
+
+#[gpui_kit::test]
+fn a_crash_ticket_previews_its_message_and_leaves_the_preview_only_by_send_or_cancel(
+    cx: &mut TestAppContext,
+) {
+    use super::report::Progress;
+    const PROGRAM: &str = "crash-ticket-test";
+    let (seat, _, native) = open(cx, PROGRAM, false);
+    let mounted = mounted_of(&seat, &native);
+    mounted.lock().unwrap().show(
+        0,
+        Slot::Failed(Failure::Trapped(Stopped {
+            reason: "unreachable executed".into(),
+            vm_dump: "Runner: Wasmtime\nwasm function 7".into(),
+        })),
+    );
+    cx.run_until_parked();
+    let progress = |cx: &TestAppContext| {
+        seat.read_with(cx, |seat, _| {
+            seat.ticket().map(|ticket| ticket.progress.clone())
+        })
+    };
+    let (header, blocks) = seat
+        .read_with(cx, |seat, _| {
+            seat.ticket()
+                .map(|ticket| (ticket.header().to_owned(), ticket.blocks()))
+        })
+        .expect("a trapped view offers a ticket");
+    assert!(header.starts_with("View crash: crash-ticket-test\n"));
+    assert_eq!(blocks.len(), 2);
+    assert_eq!(
+        blocks[1],
+        chat::Block::Code {
+            lang: None,
+            text: "Runner: Wasmtime\nwasm function 7".into(),
+        },
+    );
+    assert_eq!(progress(cx), Some(Progress::Ready));
+    seat.update(cx, |seat, cx| seat.submit_ticket(cx));
+    cx.run_until_parked();
+    assert_eq!(
+        progress(cx),
+        Some(Progress::Confirming),
+        "Submit opens the preview and sends nothing"
+    );
+    seat.update(cx, |seat, cx| seat.cancel_ticket(cx));
+    cx.run_until_parked();
+    assert_eq!(
+        progress(cx),
+        Some(Progress::Ready),
+        "Cancel closes the preview unsent"
+    );
+    seat.update(cx, |seat, cx| seat.submit_ticket(cx));
+    seat.update(cx, |seat, cx| seat.submit_ticket(cx));
+    cx.run_until_parked();
+    assert!(
+        matches!(progress(cx), Some(Progress::Failed(_))),
+        "Send leaves the preview for the send, which finds no node here"
+    );
+}
