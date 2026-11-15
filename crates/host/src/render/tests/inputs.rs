@@ -642,6 +642,41 @@ fn a_shrunk_editor_is_as_tall_as_all_of_its_lines(cx: &mut gpui_kit::TestAppCont
 }
 
 #[gpui_kit::test]
+fn a_growing_editor_holds_its_lines_whole_at_a_fractional_scale(cx: &mut gpui_kit::TestAppContext) {
+    for (words, lines) in [("one line", 1.), ("one\ntwo\nthree", 3.)] {
+        let mut authored = div().w(px(240.)).text_size(px(14.)).line_height(px(23.));
+        let root = area("document", None, words, authored.style().clone());
+        let (tree, mut native) = mounted(root, cx);
+        native.simulate_scale_factor_change(1.5);
+        native.update(crate::render::draw_frame);
+        native.update(crate::render::draw_frame);
+        native.update(crate::render::draw_frame);
+        let (held, leading) = native.update(|window, cx| {
+            let path = [named_id("document")];
+            let field = &tree.read(cx).fields[path.as_slice()];
+            let crate::render::inputs::Engine::Area(state) = &field.engine else {
+                unreachable!()
+            };
+            let leading = state
+                .read(cx)
+                .line_height()
+                .expect("the editor laid its lines");
+            (window.find(host_id("words")).bounds(), leading)
+        });
+        assert_eq!(
+            leading,
+            px(23.),
+            "{words:?} laid its lines {leading:?} apart"
+        );
+        assert!(
+            held.size.height >= leading * lines,
+            "{words:?} needs {:?} but was laid out {held:?}",
+            leading * lines
+        );
+    }
+}
+
+#[gpui_kit::test]
 fn a_capped_editor_keeps_its_lines_inside_under_an_ancestors_leading(
     cx: &mut gpui_kit::TestAppContext,
 ) {

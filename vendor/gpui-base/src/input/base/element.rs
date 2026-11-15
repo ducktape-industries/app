@@ -2700,7 +2700,8 @@ impl<M: InputModeKind> Element for TextElement<M> {
             // At least `rows` tall (auto grow: the content's rows, capped at
             // `max_rows`); a taller parent still fills it.
             let rows = state.mode.max_rows().min(state.mode.rows());
-            style.min_size.height = (rows * line_height).into();
+            let scale = window.scale_factor();
+            style.min_size.height = (((rows * line_height) * scale).ceil() / scale).into();
         } else {
             // For single-line inputs, the minimum height should be the line height
             style.size.height = line_height.into();
