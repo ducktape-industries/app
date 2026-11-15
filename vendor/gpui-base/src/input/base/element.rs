@@ -17,7 +17,11 @@ use std::{ops::Range, rc::Rc};
 
 use crate::{
     Scrollbar,
-    input::{RopeExt as _, blink_cursor::CURSOR_WIDTH, display_map::LineLayout},
+    input::{
+        RopeExt as _,
+        blink_cursor::CURSOR_WIDTH,
+        display_map::{LineLayout, widest_unbreakable},
+    },
 };
 
 use super::{
@@ -2670,6 +2674,10 @@ fn clamp_frame_to_content_mask(
         .collect()
 }
 
+fn wrap_gutter(line_number_width: Pixels) -> Pixels {
+    line_number_width + RIGHT_MARGIN
+}
+
 impl<M: InputModeKind> Element for TextElement<M> {
     type RequestLayoutState = ();
     type PrepaintState = PrepaintState;
@@ -2691,6 +2699,7 @@ impl<M: InputModeKind> Element for TextElement<M> {
     ) -> (LayoutId, Self::RequestLayoutState) {
         let state = self.state.read(cx);
         let line_height = window.line_height();
+        let wraps = state.is_multi_line() & state.soft_wrap;
 
         let mut style = Style::default();
         style.size.width = relative(1.).into();
@@ -2707,7 +2716,47 @@ impl<M: InputModeKind> Element for TextElement<M> {
             style.size.height = line_height.into();
         };
 
-        (window.request_layout(style, [], cx), ())
+        if !wraps {
+            return (window.request_layout(style, [], cx), ());
+        }
+        let input = self.state.clone();
+        let text_style = window.text_style();
+        let font = text_style.font();
+        let font_size = text_style.font_size.to_pixels(window.rem_size());
+        let measure = move |known: Size<Option<Pixels>>,
+                            _: Size<gpui::AvailableSpace>,
+                            window: &mut Window,
+                            cx: &mut App| {
+            let width = known.width.unwrap_or_else(|| {
+                let state = input.read(cx);
+                let (line_number_width, _) =
+                    Self::layout_line_numbers(state, &state.text, font_size, &text_style, window);
+                let tab_size = state.mode.tab_size().tab_size;
+                let tab_stop = tab_stop_width(window.text_system(), &font, font_size, tab_size);
+                let text = state.text.to_string();
+                let widest = text
+                    .split('\n')
+                    .map(|line| {
+                        widest_unbreakable(line, state.wrapping_indent, |run| {
+                            let runs = [TextRun {
+                                len: run.len(),
+                                font: font.clone(),
+                                color: gpui::black(),
+                                background_color: None,
+                                underline: None,
+                                strikethrough: None,
+                            }];
+                            let layout =
+                                window.text_system().layout_line(run, font_size, &runs, None);
+                            expanded_width(&layout, run, tab_stop)
+                        })
+                    })
+                    .fold(px(0.), Pixels::max);
+                widest + wrap_gutter(line_number_width)
+            });
+            size(width, known.height.unwrap_or_default())
+        };
+        (window.request_measured_layout(style, measure), ())
     }
 
     fn prepaint(
@@ -2775,7 +2824,7 @@ impl<M: InputModeKind> Element for TextElement<M> {
 
         let mut bounds = bounds;
         let wrap_width = if multi_line && state.soft_wrap {
-            Some(bounds.size.width - line_number_width - RIGHT_MARGIN)
+            Some(bounds.size.width - wrap_gutter(line_number_width))
         } else {
             None
         };

@@ -28,23 +28,18 @@ pub enum WrappingIndent {
     Same,
 }
 
-/// Choose Unicode line-break opportunities using the same shaped widths as
-/// painting. Oversized words fall back to complete graphemes, never UTF-8 bytes.
-fn measured_wrap_boundaries(
-    text: &str,
-    width: Pixels,
-    wrapping_indent: WrappingIndent,
-    mut measure: impl FnMut(&str) -> Pixels,
-) -> Vec<gpui::Boundary> {
-    let indent = if wrapping_indent == WrappingIndent::Same {
-        text.chars()
+fn continuation_indent(text: &str, wrapping_indent: WrappingIndent) -> usize {
+    match wrapping_indent {
+        WrappingIndent::Same => text
+            .chars()
             .take_while(|&c| c == ' ')
             .count()
-            .min(gpui::LineWrapper::MAX_INDENT as usize)
-    } else {
-        0
-    };
-    let indent_width = measure(&text[..indent]);
+            .min(gpui::LineWrapper::MAX_INDENT as usize),
+        WrappingIndent::None => 0,
+    }
+}
+
+fn break_points(text: &str) -> (Vec<usize>, Vec<usize>) {
     let ends: Vec<usize> = text
         .grapheme_indices(true)
         .map(|(ix, grapheme)| ix + grapheme.len())
@@ -53,6 +48,44 @@ fn measured_wrap_boundaries(
         .map(|(ix, _)| ix)
         .filter(|ix| ends.binary_search(ix).is_ok())
         .collect();
+    (ends, opportunities)
+}
+
+pub(crate) fn widest_unbreakable(
+    text: &str,
+    wrapping_indent: WrappingIndent,
+    mut measure: impl FnMut(&str) -> Pixels,
+) -> Pixels {
+    let indent = continuation_indent(text, wrapping_indent);
+    let indent_width = measure(&text[..indent]);
+    let (_, opportunities) = break_points(text);
+    let mut start = 0;
+    let mut widest = px(0.);
+    for end in opportunities {
+        let run = text[start..end].trim_end();
+        let lead = match start {
+            0 => px(0.),
+            _ => indent_width,
+        };
+        if !run.is_empty() {
+            widest = widest.max(lead + measure(run));
+        }
+        start = end;
+    }
+    widest
+}
+
+/// Choose Unicode line-break opportunities using the same shaped widths as
+/// painting. Oversized words fall back to complete graphemes, never UTF-8 bytes.
+fn measured_wrap_boundaries(
+    text: &str,
+    width: Pixels,
+    wrapping_indent: WrappingIndent,
+    mut measure: impl FnMut(&str) -> Pixels,
+) -> Vec<gpui::Boundary> {
+    let indent = continuation_indent(text, wrapping_indent);
+    let indent_width = measure(&text[..indent]);
+    let (ends, opportunities) = break_points(text);
     let mut result = Vec::new();
     let mut first = 0;
     let mut start = 0;

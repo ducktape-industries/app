@@ -677,6 +677,52 @@ fn a_growing_editor_holds_its_lines_whole_at_a_fractional_scale(cx: &mut gpui_ki
 }
 
 #[gpui_kit::test]
+fn a_wrapping_field_is_never_narrower_than_its_widest_unbreakable_run(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let leading = px(20.);
+    let mut widths = Vec::new();
+    let mut heights = Vec::new();
+    for words in [
+        "Tuesday",
+        "the plan for tomorrow",
+        "theplanfortomorrow",
+        "日",
+        "日本語の文章です",
+    ] {
+        let mut text = div().text_size(px(14.)).line_height(leading);
+        let field = area("document", None, words, text.style().clone());
+        let mut cell = div().flex_grow(1.);
+        cell.style().flex_basis = Some(px(0.).into());
+        let cell = container_with_style("cell", cell.style().clone(), [field]);
+        let mut row = div().flex().w(px(10.));
+        let root = container_with_style("row", row.style().clone(), [cell]);
+        let (_, mut native) = mounted(root, cx);
+        native.update(crate::render::draw_frame);
+        native.update(crate::render::draw_frame);
+        native.update(crate::render::draw_frame);
+        let held = native.update(|window, _| window.find(host_id("field")).bounds().size);
+        widths.push(held.width);
+        heights.push(held.height);
+    }
+    let [word, sentence, joined, glyph, cjk] = widths[..] else {
+        unreachable!()
+    };
+    for (words, height) in [("Tuesday", heights[0]), ("theplanfortomorrow", heights[2])] {
+        assert!(
+            height < leading * 1.5,
+            "{words:?} broke into rows {height:?} tall"
+        );
+    }
+    assert!(word > px(10.), "a word was squeezed to {word:?}");
+    assert!(sentence < joined, "{sentence:?} broke nowhere ({joined:?})");
+    assert!(
+        (glyph > px(0.)) & (cjk < glyph * 4.),
+        "spaceless CJK held {cjk:?}, one glyph {glyph:?}"
+    );
+}
+
+#[gpui_kit::test]
 fn a_capped_editor_keeps_its_lines_inside_under_an_ancestors_leading(
     cx: &mut gpui_kit::TestAppContext,
 ) {
