@@ -20,6 +20,12 @@ pub(crate) enum Refusal {
     Unloadable,
 }
 
+/// A window the page's script opened, its browser on the way, and the size it asked for.
+pub(crate) struct OpenedWindow {
+    shared: Rc<Shared>,
+    size: Option<(i32, i32)>,
+}
+
 /// What a page's CEF callbacks (main thread, inside `do_message_loop_work`)
 /// leave for the gpui side, and what the gpui side tells them back.
 pub(crate) struct Shared {
@@ -61,6 +67,7 @@ pub(crate) struct Shared {
     pub(crate) redirect: RefCell<Option<String>>,
     pub(crate) redirect_gestured: Cell<bool>,
     pub(crate) leave: RefCell<Option<String>>,
+    pub(crate) opened_window: RefCell<Option<OpenedWindow>>,
     pub(crate) downloads: RefCell<crate::downloads::Downloads>,
     /// The page's accessibility tree, while the app's accessibility is on.
     pub(crate) a11y: crate::a11y::Accessibility,
@@ -78,6 +85,68 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
+    fn new(profile: PathBuf, url: &str, hidden: bool, scale: f32) -> Self {
+        let asks = RefCell::new(crate::asks::Asks::new(crate::answers(&profile)));
+        Self {
+            browser: RefCell::default(),
+            profile,
+            pending: RefCell::default(),
+            made: Cell::default(),
+            closed: Cell::default(),
+            closing: Cell::default(),
+            hidden: Cell::new(hidden),
+            size: Cell::new((800, 600)),
+            scale: Cell::new(scale),
+            zoom: Cell::default(),
+            page_zoom: Cell::new(1.),
+            finding: RefCell::default(),
+            icon_url: RefCell::default(),
+            fullscreen: Cell::default(),
+            asks,
+            frames: crate::frame::Frames::default(),
+            popup: crate::frame::Frames::default(),
+            popup_rect: Cell::default(),
+            dirty: Cell::default(),
+            take_focus: Cell::default(),
+            cursor: Cell::default(),
+            menu: RefCell::default(),
+            state: RefCell::default(),
+            refused: RefCell::default(),
+            redirect: RefCell::default(),
+            redirect_gestured: Cell::default(),
+            leave: RefCell::default(),
+            opened_window: RefCell::default(),
+            downloads: RefCell::default(),
+            a11y: Default::default(),
+            fenced: crate::scheme::ours(url),
+            owned: crate::owned(url).then(|| url.to_owned()),
+            serves: RefCell::default(),
+            sockets: RefCell::default(),
+            bridge: RefCell::default(),
+            asked: RefCell::default(),
+            sent: RefCell::default(),
+            retired: RefCell::default(),
+        }
+    }
+
+    pub(crate) fn open_window(&self, address: String, size: Option<(i32, i32)>) -> Rc<Shared> {
+        let opened = Rc::new(Shared::new(
+            self.profile.clone(),
+            &address,
+            self.hidden.get(),
+            self.scale.get(),
+        ));
+        opened.made.set(true);
+        *opened.asked.borrow_mut() = (Vec::new(), address);
+        let window = OpenedWindow {
+            shared: opened.clone(),
+            size,
+        };
+        *self.opened_window.borrow_mut() = Some(window);
+        self.dirty.set(true);
+        opened
+    }
+
     pub(crate) fn density(&self) -> Density {
         density(self.scale.get())
     }
@@ -417,8 +486,17 @@ pub struct Page {
     window_hidden: bool,
     new_windows_out: bool,
     dragging: bool,
+    opened: Option<Opened>,
     _focus_events: [Subscription; 2],
     _window_events: [Subscription; 2],
+}
+
+/// A window the page opened, drawn in a pane over it until it closes.
+struct Opened {
+    page: Entity<Page>,
+    shared: Rc<Shared>,
+    size: Option<(i32, i32)>,
+    _events: [Subscription; 3],
 }
 
 impl EventEmitter<PageState> for Page {}
@@ -436,46 +514,23 @@ impl Page {
     pub fn new(url: &str, profile: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let root = profile.parent().unwrap_or(&profile).to_path_buf();
         let unavailable = crate::start(&root, cx).err();
-        let asks = RefCell::new(crate::asks::Asks::new(crate::answers(&profile)));
-        let shared = Rc::new(Shared {
-            browser: RefCell::default(),
+        let shared = Rc::new(Shared::new(
             profile,
-            pending: RefCell::default(),
-            made: Cell::default(),
-            closed: Cell::default(),
-            closing: Cell::default(),
-            hidden: Cell::new(!window.is_visible()),
-            size: Cell::new((800, 600)),
-            scale: Cell::new(window.scale_factor()),
-            zoom: Cell::default(),
-            page_zoom: Cell::new(1.),
-            finding: RefCell::default(),
-            icon_url: RefCell::default(),
-            fullscreen: Cell::default(),
-            asks,
-            frames: crate::frame::Frames::default(),
-            popup: crate::frame::Frames::default(),
-            popup_rect: Cell::default(),
-            dirty: Cell::default(),
-            take_focus: Cell::default(),
-            cursor: Cell::default(),
-            menu: RefCell::default(),
-            state: RefCell::default(),
-            refused: RefCell::default(),
-            redirect: RefCell::default(),
-            redirect_gestured: Cell::default(),
-            leave: RefCell::default(),
-            downloads: RefCell::default(),
-            a11y: Default::default(),
-            fenced: crate::scheme::ours(url),
-            owned: crate::owned(url).then(|| url.to_owned()),
-            serves: RefCell::default(),
-            sockets: RefCell::default(),
-            bridge: RefCell::default(),
-            asked: RefCell::default(),
-            sent: RefCell::default(),
-            retired: RefCell::default(),
-        });
+            url,
+            !window.is_visible(),
+            window.scale_factor(),
+        ));
+        let mut page = Self::drawing(shared, unavailable, window, cx);
+        page.load(url, cx);
+        page
+    }
+
+    fn drawing(
+        shared: Rc<Shared>,
+        unavailable: Option<SharedString>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         if unavailable.is_none() {
             crate::register(cx.weak_entity(), shared.clone());
         }
@@ -515,7 +570,7 @@ impl Page {
                 }
             }),
         ];
-        let mut page = Self {
+        Self {
             shared,
             focus,
             shown: None,
@@ -530,11 +585,10 @@ impl Page {
             window_hidden: !window.is_visible(),
             new_windows_out: false,
             dragging: false,
+            opened: None,
             _focus_events,
             _window_events,
-        };
-        page.load(url, cx);
-        page
+        }
     }
 
     /// Opens `url`, if [`crate::loadable`] or the page its owner wrote itself; else the page
@@ -759,9 +813,14 @@ impl Page {
         self.unavailable.is_some()
     }
 
-    pub fn set_hidden(&mut self, hidden: bool) {
+    pub fn set_hidden(&mut self, hidden: bool, cx: &mut Context<Self>) {
         self.hidden_by_owner = hidden;
         self.tell_hidden();
+        if let Some(opened) = &self.opened {
+            opened
+                .page
+                .update(cx, |page, cx| page.set_hidden(hidden, cx));
+        }
     }
 
     fn tell_hidden(&self) {
@@ -783,9 +842,45 @@ impl Page {
         self.new_windows_out = out;
     }
 
+    fn open(&self, opened: OpenedWindow, window: &mut Window, cx: &mut Context<Self>) -> Opened {
+        let hidden = self.hidden_by_owner;
+        let shared = opened.shared.clone();
+        let page = cx.new(|cx| {
+            let mut page = Page::drawing(shared, None, window, cx);
+            page.set_hidden(hidden, cx);
+            page.new_windows_out = true;
+            page
+        });
+        let focus = page.read(cx).focus.clone();
+        cx.defer_in(window, move |_, window, cx| window.focus(&focus, cx));
+        Opened {
+            _events: [
+                cx.observe(&page, |_, _, cx| cx.notify()),
+                cx.subscribe(&page, |_, _, leave: &Leave, cx| {
+                    cx.emit(Leave(leave.0.clone()))
+                }),
+                cx.subscribe(
+                    &page,
+                    |this: &mut Self, page, asked: &NewWindow, cx| match this.new_windows_out {
+                        true => cx.emit(NewWindow(asked.0.clone())),
+                        false => page.update(cx, |page, cx| page.load(&asked.0, cx)),
+                    },
+                ),
+            ],
+            page,
+            shared: opened.shared,
+            size: opened.size,
+        }
+    }
+
     /// After a pump: a popup's address opened here, the state emitted if
     /// it moved, a redraw if CEF painted.
     pub(crate) fn pumped(&mut self, cx: &mut Context<Self>) {
+        let opened_closed = (self.opened.as_ref()).is_some_and(|opened| opened.shared.closed.get());
+        if opened_closed {
+            self.opened = None;
+            cx.notify();
+        }
         let redirect = self.shared.redirect.borrow_mut().take();
         if let Some(url) = redirect {
             let gestured = self.shared.redirect_gestured.replace(false);
@@ -944,7 +1039,76 @@ impl Drop for Page {
     fn drop(&mut self) {
         self.shared.asks.borrow_mut().refuse_all();
         self.shared.close();
+        if let Some(parked) = self.shared.opened_window.borrow_mut().take() {
+            parked.shared.close();
+        }
     }
+}
+
+fn opened_pane(opened: &Opened, cx: &mut Context<Page>) -> AnyElement {
+    let state = opened.page.read(cx).told.clone();
+    let site = crate::origin(&state.url).unwrap_or(state.url);
+    let named = match state.title.is_empty() {
+        true => site.clone(),
+        false => state.title,
+    };
+    let close = div()
+        .id("web-opened-close")
+        .role(Role::Button)
+        .aria_label("Close")
+        .focusable()
+        .cursor_pointer()
+        .px_2()
+        .rounded_sm()
+        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+            this.opened = None;
+            cx.notify();
+        }))
+        .child("Close");
+    let bar = div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .px_2()
+        .py_1()
+        .text_sm()
+        .bg(rgb(0xf2f2f2))
+        .text_color(rgb(0x222222))
+        .border_b_1()
+        .border_color(rgb(0xd0d0d0))
+        .child(div().flex_1().min_w_0().child(site))
+        .child(close);
+    let drawn = div().min_h_0().child(opened.page.clone());
+    let drawn = match opened.size {
+        Some((width, height)) => drawn.w(px(width as f32)).h(px(height as f32)).max_w_full(),
+        None => drawn.flex_1().w_full(),
+    };
+    let pane = div()
+        .id("web-opened")
+        .role(Role::Dialog)
+        .aria_label(named)
+        .flex()
+        .flex_col()
+        .max_w_full()
+        .max_h_full()
+        .bg(rgb(0xffffff))
+        .border_1()
+        .border_color(rgb(0xd0d0d0))
+        .shadow_lg()
+        .when(opened.size.is_none(), |pane| pane.size_full())
+        .child(bar)
+        .child(drawn);
+    div()
+        .id("web-opened-over")
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(rgba(0x0000_0033))
+        .occlude()
+        .child(pane)
+        .into_any_element()
 }
 
 fn ask_bar(asked: String, cx: &mut Context<Page>) -> AnyElement {
@@ -1139,6 +1303,10 @@ impl Render for Page {
             });
         }
 
+        let opened_window = self.shared.opened_window.borrow_mut().take();
+        if let Some(opened_window) = opened_window {
+            self.opened = Some(self.open(opened_window, window, cx));
+        }
         self.shared
             .a11y
             .follow(self.shared.host(), window.is_a11y_active());
@@ -1262,9 +1430,10 @@ impl Render for Page {
             })
             .children(ask_bar)
             .children(download_bar);
+        let opened = self.opened.as_ref().map(|opened| opened_pane(opened, cx));
         div()
             .size_full()
-            .child(page)
+            .child(div().relative().size_full().child(page).children(opened))
             .children(menu)
             .into_any_element()
     }

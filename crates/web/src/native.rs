@@ -269,7 +269,7 @@ impl Page {
         self.unavailable
     }
 
-    pub fn set_hidden(&mut self, hidden: bool) {
+    pub fn set_hidden(&mut self, hidden: bool, _: &mut Context<Self>) {
         self.hidden = hidden;
         if hidden {
             self.place(None);

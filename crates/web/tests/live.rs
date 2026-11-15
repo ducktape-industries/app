@@ -6,7 +6,7 @@ use std::cell::{Cell, RefCell};
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -35,6 +35,13 @@ const KEYS: &str = "<!doctype html><meta charset=utf-8><title>loading</title><p>
 const CHROME_HEARS_F: &str = "keydown f KeyF|keypress f KeyF|keyup f KeyF";
 const KEYS_SENTINEL: &str = "|keydown Enter Enter";
 const WORKER: &str = "try { importScripts('http://127.0.0.1:PORT/worker-import'); } catch (error) {} fetch('http://127.0.0.1:PORT/worker', { mode: 'no-cors' }).then(() => postMessage('answered'), () => postMessage('refused'));";
+const OPENER: &str = "<!doctype html><meta charset=utf-8><title>loading</title><button style=\"position: fixed; inset: 0\">sign in</button><script>let opened = null; document.querySelector('button').addEventListener('click', () => { opened = open('POPUP_PATH', 'sign-in', 'popup,width=400,height=300'); }); addEventListener('message', (event) => { document.title = 'answered:' + event.data; const closed = () => { if (opened && opened.closed) { document.title = 'closed:' + event.data; return; } requestAnimationFrame(closed); }; closed(); }); new PerformanceObserver((list) => { if (list.getEntriesByName('first-contentful-paint').length) { document.title = 'ready'; } }).observe({ type: 'paint', buffered: true });</script>";
+const SIGNED_IN: &str = "<!doctype html><meta charset=utf-8><title>signing in</title><p>signing in</p><script>if (opener) { opener.postMessage('signed-in', '*'); close(); } else { document.title = 'no-opener'; }</script>";
+const LEAVING: &str = "<!doctype html><meta charset=utf-8><title>leaving</title><p>leaving</p><script>location.href = 'duck://duckpond-live/files/live/landing.html';</script>";
+const LEFT_FROM_POPUP: &str = "duck://duckpond-live/files/live/landing.html";
+const CLIPBOARD: &str = "<!doctype html><meta charset=utf-8><title>loading</title><input value=j988-copied style=\"position: fixed; inset: 0\"><script>const field = document.querySelector('input'); addEventListener('copy', () => { document.title = 'copied'; }); field.addEventListener('input', () => { document.title = 'pasted:' + field.value; }); new PerformanceObserver((list) => { if (list.getEntriesByName('first-contentful-paint').length) { document.title = 'ready'; } }).observe({ type: 'paint', buffered: true });</script>";
+const COPIED: &str = "j988-copied";
+const PASTED: &str = "j988-pasted";
 
 enum Wait {
     Settled,
@@ -361,6 +368,9 @@ fn run(runner: &Path, ports: &str, report: u16, local_network_check: bool, only:
             origins.join(",")
         ),
     ];
+    if cfg!(target_os = "macos") {
+        args.push("--use-mock-keychain".to_owned());
+    }
     if !local_network_check {
         args.push("--disable-features=LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests,PrivateNetworkAccessSendPreflights".to_owned());
     }
@@ -544,6 +554,68 @@ fn chosen(name: &str) -> bool {
 fn picked(only: &str, name: &str) -> bool {
     let named = only.split(',').any(|chosen| chosen == name);
     named || (only.is_empty() && ![CHROMIUM, PRECONNECT].contains(&name))
+}
+
+fn site() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a port for the web site");
+    let port = listener.local_addr().expect("the site's address").port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().map_while(Result::ok) {
+            std::thread::spawn(move || site_answer(stream));
+        }
+    });
+    port
+}
+
+fn site_answer(mut stream: TcpStream) {
+    let Ok(read) = stream.try_clone() else {
+        return;
+    };
+    let mut lines = BufReader::new(read).lines();
+    let Some(Ok(request)) = lines.next() else {
+        return;
+    };
+    println!("live: the web site heard {request:?}");
+    for line in lines.map_while(Result::ok) {
+        if line.is_empty() {
+            break;
+        }
+    }
+    let (status, body) = match request.split(' ').nth(1) {
+        Some("/") => ("200 OK", OPENER.replace("POPUP_PATH", "/signed-in")),
+        Some("/leave") => ("200 OK", OPENER.replace("POPUP_PATH", "/leaving")),
+        Some("/signed-in") => ("200 OK", SIGNED_IN.to_owned()),
+        Some("/leaving") => ("200 OK", LEAVING.to_owned()),
+        Some("/clipboard") => ("200 OK", CLIPBOARD.to_owned()),
+        _ => ("404 Not Found", String::new()),
+    };
+    let reply = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let _ = stream.write_all(reply.as_bytes());
+    let _ = stream.shutdown(Shutdown::Write);
+}
+
+fn pasteboard() -> String {
+    Command::new("pbpaste")
+        .output()
+        .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+        .unwrap_or_default()
+}
+
+fn put_on_pasteboard(text: &str) {
+    let mut pbcopy = Command::new("pbcopy")
+        .stdin(Stdio::piped())
+        .spawn()
+        .expect("pbcopy");
+    pbcopy
+        .stdin
+        .take()
+        .expect("pbcopy's input")
+        .write_all(text.as_bytes())
+        .expect("the text pbcopy puts");
+    pbcopy.wait().expect("pbcopy ran");
 }
 
 struct Embed {
@@ -889,6 +961,122 @@ impl Run {
         self.close(window.into());
         verdict
     }
+
+    fn popup(&mut self, port: u16) -> Verdict {
+        println!("live popup: opens");
+        let (window, page) = self.open(&format!("http://127.0.0.1:{port}/"));
+        self.visual = Some(VisualTestContext::from_window(window.into(), &self.cx));
+        self.refusal = None;
+        self.until(&page, |run| run.state(&page).title == "ready");
+        let leaves = self.leaves.borrow().len();
+        if let Some(visual) = self.visual.as_mut() {
+            visual.update(|window, cx| {
+                window.draw(cx).clear(cx);
+            });
+            visual.simulate_click(Point::default(), Modifiers::none());
+        }
+        self.until(&page, |run| {
+            let title = run.state(&page).title;
+            title.starts_with("closed:")
+                || title == "no-opener"
+                || run.leaves.borrow().len() > leaves
+                || run.refusal.is_some()
+        });
+        let state = self.state(&page);
+        let missing = (state.title != "closed:signed-in").then(|| {
+            format!(
+                "the opener ended at {:?}; a sign-in popup that answers its opener and closes ends at \"closed:signed-in\"",
+                state.title
+            )
+        });
+        let verdict = Verdict {
+            case: "popup",
+            title: state.title,
+            reached: Vec::new(),
+            missing,
+        };
+        verdict.say();
+        self.close(window.into());
+        verdict
+    }
+
+    fn popup_leaves(&mut self, port: u16) -> Verdict {
+        println!("live popup-leaves: opens");
+        let (window, page) = self.open(&format!("http://127.0.0.1:{port}/leave"));
+        self.visual = Some(VisualTestContext::from_window(window.into(), &self.cx));
+        self.refusal = None;
+        self.until(&page, |run| run.state(&page).title == "ready");
+        let leaves = self.leaves.borrow().len();
+        if let Some(visual) = self.visual.as_mut() {
+            visual.update(|window, cx| {
+                window.draw(cx).clear(cx);
+            });
+            visual.simulate_click(Point::default(), Modifiers::none());
+        }
+        self.until(&page, |run| {
+            run.leaves.borrow().len() > leaves || run.refusal.is_some()
+        });
+        let handed = self.leaves.borrow()[leaves..].to_vec();
+        let missing = (handed != [LEFT_FROM_POPUP]).then(|| {
+            format!("the app was handed {handed:?}; a popup's duck link goes to the app as {LEFT_FROM_POPUP:?}")
+        });
+        let verdict = Verdict {
+            case: "popup-leaves",
+            title: self.state(&page).title,
+            reached: Vec::new(),
+            missing,
+        };
+        verdict.say();
+        self.close(window.into());
+        verdict
+    }
+
+    fn clipboard(&mut self, port: u16) -> Verdict {
+        println!("live clipboard: opens");
+        put_on_pasteboard("j988-before");
+        let (window, page) = self.open(&format!("http://127.0.0.1:{port}/clipboard"));
+        self.visual = Some(VisualTestContext::from_window(window.into(), &self.cx));
+        self.refusal = None;
+        self.until(&page, |run| run.state(&page).title == "ready");
+        if let Some(visual) = self.visual.as_mut() {
+            visual.update(|window, cx| {
+                window.draw(cx).clear(cx);
+            });
+            visual.simulate_click(Point::default(), Modifiers::none());
+            visual.simulate_keystrokes("cmd-a cmd-c");
+        }
+        self.until(&page, |run| {
+            run.state(&page).title == "copied" || run.refusal.is_some()
+        });
+        self.until(&page, |run| pasteboard() == COPIED || run.refusal.is_some());
+        let copied = pasteboard();
+        println!("live clipboard: the pasteboard holds {copied:?} after cmd-c");
+        put_on_pasteboard(PASTED);
+        if let Some(visual) = self.visual.as_mut() {
+            visual.simulate_keystrokes("cmd-a cmd-v");
+        }
+        self.until(&page, |run| {
+            run.state(&page).title.starts_with("pasted:") || run.refusal.is_some()
+        });
+        let state = self.state(&page);
+        let pasted = state.title == format!("pasted:{PASTED}");
+        let missing = match (copied == COPIED, pasted) {
+            (true, true) => None,
+            _ => Some(format!(
+                "after cmd-c the pasteboard held {copied:?} (want {COPIED:?}); after cmd-v the page ended at {:?} (want \"pasted:{PASTED}\")",
+                state.title
+            )),
+        };
+        let verdict = Verdict {
+            case: "clipboard",
+            title: state.title,
+            reached: Vec::new(),
+            missing,
+        };
+        verdict.say();
+        self.close(window.into());
+        verdict
+    }
 }
 
 fn inner() -> i32 {
@@ -956,6 +1144,16 @@ fn inner() -> i32 {
     }
     if cfg!(target_os = "macos") && chosen("keys") {
         verdicts.push(run.keys());
+    }
+    let port = site();
+    if chosen("popup") {
+        verdicts.push(run.popup(port));
+    }
+    if chosen("popup-leaves") {
+        verdicts.push(run.popup_leaves(port));
+    }
+    if cfg!(target_os = "macos") && chosen("clipboard") {
+        verdicts.push(run.clipboard(port));
     }
     println!("live: every case");
     for verdict in &verdicts {

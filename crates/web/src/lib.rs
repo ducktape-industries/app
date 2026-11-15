@@ -182,6 +182,27 @@ pub fn loads(address: &str) -> bool {
     loadable(address) && (cfg!(feature = "cef") || !is_duck(address))
 }
 
+/// Where a page's ask for a new window goes.
+#[cfg(feature = "cef")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WindowAsked {
+    /// A browser of its own, drawn over the page, its opener kept.
+    Opened,
+    /// Its address, to the page itself or to its owner as a new window.
+    Redirected,
+}
+
+#[cfg(feature = "cef")]
+fn window_asked(fenced: bool, popup: bool, gestured: bool, address: &str) -> WindowAsked {
+    let blank = address.is_empty() || address == "about:blank";
+    let web = blank || (loadable(address) && !scheme::ours(address));
+    let opened = !fenced && popup && gestured && web;
+    match opened {
+        true => WindowAsked::Opened,
+        false => WindowAsked::Redirected,
+    }
+}
+
 /// A CEF child process (zygote, renderer, GPU, utility: this binary started
 /// with `--type=...`): runs it and returns its exit code. `None` in the
 /// app's own process, which goes on to start the app.
@@ -553,7 +574,10 @@ mod native_tests {
 
 #[cfg(all(test, feature = "cef"))]
 mod tests {
-    use super::{color_scheme, dark, loadable, loads, next_due, origin, wants_turns};
+    use super::{
+        WindowAsked, color_scheme, dark, loadable, loads, next_due, origin, wants_turns,
+        window_asked,
+    };
 
     #[test]
     fn the_pump_turns_while_a_browser_is_made_shown_or_closed() {
@@ -563,6 +587,47 @@ mod tests {
         assert!(!wants_turns(true, true, false, false, true));
         assert!(!wants_turns(true, true, true, true, false));
         assert!(!wants_turns(false, false, false, false, false));
+    }
+
+    #[test]
+    fn a_web_pages_pressed_popup_opens_a_window_of_its_own() {
+        let sign_in = "https://accounts.google.com/o/oauth2/v2/auth";
+        assert_eq!(
+            window_asked(false, true, true, sign_in),
+            WindowAsked::Opened
+        );
+        assert_eq!(
+            window_asked(false, true, true, "about:blank"),
+            WindowAsked::Opened
+        );
+        assert_eq!(window_asked(false, true, true, ""), WindowAsked::Opened);
+    }
+
+    #[test]
+    fn a_tab_an_unpressed_popup_a_duck_pages_popup_or_a_duck_address_is_redirected() {
+        let site = "https://example.com/";
+        assert_eq!(
+            window_asked(false, false, true, site),
+            WindowAsked::Redirected
+        );
+        assert_eq!(
+            window_asked(false, true, false, site),
+            WindowAsked::Redirected
+        );
+        assert_eq!(
+            window_asked(true, true, true, site),
+            WindowAsked::Redirected
+        );
+        let duck = "duck://duckpond-725bcad1/files/shared/a.html";
+        assert_eq!(
+            window_asked(false, true, true, duck),
+            WindowAsked::Redirected
+        );
+        let file = "file:///etc/passwd";
+        assert_eq!(
+            window_asked(false, true, true, file),
+            WindowAsked::Redirected
+        );
     }
 
     #[test]

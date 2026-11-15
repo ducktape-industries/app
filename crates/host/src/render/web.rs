@@ -257,7 +257,9 @@ impl ViewTree {
             let path = self.authored_path.clone();
             let piece = open(address, on_state, follows, self.perf_key, path, window, cx);
             let hidden = self.webs.out_of_sight();
-            piece.page.update(cx, |page, _| page.set_hidden(hidden));
+            piece
+                .page
+                .update(cx, |page, cx| page.set_hidden(hidden, cx));
             self.webs.pages.insert(key.clone(), piece);
         }
         let piece = self.webs.pages.get_mut(&key).expect("made above");
@@ -292,7 +294,7 @@ impl ViewTree {
         let hidden = self.webs.out_of_sight();
         for piece in self.webs.pages.values() {
             piece.page.update(cx, |page, cx| {
-                page.set_hidden(hidden);
+                page.set_hidden(hidden, cx);
                 // shown again: drawn again, so a page the OS draws is placed again, cached
                 // ancestors and all
                 if !hidden {

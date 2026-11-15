@@ -110,25 +110,9 @@ pub(crate) fn hide(host: &BrowserHost, hidden: bool) {
 /// browser arrives in `on_after_created`. A fresh request context is not
 /// initialized yet, which the synchronous call refuses.
 pub(crate) fn create(shared: &Rc<Shared>, url: &str, context: Option<RequestContext>) -> bool {
-    let window_info = WindowInfo {
-        windowless_rendering_enabled: 1,
-        shared_texture_enabled: crate::frame::accelerated() as c_int,
-        ..Default::default()
-    };
-    let settings = BrowserSettings {
-        windowless_frame_rate: 60,
-        background_color: 0xFFFF_FFFF,
-        ..Default::default()
-    };
-    let mut client = PageClient::new(
-        PageRender::new(shared.clone()),
-        PageDisplay::new(shared.clone()),
-        PageLife::new(shared.clone()),
-        PageFocus::new(shared.clone()),
-        PageLoad::new(shared.clone()),
-        PageRequest::new(shared.clone()),
-        shared.clone(),
-    );
+    let window_info = windowless(crate::frame::accelerated());
+    let settings = browser_settings();
+    let mut client = page_client(shared);
     let mut context = context;
     let mut extra_info = crate::socket::extra_info(&shared.serves.borrow());
     browser_host_create_browser(
@@ -139,6 +123,39 @@ pub(crate) fn create(shared: &Rc<Shared>, url: &str, context: Option<RequestCont
         extra_info.as_mut(),
         context.as_mut(),
     ) == 1
+}
+
+fn windowless(shared_texture: bool) -> WindowInfo {
+    WindowInfo {
+        windowless_rendering_enabled: 1,
+        shared_texture_enabled: shared_texture as c_int,
+        ..Default::default()
+    }
+}
+
+fn browser_settings() -> BrowserSettings {
+    BrowserSettings {
+        windowless_frame_rate: 60,
+        background_color: 0xFFFF_FFFF,
+        ..Default::default()
+    }
+}
+
+fn page_client(shared: &Rc<Shared>) -> Client {
+    PageClient::new(
+        PageRender::new(shared.clone()),
+        PageDisplay::new(shared.clone()),
+        PageLife::new(shared.clone()),
+        PageFocus::new(shared.clone()),
+        PageLoad::new(shared.clone()),
+        PageRequest::new(shared.clone()),
+        shared.clone(),
+    )
+}
+
+fn asked_size(features: &PopupFeatures) -> Option<(i32, i32)> {
+    let sized = features.width_set != 0 && features.height_set != 0;
+    sized.then_some((features.width, features.height))
 }
 
 pub(crate) fn compose(host: &BrowserHost, text: &str, selected: std::ops::Range<usize>) {
@@ -224,6 +241,8 @@ wrap_app! {
         ) {
             let Some(line) = command_line else { return };
             line.append_switch(Some(&"noerrdialogs".into()));
+            #[cfg(target_os = "linux")]
+            ozone(line, std::env::var_os("DISPLAY").is_some());
         }
 
         fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
@@ -239,6 +258,14 @@ wrap_app! {
                 crate::scheme::register(registrar);
             }
         }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn ozone(line: &mut CommandLine, display: bool) {
+    let platform: CefString = "ozone-platform".into();
+    if let (true, 0) = (display, line.has_switch(Some(&platform))) {
+        line.append_switch_with_value(Some(&platform), Some(&"x11".into()));
     }
 }
 
@@ -506,7 +533,6 @@ wrap_life_span_handler! {
     }
 
     impl LifeSpanHandler {
-        // no popup windows: the address opens in the page itself
         #[allow(clippy::too_many_arguments)]
         fn on_before_popup(
             &self,
@@ -515,17 +541,29 @@ wrap_life_span_handler! {
             _popup_id: c_int,
             target_url: Option<&CefString>,
             _target_frame_name: Option<&CefString>,
-            _target_disposition: WindowOpenDisposition,
+            target_disposition: WindowOpenDisposition,
             user_gesture: c_int,
-            _popup_features: Option<&PopupFeatures>,
-            _window_info: Option<&mut WindowInfo>,
-            _client: Option<&mut Option<Client>>,
-            _settings: Option<&mut BrowserSettings>,
+            popup_features: Option<&PopupFeatures>,
+            window_info: Option<&mut WindowInfo>,
+            client: Option<&mut Option<Client>>,
+            settings: Option<&mut BrowserSettings>,
             _extra_info: Option<&mut Option<DictionaryValue>>,
             _no_javascript_access: Option<&mut c_int>,
         ) -> c_int {
-            redirect(&self.shared, target_url, user_gesture);
-            1
+            let address = target_url.map(CefString::to_string).unwrap_or_default();
+            let popup = target_disposition == WindowOpenDisposition::NEW_POPUP;
+            let asked = crate::window_asked(self.shared.fenced, popup, user_gesture != 0, &address);
+            let (crate::WindowAsked::Opened, Some(window_info), Some(client), Some(settings)) =
+                (asked, window_info, client, settings)
+            else {
+                redirect(&self.shared, target_url, user_gesture);
+                return 1;
+            };
+            let opened = self.shared.open_window(address, popup_features.and_then(asked_size));
+            *window_info = windowless(false);
+            *client = Some(page_client(&opened));
+            *settings = browser_settings();
+            0
         }
 
         fn on_after_created(&self, browser: Option<&mut Browser>) {

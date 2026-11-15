@@ -10,7 +10,9 @@ takes back, forward, reload, stop, find, zoom and print. Nothing here knows of v
   the app starts.
 - CEF starts on the first page, not at app start. On Linux it runs in its setuid sandbox when
   `chrome-sandbox` beside the binary is root's and setuid, and without one otherwise: releases
-  ship no helper. macOS: CEF's framework sits beside the binary (`build.rs` links it there) or in
+  ship no helper. Where an X display exists (`DISPLAY`, XWayland on a Wayland desktop) Chromium
+  runs on X11 Ozone, whose clipboard is the desktop's: a windowless browser on Wayland Ozone
+  never gets the input serial a Wayland selection needs. macOS: CEF's framework sits beside the binary (`build.rs` links it there) or in
   the bundle's `Frameworks/` beside its helper apps, the app loads it before any CEF call
   (`mac.rs`), and each child enters its seatbelt sandbox first. CEF's signal handlers are off: a
   SIGTERM is the app's to handle.
@@ -19,9 +21,14 @@ takes back, forward, reload, stop, find, zoom and print. Nothing here knows of v
   thread once that delay falls due and sleeps otherwise, so every CEF callback runs on gpui's
   thread. Callbacks only write into a page's `page::Shared`; the pump hands the page its frame,
   its state and its browser after the work returns.
-- Every page loads only what `loadable` allows, its own navigations included; a popup opens in
-  its page, or goes to the owner as a `NewWindow` when the owner takes them and a press or key
-  asked for it.
+- Every page loads only what `loadable` allows, its own navigations included. A web page's popup
+  (`window.open` with window features, on a press or key) is a browser of its own in a pane over
+  the page, in its profile, its `window.opener` kept, until it closes itself or Close is
+  pressed: a site's sign-in popup hands its answer back to the page. What the popup leaves for
+  and the new windows pressed in it are the page's: told to the owner as the page's own, or a
+  new window opened in the popup when the owner takes none. Any other new window
+  opens in its page, or goes to the owner as a `NewWindow` when the owner takes them and a
+  press or key asked for it.
 - What a page asks permission for (camera, microphone, screen, location, notifications and the
   rest) is asked of the person in a bar over the page, and their answer is kept for the site in
   the profile's `site-permissions.json` (`asks.rs`), one set for every page of the profile: a
