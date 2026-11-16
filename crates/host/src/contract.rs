@@ -191,6 +191,9 @@ pub trait LocalNode: Send + Sync {
     fn fetch(&self) -> rt::Fut<'static, Result<PathBuf, String>>;
     /// `ducktape service install` run once by the binary at `binary`: what it printed.
     fn install(&self, binary: PathBuf) -> rt::Fut<'static, Result<Installed, String>>;
+    /// The founder's halo beside this node, owned by `owner`: the release's `halo` joined through
+    /// the node and run as a service of its own, answered once the network lists it.
+    fn halo(&self, owner: u64) -> rt::Fut<'static, Result<(), String>>;
 }
 
 /// What `ducktape service install` printed.
@@ -200,6 +203,8 @@ pub struct Installed {
     pub address: String,
     /// The code it waits under; `None` once a network is founded or joined there.
     pub setup_code: Option<String>,
+    /// The workspace it installed; `None` from a node older than this app.
+    pub workspace: Option<PathBuf>,
 }
 
 impl Installed {
@@ -214,6 +219,7 @@ impl Installed {
         Ok(Installed {
             address: address.to_owned(),
             setup_code: value["setup_code"].as_str().map(str::to_owned),
+            workspace: value["workspace"].as_str().map(PathBuf::from),
         })
     }
 }

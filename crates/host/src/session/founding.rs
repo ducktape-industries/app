@@ -1005,6 +1005,10 @@ impl Founding {
         let halo = self.state.halo_key.clone();
         let read = self.state.read.clone();
         let setup = self.setup();
+        let installing = (work == Work::Compute && self.state.local)
+            .then(|| crate::contract::os().local_node())
+            .flatten()
+            .map(|local| local.halo(founder));
         let provider = match work {
             Work::Account => return,
             Work::Vote | Work::Compute | Work::Model => None,
@@ -1026,6 +1030,9 @@ impl Founding {
             match (work, provider) {
                 (Work::Vote, _) => founding::vote(&client, &network, founder, &node).await,
                 (Work::Compute, _) => {
+                    if let Some(installing) = installing {
+                        installing.await?;
+                    }
                     founding::place(&client, &network, &halo, COMPUTE, None).await?;
                     founding::offer_compute(&client, &network, &halo, &read).await
                 }

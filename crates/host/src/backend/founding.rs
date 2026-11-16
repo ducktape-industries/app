@@ -211,16 +211,21 @@ pub async fn place(
     folder: Option<String>,
 ) -> Result<(), String> {
     let signer = seated_signer(network).map_err(|refusal| refusal.message)?;
-    let listed = halo_asked(
-        client,
-        network,
-        &signer,
-        halo::Query::Node { key: node.to_vec() },
-    );
-    if !matches!(listed.await?, halo::Reply::Node(Some(_))) {
-        return Err(
-            "This node has not listed itself on the network yet. Try again once it has.".to_owned(),
-        );
+    let asked = halo::Query::Node { key: node.to_vec() };
+    let halo::Reply::Node(Some(listed)) = halo_asked(client, network, &signer, asked).await? else {
+        return Err("This node is not listed on the network.".to_owned());
+    };
+    if listed.owner.is_none() {
+        let target = client
+            .bound(abi::role::HALO)
+            .await
+            .map_err(|error| error.to_string())?;
+        let claim = halo::Op::Claim {
+            node: node.to_vec(),
+        };
+        submitted(client, network, &target, abi::encode(&claim))
+            .await
+            .map_err(|refusal| refusal.sentence)?;
     }
     let asked = halo::Query::Code {
         program: program.to_owned(),

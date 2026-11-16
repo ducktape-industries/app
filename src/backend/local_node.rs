@@ -1,6 +1,7 @@
 //! The node this computer runs for a person founding a network here: the latest ducktape release
 //! for this platform, fetched from dl.ducktape.industries and checked against the sha256 its
-//! release.json publishes, then registered once by its own `ducktape service install`.
+//! release.json publishes, then registered once by its own `ducktape service install`; and beside
+//! it the founder's halo, the release's `halo` joined through it and run as a service of its own.
 use std::path::{Path, PathBuf};
 
 use ducktape_host::contract::{Installed, LocalNode};
@@ -8,6 +9,11 @@ use sha2::Digest as _;
 
 const RELEASE: &str = "https://dl.ducktape.industries/ducktape/release.json";
 const INSTALLED: i32 = 0;
+const NODES: &str = "binaries";
+const HALOS: &str = "halo";
+const LISTED: &str = "/v1/listed";
+const ANOTHER_VERSION: &str =
+    "This node and the app are different versions. Update the node, then try again.";
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 const PLATFORM: Option<&str> = Some("macos-aarch64");
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
@@ -46,22 +52,90 @@ impl LocalNode for Released {
     fn install(&self, binary: PathBuf) -> rt::Fut<'static, Result<Installed, String>> {
         Box::pin(async move { installed(&binary, &home()?).await })
     }
+
+    fn halo(&self, owner: u64) -> rt::Fut<'static, Result<(), String>> {
+        let platform = self.platform;
+        Box::pin(async move { listed(RELEASE, platform, &home()?, owner).await })
+    }
 }
 
 async fn current(release: &str, platform: &str, home: &Path) -> Result<PathBuf, String> {
     let path = installed_at(home);
     let client = reqwest::Client::new();
     let release = fetched(&client, release).await?;
-    let (url, sha256) = published(&release, platform)?;
-    let reading = path.clone();
+    let (url, sha256) = published(&release, NODES, platform)?;
+    placed(&client, &url, &sha256, &path, &["service", "stop"], home).await?;
+    Ok(path)
+}
+
+async fn listed(release: &str, platform: &str, home: &Path, owner: u64) -> Result<(), String> {
+    let node = installed(&installed_at(home), home).await?;
+    let workspace = node.workspace.ok_or(ANOTHER_VERSION)?.join("halo");
+    let workspace = workspace.display().to_string();
+    let client = reqwest::Client::new();
+    let release = fetched(&client, release).await?;
+    let (url, sha256) = published(&release, HALOS, platform)?;
+    let path = halo_at(home);
+    let stop = ["--workspace", workspace.as_str(), "service", "stop"];
+    placed(&client, &url, &sha256, &path, &stop, home).await?;
+    let owner = owner.to_string();
+    let install = [
+        "--workspace",
+        workspace.as_str(),
+        "--join",
+        node.address.as_str(),
+        "--owner",
+        owner.as_str(),
+        "service",
+        "install",
+    ];
+    let output = ran(&path, &install, home).await?;
+    if !output.status.success() {
+        return Err(said(&output));
+    }
+    let address = halo_address(&String::from_utf8_lossy(&output.stdout))?;
+    let url = format!("{address}{LISTED}");
+    let answer = client
+        .get(&url)
+        .send()
+        .await
+        .map_err(|error| format!("the halo stopped before it was listed: {error}"))?;
+    if answer.status().is_success() {
+        return Ok(());
+    }
+    Err(answer
+        .text()
+        .await
+        .unwrap_or_else(|error| format!("{url}: {error}")))
+}
+
+fn halo_address(printed: &str) -> Result<String, String> {
+    let refused = |why: String| format!("halo service install printed {}: {why}", printed.trim());
+    let value: serde_json::Value =
+        serde_json::from_str(printed.trim()).map_err(|error| refused(error.to_string()))?;
+    let address = value["address"].as_str();
+    let address = address.ok_or_else(|| refused("no address".to_owned()))?;
+    Ok(address.to_owned())
+}
+
+async fn placed(
+    client: &reqwest::Client,
+    url: &str,
+    sha256: &str,
+    path: &Path,
+    stop: &[&str],
+    home: &Path,
+) -> Result<(), String> {
+    let named = path.display().to_string();
+    let reading = path.to_path_buf();
     let held = rt::task::blocking(move || sha256_of(&reading))
         .await
-        .map_err(|_| "reading the installed ducktape did not finish".to_owned())??;
-    let held_is_the_release = held.as_deref() == Some(sha256.as_str());
+        .map_err(|_| format!("reading {named} did not finish"))??;
+    let held_is_the_release = held.as_deref() == Some(sha256);
     if held_is_the_release {
-        return Ok(path);
+        return Ok(());
     }
-    let binary = fetched(&client, &url).await?;
+    let binary = fetched(client, url).await?;
     let fetched_sha256 = hex_of(&sha2::Sha256::digest(&binary));
     let checked = fetched_sha256 == sha256;
     if !checked {
@@ -73,18 +147,18 @@ async fn current(release: &str, platform: &str, home: &Path) -> Result<PathBuf, 
     let writing = part.clone();
     rt::task::blocking(move || written(&binary, &writing))
         .await
-        .map_err(|_| "writing ducktape did not finish".to_owned())??;
-    let stopped = ran(&part, &["service", "stop"], home).await?;
+        .map_err(|_| format!("writing {named} did not finish"))??;
+    let stopped = ran(&part, stop, home).await?;
     if !stopped.status.success() {
         return Err(said(&stopped));
     }
-    let (from, to) = (part, path.clone());
+    let (from, to) = (part, path.to_path_buf());
     rt::task::blocking(move || {
         std::fs::rename(&from, &to).map_err(|error| format!("{}: {error}", to.display()))
     })
     .await
-    .map_err(|_| "placing ducktape did not finish".to_owned())??;
-    Ok(path)
+    .map_err(|_| format!("placing {named} did not finish"))??;
+    Ok(())
 }
 
 async fn installed(binary: &Path, home: &Path) -> Result<Installed, String> {
@@ -95,13 +169,10 @@ async fn installed(binary: &Path, home: &Path) -> Result<Installed, String> {
     }
 }
 
-async fn ran(
-    binary: &Path,
-    verb: &[&'static str],
-    home: &Path,
-) -> Result<std::process::Output, String> {
-    let named = format!("ducktape {}", verb.join(" "));
-    let (binary, verb, home) = (binary.to_path_buf(), verb.to_vec(), home.to_path_buf());
+async fn ran(binary: &Path, verb: &[&str], home: &Path) -> Result<std::process::Output, String> {
+    let named = format!("{} {}", binary.display(), verb.join(" "));
+    let verb: Vec<String> = verb.iter().map(|word| (*word).to_owned()).collect();
+    let (binary, home) = (binary.to_path_buf(), home.to_path_buf());
     let running = rt::task::blocking(move || {
         std::process::Command::new(&binary)
             .args(&verb)
@@ -132,14 +203,14 @@ async fn fetched(client: &reqwest::Client, url: &str) -> Result<Vec<u8>, String>
     Ok(body.to_vec())
 }
 
-fn published(release: &[u8], platform: &str) -> Result<(String, String), String> {
+fn published(release: &[u8], kind: &str, platform: &str) -> Result<(String, String), String> {
     let release: serde_json::Value =
         serde_json::from_slice(release).map_err(|error| format!("{RELEASE}: {error}"))?;
-    let binary = &release["binaries"][platform];
+    let binary = &release[kind][platform];
     let url = binary["url"].as_str();
     let sha256 = binary["sha256"].as_str();
     let (Some(url), Some(sha256)) = (url, sha256) else {
-        return Err(format!("{RELEASE} publishes no ducktape for {platform}"));
+        return Err(format!("{RELEASE} publishes no {kind} for {platform}"));
     };
     Ok((url.to_owned(), sha256.to_owned()))
 }
@@ -152,6 +223,10 @@ fn home() -> Result<PathBuf, String> {
 
 fn installed_at(home: &Path) -> PathBuf {
     home.join(".local").join("bin").join("ducktape")
+}
+
+fn halo_at(home: &Path) -> PathBuf {
+    home.join(".local").join("bin").join("halo")
 }
 
 fn sha256_of(path: &Path) -> Result<Option<String>, String> {
@@ -187,7 +262,7 @@ fn written(binary: &[u8], part: &Path) -> Result<(), String> {
 mod tests {
     use super::*;
     use commonware_cryptography::{Signer as _, ed25519};
-    use ducktape_host::backend::founding;
+    use ducktape_host::backend::{self, founding};
     use noded_client::wire::{Found, SetupAnswer, SetupAsk};
 
     const NIGHTLY: &str = "https://dl.ducktape.industries/ducktape/nightly/release.json";
@@ -195,10 +270,10 @@ mod tests {
     #[test]
     fn the_release_names_each_platforms_binary_and_its_sha256() {
         let release = br#"{"commit": "c", "binaries": {"macos-aarch64": {"url": "https://dl.ducktape.industries/ducktape/ducktape-macos-aarch64", "sha256": "ab12", "size": 3}}}"#;
-        let named = published(release, "macos-aarch64").unwrap();
+        let named = published(release, NODES, "macos-aarch64").unwrap();
         let url = "https://dl.ducktape.industries/ducktape/ducktape-macos-aarch64";
         assert_eq!(named, (url.to_owned(), "ab12".to_owned()));
-        let missing = published(release, "linux-x86_64").unwrap_err();
+        let missing = published(release, NODES, "linux-x86_64").unwrap_err();
         assert!(missing.contains("linux-x86_64"), "{missing}");
     }
 
@@ -215,7 +290,7 @@ mod tests {
 
     #[test]
     #[ignore = "installs the nightly node under a home of its own and founds a network on it, which binds the UDP the pods sandbox refuses: integration.toml runs it on a Mac"]
-    fn the_nightly_node_replaces_another_answers_the_apps_setup_and_founds() {
+    fn the_nightly_node_replaces_another_founds_and_onboards_through_agent_routes() {
         let elsewhere = std::env::var_os("DUCKTAPE_HOME").is_some();
         assert!(
             !elsewhere,
@@ -232,8 +307,21 @@ mod tests {
             .env("HOME", home.path())
             .output()
             .unwrap();
+        let halo = home.path().join(".ducktape").join("halo");
+        let halo_uninstalled = std::process::Command::new(halo_at(home.path()))
+            .arg("--workspace")
+            .arg(&halo)
+            .args(["service", "uninstall"])
+            .env("HOME", home.path())
+            .output();
         rehearsed.unwrap();
         assert!(uninstalled.status.success(), "{}", said(&uninstalled));
+        let halo_uninstalled = halo_uninstalled.unwrap();
+        assert!(
+            halo_uninstalled.status.success(),
+            "{}",
+            said(&halo_uninstalled)
+        );
     }
 
     async fn rehearsed(platform: &'static str, home: PathBuf) -> Result<(), String> {
@@ -256,7 +344,10 @@ mod tests {
             other => return Err(format!("Catalog answered {other:?}")),
         };
         founding::onboarding(&endpoint, &code).await?;
-        let founded = catalog.into_iter().filter(|offered| offered.founded);
+        let picked = catalog
+            .into_iter()
+            .filter(|offered| offered.founded || offered.id == "compute")
+            .map(|offered| offered.id);
         let founder = ed25519::PrivateKey::from_seed(41);
         let since_epoch = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -269,11 +360,51 @@ mod tests {
                 .first()
                 .cloned()
                 .ok_or("the node names no halo address")?,
-            picked: founded.map(|offered| offered.id).collect(),
+            picked: picked.collect(),
         };
-        match founding::set_up(&endpoint, &code, &SetupAsk::Found(found)).await? {
-            SetupAnswer::Founded { .. } => Ok(()),
-            other => Err(format!("Found answered {other:?}")),
+        let founded = founding::set_up(&endpoint, &code, &SetupAsk::Found(found)).await?;
+        let SetupAnswer::Founded { node, halo, read } = founded else {
+            return Err(format!("Found answered {founded:?}"));
+        };
+        let founded = Founded {
+            node: &node,
+            halo: &halo,
+            read: &read,
+        };
+        onboarded(&endpoint, "rehearsal", founder, founded, platform, &home).await
+    }
+
+    struct Founded<'a> {
+        node: &'a [u8],
+        halo: &'a [u8],
+        read: &'a [String],
+    }
+
+    async fn onboarded(
+        endpoint: &str,
+        network: &str,
+        founder: ed25519::PrivateKey,
+        founded: Founded<'_>,
+        platform: &str,
+        home: &Path,
+    ) -> Result<(), String> {
+        let Founded { node, halo, read } = founded;
+        backend::seat_key(network, std::sync::Arc::new(founder)).await;
+        let client = backend::rpc_client(endpoint);
+        client
+            .answering(None)
+            .await
+            .map_err(|error| error.to_string())?;
+        let (account, _) =
+            backend::identity::create_plain_account(&client, network, "founder").await?;
+        founding::vote(&client, network, account, node).await?;
+        listed(NIGHTLY, platform, home, account).await?;
+        founding::place(&client, network, halo, "compute", None).await?;
+        founding::offer_compute(&client, network, halo, read).await?;
+        founding::place(&client, network, halo, "model", None).await?;
+        for (provider, _) in ducktape_host::session::OFFERED {
+            founding::route(&client, network, provider).await?;
         }
+        Ok(())
     }
 }
