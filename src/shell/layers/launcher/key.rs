@@ -80,11 +80,12 @@ impl LauncherLayer {
             )
             .into_any_element()
         });
-        let busy = account.busy || account.seating;
+        let busy = account.busy;
+        let no_key_seated = account.signer_key.is_empty();
         let primary = match (account.key_exists || account.locked, failed) {
             (true, _) => Some("Unlock"),
             (false, true) => Some("Try again"),
-            (false, false) => None,
+            (false, false) => no_key_seated.then_some("Unlock"),
         }
         .map(|text| {
             buttons([ink::button(

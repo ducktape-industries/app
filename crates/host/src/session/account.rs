@@ -104,6 +104,7 @@ pub struct Account {
     approve_code: String,
     approve_found: Option<noded_client::join::Request>,
     seating: Option<Task<()>>,
+    seat: Option<Task<()>>,
     call: Option<Task<()>>,
     link: Option<Task<()>>,
     passkey: Option<Task<()>>,
@@ -130,6 +131,7 @@ impl Account {
             approve_code: String::new(),
             approve_found: None,
             seating: None,
+            seat: None,
             call: None,
             link: None,
             passkey: None,
@@ -253,7 +255,29 @@ impl Account {
         self.keyring = keyring.dir;
         self.client = client;
         self.network = network;
+        if self.seat.is_none() {
+            self.follow_seat(backend::seat_moves(), cx);
+        }
         left
+    }
+
+    fn follow_seat(&mut self, moves: async_channel::Receiver<()>, cx: &mut Context<Self>) {
+        let next = moves.clone();
+        let moved = async move { next.recv().await.is_ok() };
+        self.seat = Some(spawn_on_runtime(cx, moved, |this, open, cx| {
+            if open {
+                this.seat_moved(cx);
+                this.follow_seat(moves, cx);
+            }
+        }));
+    }
+
+    fn seat_moved(&mut self, cx: &mut Context<Self>) {
+        let shown = !self.state.signer_key.is_empty();
+        let unseated = self.guest.is_none() && shown && !backend::seated(&self.network);
+        if unseated {
+            self.put_away(cx);
+        }
     }
 
     /// Everything that belonged to the network being left: its seated key
@@ -269,6 +293,7 @@ impl Account {
     pub fn leave_network(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
         self.seating = None;
+        self.seat = None;
         self.call = None;
         self.link = None;
         self.passkey = None;
@@ -421,6 +446,11 @@ impl Account {
     /// as its row was picked: `layers::Chrome`.)
     pub fn lock(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
+        self.put_away(cx);
+        spawn_on_runtime(cx, backend::lock_signer(), |_, _, _| {}).detach();
+    }
+
+    fn put_away(&mut self, cx: &mut Context<Self>) {
         self.edit(
             |state| {
                 state.locked = true;
@@ -432,7 +462,6 @@ impl Account {
         );
         self.show(self.entry_screen(), cx);
         cx.emit(AccountEvent::Toast("Locked".into()));
-        spawn_on_runtime(cx, backend::lock_signer(), |_, _, _| {}).detach();
     }
 
     /// Reading opens the desk, unless the key is seated already and the

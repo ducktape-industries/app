@@ -170,3 +170,33 @@ fn the_code_a_new_device_waits_under_copies(cx: &mut TestAppContext) {
     let copied = cx.read_from_clipboard().and_then(|item| item.text());
     assert_eq!(copied.as_deref(), Some("ABCD-EFGH"));
 }
+
+#[gpui_kit::test]
+fn an_open_that_never_answers_still_offers_unlock(cx: &mut TestAppContext) {
+    use crate::shell::entities::Screen;
+    use crate::shell::layers::tests::Seed;
+    let _seat = crate::backend::seat_serial();
+    cx.executor().allow_parking();
+    let hung = [
+        (Screen::Desk, "key-opening"),
+        (Screen::Unlock { awaiting: false }, "sign-in"),
+    ];
+    for (screen, within) in hung {
+        let mut seed = Seed::boot();
+        seed.screen = screen;
+        seed.account.presumed_signed_in = true;
+        seed.account.seating = true;
+        let (view, mut native) = open(seed, cx);
+        let app = entities(&view, &mut native);
+        app.account.update(&mut native, |account, _| {
+            account.seed_network("", "testkit", "hung-testkit")
+        });
+        native.update(|window, cx| press(within, "unlock", window, cx));
+        native.run_until_parked();
+        let key = native.update(|_, cx| app.account.read(cx).get().signer_key.clone());
+        assert!(
+            !key.is_empty(),
+            "{screen:?}: Unlock waited on the open that never answers"
+        );
+    }
+}

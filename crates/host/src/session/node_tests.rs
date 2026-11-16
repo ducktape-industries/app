@@ -699,6 +699,43 @@ fn a_session_dropped_from_a_network_leaves_the_seat_another_session_holds(cx: &m
     assert!(!crate::backend::seated("testkit"));
 }
 
+#[gpui_kit::test]
+fn a_lock_in_another_session_puts_this_key_away_and_unlock_opens_it_again(cx: &mut TestAppContext) {
+    let _seat = crate::backend::seat_serial();
+    cx.executor().allow_parking();
+    const SAVED: &str = "http://127.0.0.1:43";
+    saved(SAVED, true, [0; 32]);
+    let on_saved = |cx: &mut TestAppContext| {
+        let session = cx.update(session);
+        let (source, _) = source(|_| Ok(status(7)));
+        session.update(cx, |session, cx| {
+            session.connect_through(SAVED.into(), source, cx)
+        });
+        session
+    };
+    let staying = on_saved(cx);
+    let locking = on_saved(cx);
+    cx.run_until_parked();
+    let (_, account, _) = staying.read_with(cx, |session, _| session.parts());
+    let key = |cx: &mut TestAppContext| {
+        account.read_with(cx, |account, _| account.get().signer_key.clone())
+    };
+    assert!(!key(cx).is_empty());
+    let (_, other, _) = locking.read_with(cx, |session, _| session.parts());
+    other.update(cx, |account, cx| account.lock(cx));
+    cx.run_until_parked();
+    assert!(!crate::backend::seated("testkit"));
+    assert!(
+        key(cx).is_empty(),
+        "the lock left this session showing a key it cannot sign with"
+    );
+    assert_eq!(screen(&staying, cx), Screen::Unlock { awaiting: false });
+    assert!(account.update(cx, |account, cx| account.unlock(cx)));
+    cx.run_until_parked();
+    assert!(!key(cx).is_empty(), "Unlock did not open the key again");
+    assert!(crate::backend::seated("testkit"));
+}
+
 thread_local! {
     static WATCHED: RefCell<Vec<(String, tokio::sync::mpsc::Sender<()>)>> =
         const { RefCell::new(Vec::new()) };

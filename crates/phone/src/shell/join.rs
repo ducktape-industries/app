@@ -1216,16 +1216,22 @@ pub(super) mod tests {
         until(cx, |cx| {
             shared.screen.read_with(cx, |s, _| *s.get()) == Screen::Unlock { awaiting: true }
         });
+        let key = shared
+            .account
+            .read_with(cx, |account, _| account.get().signer_key.clone());
         cx.update(|_, cx| {
             cx.background_spawn(ducktape_host::backend::lock_signer())
                 .detach()
         });
-        let key = shared
-            .account
-            .read_with(cx, |account, _| account.get().signer_key.clone());
-        shared
-            .account
-            .update(cx, |account, cx| account.resolved(ORIGIN, &key, None, cx));
+        until(cx, |cx| {
+            shared
+                .account
+                .read_with(cx, |account, _| account.get().signer_key.is_empty())
+        });
+        shared.account.update(cx, |account, cx| {
+            account.unlocked(key.clone(), cx);
+            account.resolved(ORIGIN, &key, None, cx)
+        });
         cx.run_until_parked();
         (join, shared, cx)
     }

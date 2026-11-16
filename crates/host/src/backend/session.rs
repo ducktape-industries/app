@@ -19,6 +19,29 @@ struct Signer {
 
 static SIGNERS: std::sync::Mutex<BTreeMap<String, Signer>> = std::sync::Mutex::new(BTreeMap::new());
 
+static MOVES: std::sync::Mutex<Vec<async_channel::Sender<()>>> = std::sync::Mutex::new(Vec::new());
+
+fn moves() -> std::sync::MutexGuard<'static, Vec<async_channel::Sender<()>>> {
+    MOVES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+pub fn seat_moves() -> async_channel::Receiver<()> {
+    let (sender, receiver) = async_channel::bounded(1);
+    moves().push(sender);
+    receiver
+}
+
+fn moved() {
+    moves().retain(|watcher| {
+        !matches!(
+            watcher.try_send(()),
+            Err(async_channel::TrySendError::Closed(()))
+        )
+    });
+}
+
 fn seats() -> std::sync::MutexGuard<'static, BTreeMap<String, Signer>> {
     SIGNERS
         .lock()
@@ -62,19 +85,26 @@ fn locked_seat() -> Error {
 
 pub async fn seat_key(network: &str, key: Arc<dyn noded_client::Signer>) -> String {
     let pubkey = hex_encode(&key.public_key());
-    let mut seats = seats();
-    let holders = seats
-        .remove(network)
-        .map(|seat| seat.holders)
-        .unwrap_or_default();
-    seats.insert(network.to_owned(), Signer { key, holders });
+    {
+        let mut seats = seats();
+        let holders = seats
+            .remove(network)
+            .map(|seat| seat.holders)
+            .unwrap_or_default();
+        seats.insert(network.to_owned(), Signer { key, holders });
+    }
+    moved();
     pubkey
 }
 
 pub async fn lock_signer() -> bool {
-    let mut seats = seats();
-    let held = !seats.is_empty();
-    seats.clear();
+    let held = {
+        let mut seats = seats();
+        let held = !seats.is_empty();
+        seats.clear();
+        held
+    };
+    moved();
     held
 }
 
@@ -94,7 +124,10 @@ pub fn unseat(network: &str, holder: u64) -> bool {
     if held_by_another {
         return false;
     }
-    seats.remove(network).is_some()
+    seats.remove(network);
+    drop(seats);
+    moved();
+    true
 }
 
 /// The seated key as the signer of a flow that waits between its

@@ -330,7 +330,7 @@ impl Render for WindowRoot {
                         })
                     });
                 let desk = match self.account.read(cx).get().desk_waits_on_key() {
-                    true => key_opening(&ink),
+                    true => key_opening(&ink, self.account.entity().clone()),
                     false => self.panes.clone().into_any_element(),
                 };
                 let console = div().id("console").size_full().flex().on_action(
@@ -378,15 +378,26 @@ impl Render for WindowRoot {
     }
 }
 
-fn key_opening(ink: &ink::Ink) -> gpui_kit::AnyElement {
+fn key_opening(ink: &ink::Ink, account: Entity<Account>) -> gpui_kit::AnyElement {
     use gpui_kit::InteractiveElement as _;
     div()
         .id("key-opening")
         .size_full()
         .flex()
+        .flex_col()
+        .gap(px(16.))
         .items_center()
         .justify_center()
         .text_color(ink.muted)
         .child("Opening this device's key…")
+        .child("If the system shows no prompt, Unlock asks again.")
+        .child(ink::button(
+            "unlock",
+            "Unlock",
+            ink::Kind::Primary,
+            move |cx| account.update(cx, |account, cx| account.sign_in(cx)),
+            false,
+            ink,
+        ))
         .into_any_element()
 }
