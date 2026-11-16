@@ -794,9 +794,9 @@ Connect ─► /v1/status ─► keyring::bind ─► device key ─► account?
      desktop's (`backend/auth_page.rs`) opens the auth page (`AUTH_PAGE`,
      override `DUCKTAPE_AUTH_PAGE`) in the system browser with the request
      in the URL fragment (and the touch's `step`, `1/2`); the result comes
-     back as a form POST to a one-shot loopback `Listener`, which sends the
-     browser on to the page's `#done` (the page lives in
-     `ducktape-industries/auth`). The browser's (`crates/web-shell/src/os/passkeys.rs`)
+     back as a form POST to a one-shot loopback `Listener`, which answers the
+     browser with its own Done (or That didn't finish) page (the auth page
+     lives in `ducktape-industries/auth`). The browser's (`crates/web-shell/src/os/passkeys.rs`)
      runs WebAuthn in the page on the auth page's RP ID where the browser
      takes related origins, else opens the auth page in a popup that answers
      by `postMessage`. The identity program assigns the account number; the

@@ -23,7 +23,7 @@ fn request_url(page: &str, touch: &Touch, callback: &str) -> String {
 
 async fn ceremony(touch: Touch) -> Result<Answer, String> {
     let page = auth_page();
-    let listener = Listener::bind(&page)
+    let listener = Listener::bind()
         .await
         .map_err(|error| format!("Couldn't listen for the browser: {error}"))?;
     open_browser(&request_url(&page, &touch, &listener.callback_url()))?;

@@ -15,18 +15,13 @@ use ducktape_host::backend::passkey::Answer;
 pub(super) struct Listener {
     listener: TcpListener,
     path: String,
-    page: String,
 }
 
 impl Listener {
-    pub(super) async fn bind(page: &str) -> std::io::Result<Listener> {
+    pub(super) async fn bind() -> std::io::Result<Listener> {
         let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
         let path = format!("/cb/{}", B64.encode(rand::random::<[u8; 32]>()));
-        Ok(Listener {
-            listener,
-            path,
-            page: page.to_owned(),
-        })
+        Ok(Listener { listener, path })
     }
 
     pub(super) fn callback_url(&self) -> String {
@@ -39,10 +34,7 @@ impl Listener {
     }
 
     pub(super) async fn wait(self) -> Result<Answer, String> {
-        let callback: Arc<Callback> = Arc::new(Callback {
-            path: self.path,
-            page: self.page,
-        });
+        let callback = Arc::new(Callback { path: self.path });
         let mut reading = tokio::task::JoinSet::new();
         loop {
             tokio::select! {
@@ -51,7 +43,11 @@ impl Listener {
                         .map_err(|error| format!("Lost the browser's connection: {error}"))?;
                     reading.spawn(callback.clone().answer(stream));
                 }
-                Some(Ok(Some(outcome))) = reading.join_next() => return outcome,
+                Some(joined) = reading.join_next() => {
+                    if let Ok(Some(outcome)) = joined {
+                        return outcome;
+                    }
+                }
             }
         }
     }
@@ -59,7 +55,35 @@ impl Listener {
 
 struct Callback {
     path: String,
-    page: String,
+}
+
+struct LastPage {
+    title: &'static str,
+    what: &'static str,
+}
+
+impl LastPage {
+    const DONE: LastPage = LastPage {
+        title: "Done",
+        what: "Go back to Ducktape. If there is another step, it shows you where.",
+    };
+    const FAILED: LastPage = LastPage {
+        title: "That didn't finish",
+        what: "Ducktape has the details. Go back to it to try again.",
+    };
+
+    fn html(&self) -> String {
+        let LastPage { title, what } = self;
+        format!(
+            "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\">\
+             <meta name=\"viewport\" content=\"width=device-width\">\
+             <meta name=\"color-scheme\" content=\"light dark\">\
+             <title>{title} · Ducktape</title>\
+             <body style=\"font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:15vh auto;padding:0 1.5rem\">\
+             <p style=\"opacity:.6;margin:0\">Passkey</p>\
+             <h1 style=\"margin:.25rem 0 1rem\">{title}</h1><p>{what}</p></body></html>"
+        )
+    }
 }
 
 impl Callback {
@@ -69,16 +93,15 @@ impl Callback {
             .then(|| form_field(&body, "result"))
             .flatten();
         let Some(result) = result else {
-            reply_without_body_and_close(&mut stream, "404 Not Found").await;
+            reply_and_close(&mut stream, "404 Not Found", "").await;
             return None;
         };
         let outcome = Answer::of_page(&result);
-        let screen = match outcome {
-            Ok(_) => "done",
-            Err(_) => "failed",
+        let last_page = match outcome {
+            Ok(_) => LastPage::DONE,
+            Err(_) => LastPage::FAILED,
         };
-        let back = format!("303 See Other\r\nLocation: {}#{screen}", self.page);
-        reply_without_body_and_close(&mut stream, &back).await;
+        reply_and_close(&mut stream, "200 OK", &last_page.html()).await;
         Some(outcome)
     }
 }
@@ -115,8 +138,12 @@ pub(super) async fn read_request(
     Ok((method, path, body))
 }
 
-async fn reply_without_body_and_close(stream: &mut TcpStream, head: &str) {
-    let reply = format!("HTTP/1.1 {head}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+async fn reply_and_close(stream: &mut TcpStream, status: &str, html: &str) {
+    let reply = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\n\
+         Connection: close\r\n\r\n{html}",
+        html.len()
+    );
     let _ = stream.write_all(reply.as_bytes()).await;
     let _ = stream.flush().await;
 }
@@ -164,10 +191,10 @@ mod tests {
 
     #[tokio::test]
     async fn the_listener_takes_one_post_on_its_path() {
-        let listener = Listener::bind("https://auth.example/").await.unwrap();
+        let listener = Listener::bind().await.unwrap();
         let callback = listener.callback_url();
         let waiting = tokio::spawn(listener.wait());
-        let http = no_redirects();
+        let http = reqwest::Client::new();
         let wrong = callback.rsplit_once('/').unwrap().0.to_owned() + "/nope";
         assert_eq!(
             http.post(&wrong).body("").send().await.unwrap().status(),
@@ -183,21 +210,33 @@ mod tests {
             .send()
             .await
             .unwrap();
-        assert_eq!(answer.status(), 303);
-        assert_eq!(answer.headers()["location"], "https://auth.example/#done");
+        assert_eq!(answer.status(), 200);
+        assert!(answer.text().await.unwrap().contains(">Done</h1>"));
         assert_eq!(waiting.await.unwrap(), Ok(Answer::Created(key)));
     }
 
-    fn no_redirects() -> reqwest::Client {
-        reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .unwrap()
+    #[tokio::test]
+    async fn a_failure_is_answered_with_the_page_that_says_so() {
+        let listener = Listener::bind().await.unwrap();
+        let callback = listener.callback_url();
+        let waiting = tokio::spawn(listener.wait());
+        let result = r#"{"op":"create","error":"NotAllowedError","message":"no"}"#;
+        let answer = reqwest::Client::new()
+            .post(&callback)
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(format!("result={}", url_encode(result)))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(answer.status(), 200);
+        let page = answer.text().await.unwrap();
+        assert!(page.contains(">That didn't finish</h1>"));
+        assert!(waiting.await.unwrap().is_err());
     }
 
     #[tokio::test]
     async fn a_stalled_local_client_does_not_hold_up_the_answer() {
-        let listener = Listener::bind("https://auth.example/").await.unwrap();
+        let listener = Listener::bind().await.unwrap();
         let callback = listener.callback_url();
         let port = callback
             .split(':')
@@ -212,20 +251,20 @@ mod tests {
             .unwrap();
         let key = testkit::passkey_pubkey(&testkit::passkey(3));
         let result = format!(r#"{{"op":"create","publicKey":"{}"}}"#, B64.encode(&key));
-        let answer = no_redirects()
+        let answer = reqwest::Client::new()
             .post(&callback)
             .header("content-type", "application/x-www-form-urlencoded")
             .body(format!("result={}", url_encode(&result)))
             .send()
             .await
             .unwrap();
-        assert_eq!(answer.status(), 303);
+        assert_eq!(answer.status(), 200);
         assert_eq!(waiting.await.unwrap(), Ok(Answer::Created(key)));
     }
 
     #[tokio::test]
     async fn a_tls_hello_is_closed_unanswered_and_the_post_after_it_lands() {
-        let listener = Listener::bind("https://auth.example/").await.unwrap();
+        let listener = Listener::bind().await.unwrap();
         let callback = listener.callback_url();
         let address = callback
             .trim_start_matches("http://")
@@ -248,14 +287,48 @@ mod tests {
         assert!(answered_nothing);
         let key = testkit::passkey_pubkey(&testkit::passkey(4));
         let result = format!(r#"{{"op":"create","publicKey":"{}"}}"#, B64.encode(&key));
-        let answer = no_redirects()
+        let answer = reqwest::Client::new()
             .post(&callback)
             .header("content-type", "application/x-www-form-urlencoded")
             .body(format!("result={}", url_encode(&result)))
             .send()
             .await
             .unwrap();
-        assert_eq!(answer.status(), 303);
+        assert_eq!(answer.status(), 200);
+        assert_eq!(waiting.await.unwrap(), Ok(Answer::Created(key)));
+    }
+
+    #[tokio::test]
+    async fn a_connection_that_ends_unanswered_never_hides_the_answer_already_in_flight() {
+        let listener = Listener::bind().await.unwrap();
+        let callback = listener.callback_url();
+        let (address, path) = callback
+            .trim_start_matches("http://")
+            .split_once('/')
+            .unwrap();
+        let (address, path) = (address.to_owned(), format!("/{path}"));
+        let waiting = tokio::spawn(listener.wait());
+        let key = testkit::passkey_pubkey(&testkit::passkey(5));
+        let result = format!(r#"{{"op":"create","publicKey":"{}"}}"#, B64.encode(&key));
+        let body = format!("result={}", url_encode(&result));
+        let head = format!(
+            "POST {path} HTTP/1.1\r\nHost: {address}\r\n\
+             Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        );
+        let mut answering = TcpStream::connect(&address).await.unwrap();
+        answering.write_all(head.as_bytes()).await.unwrap();
+        let refused = reqwest::Client::new()
+            .post(format!("http://{address}/nope"))
+            .body("")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(refused.status(), 404);
+        answering.write_all(body.as_bytes()).await.unwrap();
+        let mut reply = Vec::new();
+        answering.read_to_end(&mut reply).await.unwrap();
+        assert!(reply.starts_with(b"HTTP/1.1 200 OK\r\n"));
         assert_eq!(waiting.await.unwrap(), Ok(Answer::Created(key)));
     }
 
