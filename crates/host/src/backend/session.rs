@@ -59,6 +59,10 @@ pub fn seated(network: &str) -> bool {
     seats().contains_key(network)
 }
 
+pub fn seated_public(network: &str) -> Option<String> {
+    key_of(network).map(|key| hex_encode(&key.public_key()))
+}
+
 /// The seat is one for the process: a test that seats a key or locks it
 /// holds this for its whole run, so no other test's lock or seat lands in
 /// the middle of it.

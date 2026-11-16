@@ -736,6 +736,40 @@ fn a_lock_in_another_session_puts_this_key_away_and_unlock_opens_it_again(cx: &m
     assert!(crate::backend::seated("testkit"));
 }
 
+#[gpui_kit::test]
+fn a_shown_key_the_seat_does_not_hold_is_put_away_at_the_next_seat_move(cx: &mut TestAppContext) {
+    use commonware_cryptography::{Signer as _, ed25519};
+    use gpui_kit::AppContext as _;
+    let _seat = crate::backend::seat_serial();
+    cx.executor().allow_parking();
+    const SAVED: &str = "http://127.0.0.1:44";
+    saved(SAVED, true, [0; 32]);
+    let session = cx.update(session);
+    let (source, _) = source(|_| Ok(status(7)));
+    session.update(cx, |session, cx| {
+        session.connect_through(SAVED.into(), source, cx)
+    });
+    cx.run_until_parked();
+    let (_, account, _) = session.read_with(cx, |session, _| session.parts());
+    let key = |cx: &mut TestAppContext| {
+        account.read_with(cx, |account, _| account.get().signer_key.clone())
+    };
+    assert!(!key(cx).is_empty());
+    let other: std::sync::Arc<dyn noded_client::Signer> =
+        std::sync::Arc::new(ed25519::PrivateKey::from_seed(9));
+    cx.update(|cx| {
+        cx.background_spawn(crate::backend::seat_key("testkit", other))
+            .detach()
+    });
+    cx.run_until_parked();
+    assert!(crate::backend::seated("testkit"));
+    assert!(
+        key(cx).is_empty(),
+        "the account showed a key the seat does not hold"
+    );
+    assert_eq!(screen(&session, cx), Screen::Unlock { awaiting: false });
+}
+
 thread_local! {
     static WATCHED: RefCell<Vec<(String, tokio::sync::mpsc::Sender<()>)>> =
         const { RefCell::new(Vec::new()) };

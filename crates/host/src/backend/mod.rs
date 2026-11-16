@@ -51,7 +51,7 @@ pub use prefs::{
 pub use session::seat_serial;
 pub use session::{
     anchor, hold_seat, lock_signer, query_signer, seat_key, seat_moves, seated, seated_frame,
-    seated_key, seated_role_frame, seated_sign, seated_signer, signed_query, unseat,
+    seated_key, seated_public, seated_role_frame, seated_sign, seated_signer, signed_query, unseat,
 };
 
 use std::path::Path;

@@ -274,8 +274,9 @@ impl Account {
 
     fn seat_moved(&mut self, cx: &mut Context<Self>) {
         let shown = !self.state.signer_key.is_empty();
-        let unseated = self.guest.is_none() && shown && !backend::seated(&self.network);
-        if unseated {
+        let held = backend::seated_public(&self.network);
+        let not_the_seat = held.as_deref() != Some(self.state.signer_key.as_str());
+        if self.guest.is_none() && shown && not_the_seat {
             self.put_away(cx);
         }
     }
