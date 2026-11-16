@@ -205,7 +205,7 @@ impl LauncherLayer {
             ducktape_host::theme::chosen(cx),
             self.prefs.read(cx).get().dark(),
         );
-        let fingerprint = noded_client::hex::hex_decode(&account.signer_key)
+        let fingerprint = noded_client::hex::hex_decode(account.signer_key())
             .map(|key| noded_client::join::fingerprint(&key))
             .unwrap_or_default();
         let big = |id: &'static str, name: &'static str, text: String| {

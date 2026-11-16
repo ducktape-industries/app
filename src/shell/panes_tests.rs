@@ -2249,7 +2249,7 @@ fn the_memory_window_comes_with_debug_mode_and_asks_for_no_frame(cx: &mut TestAp
     seed.center = Default::default();
     seed.screen = super::entities::Screen::Desk;
     seed.active = Some("pane-ax-test");
-    seed.account.signer_key = "ab".into();
+    seed.account.key = ducktape_host::backend::KeySeat::Open("ab".into());
     let (app, key, view, mut native) = super::layers::tests::open_console(seed, cx);
     native.update(|_, cx| cx.set_reduce_motion(true));
     set_motion(&app, false, &mut native);

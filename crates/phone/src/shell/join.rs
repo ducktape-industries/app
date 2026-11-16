@@ -793,7 +793,7 @@ impl Join {
         });
         let left = JOIN_WAIT.saturating_sub(gone);
         let left = left.as_secs();
-        let fingerprint = noded_client::hex::hex_decode(&account.signer_key)
+        let fingerprint = noded_client::hex::hex_decode(account.signer_key())
             .map(|key| noded_client::join::fingerprint(&key))
             .unwrap_or_default();
         let header = header(session, palette, cx);
@@ -1218,20 +1218,10 @@ pub(super) mod tests {
         });
         let key = shared
             .account
-            .read_with(cx, |account, _| account.get().signer_key.clone());
-        cx.update(|_, cx| {
-            cx.background_spawn(ducktape_host::backend::lock_signer())
-                .detach()
-        });
-        until(cx, |cx| {
-            shared
-                .account
-                .read_with(cx, |account, _| account.get().signer_key.is_empty())
-        });
-        shared.account.update(cx, |account, cx| {
-            account.unlocked(key.clone(), cx);
-            account.resolved(ORIGIN, &key, None, cx)
-        });
+            .read_with(cx, |account, _| account.get().signer_key().to_owned());
+        shared
+            .account
+            .update(cx, |account, cx| account.resolved(ORIGIN, &key, None, cx));
         cx.run_until_parked();
         (join, shared, cx)
     }

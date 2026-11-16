@@ -47,12 +47,13 @@ pub use prefs::{
     read_prefs, save_appearance, save_debug, save_launcher_shortcut, save_layout, save_look,
     save_motion, save_open_groups, save_sidebar_width, save_text_size, save_verification,
 };
-#[cfg(any(test, feature = "test-support"))]
-pub use session::seat_serial;
 pub use session::{
-    anchor, hold_seat, lock_signer, query_signer, seat_key, seat_moves, seated, seated_frame,
-    seated_key, seated_public, seated_role_frame, seated_sign, seated_signer, signed_query, unseat,
+    KeySeat, Opened, anchor, hold_seat, key_seat, lock_signer, open_key, open_with, query_signer,
+    seat_key, seat_moves, seated, seated_frame, seated_key, seated_role_frame, seated_sign,
+    seated_signer, signed_query, unseat,
 };
+#[cfg(any(test, feature = "test-support"))]
+pub use session::{answer_open, seat_serial};
 
 use std::path::Path;
 

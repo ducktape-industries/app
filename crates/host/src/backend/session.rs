@@ -1,23 +1,63 @@
-//! This device, signed in: the key seated for each network the person is
-//! signed in to, and the frames it signs. Every write a view submits is
-//! signed here — a view never sees a private key or a password.
+//! This device, signed in: each network's key as one state ([`KeySeat`]),
+//! owned here alone, and the frames an open key signs. Every write a view
+//! submits is signed here — a view never sees a private key or a password.
 
 use noded_client::SignError;
 use noded_client::hex::hex_encode;
 use noded_client::wire::{Frame, Tip, salt};
 use std::collections::{BTreeMap, BTreeSet};
+use std::future::Future;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use view_wire::Error;
 use view_wire::methods::refusal;
 
 use super::{RpcClient, refused};
 
-struct Signer {
-    key: Arc<dyn noded_client::Signer>,
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum KeySeat {
+    #[default]
+    Closed,
+    Opening,
+    Open(String),
+    Password,
+    Locked,
+    Failed(String),
+}
+
+#[derive(Default)]
+enum Phase {
+    #[default]
+    Closed,
+    Opening(u64),
+    Open(Arc<dyn noded_client::Signer>),
+    Password,
+    Locked,
+    Failed(String),
+}
+
+impl Phase {
+    fn shown(&self) -> KeySeat {
+        match self {
+            Phase::Closed => KeySeat::Closed,
+            Phase::Opening(_) => KeySeat::Opening,
+            Phase::Open(key) => KeySeat::Open(hex_encode(&key.public_key())),
+            Phase::Password => KeySeat::Password,
+            Phase::Locked => KeySeat::Locked,
+            Phase::Failed(sentence) => KeySeat::Failed(sentence.clone()),
+        }
+    }
+}
+
+#[derive(Default)]
+struct Seat {
+    phase: Phase,
     holders: BTreeSet<u64>,
 }
 
-static SIGNERS: std::sync::Mutex<BTreeMap<String, Signer>> = std::sync::Mutex::new(BTreeMap::new());
+static SEATS: std::sync::Mutex<BTreeMap<String, Seat>> = std::sync::Mutex::new(BTreeMap::new());
+
+static OPENS: AtomicU64 = AtomicU64::new(0);
 
 static MOVES: std::sync::Mutex<Vec<async_channel::Sender<()>>> = std::sync::Mutex::new(Vec::new());
 
@@ -42,25 +82,29 @@ fn moved() {
     });
 }
 
-fn seats() -> std::sync::MutexGuard<'static, BTreeMap<String, Signer>> {
-    SIGNERS
+fn seats() -> std::sync::MutexGuard<'static, BTreeMap<String, Seat>> {
+    SEATS
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 fn key_of(network: &str) -> Option<Arc<dyn noded_client::Signer>> {
-    seats().get(network).map(|signer| signer.key.clone())
+    match &seats().get(network)?.phase {
+        Phase::Open(key) => Some(key.clone()),
+        _ => None,
+    }
 }
 
 const LOCKED: &str = "this device's key is locked; unlock it first";
 
-/// Whether a key is seated: what a write would be signed with.
-pub fn seated(network: &str) -> bool {
-    seats().contains_key(network)
+pub fn key_seat(network: &str) -> KeySeat {
+    seats()
+        .get(network)
+        .map_or(KeySeat::Closed, |seat| seat.phase.shown())
 }
 
-pub fn seated_public(network: &str) -> Option<String> {
-    key_of(network).map(|key| hex_encode(&key.public_key()))
+pub fn seated(network: &str) -> bool {
+    key_of(network).is_some()
 }
 
 /// The seat is one for the process: a test that seats a key or locks it
@@ -89,33 +133,104 @@ fn locked_seat() -> Error {
 
 pub async fn seat_key(network: &str, key: Arc<dyn noded_client::Signer>) -> String {
     let pubkey = hex_encode(&key.public_key());
-    {
-        let mut seats = seats();
-        let holders = seats
-            .remove(network)
-            .map(|seat| seat.holders)
-            .unwrap_or_default();
-        seats.insert(network.to_owned(), Signer { key, holders });
-    }
+    seats().entry(network.to_owned()).or_default().phase = Phase::Open(key);
     moved();
     pubkey
 }
 
-pub async fn lock_signer() -> bool {
-    let held = {
+pub type Opened = Result<Option<Arc<dyn noded_client::Signer>>, String>;
+
+pub fn open_key(
+    network: &str,
+    keyring: &str,
+    unlock: bool,
+) -> Option<impl Future<Output = ()> + 'static> {
+    let keyring = keyring.to_owned();
+    open_with(network, unlock, async move {
+        let opened = crate::contract::os().device_key(&keyring).await;
+        (opened.map_err(|refused| refused.sentence()), ())
+    })
+}
+
+pub fn open_with<T: 'static>(
+    network: &str,
+    unlock: bool,
+    opener: impl Future<Output = (Opened, T)> + 'static,
+) -> Option<impl Future<Output = T> + 'static> {
+    let ticket = OPENS.fetch_add(1, Ordering::Relaxed) + 1;
+    {
         let mut seats = seats();
-        let held = !seats.is_empty();
-        seats.clear();
-        held
+        let seat = seats.entry(network.to_owned()).or_default();
+        let opens = match seat.phase {
+            Phase::Open(_) => false,
+            Phase::Opening(_) | Phase::Locked => unlock,
+            Phase::Closed | Phase::Password | Phase::Failed(_) => true,
+        };
+        if !opens {
+            return None;
+        }
+        seat.phase = Phase::Opening(ticket);
+    }
+    moved();
+    let network = network.to_owned();
+    Some(async move {
+        let (opened, said) = opener.await;
+        settle(&network, ticket, opened);
+        said
+    })
+}
+
+fn settle(network: &str, ticket: u64, opened: Opened) {
+    {
+        let mut seats = seats();
+        let Some(seat) = seats.get_mut(network) else {
+            return;
+        };
+        if !matches!(seat.phase, Phase::Opening(out) if out == ticket) {
+            return;
+        }
+        seat.phase = match opened {
+            Ok(Some(key)) => Phase::Open(key),
+            Ok(None) => Phase::Password,
+            Err(sentence) => Phase::Failed(sentence),
+        };
+    }
+    moved();
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn answer_open(network: &str, opened: Opened) {
+    let ticket = {
+        let mut seats = seats();
+        let seat = seats.entry(network.to_owned()).or_default();
+        match seat.phase {
+            Phase::Opening(ticket) => ticket,
+            _ => {
+                let ticket = OPENS.fetch_add(1, Ordering::Relaxed) + 1;
+                seat.phase = Phase::Opening(ticket);
+                ticket
+            }
+        }
     };
+    settle(network, ticket, opened);
+}
+
+pub fn lock_signer() -> bool {
+    let held = seats().values_mut().fold(false, |held, seat| {
+        let open = matches!(seat.phase, Phase::Open(_));
+        seat.phase = Phase::Locked;
+        held || open
+    });
     moved();
     held
 }
 
 pub fn hold_seat(network: &str, holder: u64) {
-    if let Some(seat) = seats().get_mut(network) {
-        seat.holders.insert(holder);
-    }
+    seats()
+        .entry(network.to_owned())
+        .or_default()
+        .holders
+        .insert(holder);
 }
 
 pub fn unseat(network: &str, holder: u64) -> bool {
@@ -230,8 +345,10 @@ pub async fn seated_key(network: &str) -> Result<Vec<u8>, Error> {
 pub async fn seated_sign(key: &[u8], namespace: &[u8], message: &[u8]) -> Result<Vec<u8>, Error> {
     let signer = seats()
         .values()
-        .map(|signer| signer.key.clone())
-        .find(|signer| signer.public_key().as_slice() == key)
+        .find_map(|seat| match &seat.phase {
+            Phase::Open(open) if open.public_key().as_slice() == key => Some(open.clone()),
+            _ => None,
+        })
         .ok_or_else(locked_seat)?;
     let proof = signer
         .sign(namespace, message)
@@ -279,11 +396,11 @@ mod tests {
         seat_key("a", Arc::new(ed25519::PrivateKey::from_seed(3))).await;
         let seated = seated_signer("a").unwrap();
         assert!(sign(&seated).await.is_ok());
-        lock_signer().await;
+        lock_signer();
         assert_eq!(sign(&seated).await, Err(SignError(LOCKED.into())));
         seat_key("a", Arc::new(ed25519::PrivateKey::from_seed(4))).await;
         assert_eq!(sign(&seated).await, Err(SignError(LOCKED.into())));
-        lock_signer().await;
+        lock_signer();
         assert!(seated_signer("a").is_err());
     }
 
@@ -343,7 +460,7 @@ mod tests {
             frame.body.target, "owner/identity",
             "the stale binding was used"
         );
-        lock_signer().await;
+        lock_signer();
     }
 
     #[tokio::test]
@@ -364,7 +481,76 @@ mod tests {
         assert!(!seated("a") && seated("b"), "leaving a keeps b's key");
         assert!(seated_sign(&public(5), b"ns", b"message").await.is_err());
         seat_key("a", Arc::new(ed25519::PrivateKey::from_seed(5))).await;
-        assert!(lock_signer().await);
+        assert!(lock_signer());
         assert!(!seated("a") && !seated("b"), "one Lock locks every network");
+    }
+
+    #[tokio::test]
+    async fn a_lock_while_a_password_open_is_out_is_not_undone_when_it_lands() {
+        let _serial = seat_serial();
+        answer_open("p", Ok(None));
+        assert_eq!(key_seat("p"), KeySeat::Password);
+        let (land, landed) = futures::channel::oneshot::channel::<Opened>();
+        let open = open_with("p", true, async move { (landed.await.unwrap(), ()) }).unwrap();
+        assert_eq!(key_seat("p"), KeySeat::Opening);
+        lock_signer();
+        let key: Arc<dyn noded_client::Signer> = Arc::new(ed25519::PrivateKey::from_seed(10));
+        let _ = land.send(Ok(Some(key)));
+        open.await;
+        assert_eq!(
+            key_seat("p"),
+            KeySeat::Locked,
+            "a password open landed over a Lock"
+        );
+    }
+
+    fn opening(network: &str) -> u64 {
+        match &seats()[network].phase {
+            Phase::Opening(ticket) => *ticket,
+            _ => panic!("{network} is not opening"),
+        }
+    }
+
+    #[test]
+    fn a_locked_seat_opens_only_on_unlock_and_takes_only_its_newest_open() {
+        let _serial = seat_serial();
+        let key = || {
+            let key: Arc<dyn noded_client::Signer> = Arc::new(ed25519::PrivateKey::from_seed(9));
+            Ok(Some(key))
+        };
+        hold_seat("a", 1);
+        assert!(open_key("a", "", false).is_some());
+        let first = opening("a");
+        assert!(
+            open_key("a", "", false).is_none(),
+            "a second open started beside the first"
+        );
+        assert!(!lock_signer(), "nothing was open to lock");
+        settle("a", first, key());
+        assert_eq!(
+            key_seat("a"),
+            KeySeat::Locked,
+            "an open out across a lock seated its key"
+        );
+        assert!(
+            open_key("a", "", false).is_none(),
+            "a locked key reopened without Unlock"
+        );
+        assert!(open_key("a", "", true).is_some());
+        let second = opening("a");
+        assert!(
+            open_key("a", "", true).is_some(),
+            "Unlock did not replace an open still out"
+        );
+        let third = opening("a");
+        settle("a", second, key());
+        assert_eq!(
+            key_seat("a"),
+            KeySeat::Opening,
+            "a replaced open seated its key"
+        );
+        settle("a", third, key());
+        assert!(matches!(key_seat("a"), KeySeat::Open(_)));
+        assert!(seated("a"));
     }
 }

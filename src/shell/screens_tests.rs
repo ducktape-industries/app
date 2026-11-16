@@ -120,14 +120,16 @@ fn connect_screen_exposes_the_endpoint_and_names_its_error(cx: &mut TestAppConte
 
 #[gpui_kit::test]
 fn an_old_password_key_reaches_unlock_with_its_button(cx: &mut TestAppContext) {
+    let _seat = crate::backend::seat_serial();
     let mut seed = Seed::boot();
     seed.screen = Screen::Unlock { awaiting: false };
     let (view, mut native) = open(seed, cx);
     let entities = entities(&view, &mut native);
     native.update(|_, cx| {
-        entities
-            .account
-            .update(cx, |account, cx| account.device_key_answered(Ok(None), cx))
+        entities.account.update(cx, |account, cx| {
+            ducktape_host::backend::answer_open(account.network(), Ok(None));
+            account.seat_moved(cx)
+        })
     });
     let nodes = native.update(draw);
     find(&nodes, "Button", "Unlock");
@@ -142,7 +144,7 @@ fn an_old_password_key_reaches_unlock_with_its_button(cx: &mut TestAppContext) {
 fn sign_in_screens_keep_secret_fields_out_of_the_ax_value(cx: &mut TestAppContext) {
     let mut seed = Seed::boot();
     seed.screen = Screen::Unlock { awaiting: false };
-    seed.account.key_exists = true;
+    seed.account.key = ducktape_host::backend::KeySeat::Password;
     seed.account.error = "wrong password".to_string();
     let (view, mut native) = open(seed, cx);
 
@@ -164,7 +166,7 @@ fn sign_in_screens_keep_secret_fields_out_of_the_ax_value(cx: &mut TestAppContex
     native.update(|_, cx| {
         entities.account.update(cx, |account, cx| {
             let mut state = account.get().clone();
-            state.signer_key = "ab".into();
+            state.key = ducktape_host::backend::KeySeat::Open("ab".into());
             account.seed(state, None, None, cx);
         });
     });
@@ -236,7 +238,7 @@ fn the_key_step_asks_nothing_about_accounts_and_the_account_step_does(cx: &mut T
     native.update(|_, cx| {
         entities.account.update(cx, |account, cx| {
             let mut state = account.get().clone();
-            state.signer_key = "ab".into();
+            state.key = ducktape_host::backend::KeySeat::Open("ab".into());
             account.seed(state, None, None, cx);
         });
     });
@@ -367,7 +369,7 @@ fn initials_take_the_first_letter_of_two_words() {
 fn a_password_the_model_wiped_leaves_the_field_empty(cx: &mut TestAppContext) {
     let mut seed = Seed::boot();
     seed.screen = Screen::Unlock { awaiting: false };
-    seed.account.key_exists = true;
+    seed.account.key = ducktape_host::backend::KeySeat::Password;
     let (view, mut native) = open(seed, cx);
     native.update(|window, cx| type_into("password/field", "hunter22", window, cx));
     native.update(draw);
@@ -445,7 +447,7 @@ fn typed_text_reaches_the_entity_on_change_not_on_draw(cx: &mut TestAppContext) 
 #[gpui_kit::test]
 fn the_account_name_goes_only_with_the_account_steps(cx: &mut TestAppContext) {
     let mut seed = Seed::boot();
-    seed.account.signer_key = "ab".into();
+    seed.account.key = ducktape_host::backend::KeySeat::Open("ab".into());
     seed.screen = Screen::Account {
         step: AccountStep::Name,
     };

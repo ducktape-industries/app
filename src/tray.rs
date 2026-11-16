@@ -259,7 +259,7 @@ fn you(seen: &Seen, place: &str) -> Item {
         key: ",",
         ..row("Settings…", Pick::Settings)
     }));
-    let unlocked = !seen.account.signer_key.is_empty();
+    let unlocked = !seen.account.signer_key().is_empty();
     if unlocked {
         items.push(Item::Row(row("Lock", Pick::Lock)));
     }

@@ -61,7 +61,7 @@ fn the_launcher_size_agrees_with_the_screen_drawn(cx: &mut TestAppContext) {
     ];
     let names: std::collections::BTreeSet<&str> = screens.iter().map(|(_, id)| *id).collect();
     for (screen, id) in &screens {
-        for bits in 0..8u8 {
+        for bits in 0..6u8 {
             let mut seed = Seed::boot();
             seed.screen = *screen;
             if matches!(screen, Screen::Phrase { .. }) {
@@ -73,11 +73,14 @@ fn the_launcher_size_agrees_with_the_screen_drawn(cx: &mut TestAppContext) {
             {
                 seed.account.link_code = "ABCD-EFGH".into();
             }
-            if bits & 1 != 0 {
-                seed.account.signer_key = "ab".into();
-            }
-            seed.account.locked = bits & 2 != 0;
-            seed.account.key_exists = bits & 4 != 0;
+            seed.account.key = match bits {
+                0 => ducktape_host::backend::KeySeat::Closed,
+                1 => ducktape_host::backend::KeySeat::Open("ab".into()),
+                2 => ducktape_host::backend::KeySeat::Locked,
+                3 => ducktape_host::backend::KeySeat::Password,
+                4 => ducktape_host::backend::KeySeat::Opening,
+                _ => ducktape_host::backend::KeySeat::Failed("no".into()),
+            };
             let launcher = *screen != Screen::Desk;
             let (_view, mut native) = open(seed, cx);
             let ids = native.update(drawn_ids);
@@ -175,17 +178,18 @@ fn the_code_a_new_device_waits_under_copies(cx: &mut TestAppContext) {
 fn an_open_that_never_answers_still_offers_unlock(cx: &mut TestAppContext) {
     use crate::shell::entities::Screen;
     use crate::shell::layers::tests::Seed;
-    let _seat = crate::backend::seat_serial();
     cx.executor().allow_parking();
     let hung = [
         (Screen::Desk, "key-opening"),
         (Screen::Unlock { awaiting: false }, "sign-in"),
     ];
     for (screen, within) in hung {
+        let _seat = crate::backend::seat_serial();
+        let _hung = crate::backend::open_key("testkit", "hung-testkit", false);
         let mut seed = Seed::boot();
         seed.screen = screen;
         seed.account.presumed_signed_in = true;
-        seed.account.seating = true;
+        seed.account.key = crate::backend::KeySeat::Opening;
         let (view, mut native) = open(seed, cx);
         let app = entities(&view, &mut native);
         app.account.update(&mut native, |account, _| {
@@ -193,7 +197,7 @@ fn an_open_that_never_answers_still_offers_unlock(cx: &mut TestAppContext) {
         });
         native.update(|window, cx| press(within, "unlock", window, cx));
         native.run_until_parked();
-        let key = native.update(|_, cx| app.account.read(cx).get().signer_key.clone());
+        let key = native.update(|_, cx| app.account.read(cx).get().signer_key().to_owned());
         assert!(
             !key.is_empty(),
             "{screen:?}: Unlock waited on the open that never answers"

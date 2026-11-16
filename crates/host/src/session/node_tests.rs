@@ -306,7 +306,7 @@ fn disconnecting_leaves_everything_of_the_network(cx: &mut TestAppContext) {
     let (chain, account, _) = session.read_with(cx, |session, _| session.parts());
     account.update(cx, |account, cx| {
         let mut signed_in = account.get().clone();
-        signed_in.signer_key = "ab".into();
+        signed_in.key = crate::backend::KeySeat::Open("ab".into());
         signed_in.error = "wrong".into();
         account.seed(signed_in, None, None, cx);
     });
@@ -319,7 +319,7 @@ fn disconnecting_leaves_everything_of_the_network(cx: &mut TestAppContext) {
     assert_eq!(chain.read_with(cx, |chain, _| chain.node.clone()), None);
     assert_eq!(screen(&session, cx), Screen::Connect);
     let account = account.read_with(cx, |account, _| account.get().clone());
-    assert!(account.signer_key.is_empty() && account.error.is_empty());
+    assert!(account.signer_key().is_empty() && account.error.is_empty());
     heads.send(9);
     cx.run_until_parked();
     assert_ne!(
@@ -620,7 +620,7 @@ fn a_presumed_desk_whose_key_holds_no_account_goes_to_the_account_step(cx: &mut 
     });
     cx.run_until_parked();
     let (_, account, _) = session.read_with(cx, |session, _| session.parts());
-    let key = account.read_with(cx, |account, _| account.get().signer_key.clone());
+    let key = account.read_with(cx, |account, _| account.get().signer_key().to_owned());
     account.update(cx, |account, cx| account.resolved(SAVED, &key, None, cx));
     assert_eq!(
         screen(&session, cx),
@@ -652,15 +652,19 @@ fn a_presumed_desk_whose_key_does_not_open_shows_the_key_step_until_sign_in_open
         on_desk(opening) && waits(cx),
         "the opening key showed no loading state: {opening:?}"
     );
-    account.update(cx, |account, cx| {
-        account.device_key_answered(Err("the system did not hand it over".into()), cx)
-    });
+    let answer = |opened: Result<Option<std::sync::Arc<dyn noded_client::Signer>>, String>,
+                  cx: &mut TestAppContext| {
+        crate::backend::answer_open("testkit", opened);
+        account.update(cx, |account, cx| account.seat_moved(cx));
+    };
+    answer(Err("the system did not hand it over".into()), cx);
     assert_eq!(screen(&session, cx), Screen::Unlock { awaiting: false });
-    account.update(cx, |account, cx| account.device_key_answered(Ok(None), cx));
+    account.update(cx, |account, cx| account.sign_in(cx));
+    answer(Ok(None), cx);
     assert_eq!(screen(&session, cx), Screen::Unlock { awaiting: false });
     account.update(cx, |account, cx| account.sign_in(cx));
     cx.run_until_parked();
-    let key = account.read_with(cx, |account, _| account.get().signer_key.clone());
+    let key = account.read_with(cx, |account, _| account.get().signer_key().to_owned());
     assert!(!key.is_empty(), "Sign in did not open the key again");
     let shown = screen(&session, cx);
     assert!(
@@ -689,7 +693,7 @@ fn a_session_dropped_from_a_network_leaves_the_seat_another_session_holds(cx: &m
     cx.run_until_parked();
     candidate.update(cx, |session, cx| session.disconnect(cx));
     let (_, account, _) = staying.read_with(cx, |session, _| session.parts());
-    let key = account.read_with(cx, |account, _| account.get().signer_key.clone());
+    let key = account.read_with(cx, |account, _| account.get().signer_key().to_owned());
     assert!(!key.is_empty());
     assert!(
         crate::backend::seated("testkit"),
@@ -718,7 +722,7 @@ fn a_lock_in_another_session_puts_this_key_away_and_unlock_opens_it_again(cx: &m
     cx.run_until_parked();
     let (_, account, _) = staying.read_with(cx, |session, _| session.parts());
     let key = |cx: &mut TestAppContext| {
-        account.read_with(cx, |account, _| account.get().signer_key.clone())
+        account.read_with(cx, |account, _| account.get().signer_key().to_owned())
     };
     assert!(!key(cx).is_empty());
     let (_, other, _) = locking.read_with(cx, |session, _| session.parts());
@@ -737,7 +741,38 @@ fn a_lock_in_another_session_puts_this_key_away_and_unlock_opens_it_again(cx: &m
 }
 
 #[gpui_kit::test]
-fn a_shown_key_the_seat_does_not_hold_is_put_away_at_the_next_seat_move(cx: &mut TestAppContext) {
+fn an_open_outlives_the_session_that_started_it(cx: &mut TestAppContext) {
+    let _seat = crate::backend::seat_serial();
+    cx.executor().allow_parking();
+    const SAVED: &str = "http://127.0.0.1:45";
+    saved(SAVED, true, [0; 32]);
+    let on_saved = |cx: &mut TestAppContext| {
+        let session = cx.update(session);
+        let (source, _) = source(|_| Ok(status(7)));
+        session.update(cx, |session, cx| {
+            session.connect_through(SAVED.into(), source, cx)
+        });
+        session
+    };
+    let starting = on_saved(cx);
+    let staying = on_saved(cx);
+    assert_eq!(
+        crate::backend::key_seat("testkit"),
+        crate::backend::KeySeat::Opening
+    );
+    starting.update(cx, |session, cx| session.disconnect(cx));
+    cx.run_until_parked();
+    let (_, account, _) = staying.read_with(cx, |session, _| session.parts());
+    let key = account.read_with(cx, |account, _| account.get().signer_key().to_owned());
+    assert!(
+        !key.is_empty(),
+        "the open ended with the session that started it"
+    );
+    assert!(crate::backend::seated("testkit"));
+}
+
+#[gpui_kit::test]
+fn the_shown_key_is_always_the_one_the_seat_holds(cx: &mut TestAppContext) {
     use commonware_cryptography::{Signer as _, ed25519};
     use gpui_kit::AppContext as _;
     let _seat = crate::backend::seat_serial();
@@ -752,7 +787,7 @@ fn a_shown_key_the_seat_does_not_hold_is_put_away_at_the_next_seat_move(cx: &mut
     cx.run_until_parked();
     let (_, account, _) = session.read_with(cx, |session, _| session.parts());
     let key = |cx: &mut TestAppContext| {
-        account.read_with(cx, |account, _| account.get().signer_key.clone())
+        account.read_with(cx, |account, _| account.get().signer_key().to_owned())
     };
     assert!(!key(cx).is_empty());
     let other: std::sync::Arc<dyn noded_client::Signer> =
@@ -763,11 +798,11 @@ fn a_shown_key_the_seat_does_not_hold_is_put_away_at_the_next_seat_move(cx: &mut
     });
     cx.run_until_parked();
     assert!(crate::backend::seated("testkit"));
-    assert!(
-        key(cx).is_empty(),
+    assert_eq!(
+        crate::backend::key_seat("testkit"),
+        crate::backend::KeySeat::Open(key(cx)),
         "the account showed a key the seat does not hold"
     );
-    assert_eq!(screen(&session, cx), Screen::Unlock { awaiting: false });
 }
 
 thread_local! {

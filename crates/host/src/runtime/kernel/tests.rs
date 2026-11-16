@@ -1582,7 +1582,7 @@ fn an_identity_key_op_waits_for_the_person_and_cancel_refuses_it() {
     // the card names the program, never the manifest's own word for itself
     view.name = "Chat".into();
     // no press behind it: refused before anything is asked, even locked
-    handle().block_on(backend::lock_signer());
+    backend::lock_signer();
     view.answer(request(1), &None);
     assert_eq!(
         refusal_code(&mut view).as_deref(),
@@ -1692,7 +1692,7 @@ fn an_identity_key_op_waits_for_the_person_and_cancel_refuses_it() {
         consent::front().is_none()
     });
     assert!(gone, "the ask is withdrawn with its view");
-    handle().block_on(backend::lock_signer());
+    backend::lock_signer();
 }
 
 /// A view whose program is bound to no role asks the person before its op
@@ -1797,7 +1797,7 @@ fn a_views_op_to_a_role_waits_for_the_targets_own_words() {
         }) => assert_eq!(refusal.code, "unexpected_reply", "{refusal:?}"),
         other => panic!("{other:?}"),
     }
-    handle().block_on(backend::lock_signer());
+    backend::lock_signer();
 }
 
 #[test]
@@ -1989,7 +1989,7 @@ fn key_sign_signs_the_views_own_statement_under_view_sign_only_at_a_press_with_a
     };
     let mut view = view();
     view.connection.network = "test-network".into();
-    handle().block_on(backend::lock_signer());
+    backend::lock_signer();
     view.answer(request(1), &None);
     assert_eq!(
         refusal_code(&mut view).as_deref(),
@@ -2029,7 +2029,7 @@ fn key_sign_signs_the_views_own_statement_under_view_sign_only_at_a_press_with_a
         ))
         .unwrap();
     assert_eq!(proof, want.to_vec());
-    handle().block_on(backend::lock_signer());
+    backend::lock_signer();
 }
 
 #[test]

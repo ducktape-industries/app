@@ -1133,7 +1133,7 @@ impl Windows {
     /// over the console, raised.
     pub(crate) fn show_account(&mut self, cx: &mut Context<Self>) {
         let account = self.home.account.clone();
-        let no_key_seated = account.read(cx).get().signer_key.is_empty();
+        let no_key_seated = account.read(cx).get().signer_key().is_empty();
         if no_key_seated {
             return account.update(cx, |account, cx| account.sign_in(cx));
         }
@@ -2020,14 +2020,17 @@ impl Windows {
         link: String,
         cx: &mut Context<Self>,
     ) {
-        if !ducktape_host::backend::seated(&guest.home_network) {
+        let ducktape_host::backend::KeySeat::Open(signer) =
+            ducktape_host::backend::key_seat(&guest.home_network)
+        else {
             return self.notice(format!("Sign in to {} first.", guest.home_network), cx);
-        }
+        };
         let visit = ducktape_host::session::Visit {
             link: guest.peer,
             account: guest.account,
             label: format!("{name}@{}", guest.home_network),
-            signer: self.home.account.read(cx).get().signer_key.clone(),
+            signer,
+            home_network: guest.home_network.clone(),
         };
         let net = Net::new(&self.common, crate::runtime::Network::apart(), false, cx);
         net.network.host_as_guest(guest);

@@ -332,7 +332,7 @@ impl Registrar {
             let network = Network {
                 chain: session.chain.clone(),
                 account: here,
-                key: account.get().signer_key.clone(),
+                key: account.get().signer_key().to_owned(),
                 keyring: account.keyring().to_owned(),
             };
             self.reached.insert(session.connected_rpc.clone(), network);

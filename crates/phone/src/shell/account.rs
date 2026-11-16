@@ -171,13 +171,13 @@ pub fn tab(
             .on_click(cx.listener(|root, _, window, cx| root.show_approve(window, cx)))
     });
     let account = shared.account.read(cx);
-    let key = noded_client::hex::hex_decode(&account.get().signer_key)
+    let key = noded_client::hex::hex_decode(account.get().signer_key())
         .ok()
         .filter(|key| !key.is_empty())
         .map(|key| {
             format!(
                 "key {} · fingerprint {}",
-                design::short_hex(&account.get().signer_key),
+                design::short_hex(account.get().signer_key()),
                 noded_client::join::fingerprint(&key)
             )
         });

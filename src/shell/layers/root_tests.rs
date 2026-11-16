@@ -471,7 +471,7 @@ fn the_launcher_is_the_console_root_before_the_desk(cx: &mut TestAppContext) {
     let mut seed = Seed::boot();
     seed.center = Default::default();
     seed.roster = Default::default();
-    seed.account.key_exists = true;
+    seed.account.key = ducktape_host::backend::KeySeat::Password;
     let (_, key, view, mut native) = open_console(seed, cx);
     let nodes = native.update(draw);
     let shown = ids(&nodes);
@@ -1118,7 +1118,7 @@ fn a_views_deferred_draw_takes_no_click_outside_its_pane(cx: &mut TestAppContext
     seed.roster = Default::default();
     seed.center = Default::default();
     seed.screen = Screen::Desk;
-    seed.account.signer_key = "ab".into();
+    seed.account.key = ducktape_host::backend::KeySeat::Open("ab".into());
     let (app, _, view, mut native) = open_console(seed, cx);
     set_motion(&app, false, &mut native);
     pane(&view, PaneMessage::Select(HOSTILE), &mut native);

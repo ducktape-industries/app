@@ -251,7 +251,7 @@ fn do_not_disturb_checks_the_pause() {
 fn the_first_row_is_you_on_your_network_and_holds_the_account() {
     let eddy = AccountState {
         account: Some(Some((18, "eddy".into()))),
-        signer_key: "ab".into(),
+        key: ducktape_host::backend::KeySeat::Open("ab".into()),
         ..AccountState::default()
     };
     let menu = snapshot_as(&eddy, &[], 0, 100);

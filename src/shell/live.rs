@@ -51,7 +51,7 @@ pub(crate) fn boot(live: Live, entities: &Entities, cx: &mut gpui_kit::App) {
             std::process::exit(1);
         }
     };
-    let signer = runtime.block_on(crate::backend::seat_key(
+    runtime.block_on(crate::backend::seat_key(
         &status.network,
         std::sync::Arc::new(ed25519::PrivateKey::from_seed(live.seed)),
     ));
@@ -62,7 +62,7 @@ pub(crate) fn boot(live: Live, entities: &Entities, cx: &mut gpui_kit::App) {
         session.live(live.endpoint.clone(), &status, chain, cx)
     });
     entities.account.update(cx, |account, cx| {
-        account.live(signer, client, status.network.clone(), cx)
+        account.live(client, status.network.clone(), cx)
     });
     entities
         .windows

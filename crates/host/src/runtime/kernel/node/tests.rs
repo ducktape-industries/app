@@ -2045,7 +2045,7 @@ fn a_followed_query_is_signed_by_the_reader() {
     let reader = noded_client::Signer::public_key(&*crate::contract::os().reader()).to_vec();
     assert_eq!(signed.recv().unwrap(), reader);
     assert_ne!(reader, seated_key);
-    handle().block_on(backend::lock_signer());
+    backend::lock_signer();
 }
 
 #[test]

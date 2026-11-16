@@ -123,7 +123,7 @@ impl SpotlightState {
                 Spot::Account,
             ));
         }
-        let keyed = !account.signer_key.is_empty();
+        let keyed = !account.signer_key().is_empty();
         if matches!(account.account, Some(None)) && keyed {
             rows.push(row(
                 "Actions",

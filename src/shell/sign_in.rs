@@ -9,7 +9,8 @@ use crate::backend;
 use gpui_kit::Context;
 
 pub(crate) fn unlock(account: &mut Account, password: String, cx: &mut Context<Account>) {
-    if !account.unlock(cx) || !account.get().key_exists {
+    let password_kept = account.get().key == backend::KeySeat::Password;
+    if !account.unlock(cx) || !password_kept {
         return;
     }
     if password.is_empty() {
@@ -17,20 +18,29 @@ pub(crate) fn unlock(account: &mut Account, password: String, cx: &mut Context<A
     }
     let password = Secret::new(password);
     let keyring = account.keyring().to_owned();
-    let network = account.network().to_owned();
-    let work = async move {
+    let opener = async move {
         let opened =
             tokio::task::spawn_blocking(move || backend::open_password_locked(&keyring, &password))
                 .await
                 .unwrap_or_else(|_| Err("opening this device's key did not finish".into()));
         match opened {
-            Ok(key) => Ok(backend::seat_key(&network, std::sync::Arc::new(key)).await),
-            Err(error) => Err(backend::user_error(error)),
+            Ok(key) => {
+                let key: std::sync::Arc<dyn noded_client::Signer> = std::sync::Arc::new(key);
+                (Ok(Some(key)), Ok(()))
+            }
+            Err(error) => (Ok(None), Err(backend::user_error(error))),
         }
     };
-    let call = spawn_on_runtime(cx, work, |account, opened, cx| match opened {
-        Ok(pubkey) => account.unlocked(pubkey, cx),
-        Err(error) => account.unlock_failed(error, cx),
-    });
-    account.begin_call(call, cx);
+    let Some(work) = backend::open_with(account.network(), true, opener) else {
+        return;
+    };
+    spawn_on_runtime(cx, work, |account, said, cx| match said {
+        Ok(()) => account.seat_moved(cx),
+        Err(error) => {
+            account.seat_moved(cx);
+            account.unlock_failed(error, cx)
+        }
+    })
+    .detach();
+    account.seat_moved(cx);
 }

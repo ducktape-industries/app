@@ -30,18 +30,9 @@ pub type Secret = zeroize::Zeroizing<String>;
 /// The account's compared value.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AccountState {
-    /// The seated key's public half, hex; empty while locked.
-    pub signer_key: String,
+    pub key: backend::KeySeat,
     /// `None` not asked yet; `Some(None)` no account; `Some(Some(..))` found.
     pub account: Option<Option<(u64, String)>>,
-    /// A password-locked key file is here for the network and this
-    /// device's OS-kept key is not: the key screen asks for its password,
-    /// once, and moves it into the OS.
-    pub key_exists: bool,
-    /// Locked on purpose: the key is not reopened until Unlock.
-    pub locked: bool,
-    /// This device's key is being opened (or made) for the network reached.
-    pub seating: bool,
     /// A sign-in call is out (any step's); a second submit is ignored.
     pub busy: bool,
     /// The failure the current sign-in step shows, whichever step: the key,
@@ -60,15 +51,15 @@ pub struct AccountState {
 }
 
 impl AccountState {
-    pub fn desk_waits_on_key(&self) -> bool {
-        let no_key_seated = self.signer_key.is_empty();
-        self.presumed_signed_in && no_key_seated && self.seating
+    pub fn signer_key(&self) -> &str {
+        match &self.key {
+            backend::KeySeat::Open(public) => public,
+            _ => "",
+        }
     }
 
-    fn seat_locked(&self) -> bool {
-        let no_key_seated = self.signer_key.is_empty();
-        let open_ended = !self.seating;
-        self.presumed_signed_in && no_key_seated && open_ended
+    pub fn desk_waits_on_key(&self) -> bool {
+        self.presumed_signed_in && self.key == backend::KeySeat::Opening
     }
 }
 
@@ -80,6 +71,7 @@ pub struct Visit {
     pub account: u64,
     pub label: String,
     pub signer: String,
+    pub home_network: String,
 }
 
 /// What other entities do for the account: `Toast` shows the notice,
@@ -103,7 +95,6 @@ pub struct Account {
     keyring: String,
     approve_code: String,
     approve_found: Option<noded_client::join::Request>,
-    seating: Option<Task<()>>,
     seat: Option<Task<()>>,
     call: Option<Task<()>>,
     link: Option<Task<()>>,
@@ -130,7 +121,6 @@ impl Account {
             keyring: String::new(),
             approve_code: String::new(),
             approve_found: None,
-            seating: None,
             seat: None,
             call: None,
             link: None,
@@ -185,9 +175,14 @@ impl Account {
     fn show(&self, screen: Screen, cx: &mut Context<Self>) {
         let asked =
             !contract::os().facts().one_layout && self.prefs.read(cx).get().layout.is_none();
-        let seat_locked = self.state.seat_locked();
+        let key_shut = !matches!(
+            self.state.key,
+            backend::KeySeat::Open(_) | backend::KeySeat::Opening
+        );
         let screen = match screen {
-            Screen::Desk if seat_locked => Screen::Unlock { awaiting: false },
+            Screen::Desk if self.state.presumed_signed_in && key_shut => {
+                Screen::Unlock { awaiting: false }
+            }
             Screen::Desk if asked => Screen::Layout,
             screen => screen,
         };
@@ -255,9 +250,11 @@ impl Account {
         self.keyring = keyring.dir;
         self.client = client;
         self.network = network;
+        backend::hold_seat(&self.network, cx.entity_id().as_u64());
         if self.seat.is_none() {
             self.follow_seat(backend::seat_moves(), cx);
         }
+        self.seat_moved(cx);
         left
     }
 
@@ -272,12 +269,30 @@ impl Account {
         }));
     }
 
-    fn seat_moved(&mut self, cx: &mut Context<Self>) {
-        let shown = !self.state.signer_key.is_empty();
-        let held = backend::seated_public(&self.network);
-        let not_the_seat = held.as_deref() != Some(self.state.signer_key.as_str());
-        if self.guest.is_none() && shown && not_the_seat {
-            self.put_away(cx);
+    pub fn seat_moved(&mut self, cx: &mut Context<Self>) {
+        let key = backend::key_seat(&self.network);
+        if key == self.state.key {
+            return;
+        }
+        let shown = self.state.signer_key().to_owned();
+        self.edit(
+            |state| {
+                state.key = key.clone();
+                if state.signer_key() != shown {
+                    state.account = None;
+                }
+            },
+            cx,
+        );
+        match key {
+            backend::KeySeat::Open(_) => self.opened(cx),
+            backend::KeySeat::Password => self.show_presumed_desk(cx),
+            backend::KeySeat::Failed(error) => {
+                self.fail(error, cx);
+                self.show_presumed_desk(cx);
+            }
+            backend::KeySeat::Locked if !shown.is_empty() => self.put_away(cx),
+            _ => {}
         }
     }
 
@@ -293,7 +308,6 @@ impl Account {
 
     pub fn leave_network(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
-        self.seating = None;
         self.seat = None;
         self.call = None;
         self.link = None;
@@ -319,106 +333,45 @@ impl Account {
         self.show(self.entry_screen(), cx);
     }
 
-    /// Opens this device's key for the network in hand
-    /// (`OsServices::device_key`) and seats it, made the first time this
-    /// device meets the network. Nothing to do when one is seated, or the
-    /// person locked it; a password-locked key from before
-    /// (`OsServices::device_key` answers `None`) waits for its password
-    /// once, which the shell's own step asks.
     pub fn open_device_key(&mut self, cx: &mut Context<Self>) {
-        let _timed = timed();
-        let seated = !self.state.signer_key.is_empty();
-        let nothing_to_open =
-            self.guest.is_some() || self.state.locked || seated || self.keyring.is_empty();
-        if nothing_to_open {
-            return;
-        }
-        self.edit(|state| state.seating = true, cx);
-        let (keyring, network) = (self.keyring.clone(), self.network.clone());
-        let work = async move {
-            let opened = contract::os().device_key(&keyring).await;
-            match opened {
-                Ok(Some(key)) => Ok(Some(backend::seat_key(&network, key).await)),
-                Ok(None) => Ok(None),
-                Err(refused) => Err(refused.sentence()),
-            }
-        };
-        self.seating = Some(spawn_on_runtime(cx, work, |this, found, cx| {
-            this.device_key_answered(found, cx)
-        }));
+        self.open_key(false, cx);
     }
 
-    /// This device's key, opened or made: its public half; `None` when only
-    /// a password-locked key is here.
-    pub fn device_key_answered(
-        &mut self,
-        found: Result<Option<String>, String>,
-        cx: &mut Context<Self>,
-    ) {
+    fn open_key(&mut self, unlock: bool, cx: &mut Context<Self>) {
         let _timed = timed();
-        self.seating = None;
-        self.edit(|state| state.seating = false, cx);
-        match found {
-            Ok(Some(pubkey)) => {
-                self.edit(|state| state.key_exists = false, cx);
-                self.unlocked(pubkey, cx);
-            }
-            Ok(None) => {
-                self.edit(|state| state.key_exists = true, cx);
-                self.show_presumed_desk(cx);
-            }
-            Err(error) => {
-                self.fail(error, cx);
-                self.show_presumed_desk(cx);
-            }
+        if self.guest.is_some() || self.keyring.is_empty() {
+            return;
         }
+        let Some(work) = backend::open_key(&self.network, &self.keyring, unlock) else {
+            return;
+        };
+        spawn_on_runtime(cx, work, |this, (), cx| this.seat_moved(cx)).detach();
+        self.seat_moved(cx);
     }
 
     /// Unlock: this device's OS-kept key reopened (after a Lock). A
     /// password-locked key from before keys moved into the OS
-    /// (`key_exists`) is the shell's own step to open (the desktop's
-    /// `sign_in::unlock`); this only clears the lock for it. Whether the
+    /// (`KeySeat::Password`) is the shell's own step to open (the desktop's
+    /// `sign_in::unlock`); this opens nothing for it. Whether the
     /// step may go on: not while a call is out.
     pub fn unlock(&mut self, cx: &mut Context<Self>) -> bool {
         let _timed = timed();
         if self.state.busy {
             return false;
         }
-        self.edit(
-            |state| {
-                state.locked = false;
-                state.error.clear();
-            },
-            cx,
-        );
-        if !self.state.key_exists {
-            self.open_device_key(cx);
+        self.clear_error(cx);
+        if self.state.key != backend::KeySeat::Password {
+            self.open_key(true, cx);
         }
         true
     }
 
-    /// The key seated. The key step stays up, its password gone, until the
-    /// node says whether the key holds an account (`resolved`). A key that
-    /// lands after the network was left seats nothing on screen.
-    pub fn unlocked(&mut self, pubkey: String, cx: &mut Context<Self>) {
+    fn opened(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
         self.call = None;
-        self.edit(
-            |state| {
-                state.busy = false;
-                state.key_exists = false;
-                state.seating = false;
-                state.locked = false;
-                if state.signer_key != pubkey {
-                    state.account = None;
-                }
-                state.signer_key = pubkey;
-            },
-            cx,
-        );
-        backend::hold_seat(&self.network, cx.entity_id().as_u64());
+        self.edit(|state| state.busy = false, cx);
         if !self.keyring.is_empty() {
-            backend::note_device_key(&self.keyring, &self.state.signer_key);
+            backend::note_device_key(&self.keyring, self.state.signer_key());
         }
         let shows_connect = self.screen(cx) == Screen::Connect;
         match (self.state.presumed_signed_in, shows_connect) {
@@ -447,20 +400,12 @@ impl Account {
     /// as its row was picked: `layers::Chrome`.)
     pub fn lock(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
-        self.put_away(cx);
-        spawn_on_runtime(cx, backend::lock_signer(), |_, _, _| {}).detach();
+        backend::lock_signer();
+        self.seat_moved(cx);
     }
 
     fn put_away(&mut self, cx: &mut Context<Self>) {
-        self.edit(
-            |state| {
-                state.locked = true;
-                state.presumed_signed_in = false;
-                state.signer_key.clear();
-                state.account = None;
-            },
-            cx,
-        );
+        self.edit(|state| state.presumed_signed_in = false, cx);
         self.show(self.entry_screen(), cx);
         cx.emit(AccountEvent::Toast("Locked".into()));
     }
@@ -479,9 +424,8 @@ impl Account {
     /// "Sign in" from the bar: the key step, the key reopened.
     pub fn sign_in(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
-        self.edit(|state| state.locked = false, cx);
         self.show(self.entry_screen(), cx);
-        self.open_device_key(cx);
+        self.open_key(true, cx);
     }
 
     pub fn host_as_guest(&mut self, visit: Visit, cx: &mut Context<Self>) {
@@ -490,11 +434,15 @@ impl Account {
     }
 
     pub fn signer(&self) -> &str {
-        match (&self.guest, self.state.locked) {
-            (Some(visit), false) => &visit.signer,
-            (Some(_), true) => "",
-            (None, _) => &self.state.signer_key,
+        match &self.guest {
+            Some(visit) if self.home_signs(visit) => &visit.signer,
+            Some(_) => "",
+            None => self.state.signer_key(),
         }
+    }
+
+    fn home_signs(&self, visit: &Visit) -> bool {
+        backend::key_seat(&visit.home_network) == backend::KeySeat::Open(visit.signer.clone())
     }
 
     /// Asks the node which account the seated key belongs to; the answer
@@ -503,17 +451,11 @@ impl Account {
     /// `--live`: the key the process seated, on `network` at `client`;
     /// its account is resolved as after any sign-in.
     #[cfg(debug_assertions)]
-    pub fn live(
-        &mut self,
-        signer: String,
-        client: backend::RpcClient,
-        network: String,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn live(&mut self, client: backend::RpcClient, network: String, cx: &mut Context<Self>) {
         self.client = client;
         self.network = network;
-        self.edit(|state| state.signer_key = signer, cx);
-        self.resolve(cx);
+        backend::hold_seat(&self.network, cx.entity_id().as_u64());
+        self.seat_moved(cx);
     }
 
     pub fn resolve_unanswered(&mut self, cx: &mut Context<Self>) {
@@ -526,7 +468,7 @@ impl Account {
         if let Some(visit) = self.guest.clone() {
             return self.resolve_guest(visit, cx);
         }
-        let Ok(key) = noded_client::hex::hex_decode(&self.state.signer_key) else {
+        let Ok(key) = noded_client::hex::hex_decode(self.state.signer_key()) else {
             return;
         };
         if key.is_empty() || self.node().is_empty() {
@@ -536,7 +478,7 @@ impl Account {
         let (node, network, signer) = (
             self.node().to_owned(),
             self.network.clone(),
-            self.state.signer_key.clone(),
+            self.state.signer_key().to_owned(),
         );
         let work = async move {
             match backend::identity::account_of_key(&client, &network, key).await {
@@ -565,7 +507,7 @@ impl Account {
         let (node, network, signer) = (
             self.node().to_owned(),
             self.network.clone(),
-            self.state.signer_key.clone(),
+            self.state.signer_key().to_owned(),
         );
         let work = async move {
             backend::identity::foreign(&client, &network, visit.link, visit.account)
@@ -599,7 +541,7 @@ impl Account {
         cx: &mut Context<Self>,
     ) {
         let _timed = timed();
-        if node != self.node() || key != self.state.signer_key {
+        if node != self.node() || key != self.state.signer_key() {
             return;
         }
         if self.guest.is_none() {
@@ -865,7 +807,7 @@ impl Account {
         let (client, network, pubkey) = (
             self.client(),
             self.network.clone(),
-            self.state.signer_key.clone(),
+            self.state.signer_key().to_owned(),
         );
         let work = async move {
             match &name {
@@ -893,7 +835,7 @@ impl Account {
         if !matches!(self.screen(cx), Screen::Account { .. }) || self.state.busy {
             return None;
         }
-        if self.state.signer_key.is_empty() {
+        if self.state.signer_key().is_empty() {
             self.fail("Unlock this device's key first.", cx);
             return None;
         }
@@ -935,7 +877,7 @@ impl Account {
     pub fn passkey_done(&mut self, pubkey: String, cx: &mut Context<Self>) {
         let _timed = timed();
         self.end_passkey(cx);
-        if pubkey != self.state.signer_key {
+        if pubkey != self.state.signer_key() {
             return;
         }
         if matches!(self.screen(cx), Screen::Account { .. }) {
@@ -970,7 +912,7 @@ impl Account {
     /// "Create account" from the desk: the account step, for a seated key.
     pub fn create_account(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
-        if !self.state.signer_key.is_empty() {
+        if !self.state.signer_key().is_empty() {
             self.show(
                 Screen::Account {
                     step: AccountStep::Name,

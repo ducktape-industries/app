@@ -566,8 +566,9 @@ draws nothing.
   `Screen`, and pushes the network into `Account::take_up`. Strictly one
   way — Session → Account → Screen — because an entity read under its own
   `update` panics: `Account` never reads `Session`.
-- **Account** (`crates/host/src/session/account.rs`). `AccountState`: `signer_key`,
-  `account`, `key_exists`, `locked`, `seating`, `busy`, `error`, `approve`,
+- **Account** (`crates/host/src/session/account.rs`). `AccountState`: `key`
+  (the seat's `KeySeat` for the network, copied only by `seat_moved`),
+  `account`, `busy`, `error`, `approve`,
   `link_code`, the passkey step, `welcome`. Each sign-in call is a `Task`
   it owns (`seating`, `call`, `link`, `passkey`), and a step's secrets (the
   recovery phrase) live in the entity and go with the step.
@@ -766,16 +767,23 @@ Connect ─► /v1/status ─► keyring::bind ─► device key ─► account?
    store (Keychain, Credential Manager, Secret Service via the `keyring`
    crate; a 0600 file with `DUCKTAPE_DEVICE_KEY_STORE=file`) and makes an
    ed25519 key only when the store answers that it holds none — unless a
-   **legacy** password-locked keystore file is here (`key_exists`), in
+   **legacy** password-locked keystore file is here (`KeySeat::Password`), in
    which case nothing is made and the key screen asks for its password. A
    store that errors is never taken for an empty one: its sentence lands on
    the failed-key screen, and nothing is made or kept over its key.
-   `backend::seat_key` seats the key for its network (`SIGNERS`, one key
-   per network) and answers the public key (`signer_key`). No password, no phrase for a
+   The seat (`backend/session.rs`) is the one owner of each network's key:
+   `KeySeat::{Closed, Opening, Open, Password, Locked, Failed}`. `open_key`
+   starts an open (refused while one is out or the key is locked, unless it is
+   an Unlock, which replaces an open that never answered), an answer settles
+   only the newest open, `seat_key` seats a key opened another way (the legacy
+   password, `--live`, a founder), and `lock_signer` locks every network.
+   Writes sign only with an `Open` key; the menu, tray, Spotlight, key screen
+   and a guest's signer read `key_seat` or the `AccountState::key` copy
+   `seat_moved` writes on each seat move. No password, no phrase for a
    device key. The legacy file is opened once by `Account::unlock(password)`
    (`key_dir::open_password_locked`) and moved into the OS store (`device_key::save`, which keeps a key only
-   where none is kept yet). `Account::lock` calls `lock_signer`, which unseats
-   every network's key, and returns to `Screen::Unlock` (a session leaving a
+   where none is kept yet). `Account::lock` calls `lock_signer`, which locks
+   every network's key, and each account whose key was open returns to `Screen::Unlock` (a session leaving a
    network drops only its own hold, `unseat`: the key stays seated while another
    session on that network holds it, `hold_seat`); `browse_without_key` opens the
    desk read-only. A network saved as signed in lands on the desk at once: while

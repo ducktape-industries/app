@@ -6,6 +6,7 @@ use super::super::super::ink::{self, *};
 use super::super::fields::TextField;
 use super::{LauncherLayer, LauncherScreen, buttons, closing};
 use crate::a11y::Named as _;
+use ducktape_host::backend::KeySeat;
 use gpui_kit::*;
 
 impl LauncherLayer {
@@ -17,7 +18,9 @@ impl LauncherLayer {
         );
         let network = &session.network;
         let failed = !account.error.is_empty();
-        let (label, headline, lead) = match (account.key_exists, account.locked, failed) {
+        let password_kept = account.key == KeySeat::Password;
+        let locked = account.key == KeySeat::Locked;
+        let (label, headline, lead) = match (password_kept, locked, failed) {
             (true, _, _) => (
                 format!("{network} · locked"),
                 format!("Sign in to {network}"),
@@ -55,7 +58,7 @@ impl LauncherLayer {
             .role_named_by_id(Role::Note)
             .into_any_element()
         });
-        let password = account.key_exists.then(|| {
+        let password = password_kept.then(|| {
             let input = self.fields.password.input(
                 "password",
                 TextField {
@@ -81,8 +84,8 @@ impl LauncherLayer {
             .into_any_element()
         });
         let busy = account.busy;
-        let no_key_seated = account.signer_key.is_empty();
-        let primary = match (account.key_exists || account.locked, failed) {
+        let no_key_seated = account.signer_key().is_empty();
+        let primary = match (password_kept || locked, failed) {
             (true, _) => Some("Unlock"),
             (false, true) => Some("Try again"),
             (false, false) => no_key_seated.then_some("Unlock"),
@@ -98,8 +101,8 @@ impl LauncherLayer {
             )])
             .into_any_element()
         });
-        let loose_error = (failed && !account.key_exists)
-            .then(|| alert("unlock-error", account.error.clone(), &ink));
+        let loose_error =
+            (failed && !password_kept).then(|| alert("unlock-error", account.error.clone(), &ink));
         let form = div()
             .flex()
             .flex_col()

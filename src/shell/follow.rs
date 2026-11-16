@@ -145,7 +145,7 @@ impl Follower {
     }
 
     fn lock(&mut self, cx: &mut Context<Self>) {
-        let locked = self.account.read(cx).get().locked;
+        let locked = self.account.read(cx).get().key == ducktape_host::backend::KeySeat::Locked;
         if locked == self.locked {
             return;
         }
@@ -259,7 +259,10 @@ mod tests {
         };
         assert_eq!(handed(cx), ("ab".into(), Some(7)));
         let locked = |locked| AccountState {
-            locked,
+            key: match locked {
+                true => ducktape_host::backend::KeySeat::Locked,
+                false => ducktape_host::backend::KeySeat::Closed,
+            },
             ..AccountState::default()
         };
         account.update(cx, |account, cx| account.seed(locked(true), None, None, cx));

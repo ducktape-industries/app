@@ -11,6 +11,25 @@ use crate::ui::layout::{EMPTY, HELP};
 use gpui_kit::{Bounds, Entity, TestAppContext, point, px, size};
 
 const UNREACHABLE_NODE: &str = "";
+const AB: &str = "abababababababababababababababababababababababababababababababab";
+const CD: &str = "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd";
+
+fn key(head: u8) -> std::sync::Arc<dyn noded_client::Signer> {
+    std::sync::Arc::new(ducktape_host::contract::testing::FakeKey([head; 32]))
+}
+
+fn answered(
+    account: &mut Account,
+    opened: Result<Option<std::sync::Arc<dyn noded_client::Signer>>, String>,
+    cx: &mut gpui_kit::Context<Account>,
+) {
+    backend::answer_open(account.network(), opened);
+    account.seat_moved(cx);
+}
+
+fn opened(account: &mut Account, head: u8, cx: &mut gpui_kit::Context<Account>) {
+    answered(account, Ok(Some(key(head))), cx);
+}
 
 fn step(screen: Screen) -> &'static str {
     match screen {
@@ -69,13 +88,13 @@ fn unlock(cx: &mut TestAppContext) -> (Entity<Account>, Entity<Slice<Screen>>) {
 
 fn awaiting(cx: &mut TestAppContext) -> (Entity<Account>, Entity<Slice<Screen>>) {
     let (account, screen) = unlock(cx);
-    account.update(cx, |account, cx| account.unlocked("ab".into(), cx));
+    account.update(cx, |account, cx| opened(account, 0xab, cx));
     (account, screen)
 }
 
 fn resolved(account: &Entity<Account>, found: Option<(u64, String)>, cx: &mut TestAppContext) {
     account.update(cx, |account, cx| {
-        account.resolved(UNREACHABLE_NODE, "ab", found, cx)
+        account.resolved(UNREACHABLE_NODE, AB, found, cx)
     });
 }
 
@@ -97,7 +116,6 @@ fn layout_picked() {
 
 #[gpui_kit::test]
 fn every_onboarding_transition(cx: &mut TestAppContext) {
-    let _seat = backend::seat_serial();
     type Build = fn(&mut TestAppContext) -> (Entity<Account>, Entity<Slice<Screen>>);
     type Call = fn(&mut Account, &mut gpui_kit::Context<Account>);
     fn locked(cx: &mut TestAppContext) -> (Entity<Account>, Entity<Slice<Screen>>) {
@@ -137,13 +155,13 @@ fn every_onboarding_transition(cx: &mut TestAppContext) {
     }
     fn passkeyed(cx: &mut TestAppContext) -> (Entity<Account>, Entity<Slice<Screen>>) {
         let (account, screen) = account_step(cx);
-        account.update(cx, |account, cx| account.passkey_done("ab".into(), cx));
+        account.update(cx, |account, cx| account.passkey_done(AB.into(), cx));
         (account, screen)
     }
     fn misanswered(cx: &mut TestAppContext) -> (Entity<Account>, Entity<Slice<Screen>>) {
         let (account, screen) = awaiting(cx);
         account.update(cx, |account, cx| {
-            account.resolved(UNREACHABLE_NODE, "cd", None, cx)
+            account.resolved(UNREACHABLE_NODE, CD, None, cx)
         });
         (account, screen)
     }
@@ -170,19 +188,19 @@ fn every_onboarding_transition(cx: &mut TestAppContext) {
         (
             "key opened",
             unlock,
-            |a, cx| a.device_key_answered(Ok(Some("ab".into())), cx),
+            |a, cx| answered(a, Ok(Some(key(0xab))), cx),
             "Unlock/awaiting",
         ),
         (
             "old key's password",
             unlock,
-            |a, cx| a.device_key_answered(Ok(None), cx),
+            |a, cx| answered(a, Ok(None), cx),
             "Unlock",
         ),
         (
             "key refused",
             unlock,
-            |a, cx| a.device_key_answered(Err("no".into()), cx),
+            |a, cx| answered(a, Err("no".into()), cx),
             "Unlock",
         ),
         (
@@ -194,37 +212,37 @@ fn every_onboarding_transition(cx: &mut TestAppContext) {
         (
             "password right",
             unlock,
-            |a, cx| a.unlocked("ab".into(), cx),
+            |a, cx| opened(a, 0xab, cx),
             "Unlock/awaiting",
         ),
         (
             "no account",
             awaiting,
-            |a, cx| a.resolved(UNREACHABLE_NODE, "ab", None, cx),
+            |a, cx| a.resolved(UNREACHABLE_NODE, AB, None, cx),
             "Account",
         ),
         (
             "an account",
             awaiting,
-            |a, cx| a.resolved(UNREACHABLE_NODE, "ab", Some((7, "ada".into())), cx),
+            |a, cx| a.resolved(UNREACHABLE_NODE, AB, Some((7, "ada".into())), cx),
             "Desk",
         ),
         (
             "another key's answer",
             awaiting,
-            |a, cx| a.resolved(UNREACHABLE_NODE, "cd", None, cx),
+            |a, cx| a.resolved(UNREACHABLE_NODE, CD, None, cx),
             "Unlock/awaiting",
         ),
         (
             "an old node's answer",
             awaiting,
-            |a, cx| a.resolved("http://old", "ab", None, cx),
+            |a, cx| a.resolved("http://old", AB, None, cx),
             "Unlock/awaiting",
         ),
         (
             "no account, after another key's answer",
             misanswered,
-            |a, cx| a.resolved(UNREACHABLE_NODE, "ab", None, cx),
+            |a, cx| a.resolved(UNREACHABLE_NODE, AB, None, cx),
             "Account",
         ),
         (
@@ -248,7 +266,7 @@ fn every_onboarding_transition(cx: &mut TestAppContext) {
         (
             "the key opens while reading",
             browsing,
-            |a, cx| a.device_key_answered(Ok(Some("ab".into())), cx),
+            |a, cx| answered(a, Ok(Some(key(0xab))), cx),
             "Unlock/awaiting",
         ),
         (
@@ -293,14 +311,14 @@ fn every_onboarding_transition(cx: &mut TestAppContext) {
             account_step,
             |a, cx| {
                 a.passkey_create("ada".into(), cx);
-                a.passkey_done("ab".into(), cx)
+                a.passkey_done(AB.into(), cx)
             },
             "Desk",
         ),
         (
             "passkey for another key",
             account_step,
-            |a, cx| a.passkey_done("cd".into(), cx),
+            |a, cx| a.passkey_done(CD.into(), cx),
             "Account",
         ),
         (
@@ -324,19 +342,19 @@ fn every_onboarding_transition(cx: &mut TestAppContext) {
         (
             "later answers stay",
             account_step,
-            |a, cx| a.resolved(UNREACHABLE_NODE, "ab", None, cx),
+            |a, cx| a.resolved(UNREACHABLE_NODE, AB, None, cx),
             "Account",
         ),
         (
             "a later block after not now",
             later,
-            |a, cx| a.resolved(UNREACHABLE_NODE, "ab", None, cx),
+            |a, cx| a.resolved(UNREACHABLE_NODE, AB, None, cx),
             "Desk",
         ),
         (
             "a later block after a passkey",
             passkeyed,
-            |a, cx| a.resolved(UNREACHABLE_NODE, "ab", None, cx),
+            |a, cx| a.resolved(UNREACHABLE_NODE, AB, None, cx),
             "Desk",
         ),
         (
@@ -425,7 +443,7 @@ fn every_onboarding_transition(cx: &mut TestAppContext) {
         (
             "unlocked",
             locked,
-            |a, cx| a.unlocked("ab".into(), cx),
+            |a, cx| opened(a, 0xab, cx),
             "Unlock/awaiting",
         ),
         (
@@ -444,7 +462,7 @@ fn every_onboarding_transition(cx: &mut TestAppContext) {
         (
             "a later block's answer",
             desk,
-            |a, cx| a.resolved(UNREACHABLE_NODE, "ab", None, cx),
+            |a, cx| a.resolved(UNREACHABLE_NODE, AB, None, cx),
             "Desk",
         ),
     ];
@@ -453,6 +471,7 @@ fn every_onboarding_transition(cx: &mut TestAppContext) {
             layout_picked();
         }
         for &(name, build, call, then) in &table {
+            let _seat = backend::seat_serial();
             let (account, screen) = build(cx);
             account.update(cx, call);
             let then = match then {
@@ -485,7 +504,7 @@ fn the_layout_step_shows_once_before_the_desk(cx: &mut TestAppContext) {
     assert_eq!(backend::load_layout(), Some(backend::Layout::Sidebar));
     account.update(cx, |account, cx| {
         account.lock(cx);
-        account.unlocked("ab".into(), cx);
+        opened(account, 0xab, cx);
     });
     resolved(&account, Some((7, "ada".into())), cx);
     assert_eq!(shown(&screen, cx), "Desk", "asked again after a lock");
@@ -493,10 +512,11 @@ fn the_layout_step_shows_once_before_the_desk(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn an_empty_password_or_name_is_not_sent(cx: &mut TestAppContext) {
+    let _seat = backend::seat_serial();
     let (account, _) = unlock(cx);
     account.update(cx, |account, cx| {
         let mut state = account.get().clone();
-        state.key_exists = true;
+        state.key = ducktape_host::backend::KeySeat::Password;
         account.seed(state, None, None, cx);
         sign_in::unlock(account, String::new(), cx);
     });
@@ -518,20 +538,25 @@ fn a_lock_stays_locked_until_unlock_and_approving_needs_a_found_request(cx: &mut
     let (account, _) = awaiting(cx);
     account.update(cx, |account, cx| account.lock(cx));
     let locked = state(&account, cx);
-    assert!(locked.locked && locked.signer_key.is_empty());
-    assert!(!locked.seating, "a lock reopened the key on its own");
+    assert_eq!(locked.key, backend::KeySeat::Locked);
+    assert!(locked.signer_key().is_empty());
     account.update(cx, |account, cx| {
         account.open_device_key(cx);
         account.approve_open(cx);
         account.approve_confirm(cx);
     });
     let state = state(&account, cx);
-    assert!(!state.seating, "the key reopened while locked");
+    assert_eq!(
+        state.key,
+        backend::KeySeat::Locked,
+        "the key reopened while locked"
+    );
     assert!(!state.busy, "approved with nothing found");
 }
 
 #[gpui_kit::test]
 fn the_rail_reopens_the_step_and_a_created_account_closes_it(cx: &mut TestAppContext) {
+    let _seat = backend::seat_serial();
     layout_picked();
     let (account, screen) = desk(cx);
     account.update(cx, |account, cx| account.create_account(cx));
@@ -560,6 +585,7 @@ fn the_rail_reopens_the_step_and_a_created_account_closes_it(cx: &mut TestAppCon
 
 #[gpui_kit::test]
 fn the_approve_dialog_forgets_what_it_found_when_it_opens_or_closes(cx: &mut TestAppContext) {
+    let _seat = backend::seat_serial();
     let (account, _) = desk(cx);
     let found = || {
         let key = vec![7; 32];
@@ -568,7 +594,7 @@ fn the_approve_dialog_forgets_what_it_found_when_it_opens_or_closes(cx: &mut Tes
             error: "no".into(),
             ..Default::default()
         };
-        state.signer_key = "ab".into();
+        state.key = ducktape_host::backend::KeySeat::Open(AB.into());
         (
             state,
             noded_client::join::Request {
@@ -601,6 +627,7 @@ impl Drop for NeverLandingCall {
 
 #[gpui_kit::test]
 fn leaving_a_step_drops_its_call_and_frees_the_next_try(cx: &mut TestAppContext) {
+    let _seat = backend::seat_serial();
     layout_picked();
     type Build = fn(&mut TestAppContext) -> (Entity<Account>, Entity<Slice<Screen>>);
     type Call = fn(&mut Account, &mut gpui_kit::Context<Account>);
@@ -677,7 +704,7 @@ fn taking_up_another_chain_resets_the_last_ones_state(cx: &mut TestAppContext) {
     };
     account.update(cx, |account, cx| {
         account.seed_network(UNREACHABLE_NODE, "testkit", "testkit");
-        account.resolved(UNREACHABLE_NODE, "ab", Some((7, "ada".into())), cx);
+        account.resolved(UNREACHABLE_NODE, AB, Some((7, "ada".into())), cx);
     });
     let left = account.update(cx, |account, cx| {
         account.take_up(
@@ -690,7 +717,8 @@ fn taking_up_another_chain_resets_the_last_ones_state(cx: &mut TestAppContext) {
     assert!(!left, "a second node of one network was a switch");
     let kept = state(&account, cx);
     assert_eq!(
-        kept.signer_key, "ab",
+        kept.signer_key(),
+        AB,
         "a second node of one network keeps the key"
     );
     assert_eq!(kept.account, Some(Some((7, "ada".into()))));
@@ -707,7 +735,7 @@ fn taking_up_another_chain_resets_the_last_ones_state(cx: &mut TestAppContext) {
     assert!(left, "another chain kept the network in hand");
     let switched = state(&account, cx);
     assert!(
-        switched.signer_key.is_empty(),
+        switched.signer_key().is_empty(),
         "the seat is locked on a switch"
     );
     assert_eq!(switched.account, None, "the account is asked again");
@@ -718,8 +746,8 @@ fn taking_up_another_chain_resets_the_last_ones_state(cx: &mut TestAppContext) {
     );
 
     account.update(cx, |account, cx| {
-        account.unlocked("ab".into(), cx);
-        account.resolved("http://old", "ab", Some((1, "Stale".into())), cx);
+        opened(account, 0xab, cx);
+        account.resolved("http://old", AB, Some((1, "Stale".into())), cx);
     });
     assert_eq!(
         state(&account, cx).account,
@@ -727,7 +755,7 @@ fn taking_up_another_chain_resets_the_last_ones_state(cx: &mut TestAppContext) {
         "the old node's answer landed"
     );
     account.update(cx, |account, cx| {
-        account.resolved(UNREACHABLE_NODE, "cd", Some((2, "Other".into())), cx)
+        account.resolved(UNREACHABLE_NODE, CD, Some((2, "Other".into())), cx)
     });
     assert_eq!(
         state(&account, cx).account,
@@ -760,6 +788,9 @@ fn desktop(cx: &mut TestAppContext) -> (Entities, WindowKey) {
 fn a_locked_toast_still_shows(cx: &mut TestAppContext) {
     let _seat = backend::seat_serial();
     let (entities, _) = desktop(cx);
+    entities
+        .account
+        .update(cx, |account, cx| opened(account, 0xab, cx));
     entities.account.update(cx, |account, cx| account.lock(cx));
     cx.run_until_parked();
     let toast = entities.toast.read_with(cx, |toast, _| toast.get().clone());
@@ -768,6 +799,7 @@ fn a_locked_toast_still_shows(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_new_account_opens_on_help(cx: &mut TestAppContext) {
+    let _seat = backend::seat_serial();
     let (entities, key) = desktop(cx);
     let account = &entities.account;
     let signing_in = |entities: &Entities, cx: &mut TestAppContext| {
@@ -776,7 +808,7 @@ fn a_new_account_opens_on_help(cx: &mut TestAppContext) {
         });
         entities.account.update(cx, |account, cx| {
             account.seed_network(UNREACHABLE_NODE, "testkit", "");
-            account.unlocked("ab".into(), cx);
+            opened(account, 0xab, cx);
         });
     };
     let welcome =
@@ -804,7 +836,7 @@ fn a_new_account_opens_on_help(cx: &mut TestAppContext) {
     let (entities, key) = desktop(cx);
     signing_in(&entities, cx);
     entities.account.update(cx, |account, cx| {
-        account.resolved(UNREACHABLE_NODE, "ab", None, cx);
+        account.resolved(UNREACHABLE_NODE, AB, None, cx);
         account.create_later(cx);
     });
     assert_eq!(
@@ -816,7 +848,7 @@ fn a_new_account_opens_on_help(cx: &mut TestAppContext) {
     let (entities, key) = desktop(cx);
     signing_in(&entities, cx);
     entities.account.update(cx, |account, cx| {
-        account.resolved(UNREACHABLE_NODE, "ab", Some((7, "ada".into())), cx);
+        account.resolved(UNREACHABLE_NODE, AB, Some((7, "ada".into())), cx);
     });
     assert_eq!(shown(&entities.screen, cx), "Desk");
     assert_eq!(
@@ -831,19 +863,16 @@ fn sign_in_opens_the_key_again_while_an_earlier_open_never_answers(cx: &mut Test
     let _seat = backend::seat_serial();
     cx.executor().allow_parking();
     let (account, screen) = fresh(cx);
+    let _hung = backend::open_key("testkit", "hung-testkit", false);
     account.update(cx, |account, cx| {
         account.seed_network(UNREACHABLE_NODE, "testkit", "hung-testkit");
-        let hung = super::AccountState {
-            seating: true,
-            ..Default::default()
-        };
-        account.seed(hung, None, None, cx);
+        account.seat_moved(cx);
     });
     account.update(cx, |account, cx| account.sign_in(cx));
     assert_eq!(shown(&screen, cx), "Unlock");
     cx.run_until_parked();
     assert!(
-        !state(&account, cx).signer_key.is_empty(),
+        !state(&account, cx).signer_key().is_empty(),
         "Sign in waited on the open that never answers"
     );
 }
@@ -863,17 +892,15 @@ fn the_account_place_asked_with_no_key_seated_is_the_key_step(cx: &mut TestAppCo
 
 #[gpui_kit::test]
 fn unlocked_notes_the_public_half(cx: &mut TestAppContext) {
+    let _seat = backend::seat_serial();
     let (account, _) = fresh(cx);
-    account.update(cx, |account, cx| account.unlocked("cd".into(), cx));
+    account.update(cx, |account, cx| opened(account, 0xcd, cx));
     assert_eq!(backend::device_key_of(""), None);
     account.update(cx, |account, _| {
         account.seed_network(UNREACHABLE_NODE, "testkit", "notes-testkit")
     });
-    account.update(cx, |account, cx| account.unlocked("ab".into(), cx));
-    assert_eq!(
-        backend::device_key_of("notes-testkit").as_deref(),
-        Some("ab")
-    );
+    account.update(cx, |account, cx| opened(account, 0xab, cx));
+    assert_eq!(backend::device_key_of("notes-testkit").as_deref(), Some(AB));
 }
 
 #[gpui_kit::test]
@@ -885,8 +912,10 @@ fn a_guest_lands_on_the_desk_signing_with_its_home_key(cx: &mut TestAppContext) 
         link: 1,
         account: 20,
         label: "ada@home".into(),
-        signer: "cd".into(),
+        signer: CD.into(),
+        home_network: "home".into(),
     };
+    backend::answer_open("home", Ok(Some(key(0xcd))));
     account.update(cx, |account, cx| {
         account.host_as_guest(visit, cx);
         account.leave_network(cx);
@@ -897,9 +926,13 @@ fn a_guest_lands_on_the_desk_signing_with_its_home_key(cx: &mut TestAppContext) 
         |cx: &mut TestAppContext| account.read_with(cx, |held, _| held.signer().to_owned());
     let guest = state(&account, cx);
     assert_eq!(shown(&screen, cx), "Desk", "a guest was shown the key step");
-    assert!(guest.signer_key.is_empty(), "a guest seated a key here");
-    assert_eq!(signer(cx), "cd");
-    assert!(!guest.seating, "a guest opened a key of its own");
+    assert!(guest.signer_key().is_empty(), "a guest seated a key here");
+    assert_eq!(signer(cx), CD);
+    assert_eq!(
+        backend::key_seat("testkit"),
+        backend::KeySeat::Closed,
+        "a guest opened a key of its own"
+    );
     account.update(cx, |account, cx| account.lock(cx));
     assert_eq!(
         shown(&screen, cx),
@@ -911,14 +944,23 @@ fn a_guest_lands_on_the_desk_signing_with_its_home_key(cx: &mut TestAppContext) 
         account.sign_in(cx);
         account.unlock(cx);
     });
-    let unlocked = state(&account, cx);
     assert_eq!(
         shown(&screen, cx),
         "Desk",
         "a guest's sign-in showed the key step"
     );
-    assert!(!unlocked.seating, "a guest's unlock opened a key here");
-    assert_eq!(signer(cx), "cd");
+    assert_eq!(
+        backend::key_seat("testkit"),
+        backend::KeySeat::Closed,
+        "a guest's unlock opened a key here"
+    );
+    assert_eq!(
+        signer(cx),
+        "",
+        "a guest signed with a home key the lock put away"
+    );
+    backend::answer_open("home", Ok(Some(key(0xcd))));
+    assert_eq!(signer(cx), CD);
     account.update(cx, |account, cx| {
         account.resolved(UNREACHABLE_NODE, "", Some((31, "ada@home".into())), cx)
     });

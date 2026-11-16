@@ -915,7 +915,7 @@ impl Render for Chrome {
                 link: session.link.clone(),
                 height: self.chain.read(cx).height,
                 unread: self.notifications.read(cx).unread(),
-                unlocked: !account.signer_key.is_empty(),
+                unlocked: !account.signer_key().is_empty(),
                 account: account.account.clone(),
                 open: *self.overlays.read(cx).get(),
                 focused: front.focused,

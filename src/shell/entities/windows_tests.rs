@@ -2000,6 +2000,12 @@ fn headless_puts_each_program_in_a_window_of_its_own_and_closes_the_empty_consol
 fn headless_brings_up_the_key_step_in_a_console_once_the_seat_locks(cx: &mut TestAppContext) {
     let _seat = crate::backend::seat_serial();
     let (app, _) = console(cx);
+    app.account.update(cx, |account, cx| {
+        let key: std::sync::Arc<dyn noded_client::Signer> =
+            std::sync::Arc::new(ducktape_host::contract::testing::FakeKey([0xab; 32]));
+        crate::backend::answer_open(account.network(), Ok(Some(key)));
+        account.seat_moved(cx)
+    });
     app.screen
         .update(cx, |screen, cx| screen.set(super::Screen::Desk, cx));
     cx.run_until_parked();
@@ -2445,9 +2451,14 @@ fn headless_opens_each_dialog_in_a_window_of_its_own_and_never_the_console(
     cx: &mut TestAppContext,
 ) {
     use super::{Popover, SettingsPage};
+    let _seat = crate::backend::seat_serial();
     let (app, _) = console(cx);
-    app.account
-        .update(cx, |account, cx| account.unlocked("ab".into(), cx));
+    app.account.update(cx, |account, cx| {
+        let key: std::sync::Arc<dyn noded_client::Signer> =
+            std::sync::Arc::new(ducktape_host::contract::testing::FakeKey([0xab; 32]));
+        crate::backend::answer_open(account.network(), Ok(Some(key)));
+        account.seat_moved(cx)
+    });
     app.screen
         .update(cx, |screen, cx| screen.set(super::Screen::Desk, cx));
     app.prefs.update(cx, |prefs, cx| {

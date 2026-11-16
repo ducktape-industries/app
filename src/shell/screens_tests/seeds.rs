@@ -9,7 +9,7 @@ fn booted(screen: Screen, key: bool) -> Seed {
     seed.roster = Default::default();
     seed.screen = screen;
     if key {
-        seed.account.signer_key = "ab".into();
+        seed.account.key = ducktape_host::backend::KeySeat::Open("ab".into());
     }
     seed
 }
