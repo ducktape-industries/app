@@ -123,11 +123,12 @@ impl Seats {
 
     fn encode(&self, cx: &App) -> Vec<u8> {
         let session = self.session.read(cx).get();
-        let account = self.account.read(cx).get();
+        let held = self.account.read(cx);
+        let account = held.get();
         crate::runtime::props(
             session.connected,
             &session.chain,
-            &account.signer_key,
+            held.signer(),
             account.account.clone().flatten().map(|(number, _)| number),
             &session.connected_rpc,
         )

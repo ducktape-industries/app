@@ -72,6 +72,16 @@ impl AccountState {
     }
 }
 
+/// A linked network's user visiting this one: the link this network holds
+/// to theirs, their account at home, and the name shown for them here.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Visit {
+    pub link: u64,
+    pub account: u64,
+    pub label: String,
+    pub signer: String,
+}
+
 /// What other entities do for the account: `Toast` shows the notice,
 /// `Windows` opens Help and closes "Add a device…".
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -98,7 +108,7 @@ pub struct Account {
     link: Option<Task<()>>,
     passkey: Option<Task<()>>,
     unanswered: bool,
-    guest: Option<(u64, String)>,
+    guest: Option<Visit>,
 }
 
 impl EventEmitter<AccountEvent> for Account {}
@@ -194,6 +204,13 @@ impl Account {
         }
     }
 
+    fn entry_screen(&self) -> Screen {
+        match self.guest {
+            Some(_) => Screen::Desk,
+            None => Screen::Unlock { awaiting: false },
+        }
+    }
+
     /// The step's failure goes with the next keystroke in any of its fields.
     pub fn clear_error(&mut self, cx: &mut Context<Self>) {
         self.edit(|state| state.error.clear(), cx);
@@ -231,7 +248,7 @@ impl Account {
             self.leave_network(cx);
         }
         if self.screen(cx) == Screen::Connect {
-            self.show(Screen::Unlock { awaiting: false }, cx);
+            self.show(self.entry_screen(), cx);
         }
         self.keyring = keyring.dir;
         self.client = client;
@@ -273,7 +290,7 @@ impl Account {
             },
             cx,
         );
-        self.show(Screen::Unlock { awaiting: false }, cx);
+        self.show(self.entry_screen(), cx);
     }
 
     /// Opens this device's key for the network in hand
@@ -285,7 +302,8 @@ impl Account {
     pub fn open_device_key(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
         let seated = !self.state.signer_key.is_empty();
-        let nothing_to_open = self.state.locked || seated || self.keyring.is_empty();
+        let nothing_to_open =
+            self.guest.is_some() || self.state.locked || seated || self.keyring.is_empty();
         if nothing_to_open {
             return;
         }
@@ -412,7 +430,7 @@ impl Account {
             },
             cx,
         );
-        self.show(Screen::Unlock { awaiting: false }, cx);
+        self.show(self.entry_screen(), cx);
         cx.emit(AccountEvent::Toast("Locked".into()));
         spawn_on_runtime(cx, backend::lock_signer(), |_, _, _| {}).detach();
     }
@@ -432,13 +450,21 @@ impl Account {
     pub fn sign_in(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
         self.edit(|state| state.locked = false, cx);
-        self.show(Screen::Unlock { awaiting: false }, cx);
+        self.show(self.entry_screen(), cx);
         self.open_device_key(cx);
     }
 
-    pub fn host_as_guest(&mut self, account: (u64, String), cx: &mut Context<Self>) {
-        self.guest = Some(account);
+    pub fn host_as_guest(&mut self, visit: Visit, cx: &mut Context<Self>) {
+        self.guest = Some(visit);
         self.resolve(cx);
+    }
+
+    pub fn signer(&self) -> &str {
+        match (&self.guest, self.state.locked) {
+            (Some(visit), false) => &visit.signer,
+            (Some(_), true) => "",
+            (None, _) => &self.state.signer_key,
+        }
     }
 
     /// Asks the node which account the seated key belongs to; the answer
@@ -467,9 +493,8 @@ impl Account {
     }
 
     pub fn resolve(&mut self, cx: &mut Context<Self>) {
-        if let Some(guest) = self.guest.clone() {
-            let (node, signer) = (self.node().to_owned(), self.state.signer_key.clone());
-            return self.resolved(&node, &signer, Some(guest), cx);
+        if let Some(visit) = self.guest.clone() {
+            return self.resolve_guest(visit, cx);
         }
         let Ok(key) = noded_client::hex::hex_decode(&self.state.signer_key) else {
             return;
@@ -501,6 +526,35 @@ impl Account {
         .detach();
     }
 
+    fn resolve_guest(&mut self, visit: Visit, cx: &mut Context<Self>) {
+        self.unanswered = true;
+        if self.node().is_empty() {
+            return;
+        }
+        let client = self.client();
+        let (node, network, signer) = (
+            self.node().to_owned(),
+            self.network.clone(),
+            self.state.signer_key.clone(),
+        );
+        let work = async move {
+            backend::identity::foreign(&client, &network, visit.link, visit.account)
+                .await
+                .map(|issued| issued.map(|number| (number, visit.label)))
+        };
+        spawn_on_runtime(cx, work, move |this, issued, cx| match issued {
+            Ok(Some(account)) => {
+                this.unanswered = false;
+                this.resolved(&node, &signer, Some(account), cx);
+            }
+            Ok(None) => {}
+            Err(error) => {
+                tracing::debug!(target: "ducktape::app", %error, "guest account not resolved");
+            }
+        })
+        .detach();
+    }
+
     /// The node's word on `key`'s account, asked of `node`: an answer from
     /// before a switch or for another key is not this one's. After a
     /// sign-in the key screen stays up (`Screen::Unlock { awaiting }`) until
@@ -518,7 +572,9 @@ impl Account {
         if node != self.node() || key != self.state.signer_key {
             return;
         }
-        backend::note_signed_in(node, account.is_some());
+        if self.guest.is_none() {
+            backend::note_signed_in(node, account.is_some());
+        }
         let was_presumed = self.state.presumed_signed_in;
         self.edit(|state| state.presumed_signed_in = false, cx);
         let presumed_without_account = was_presumed && account.is_none();

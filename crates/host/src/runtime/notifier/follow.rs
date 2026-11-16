@@ -115,6 +115,29 @@ pub fn followed_url(chain: &str) -> Option<String> {
     Some(set.url.clone())
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Membership {
+    Unread,
+    Absent,
+    Member(u64),
+}
+
+impl Membership {
+    fn account(self) -> Option<u64> {
+        match self {
+            Self::Member(account) => Some(account),
+            Self::Unread | Self::Absent => None,
+        }
+    }
+}
+
+pub fn followed_membership(chain: &str) -> Membership {
+    let Some(set) = sets().running.get(chain).and_then(std::sync::Weak::upgrade) else {
+        return Membership::Unread;
+    };
+    *lock(&set.account)
+}
+
 pub(super) fn permission_moved(program: &str, permission: Permission) {
     let sets = sets().followed();
     for set in sets {
@@ -137,7 +160,7 @@ struct Set {
     network: Arc<Network>,
     url: String,
     key: String,
-    account: Mutex<Option<u64>>,
+    account: Mutex<Membership>,
     poll: Mutex<Option<rt::task::Task>>,
 }
 
@@ -151,7 +174,7 @@ impl Set {
 
     fn props_moved(&self) {
         self.recipient().session.send_if_modified(|props| {
-            let account = *lock(&self.account);
+            let account = lock(&self.account).account();
             let (key, account) = match LOCKED.load(std::sync::atomic::Ordering::SeqCst) {
                 true => ("", None),
                 false => (&self.key[..], account),
@@ -198,10 +221,13 @@ impl Set {
         }
         *self.network.roster.lock() = programs;
         self.reconcile();
-        let unknown = lock(&self.account).is_none();
-        if unknown && let Some(account) = account_of(&client, &network, &self.key).await {
-            *lock(&self.account) = Some(account);
-            self.props_moved();
+        let held = *lock(&self.account);
+        if held.account().is_none() {
+            let read = account_of(&client, &network, &self.key).await;
+            if read != Membership::Unread && read != held {
+                *lock(&self.account) = read;
+                self.props_moved();
+            }
         }
     }
 
@@ -331,7 +357,7 @@ pub fn follow_for_test(
         String::new(),
         None,
         key.into(),
-        account,
+        account.map_or(Membership::Absent, Membership::Member),
     );
     register(set, Log::of(chain))
 }
@@ -343,7 +369,7 @@ impl Set {
         network: String,
         client: Option<crate::backend::RpcClient>,
         key: String,
-        account: Option<u64>,
+        account: Membership,
     ) -> Arc<Self> {
         let own = Network::new(true);
         match client {
@@ -410,13 +436,19 @@ fn register(set: Arc<Set>, read: Log) -> Option<Followed> {
     Some(Followed(set))
 }
 
-async fn account_of(client: &crate::backend::RpcClient, network: &str, key: &str) -> Option<u64> {
-    let key = noded_client::hex::hex_decode(key)
+async fn account_of(client: &crate::backend::RpcClient, network: &str, key: &str) -> Membership {
+    let Some(key) = noded_client::hex::hex_decode(key)
         .ok()
-        .filter(|key| !key.is_empty())?;
+        .filter(|key| !key.is_empty())
+    else {
+        return Membership::Absent;
+    };
     let reader = crate::contract::os().reader();
-    let account = noded_client::identity::account_of_key(client, network, key, &*reader).await;
-    Some(account.ok()??.0)
+    match noded_client::identity::account_of_key(client, network, key, &*reader).await {
+        Ok(Some(held)) => Membership::Member(held.0),
+        Ok(None) => Membership::Absent,
+        Err(_) => Membership::Unread,
+    }
 }
 
 async fn poll(set: std::sync::Weak<Set>, mut heard: Heard) {

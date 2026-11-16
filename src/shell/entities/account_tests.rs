@@ -875,3 +875,56 @@ fn unlocked_notes_the_public_half(cx: &mut TestAppContext) {
         Some("ab")
     );
 }
+
+#[gpui_kit::test]
+fn a_guest_lands_on_the_desk_signing_with_its_home_key(cx: &mut TestAppContext) {
+    let _seat = backend::seat_serial();
+    layout_picked();
+    let (account, screen) = unlock(cx);
+    let visit = ducktape_host::session::Visit {
+        link: 1,
+        account: 20,
+        label: "ada@home".into(),
+        signer: "cd".into(),
+    };
+    account.update(cx, |account, cx| {
+        account.host_as_guest(visit, cx);
+        account.leave_network(cx);
+        account.seed_network(UNREACHABLE_NODE, "testkit", "guest-keyring");
+        account.open_device_key(cx);
+    });
+    let signer =
+        |cx: &mut TestAppContext| account.read_with(cx, |held, _| held.signer().to_owned());
+    let guest = state(&account, cx);
+    assert_eq!(shown(&screen, cx), "Desk", "a guest was shown the key step");
+    assert!(guest.signer_key.is_empty(), "a guest seated a key here");
+    assert_eq!(signer(cx), "cd");
+    assert!(!guest.seating, "a guest opened a key of its own");
+    account.update(cx, |account, cx| account.lock(cx));
+    assert_eq!(
+        shown(&screen, cx),
+        "Desk",
+        "a guest's lock showed the key step"
+    );
+    assert_eq!(signer(cx), "");
+    account.update(cx, |account, cx| {
+        account.sign_in(cx);
+        account.unlock(cx);
+    });
+    let unlocked = state(&account, cx);
+    assert_eq!(
+        shown(&screen, cx),
+        "Desk",
+        "a guest's sign-in showed the key step"
+    );
+    assert!(!unlocked.seating, "a guest's unlock opened a key here");
+    assert_eq!(signer(cx), "cd");
+    account.update(cx, |account, cx| {
+        account.resolved(UNREACHABLE_NODE, "", Some((31, "ada@home".into())), cx)
+    });
+    assert_eq!(shown(&screen, cx), "Desk");
+    assert_eq!(
+        state(&account, cx).account,
+        Some(Some((31, "ada@home".into())))
+    );
+}

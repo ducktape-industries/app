@@ -1954,7 +1954,8 @@ impl Windows {
                 self.switching = Some((chain.to_string(), open, false));
                 self.open_switched(cx);
             }
-            Opening::Elsewhere { chain, .. } if self.visit_as_guest(link, &chain, cx) => {}
+            Opening::Elsewhere { chain, .. }
+                if self.visit_as_guest(link, &chain.to_string(), cx) => {}
             // another chain's page is not this chain's to show
             Opening::Elsewhere { program, chain } => {
                 self.seat_opens(program, None, opens, cx);
@@ -1977,28 +1978,30 @@ impl Windows {
                 .is_some_and(|follower| follower.read(cx).asking(cx))
     }
 
-    fn visit_as_guest(
-        &mut self,
-        link: &str,
-        there: &ducklink::ChainId,
-        cx: &mut Context<Self>,
-    ) -> bool {
+    fn visits(&mut self, open: &Switched, chain: &str, cx: &mut Context<Self>) -> bool {
+        let Switched::Link(link, _) = open else {
+            return false;
+        };
+        crate::runtime::followed_membership(chain) == crate::runtime::Membership::Absent
+            && self.visit_as_guest(link, chain, cx)
+    }
+
+    fn visit_as_guest(&mut self, link: &str, there: &str, cx: &mut Context<Self>) -> bool {
         let known = ducktape_host::backend::recent_endpoints()
             .into_iter()
             .find_map(|entry| {
                 let genesis = entry.genesis?;
                 let chain = ducklink::ChainId::of(&entry.network, &genesis)?;
-                (&chain == there).then_some((entry.url, genesis))
+                (chain.to_string() == there).then_some((entry.url, genesis))
             });
-        let Some((node, to)) = known else {
+        let account = self.home.account.read(cx).get().account.clone().flatten();
+        let home = self.home.network.reached_client();
+        let seen = (known.is_some(), account.is_some(), home.is_some());
+        let (Some((node, to)), Some((account, name)), Some(home)) = (known, account, home) else {
+            tracing::info!(target: "ducktape::app", there, ?seen, "not visited as a guest (its node known, an account in hand, home reached)");
             return false;
         };
-        let Some(Some((account, name))) = self.home.account.read(cx).get().account.clone() else {
-            return false;
-        };
-        let Some(home) = self.home.network.reached_client() else {
-            return false;
-        };
+        tracing::info!(target: "ducktape::app", there, %node, "visiting as a guest");
         let held = link.to_owned();
         let work = crate::runtime::visit(home, to, account);
         spawn_on_runtime(cx, work, move |this, visited, cx| match visited {
@@ -2020,11 +2023,16 @@ impl Windows {
         if !ducktape_host::backend::seated(&guest.home_network) {
             return self.notice(format!("Sign in to {} first.", guest.home_network), cx);
         }
-        let account = (guest.alias, format!("{name}@{}", guest.home_network));
+        let visit = ducktape_host::session::Visit {
+            link: guest.peer,
+            account: guest.account,
+            label: format!("{name}@{}", guest.home_network),
+            signer: self.home.account.read(cx).get().signer_key.clone(),
+        };
         let net = Net::new(&self.common, crate::runtime::Network::apart(), false, cx);
         net.network.host_as_guest(guest);
         net.account
-            .update(cx, |held, cx| held.host_as_guest(account, cx));
+            .update(cx, |held, cx| held.host_as_guest(visit, cx));
         self.hear(&net, cx);
         self.candidate = Some(net.clone());
         self.held.push(link);
@@ -2276,6 +2284,7 @@ impl Windows {
                 .as_ref()
                 .is_none_or(|follower| follower.read(cx).asking(cx));
             match crate::runtime::followed_url(&chain) {
+                Some(_) if !asked && self.visits(&open, &chain, cx) => self.switching = None,
                 Some(node) if !asked => {
                     self.switching = Some((chain, open, true));
                     self.switch(node, cx);

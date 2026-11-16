@@ -21,7 +21,7 @@ mod seats;
 mod slice;
 mod toast;
 
-pub use account::{Account, AccountEvent, AccountState, Secret};
+pub use account::{Account, AccountEvent, AccountState, Secret, Visit};
 pub use chain::Chain;
 pub use founding::{
     Api, Founding, FoundingState, HARNESS, Login, ModelKind, NodeAt, OFFERED, Offered, Progress,

@@ -539,6 +539,9 @@ pub fn needed(
             | identity::Op::SetManager { .. }
             | identity::Op::RevokeMany { .. }
             | identity::Op::AddReaderKey { .. }
+            | identity::Op::Foreign { .. }
+            | identity::Op::PublishDeviceEntry { .. }
+            | identity::Op::RetireDeviceEntry { .. }
             | identity::Op::SetScript {
                 script: Some(_), ..
             } => None,

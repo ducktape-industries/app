@@ -38,8 +38,10 @@ pub(super) struct Connection {
 pub struct Guest {
     pub home: crate::backend::RpcClient,
     pub home_network: String,
-    pub to: [u8; 32],
-    pub alias: u64,
+    pub to: abi::NetworkId,
+    pub link: abi::role::crosspond::LinkId,
+    pub peer: abi::role::crosspond::LinkId,
+    pub account: u64,
 }
 
 #[derive(Clone)]
@@ -271,44 +273,77 @@ pub async fn visit(
     account: u64,
 ) -> Result<Guest, String> {
     let (home, home_network) = home;
-    let from = home
-        .status()
-        .await
-        .map_err(|error| error.to_string())?
-        .genesis;
-    let ask = abi::encode(&abi::role::crosspond::Query::Link { network: to });
-    let signer = crate::backend::query_signer(&home_network);
+    let Some((link, peer)) = open_link(&home, &home_network, to).await? else {
+        return Err(format!("{home_network} has no open link to that network"));
+    };
+    Ok(Guest {
+        home,
+        home_network,
+        to,
+        link,
+        peer,
+        account,
+    })
+}
+
+async fn open_link(
+    home: &crate::backend::RpcClient,
+    network: &str,
+    to: abi::NetworkId,
+) -> Result<Option<(abi::role::crosspond::LinkId, abi::role::crosspond::LinkId)>, String> {
+    use abi::role::crosspond::{Query, Reply};
+    let mut after = None;
+    loop {
+        let asked = Query::To {
+            network: to,
+            after,
+            limit: None,
+        };
+        let Reply::Linked { links, next } = crosspond(home, network, &asked).await? else {
+            return Err(format!(
+                "crosspond on {network} answered To with another reply"
+            ));
+        };
+        for link in links {
+            let Reply::Link(Some(row)) = crosspond(home, network, &Query::Link { link }).await?
+            else {
+                continue;
+            };
+            if let Some(peer) = confirmed_peer(&row) {
+                return Ok(Some((link, peer)));
+            }
+        }
+        let Some(next) = next else {
+            return Ok(None);
+        };
+        after = Some(next);
+    }
+}
+
+fn confirmed_peer(link: &abi::role::crosspond::Link) -> Option<abi::role::crosspond::LinkId> {
+    link.peer.filter(|_| !link.closed)
+}
+
+async fn crosspond(
+    home: &crate::backend::RpcClient,
+    network: &str,
+    query: &abi::role::crosspond::Query,
+) -> Result<abi::role::crosspond::Reply, String> {
+    let signer = crate::backend::query_signer(network);
     let answer = home
         .role_query(
             noded_client::wire::Layer::Preconfirmed,
             &*signer,
-            home_network.as_bytes(),
+            network.as_bytes(),
             abi::role::CROSSPOND,
-            ask,
+            abi::encode(query),
         )
         .await
         .map_err(|asked| match asked {
             noded_client::Asked::Unsigned(refusal) => refusal.0,
             noded_client::Asked::Node(error) => error.to_string(),
         })?;
-    let linked = match abi::decode(&answer) {
-        Ok(abi::role::crosspond::Reply::Link(Some(link))) => !link.closed,
-        _ => false,
-    };
-    if !linked {
-        return Err(format!("{home_network} has no open link to that network"));
-    }
-    let alias = abi::Foreign {
-        network: from,
-        account,
-    }
-    .alias();
-    Ok(Guest {
-        home,
-        home_network,
-        to,
-        alias,
-    })
+    abi::decode(&answer).map_err(|refusal| refusal.sentence)
 }
 
 impl Connection {
@@ -1556,6 +1591,42 @@ mod rail_tests {
             }
         );
         assert_eq!(roster.code("explorer"), Some((view, true)));
+    }
+}
+
+#[cfg(test)]
+mod visit_tests {
+    use super::*;
+
+    fn link(peer: Option<u64>, closed: bool) -> abi::role::crosspond::Link {
+        abi::role::crosspond::Link {
+            network: [7; 32],
+            peer,
+            name: "there".into(),
+            epoch_length: 10,
+            trusted: 0,
+            header: None,
+            next_in: 1,
+            next_out: 1,
+            refused: None,
+            closed,
+            validators: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_guest_goes_only_over_an_open_link_the_other_end_confirmed() {
+        assert_eq!(confirmed_peer(&link(Some(4), false)), Some(4));
+        assert_eq!(
+            confirmed_peer(&link(None, false)),
+            None,
+            "a link the other end has not joined names no account there"
+        );
+        assert_eq!(
+            confirmed_peer(&link(Some(4), true)),
+            None,
+            "a closed link carries nothing"
+        );
     }
 }
 

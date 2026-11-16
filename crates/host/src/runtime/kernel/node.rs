@@ -1159,7 +1159,7 @@ async fn guest_frame(
             wire::Error::new(abi::reason::UNAUTHORIZED, said)
         })?;
     let send = abi::role::crosspond::Op::Send {
-        to: guest.to,
+        to: guest.link,
         port,
         op,
         deadline: None,

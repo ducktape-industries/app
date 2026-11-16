@@ -323,3 +323,35 @@ fn a_followed_node_with_full_verification_never_uses_raw_sections() {
     assert_eq!(whole, 1);
     assert!(ranges.is_empty());
 }
+
+#[test]
+fn a_followed_set_answers_what_its_account_read_said() {
+    let _serial = serial();
+    let member = follow_for_test("http://127.0.0.1:9", "member-net#1", "ab", Some(7)).unwrap();
+    let guest = follow_for_test("http://127.0.0.1:9", "guest-net#1", "", None).unwrap();
+    let unread = Set::new(
+        "http://127.0.0.1:9".into(),
+        "unread-net#1".into(),
+        String::new(),
+        None,
+        "ab".into(),
+        Membership::Unread,
+    );
+    let unread = register(unread, Log::of("unread-net#1")).unwrap();
+    assert_eq!(followed_membership("member-net#1"), Membership::Member(7));
+    assert_eq!(followed_membership("guest-net#1"), Membership::Absent);
+    assert_eq!(followed_membership("unread-net#1"), Membership::Unread);
+    drop(member);
+    assert_eq!(followed_membership("member-net#1"), Membership::Unread);
+    drop((guest, unread));
+}
+
+#[test]
+fn a_failed_account_read_is_unread_and_no_key_is_absent() {
+    let _serial = serial();
+    let client = crate::backend::rpc_client("http://127.0.0.1:9".to_owned());
+    let failed = handle().block_on(account_of(&client, "unread-net", "ab"));
+    assert_eq!(failed, Membership::Unread);
+    let keyless = handle().block_on(account_of(&client, "unread-net", ""));
+    assert_eq!(keyless, Membership::Absent);
+}

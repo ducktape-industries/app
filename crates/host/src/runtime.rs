@@ -52,8 +52,9 @@ pub(crate) use kernel::{Writes, writes};
 #[cfg(any(test, feature = "test-support"))]
 pub use notifier::follow_for_test;
 pub use notifier::{
-    Carried, Fanout, Followed, Recipient, STATUS_EVERY, Said, chain_named, chain_of, follow,
-    followed_url, lock_followed, notify_fanned, notify_unfanned, take_up,
+    Carried, Fanout, Followed, Membership, Recipient, STATUS_EVERY, Said, chain_named, chain_of,
+    follow, followed_membership, followed_url, lock_followed, notify_fanned, notify_unfanned,
+    take_up,
 };
 // the web view cleans a page's title as a window's (render/web.rs), the
 // av pieces a device's name (render/av.rs)

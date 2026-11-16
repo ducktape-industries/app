@@ -47,6 +47,21 @@ pub async fn account_of_key(
     noded_client::identity::account_of_key(client, network, key, &*query_signer(network)).await
 }
 
+pub async fn foreign(
+    client: &RpcClient,
+    network: &str,
+    link: u64,
+    account: u64,
+) -> Result<Option<u64>, String> {
+    let asked = identity::Query::OfForeign { link, account };
+    match noded_client::identity::ask(client, network, asked, &*query_signer(network)).await? {
+        identity::Reply::Number(number) => Ok(number),
+        _ => Err(format!(
+            "identity on {network} answered OfForeign with another reply"
+        )),
+    }
+}
+
 pub async fn submit_seated(client: &RpcClient, network: &str, op: &Op) -> Result<Vec<u8>, String> {
     let frame = seated_role_frame(client, network, abi::role::IDENTITY, abi::encode(op))
         .await
