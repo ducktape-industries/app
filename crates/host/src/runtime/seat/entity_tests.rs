@@ -2859,6 +2859,48 @@ fn a_death_in_the_background_is_taken_up_in_front(cx: &mut TestAppContext) {
     );
 }
 
+/// A view left in front as the app goes to the background hears that it is off screen then, and
+/// on screen again in front: both, in that order, on its first tick in front.
+#[gpui_kit::test]
+fn a_view_in_front_hears_the_app_leave_the_front_and_come_back(cx: &mut TestAppContext) {
+    const PROGRAM: &str = "visible-through-background";
+    const VISIBILITY: u64 = 97;
+    let (seat, _, mut native, pump) = deferred(cx, PROGRAM, &five_trees());
+    pump.at_once();
+    draw_now(&mut native);
+    {
+        let mounted = mounted_of(&seat, &native);
+        let mut locked = mounted.lock().unwrap();
+        let Slot::Ready(view) = &mut locked.slot else {
+            panic!("not seated");
+        };
+        view.visibility_subscriptions.push(VISIBILITY);
+    }
+    native.update(|_, cx| cx.set_global(Backgrounded(true)));
+    native.run_until_parked();
+    assert!(!crate::runtime::visible_for_test(PROGRAM));
+    native.update(|_, cx| cx.set_global(Backgrounded(false)));
+    native.run_until_parked();
+    draw_now(&mut native);
+    let heard: Vec<Vec<u8>> = crate::runtime::ticks_for_test(PROGRAM)
+        .into_iter()
+        .flatten()
+        .filter_map(|event| match event {
+            wire::Event::Response {
+                id: VISIBILITY,
+                result: Ok(item),
+                ..
+            } => Some(item),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        heard,
+        [wire::methods::encode(&false), wire::methods::encode(&true)]
+    );
+    assert!(crate::runtime::visible_for_test(PROGRAM));
+}
+
 /// A frame that lands in the background begins nothing after it: no kept
 /// snapshot, however due (SPEC §4.3); the turn in front again takes it.
 #[gpui_kit::test]

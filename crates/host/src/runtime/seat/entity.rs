@@ -245,7 +245,10 @@ impl Seat {
         cx: &mut Context<Self>,
     ) -> Self {
         let theme = cx.observe_global::<gpui_kit::component::Theme>(|this, cx| this.turn(cx));
-        let phase = cx.observe_global::<Backgrounded>(|this, cx| this.turn(cx));
+        let phase = cx.observe_global::<Backgrounded>(|this, cx| {
+            this.tell_the_view_whether_it_is_on_screen(cx);
+            this.turn(cx);
+        });
         let mounted = mounted(&network, program, instance);
         // a seat claimed with its code compiled starts here and now
         start_here(&mounted, program, cx);
@@ -459,6 +462,23 @@ impl Seat {
             self.in_front = in_front;
             self.wake(cx);
         }
+    }
+
+    fn on_screen(&self, cx: &App) -> bool {
+        self.in_front && !backgrounded(cx)
+    }
+
+    fn tell_the_view_whether_it_is_on_screen(&self, cx: &App) {
+        if self.hidden {
+            return;
+        }
+        let on_screen = self.on_screen(cx);
+        let mut locked = lock(&self.mounted);
+        let Slot::Ready(view) = &mut locked.slot else {
+            return;
+        };
+        view.set_visible(on_screen);
+        view.sync_visibility();
     }
 
     /// The shell says where the pane sits beyond its window ([`Placed`]).
@@ -819,7 +839,7 @@ impl Seat {
         }
         *props = self.props.clone();
         let ticks = view.ticks;
-        view.set_visible(self.in_front);
+        view.set_visible(self.on_screen(cx));
         view.set_presented(!self.placed.hidden);
         view.keeps_above = self.placed.keeps_above;
         view.set_placement(wire::methods::Placement {
