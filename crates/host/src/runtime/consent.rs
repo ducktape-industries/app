@@ -7,7 +7,9 @@
 //! validators, identity) from a view whose own program is not: an account
 //! with a grant may change that view's code (no vote reviews it), and the
 //! card says what the op does in the target program's own words
-//! (`program.describe`). The one exception is `op.put`: the host builds
+//! (`program.describe`). Two ops ask no card: a view's own device entry (identity's
+//! `PublishDeviceEntry`, `RetireDeviceEntry` naming the requesting view's program; any
+//! other program's entry is carded), and `op.put`: the host builds
 //! that blobs-role `Put` itself (`kernel::node::put`) from the bytes the
 //! view hands it, so the view never writes the op and no card asks. The
 //! app is a blind host, but it already names
@@ -441,6 +443,14 @@ pub fn needed(
             });
         };
         let asked = match op {
+            identity::Op::PublishDeviceEntry {
+                program: ref entry, ..
+            }
+            | identity::Op::RetireDeviceEntry { program: ref entry }
+                if entry == program =>
+            {
+                return None;
+            }
             identity::Op::RemoveKey { account, key } if own == Some(account) => {
                 let fingerprint = noded_client::join::fingerprint(&key);
                 Some(Words {
@@ -1083,6 +1093,27 @@ mod tests {
                 )
             );
             assert_eq!((words.title, words.described), (ACCOUNT, false));
+        }
+    }
+
+    #[test]
+    fn a_views_device_entry_to_identity_asks_no_card() {
+        let roles = abi::Roles::from_iter([(abi::role::IDENTITY, identity::PROGRAM)]);
+        let publish = abi::encode(&identity::Op::PublishDeviceEntry {
+            kind: identity::DeviceKind::Person,
+            program: "chat".into(),
+            agreement_key: [1; 32],
+            mls_signature_key: [2; 32],
+            signature: vec![3; 64],
+        });
+        let retire = abi::encode(&identity::Op::RetireDeviceEntry {
+            program: "chat".into(),
+        });
+        for body in [publish, retire] {
+            let own = needed("chat", Some(&roles), identity::PROGRAM, &body, Some(7));
+            assert_eq!(own, None);
+            let other = needed("other", Some(&roles), identity::PROGRAM, &body, Some(7));
+            assert!(other.is_some());
         }
     }
 
