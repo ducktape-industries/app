@@ -67,6 +67,7 @@ pub struct FoundingState {
     pub tab: Tab,
     pub place: NodeAt,
     pub install: Vec<Step>,
+    pub founded_here: bool,
 }
 
 /// Where a new network's node runs.
@@ -424,7 +425,13 @@ impl Founding {
             return;
         }
         self.begin(cx);
-        self.edit(|state| state.install = install_steps(0), cx);
+        self.edit(
+            |state| {
+                state.install = install_steps(0);
+                state.founded_here = false;
+            },
+            cx,
+        );
         self.show(Screen::Installing, cx);
         self.call = Some(spawn_on_runtime(
             cx,
@@ -448,6 +455,34 @@ impl Founding {
         self.call = Some(spawn_on_runtime(cx, local.install(binary), Self::installed));
     }
 
+    pub fn set_aside(&mut self, cx: &mut Context<Self>) {
+        let Some(local) = crate::contract::os().local_node() else {
+            return;
+        };
+        if self.state.busy {
+            return;
+        }
+        self.begin(cx);
+        self.call = Some(spawn_on_runtime(
+            cx,
+            local.set_aside(),
+            Self::set_aside_done,
+        ));
+    }
+
+    fn set_aside_done(
+        &mut self,
+        set_aside: Result<std::path::PathBuf, String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.call = None;
+        if let Err(error) = set_aside {
+            return self.fail(error, cx);
+        }
+        self.edit(|state| state.busy = false, cx);
+        self.install(cx);
+    }
+
     fn installed(&mut self, installed: Result<Installed, String>, cx: &mut Context<Self>) {
         self.call = None;
         let installed = match installed {
@@ -455,7 +490,8 @@ impl Founding {
             Err(error) => return self.fail(error, cx),
         };
         let Some(code) = installed.setup_code else {
-            let founded = "The node on this computer has a network already. Connect to it instead.";
+            self.edit(|state| state.founded_here = true, cx);
+            let founded = "The node on this computer has a network already. Set it aside to start a new one, or connect to it instead.";
             return self.fail(founded, cx);
         };
         self.edit(

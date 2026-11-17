@@ -1,7 +1,6 @@
-//! The node this computer runs for a person founding a network here: the latest ducktape release
-//! for this platform, fetched from dl.ducktape.industries and checked against the sha256 its
-//! release.json publishes, then registered once by its own `ducktape service install`; and beside
-//! it the founder's halo, the release's `halo` joined through it and run as a service of its own.
+//! The node this computer runs for a person founding a network here: the latest ducktape release,
+//! checked against release.json's sha256 and installed as a service in the app's own workspace,
+//! `local` under the ducktape home, with the founder's halo beside it; set aside whole to start over.
 use std::path::{Path, PathBuf};
 
 use ducktape_host::contract::{Installed, LocalNode};
@@ -12,6 +11,9 @@ const INSTALLED: i32 = 0;
 const NODES: &str = "binaries";
 const HALOS: &str = "halo";
 const LISTED: &str = "/v1/listed";
+const LOCAL: &str = "local";
+const HALO_WORKSPACE: &str = "halo";
+const SET_ASIDE: &str = "local-set-aside-";
 const ANOTHER_VERSION: &str =
     "This node and the app are different versions. Update the node, then try again.";
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -46,31 +48,48 @@ pub(crate) fn on_this_computer() -> Option<&'static dyn LocalNode> {
 impl LocalNode for Released {
     fn fetch(&self) -> rt::Fut<'static, Result<PathBuf, String>> {
         let platform = self.platform;
-        Box::pin(async move { current(RELEASE, platform, &home()?).await })
+        Box::pin(async move { current(RELEASE, platform, &home()?, &workspace()?).await })
     }
 
     fn install(&self, binary: PathBuf) -> rt::Fut<'static, Result<Installed, String>> {
-        Box::pin(async move { installed(&binary, &home()?).await })
+        Box::pin(async move { installed(&binary, &workspace()?, &home()?).await })
     }
 
     fn halo(&self, owner: u64) -> rt::Fut<'static, Result<(), String>> {
         let platform = self.platform;
-        Box::pin(async move { listed(RELEASE, platform, &home()?, owner).await })
+        Box::pin(async move { listed(RELEASE, platform, &home()?, &workspace()?, owner).await })
+    }
+
+    fn set_aside(&self) -> rt::Fut<'static, Result<PathBuf, String>> {
+        Box::pin(async move { set_aside(&home()?, &workspace()?).await })
     }
 }
 
-async fn current(release: &str, platform: &str, home: &Path) -> Result<PathBuf, String> {
+async fn current(
+    release: &str,
+    platform: &str,
+    home: &Path,
+    workspace: &Path,
+) -> Result<PathBuf, String> {
     let path = installed_at(home);
     let client = reqwest::Client::new();
     let release = fetched(&client, release).await?;
     let (url, sha256) = published(&release, NODES, platform)?;
-    placed(&client, &url, &sha256, &path, &["service", "stop"], home).await?;
+    let workspace = workspace.display().to_string();
+    let stop = ["--workspace", workspace.as_str(), "service", "stop"];
+    placed(&client, &url, &sha256, &path, &stop, home).await?;
     Ok(path)
 }
 
-async fn listed(release: &str, platform: &str, home: &Path, owner: u64) -> Result<(), String> {
-    let node = installed(&installed_at(home), home).await?;
-    let workspace = node.workspace.ok_or(ANOTHER_VERSION)?.join("halo");
+async fn listed(
+    release: &str,
+    platform: &str,
+    home: &Path,
+    workspace: &Path,
+    owner: u64,
+) -> Result<(), String> {
+    let node = installed(&installed_at(home), workspace, home).await?;
+    let workspace = node.workspace.ok_or(ANOTHER_VERSION)?.join(HALO_WORKSPACE);
     let workspace = workspace.display().to_string();
     let client = reqwest::Client::new();
     let release = fetched(&client, release).await?;
@@ -161,11 +180,43 @@ async fn placed(
     Ok(())
 }
 
-async fn installed(binary: &Path, home: &Path) -> Result<Installed, String> {
-    let output = ran(binary, &["service", "install"], home).await?;
+async fn installed(binary: &Path, workspace: &Path, home: &Path) -> Result<Installed, String> {
+    let workspace = workspace.display().to_string();
+    let install = ["--workspace", workspace.as_str(), "service", "install"];
+    let output = ran(binary, &install, home).await?;
     match output.status.code() {
         Some(INSTALLED) => Installed::read(&String::from_utf8_lossy(&output.stdout)),
         _ => Err(said(&output)),
+    }
+}
+
+async fn set_aside(home: &Path, workspace: &Path) -> Result<PathBuf, String> {
+    let halo = halo_at(home);
+    let halo_placed = halo.exists();
+    if halo_placed {
+        uninstalled(&halo, &workspace.join(HALO_WORKSPACE), home).await?;
+    }
+    uninstalled(&installed_at(home), workspace, home).await?;
+    let since_epoch = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|error| error.to_string())?;
+    let aside = workspace.with_file_name(format!("{SET_ASIDE}{}", since_epoch.as_millis()));
+    let (from, to) = (workspace.to_path_buf(), aside.clone());
+    rt::task::blocking(move || {
+        std::fs::rename(&from, &to).map_err(|error| format!("{}: {error}", to.display()))
+    })
+    .await
+    .map_err(|_| format!("setting {} aside did not finish", workspace.display()))??;
+    Ok(aside)
+}
+
+async fn uninstalled(binary: &Path, workspace: &Path, home: &Path) -> Result<(), String> {
+    let workspace = workspace.display().to_string();
+    let uninstall = ["--workspace", workspace.as_str(), "service", "uninstall"];
+    let output = ran(binary, &uninstall, home).await?;
+    match output.status.success() {
+        true => Ok(()),
+        false => Err(said(&output)),
     }
 }
 
@@ -219,6 +270,14 @@ fn home() -> Result<PathBuf, String> {
     let home = std::env::var_os("HOME").filter(|home| !home.is_empty());
     home.map(PathBuf::from)
         .ok_or_else(|| "ducktape goes under $HOME, which is not set".to_owned())
+}
+
+fn workspace() -> Result<PathBuf, String> {
+    Ok(local_workspace(&ducktape_home::root()?))
+}
+
+fn local_workspace(ducktape_home: &Path) -> PathBuf {
+    ducktape_home.join(LOCAL)
 }
 
 fn installed_at(home: &Path) -> PathBuf {
@@ -290,45 +349,40 @@ mod tests {
 
     #[test]
     #[ignore = "installs the nightly node under a home of its own and founds a network on it, which binds the UDP the pods sandbox refuses: integration.toml runs it on a Mac"]
-    fn the_nightly_node_replaces_another_founds_and_onboards_through_agent_routes() {
-        let elsewhere = std::env::var_os("DUCKTAPE_HOME").is_some();
-        assert!(
-            !elsewhere,
-            "DUCKTAPE_HOME would keep the node's workspace outside this home"
-        );
+    fn the_nightly_node_replaces_another_founds_onboards_through_agent_routes_and_starts_over() {
         let platform = PLATFORM.expect("a platform the release publishes a node for");
         let home = tempfile::tempdir().unwrap();
         let other = installed_at(home.path());
         std::fs::create_dir_all(other.parent().unwrap()).unwrap();
         std::fs::write(&other, b"a node of another release").unwrap();
         let rehearsed = rt::task::handle().block_on(rehearsed(platform, home.path().to_owned()));
-        let uninstalled = std::process::Command::new(&other)
-            .args(["service", "uninstall"])
-            .env("HOME", home.path())
-            .output()
-            .unwrap();
-        let halo = home.path().join(".ducktape").join("halo");
-        let halo_uninstalled = std::process::Command::new(halo_at(home.path()))
-            .arg("--workspace")
-            .arg(&halo)
-            .args(["service", "uninstall"])
-            .env("HOME", home.path())
-            .output();
+        let started_over = rt::task::handle().block_on(started_over(home.path().to_owned()));
         rehearsed.unwrap();
-        assert!(uninstalled.status.success(), "{}", said(&uninstalled));
-        let halo_uninstalled = halo_uninstalled.unwrap();
-        assert!(
-            halo_uninstalled.status.success(),
-            "{}",
-            said(&halo_uninstalled)
-        );
+        started_over.unwrap();
+    }
+
+    async fn started_over(home: PathBuf) -> Result<(), String> {
+        let workspace = local_workspace(&home.join(".ducktape"));
+        let aside = set_aside(&home, &workspace).await?;
+        let founded_network_moved = aside.join("network").exists();
+        let installed_again = installed(&installed_at(&home), &workspace, &home).await;
+        let cleared = set_aside(&home, &workspace).await;
+        if !founded_network_moved {
+            return Err(format!("{} holds no founded network", aside.display()));
+        }
+        let waits_to_be_set_up = installed_again?.setup_code.is_some();
+        if !waits_to_be_set_up {
+            return Err("the node installed after setting aside has a network already".to_owned());
+        }
+        cleared.map(drop)
     }
 
     async fn rehearsed(platform: &'static str, home: PathBuf) -> Result<(), String> {
-        let binary = current(NIGHTLY, platform, &home).await?;
-        let kept = current(NIGHTLY, platform, &home).await?;
+        let workspace = local_workspace(&home.join(".ducktape"));
+        let binary = current(NIGHTLY, platform, &home, &workspace).await?;
+        let kept = current(NIGHTLY, platform, &home, &workspace).await?;
         assert_eq!(kept, binary);
-        let installed = installed(&binary, &home).await?;
+        let installed = installed(&binary, &workspace, &home).await?;
         let code = installed
             .setup_code
             .ok_or("the node waits under no setup code")?;
@@ -398,7 +452,8 @@ mod tests {
         let (account, _) =
             backend::identity::create_plain_account(&client, network, "founder").await?;
         founding::vote(&client, network, account, node).await?;
-        listed(NIGHTLY, platform, home, account).await?;
+        let workspace = local_workspace(&home.join(".ducktape"));
+        listed(NIGHTLY, platform, home, &workspace, account).await?;
         founding::place(&client, network, halo, "compute", None).await?;
         founding::offer_compute(&client, network, halo, read).await?;
         founding::place(&client, network, halo, "model", None).await?;

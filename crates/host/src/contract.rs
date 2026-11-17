@@ -194,6 +194,9 @@ pub trait LocalNode: Send + Sync {
     /// The founder's halo beside this node, owned by `owner`: the release's `halo` joined through
     /// the node and run as a service of its own, answered once the network lists it.
     fn halo(&self, owner: u64) -> rt::Fut<'static, Result<(), String>>;
+    /// This node and its halo taken off the service manager, and the workspace the app keeps
+    /// them in moved aside whole, nothing deleted: answers where it went.
+    fn set_aside(&self) -> rt::Fut<'static, Result<PathBuf, String>>;
 }
 
 /// What `ducktape service install` printed.

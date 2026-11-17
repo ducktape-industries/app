@@ -857,15 +857,24 @@ impl LauncherLayer {
             .install
             .iter()
             .any(|step| step.progress == Progress::Failed);
-        let again = failed.then(|| {
-            ink::button(
+        let founded_here = state.founded_here;
+        let again = failed.then(|| match founded_here {
+            true => ink::button(
+                "installing-set-aside",
+                "Set it aside and start over",
+                Kind::Primary,
+                self.on_founding(Founding::set_aside),
+                false,
+                &ink,
+            ),
+            false => ink::button(
                 "installing-again",
                 "Try again",
                 Kind::Primary,
                 self.on_founding(Founding::place),
                 false,
                 &ink,
-            )
+            ),
         });
         let back = ink::button(
             "installing-back",
@@ -877,7 +886,7 @@ impl LauncherLayer {
         );
         let same_node = note(
             SharedString::from("installing-same-node"),
-            "It is the same node as a terminal install. Stop or remove it there with ducktape service stop or ducktape service uninstall.",
+            "A terminal reaches this node with ducktape --workspace ~/.ducktape/local service stop, or service uninstall.",
             ink.muted,
         );
         let body = step_rows(&state.install, &ink)
