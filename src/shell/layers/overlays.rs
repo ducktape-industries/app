@@ -416,7 +416,7 @@ impl Render for OverlayLayer {
 }
 
 const DIALOG_EDGE: f32 = 12.;
-const CARD_EDGE: f32 = 1.5;
+const CARD_EDGE: f32 = 1.;
 
 pub(in crate::shell) fn card_edge(closes: Overlay, alone: bool) -> f32 {
     match !alone || (closes == Overlay::Spotlight && !cfg!(target_os = "macos")) {
@@ -487,7 +487,7 @@ pub(in crate::shell) fn scrim(
         .bg(ink.bg)
         .text_color(ink.ink)
         .when(edge > 0., |card| {
-            card.border(px(edge)).border_color(ink.ink).shadow_lg()
+            card.border(px(edge)).border_color(ink.line).shadow_lg()
         });
     backdrop
         .child(dress(crate::a11y::modal(card)))

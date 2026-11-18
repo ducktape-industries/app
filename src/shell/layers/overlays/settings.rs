@@ -110,7 +110,7 @@ impl OverlayLayer {
                     true => design::spacing::LG,
                     false => design::spacing::XL,
                 };
-                let head = mono(500, design::type_scale::CAPTION as f32)
+                let head = sans(600, design::type_scale::CAPTION as f32)
                     .px(px(14.))
                     .pt(px(above as f32))
                     .pb(px(design::spacing::XS as f32))
@@ -1279,9 +1279,9 @@ impl OverlayLayer {
 
 fn heading(text: &'static str, ink: &Ink) -> gpui_kit::Div {
     use gpui_kit::*;
-    mono(400, 12.)
-        .text_color(ink.muted)
-        .pb(px(6.))
+    sans(600, 20.)
+        .text_color(ink.ink)
+        .pb(px(8.))
         .child(words(text, text))
 }
 

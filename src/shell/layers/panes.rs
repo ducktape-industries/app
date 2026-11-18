@@ -51,7 +51,7 @@ pub(in crate::shell) fn strip_name(
     filled: bool,
     ink: &super::super::ink::Ink,
 ) -> AnyElement {
-    use super::super::ink::{mono, sans};
+    use super::super::ink::sans;
     let name = |first: Div, title: &str, second: Div| {
         div()
             .flex()
@@ -63,17 +63,12 @@ pub(in crate::shell) fn strip_name(
             .into_any_element()
     };
     match (filled, title) {
-        (false, None) => mono(500, 12.)
-            .flex_shrink_0()
-            .text_color(ink.ink)
-            .child(label.to_owned())
-            .into_any_element(),
         (false, Some(title)) => name(
-            mono(500, 12.).text_color(ink.ink),
+            sans(500, 13.).text_color(ink.ink),
             title,
             sans(400, 12.5).text_color(ink.muted),
         ),
-        (true, None) => sans(500, 13.)
+        (_, None) => sans(500, 13.)
             .flex_shrink_0()
             .text_color(ink.ink)
             .child(label.to_owned())

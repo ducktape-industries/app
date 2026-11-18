@@ -60,7 +60,7 @@ impl OverlayLayer {
                 }
                 children += 1;
                 list = list.child(
-                    mono(400, 12.)
+                    sans(500, 12.)
                         .text_color(ink.muted)
                         .px(px(16.))
                         .py(px(6.))

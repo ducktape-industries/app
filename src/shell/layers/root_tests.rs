@@ -765,12 +765,21 @@ fn a_cached_dialog_dims_the_panes(cx: &mut TestAppContext) {
     for _ in 0..4 {
         frame(&mut native);
     }
-    for overlay in [Overlay::Spotlight, Overlay::Approve] {
+    for (overlay, card) in [
+        (Overlay::Spotlight, "spotlight"),
+        (Overlay::Approve, "approve"),
+    ] {
         super::tests::show(&view, Some(overlay), &mut native);
         for _ in 0..3 {
             frame(&mut native);
             let quads = cached_frame_quads_without_reader(&mut native);
             let scale = native.update(|window, _| window.scale_factor());
+            let [card_left, card_top, ..] = super::tests::edges(&mut native, card);
+            let is_the_card = |quad: &&gpui_kit::Quad| {
+                let left = (quad.bounds.origin.x.0 / scale).round() as i32;
+                let top = (quad.bounds.origin.y.0 / scale).round() as i32;
+                (left, top) == (card_left, card_top)
+            };
             let scrim = quads
                 .iter()
                 .find(|quad| {
@@ -791,7 +800,9 @@ fn a_cached_dialog_dims_the_panes(cx: &mut TestAppContext) {
             let pane = quads
                 .iter()
                 .filter(|quad| {
-                    quad.border_widths.top.0 == scale && quad.bounds.size.height.0 > 400. * scale
+                    quad.border_widths.top.0 == scale
+                        && quad.bounds.size.height.0 > 400. * scale
+                        && !is_the_card(quad)
                 })
                 .map(|quad| quad.order)
                 .max()

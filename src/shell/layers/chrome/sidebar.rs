@@ -377,8 +377,8 @@ impl Chrome {
         };
         let badge = self.rail.read(cx).badge(program);
         let on = entry.on(bar.front);
-        let open = head || bar.listed.iter().any(|it| it.program == program);
-        let hover = ink.ink;
+        let has_window = bar.listed.iter().any(|it| it.program == program);
+        let gutter = if entry.member { 19. } else { 5. };
         let tab = crate::a11y::roving_item(
             sans(if head { 500 } else { 400 }, 13.).id(entry.id()),
             stop,
@@ -397,11 +397,20 @@ impl Chrome {
         .gap(px(8.))
         .pl(px(if entry.member { 28. } else { 14. }))
         .cursor_pointer()
-        .text_color(match open {
-            true => ink.ink,
-            false => ink.muted,
-        })
-        .hover(move |style| style.text_color(hover));
+        .relative()
+        .text_color(ink.ink)
+        .when(has_window, |tab| {
+            tab.child(
+                div()
+                    .absolute()
+                    .left(px(gutter))
+                    .top_0()
+                    .bottom_0()
+                    .flex()
+                    .items_center()
+                    .child(super::window_open_mark(ink)),
+            )
+        });
         let tab = self
             .opening(tab, program)
             .child(

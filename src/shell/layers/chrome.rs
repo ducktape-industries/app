@@ -38,6 +38,7 @@ mod menus;
 mod sidebar;
 
 pub(in crate::shell) const BAR: f32 = 36.;
+const HANGING_EDGE: f32 = 1.;
 
 pub(in crate::shell) const MENU_SIZE: (f32, f32) = (400., 560.);
 pub(in crate::shell) const SIDEBAR: f32 = 220.;
@@ -357,7 +358,10 @@ impl Chrome {
             crate::backend::Layout::MenuBar | crate::backend::Layout::Headless => 8.,
             crate::backend::Layout::Sidebar => 4. + BAR + 4.,
         };
-        f32::from(window.viewport_size().height) - self.inset(window, cx).menus - clear - 3.
+        f32::from(window.viewport_size().height)
+            - self.inset(window, cx).menus
+            - clear
+            - 2. * HANGING_EDGE
     }
 
     fn backdrop(&self, id: &'static str, closes: Overlay, window: &Window, cx: &App) -> AnyElement {
@@ -407,8 +411,8 @@ impl Chrome {
             .flex_col()
             .bg(ink.bg)
             .text_color(ink.ink)
-            .border(px(1.5))
-            .border_color(ink.ink)
+            .border(px(HANGING_EDGE))
+            .border_color(ink.line)
             .shadow_lg()
             .w(px(width))
             .child(body);
@@ -1045,7 +1049,7 @@ impl Chrome {
                         .into_any_element(),
                 };
                 let tip = narrow.then(|| SharedString::from(name.clone()));
-                let hover = ink.ink;
+                let has_window = bar.listed.iter().any(|it| it.program == program);
                 let tab = crate::a11y::roving_item(
                     sans(400, 13.).id(SharedString::from(format!(
                         "rail/{}",
@@ -1063,13 +1067,12 @@ impl Chrome {
                 .gap(px(8.))
                 .px(px(10.))
                 .cursor_pointer()
-                .text_color(
-                    match selected || bar.listed.iter().any(|it| it.program == program) {
-                        true => ink.ink,
-                        false => ink.muted,
-                    },
-                )
-                .hover(move |style| style.text_color(hover));
+                .relative()
+                .text_color(ink.ink)
+                .when(selected, |tab| tab.bg(ink.surface))
+                .when(has_window, |tab| {
+                    tab.child(under_the_label(window_open_mark(ink)))
+                });
                 self.opening(tab, program)
                     .child(shown)
                     .when_some(tip, |tab, tip| {
@@ -1147,6 +1150,25 @@ impl Chrome {
     }
 }
 
+fn window_open_mark(ink: &Ink) -> Div {
+    div()
+        .size(px(4.))
+        .flex_shrink_0()
+        .rounded_full()
+        .bg(ink.ink)
+}
+
+fn under_the_label(mark: Div) -> Div {
+    div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .bottom(px(4.))
+        .flex()
+        .justify_center()
+        .child(mark)
+}
+
 impl Chrome {
     #[allow(
         clippy::too_many_arguments,
@@ -1169,10 +1191,10 @@ impl Chrome {
             .map(|row| self.rail.read(cx).badge(row.program))
             .sum();
         let selected = members.iter().any(|row| bar.focused == Some(row.program));
-        let lit = selected
-            || members
-                .iter()
-                .any(|row| bar.listed.iter().any(|it| it.program == row.program));
+        let has_window = members
+            .iter()
+            .any(|row| bar.listed.iter().any(|it| it.program == row.program));
+        let filled = selected || open;
         let name = match badge {
             ..=0 => group.to_owned(),
             count => format!("{group}, {count} unread"),
@@ -1181,7 +1203,7 @@ impl Chrome {
             false => group.to_owned(),
             true => group.chars().next().map(String::from).unwrap_or_default(),
         };
-        let (hover, surface, muted) = (ink.ink, ink.surface, ink.muted);
+        let (surface, muted) = (ink.surface, ink.muted);
         let toggle = self.toggle(menu);
         let tab = crate::a11y::Patch::default()
             .has_popup(accesskit::HasPopup::Menu)
@@ -1203,12 +1225,12 @@ impl Chrome {
             .gap(px(6.))
             .px(px(10.))
             .cursor_pointer()
-            .text_color(match lit {
-                true => ink.ink,
-                false => ink.muted,
+            .relative()
+            .text_color(ink.ink)
+            .when(filled, |tab| tab.bg(surface))
+            .when(has_window, |tab| {
+                tab.child(under_the_label(window_open_mark(ink)))
             })
-            .when(open, |tab| tab.bg(surface))
-            .hover(move |style| style.text_color(hover))
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();
                 toggle(cx);
