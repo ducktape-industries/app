@@ -778,7 +778,8 @@ Connect ─► /v1/status ─► keyring::bind ─► device key ─► account?
    only the newest open, and an open lives only while its `Opening` does: an
    Unlock that replaces it, a Lock or the last session leaving drops it, and
    on macOS that ends its Touch ID question (`device_key::Prompt`, asked with
-   `LAContext.evaluateAccessControl` before the item is read without asking).
+   `LAContext.evaluateAccessControl` on the access control the item is made
+   with, before the item is read without asking).
    `open_with` opens the legacy password key the same way; `seat_key` seats a
    key opened another way (`--live`, a founder), and `lock_signer` locks every
    network.

@@ -292,5 +292,5 @@ pub(super) fn dock(shown: bool) {
         true => NSApplicationActivationPolicy::Regular,
         false => NSApplicationActivationPolicy::Accessory,
     };
-    let _ = unsafe { NSApplication::sharedApplication(mtm).setActivationPolicy(policy) };
+    let _ = NSApplication::sharedApplication(mtm).setActivationPolicy(policy);
 }

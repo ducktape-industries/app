@@ -187,7 +187,7 @@ fn keychain_refused(status: i32) -> String {
     match status {
         CANCELLED => "Unlocking this device's key was cancelled. Try again, and confirm with Touch ID or your password.",
         AUTH_FAILED => "Touch ID or the password didn't match, so this device's key stayed locked. Try again.",
-        LOCKED => "This Mac is locked. Unlock it, then try again.",
+        LOCKED => "macOS didn't let this app ask for Touch ID or your password. If this Mac is locked, unlock it, then try again.",
         _ => "The system's key store said no or didn't answer. Try again.",
     }
     .into()
@@ -411,6 +411,7 @@ mod keychain {
     const LA_ERROR_USER_CANCEL: isize = -2;
     const LA_ERROR_SYSTEM_CANCEL: isize = -4;
     const LA_ERROR_APP_CANCEL: isize = -9;
+    const LA_ERROR_NOT_INTERACTIVE: isize = -1004;
 
     #[link(name = "LocalAuthentication", kind = "framework")]
     unsafe extern "C" {}
@@ -492,6 +493,7 @@ mod keychain {
         match code {
             LA_ERROR_USER_CANCEL | LA_ERROR_SYSTEM_CANCEL | LA_ERROR_APP_CANCEL => super::CANCELLED,
             LA_ERROR_AUTHENTICATION_FAILED => super::AUTH_FAILED,
+            LA_ERROR_NOT_INTERACTIVE => super::LOCKED,
             _ => errSecParam,
         }
     }
@@ -522,18 +524,6 @@ mod keychain {
                     ),
                 ]
             })
-        }
-
-        fn access_control(&self) -> Result<CFType, i32> {
-            let attributes = self
-                .attributes()?
-                .downcast_into::<CFDictionary>()
-                .ok_or(errSecParam)?;
-            // SAFETY: the Security framework's constant key
-            let key = unsafe { kSecAttrAccessControl }.cast::<std::ffi::c_void>();
-            let access = attributes.find(key).ok_or(errSecParam)?;
-            // SAFETY: a value the dictionary holds; CF retains it here
-            Ok(unsafe { CFType::wrap_under_get_rule(*access) })
         }
 
         fn query<const N: usize>(
@@ -586,8 +576,11 @@ mod keychain {
 
     impl super::Keychain for Item {
         fn copy(&self) -> Result<Zeroizing<Vec<u8>>, i32> {
-            let access = self.access_control()?;
-            self.context.evaluate(&access)?;
+            match self.attributes() {
+                Ok(_) | Err(super::LOCKED) => {}
+                Err(status) => return Err(status),
+            }
+            self.context.evaluate(&protection()?)?;
             // SAFETY: the Security framework's constant keys
             let found = self.matching(unsafe {
                 [
@@ -604,32 +597,35 @@ mod keychain {
         }
 
         fn add(&self, seed: &[u8]) -> Result<(), i32> {
-            // SAFETY: a constant protection class and flags; a null answer
-            // is the failure
-            let access = unsafe {
-                SecAccessControlCreateWithFlags(
-                    kCFAllocatorDefault,
-                    kSecAttrAccessibleWhenUnlockedThisDeviceOnly.cast(),
-                    kSecAccessControlUserPresence,
-                    std::ptr::null_mut(),
-                )
-            };
-            if access.is_null() {
-                return Err(errSecParam);
-            }
-            // SAFETY: created above, ours to release; the constant keys
+            let access = protection()?;
+            // SAFETY: the Security framework's constant keys
             let query = unsafe {
                 self.query([
-                    (
-                        kSecAttrAccessControl,
-                        CFType::wrap_under_create_rule(access.cast()),
-                    ),
+                    (kSecAttrAccessControl, access),
                     (kSecValueData, CFData::from_buffer(seed).into_CFType()),
                 ])
             };
             // SAFETY: a well-formed item; no result asked for
             status(unsafe { SecItemAdd(query.as_concrete_TypeRef(), std::ptr::null_mut()) })
         }
+    }
+
+    fn protection() -> Result<CFType, i32> {
+        // SAFETY: a constant protection class and flags; a null answer
+        // is the failure
+        let access = unsafe {
+            SecAccessControlCreateWithFlags(
+                kCFAllocatorDefault,
+                kSecAttrAccessibleWhenUnlockedThisDeviceOnly.cast(),
+                kSecAccessControlUserPresence,
+                std::ptr::null_mut(),
+            )
+        };
+        if access.is_null() {
+            return Err(errSecParam);
+        }
+        // SAFETY: created above, ours to release
+        Ok(unsafe { CFType::wrap_under_create_rule(access.cast()) })
     }
 
     fn status(code: i32) -> Result<(), i32> {
@@ -950,7 +946,7 @@ mod tests {
         let refusals = [
             (CANCELLED, "cancelled"),
             (AUTH_FAILED, "didn't match"),
-            (LOCKED, "This Mac is locked"),
+            (LOCKED, "didn't let this app ask"),
         ];
         for (status, says) in refusals {
             let keychain = Fake {
@@ -1063,7 +1059,11 @@ mod tests {
     fn an_unentitled_build_keeps_its_key_in_the_file_keychain() {
         let service = "ducktape-device-key-probe";
         let account = format!("probe:{}", rand::random::<u64>());
-        let item = keychain::Item::new(service, account.clone());
+        let item = keychain::Item::new(
+            service,
+            account.clone(),
+            std::sync::Arc::new(keychain::Context::new()),
+        );
         assert_eq!(item.copy().map(drop), Err(NOT_ENTITLED));
         assert_eq!(item.find(), Err(NOT_ENTITLED));
         os_store().unwrap();
