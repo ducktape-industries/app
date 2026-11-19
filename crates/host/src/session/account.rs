@@ -48,6 +48,7 @@ pub struct AccountState {
     /// Help greets a new account rather than titling itself.
     pub welcome: bool,
     pub presumed_signed_in: bool,
+    pub guest_signs_with_home_key: bool,
 }
 
 impl AccountState {
@@ -270,6 +271,14 @@ impl Account {
     }
 
     pub fn seat_moved(&mut self, cx: &mut Context<Self>) {
+        let guest_signs_with_home_key = self
+            .guest
+            .as_ref()
+            .is_some_and(|visit| self.home_signs(visit));
+        self.edit(
+            |state| state.guest_signs_with_home_key = guest_signs_with_home_key,
+            cx,
+        );
         let key = backend::key_seat(&self.network);
         if key == self.state.key {
             return;
@@ -345,7 +354,7 @@ impl Account {
         let Some(work) = backend::open_key(&self.network, &self.keyring, unlock) else {
             return;
         };
-        spawn_on_runtime(cx, work, |this, (), cx| this.seat_moved(cx)).detach();
+        spawn_on_runtime(cx, work, |this, _, cx| this.seat_moved(cx)).detach();
         self.seat_moved(cx);
     }
 
@@ -430,12 +439,17 @@ impl Account {
 
     pub fn host_as_guest(&mut self, visit: Visit, cx: &mut Context<Self>) {
         self.guest = Some(visit);
+        self.seat_moved(cx);
         self.resolve(cx);
+    }
+
+    pub fn is_guest(&self) -> bool {
+        self.guest.is_some()
     }
 
     pub fn signer(&self) -> &str {
         match &self.guest {
-            Some(visit) if self.home_signs(visit) => &visit.signer,
+            Some(visit) if self.state.guest_signs_with_home_key => &visit.signer,
             Some(_) => "",
             None => self.state.signer_key(),
         }

@@ -1132,10 +1132,32 @@ impl Windows {
     /// The reader's account (`host.show`): the console bar's account menu,
     /// over the console, raised.
     pub(crate) fn show_account(&mut self, cx: &mut Context<Self>) {
-        let account = self.home.account.clone();
-        let no_key_seated = account.read(cx).get().signer_key().is_empty();
-        if no_key_seated {
-            return account.update(cx, |account, cx| account.sign_in(cx));
+        let home = self.home.clone();
+        self.show_account_of(&home, cx);
+    }
+
+    pub(crate) fn show_account_asked_by(
+        &mut self,
+        seats: &Entity<super::Seats>,
+        cx: &mut Context<Self>,
+    ) {
+        let asking = std::iter::once(self.home.clone())
+            .chain(self.nets())
+            .find(|net| net.seats == *seats);
+        if let Some(asking) = asking {
+            self.show_account_of(&asking, cx);
+        }
+    }
+
+    fn show_account_of(&mut self, net: &Net, cx: &mut Context<Self>) {
+        let account = net.account.clone();
+        let no_key_signs = account.read(cx).signer().is_empty();
+        if no_key_signs {
+            let opens_the_key = match account.read(cx).is_guest() {
+                true => self.home.account.clone(),
+                false => account,
+            };
+            return opens_the_key.update(cx, |account, cx| account.sign_in(cx));
         }
         if self.headless_desk() {
             self.in_dialog(Overlay::Menu(super::Popover::Account), cx);

@@ -775,8 +775,13 @@ Connect ─► /v1/status ─► keyring::bind ─► device key ─► account?
    `KeySeat::{Closed, Opening, Open, Password, Locked, Failed}`. `open_key`
    starts an open (refused while one is out or the key is locked, unless it is
    an Unlock, which replaces an open that never answered), an answer settles
-   only the newest open, `seat_key` seats a key opened another way (the legacy
-   password, `--live`, a founder), and `lock_signer` locks every network.
+   only the newest open, and an open lives only while its `Opening` does: an
+   Unlock that replaces it, a Lock or the last session leaving drops it, and
+   on macOS that ends its Touch ID question (`device_key::Prompt`, asked with
+   `LAContext.evaluateAccessControl` before the item is read without asking).
+   `open_with` opens the legacy password key the same way; `seat_key` seats a
+   key opened another way (`--live`, a founder), and `lock_signer` locks every
+   network.
    Writes sign only with an `Open` key; the menu, tray, Spotlight, key screen
    and a guest's signer read `key_seat` or the `AccountState::key` copy
    `seat_moved` writes on each seat move. No password, no phrase for a

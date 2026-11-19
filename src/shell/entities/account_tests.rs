@@ -921,6 +921,7 @@ fn a_guest_lands_on_the_desk_signing_with_its_home_key(cx: &mut TestAppContext) 
         account.leave_network(cx);
         account.seed_network(UNREACHABLE_NODE, "testkit", "guest-keyring");
         account.open_device_key(cx);
+        account.seat_moved(cx);
     });
     let signer =
         |cx: &mut TestAppContext| account.read_with(cx, |held, _| held.signer().to_owned());
@@ -960,7 +961,17 @@ fn a_guest_lands_on_the_desk_signing_with_its_home_key(cx: &mut TestAppContext) 
         "a guest signed with a home key the lock put away"
     );
     backend::answer_open("home", Ok(Some(key(0xcd))));
-    assert_eq!(signer(cx), CD);
+    assert_eq!(
+        signer(cx),
+        "",
+        "a guest signed before the seat's move reached it"
+    );
+    account.update(cx, |account, cx| account.seat_moved(cx));
+    assert_eq!(
+        signer(cx),
+        CD,
+        "a guest kept its locked look once its home key opened"
+    );
     account.update(cx, |account, cx| {
         account.resolved(UNREACHABLE_NODE, "", Some((31, "ada@home".into())), cx)
     });

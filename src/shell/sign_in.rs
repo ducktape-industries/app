@@ -35,11 +35,11 @@ pub(crate) fn unlock(account: &mut Account, password: String, cx: &mut Context<A
         return;
     };
     spawn_on_runtime(cx, work, |account, said, cx| match said {
-        Ok(()) => account.seat_moved(cx),
-        Err(error) => {
+        Some(Err(error)) => {
             account.seat_moved(cx);
             account.unlock_failed(error, cx)
         }
+        Some(Ok(())) | None => account.seat_moved(cx),
     })
     .detach();
     account.seat_moved(cx);

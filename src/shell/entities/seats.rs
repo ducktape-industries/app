@@ -61,8 +61,8 @@ impl DeskSeats {
         for seats in seats {
             let heard = self.heard.iter().any(|(heard, _)| *heard == seats);
             if !heard {
-                let answering = cx.subscribe(&seats, |this, _, event: &SeatsEvent, cx| {
-                    this.answer(event, cx)
+                let answering = cx.subscribe(&seats, |this, seats, event: &SeatsEvent, cx| {
+                    this.answer(&seats, event, cx)
                 });
                 self.heard.push((seats, answering));
             }
@@ -156,7 +156,7 @@ impl DeskSeats {
         }
     }
 
-    fn answer(&mut self, event: &SeatsEvent, cx: &mut Context<Self>) {
+    fn answer(&mut self, seats: &Entity<Seats>, event: &SeatsEvent, cx: &mut Context<Self>) {
         let Some(windows) = self.windows.upgrade() else {
             return;
         };
@@ -205,7 +205,7 @@ impl DeskSeats {
                 windows.update(cx, |windows, cx| windows.open_artifact(beside, link, cx));
             }
             SeatsEvent::Show(_, _, view_wire::methods::Place::Account) => {
-                windows.update(cx, |windows, cx| windows.show_account(cx));
+                windows.update(cx, |windows, cx| windows.show_account_asked_by(seats, cx));
             }
             SeatsEvent::Show(_, _, view_wire::methods::Place::AddDevice) => {
                 windows.update(cx, |windows, cx| windows.show_add_device(cx));

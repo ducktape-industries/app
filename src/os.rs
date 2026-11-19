@@ -172,10 +172,13 @@ impl OsServices for DesktopOs {
         keyring: &str,
     ) -> rt::Fut<'static, Result<Option<Arc<dyn noded_client::Signer>>, KeyRefusal>> {
         let keyring = keyring.to_owned();
+        let prompt = crate::backend::device_key::Prompt::new();
+        let asked = prompt.clone();
         Box::pin(async move {
+            let _prompt_ends_with_this_open = prompt.ends_when_dropped();
             let opened = rt::task::blocking(move || {
                 let legacy = crate::backend::key_exists(&keyring);
-                crate::backend::device_key::open(&keyring, legacy)
+                crate::backend::device_key::open(&keyring, legacy, &asked)
             });
             match opened.await {
                 Ok(Ok(key)) => Ok(key.map(|key| Arc::new(key) as Arc<dyn noded_client::Signer>)),

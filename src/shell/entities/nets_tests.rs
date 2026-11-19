@@ -296,3 +296,47 @@ fn a_float_left_on_another_network_stays_out_as_a_popout(cx: &mut TestAppContext
         "the pane's seat went"
     );
 }
+
+#[gpui_kit::test]
+fn unlock_on_a_pane_opens_the_key_of_the_network_the_pane_is_on(cx: &mut TestAppContext) {
+    const PROGRAM: &str = "nets-unlock";
+    let _seat = crate::backend::seat_serial();
+    let _alone = crate::runtime::alone_for_test();
+    let _handed = HandedBack;
+    let Two { app, a, b, .. } = two(PROGRAM, cx);
+    let network_of = |net: &Net, cx: &TestAppContext| {
+        net.account
+            .read_with(cx, |account, _| account.network().to_owned())
+    };
+    let (network_a, network_b) = (network_of(&a, cx), network_of(&b, cx));
+    let key: std::sync::Arc<dyn noded_client::Signer> =
+        std::sync::Arc::new(ducktape_host::contract::testing::FakeKey([0xab; 32]));
+    crate::backend::answer_open(&network_b, Ok(Some(key)));
+    let refused = "this device's key did not open";
+    crate::backend::answer_open(&network_a, Err(refused.into()));
+    cx.run_until_parked();
+    a.screen
+        .update(cx, |screen, cx| _ = screen.set(Screen::Desk, cx));
+    assert!(
+        app.windows.read_with(cx, |windows, _| windows.home() == &b),
+        "the console is not on B"
+    );
+    assert!(
+        !b.account
+            .read_with(cx, |account, _| account.signer().is_empty()),
+        "B's key is not open"
+    );
+    a.seats.update(cx, |_, cx| {
+        cx.emit(ducktape_host::session::SeatsEvent::Show(
+            PROGRAM,
+            0,
+            view_wire::methods::Place::Account,
+        ))
+    });
+    cx.run_until_parked();
+    assert_ne!(
+        crate::backend::key_seat(&network_a),
+        crate::backend::KeySeat::Failed(refused.into()),
+        "Unlock on A's pane did not open A's key again"
+    );
+}

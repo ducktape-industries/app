@@ -83,7 +83,44 @@ trait Keychain {
 
 type Stores = Option<(Option<Box<dyn Keychain>>, keyring::Entry)>;
 
-fn stores(keyring: &str) -> Result<Stores, String> {
+/// The Touch ID question one open asks; ending it dismisses the question and fails its read.
+#[derive(Clone)]
+pub(crate) struct Prompt {
+    #[cfg(target_os = "macos")]
+    context: std::sync::Arc<keychain::Context>,
+}
+
+impl Prompt {
+    pub(crate) fn new() -> Self {
+        Self {
+            #[cfg(target_os = "macos")]
+            context: std::sync::Arc::new(keychain::Context::new()),
+        }
+    }
+
+    pub(crate) fn ends_when_dropped(self) -> PromptEndsWhenDropped {
+        PromptEndsWhenDropped(self)
+    }
+
+    fn end(&self) {
+        #[cfg(target_os = "macos")]
+        self.context.invalidate();
+    }
+}
+
+/// A prompt held by the open that asks it, ended when that open is dropped.
+pub(crate) struct PromptEndsWhenDropped(Prompt);
+
+impl Drop for PromptEndsWhenDropped {
+    fn drop(&mut self) {
+        self.0.end();
+    }
+}
+
+fn stores(
+    keyring: &str,
+    #[cfg_attr(not(target_os = "macos"), allow(unused_variables))] prompt: &Prompt,
+) -> Result<Stores, String> {
     if file_only() {
         return Ok(None);
     }
@@ -92,7 +129,11 @@ fn stores(keyring: &str) -> Result<Stores, String> {
     os_store().map_err(refused)?;
     let entry = keyring::Entry::new(SERVICE, &account).map_err(refused)?;
     #[cfg(target_os = "macos")]
-    let keychain: Option<Box<dyn Keychain>> = Some(Box::new(keychain::Item::new(SERVICE, account)));
+    let keychain: Option<Box<dyn Keychain>> = Some(Box::new(keychain::Item::new(
+        SERVICE,
+        account,
+        prompt.context.clone(),
+    )));
     #[cfg(not(target_os = "macos"))]
     let keychain = None;
     Ok(Some((keychain, entry)))
@@ -160,16 +201,20 @@ fn decode(seed: &[u8]) -> Result<ed25519::PrivateKey, String> {
     ed25519::PrivateKey::decode(seed).map_err(|_| "this device's key is damaged".to_string())
 }
 
-pub(crate) fn open(keyring: &str, legacy: bool) -> Result<Option<ed25519::PrivateKey>, String> {
+pub(crate) fn open(
+    keyring: &str,
+    legacy: bool,
+    prompt: &Prompt,
+) -> Result<Option<ed25519::PrivateKey>, String> {
     #[cfg(test)]
     tests::opened_on(keyring);
-    let stores = stores(keyring)?;
+    let stores = stores(keyring, prompt)?;
     let (keychain, entry) = split(&stores);
     open_in(keychain, entry, &file(keyring)?, legacy)
 }
 
 pub(crate) fn open_kept(keyring: &str) -> Result<Option<ed25519::PrivateKey>, String> {
-    let stores = stores(keyring)?;
+    let stores = stores(keyring, &Prompt::new())?;
     let (keychain, entry) = split(&stores);
     open_in(keychain, entry, &file(keyring)?, true)
 }
@@ -265,7 +310,7 @@ fn load_file(path: &Path) -> Result<Option<ed25519::PrivateKey>, String> {
 }
 
 pub(crate) fn save(keyring: &str, key: &ed25519::PrivateKey) -> Result<(), String> {
-    let stores = stores(keyring)?;
+    let stores = stores(keyring, &Prompt::new())?;
     let (keychain, entry) = split(&stores);
     save_in(keychain, entry, &file(keyring)?, key)
 }
@@ -314,7 +359,7 @@ fn mint(
 }
 
 pub(crate) fn level(keyring: &str) -> Result<KeyLevel, String> {
-    match stores(keyring)? {
+    match stores(keyring, &Prompt::new())? {
         Some((keychain, _)) => level_in(keychain.as_deref()),
         None => Ok(KeyLevel::File),
     }
@@ -333,13 +378,15 @@ fn level_in(keychain: Option<&dyn Keychain>) -> Result<KeyLevel, String> {
 
 #[cfg(target_os = "macos")]
 mod keychain {
+    use block2::RcBlock;
     use core_foundation::base::{CFType, TCFType as _, kCFAllocatorDefault};
     use core_foundation::boolean::CFBoolean;
     use core_foundation::data::CFData;
     use core_foundation::dictionary::CFDictionary;
     use core_foundation::string::{CFString, CFStringRef};
+    use objc2::encode::{Encode, Encoding};
     use objc2::rc::Retained;
-    use objc2::runtime::AnyObject;
+    use objc2::runtime::{AnyObject, Bool};
     use objc2::{class, msg_send, msg_send_id};
     use objc2_foundation::NSString;
     use security_framework_sys::access_control::{
@@ -354,10 +401,16 @@ mod keychain {
         kSecUseDataProtectionKeychain, kSecValueData,
     };
     use security_framework_sys::keychain_item::{SecItemAdd, SecItemCopyMatching};
+    use std::sync::Arc;
     use zeroize::Zeroizing;
 
     const RELEASE_SIGNING_TEAM: &str = "8464KRUNQG";
     const KEYCHAIN_READ_REASON: &str = "unlock this device's key";
+    const LA_ACCESS_CONTROL_OPERATION_USE_ITEM: isize = 1;
+    const LA_ERROR_AUTHENTICATION_FAILED: isize = -1;
+    const LA_ERROR_USER_CANCEL: isize = -2;
+    const LA_ERROR_SYSTEM_CANCEL: isize = -4;
+    const LA_ERROR_APP_CANCEL: isize = -9;
 
     #[link(name = "LocalAuthentication", kind = "framework")]
     unsafe extern "C" {}
@@ -367,17 +420,120 @@ mod keychain {
         static kSecUseAuthenticationUIFail: CFStringRef;
     }
 
+    /// One open's `LAContext`: the question it asks, and the read it authorizes.
+    pub(super) struct Context(Retained<AnyObject>);
+
+    // SAFETY: LocalAuthentication lets an LAContext be evaluated, read and invalidated from any thread
+    unsafe impl Send for Context {}
+    // SAFETY: as above
+    unsafe impl Sync for Context {}
+
+    /// A `SecAccessControlRef`, as an Objective-C argument.
+    #[repr(transparent)]
+    struct AccessControl(*const std::ffi::c_void);
+
+    // SAFETY: a `SecAccessControlRef` points to Security's opaque `__SecAccessControl`
+    unsafe impl Encode for AccessControl {
+        const ENCODING: Encoding = Encoding::Pointer(&Encoding::Struct("__SecAccessControl", &[]));
+    }
+
+    impl Context {
+        pub(super) fn new() -> Self {
+            // SAFETY: `LAContext` is linked above; `new` is its own
+            Self(unsafe { msg_send_id![class!(LAContext), new] })
+        }
+
+        pub(super) fn invalidate(&self) {
+            // SAFETY: LAContext's own `invalidate`
+            let () = unsafe { msg_send![&*self.0, invalidate] };
+        }
+
+        fn evaluate(&self, access: &CFType) -> Result<(), i32> {
+            let (answer, answered) = std::sync::mpsc::channel();
+            let reply = RcBlock::new(move |granted: Bool, error: *mut AnyObject| {
+                let outcome = match granted.as_bool() {
+                    true => Ok(()),
+                    false => Err(touch_id_refused(error)),
+                };
+                let _ = answer.send(outcome);
+            });
+            let reason = NSString::from_str(KEYCHAIN_READ_REASON);
+            let access = AccessControl(access.as_CFTypeRef());
+            // SAFETY: LAContext's own method; the access control outlives the call, and the
+            // block is copied by it
+            let () = unsafe {
+                msg_send![
+                    &*self.0,
+                    evaluateAccessControl: access,
+                    operation: LA_ACCESS_CONTROL_OPERATION_USE_ITEM,
+                    localizedReason: &*reason,
+                    reply: &*reply
+                ]
+            };
+            let outcome = answered.recv().unwrap_or(Err(errSecParam));
+            // SAFETY: LAContext's own setter
+            let () = unsafe { msg_send![&*self.0, setInteractionNotAllowed: Bool::YES] };
+            outcome
+        }
+
+        fn cf_type(&self) -> CFType {
+            // SAFETY: an Objective-C object is a CF type; CF retains it here
+            unsafe { CFType::wrap_under_get_rule(Retained::as_ptr(&self.0).cast()) }
+        }
+    }
+
+    fn touch_id_refused(error: *mut AnyObject) -> i32 {
+        // SAFETY: the reply's NSError, alive while the reply runs
+        let Some(error) = (unsafe { error.as_ref() }) else {
+            return errSecParam;
+        };
+        // SAFETY: NSError's own `code`
+        let code: isize = unsafe { msg_send![error, code] };
+        match code {
+            LA_ERROR_USER_CANCEL | LA_ERROR_SYSTEM_CANCEL | LA_ERROR_APP_CANCEL => super::CANCELLED,
+            LA_ERROR_AUTHENTICATION_FAILED => super::AUTH_FAILED,
+            _ => errSecParam,
+        }
+    }
+
     pub(super) struct Item {
         service: String,
         account: String,
+        context: Arc<Context>,
     }
 
     impl Item {
-        pub(super) fn new(service: &str, account: String) -> Self {
+        pub(super) fn new(service: &str, account: String, context: Arc<Context>) -> Self {
             Self {
                 service: service.to_owned(),
                 account,
+                context,
             }
+        }
+
+        fn attributes(&self) -> Result<CFType, i32> {
+            // SAFETY: the Security framework's constant keys and value
+            self.matching(unsafe {
+                [
+                    (kSecReturnAttributes, CFBoolean::true_value().into_CFType()),
+                    (
+                        kSecUseAuthenticationUI,
+                        CFString::wrap_under_get_rule(kSecUseAuthenticationUIFail).into_CFType(),
+                    ),
+                ]
+            })
+        }
+
+        fn access_control(&self) -> Result<CFType, i32> {
+            let attributes = self
+                .attributes()?
+                .downcast_into::<CFDictionary>()
+                .ok_or(errSecParam)?;
+            // SAFETY: the Security framework's constant key
+            let key = unsafe { kSecAttrAccessControl }.cast::<std::ffi::c_void>();
+            let access = attributes.find(key).ok_or(errSecParam)?;
+            // SAFETY: a value the dictionary holds; CF retains it here
+            Ok(unsafe { CFType::wrap_under_get_rule(*access) })
         }
 
         fn query<const N: usize>(
@@ -430,14 +586,13 @@ mod keychain {
 
     impl super::Keychain for Item {
         fn copy(&self) -> Result<Zeroizing<Vec<u8>>, i32> {
+            let access = self.access_control()?;
+            self.context.evaluate(&access)?;
             // SAFETY: the Security framework's constant keys
             let found = self.matching(unsafe {
                 [
                     (kSecReturnData, CFBoolean::true_value().into_CFType()),
-                    (
-                        kSecUseAuthenticationContext,
-                        touch_id_context_with_read_reason(),
-                    ),
+                    (kSecUseAuthenticationContext, self.context.cf_type()),
                 ]
             })?;
             let seed = found.downcast_into::<CFData>().ok_or(errSecParam)?;
@@ -445,17 +600,7 @@ mod keychain {
         }
 
         fn find(&self) -> Result<(), i32> {
-            // SAFETY: the Security framework's constant keys and value
-            self.matching(unsafe {
-                [
-                    (kSecReturnAttributes, CFBoolean::true_value().into_CFType()),
-                    (
-                        kSecUseAuthenticationUI,
-                        CFString::wrap_under_get_rule(kSecUseAuthenticationUIFail).into_CFType(),
-                    ),
-                ]
-            })
-            .map(drop)
+            self.attributes().map(drop)
         }
 
         fn add(&self, seed: &[u8]) -> Result<(), i32> {
@@ -492,15 +637,6 @@ mod keychain {
             0 => Ok(()),
             code => Err(code),
         }
-    }
-
-    fn touch_id_context_with_read_reason() -> CFType {
-        // SAFETY: `LAContext` is linked above; `new` and the setter are its own
-        let context: Retained<AnyObject> = unsafe { msg_send_id![class!(LAContext), new] };
-        let reason = NSString::from_str(KEYCHAIN_READ_REASON);
-        let () = unsafe { msg_send![&*context, setLocalizedReason: &*reason] };
-        // SAFETY: an Objective-C object is a CF type; CF retains it here
-        unsafe { CFType::wrap_under_get_rule(Retained::as_ptr(&context).cast()) }
     }
 }
 

@@ -2,6 +2,7 @@
 //! owned here alone, and the frames an open key signs. Every write a view
 //! submits is signed here — a view never sees a private key or a password.
 
+use futures::future::Either;
 use noded_client::SignError;
 use noded_client::hex::hex_encode;
 use noded_client::wire::{Frame, Tip, salt};
@@ -29,7 +30,10 @@ pub enum KeySeat {
 enum Phase {
     #[default]
     Closed,
-    Opening(u64),
+    Opening {
+        ticket: u64,
+        _open_runs_while_held: async_channel::Sender<()>,
+    },
     Open(Arc<dyn noded_client::Signer>),
     Password,
     Locked,
@@ -40,7 +44,7 @@ impl Phase {
     fn shown(&self) -> KeySeat {
         match self {
             Phase::Closed => KeySeat::Closed,
-            Phase::Opening(_) => KeySeat::Opening,
+            Phase::Opening { .. } => KeySeat::Opening,
             Phase::Open(key) => KeySeat::Open(hex_encode(&key.public_key())),
             Phase::Password => KeySeat::Password,
             Phase::Locked => KeySeat::Locked,
@@ -144,7 +148,7 @@ pub fn open_key(
     network: &str,
     keyring: &str,
     unlock: bool,
-) -> Option<impl Future<Output = ()> + 'static> {
+) -> Option<impl Future<Output = Option<()>> + 'static> {
     let keyring = keyring.to_owned();
     open_with(network, unlock, async move {
         let opened = crate::contract::os().device_key(&keyring).await;
@@ -156,27 +160,37 @@ pub fn open_with<T: 'static>(
     network: &str,
     unlock: bool,
     opener: impl Future<Output = (Opened, T)> + 'static,
-) -> Option<impl Future<Output = T> + 'static> {
+) -> Option<impl Future<Output = Option<T>> + 'static> {
     let ticket = OPENS.fetch_add(1, Ordering::Relaxed) + 1;
+    let (open_runs_while_held, ended) = async_channel::bounded::<()>(1);
     {
         let mut seats = seats();
         let seat = seats.entry(network.to_owned()).or_default();
         let opens = match seat.phase {
             Phase::Open(_) => false,
-            Phase::Opening(_) | Phase::Locked => unlock,
+            Phase::Opening { .. } | Phase::Locked => unlock,
             Phase::Closed | Phase::Password | Phase::Failed(_) => true,
         };
         if !opens {
             return None;
         }
-        seat.phase = Phase::Opening(ticket);
+        seat.phase = Phase::Opening {
+            ticket,
+            _open_runs_while_held: open_runs_while_held,
+        };
     }
     moved();
     let network = network.to_owned();
     Some(async move {
-        let (opened, said) = opener.await;
-        settle(&network, ticket, opened);
-        said
+        let opener = std::pin::pin!(opener);
+        let ended = std::pin::pin!(async move { ended.recv().await.is_err() });
+        match futures::future::select(opener, ended).await {
+            Either::Left(((opened, said), _)) => {
+                settle(&network, ticket, opened);
+                Some(said)
+            }
+            Either::Right(_) => None,
+        }
     })
 }
 
@@ -186,7 +200,7 @@ fn settle(network: &str, ticket: u64, opened: Opened) {
         let Some(seat) = seats.get_mut(network) else {
             return;
         };
-        if !matches!(seat.phase, Phase::Opening(out) if out == ticket) {
+        if !matches!(seat.phase, Phase::Opening { ticket: out, .. } if out == ticket) {
             return;
         }
         seat.phase = match opened {
@@ -204,10 +218,14 @@ pub fn answer_open(network: &str, opened: Opened) {
         let mut seats = seats();
         let seat = seats.entry(network.to_owned()).or_default();
         match seat.phase {
-            Phase::Opening(ticket) => ticket,
+            Phase::Opening { ticket, .. } => ticket,
             _ => {
                 let ticket = OPENS.fetch_add(1, Ordering::Relaxed) + 1;
-                seat.phase = Phase::Opening(ticket);
+                let (open_runs_while_held, _) = async_channel::bounded(1);
+                seat.phase = Phase::Opening {
+                    ticket,
+                    _open_runs_while_held: open_runs_while_held,
+                };
                 ticket
             }
         }
@@ -506,9 +524,50 @@ mod tests {
 
     fn opening(network: &str) -> u64 {
         match &seats()[network].phase {
-            Phase::Opening(ticket) => *ticket,
+            Phase::Opening { ticket, .. } => *ticket,
             _ => panic!("{network} is not opening"),
         }
+    }
+
+    struct MarksWhenDropped(Arc<std::sync::atomic::AtomicBool>);
+
+    impl Drop for MarksWhenDropped {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Relaxed);
+        }
+    }
+
+    fn never_answering() -> (
+        Arc<std::sync::atomic::AtomicBool>,
+        impl Future<Output = (Opened, ())> + 'static,
+    ) {
+        let dropped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let marks = MarksWhenDropped(dropped.clone());
+        let open = async move {
+            let _marks = marks;
+            std::future::pending::<(Opened, ())>().await
+        };
+        (dropped, open)
+    }
+
+    #[tokio::test]
+    async fn an_open_the_seat_stops_waiting_on_is_dropped_though_it_never_answers() {
+        let _serial = seat_serial();
+        hold_seat("h", 1);
+        let (first_dropped, first) = never_answering();
+        let first = open_with("h", false, first).unwrap();
+        let (second_dropped, second) = never_answering();
+        let second = open_with("h", true, second).unwrap();
+        assert_eq!(first.await, None, "an open Unlock replaced still ran");
+        assert!(first_dropped.load(Ordering::Relaxed));
+        lock_signer();
+        assert_eq!(second.await, None, "an open a Lock ended still ran");
+        assert!(second_dropped.load(Ordering::Relaxed));
+        let (third_dropped, third) = never_answering();
+        let third = open_with("h", true, third).unwrap();
+        assert!(unseat("h", 1));
+        assert_eq!(third.await, None, "an open its last session left still ran");
+        assert!(third_dropped.load(Ordering::Relaxed));
     }
 
     #[test]
