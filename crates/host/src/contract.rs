@@ -197,6 +197,9 @@ pub trait LocalNode: Send + Sync {
     /// This node and its halo taken off the service manager, and the workspace the app keeps
     /// them in moved aside whole, nothing deleted: answers where it went.
     fn set_aside(&self) -> rt::Fut<'static, Result<PathBuf, String>>;
+    /// The URL the node in the app's workspace answers at, as its node.toml names it; `None`
+    /// where no node is set up there.
+    fn address(&self) -> rt::Fut<'static, Result<Option<String>, String>>;
 }
 
 /// What `ducktape service install` printed.

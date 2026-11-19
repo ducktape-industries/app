@@ -11,6 +11,7 @@ const INSTALLED: i32 = 0;
 const NODES: &str = "binaries";
 const HALOS: &str = "halo";
 const LISTED: &str = "/v1/listed";
+const SETTINGS: &str = "node.toml";
 const LOCAL: &str = "local";
 const HALO_WORKSPACE: &str = "halo";
 const SET_ASIDE: &str = "local-set-aside-";
@@ -63,6 +64,28 @@ impl LocalNode for Released {
     fn set_aside(&self) -> rt::Fut<'static, Result<PathBuf, String>> {
         Box::pin(async move { set_aside(&home()?, &workspace()?).await })
     }
+
+    fn address(&self) -> rt::Fut<'static, Result<Option<String>, String>> {
+        Box::pin(async move { served_at(&workspace()?).await })
+    }
+}
+
+async fn served_at(workspace: &Path) -> Result<Option<String>, String> {
+    let reading = workspace.join(SETTINGS);
+    let named = reading.display().to_string();
+    let text = rt::task::blocking(move || match std::fs::read_to_string(&reading) {
+        Ok(text) => Ok(Some(text)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("{}: {error}", reading.display())),
+    })
+    .await
+    .map_err(|_| format!("reading {named} did not finish"))??;
+    let Some(text) = text else {
+        return Ok(None);
+    };
+    let settings: toml::Table = text.parse().map_err(|error| format!("{named}: {error}"))?;
+    let http = settings.get("http").and_then(toml::Value::as_str);
+    Ok(http.map(|http| format!("http://{http}")))
 }
 
 async fn current(
@@ -348,6 +371,18 @@ mod tests {
     }
 
     #[test]
+    fn the_local_node_answers_at_the_http_its_node_toml_names_and_none_without_one() {
+        let workspace = tempfile::tempdir().unwrap();
+        let read = |dir: &Path| rt::task::handle().block_on(served_at(dir));
+        assert_eq!(read(workspace.path()), Ok(None));
+        let settings =
+            "listen = \"127.0.0.1:4100\"\nhttp = \"127.0.0.1:8545\"\nhalo = \"0.0.0.0:4101\"\n";
+        std::fs::write(workspace.path().join(SETTINGS), settings).unwrap();
+        let served = Some("http://127.0.0.1:8545".to_owned());
+        assert_eq!(read(workspace.path()), Ok(served));
+    }
+
+    #[test]
     #[ignore = "installs the nightly node under a home of its own and founds a network on it, which binds the UDP the pods sandbox refuses: integration.toml runs it on a Mac"]
     fn the_nightly_node_replaces_another_founds_onboards_through_agent_routes_and_starts_over() {
         let platform = PLATFORM.expect("a platform the release publishes a node for");
@@ -383,6 +418,13 @@ mod tests {
         let kept = current(NIGHTLY, platform, &home, &workspace).await?;
         assert_eq!(kept, binary);
         let installed = installed(&binary, &workspace, &home).await?;
+        let served = served_at(&workspace).await?;
+        if served.as_deref() != Some(installed.address.as_str()) {
+            return Err(format!(
+                "node.toml names {served:?}, the install printed {}",
+                installed.address
+            ));
+        }
         let code = installed
             .setup_code
             .ok_or("the node waits under no setup code")?;
