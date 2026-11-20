@@ -141,6 +141,10 @@ impl Element for SlotDeferred {
                 .prepaint(window, cx);
             return;
         }
+        if place_is_clipped_out(bounds, window.content_mask().bounds) {
+            self.child = None;
+            return;
+        }
         let element = self.child.take().expect("deferred child is drawn once");
         *self.scopes.borrow_mut() = super::pointer::stack(window, cx);
         let key = window.with_global_id(ElementId::Name("deferred".into()), |id, _| {
@@ -170,6 +174,12 @@ impl Element for SlotDeferred {
             child.paint(window, cx);
         }
     }
+}
+
+fn place_is_clipped_out(place: Bounds<Pixels>, mask: Bounds<Pixels>) -> bool {
+    let place_overlaps_mask = mask.intersects(&place);
+    let place_starts_in_mask = mask.contains(&place.origin);
+    !(place_overlaps_mask | place_starts_in_mask)
 }
 
 pub(super) struct Portaled(pub(super) Portal, pub(super) Option<AnyElement>);
@@ -936,6 +946,51 @@ mod tests {
             let right = (mask.origin.x + mask.size.width).0;
             assert!(right > 25. * scale, "kept in the inner clip: {mask:?}");
             assert!(right <= 60. * scale, "out of its pane: {mask:?}");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_views_overlay_whose_place_its_clip_hides_is_not_drawn(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(gpui_kit::init);
+        let place = boxed(
+            "place",
+            gpui_kit::StyleRefinement::default()
+                .absolute()
+                .left(px(40.))
+                .size(px(10.)),
+            None,
+            vec![overlay(
+                gpui_kit::StyleRefinement::default()
+                    .absolute()
+                    .size(px(100.)),
+            )],
+        );
+        let inner = boxed(
+            "inner",
+            gpui_kit::StyleRefinement::default()
+                .relative()
+                .size(px(20.))
+                .overflow_hidden(),
+            None,
+            vec![place],
+        );
+        let root = boxed(
+            "page",
+            gpui_kit::StyleRefinement::default().size_full(),
+            None,
+            vec![inner],
+        );
+        let window = cx.open_window(size(px(200.), px(200.)), move |_, cx| {
+            Pane(cx.new(|_| ViewTree::new(root)))
+        });
+        let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        native.update(|window, cx| {
+            crate::render::draw_frame(window, cx);
+            let drawn = window
+                .painted_quads()
+                .into_iter()
+                .any(|quad| quad.background.as_solid() == Some(rgb(BELOW).into()));
+            assert!(!drawn, "an overlay whose place its clip hides is drawn");
         });
     }
 
