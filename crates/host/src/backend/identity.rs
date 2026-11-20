@@ -12,7 +12,8 @@ use super::{RpcClient, query_signer, seated_key, seated_role_frame};
 /// A self-serve account on `network` whose one key is this device's
 /// (seated) key: identity's `Create`, no passkey. Its number and name, as
 /// the rail shows them. A key that already holds an account (a retry after
-/// a lost answer) is not an error here: that account is the answer.
+/// a lost answer, or the founder's, which the founding made) is not an error
+/// here: that account is the answer, named as asked.
 pub async fn create_plain_account(
     client: &RpcClient,
     network: &str,
@@ -21,11 +22,21 @@ pub async fn create_plain_account(
     let device = seated_key(network)
         .await
         .map_err(|refusal| refusal.message)?;
-    if let Some(account) = account_of_key(client, network, device).await? {
-        return Ok(account);
+    let name = name.trim();
+    match account_of_key(client, network, device).await? {
+        Some((number, held)) if held == name => return Ok((number, held)),
+        Some((number, _)) => {
+            let rename = Op::SetName {
+                account: number,
+                name: name.to_owned(),
+            };
+            submit_seated(client, network, &rename).await?;
+            return Ok((number, name.to_owned()));
+        }
+        None => {}
     }
     let number = create_seated(client, network, name).await?;
-    Ok((number, name.trim().to_owned()))
+    Ok((number, name.to_owned()))
 }
 
 pub async fn create_seated(client: &RpcClient, network: &str, name: &str) -> Result<u64, String> {

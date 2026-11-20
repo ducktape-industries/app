@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 use std::future::Future;
 
-use super::{Account, Link, Screen, Session, SessionState, Slice, spawn_on_runtime};
+use super::{Account, AccountStep, Link, Screen, Session, SessionState, Slice, spawn_on_runtime};
 use crate::backend::founding::{self, ModelAccount};
 use crate::backend::onboarding::Onboarding;
 use crate::backend::sign_in::{self, Keyed, Wire};
@@ -265,6 +265,13 @@ impl Work {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Seen {
+    Nothing,
+    NoAccount,
+    Genesis,
+}
+
 pub struct Founding {
     state: FoundingState,
     screen: Entity<Slice<Screen>>,
@@ -274,6 +281,7 @@ pub struct Founding {
     chosen: Option<(String, u64)>,
     pending: Option<Work>,
     founder: Option<u64>,
+    seen: Seen,
     call: Option<Task<()>>,
     found_call: Option<Task<()>>,
     cataloging: Option<Task<()>>,
@@ -281,6 +289,7 @@ pub struct Founding {
     listing: Option<Task<()>>,
     naming: Option<(String, String)>,
     _account: Subscription,
+    _screen: Subscription,
     _session: Subscription,
 }
 
@@ -294,6 +303,7 @@ impl Founding {
         let observing = cx.observe(&account, |this, account, cx| {
             this.account_moved(&account, cx)
         });
+        let showing = cx.observe(&screen, |this, screen, cx| this.screen_moved(&screen, cx));
         let hearing = cx.observe(&session, |this, session, cx| {
             this.session_moved(&session, cx)
         });
@@ -306,6 +316,7 @@ impl Founding {
             chosen: None,
             pending: None,
             founder: None,
+            seen: Seen::Nothing,
             call: None,
             found_call: None,
             cataloging: None,
@@ -313,6 +324,7 @@ impl Founding {
             listing: None,
             naming: None,
             _account: observing,
+            _screen: showing,
             _session: hearing,
         }
     }
@@ -727,6 +739,8 @@ impl Founding {
                 self.code = None;
                 self.chosen = None;
                 self.pending = Some(Work::Account);
+                self.founder = None;
+                self.seen = Seen::Nothing;
                 self.naming = None;
                 let mut steps = vec![
                     step(
@@ -999,22 +1013,52 @@ impl Founding {
     }
 
     fn account_moved(&mut self, account: &Entity<Account>, cx: &mut Context<Self>) {
-        let awaiting_account = self.pending == Some(Work::Account);
-        if !awaiting_account {
+        if self.pending != Some(Work::Account) {
             return;
         }
-        let made = {
+        let answer = {
             let account = account.read(cx);
             let on_this_network = account.network() == self.state.network;
-            let number = match account.get().account {
-                Some(Some((number, _))) => Some(number),
-                _ => None,
-            };
-            number.filter(|_| on_this_network)
+            account.get().account.clone().filter(|_| on_this_network)
         };
-        let Some(number) = made else {
+        match (self.seen, answer) {
+            (Seen::Nothing, Some(None)) => self.seen = Seen::NoAccount,
+            (Seen::Nothing, Some(Some((number, _)))) => {
+                self.seen = Seen::Genesis;
+                self.founder = Some(number);
+                self.show(
+                    Screen::Account {
+                        step: AccountStep::Name,
+                    },
+                    cx,
+                );
+            }
+            (Seen::NoAccount, Some(Some((number, _)))) => self.account_done(number, cx),
+            _ => {}
+        }
+    }
+
+    fn screen_moved(&mut self, screen: &Entity<Slice<Screen>>, cx: &mut Context<Self>) {
+        let renaming = self.pending == Some(Work::Account) && self.seen == Seen::Genesis;
+        if !renaming || matches!(screen.read(cx).get(), Screen::Account { .. }) {
             return;
+        }
+        let held = {
+            let account = self.account.read(cx);
+            match (
+                account.network() == self.state.network,
+                &account.get().account,
+            ) {
+                (true, Some(Some((number, _)))) => Some(*number),
+                _ => self.founder,
+            }
         };
+        if let Some(number) = held {
+            self.account_done(number, cx);
+        }
+    }
+
+    fn account_done(&mut self, number: u64, cx: &mut Context<Self>) {
         self.founder = Some(number);
         self.edit(
             |state| {
@@ -1662,6 +1706,110 @@ mod tests {
             models: true,
             routes,
         }
+    }
+
+    struct AtAccount {
+        founding: gpui_kit::Entity<super::Founding>,
+        account: gpui_kit::Entity<super::Account>,
+        screen: gpui_kit::Entity<super::Slice<super::Screen>>,
+        node: String,
+        key: String,
+    }
+
+    impl AtAccount {
+        fn new(cx: &mut gpui_kit::TestAppContext) -> Self {
+            use super::{Founding, Progress, Screen, step};
+            use gpui_kit::AppContext as _;
+            let session = cx.update(super::super::tests::session);
+            let (_, account, screen) = session.read_with(cx, |session, _| session.parts());
+            let founding =
+                cx.new(|cx| Founding::new(screen.clone(), session.clone(), account.clone(), cx));
+            let (node, key, network) = account.read_with(cx, |account, _| {
+                let key = account.get().signer_key().to_owned();
+                let node = account.client().endpoint().to_owned();
+                (node, key, account.network().to_owned())
+            });
+            founding.update(cx, |founding, cx| {
+                founding.state.network = network;
+                founding.state.steps = vec![
+                    step("Network founded", String::new(), Progress::Done),
+                    step("Your account", String::new(), Progress::Running),
+                ];
+                founding.pending = Some(Work::Account);
+                founding.show(Screen::Founding, cx);
+            });
+            Self {
+                founding,
+                account,
+                screen,
+                node,
+                key,
+            }
+        }
+
+        fn resolve(&self, held: Option<(u64, String)>, cx: &mut gpui_kit::TestAppContext) {
+            let (node, key) = (&self.node, &self.key);
+            self.account
+                .update(cx, |account, cx| account.resolved(node, key, held, cx));
+        }
+
+        fn shown(&self, cx: &mut gpui_kit::TestAppContext) -> super::Screen {
+            self.screen.read_with(cx, |screen, _| *screen.get())
+        }
+
+        fn progress(&self, cx: &mut gpui_kit::TestAppContext) -> (Option<Work>, bool) {
+            self.founding.read_with(cx, |founding, _| {
+                let done =
+                    founding.get().steps[super::ACCOUNT_STEP].progress == super::Progress::Done;
+                (founding.pending, done)
+            })
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_founded_account_is_named_on_the_account_screen_before_the_vote(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use super::{AccountStep, Screen};
+        let at = AtAccount::new(cx);
+        at.resolve(Some((7, "founder".to_owned())), cx);
+        let naming = Screen::Account {
+            step: AccountStep::Name,
+        };
+        assert_eq!(at.shown(cx), naming);
+        assert_eq!(at.progress(cx), (Some(Work::Account), false));
+        at.account.update(cx, |account, cx| {
+            account.account_created(Ok((7, "ada".to_owned())), cx)
+        });
+        assert_eq!(at.shown(cx), Screen::Founding);
+        assert_eq!(at.progress(cx), (Some(Work::Vote), true));
+    }
+
+    #[gpui_kit::test]
+    fn not_now_on_the_founded_accounts_name_screen_keeps_its_name_and_goes_on_to_the_vote(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let at = AtAccount::new(cx);
+        at.resolve(Some((7, "founder".to_owned())), cx);
+        at.account
+            .update(cx, |account, cx| account.create_later(cx));
+        assert_eq!(at.shown(cx), super::Screen::Founding);
+        assert_eq!(at.progress(cx), (Some(Work::Vote), true));
+    }
+
+    #[gpui_kit::test]
+    fn a_key_with_no_account_goes_on_once_the_account_screen_makes_one(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let at = AtAccount::new(cx);
+        at.resolve(None, cx);
+        assert_eq!(at.shown(cx), super::Screen::Founding);
+        assert_eq!(at.progress(cx), (Some(Work::Account), false));
+        at.account.update(cx, |account, cx| {
+            account.account_created(Ok((8, "bo".to_owned())), cx)
+        });
+        assert_eq!(at.shown(cx), super::Screen::Founding);
+        assert_eq!(at.progress(cx), (Some(Work::Vote), true));
     }
 
     #[test]

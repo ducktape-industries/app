@@ -491,8 +491,11 @@ mod tests {
             .answering(None)
             .await
             .map_err(|error| error.to_string())?;
-        let (account, _) =
-            backend::identity::create_plain_account(&client, network, "founder").await?;
+        let (account, named) =
+            backend::identity::create_plain_account(&client, network, "Rehearsal").await?;
+        if named != "Rehearsal" {
+            return Err(format!("the founder's account is named {named}"));
+        }
         founding::vote(&client, network, account, node).await?;
         let workspace = local_workspace(&home.join(".ducktape"));
         listed(NIGHTLY, platform, home, &workspace, account).await?;
@@ -502,6 +505,23 @@ mod tests {
         for (provider, _) in ducktape_host::session::OFFERED {
             founding::route(&client, network, provider).await?;
         }
-        Ok(())
+        let keyed = backend::sign_in::Keyed {
+            wire: backend::sign_in::Wire::Anthropic,
+            base: "http://127.0.0.1:9".to_owned(),
+            key: String::new(),
+        };
+        let to = view_wire::methods::ModelTo {
+            provider: "anthropic".to_owned(),
+            name: "rehearsal".to_owned(),
+        };
+        founding::keyed(&client, network, keyed, to).await?;
+        let (accounts, _) = founding::model_accounts(&client, network, None).await?;
+        let added = accounts
+            .iter()
+            .any(|account| account.provider == "anthropic" && account.name == "rehearsal");
+        match added {
+            true => Ok(()),
+            false => Err("model lists no account the founder added".to_owned()),
+        }
     }
 }
