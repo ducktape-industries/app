@@ -438,6 +438,14 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         }
     }
 
+    fun openWebPage(url: String) = runOnUiThread {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE))
+        } catch (missing: ActivityNotFoundException) {
+            Log.w("ducktape", "no browser for a web page", missing)
+        }
+    }
+
     override fun onConfigurationChanged(config: Configuration) {
         super.onConfigurationChanged(config)
         Native.configuration(config.uiMode)

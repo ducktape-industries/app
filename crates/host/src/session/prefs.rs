@@ -4,7 +4,7 @@
 //! choice already made notifies nobody. A sidebar drag edits the width as
 //! it moves and saves it once, when it is let go.
 use super::Slice;
-use crate::backend::{self, Appearance, Layout};
+use crate::backend::{self, Appearance, Layout, WebLinks};
 use crate::runtime::notify;
 use gpui_kit::Context;
 
@@ -29,6 +29,7 @@ pub struct Prefs {
     pub debug: bool,
     pub text_size: TextSize,
     pub look: design::Look,
+    pub web_links: WebLinks,
 }
 
 pub const DYNAMIC_TYPE_BODY: [u64; 12] = [14, 15, 16, 17, 19, 21, 23, 28, 33, 40, 47, 53];
@@ -96,6 +97,7 @@ impl Prefs {
             debug: backend::load_debug(),
             text_size: TextSize::of_points(backend::load_text_size()),
             look: backend::load_look(),
+            web_links: backend::load_web_links(),
         }
     }
 
@@ -136,6 +138,12 @@ impl Slice<Prefs> {
         let _timed = timed();
         backend::save_motion(on);
         self.edit(|prefs| prefs.motion = on, cx);
+    }
+
+    pub fn set_web_links(&mut self, choice: WebLinks, cx: &mut Context<Self>) {
+        let _timed = timed();
+        backend::save_web_links(choice);
+        self.edit(|prefs| prefs.web_links = choice, cx);
     }
 
     pub fn drag_sidebar_width(&mut self, width: f32, cx: &mut Context<Self>) {
@@ -233,6 +241,7 @@ impl Slice<Prefs> {
                 prefs.debug = loaded.debug;
                 prefs.text_size = loaded.text_size;
                 prefs.look = loaded.look;
+                prefs.web_links = loaded.web_links;
             },
             cx,
         );

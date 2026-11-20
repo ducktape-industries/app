@@ -805,3 +805,22 @@ pub fn open_settings(page: &str) {
         tracing::error!(target: "ducktape::phone", %error, "the app's settings did not open");
     }
 }
+
+pub fn open_web_page(url: &str) -> bool {
+    let opened = gpui_mobile::android::jni::with_env(|env| {
+        let activity = gpui_mobile::android::jni::activity(env)?;
+        let url = env.new_string(url).map_err(|error| error.to_string())?;
+        env.call_method(
+            &activity,
+            jni::jni_str!("openWebPage"),
+            jni::jni_sig!("(Ljava/lang/String;)V"),
+            &[JValue::Object(&url)],
+        )
+        .map(drop)
+        .map_err(|error| error.to_string())
+    });
+    if let Err(error) = &opened {
+        tracing::error!(target: "ducktape::phone", %error, "a web page did not reach the system's browser");
+    }
+    opened.is_ok()
+}

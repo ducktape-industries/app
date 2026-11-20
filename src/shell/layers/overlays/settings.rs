@@ -798,7 +798,43 @@ impl OverlayLayer {
                 ink,
             ),
         ]);
+        if !cfg!(target_arch = "wasm32") {
+            let chosen = self.prefs.read(cx).get().web_links;
+            let web_links = self.web_links_choice(chosen, ink, cx);
+            page.push(setting(
+                "Open web links in",
+                "ducktape opens a web page in its own Browser tab; My browser hands it to your system's browser, where saved passwords and Google sign-in work. duck:// links always open in ducktape.",
+                web_links,
+                ink,
+            ));
+        }
         page
+    }
+
+    fn web_links_choice(
+        &mut self,
+        chosen: crate::backend::WebLinks,
+        ink: &Ink,
+        cx: &gpui_kit::App,
+    ) -> gpui_kit::Stateful<gpui_kit::Div> {
+        use crate::backend::WebLinks;
+        self.segmented(
+            "web_links",
+            "Open web links in",
+            [
+                ("ducktape", WebLinks::Ducktape),
+                ("My browser", WebLinks::SystemBrowser),
+            ]
+            .map(|(label, pick)| {
+                (
+                    label.into(),
+                    chosen == pick,
+                    self.on_prefs(move |prefs, cx| prefs.set_web_links(pick, cx)),
+                )
+            }),
+            ink,
+            cx,
+        )
     }
 
     fn notifications_page(&mut self, ink: &Ink, cx: &gpui_kit::App) -> Vec<gpui_kit::Div> {

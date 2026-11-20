@@ -7,21 +7,21 @@
 //! phone holds an account); This phone (the device, its key, where the key is
 //! kept); Network (the one in hand, Switch network…, This node: the
 //! validators role's view at `here`);
-//! Appearance (System, Light or Dark, the look and its tune, and debug mode's
-//! switch); the app's version at the foot. Add a device and Switch network
+//! Appearance (System, Light or Dark, the look and its tune, where web links
+//! open, and debug mode's switch); the app's version at the foot. Add a device and Switch network
 //! open as sheets over it (`Sheet::AddDevice`, `Sheet::Switch`). The Expo
 //! dev build's Relay section is not here: a phone build is never one.
 //!
 //! It reads the session (the node, the network), the chain (the network's
 //! founding time), the account (its name, this phone's key), the prefs and
-//! what the key store said for the keyring in hand; it writes three prefs,
-//! the appearance, the look and debug mode (the Expo build had neither: it followed
-//! the system).
+//! what the key store said for the keyring in hand; it writes four prefs,
+//! the appearance, the look, where web links open and debug mode (the Expo
+//! build had none: it followed the system).
 
 use super::look::{self, Palette};
 use super::{Root, about, home, join};
 use ducktape_host::a11y::Control as _;
-use ducktape_host::backend::Appearance;
+use ducktape_host::backend::{Appearance, WebLinks};
 use ducktape_host::contract::{KeyLevel, KeyStorage};
 use ducktape_host::session::Shared;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -339,6 +339,9 @@ pub fn tab(
                 .child(about::section("Appearance", None, palette))
                 .child(appearance(shared, palette, cx))
                 .child(look_rows(shared, palette, cx))
+                .children(
+                    (!cfg!(target_arch = "wasm32")).then(|| web_links_row(shared, palette, cx)),
+                )
                 .child(debug)
                 .child(version),
         )
@@ -370,6 +373,38 @@ fn appearance(shared: &Shared, palette: Palette, cx: &mut Context<Root>) -> Div 
                     "Light and dark come from {}'s setting. Every program follows it too.",
                     crate::os::SYSTEM
                 )),
+        )
+}
+
+fn web_links_row(shared: &Shared, palette: Palette, cx: &mut Context<Root>) -> Div {
+    let now = shared.prefs.read(cx).get().web_links;
+    let choices = [
+        (WebLinks::Ducktape, "ducktape", None),
+        (WebLinks::SystemBrowser, "My browser", None),
+    ];
+    let set: Set<WebLinks> = |root, choice, cx| {
+        root.shared
+            .prefs
+            .update(cx, |prefs, cx| prefs.set_web_links(choice, cx));
+    };
+    div()
+        .pt(px(look::gap::XXS))
+        .pb(px(look::gap::LG))
+        .px(px(look::GUTTER))
+        .border_b_1()
+        .border_color(palette.border())
+        .flex()
+        .flex_col()
+        .gap(px(look::gap::XXS))
+        .child(
+            look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
+                .child("Open web links in"),
+        )
+        .child(picker("web-links", now, choices, true, palette, set, cx))
+        .child(
+            look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
+                .mt(px(look::gap::SM))
+                .child("My browser opens a web page in your phone's own browser, where saved passwords and Google sign-in work. duck:// links always open in ducktape."),
         )
 }
 

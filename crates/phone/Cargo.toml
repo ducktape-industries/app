@@ -78,16 +78,19 @@ ducktape-host-jsc = { path = "../host-jsc" }
 # the web pieces' pages, in WKWebViews (`os/ios/pages.rs`, `phone/ios/InlinePages.swift`)
 ducktape-web = { path = "../web", features = ["native"] }
 ducktape-gpui-ios.workspace = true
-# the system's version App settings names (`os::phone`); gpui_ios's own
+# the system's version App settings names (`os::phone`) and the address a
+# web page opens at (`os::open_in_the_default_browser`); gpui_ios's own
 # Foundation bindings
 objc2-foundation = { version = "0.3.2", default-features = false, features = [
-    "std", "NSArray", "NSEnumerator", "NSProcessInfo", "NSSet",
+    "std", "NSArray", "NSDictionary", "NSEnumerator", "NSProcessInfo", "NSSet", "NSString",
+    "NSURL",
 ] }
 # the appearance chosen in App settings on the app's windows
-# (`os::interface_style`): the keyboard and UIKit's own alerts follow it
+# (`os::interface_style`): the keyboard and UIKit's own alerts follow it;
+# a web page handed to the default browser (`os::open_in_the_default_browser`)
 objc2 = "0.6"
 objc2-ui-kit = { version = "0.3.2", default-features = false, features = [
-    "std", "UIApplication", "UIInterface", "UIResponder", "UIScene", "UIView", "UIWindow",
+    "std", "block2", "UIApplication", "UIInterface", "UIResponder", "UIScene", "UIView", "UIWindow",
     "UIWindowScene",
 ] }
 # the app's memory footprint for debug mode (`os::footprint_bytes`):

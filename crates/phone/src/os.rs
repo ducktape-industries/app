@@ -895,6 +895,18 @@ impl OsServices for PhoneOs {
         let _ = menu;
     }
 
+    fn open_web_page(&self, url: &str) -> bool {
+        #[cfg(target_os = "android")]
+        return android::jni::open_web_page(url);
+        #[cfg(target_os = "ios")]
+        return open_in_the_default_browser(url);
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        {
+            let _ = url;
+            false
+        }
+    }
+
     fn facts(&self) -> OsFacts {
         Self::facts_of()
     }
@@ -1125,6 +1137,31 @@ pub fn interface_style(appearance: Appearance) {
         }
     }
     let _ = appearance;
+}
+
+#[cfg(target_os = "ios")]
+#[allow(
+    unsafe_code,
+    reason = "UIKit's openURL:options:completionHandler:, handed options of its own key type"
+)]
+fn open_in_the_default_browser(url: &str) -> bool {
+    use objc2::rc::Retained;
+    use objc2::runtime::AnyObject;
+    use objc2_foundation::{NSDictionary, NSString, NSURL};
+    use objc2_ui_kit::UIApplication;
+    let Some(main) = objc2::MainThreadMarker::new() else {
+        return false;
+    };
+    let Some(page) = NSURL::URLWithString(&NSString::from_str(url)) else {
+        return false;
+    };
+    let options: Retained<NSDictionary<NSString, AnyObject>> = NSDictionary::new();
+    // SAFETY: the options are an empty dictionary keyed by NSString, UIKit's own key type.
+    unsafe {
+        UIApplication::sharedApplication(main)
+            .openURL_options_completionHandler(&page, &options, None);
+    }
+    true
 }
 
 /// The app's memory footprint now and at its peak, in bytes, on iOS:

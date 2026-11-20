@@ -1921,8 +1921,11 @@ impl Windows {
             return;
         }
         let held = std::mem::take(&mut self.held);
+        let web_links = self.common.prefs.read(cx).get().web_links;
         let rail = self.home.rail.read(cx);
-        let (now, later): (Vec<_>, Vec<_>) = held.into_iter().partition(|link| rail.decides(link));
+        let (now, later): (Vec<_>, Vec<_>) = held
+            .into_iter()
+            .partition(|link| rail.decides(link, web_links));
         self.held = later;
         for link in now {
             self.open_link(&link, None, cx);
@@ -1960,7 +1963,8 @@ impl Windows {
     fn open_link_into(&mut self, link: &str, opens: Opens, cx: &mut Context<Self>) {
         let _timed = timed();
         let chain = self.home.session.read(cx).get().chain.clone();
-        match self.home.rail.read(cx).opening(link, &chain) {
+        let web_links = self.common.prefs.read(cx).get().web_links;
+        match self.home.rail.read(cx).opening(link, &chain, web_links) {
             Opening::Seat {
                 program,
                 route,
