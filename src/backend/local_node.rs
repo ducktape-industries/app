@@ -49,7 +49,7 @@ pub(crate) fn on_this_computer() -> Option<&'static dyn LocalNode> {
 impl LocalNode for Released {
     fn fetch(&self) -> rt::Fut<'static, Result<PathBuf, String>> {
         let platform = self.platform;
-        Box::pin(async move { current(RELEASE, platform, &home()?, &workspace()?).await })
+        Box::pin(async move { current(platform, &home()?, &workspace()?).await })
     }
 
     fn install(&self, binary: PathBuf) -> rt::Fut<'static, Result<Installed, String>> {
@@ -58,7 +58,7 @@ impl LocalNode for Released {
 
     fn halo(&self, owner: u64) -> rt::Fut<'static, Result<(), String>> {
         let platform = self.platform;
-        Box::pin(async move { listed(RELEASE, platform, &home()?, &workspace()?, owner).await })
+        Box::pin(async move { listed(platform, &home()?, &workspace()?, owner).await })
     }
 
     fn set_aside(&self) -> rt::Fut<'static, Result<PathBuf, String>> {
@@ -88,15 +88,10 @@ async fn served_at(workspace: &Path) -> Result<Option<String>, String> {
     Ok(http.map(|http| format!("http://{http}")))
 }
 
-async fn current(
-    release: &str,
-    platform: &str,
-    home: &Path,
-    workspace: &Path,
-) -> Result<PathBuf, String> {
+async fn current(platform: &str, home: &Path, workspace: &Path) -> Result<PathBuf, String> {
     let path = installed_at(home);
     let client = reqwest::Client::new();
-    let release = fetched(&client, release).await?;
+    let release = fetched(&client, RELEASE).await?;
     let (url, sha256) = published(&release, NODES, platform)?;
     let workspace = workspace.display().to_string();
     let stop = ["--workspace", workspace.as_str(), "service", "stop"];
@@ -104,18 +99,12 @@ async fn current(
     Ok(path)
 }
 
-async fn listed(
-    release: &str,
-    platform: &str,
-    home: &Path,
-    workspace: &Path,
-    owner: u64,
-) -> Result<(), String> {
+async fn listed(platform: &str, home: &Path, workspace: &Path, owner: u64) -> Result<(), String> {
     let node = installed(&installed_at(home), workspace, home).await?;
     let workspace = node.workspace.ok_or(ANOTHER_VERSION)?.join(HALO_WORKSPACE);
     let workspace = workspace.display().to_string();
     let client = reqwest::Client::new();
-    let release = fetched(&client, release).await?;
+    let release = fetched(&client, RELEASE).await?;
     let (url, sha256) = published(&release, HALOS, platform)?;
     let path = halo_at(home);
     let stop = ["--workspace", workspace.as_str(), "service", "stop"];
@@ -347,8 +336,6 @@ mod tests {
     use ducktape_host::backend::{self, founding};
     use noded_client::wire::{Found, SetupAnswer, SetupAsk};
 
-    const NIGHTLY: &str = "https://dl.ducktape.industries/ducktape/nightly/release.json";
-
     #[test]
     fn the_release_names_each_platforms_binary_and_its_sha256() {
         let release = br#"{"commit": "c", "binaries": {"macos-aarch64": {"url": "https://dl.ducktape.industries/ducktape/ducktape-macos-aarch64", "sha256": "ab12", "size": 3}}}"#;
@@ -383,8 +370,8 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "installs the nightly node under a home of its own and founds a network on it, which binds the UDP the pods sandbox refuses: integration.toml runs it on a Mac"]
-    fn the_nightly_node_replaces_another_founds_onboards_through_agent_routes_and_starts_over() {
+    #[ignore = "installs the released node under a home of its own and founds a network on it, which binds the UDP the pods sandbox refuses: integration.toml runs it on a Mac"]
+    fn the_released_node_replaces_another_founds_onboards_through_agent_routes_and_starts_over() {
         let platform = PLATFORM.expect("a platform the release publishes a node for");
         let home = tempfile::tempdir().unwrap();
         let other = installed_at(home.path());
@@ -414,8 +401,8 @@ mod tests {
 
     async fn rehearsed(platform: &'static str, home: PathBuf) -> Result<(), String> {
         let workspace = local_workspace(&home.join(".ducktape"));
-        let binary = current(NIGHTLY, platform, &home, &workspace).await?;
-        let kept = current(NIGHTLY, platform, &home, &workspace).await?;
+        let binary = current(platform, &home, &workspace).await?;
+        let kept = current(platform, &home, &workspace).await?;
         assert_eq!(kept, binary);
         let installed = installed(&binary, &workspace, &home).await?;
         let served = served_at(&workspace).await?;
@@ -498,7 +485,7 @@ mod tests {
         }
         founding::vote(&client, network, account, node).await?;
         let workspace = local_workspace(&home.join(".ducktape"));
-        listed(NIGHTLY, platform, home, &workspace, account).await?;
+        listed(platform, home, &workspace, account).await?;
         founding::place(&client, network, halo, "compute", None).await?;
         founding::offer_compute(&client, network, halo, read).await?;
         founding::place(&client, network, halo, "model", None).await?;
