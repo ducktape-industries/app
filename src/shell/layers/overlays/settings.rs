@@ -803,7 +803,7 @@ impl OverlayLayer {
             let web_links = self.web_links_choice(chosen, ink, cx);
             page.push(setting(
                 "Open web links in",
-                "ducktape opens a web page in its own Browser tab; My browser hands it to your system's browser, where saved passwords and Google sign-in work. duck:// links always open in ducktape.",
+                "ducktape opens a web page in its own Browser tab; My browser hands it to your system's browser, where saved passwords and Google sign-in work. duck:// links always open in ducktape, and a model account's sign-in always opens in your system's browser.",
                 web_links,
                 ink,
             ));
