@@ -123,7 +123,7 @@ pub struct Offered {
 #[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 pub struct Join {
     pub node: String,
-    pub owner: abi::role::identity::AccountNumber,
+    pub owner: abi::AccountNumber,
 }
 
 /// A page of the onboarding the release channel's newest programs pack carries, after a path.

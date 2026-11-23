@@ -6,10 +6,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use abi::session::{
-    Event, Input, PRECONF_NAMESPACE, Query, Reply, STATE_TRACK, Sent, Session as Room, Signed,
-    Update, Write, input_statement, input_track, state_root,
+    Event, Input, PRECONF_NAMESPACE, STATE_TRACK, Sent, Session as Room, Signed, Update, Write,
+    input_statement, input_track, state_root,
 };
 use abi::view_sign::VIEW_SIGN;
+use sessions_contract::{Query, Reply};
 use sha2::{Digest as _, Sha256};
 use tokio::sync::{mpsc, oneshot};
 use wire::methods::{

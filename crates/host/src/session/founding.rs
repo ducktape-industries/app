@@ -1427,7 +1427,7 @@ struct Asking {
 impl Asking {
     fn after(at: u64, services: &[u64]) -> Self {
         let longest = services.iter().copied().max().unwrap_or_default();
-        let wait = abi::role::egress::DEFAULT_WAIT.saturating_mul(longest);
+        let wait = egress_contract::DEFAULT_WAIT.saturating_mul(longest);
         Self {
             until: at.saturating_add(wait),
         }
@@ -1623,7 +1623,7 @@ mod tests {
     #[test]
     fn asking_reads_on_each_harness_write_and_ends_once_every_service_could_expire() {
         use super::{Asking, Heard, Next};
-        let wait = abi::role::egress::DEFAULT_WAIT;
+        let wait = egress_contract::DEFAULT_WAIT;
         let asking = Asking::after(100, &[1, 2]);
         assert_eq!(asking.heard(Heard::Wrote), Next::Read);
         assert_eq!(asking.heard(Heard::Head(100 + 2 * wait - 1)), Next::Wait);

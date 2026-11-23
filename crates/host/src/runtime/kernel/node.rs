@@ -1158,7 +1158,7 @@ async fn guest_frame(
                 format!("{target} fills no role, so a linked network's packet can't reach it");
             wire::Error::new(abi::reason::UNAUTHORIZED, said)
         })?;
-    let send = abi::role::crosspond::Op::Send {
+    let send = crosspond_contract::Op::Send {
         to: guest.link,
         port,
         op,

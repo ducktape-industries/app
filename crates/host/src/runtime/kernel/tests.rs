@@ -2040,7 +2040,7 @@ fn no_namespace_a_persons_key_signs_under_is_prefix_related_to_view_sign() {
         identity::CONSENT_NAMESPACE,
         live_wire::NAMESPACE,
         crate::push::NAMESPACE,
-        abi::role::validators::INVITE_NAMESPACE,
+        abi::carrier::valset::INVITE_NAMESPACE,
     ] {
         assert!(
             !::program::view_sign::prefix_related(namespace),

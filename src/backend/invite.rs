@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use abi::role::validators::{Grant, INVITE_NAMESPACE, Invite};
+use abi::carrier::valset::{Grant, INVITE_NAMESPACE, Invite};
 use commonware_codec::DecodeExt as _;
 use commonware_cryptography::{Signer as _, ed25519};
 use view_wire::methods::refusal;
@@ -182,7 +182,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_invite_is_the_validator_nodes_signed_grant_for_its_network() {
-        use abi::role::validators::{INVITE_NAMESPACE, Invite};
+        use abi::carrier::valset::{INVITE_NAMESPACE, Invite};
         use commonware_codec::DecodeExt as _;
         use commonware_cryptography::{Signer as _, Verifier as _, ed25519};
         let key = seeded_key(7);

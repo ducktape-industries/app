@@ -39,8 +39,8 @@ pub struct Guest {
     pub home: crate::backend::RpcClient,
     pub home_network: String,
     pub to: abi::NetworkId,
-    pub link: abi::role::crosspond::LinkId,
-    pub peer: abi::role::crosspond::LinkId,
+    pub link: crosspond_contract::LinkId,
+    pub peer: crosspond_contract::LinkId,
     pub account: u64,
 }
 
@@ -290,8 +290,8 @@ async fn open_link(
     home: &crate::backend::RpcClient,
     network: &str,
     to: abi::NetworkId,
-) -> Result<Option<(abi::role::crosspond::LinkId, abi::role::crosspond::LinkId)>, String> {
-    use abi::role::crosspond::{Query, Reply};
+) -> Result<Option<(crosspond_contract::LinkId, crosspond_contract::LinkId)>, String> {
+    use crosspond_contract::{Query, Reply};
     let mut after = None;
     loop {
         let asked = Query::To {
@@ -320,15 +320,15 @@ async fn open_link(
     }
 }
 
-fn confirmed_peer(link: &abi::role::crosspond::Link) -> Option<abi::role::crosspond::LinkId> {
+fn confirmed_peer(link: &crosspond_contract::Link) -> Option<crosspond_contract::LinkId> {
     link.peer.filter(|_| !link.closed)
 }
 
 async fn crosspond(
     home: &crate::backend::RpcClient,
     network: &str,
-    query: &abi::role::crosspond::Query,
-) -> Result<abi::role::crosspond::Reply, String> {
+    query: &crosspond_contract::Query,
+) -> Result<crosspond_contract::Reply, String> {
     let signer = crate::backend::query_signer(network);
     let answer = home
         .role_query(
@@ -1598,8 +1598,8 @@ mod rail_tests {
 mod visit_tests {
     use super::*;
 
-    fn link(peer: Option<u64>, closed: bool) -> abi::role::crosspond::Link {
-        abi::role::crosspond::Link {
+    fn link(peer: Option<u64>, closed: bool) -> crosspond_contract::Link {
+        crosspond_contract::Link {
             network: [7; 32],
             peer,
             name: "there".into(),

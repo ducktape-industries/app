@@ -534,9 +534,7 @@ pub fn needed(
                     vec![Fact::new("Agent", format!("#{account}"), false)],
                 ),
             )),
-            identity::Op::RegisterProgram { .. }
-            | identity::Op::RenameProgram { .. }
-            | identity::Op::Migrate { .. }
+            identity::Op::Migrate { .. }
             | identity::Op::Index { .. }
             | identity::Op::Create { .. }
             | identity::Op::CreateAgent { .. }

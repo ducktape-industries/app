@@ -186,8 +186,8 @@ fn an_op_that_is_no_json_hex_or_base64_is_refused_before_anything_starts() {
 fn an_op_reads_as_json_hex_or_base64() {
     let read = |given: &str| Call::read(given).unwrap();
     assert_eq!(
-        read(r#"{"register_program": {"program": "chat"}}"#),
-        Call::Json(serde_json::json!({"register_program": {"program": "chat"}}))
+        read(r#"{"set_name": {"account": 12, "name": "chat"}}"#),
+        Call::Json(serde_json::json!({"set_name": {"account": 12, "name": "chat"}}))
     );
     assert_eq!(read(r#""pause""#), Call::Json(serde_json::json!("pause")));
     let bytes = Call::Bytes(vec![0x0b, 0x15, 0xff]);
@@ -481,7 +481,7 @@ fn a_json_op_is_encoded_through_the_programs_own_schema_and_sent_as_its_bytes() 
     crate::backend::device_key::save("test-network", &key).unwrap();
     let (url, requests) = node_running_identity(identity_code());
     crate::backend::note_endpoint(recent(&url, "test-network", 1));
-    let op = r#"{"register_program": {"program": "chat"}}"#;
+    let op = r#"{"set_name": {"account": 12, "name": "chat"}}"#;
     let ask = Ask::parse(&args(&["test-network", "identity", op])).unwrap();
     let sent = send(&ask).unwrap();
     assert_eq!(sent.height, Some(9));
@@ -492,8 +492,9 @@ fn a_json_op_is_encoded_through_the_programs_own_schema_and_sent_as_its_bytes() 
     let submit: Submit = abi::decode(submit).unwrap();
     let frame: Frame = abi::decode(&submit.frame).unwrap();
     assert_eq!(frame.body.target, "identity");
-    let encoded = abi::encode(&identity::Op::RegisterProgram {
-        program: "chat".into(),
+    let encoded = abi::encode(&identity::Op::SetName {
+        account: 12,
+        name: "chat".into(),
     });
     assert!(
         frame.body.payload == encoded,
@@ -521,10 +522,10 @@ fn a_json_op_for_a_program_the_network_does_not_run_sends_nothing() {
 fn an_op_that_does_not_fit_names_where_and_code_with_no_schema_says_to_send_bytes() {
     let interface = interface_of("identity", &identity_code()).unwrap();
     let fault = interface
-        .encode_op(&serde_json::json!({"register_program": {}}))
+        .encode_op(&serde_json::json!({"set_name": {"account": 12}}))
         .unwrap_err();
     assert!(
-        fault.to_string().contains("field program is missing"),
+        fault.to_string().contains("field name is missing"),
         "{fault}"
     );
     let failure = interface_of("identity", b"\0asm\x01\0\0\0").unwrap_err();

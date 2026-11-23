@@ -4,7 +4,7 @@
 use std::sync::{Mutex, OnceLock};
 
 use abi::Roles;
-use abi::role::programs::{Entry, View};
+use abi::kernel::programs::{Entry, View};
 pub use light::Trust;
 use light::{Asked, Found, Prove, Proved, Proven};
 

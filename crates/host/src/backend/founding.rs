@@ -252,6 +252,7 @@ pub async fn place(
         code: code.code,
         grants: code.grants,
         folder,
+        listen: Vec::new(),
     };
     let target = client
         .bound(abi::role::HALO)
