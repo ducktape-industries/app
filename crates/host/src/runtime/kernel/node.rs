@@ -13,12 +13,14 @@ use view_wire::methods::Method as _;
 
 pub mod artifact;
 mod catalog;
+mod lane;
 mod link;
 mod model_seal;
 mod processing;
 mod storage;
 mod traffic;
 pub(super) use catalog::{catalog, catalog_put, hold_codes as held_codes};
+pub(super) use lane::{lane_call, own_lane};
 pub(super) use link::{link_read, link_write};
 pub(super) use model_seal::model_seal;
 pub(super) use processing::slow_blocks;

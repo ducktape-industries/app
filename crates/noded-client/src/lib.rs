@@ -593,6 +593,10 @@ impl Client {
         self.post_raw(route::CONSENT, frame).await
     }
 
+    pub async fn lane_call(&self, call: &wire::LaneCall) -> Result<Vec<u8>> {
+        self.read_post(route::LANE_CALL, call).await
+    }
+
     fn url(&self, route: &str) -> String {
         format!("{}{route}", self.base)
     }

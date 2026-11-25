@@ -421,6 +421,9 @@ pub fn allows(capability: Capability) -> &'static str {
         Capability::Session => {
             "reads its rooms' live sessions and sends them what you do there, through the node"
         }
+        Capability::Lane => {
+            "asks a node directly over its program's lanes, through your node: nothing it asks or hears lands on the chain"
+        }
     }
 }
 

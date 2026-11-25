@@ -59,6 +59,7 @@ pub mod route {
     pub const CATALOG: &str = "/v1/catalog";
     pub const CATALOG_PUT: &str = "/v1/catalog/put";
     pub const CONSENT: &str = "/v1/consent";
+    pub const LANE_CALL: &str = "/v1/lane/call";
 }
 
 /// The kernel's table of recent blocks (`host::RECENT`): every block
@@ -82,6 +83,14 @@ pub struct ConsentAsk {
     pub account: u64,
     pub generation: u64,
     pub expires_at: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+pub struct LaneCall {
+    pub node: Vec<u8>,
+    pub lane: String,
+    pub meta: Vec<u8>,
+    pub body: Vec<u8>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]

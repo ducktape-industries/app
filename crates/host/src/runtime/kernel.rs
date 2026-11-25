@@ -625,6 +625,10 @@ pub(super) fn answer(
         // a room's session through the connected node (`session.rs`)
         (Capability::Session, "watch") => session::watch(view, id, payload, props),
         (Capability::Session, "send") => session::send(view, id, payload),
+        (Capability::Lane, "call") => match node::own_lane(view.program, payload) {
+            Ok(()) => spawn_asked(view, id, payload, node::lane_call, "host_call.lane.call"),
+            Err(why) => view.refuse(id, refusal::MALFORMED_REQUEST, why),
+        },
         #[cfg(feature = "sockets")]
         (Capability::Socket, "open") => socket::open(view, id, payload),
         #[cfg(feature = "sockets")]
