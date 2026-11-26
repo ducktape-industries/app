@@ -117,7 +117,7 @@ mod shared {
     use crate::backend::live::media::Ladder;
     use ducktape_av::Status;
 
-    pub(super) const VOICE_BITRATE: u32 = 24_000;
+    pub(super) const VOICE_BITRATE: u32 = 32_000;
     pub(super) use crate::backend::live::media::{VIDEO_PRIORITY, VOICE_PRIORITY};
     const LESS_PICTURE: &str = "sending less picture";
 
@@ -157,6 +157,7 @@ mod inner {
     use super::*;
     use crate::backend::live::media::{
         AudioNumbering, Chunker, FRESH, Frame, GOP, Ladder, Pace, PictureKind, Reassembler, Rung,
+        VoiceRate,
     };
     use crate::backend::live::{Data, Mode, Object, Pushed, Start};
     use crate::runtime::{HostLive, HostPublication, Subscribed, TrackHeard};
@@ -789,7 +790,7 @@ mod inner {
             );
             for object in objects {
                 match publication.push(object) {
-                    Pushed::Queued | Pushed::Replaced | Pushed::Dropped => {}
+                    Pushed::Queued { .. } | Pushed::Replaced | Pushed::Dropped => {}
                     Pushed::Cut(_) => {
                         tap(&mut sent, format_args!("cut"));
                         chunker.cut();
@@ -832,6 +833,7 @@ mod inner {
             }
         };
         let mut numbering = AudioNumbering::default();
+        let mut rate = VoiceRate::new(VOICE_BITRATE, AudioEncoder::LOWEST_BITRATE);
         let mut capture: Option<voice::Capture> = None;
         let mut up = false;
         while !stop.load(Ordering::Relaxed) {
@@ -868,22 +870,25 @@ mod inner {
                 }
             };
             let (group, object) = numbering.next();
-            match publication.push(Object {
+            let pushed = publication.push(Object {
                 group,
                 object,
                 body,
                 end: false,
-            }) {
-                Pushed::Queued | Pushed::Dropped => {}
-                Pushed::Replaced | Pushed::Cut(_) => match encoder.lower_bitrate() {
-                    Ok(bitrate) => {
-                        tracing::debug!(target: "ducktape::call", bitrate, "voice bitrate lowered after send pressure");
-                    }
-                    Err(error) => {
-                        tracing::warn!(target: "ducktape::call", %error, "voice bitrate did not change");
-                    }
-                },
-                Pushed::Closed => break,
+            });
+            if matches!(pushed, Pushed::Closed) {
+                break;
+            }
+            let Some(bitrate) = rate.heard(&pushed) else {
+                continue;
+            };
+            match encoder.set_bitrate(bitrate) {
+                Ok(()) => {
+                    tracing::info!(target: "ducktape::call", bitrate, ?pushed, "voice bitrate set by the send queue");
+                }
+                Err(error) => {
+                    tracing::warn!(target: "ducktape::call", %error, "voice bitrate did not change");
+                }
             }
         }
     }

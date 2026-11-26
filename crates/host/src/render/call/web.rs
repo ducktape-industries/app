@@ -147,7 +147,7 @@ impl Picturing {
         let now = Instant::now();
         for object in self.chunker.push(&frame, now) {
             match self.publication.push(object) {
-                Pushed::Queued | Pushed::Replaced | Pushed::Dropped => {}
+                Pushed::Queued { .. } | Pushed::Replaced | Pushed::Dropped => {}
                 Pushed::Cut(_) => {
                     self.chunker.cut();
                     let rung = self.ladder.cut(now);

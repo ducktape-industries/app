@@ -312,7 +312,7 @@ pub(super) fn send(view: &mut View, id: u64, payload: &[u8]) {
         end: send.end,
     };
     match publication.outbox.push(object) {
-        Pushed::Queued | Pushed::Replaced => {
+        Pushed::Queued { .. } | Pushed::Replaced => {
             crate::perf::count(view.perf_key(), "live.objects_out", 1)
         }
         Pushed::Cut(group) => {

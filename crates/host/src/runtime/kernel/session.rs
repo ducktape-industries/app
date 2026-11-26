@@ -563,7 +563,7 @@ impl Watching {
             end: true,
         };
         match outbox.push(object) {
-            Pushed::Queued | Pushed::Replaced => Ok(Queued { key, seq }),
+            Pushed::Queued { .. } | Pushed::Replaced => Ok(Queued { key, seq }),
             Pushed::Cut(_) | Pushed::Dropped | Pushed::Closed => Err(wire::Error::new(
                 refusal::LIVE_NOT_PUBLISHED,
                 "the session's input track took no more",

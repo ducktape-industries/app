@@ -126,7 +126,10 @@ pub(crate) enum Out {
 /// What became of a pushed object.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Pushed {
-    Queued,
+    /// Queued behind `ahead` objects the writer has not taken yet.
+    Queued {
+        ahead: usize,
+    },
     Replaced,
     /// The queue was full: the object's stream group is abandoned, this
     /// once.
@@ -170,14 +173,14 @@ impl Outbox {
             Mode::Stream => {
                 state.cut = None;
                 state.out.push_back(Out::Object(object));
-                Pushed::Queued
+                Pushed::Queued { ahead: queued }
             }
             Mode::Datagram => {
                 let pushed = if queued >= OUTBOX {
                     state.out.pop_front();
                     Pushed::Replaced
                 } else {
-                    Pushed::Queued
+                    Pushed::Queued { ahead: queued }
                 };
                 state.out.push_back(Out::Object(object));
                 pushed

@@ -761,7 +761,7 @@ fn a_host_publication_is_stamped_fed_and_published_again_after_a_refusal() {
         body: vec![1, 2, 3],
         end: false,
     });
-    assert_eq!(pushed, Pushed::Queued);
+    assert_eq!(pushed, Pushed::Queued { ahead: 0 });
     let Some(Out::Object(out)) = handle().block_on(objects.take()) else {
         panic!("the object queued")
     };

@@ -19,7 +19,7 @@
 use rt::time::Instant;
 use std::time::Duration;
 
-use super::{Data, Object};
+use super::{Data, OUTBOX, Object, Pushed};
 
 pub(crate) const HEADER: usize = 6;
 pub(crate) const CHUNK: usize = 60 * 1024;
@@ -338,6 +338,56 @@ impl Ladder {
     }
 }
 
+/// The voice's bitrate: halved once each time its queue backs up, never under the encoder's
+/// lowest, and back at its cap once a packet finds the queue empty.
+#[cfg_attr(feature = "browser", allow(dead_code))]
+pub(crate) struct VoiceRate {
+    cap: u32,
+    lowest: u32,
+    now: u32,
+    queued_at_the_old_rate: usize,
+}
+
+#[cfg_attr(feature = "browser", allow(dead_code))]
+impl VoiceRate {
+    pub(crate) fn new(cap: u32, lowest: u32) -> Self {
+        Self {
+            cap,
+            lowest,
+            now: cap,
+            queued_at_the_old_rate: 0,
+        }
+    }
+
+    pub(crate) fn heard(&mut self, pushed: &Pushed) -> Option<u32> {
+        match pushed {
+            Pushed::Replaced | Pushed::Cut(_) if self.queued_at_the_old_rate > 0 => {
+                self.queued_at_the_old_rate -= 1;
+                None
+            }
+            Pushed::Replaced | Pushed::Cut(_) => {
+                self.queued_at_the_old_rate = OUTBOX;
+                self.set(self.now.div_ceil(2).max(self.lowest))
+            }
+            Pushed::Queued { ahead: 0 } => {
+                self.queued_at_the_old_rate = 0;
+                self.set(self.cap)
+            }
+            Pushed::Queued { ahead } => {
+                self.queued_at_the_old_rate = self.queued_at_the_old_rate.min(*ahead);
+                None
+            }
+            Pushed::Dropped | Pushed::Closed => None,
+        }
+    }
+
+    fn set(&mut self, next: u32) -> Option<u32> {
+        let changed = next != self.now;
+        self.now = next;
+        changed.then_some(next)
+    }
+}
+
 const EARLY_PICTURE_SLACK_DIVISOR: u32 = 4;
 
 /// Which captured pictures a publisher sends: one per interval of its rung's rate, each
@@ -385,6 +435,44 @@ mod tests {
                 body,
             })
             .collect()
+    }
+
+    fn voice_packet(object: u32) -> Object {
+        Object {
+            group: 0,
+            object,
+            body: Vec::new(),
+            end: false,
+        }
+    }
+
+    fn rates_set(outbox: &super::super::Outbox, rate: &mut VoiceRate, packets: usize) -> Vec<u32> {
+        (0..packets)
+            .filter_map(|object| rate.heard(&outbox.push(voice_packet(object as u32))))
+            .collect()
+    }
+
+    #[test]
+    fn a_full_voice_queue_halves_the_rate_once_until_the_old_rate_packets_have_left() {
+        let outbox = super::super::Outbox::new(super::super::Mode::Datagram);
+        let mut rate = VoiceRate::new(32_000, 500);
+        assert!(rates_set(&outbox, &mut rate, OUTBOX).is_empty());
+        assert_eq!(rates_set(&outbox, &mut rate, 1), vec![16_000]);
+        assert!(rates_set(&outbox, &mut rate, OUTBOX).is_empty());
+        assert_eq!(rates_set(&outbox, &mut rate, 1), vec![8_000]);
+        for _ in 0..OUTBOX {
+            futures::executor::block_on(outbox.take());
+        }
+        assert_eq!(rates_set(&outbox, &mut rate, 1), vec![32_000]);
+    }
+
+    #[test]
+    fn the_voice_rate_stops_at_the_lowest_the_encoder_codes() {
+        let outbox = super::super::Outbox::new(super::super::Mode::Datagram);
+        let mut rate = VoiceRate::new(32_000, 20_000);
+        rates_set(&outbox, &mut rate, OUTBOX);
+        assert_eq!(rates_set(&outbox, &mut rate, 1), vec![20_000]);
+        assert!(rates_set(&outbox, &mut rate, OUTBOX * 3).is_empty());
     }
 
     #[test]

@@ -14,10 +14,12 @@ Capture holders keep the microphone open; playback consumers keep the speaker op
 
 The native QUIC publication writer waits for transport datagram buffer space.
 The publication queue still keeps the newest audio when full, but reports an
-old datagram's replacement to the native publisher. That event halves Opus's
-current bitrate through its own control interface. Libopus enforces its own
-valid rate range; the host adds no floor or recovery timer. A new publication
-starts at the ordinary voice rate. Stream-mode video retains its group-cut
+old datagram's replacement to the native publisher. The host's `VoiceRate`
+owns the voice bitrate: a replacement or a cut halves it once, and it halves
+again only after every packet queued at the old rate has left the queue. It
+never goes under `AudioEncoder::LOWEST_BITRATE`, libopus's 500 bit/s. A packet
+queued with nothing ahead of it (the writer caught up) puts it back at the
+cap, 32 kbit/s. There is no timer. A new publication starts at the cap. Stream-mode video retains its group-cut
 feedback and existing quality ladder. This describes local send pressure,
 not receiver-loss feedback or WebSocket congestion control.
 

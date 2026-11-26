@@ -482,7 +482,7 @@ async fn a_track_published_over_quic_is_heard_back_whole() {
             body,
             end,
         };
-        assert_eq!(objects.push(object), Pushed::Queued);
+        assert!(matches!(objects.push(object), Pushed::Queued { .. }));
     }
     let mut got = Vec::new();
     for _ in 0..3 {
@@ -840,7 +840,7 @@ fn send(published: &Outbox, group: u64, object: u32, body: &[u8], end: bool) {
         body: body.to_vec(),
         end,
     };
-    assert_eq!(published.push(object), Pushed::Queued);
+    assert!(matches!(published.push(object), Pushed::Queued { .. }));
 }
 
 async fn heard(request: &mut Request, count: usize) -> Vec<Data> {
@@ -1403,7 +1403,7 @@ fn a_full_datagram_queue_drops_the_oldest_and_a_closed_one_refuses() {
         end: false,
     };
     for i in 0..OUTBOX as u32 {
-        assert_eq!(outbox.push(object(i)), Pushed::Queued);
+        assert_eq!(outbox.push(object(i)), Pushed::Queued { ahead: i as usize });
     }
     assert_eq!(outbox.push(object(OUTBOX as u32)), Pushed::Replaced);
     let first = futures::executor::block_on(outbox.take());
