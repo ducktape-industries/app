@@ -11,6 +11,8 @@
 //! - [`backend`]: the node client and the frames the seated key signs, a
 //!   view's wasm out of its program's blob, prefs, recent nodes, the app's
 //!   own directories.
+//! - [`code`]: code colouring: the grammar index the app carries, each grammar's
+//!   module the runner keeps, a text's spans by capture name.
 //! - [`fonts`], [`theme`], [`a11y`]: faces and fallbacks, the product theme,
 //!   role/name/keyboard helpers for native controls.
 //! - [`perf`]: the performance journal.
@@ -46,6 +48,7 @@ pub mod a11y;
 #[cfg(any(test, feature = "ax-door"))]
 pub mod ax;
 pub mod backend;
+pub mod code;
 pub mod contract;
 pub mod files;
 #[cfg(feature = "ui")]

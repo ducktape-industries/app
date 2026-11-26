@@ -505,6 +505,38 @@ impl ViewRunner for WasmtimeRunner {
         })
     }
 
+    fn module(
+        &self,
+        hash: [u8; 32],
+        module: Code<'_>,
+    ) -> rt::Fut<'static, Option<Arc<dyn crate::contract::KeptModule>>> {
+        let bytes = Arc::<[u8]>::from(module.bytes);
+        let file = module.file.map(|(path, at)| (path.to_owned(), at));
+        let compiler = self.compiler.clone();
+        Box::pin(async move {
+            rt::task::blocking(move || {
+                let code = Code {
+                    bytes: &bytes,
+                    file: file.as_ref().map(|(path, at)| (path.as_path(), *at)),
+                };
+                view_meter::accepts(code.bytes).ok()?;
+                let (module, _) = compiler.compiled(hash, code).ok()?;
+                let bare = module.imports().len() == 0;
+                let kept = Kept {
+                    engine: compiler.engine.clone(),
+                    module,
+                    instance: Mutex::default(),
+                };
+                bare.then(|| {
+                    Arc::new(WasmtimeModule(Arc::new(kept))) as Arc<dyn crate::contract::KeptModule>
+                })
+            })
+            .await
+            .ok()
+            .flatten()
+        })
+    }
+
     fn code_memory(&self) -> Vec<crate::memory::HeldCode> {
         let held: Vec<([u8; 32], Arc<Module>, bool)> = lock(&self.code)
             .iter()
@@ -760,6 +792,69 @@ impl ViewInstance for WasmtimeInstance {
         };
         running.exports.memory.data_mut(&mut running.store)
     }
+}
+
+/// An import-free module the host calls on and on (`ViewRunner::module`).
+struct WasmtimeModule(Arc<Kept>);
+
+/// Its compiled code, and the instance its calls run in, made at the first call and after one that failed.
+struct Kept {
+    engine: Engine,
+    module: Module,
+    instance: Mutex<Option<(Store<()>, wasmtime::Instance)>>,
+}
+
+impl crate::contract::KeptModule for WasmtimeModule {
+    fn call(&self, export: &'static str, input: Vec<u8>) -> rt::Fut<'static, Option<Vec<u8>>> {
+        let kept = self.0.clone();
+        Box::pin(async move {
+            rt::task::blocking(move || kept.call(export, &input))
+                .await
+                .ok()
+                .flatten()
+        })
+    }
+}
+
+impl Kept {
+    fn call(&self, export: &str, input: &[u8]) -> Option<Vec<u8>> {
+        let mut held = lock(&self.instance);
+        let (mut store, instance) = match held.take() {
+            Some(running) => running,
+            None => self.instantiated()?,
+        };
+        let answer = kept_call(&mut store, &instance, export, input);
+        if answer.is_some() {
+            *held = Some((store, instance));
+        }
+        answer
+    }
+
+    fn instantiated(&self) -> Option<(Store<()>, wasmtime::Instance)> {
+        let mut store = Store::new(&self.engine, ());
+        store.set_fuel(u64::MAX).ok()?;
+        let instance = wasmtime::Instance::new(&mut store, &self.module, &[]).ok()?;
+        Some((store, instance))
+    }
+}
+
+fn kept_call(
+    store: &mut Store<()>,
+    instance: &wasmtime::Instance,
+    export: &str,
+    input: &[u8],
+) -> Option<Vec<u8>> {
+    store.set_fuel(u64::MAX).ok()?;
+    let memory = instance.get_memory(&mut *store, "memory")?;
+    let alloc = (instance.get_typed_func::<u32, u32>(&mut *store, "alloc")).ok()?;
+    let run = (instance.get_typed_func::<(u32, u32), u64>(&mut *store, export)).ok()?;
+    let len = u32::try_from(input.len()).ok()?;
+    let ptr = alloc.call(&mut *store, len).ok()?;
+    memory.write(&mut *store, ptr as usize, input).ok()?;
+    let (ptr, len) = wire::abi::unpack(run.call(&mut *store, (ptr, len)).ok()?);
+    let (ptr, len) = (ptr as usize, len as usize);
+    let answer = memory.data(&*store).get(ptr..ptr.checked_add(len)?)?;
+    Some(answer.to_vec())
 }
 
 fn arm(store: &mut Store<HostState>) {
@@ -1493,6 +1588,44 @@ mod tests {
             );
             assert_eq!(lock(&runner.described)[&hash].is_some(), compiled, "{more}");
         }
+    }
+
+    #[test]
+    fn a_kept_module_answers_on_one_instance_and_a_fresh_one_after_a_failed_call() {
+        let runner = WasmtimeRunner::new(RunnerConfig {
+            signals_based_traps: true,
+            cache_dir: None,
+            compile_apart: None,
+        });
+        let counting = wat::parse_str(
+            r#"(module
+            (memory (export "memory") 1)
+            (global $calls (mut i32) (i32.const 0))
+            (func (export "alloc") (param i32) (result i32) i32.const 64)
+            (func (export "count") (param i32 i32) (result i64)
+                (global.set $calls (i32.add (global.get $calls) (i32.const 1)))
+                (i32.store (i32.const 0) (global.get $calls))
+                i64.const 4)
+            (func (export "trap") (param i32 i32) (result i64) unreachable))"#,
+        )
+        .expect("parses");
+        let kept = futures::executor::block_on(runner.module([3; 32], Code::of(&counting)))
+            .expect("an import-free module is kept");
+        let call = |export| futures::executor::block_on(kept.call(export, b"text".to_vec()));
+        assert_eq!(call("count"), Some(1u32.to_le_bytes().to_vec()));
+        assert_eq!(call("count"), Some(2u32.to_le_bytes().to_vec()));
+        assert_eq!(call("trap"), None);
+        assert_eq!(
+            call("count"),
+            Some(1u32.to_le_bytes().to_vec()),
+            "the failed call's instance was kept"
+        );
+        let importing =
+            wat::parse_str(r#"(module (import "env" "f" (func)) (memory (export "memory") 1))"#)
+                .expect("parses");
+        assert!(
+            futures::executor::block_on(runner.module([4; 32], Code::of(&importing))).is_none()
+        );
     }
 
     #[test]

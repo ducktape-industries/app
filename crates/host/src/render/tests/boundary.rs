@@ -12,6 +12,9 @@ fn line(key: &str, text: &str) -> wire::Node {
         on_click: None,
         on_hover: None,
         tooltip: None,
+        code_line: None,
+        language: None,
+        marks: Default::default(),
     }
 }
 

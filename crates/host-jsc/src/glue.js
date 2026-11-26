@@ -1,6 +1,8 @@
 // The page side of the iOS view runner (crates/host-jsc, wasm-mobile SPEC §6).
 // Every seated view is a WebAssembly.Instance here, keyed by the runner's
-// instance id; every describe module runs in a fresh instance of its own.
+// instance id; every describe module runs in a fresh instance of its own, and
+// every kept module (`run`) in one instance kept by its id, made at its first
+// call and again after a call that failed.
 // The runner calls `dt.call(a)` through callAsyncJavaScript with one string,
 // "<op> <id> <name> <arg>" (`arg` base64), and gets one string back
 // (`answer.rs` reads it):
@@ -29,6 +31,8 @@ const dt = (() => {
     const modules = new Map();
     // seated views by instance id: { e: exports, panic: words or null }
     const seats = new Map();
+    // kept modules by id: the exports of the instance their calls run in
+    const kept = new Map();
 
     const toBase64 = Uint8Array.prototype.toBase64
         ? bytes => bytes.toBase64()
@@ -176,6 +180,35 @@ const dt = (() => {
                     return "R 0 0 ";
                 case "drop":
                     seats.delete(id);
+                    return "R 0 0 ";
+                // `arg` is "<export>:<base64 input>"
+                case "run": {
+                    const at = arg.indexOf(":");
+                    const exported = arg.slice(0, at), input = fromBase64(arg.slice(at + 1));
+                    let e = kept.get(id);
+                    if (!e) {
+                        e = new WebAssembly.Instance(await compiled(name), {}).exports;
+                        kept.set(id, e);
+                    }
+                    if (typeof e[exported] !== "function") {
+                        kept.delete(id);
+                        return `F the module exports no ${exported}`;
+                    }
+                    let bytes;
+                    try {
+                        bytes = answer(e, e[exported](give(e, input), input.length));
+                    } catch (error) {
+                        kept.delete(id);
+                        return `T 0 ${e.memory.buffer.byteLength} ${error && error.message || String(error)}`;
+                    }
+                    if (bytes === null) {
+                        kept.delete(id);
+                        return "F the module answered outside its memory";
+                    }
+                    return `R 0 ${e.memory.buffer.byteLength} ${toBase64(bytes)}`;
+                }
+                case "unkeep":
+                    kept.delete(id);
                     return "R 0 0 ";
                 // the simulator gate's (`JscRunner::stall`): the page busy
                 // until its process is killed, so a call begun after it is

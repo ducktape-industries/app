@@ -1060,6 +1060,7 @@ impl Seat {
                 view.alive.clone(),
                 view.replies.changes(),
                 view.replies.answer_owed(),
+                view.code_texts.clone(),
             )
         });
         let commands = view.widget_commands.len();
@@ -1259,10 +1260,15 @@ impl Seat {
         pictures: Arc<crate::render::PictureBytes>,
         generation: u64,
         key: crate::perf::Key,
-        adopt: Option<(Arc<()>, tokio::sync::watch::Receiver<()>, bool)>,
+        adopt: Option<(
+            Arc<()>,
+            tokio::sync::watch::Receiver<()>,
+            bool,
+            crate::runtime::code::Sources,
+        )>,
         cx: &mut Context<Self>,
     ) {
-        let Some((alive, mut changes, owed)) = adopt else {
+        let Some((alive, mut changes, owed, code)) = adopt else {
             return;
         };
         // a first view here, or a new deployment's: its minimum may be
@@ -1294,6 +1300,7 @@ impl Seat {
                 .with_perf_key(key)
                 .with_live(crate::runtime::HostLive::new(self.program, &self.network))
                 .with_reader(crate::runtime::pictures::PictureReader::on(&self.network))
+                .with_code(crate::runtime::code::CodeReader::on(&self.network, code))
                 .with_keys_grant(self.keys_free)
         });
         let (hidden, covered) = (self.placed.hidden, self.web_covered);

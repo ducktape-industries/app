@@ -1,7 +1,7 @@
 use crate::input::{EditorMode, InputExtras as _, InputModeKind};
 use std::{collections::BTreeMap, ops::Range};
 
-use gpui::{App, Context, HighlightStyle, Hsla, WeakEntity};
+use gpui::{App, Context, HighlightStyle, Hsla, Pixels, SharedString, WeakEntity};
 use ropey::Rope;
 use sum_tree::Bias;
 
@@ -72,12 +72,44 @@ impl RangeDecoration {
 pub struct TextDecoration {
     pub range: Range<usize>,
     pub style: HighlightStyle,
+    /// The font family the range is drawn in, or `None` for the input's own.
+    pub font_family: Option<SharedString>,
+    /// A rounded fill laid under the range, or `None`.
+    pub fill: Option<TextFill>,
+}
+
+/// A fill laid under a decorated range, row by row, with rounded corners.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextFill {
+    /// The fill's color.
+    pub color: Hsla,
+    /// The radius its corners are rounded by.
+    pub corners: Pixels,
+    /// How far it reaches past the glyphs on every side.
+    pub outset: Pixels,
 }
 
 impl TextDecoration {
     /// Create a text decoration from a UTF-8 byte range and a GPUI style.
     pub fn new(range: Range<usize>, style: HighlightStyle) -> Self {
-        Self { range, style }
+        Self {
+            range,
+            style,
+            font_family: None,
+            fill: None,
+        }
+    }
+
+    /// Lay `fill` under the range.
+    pub fn with_fill(mut self, fill: TextFill) -> Self {
+        self.fill = Some(fill);
+        self
+    }
+
+    /// Draw the range in `family`.
+    pub fn with_font_family(mut self, family: impl Into<SharedString>) -> Self {
+        self.font_family = Some(family.into());
+        self
     }
 }
 

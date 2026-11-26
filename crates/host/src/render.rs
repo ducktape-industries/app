@@ -40,6 +40,7 @@ pub mod av;
 mod boundary;
 pub mod call;
 mod canvas;
+mod code;
 mod commands;
 pub mod deferred;
 mod floating;
@@ -413,6 +414,8 @@ pub struct ViewTree {
     pictures: Arc<PictureBytes>,
     images: SharedRasters,
     reader: Option<crate::runtime::pictures::PictureReader>,
+    /// The view's code and the colours read for it (`code.rs`).
+    code: code::Colourings,
     /// What the view built for the tree's tooltip routes, by route
     /// (`wire::TooltipResponse`): beside the tree, never written into it,
     /// kept while the tree holds the route (`tooltip_responses`).
@@ -534,6 +537,7 @@ impl ViewTree {
             pictures: Default::default(),
             images: Default::default(),
             reader: None,
+            code: Default::default(),
             tooltips: HashMap::new(),
             presentation: NativePresentation::default(),
             render_index: 0,

@@ -12,8 +12,8 @@ use super::*;
 use crate::render::native_id;
 use crate::text_input::TextInput;
 use gpui_kit::base::input::{
-    BufferPoint, InlineToken, InputContent, TextDecoration, TextDecorationCollection, Textarea,
-    TextareaState,
+    BufferPoint, InlineToken, InputContent, TextDecoration, TextDecorationCollection, TextFill,
+    Textarea, TextareaState,
 };
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -87,7 +87,7 @@ impl MarkColors {
     fn of(cx: &App) -> Self {
         let theme = cx.theme();
         Self {
-            code: theme.muted,
+            code: crate::theme::hsla(crate::theme::palette(cx).code),
             link: theme.link,
             comment: theme.warning,
             markup: theme.muted_foreground,
@@ -139,6 +139,10 @@ pub(super) struct Field {
     menu_wanted: std::rc::Rc<std::cell::Cell<bool>>,
     look: Option<FieldLook>,
     rows: usize,
+    language: Option<std::sync::Arc<str>>,
+    colours: Vec<(wire::TextRange, std::sync::Arc<str>)>,
+    coloured: Option<(u64, u64, std::sync::Arc<str>)>,
+    colouring: Option<gpui_kit::Task<()>>,
     _observation: Subscription,
     _events: Subscription,
     _keyboard: Option<[Subscription; 2]>,
@@ -176,6 +180,7 @@ impl ViewTree {
             marks,
             edge_claims,
             conceal,
+            language,
         } = node
         else {
             unreachable!()
@@ -269,6 +274,10 @@ impl ViewTree {
                 menu_wanted: Default::default(),
                 look: None,
                 rows: 0,
+                language: None,
+                colours: Vec::new(),
+                coloured: None,
+                colouring: None,
                 _observation: observation,
                 _events: events,
                 _keyboard: keyboard,
@@ -294,6 +303,9 @@ impl ViewTree {
         field.on_submit = *on_submit;
         field.claims.clone_from(claims);
         field.edge_claims.clone_from(edge_claims);
+        if field.language.as_deref() != language.as_deref() {
+            field.language = language.as_deref().map(Into::into);
+        }
         let mut events = Vec::new();
         let awaited = field
             .deferred
@@ -416,6 +428,7 @@ impl ViewTree {
                 });
             }
         };
+        self.colour_field(&path, cx);
         let floats = self.seated && focused && !self.faded && !self.float_blocked;
         let pixels = self
             .field_pixels(&path, window, cx)
@@ -534,6 +547,66 @@ impl ViewTree {
         }
     }
 
+    fn colour_field(&mut self, path: &AuthoredPath, cx: &mut Context<Self>) {
+        let reader = self.code.reader.clone();
+        let Some(field) = self.fields.get_mut(path) else {
+            return;
+        };
+        let (Some(reader), Some(language)) = (reader, field.language.clone()) else {
+            if field.coloured.take().is_some() {
+                field.colours.clear();
+                field.colouring = None;
+                field.paint_marks(cx);
+            }
+            return;
+        };
+        let (generation, revision) = (field.generation, field.revision);
+        let asked = (field.coloured.as_ref()).is_some_and(|(at, then, named)| {
+            (*at == generation) & (*then == revision) & (*named == language)
+        });
+        if asked {
+            return;
+        }
+        field.coloured = Some((generation, revision, language.clone()));
+        let read = reader.spans(language, field.text.as_str().into());
+        let path = path.clone();
+        field.colouring = Some(cx.spawn(async move |tree, cx| {
+            let spans = read.await;
+            let _ = tree.update(cx, |tree, cx| {
+                tree.field_coloured(&path, (generation, revision), spans, cx)
+            });
+        }));
+    }
+
+    fn field_coloured(
+        &mut self,
+        path: &AuthoredPath,
+        asked: (u64, u64),
+        read: crate::code::Read,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(field) = self.fields.get_mut(path) else {
+            return;
+        };
+        if (field.generation, field.revision) != asked {
+            return;
+        }
+        let ranged = |span: &crate::code::Span| {
+            let start = u32::try_from(span.range.start).ok()?;
+            let end = u32::try_from(span.range.end).ok()?;
+            Some((wire::TextRange { start, end }, span.capture.clone()))
+        };
+        field.colours = match read {
+            crate::code::Read::Spans(spans) => spans.iter().filter_map(ranged).collect(),
+            crate::code::Read::Plain => Vec::new(),
+            crate::code::Read::Unreached => {
+                field.coloured = None;
+                return;
+            }
+        };
+        field.paint_marks(cx);
+    }
+
     fn field_observed(&mut self, path: &AuthoredPath, window: &mut Window, cx: &mut Context<Self>) {
         let Some(field) = self.fields.get_mut(path) else {
             return;
@@ -545,6 +618,7 @@ impl ViewTree {
             return;
         };
         let landed = field.land(window, cx);
+        self.colour_field(path, cx);
         let spoken = typed && window.is_a11y_active();
         if spoken {
             cx.notify();
@@ -854,8 +928,12 @@ impl Field {
                 self.log.push((self.revision, edit));
                 self.marks = wire::carry_marks(&self.marks, [edit]);
                 self.conceal = wire::carry_conceal(&self.conceal, [edit]);
+                self.colours = carry_colours(&self.colours, edit);
                 self.paint_marks(cx);
                 self.conceal_markup(cx);
+            }
+            if edit.is_none() {
+                self.colours.clear();
             }
             self.text.clone_from(&text);
         }
@@ -912,10 +990,13 @@ impl Field {
     fn paint_marks(&mut self, cx: &mut App) {
         let colors = MarkColors::of(cx);
         self.colors = colors;
-        let decorations: Vec<TextDecoration> = self
-            .marks
-            .iter()
-            .map(|mark| TextDecoration::new(mark.range.range(), mark_style(&mark.mark, colors)))
+        let palette = crate::theme::palette(cx);
+        let decorations: Vec<TextDecoration> = (self.colours.iter())
+            .filter_map(|(range, capture)| {
+                let style = crate::code::palette::style(capture, &palette)?;
+                Some(TextDecoration::new(range.range(), style))
+            })
+            .chain(self.marks.iter().map(|mark| mark_decoration(mark, colors)))
             .chain(
                 (self.conceal.iter())
                     .flat_map(|piece| &piece.hidden)
@@ -1157,6 +1238,32 @@ impl Field {
     }
 }
 
+fn carry_colours(
+    colours: &[(wire::TextRange, std::sync::Arc<str>)],
+    edit: wire::Edit,
+) -> Vec<(wire::TextRange, std::sync::Arc<str>)> {
+    (colours.iter())
+        .filter_map(|(range, capture)| {
+            let (start, end) = (edit.map_after(range.start), edit.map(range.end));
+            (start < end).then(|| (wire::TextRange { start, end }, capture.clone()))
+        })
+        .collect()
+}
+
+fn mark_decoration(mark: &wire::TextMark, colors: MarkColors) -> TextDecoration {
+    let decoration = TextDecoration::new(mark.range.range(), mark_style(&mark.mark, colors));
+    match mark.mark {
+        wire::Mark::Code => decoration
+            .with_font_family(crate::fonts::app_family(&design::fonts::FAMILY_MONO.into()))
+            .with_fill(TextFill {
+                color: colors.code,
+                corners: px(design::spacing::XXS as f32),
+                outset: px(design::spacing::HAIR as f32),
+            }),
+        _ => decoration,
+    }
+}
+
 fn mark_style(mark: &wire::Mark, colors: MarkColors) -> gpui_kit::HighlightStyle {
     let line = |color| gpui_kit::UnderlineStyle {
         thickness: px(1.),
@@ -1172,10 +1279,7 @@ fn mark_style(mark: &wire::Mark, colors: MarkColors) -> gpui_kit::HighlightStyle
             font_style: Some(gpui_kit::FontStyle::Italic),
             ..Default::default()
         },
-        wire::Mark::Code => gpui_kit::HighlightStyle {
-            background_color: Some(colors.code),
-            ..Default::default()
-        },
+        wire::Mark::Code => gpui_kit::HighlightStyle::default(),
         wire::Mark::Strikethrough => gpui_kit::HighlightStyle {
             strikethrough: Some(gpui_kit::StrikethroughStyle {
                 thickness: px(1.),

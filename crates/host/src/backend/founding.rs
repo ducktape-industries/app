@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use abi::role::halo;
+use halo_contract as halo;
 use node_seal::SetupCode;
 use noded_client::wire::{CONSENT, ConsentAsk, OnboardingAsk, SetupAnswer, SetupAsk};
 use noded_client::{Error, Signer};

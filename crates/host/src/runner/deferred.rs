@@ -201,6 +201,14 @@ impl ViewRunner for DeferredRunner {
     ) -> rt::Fut<'static, Option<view_wire::methods::Description>> {
         self.inner.describe(hash, module, op)
     }
+
+    fn module(
+        &self,
+        hash: [u8; 32],
+        module: crate::contract::Code<'_>,
+    ) -> rt::Fut<'static, Option<std::sync::Arc<dyn crate::contract::KeptModule>>> {
+        self.inner.module(hash, module)
+    }
 }
 
 struct DeferredInstance {

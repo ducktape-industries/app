@@ -18,6 +18,11 @@ pub trait ViewRunner: Send + Sync + 'static {
         module: Code<'_>,
         op: Vec<u8>,
     ) -> rt::Fut<'static, Option<describe::Description>>;
+    fn module(
+        &self,
+        hash: [u8; 32],
+        module: Code<'_>,
+    ) -> rt::Fut<'static, Option<Arc<dyn KeptModule>>>;
     fn code_memory(&self) -> Vec<HeldCode> {
         Vec::new()
     }
@@ -192,6 +197,10 @@ impl std::fmt::Display for Fault {
             Self::Memory => f.write_str("the view is past the device's view memory setting"),
         }
     }
+}
+
+pub trait KeptModule: Send + Sync {
+    fn call(&self, export: &'static str, input: Vec<u8>) -> rt::Fut<'static, Option<Vec<u8>>>;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

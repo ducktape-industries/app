@@ -31,6 +31,63 @@ use super::{
     tab_stops::{expand_tabs, expanded_width, tab_stop_width},
 };
 
+type DecorationPaths = Vec<(Path<Pixels>, Hsla)>;
+type RoundedFills = Vec<(Bounds<Pixels>, Pixels, Hsla)>;
+
+fn decoration_families(layers: Vec<&[TextDecoration]>) -> Vec<(Range<usize>, gpui::SharedString)> {
+    let mut families: Vec<(Range<usize>, gpui::SharedString)> = layers
+        .into_iter()
+        .flatten()
+        .filter_map(|decoration| {
+            let family = decoration.font_family.clone()?;
+            Some((decoration.range.clone(), family))
+        })
+        .collect();
+    families.sort_by_key(|(range, _)| range.start);
+    families
+}
+
+fn apply_decoration_families(
+    runs: Vec<TextRun>,
+    start: usize,
+    families: &[(Range<usize>, gpui::SharedString)],
+) -> Vec<TextRun> {
+    let mut split = Vec::with_capacity(runs.len());
+    let mut offset = start;
+    for run in runs {
+        let end = offset + run.len;
+        let mut at = offset;
+        let crossing = families
+            .iter()
+            .filter(|(range, _)| range.start < end && range.end > offset);
+        for (range, family) in crossing {
+            let from = range.start.max(at);
+            let to = range.end.min(end);
+            if from > at {
+                split.push(TextRun {
+                    len: from - at,
+                    ..run.clone()
+                });
+            }
+            if to > from {
+                let mut piece = run.clone();
+                piece.len = to - from;
+                piece.font.family = family.clone();
+                split.push(piece);
+            }
+            at = at.max(to);
+        }
+        if end > at {
+            split.push(TextRun {
+                len: end - at,
+                ..run
+            });
+        }
+        offset = end;
+    }
+    split
+}
+
 fn diagnostic_highlight_style(
     severity: crate::input::DiagnosticSeverity,
     colors: crate::input::DiagnosticColors,
@@ -892,10 +949,11 @@ impl<M: InputModeKind> TextElement<M> {
         window: &Window,
         content_mask: Bounds<Pixels>,
         cx: &App,
-    ) -> (Vec<(Path<Pixels>, Hsla)>, Vec<(Path<Pixels>, Hsla)>) {
+    ) -> (DecorationPaths, DecorationPaths, RoundedFills) {
         let state = self.state.read(cx);
         let mut fills = Vec::new();
         let mut frames = Vec::new();
+        let mut rounded = Vec::new();
         // Query separate buffer spans across folds instead of scanning annotations
         // in the hidden text between the first and last visible buffer offsets.
         let mut visible_spans: Vec<Range<usize>> = Vec::new();
@@ -953,7 +1011,21 @@ impl<M: InputModeKind> TextElement<M> {
                 }
             }
         }
-        (fills, frames)
+        let filled = (state.extras.decoration_layers().into_iter())
+            .flatten()
+            .filter_map(|decoration| Some((&decoration.range, decoration.fill?)))
+            .filter(|_| !state.masked);
+        let origin = bounds.origin + point(last_layout.line_number_width, px(0.));
+        for (range, fill) in filled {
+            let Some(rows) = Self::layout_range_corners(range, last_layout) else {
+                continue;
+            };
+            for row in rows {
+                let row = Bounds::from_corners(origin + row.top_left, origin + row.bottom_right);
+                rounded.push((row.dilate(fill.outset), fill.corners, fill.color));
+            }
+        }
+        (fills, frames, rounded)
     }
 
     fn layout_search_matches(
@@ -2492,8 +2564,9 @@ pub(super) struct PrepaintState {
     hover_highlight_path: Option<Path<Pixels>>,
     search_match_paths: Vec<(Path<Pixels>, bool)>,
     document_color_paths: Vec<(Path<Pixels>, Hsla)>,
-    range_decoration_fills: Vec<(Path<Pixels>, Hsla)>,
-    range_decoration_frames: Vec<(Path<Pixels>, Hsla)>,
+    range_decoration_fills: DecorationPaths,
+    range_decoration_frames: DecorationPaths,
+    range_decoration_rounded: RoundedFills,
     hover_definition_hitbox: Option<Hitbox>,
     indent_guides_path: Option<Path<Pixels>>,
     /// The whole input, for deciding whether a long press started in it.
@@ -2941,7 +3014,12 @@ impl<M: InputModeKind> Element for TextElement<M> {
             state.masked,
         );
 
-        let runs = if let (false, Some(highlight_styles)) = (is_empty, highlight_styles) {
+        let runs_start = highlight_styles
+            .as_ref()
+            .and_then(|styles| styles.first())
+            .map(|(range, _)| range.start)
+            .filter(|_| !is_empty);
+        let mut runs = if let (false, Some(highlight_styles)) = (is_empty, highlight_styles) {
             let mut runs = Vec::with_capacity(highlight_styles.len() + 2);
 
             for (range, style) in &highlight_styles {
@@ -2967,6 +3045,11 @@ impl<M: InputModeKind> Element for TextElement<M> {
             )
             .into_vec()
         };
+
+        if let Some(start) = runs_start {
+            let families = decoration_families(state.extras.decoration_layers());
+            runs = apply_decoration_families(runs, start, &families);
+        }
 
         let document_colors = state
             .extras
@@ -3189,7 +3272,8 @@ impl<M: InputModeKind> Element for TextElement<M> {
         let hover_highlight_path = self.layout_hover_highlight(&last_layout, &mut bounds, cx);
         let document_color_paths =
             self.layout_document_colors(&document_colors, &last_layout, &bounds, cx);
-        let (range_decoration_fills, range_decoration_frames) = self.layout_range_decorations(
+        let (range_decoration_fills, range_decoration_frames, range_decoration_rounded) =
+            self.layout_range_decorations(
             &last_layout,
             &bounds,
             window,
@@ -3294,6 +3378,7 @@ impl<M: InputModeKind> Element for TextElement<M> {
             document_color_paths,
             range_decoration_fills,
             range_decoration_frames,
+            range_decoration_rounded,
             indent_guides_path,
             fold_icon_layout,
             ghost_first_line,
@@ -3439,6 +3524,16 @@ impl<M: InputModeKind> Element for TextElement<M> {
         // Application decorations sit below the user's selection.
         for (path, color) in &prepaint.range_decoration_fills {
             window.paint_path(path.clone(), *color);
+        }
+        for (row, corners, color) in &prepaint.range_decoration_rounded {
+            window.paint_quad(gpui::quad(
+                *row,
+                *corners,
+                *color,
+                px(0.),
+                gpui::transparent_black(),
+                gpui::BorderStyle::Solid,
+            ));
         }
         for (path, color) in &prepaint.range_decoration_frames {
             window.paint_path(path.clone(), *color);
@@ -4708,7 +4803,7 @@ mod tests {
             assert!(!all.is_empty());
             assert!(TextElement::<EditorMode>::layout_range_corners(&(0..3), layout).is_none());
             // Also execute the production path building seam, not just the corner helper.
-            let (fills, frames) = TextElement::new(editor.clone()).layout_range_decorations(
+            let (fills, frames, _) = TextElement::new(editor.clone()).layout_range_decorations(
                 layout,
                 &state.input_bounds,
                 window,
@@ -4810,7 +4905,7 @@ mod tests {
                 assert_eq!(corners.len(), 1);
                 assert!(corners[0].top_right.x > corners[0].top_left.x);
             }
-            let (fills, frames) = TextElement::new(editor.clone()).layout_range_decorations(
+            let (fills, frames, _) = TextElement::new(editor.clone()).layout_range_decorations(
                 layout,
                 &state.input_bounds,
                 window,
@@ -4845,7 +4940,7 @@ mod tests {
                 let layout = state.last_layout.as_ref().unwrap();
                 assert_eq!(layout.visible_buffer_lines, vec![0, 3, 4]);
                 assert!(TextElement::<EditorMode>::layout_range_corners(&hidden, layout).is_none());
-                let (_, frames) = TextElement::new(editor.clone()).layout_range_decorations(
+                let (_, frames, _) = TextElement::new(editor.clone()).layout_range_decorations(
                     layout,
                     &state.input_bounds,
                     window,

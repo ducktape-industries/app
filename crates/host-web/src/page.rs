@@ -10,8 +10,8 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use view_runner::{
-    Code, CodeSource, Failure, Fault, FrameBytes, Landed, Landing, Prepared, SeatId, ViewInstance,
-    ViewRunner,
+    Code, CodeSource, Failure, Fault, FrameBytes, KeptModule, Landed, Landing, Prepared, SeatId,
+    ViewInstance, ViewRunner,
 };
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
@@ -26,6 +26,7 @@ thread_local! {
     static COMPILES: RefCell<HashMap<u64, Promise>> = RefCell::default();
     static SEATS: RefCell<HashMap<u64, Seat>> = RefCell::default();
     static DESCRIBED: RefCell<HashMap<[u8; 32], Option<Promise>>> = RefCell::default();
+    static KEPT: RefCell<HashMap<u64, Kept>> = RefCell::default();
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -166,6 +167,15 @@ impl ViewRunner for WebRunner {
         });
         Box::pin(async move { described(promise?, &op).await })
     }
+
+    fn module(
+        &self,
+        _hash: [u8; 32],
+        module: Code<'_>,
+    ) -> rt::Fut<'static, Option<Arc<dyn KeptModule>>> {
+        let promise = (view_meter::accepts(module.bytes).is_ok()).then(|| compile(module.bytes));
+        Box::pin(async move { kept(promise?).await })
+    }
 }
 
 async fn described(promise: Promise, op: &[u8]) -> Option<describe::Description> {
@@ -187,6 +197,85 @@ async fn described(promise: Promise, op: &[u8]) -> Option<describe::Description>
         .ok()?;
     let bytes = answer(&memory, packed).ok()??;
     describe::Description::decode(&bytes)
+}
+
+type Instance = (Object, WebAssembly::Memory, Function);
+
+#[derive(Clone)]
+struct Kept {
+    module: WebAssembly::Module,
+    instance: Option<Instance>,
+}
+
+struct WebModule {
+    id: u64,
+}
+
+impl Drop for WebModule {
+    fn drop(&mut self) {
+        KEPT.with_borrow_mut(|kept| kept.remove(&self.id));
+    }
+}
+
+impl KeptModule for WebModule {
+    fn call(&self, name: &'static str, input: Vec<u8>) -> rt::Fut<'static, Option<Vec<u8>>> {
+        let id = self.id;
+        Box::pin(async move {
+            let kept = KEPT.with_borrow(|kept| kept.get(&id).cloned())?;
+            let (exports, memory, alloc) = match kept.instance {
+                Some(instance) => instance,
+                None => instantiated(&kept.module).await?,
+            };
+            let answer = kept_call(&exports, &memory, &alloc, name, &input);
+            let instance = answer.is_some().then_some((exports, memory, alloc));
+            KEPT.with_borrow_mut(|kept| {
+                if let Some(kept) = kept.get_mut(&id) {
+                    kept.instance = instance;
+                }
+            });
+            answer
+        })
+    }
+}
+
+async fn kept(promise: Promise) -> Option<Arc<dyn KeptModule>> {
+    let module: WebAssembly::Module = JsFuture::from(promise).await.ok()?.unchecked_into();
+    if WebAssembly::Module::imports(&module).length() != 0 {
+        return None;
+    }
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    KEPT.with_borrow_mut(|kept| {
+        kept.insert(
+            id,
+            Kept {
+                module,
+                instance: None,
+            },
+        )
+    });
+    Some(Arc::new(WebModule { id }))
+}
+
+async fn instantiated(module: &WebAssembly::Module) -> Option<Instance> {
+    let made = WebAssembly::instantiate_module(module, &Object::new());
+    let instance: WebAssembly::Instance = JsFuture::from(made).await.ok()?.unchecked_into();
+    let exports = instance.exports();
+    let memory = export(&exports, "memory")?;
+    let alloc = export(&exports, "alloc")?;
+    Some((exports, memory, alloc))
+}
+
+fn kept_call(
+    exports: &Object,
+    memory: &WebAssembly::Memory,
+    alloc: &Function,
+    name: &str,
+    input: &[u8],
+) -> Option<Vec<u8>> {
+    let run: Function = export(exports, name)?;
+    let (ptr, len) = give(alloc, memory, input).ok()?;
+    let packed = run.call2(&JsValue::NULL, &ptr.into(), &len.into()).ok()?;
+    answer(memory, packed).ok()?
 }
 
 fn export<T: JsCast>(exports: &Object, name: &str) -> Option<T> {

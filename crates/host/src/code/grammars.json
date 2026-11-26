@@ -1,0 +1,897 @@
+{
+ "kind": "grammar",
+ "languages": [
+  {
+   "language": "ada",
+   "names": [
+    "ada"
+   ],
+   "module": "d484ae389d1e1dda6148373bf1cb2821f1007a1b5bc4aa78184e39a08856f849"
+  },
+  {
+   "language": "agda",
+   "names": [
+    "agda"
+   ],
+   "module": "a78c05c4b3bf7c16ff3bee85f0c2dc59c6b2cff754f7d5fdebd1bb9896289258"
+  },
+  {
+   "language": "asciidoc",
+   "names": [
+    "adoc",
+    "asciidoc"
+   ],
+   "module": "b4a0b964ff6a16e7e289a3cb27a7352c00268029f85000e4725e10b6367a3167"
+  },
+  {
+   "language": "asm",
+   "names": [
+    "asm",
+    "assembly"
+   ],
+   "module": "1fdd5805a42d0cc9f10e756a56f54a482615c7b915b2fb164dc5e47398d5cb4c"
+  },
+  {
+   "language": "awk",
+   "names": [
+    "awk"
+   ],
+   "module": "8845ba30af2b81995dbdc6ebf562a4363f070c2f4d47feb626a4942de20effde"
+  },
+  {
+   "language": "bash",
+   "names": [
+    "bash",
+    "sh",
+    "shell"
+   ],
+   "module": "2b7536ed9cb454aa53d9d92daccd2753cdb1730c53877b47d472083a5779222b"
+  },
+  {
+   "language": "batch",
+   "names": [
+    "bat",
+    "batch",
+    "cmd"
+   ],
+   "module": "d4c9da9db3973fe553c517cada03e12b2b5e8f6521100829d5a0ba753a90d767"
+  },
+  {
+   "language": "c",
+   "names": [
+    "c",
+    "h"
+   ],
+   "module": "3e28b3a89ceafa02e68cad1882395e58d4546085544842083a1d8656a37cec04"
+  },
+  {
+   "language": "c-sharp",
+   "names": [
+    "c-sharp",
+    "cs",
+    "csharp"
+   ],
+   "module": "25d278f84f015a23804fc061edd570744d923b9cf0ac7ccb1de6a7bab00f5b67"
+  },
+  {
+   "language": "caddy",
+   "names": [
+    "caddy"
+   ],
+   "module": "8120ef1c52f70c88d450b8468cc4d1d146910e810e06a48a7e1645ad8d3e771d"
+  },
+  {
+   "language": "capnp",
+   "names": [
+    "capnp"
+   ],
+   "module": "65cae58990419389855904972243ba2f23c7944dd4bb581babbb183929787335"
+  },
+  {
+   "language": "cedar",
+   "names": [
+    "cedar"
+   ],
+   "module": "7866fdc7d4c48369fe264eb83e9d2b7a574bd17ca0c4cf796f0312c0483f6282"
+  },
+  {
+   "language": "cedarschema",
+   "names": [
+    "cedarschema"
+   ],
+   "module": "97d3e8e5d59912dcd73d80628a5a3047cc6c768c00fa9a33020c433bae8a5d09"
+  },
+  {
+   "language": "clojure",
+   "names": [
+    "clj",
+    "clojure"
+   ],
+   "module": "ad6ed0b5213f9a1e727c802dbe2343d7167017f866a14a0b88a67e1dcaf11d8c"
+  },
+  {
+   "language": "cmake",
+   "names": [
+    "cmake"
+   ],
+   "module": "c7dcadb19681d6ce88e10e58913ec7d984c0151cecabe65ff14630870beee1d2"
+  },
+  {
+   "language": "cobol",
+   "names": [
+    "cbl",
+    "cob",
+    "cobol",
+    "cpy"
+   ],
+   "module": "5167226d7bcf83703c8294c4fd5dc4cebc9e37b79f268846aa8658934a7aaebf"
+  },
+  {
+   "language": "commonlisp",
+   "names": [
+    "cl",
+    "commonlisp",
+    "lisp"
+   ],
+   "module": "6e866ba0ef3b6514220805dde126ac3eaf8cecd390b8f89d7d1cb697e140af1b"
+  },
+  {
+   "language": "cpp",
+   "names": [
+    "c++",
+    "cpp",
+    "cxx",
+    "hpp"
+   ],
+   "module": "0abed129e281603df59f2e9c510dce80445be852ee1a668e5fdcb57269130831"
+  },
+  {
+   "language": "css",
+   "names": [
+    "css"
+   ],
+   "module": "8e6bdc399b3b588951ed10d3ba4988c2ce1d34312b0970ffd5fb8c39ea4292e2"
+  },
+  {
+   "language": "d",
+   "names": [
+    "d",
+    "dlang"
+   ],
+   "module": "b82b983f6fe7419ef32cd3dae470dd5daaa6e2b29fa88a6a3f94c48135adf5dd"
+  },
+  {
+   "language": "dart",
+   "names": [
+    "dart"
+   ],
+   "module": "4c537a7e3dc4e15e03ba49e7fe37385f0788527a93e89407ff6172182d0a7df8"
+  },
+  {
+   "language": "devicetree",
+   "names": [
+    "devicetree"
+   ],
+   "module": "1ac911da06a819ebe78ef049d2dcfff213c29eead2306e4baa769aedf255d4a6"
+  },
+  {
+   "language": "diff",
+   "names": [
+    "diff",
+    "patch"
+   ],
+   "module": "ae1f25106a7ee64b50219a1450e6c5b70156a16fe9052db2434c93697baaeb37"
+  },
+  {
+   "language": "dockerfile",
+   "names": [
+    "docker",
+    "dockerfile"
+   ],
+   "module": "959e6e27f37b557a3651b688a37b8827db4c4916d395967048b28cb309bf76ce"
+  },
+  {
+   "language": "dot",
+   "names": [
+    "dot"
+   ],
+   "module": "21bedb9fc6fc1651461dd663587aae33558325eef7415b7216d1f66004f6ad54"
+  },
+  {
+   "language": "elisp",
+   "names": [
+    "el",
+    "elisp",
+    "emacs-lisp"
+   ],
+   "module": "0f55d39e4e6ac780754b6d9a91bf7616a2db3da0341a7514db6425da4e1f88d8"
+  },
+  {
+   "language": "elixir",
+   "names": [
+    "elixir",
+    "ex",
+    "exs"
+   ],
+   "module": "24be55fc31b1254b4341ae198af52e25c3ae252729105ea5fcb97cf5051a72d1"
+  },
+  {
+   "language": "elm",
+   "names": [
+    "elm"
+   ],
+   "module": "21e684447fb6af99c9e43e17fadb46aef9f08f27daaa3af68fc9884374c5752c"
+  },
+  {
+   "language": "erlang",
+   "names": [
+    "erl",
+    "erlang"
+   ],
+   "module": "3cb6b988a7e4da82f901662eb4e8e14a2bfd7afb7babbba04d64c17d7ffb1082"
+  },
+  {
+   "language": "fish",
+   "names": [
+    "fish"
+   ],
+   "module": "ca195c0b61a3323377f4ce2b0c51c95efb2281ec7cb4ea0eeda0937ab7d605d9"
+  },
+  {
+   "language": "fsharp",
+   "names": [
+    "f#",
+    "fs",
+    "fsharp"
+   ],
+   "module": "3a7e9e2e8719d3cd102deae0867812fcce048b169c925fc32bf906879a52c56a"
+  },
+  {
+   "language": "gitattributes",
+   "names": [
+    "gitattributes"
+   ],
+   "module": "f4b740ba558e1da46cb2f114490ce5afdaa30e81330de64839b21989bfe4b410"
+  },
+  {
+   "language": "gleam",
+   "names": [
+    "gleam"
+   ],
+   "module": "ef27d06705dc52ffcd9cfa60a8479d525055fe91216c14c2e5fea3b44b7c6c25"
+  },
+  {
+   "language": "glsl",
+   "names": [
+    "frag",
+    "glsl",
+    "vert"
+   ],
+   "module": "795497328cd8889d6c178660a0f3e26b7d94370ca7f9b3c5afc61fbbae1552b8"
+  },
+  {
+   "language": "go",
+   "names": [
+    "go",
+    "golang"
+   ],
+   "module": "9abcb0cecd8429443185c3287a4fe46f327b8ab55c32789a4700c4ca05f9475c"
+  },
+  {
+   "language": "graphql",
+   "names": [
+    "gql",
+    "graphql"
+   ],
+   "module": "f91da658874259d35f2ee8f67b4bb89904ccce23d12181f90803b7ba88ef1e0c"
+  },
+  {
+   "language": "groovy",
+   "names": [
+    "groovy",
+    "gsh",
+    "gvy",
+    "gy"
+   ],
+   "module": "66aeee6e0d033956b1a612f8d620bc9b9dfc5d29df3553aef3730d5e15218357"
+  },
+  {
+   "language": "haskell",
+   "names": [
+    "haskell",
+    "hs"
+   ],
+   "module": "4843e7c2ccc4a182f404ea41678c4b785b2c68af157d12373ebb5bdcb3f0b10a"
+  },
+  {
+   "language": "hcl",
+   "names": [
+    "hcl",
+    "terraform",
+    "tf"
+   ],
+   "module": "dfb70ce9ecb95da3b69b5e2c886f500825730ee9913705496876e0514ca3a437"
+  },
+  {
+   "language": "hlsl",
+   "names": [
+    "hlsl"
+   ],
+   "module": "e4d3f10717bdc2021fad5c1b5b503b6ff83efe2dc2feeb6b3f55e52aa2beb514"
+  },
+  {
+   "language": "html",
+   "names": [
+    "htm",
+    "html"
+   ],
+   "module": "822f105c209dc7fa2cb65a0ef63773b453eed24d05c350499b3ebfed0d871901"
+  },
+  {
+   "language": "idris",
+   "names": [
+    "idr",
+    "idris"
+   ],
+   "module": "a51a9ad467a3bb26a515fc54046bca50460bcf3dad7fe311ca22956fe5888450"
+  },
+  {
+   "language": "ini",
+   "names": [
+    "cfg",
+    "conf",
+    "ini"
+   ],
+   "module": "57bf3481ad93b5ad90242978b33debbcce0300061a7a258fde565f131c2e097d"
+  },
+  {
+   "language": "java",
+   "names": [
+    "java"
+   ],
+   "module": "4f81e9bf67418c733b6c759499f584890083c660f0cff3bcc9bdb4abc6fcec7e"
+  },
+  {
+   "language": "javascript",
+   "names": [
+    "cjs",
+    "javascript",
+    "js",
+    "jsx",
+    "mjs"
+   ],
+   "module": "bb74c600f082ac1342bc3be1cc8afcea3cbe1f0592e32e0d95b100c6168ba0b3"
+  },
+  {
+   "language": "jinja2",
+   "names": [
+    "j2",
+    "jinja",
+    "jinja2"
+   ],
+   "module": "db784a85abb106520d7a8f6aca301c67f892ce110391d905699f8266125c78b8"
+  },
+  {
+   "language": "jq",
+   "names": [
+    "jq"
+   ],
+   "module": "973eebd894f9d4b6b88afa641d4bff43a8d9095f0de25004a73fde9c12303231"
+  },
+  {
+   "language": "jsdoc",
+   "names": [
+    "jsdoc"
+   ],
+   "module": "795fcd88838163fbd2f17f2ab9361d30e697539031a0b2f6418f61bd29639886"
+  },
+  {
+   "language": "json",
+   "names": [
+    "json",
+    "jsonc"
+   ],
+   "module": "00e2eef27bf3c32962941b25598bfceebd18cf745a40d4d55677d701c07c025e"
+  },
+  {
+   "language": "julia",
+   "names": [
+    "jl",
+    "julia"
+   ],
+   "module": "a9f02653ff8aff51485665f7f105e58d290c6e8eb2fa8fbe232c9621ff73d5d8"
+  },
+  {
+   "language": "just",
+   "names": [
+    "just"
+   ],
+   "module": "c18b99c7c44091670884b110aebf3701865ee9d32e06df0515fc23eddf6d0f94"
+  },
+  {
+   "language": "kconfig",
+   "names": [
+    "kconfig"
+   ],
+   "module": "99982f2efa0f2dd423e91e3655c2ebd9cee70b131dd0a2db151770d96b755cb8"
+  },
+  {
+   "language": "kdl",
+   "names": [
+    "kdl"
+   ],
+   "module": "211ec8fabb8bb6d2a862cc14a403424dba7ab81d405e54434cd17b0ec5996749"
+  },
+  {
+   "language": "kotlin",
+   "names": [
+    "kotlin",
+    "kt",
+    "kts"
+   ],
+   "module": "85a41e1b1ebed723b123311fd83fc33dcf1962bb349d4e7077dc7a8d228ec5a5"
+  },
+  {
+   "language": "lean",
+   "names": [
+    "lean"
+   ],
+   "module": "8b1515df916ebf5b5cbc5fa2c9afbbf19a0505d1e7161144d1606d1104885c74"
+  },
+  {
+   "language": "lua",
+   "names": [
+    "lua"
+   ],
+   "module": "c90bd9b33fdcc43ecdeb691e2bbbad380f8487b1b55457d5d4ee79d6beab9817"
+  },
+  {
+   "language": "make",
+   "names": [
+    "make"
+   ],
+   "module": "fd0e7a445704ff6f37a01bdb7f9ec0726eae959a5e972842b16fbb860c9659dc"
+  },
+  {
+   "language": "markdown",
+   "names": [
+    "markdown",
+    "md",
+    "mdx"
+   ],
+   "module": "688a3d0c1683af2d0457ea5c83617bda001cfe942acab4856e8106f5bf70d6cb"
+  },
+  {
+   "language": "matlab",
+   "names": [
+    "m",
+    "matlab"
+   ],
+   "module": "953e17bbef885e72c8258249ce314fcd656f3af210c8ec39542f3f498f112eb1"
+  },
+  {
+   "language": "meson",
+   "names": [
+    "meson"
+   ],
+   "module": "ff6caae987ccdc272a4cb1130c3d8049118b6c9cc84b704f62c31aa456506352"
+  },
+  {
+   "language": "nginx",
+   "names": [
+    "nginx"
+   ],
+   "module": "f6f8cacbcaa4989b02a1d6a469e51fb7f4ea1030f7383582fde2ce0aa68d7ed6"
+  },
+  {
+   "language": "ninja",
+   "names": [
+    "ninja"
+   ],
+   "module": "d9dc96ec2438eaa0abc58da2ef486d67f2c94740fd9b6e1cdeb68ea346d3afab"
+  },
+  {
+   "language": "nix",
+   "names": [
+    "nix"
+   ],
+   "module": "0565d80c343bc08b13fb99aa95b775804208118f5d51095f0f193dbe764ec338"
+  },
+  {
+   "language": "objc",
+   "names": [
+    "mm",
+    "objc",
+    "objective-c"
+   ],
+   "module": "adeea05501b84c961a0722277a24cc63db4d7911ae4a614590e675bf4c35cc23"
+  },
+  {
+   "language": "ocaml",
+   "names": [
+    "ml",
+    "ocaml"
+   ],
+   "module": "afe2dac5f8d81f6916d8f4685e2da12a75781cf08aa206828546a761c75ebcab"
+  },
+  {
+   "language": "odin",
+   "names": [
+    "odin"
+   ],
+   "module": "4f60e664787e26024ee786ae1848fad7bacd98d511d10747d5cea03f28856094"
+  },
+  {
+   "language": "perl",
+   "names": [
+    "perl",
+    "pl",
+    "pm"
+   ],
+   "module": "262add49d86f17b1026c29e0d4160d9e8a72f518356fecfcde3e6cf6e54e1360"
+  },
+  {
+   "language": "php",
+   "names": [
+    "php"
+   ],
+   "module": "cf15106f1df01d0f93ebe5368668d9dc440c527c99aac95e547a633cb1c92f46"
+  },
+  {
+   "language": "postscript",
+   "names": [
+    "postscript",
+    "ps"
+   ],
+   "module": "04385e12d2dcfc16772af57b2a40ba6816009b34dd57f5871ea5ff45a117cccc"
+  },
+  {
+   "language": "powershell",
+   "names": [
+    "powershell",
+    "ps1",
+    "pwsh"
+   ],
+   "module": "456bb0bb520c579efb168cabb8c3942de6f16609c3ede8ff91fa0fe29989eeaf"
+  },
+  {
+   "language": "prolog",
+   "names": [
+    "pro",
+    "prolog"
+   ],
+   "module": "a1eb894b307c2bec9cc625aed520d6bfeacf7d938fc5d207dac203bbfd6fac28"
+  },
+  {
+   "language": "proto",
+   "names": [
+    "proto",
+    "protobuf"
+   ],
+   "module": "d92d5ea6c39118a92dc8558dd89f2da071139fcc4ccdae6f742284d4b0124e76"
+  },
+  {
+   "language": "python",
+   "names": [
+    "py",
+    "py3",
+    "python",
+    "python3"
+   ],
+   "module": "95923a130aff3b0835168906f61a223fc860b0d57f0552e29f8f5b7ab6824d53"
+  },
+  {
+   "language": "query",
+   "names": [
+    "query",
+    "scm"
+   ],
+   "module": "f7ab4a79ceaa294dd9184da3f2fce233f433fbf2600f68b2572c6dbdc5fc7072"
+  },
+  {
+   "language": "r",
+   "names": [
+    "r",
+    "rlang"
+   ],
+   "module": "3945abe1339981805a42ef92486f4e7a927f47ae528ed70c9c6adc80f721a53d"
+  },
+  {
+   "language": "regex",
+   "names": [
+    "regex"
+   ],
+   "module": "f7dcedf6d322490af9b5510d70b6d2e320cbe30d6b93a652d0df674c852b0aa9"
+  },
+  {
+   "language": "rego",
+   "names": [
+    "opa",
+    "rego"
+   ],
+   "module": "1250033f280f55d2de5c0310064edfca3119125e6282120eb55f8afe32fd083e"
+  },
+  {
+   "language": "rescript",
+   "names": [
+    "res",
+    "rescript"
+   ],
+   "module": "1abaa8fe7511e4de20d84ab4e1ac3effafb3b08082bc6f478debbc8ebdec9637"
+  },
+  {
+   "language": "ron",
+   "names": [
+    "ron"
+   ],
+   "module": "f4989313ff05754dae1ff1a0b4c98dc5977fad7d3af26bfce43a33896364fef4"
+  },
+  {
+   "language": "ruby",
+   "names": [
+    "rb",
+    "ruby"
+   ],
+   "module": "574deb8a8e56e69cd1c09fc30fa949cc9bd4168fef3ebe37cf52f4c40a991273"
+  },
+  {
+   "language": "rust",
+   "names": [
+    "rs",
+    "rust"
+   ],
+   "module": "0a1ad3949857ada59c8e9a8fb74e91d5616fa68b97c67e9e0e152a85caa0d398"
+  },
+  {
+   "language": "scala",
+   "names": [
+    "scala"
+   ],
+   "module": "75129ce292818f2c6e0058e6a57072701206866fc4ab71b55310bb1c976be560"
+  },
+  {
+   "language": "scheme",
+   "names": [
+    "rkt",
+    "scheme",
+    "ss"
+   ],
+   "module": "15484cae700b72c8b9da4a45503ca115d65e5f4a33c5e764b250fcf8112fa044"
+  },
+  {
+   "language": "scss",
+   "names": [
+    "sass",
+    "scss"
+   ],
+   "module": "3fb6246e352a3395c63f883b1f230f0c8cf2c289f3cd2d51995e734c8568c1b2"
+  },
+  {
+   "language": "solidity",
+   "names": [
+    "sol",
+    "solidity"
+   ],
+   "module": "d334c94d0932fd82ff40a9fe81e3f1be780e41f46d9d4dd3897e3925a779e72e"
+  },
+  {
+   "language": "sparql",
+   "names": [
+    "rq",
+    "sparql"
+   ],
+   "module": "614b4dd79589678c56cf846a97188f4ea440c513e68e8b58157a062dbba60145"
+  },
+  {
+   "language": "sql",
+   "names": [
+    "mysql",
+    "postgres",
+    "postgresql",
+    "sql",
+    "sqlite"
+   ],
+   "module": "5a460930b186dab056e9228ef73c56f4755983c56b5c964056540a30aae4c832"
+  },
+  {
+   "language": "ssh-config",
+   "names": [
+    "ssh-config"
+   ],
+   "module": "e701e312f994cd219066df5fea1e46bf6eb5295a526db39a2d9b97cf1a33fe71"
+  },
+  {
+   "language": "starlark",
+   "names": [
+    "bazel",
+    "bzl",
+    "starlark"
+   ],
+   "module": "886094652d02501aef33f9626789d5f650005cf0bcd810933cba5396796b25fd"
+  },
+  {
+   "language": "styx",
+   "names": [
+    "styx"
+   ],
+   "module": "0f44c8877ac8039190776087d58a5850fbf07e884f397fd92f2bfcefeb53f3cd"
+  },
+  {
+   "language": "svelte",
+   "names": [
+    "svelte"
+   ],
+   "module": "cc1d43da0d90ceb43cbd624abc58e6715fdca563191ddb6ed7a1f239d95ee717"
+  },
+  {
+   "language": "swift",
+   "names": [
+    "swift"
+   ],
+   "module": "b607dd70d8cd03b6569fb5fe45ccca6a5204536d5a9cdfb987b38b577a628bed"
+  },
+  {
+   "language": "textproto",
+   "names": [
+    "pbtxt",
+    "textpb",
+    "textproto"
+   ],
+   "module": "3456d410243d2f7ebd341fbecf54c521b96c6f98580a002d50ba0013f554df0e"
+  },
+  {
+   "language": "thrift",
+   "names": [
+    "thrift"
+   ],
+   "module": "0b1d1cb355e88ebcdbb1702e9b744da92ebcc4aee0babf8dbe8b013595c157fd"
+  },
+  {
+   "language": "tlaplus",
+   "names": [
+    "tla",
+    "tlaplus"
+   ],
+   "module": "57a53554b4e2c0129343c165649b9b79dd473629929f933aaad3243543d6c583"
+  },
+  {
+   "language": "toml",
+   "names": [
+    "toml"
+   ],
+   "module": "d0329240fbeb70274e087ee9768db86206d06d2fc68e8a4b55f0f7c82ed11948"
+  },
+  {
+   "language": "tsx",
+   "names": [
+    "tsx"
+   ],
+   "module": "a7c8c6e88f3de86609f403c978ec87e224c70339296ce76d2ffef04f3d3486a8"
+  },
+  {
+   "language": "typescript",
+   "names": [
+    "cts",
+    "mts",
+    "ts",
+    "typescript"
+   ],
+   "module": "5a0e8b36f78172e3e3515483f67794c2aa4195b397bac1c65fa4f13b90ed0245"
+  },
+  {
+   "language": "typst",
+   "names": [
+    "typ",
+    "typst"
+   ],
+   "module": "18a58d01b2d63c49341a7e97cc94376707d52cae908d3b92adb3e95aba54f648"
+  },
+  {
+   "language": "uiua",
+   "names": [
+    "ua",
+    "uiua"
+   ],
+   "module": "7ca9fcf2d608c8555051f6a8f16b6e94e8c78268561301c4bdc640342eed37c2"
+  },
+  {
+   "language": "vb",
+   "names": [
+    "vb",
+    "vbnet",
+    "visualbasic"
+   ],
+   "module": "36b207fcdc5ea02b029bcea4b0a22ca35af047605d6bf235965dee44aca4e8b7"
+  },
+  {
+   "language": "verilog",
+   "names": [
+    "sv",
+    "systemverilog",
+    "v",
+    "verilog"
+   ],
+   "module": "5b22abe038ad2586e0a1a37e96a889f573668cc1c578d86bc0547416b83ec8d3"
+  },
+  {
+   "language": "vhdl",
+   "names": [
+    "vhd",
+    "vhdl"
+   ],
+   "module": "1daaa847188440cb7b9155621a570388640f7f25723e995b5de1e749bbfce71a"
+  },
+  {
+   "language": "vim",
+   "names": [
+    "vim",
+    "viml",
+    "vimscript"
+   ],
+   "module": "f4d2cdffdd356e6d8585b107d47eaac97660d7614915b733c01ac86bf30577b3"
+  },
+  {
+   "language": "vue",
+   "names": [
+    "vue"
+   ],
+   "module": "a5de8774888471cc34ecf08e533642dff18247db00985cb745929ef535575042"
+  },
+  {
+   "language": "wit",
+   "names": [
+    "wasm-interface",
+    "wit"
+   ],
+   "module": "a6c15fd551c31e50492290994a090c28d5a773b9e99b5e736df8d4d4b128981e"
+  },
+  {
+   "language": "x86asm",
+   "names": [
+    "nasm",
+    "x86",
+    "x86asm"
+   ],
+   "module": "3259592874f7ed31885d464763464cff6731587eb8cd92d910dec784f45b18cc"
+  },
+  {
+   "language": "xml",
+   "names": [
+    "svg",
+    "xml",
+    "xsl",
+    "xslt"
+   ],
+   "module": "ec599d939d80f7f7ab3422a47a2cafe9d6bd9e241bd71fbe41215e1020859303"
+  },
+  {
+   "language": "yaml",
+   "names": [
+    "yaml",
+    "yml"
+   ],
+   "module": "dfb4e315c99821868b0125ba0e484f33c371590335da4e7a1e1bcb49f45034af"
+  },
+  {
+   "language": "yuri",
+   "names": [
+    "yuri"
+   ],
+   "module": "5d23be8bf7fb2f8912e77c96072735c0b2b6499fff04daf526200d2b0f00690d"
+  },
+  {
+   "language": "zig",
+   "names": [
+    "zig"
+   ],
+   "module": "8e40c4417415c65a5f52203a9ae48a0480c34334c87498b0f6ff2a939ae0ef98"
+  },
+  {
+   "language": "zsh",
+   "names": [
+    "zsh"
+   ],
+   "module": "6b7988e9060a3c789d92bdf9a7e68e5ff2838e879b427eb8fd130f040e77268a"
+  }
+ ]
+}

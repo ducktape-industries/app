@@ -134,6 +134,9 @@ fn a_rich_text_without_links_is_no_tab_stop(cx: &mut gpui_kit::TestAppContext) {
         on_click: None,
         on_hover: None,
         tooltip: None,
+        code_line: None,
+        language: None,
+        marks: Default::default(),
     };
     let (tree, mut native) = open(cx, plain);
     assert_eq!(press(&tree, &mut native, "tab"), None);

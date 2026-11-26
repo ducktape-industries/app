@@ -470,6 +470,9 @@ fn mentioned(tooltip: u32) -> wire::Node {
         on_click: Some(9),
         on_hover: None,
         tooltip: Some(tooltip),
+        code_line: None,
+        language: None,
+        marks: Default::default(),
     }
 }
 

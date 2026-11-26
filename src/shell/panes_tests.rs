@@ -2099,6 +2099,7 @@ fn a_pane_picked_in_spotlight_hands_the_keys_by_its_first_frame(cx: &mut TestApp
         on_submit: None,
         secure: false,
         style: crate::render::test_style(gpui_kit::div().w(px(200.)).h(px(24.)).style().clone()),
+        language: None,
     };
     let (app, _, view, mut native) = console(cx);
     settle(&mut native);

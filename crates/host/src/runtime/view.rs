@@ -262,6 +262,8 @@ pub(super) struct View {
     /// the kernel opened for it: retired with the cancel, and with the view.
     pub tasks: Vec<(u64, kernel::NodeTask)>,
     pub clipboard: clipboard::Clipboard,
+    /// The texts the view opened (`code.open`), whose rows its tree colours.
+    pub code_texts: super::code::Sources,
     /// The `file.pick`s asked since the last turn, the picker opened for
     /// each after it; and the files of the latest pick, held open for the
     /// view's `op.put`.

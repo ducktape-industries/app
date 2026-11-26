@@ -1,0 +1,159 @@
+use super::*;
+use crate::code::{Read, Span};
+use crate::runtime::code::{CodeReader, Sources};
+
+struct Host {
+    tree: Entity<ViewTree>,
+}
+
+impl Render for Host {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().child(self.tree.clone())
+    }
+}
+
+type Asked = Arc<std::sync::Mutex<Vec<(String, String)>>>;
+
+fn answering(
+    answer: impl Fn(usize) -> Read + Send + Sync + 'static,
+) -> (CodeReader, Sources, Asked) {
+    let asked = Asked::default();
+    let heard = asked.clone();
+    let sources = Sources::default();
+    let reader = CodeReader::of(sources.clone(), move |language, text| {
+        let mut heard = heard.lock().unwrap();
+        heard.push((language.to_string(), text.to_string()));
+        Box::pin(futures::future::ready(answer(heard.len())))
+    });
+    (reader, sources, asked)
+}
+
+fn reading(spans: Vec<Span>) -> (CodeReader, Sources, Asked) {
+    let answer: Arc<[Span]> = spans.into();
+    answering(move |_| Read::Spans(answer.clone()))
+}
+
+fn code(text: &str, language: Option<&str>, code_line: Option<wire::CodeLine>) -> wire::Node {
+    wire::Node::RichText {
+        id: Some(named_id("code")),
+        style: crate::render::plain_style(),
+        text: text.into(),
+        runs: wire::RichTextRuns::Highlights(Vec::new()),
+        font_family_overrides: Vec::new(),
+        clickable_ranges: Vec::new(),
+        on_click: None,
+        on_hover: None,
+        tooltip: None,
+        code_line,
+        language: language.map(Into::into),
+        marks: Default::default(),
+    }
+}
+
+fn drawn(
+    tree: ViewTree,
+    cx: &mut gpui_kit::TestAppContext,
+) -> (Entity<ViewTree>, gpui_kit::VisualTestContext) {
+    let window = cx.open_window(size(px(200.), px(40.)), |_, cx| Host {
+        tree: cx.new(|_| tree),
+    });
+    let host = window.root(cx).unwrap();
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    native.update(crate::render::draw_frame);
+    native.run_until_parked();
+    native.update(crate::render::draw_frame);
+    let tree = host.read_with(&native, |host, _| host.tree.clone());
+    (tree, native)
+}
+
+fn span(range: std::ops::Range<usize>, capture: &str) -> Span {
+    Span {
+        range,
+        capture: capture.into(),
+    }
+}
+
+#[gpui_kit::test]
+fn a_fence_is_read_once_in_its_language_and_drawn_in_its_colours(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let text = "fn main() {}";
+    let (reader, _, asked) = reading(vec![span(0..2, "keyword"), span(3..7, "function")]);
+    let tree = ViewTree::new(code(text, Some("rust"), None)).with_code(reader);
+    let (tree, mut native) = drawn(tree, cx);
+    native.update(crate::render::draw_frame);
+    assert_eq!(*asked.lock().unwrap(), [("rust".into(), text.into())]);
+    let (colours, keyword) = tree.update(&mut native, |tree, cx| {
+        let colours = tree.code_colours(Some("rust"), None, text, cx);
+        let keyword = crate::code::palette::style("keyword", &crate::theme::palette(cx));
+        (colours, keyword)
+    });
+    assert_eq!(colours, [(0..2, keyword.expect("keywords are tinted"))]);
+}
+
+#[gpui_kit::test]
+fn a_row_of_an_opened_text_reads_the_whole_text_once_and_draws_its_own_line(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let whole = "a /* b\nc */ d\n";
+    let (reader, sources, asked) = reading(vec![span(2..11, "comment")]);
+    let source = sources.open(wire::methods::CodeSource {
+        text: whole.into(),
+        language: "rust".into(),
+    });
+    let row = |line| Some(wire::CodeLine { source, line });
+    let tree = ViewTree::new(code("c */ d", None, row(1))).with_code(reader);
+    let (tree, mut native) = drawn(tree, cx);
+    native.update(crate::render::draw_frame);
+    assert_eq!(*asked.lock().unwrap(), [("rust".into(), whole.into())]);
+    let (first, second, comment) = tree.update(&mut native, |tree, cx| {
+        let first = tree.code_colours(None, row(0), "a /* b", cx);
+        let second = tree.code_colours(None, row(1), "c */ d", cx);
+        let comment = crate::code::palette::style("comment", &crate::theme::palette(cx));
+        (first, second, comment.expect("comments are muted"))
+    });
+    assert_eq!(first, [(2..6, comment)]);
+    assert_eq!(second, [(0..4, comment)]);
+    assert_eq!(asked.lock().unwrap().len(), 1, "a row read its text again");
+}
+
+#[gpui_kit::test]
+fn a_text_no_node_answered_for_is_read_again_and_a_plain_one_is_not(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let (reader, _, asked) = answering(|asks| match asks {
+        1 => Read::Unreached,
+        _ => Read::Plain,
+    });
+    let tree = ViewTree::new(code("plain", None, None)).with_code(reader);
+    let (tree, mut native) = drawn(tree, cx);
+    for _ in 0..3 {
+        let colours = tree.update(&mut native, |tree, cx| {
+            tree.code_colours(Some("rust"), None, "fn main() {}", cx)
+        });
+        assert!(colours.is_empty());
+        native.run_until_parked();
+    }
+    assert_eq!(
+        asked.lock().unwrap().len(),
+        2,
+        "read once unreached, once plain, and not again"
+    );
+}
+
+#[test]
+fn a_span_over_lines_colours_each_row_it_covers() {
+    let spans = [span(2..11, "comment"), span(12..13, "variable")];
+    let rows = crate::render::code::by_row(&spans, &[0, 7, 14], 14);
+    assert_eq!(
+        rows,
+        [
+            vec![span(2..7, "comment")],
+            vec![span(0..4, "comment"), span(5..6, "variable")],
+            vec![],
+        ]
+    );
+}

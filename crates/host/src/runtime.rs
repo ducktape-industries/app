@@ -23,6 +23,7 @@
 //! off the window thread.
 
 mod clipboard;
+pub mod code;
 pub mod consent;
 mod kernel;
 pub(crate) mod notifier;
@@ -421,6 +422,7 @@ pub fn allows(capability: Capability) -> &'static str {
         Capability::Session => {
             "reads its rooms' live sessions and sends them what you do there, through the node"
         }
+        Capability::Code => "hands the app texts to colour as code, a line at a time",
         Capability::Lane => {
             "asks a node directly over its program's lanes, through your node: nothing it asks or hears lands on the chain"
         }

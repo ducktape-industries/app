@@ -511,7 +511,7 @@ async fn owned_node(
     signer: &dyn Signer,
     owner: u64,
 ) -> Result<Vec<u8>, Failed> {
-    let asked = abi::role::halo::Query::NodesOf {
+    let asked = halo_contract::Query::NodesOf {
         owner,
         after: None,
         limit: Some(1),
@@ -529,10 +529,10 @@ async fn owned_node(
             Asked::Unsigned(refused) => Failed::Asked(refused.to_string()),
             Asked::Node(error) => Failed::Unreached(error.to_string()),
         })?;
-    let reply: abi::role::halo::Reply =
+    let reply: halo_contract::Reply =
         abi::decode(&answer).map_err(|refusal| Failed::Unreached(refusal.sentence))?;
     let nodes = match reply {
-        abi::role::halo::Reply::Nodes { nodes, .. } => nodes,
+        halo_contract::Reply::Nodes { nodes, .. } => nodes,
         other => return Err(Failed::Unreached(format!("halo answered {other:?}"))),
     };
     let first = nodes.into_iter().next().map(|node| node.key);

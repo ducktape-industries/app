@@ -62,6 +62,9 @@ fn native_rich_text_click_grants_one_user_activation(cx: &mut gpui_kit::TestAppC
         on_click: Some(72),
         on_hover: None,
         tooltip: None,
+        code_line: None,
+        language: None,
+        marks: Default::default(),
     };
     let window = cx.open_window(size(px(120.), px(80.)), |_, _| ViewTree::new(root));
     let tree = window.root(cx).unwrap();
@@ -104,6 +107,9 @@ fn a_link_pressed_and_released_before_the_next_frame_is_pressed(cx: &mut gpui_ki
         on_click: Some(72),
         on_hover: None,
         tooltip: None,
+        code_line: None,
+        language: None,
+        marks: Default::default(),
     };
     let window = cx.open_window(size(px(120.), px(80.)), |_, _| ViewTree::new(root));
     let tree = window.root(cx).unwrap();

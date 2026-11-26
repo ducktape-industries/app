@@ -668,8 +668,8 @@ pub fn runner() -> &'static Arc<dyn ViewRunner> {
 }
 
 pub use view_runner::{
-    Code, CodeSource, Failure, Fault, FrameBytes, Landed, Landing, Prepared, SeatId, ViewInstance,
-    ViewRunner,
+    Code, CodeSource, Failure, Fault, FrameBytes, KeptModule, Landed, Landing, Prepared, SeatId,
+    ViewInstance, ViewRunner,
 };
 
 /// How a shell configures its runner.

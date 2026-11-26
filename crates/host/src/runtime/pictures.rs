@@ -104,7 +104,7 @@ impl PictureReader {
     }
 }
 
-fn answered<T: Send + 'static>(
+pub(super) fn answered<T: Send + 'static>(
     work: impl std::future::Future<Output = Result<T, String>> + rt::MaybeSend + 'static,
 ) -> futures::future::BoxFuture<'static, Result<T, String>> {
     let (tell, heard) = futures::channel::oneshot::channel();

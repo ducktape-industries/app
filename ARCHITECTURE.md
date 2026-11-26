@@ -37,7 +37,10 @@ Three things cross between a view and the app, and only three:
   capabilities its manifest declares (`wire::methods::Capability`, typed
   since #346). The app relays node methods to the connected node and
   answers host methods (`host.*`, `clock.ticks`, `clipboard.*`, `notify.*`,
-  `store.*`) itself.
+  `store.*`, `code.*`) itself. Code a view names a language for (a rich
+  text's or a field's `language`, a row of a text `code.open` handed over)
+  the host colours itself, with that language's grammar module
+  (`crates/host/src/code.rs`, `grammars/`).
 - **Props / session**: the session basics every view gets on its
   `host.session` subscription (`wire::methods::Session`: connected, dark,
   chain id, signer, account, endpoint), encoded by `runtime::props`.

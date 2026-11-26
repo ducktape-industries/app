@@ -19,14 +19,15 @@ use crate::ffi::Web;
 use crate::lock;
 use base64::Engine as _;
 use ducktape_host::contract::{
-    Failure, Fault, Landed, Landing, Prepared, RunnerConfig, SeatId, ViewInstance, ViewRunner,
+    Failure, Fault, KeptModule, Landed, Landing, Prepared, RunnerConfig, SeatId, ViewInstance,
+    ViewRunner,
 };
 use objc2::MainThreadMarker;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 
 type Done = Box<dyn FnOnce(Answered)>;
 type Work = Box<dyn FnOnce(Result<u64, String>)>;
@@ -45,6 +46,7 @@ struct Shared {
     cache: Option<PathBuf>,
     code: Codes,
     described: Mutex<HashMap<[u8; 32], Option<Arc<Code>>>>,
+    kept: Mutex<HashMap<String, Weak<Code>>>,
     wasm: Mutex<Option<Result<(), String>>>,
     probed: Condvar,
     deaths: Mutex<u64>,
@@ -242,6 +244,7 @@ pub(crate) fn served(name: &str) -> Option<(Arc<[u8]>, &'static str)> {
             .flatten()
             .find(|code| code.name == name)
             .cloned()
+            .or_else(|| lock(&shared.kept).get(name).and_then(Weak::upgrade))
     })?;
     Some((found.bytes(), "application/wasm"))
 }
@@ -266,6 +269,7 @@ impl JscRunner {
             cache: config.cache_dir,
             code: Codes::default(),
             described: Mutex::default(),
+            kept: Mutex::default(),
             wasm: Mutex::new(None),
             probed: Condvar::new(),
             deaths: Mutex::new(0),
@@ -451,6 +455,24 @@ impl ViewRunner for JscRunner {
             view_wire::methods::Description::decode(&bytes)
         })
     }
+
+    fn module(
+        &self,
+        hash: [u8; 32],
+        module: ducktape_host::contract::Code<'_>,
+    ) -> rt::Fut<'static, Option<Arc<dyn KeptModule>>> {
+        let shared = self.shared;
+        let bytes: Arc<[u8]> = Arc::from(module.bytes);
+        Box::pin(async move {
+            let code = rt::task::blocking(move || kept(shared, hash, &bytes))
+                .await
+                .ok()
+                .flatten()?;
+            static NEXT: AtomicU64 = AtomicU64::new(1);
+            let id = NEXT.fetch_add(1, Ordering::Relaxed);
+            Some(Arc::new(JscModule { id, code }) as Arc<dyn KeptModule>)
+        })
+    }
 }
 
 fn described(shared: &'static Shared, hash: [u8; 32], module: &[u8]) -> Option<Arc<Code>> {
@@ -475,15 +497,18 @@ fn described(shared: &'static Shared, hash: [u8; 32], module: &[u8]) -> Option<A
 }
 
 async fn ask(code: &Arc<Code>, arg: &str) -> Option<Answered> {
+    asked("describe", 0, code.name.clone(), arg.to_owned()).await
+}
+
+async fn asked(op: &'static str, id: u64, name: String, arg: String) -> Option<Answered> {
     let (send, answered) = futures::channel::oneshot::channel();
-    let (code, arg) = (code.clone(), arg.to_owned());
     run_or_post_on_main_thread(move |_| {
         seating(Box::new(move |ready| match ready {
             Ok(life) => call(
                 life,
-                "describe",
-                0,
-                &code.name,
+                op,
+                id,
+                &name,
                 &arg,
                 Box::new(move |answered| {
                     let _sent = send.send(answered);
@@ -495,6 +520,48 @@ async fn ask(code: &Arc<Code>, arg: &str) -> Option<Answered> {
         }));
     });
     answered.await.ok()
+}
+
+fn kept(shared: &'static Shared, hash: [u8; 32], module: &[u8]) -> Option<Arc<Code>> {
+    JscRunner { shared }.wasm().ok()?;
+    view_meter::accepts(module).ok()?;
+    let hex: String = hash.iter().map(|byte| format!("{byte:02x}")).collect();
+    let code = Code::new(format!("kept-{hex}.wasm"), hash, 0, module.to_vec());
+    let mut kept = lock(&shared.kept);
+    kept.retain(|_, held| held.strong_count() > 0);
+    kept.insert(code.name.clone(), Arc::downgrade(&code));
+    Some(code)
+}
+
+/// A module the page keeps one instance of by id (glue.js `run`), made at its first call and after one that failed.
+struct JscModule {
+    id: u64,
+    code: Arc<Code>,
+}
+
+impl KeptModule for JscModule {
+    fn call(&self, export: &'static str, input: Vec<u8>) -> rt::Fut<'static, Option<Vec<u8>>> {
+        let (id, name) = (self.id, self.code.name.clone());
+        Box::pin(async move {
+            let input = base64::engine::general_purpose::STANDARD.encode(&input);
+            let answered = asked("run", id, name, format!("{export}:{input}"))
+                .await?
+                .ok()?;
+            answer::read(&answered).outcome.ok()
+        })
+    }
+}
+
+impl Drop for JscModule {
+    fn drop(&mut self) {
+        let id = self.id;
+        dispatch2::DispatchQueue::main().exec_async(move || {
+            let life = with_page_then_release_borrow(|page| page.calls.life());
+            if let Some(life) = life {
+                call(life, "unkeep", id, "", "", Box::new(|_| {}));
+            }
+        });
+    }
 }
 
 struct Stats {

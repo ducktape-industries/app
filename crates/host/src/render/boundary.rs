@@ -31,6 +31,7 @@ pub(super) struct Owned {
     pub(super) composites: Vec<(AuthoredPath, FocusHandle)>,
     pub(super) consumers: Vec<super::interactivity::Consumer>,
     pub(super) pictures: HashSet<u64>,
+    pub(super) code: HashSet<super::code::Key>,
     pub(super) sideways: Rc<RefCell<Vec<super::SidewaysDrag>>>,
     pub(super) portals: bool,
 }
@@ -42,6 +43,7 @@ impl Owned {
         self.composites.clear();
         self.consumers.clear();
         self.pictures.clear();
+        self.code.clear();
         self.sideways.borrow_mut().clear();
         self.portals = false;
     }
@@ -329,6 +331,14 @@ impl ViewTree {
         self.touch_all(&owners, cx);
     }
 
+    pub(super) fn touch_code(&mut self, key: super::code::Key, cx: &mut Context<Self>) {
+        let owners: Vec<AuthoredPath> = (self.owned.iter())
+            .filter(|(_, owned)| owned.code.contains(&key))
+            .map(|(owner, _)| owner.clone())
+            .collect();
+        self.touch_all(&owners, cx);
+    }
+
     pub(super) fn drawing_id(&self, cx: &Context<Self>) -> EntityId {
         (self.boundaries.get(&self.owner)).map_or(cx.entity_id(), |boundary| boundary.entity_id())
     }
@@ -361,6 +371,10 @@ impl ViewTree {
         let pinned: HashSet<u64> = (self.owned.values())
             .flat_map(|owned| owned.pictures.iter().copied())
             .collect();
+        let coloured: HashSet<super::code::Key> = (self.owned.values())
+            .flat_map(|owned| owned.code.iter().copied())
+            .collect();
+        self.code.keep(&coloured);
         self.images.borrow_mut().pin(cx.entity_id(), pinned);
         self.pinned_as = Some(cx.entity_id());
         self.walked = 0;

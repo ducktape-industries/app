@@ -207,6 +207,7 @@ pub(super) fn answer(
     props: &Option<Vec<u8>>,
 ) -> bool {
     let answered_by_its_module = super::clipboard::answer(view, capability, operation, id, payload)
+        || super::code::answer(view, capability, operation, id, payload)
         || super::picker::answer(view, capability, operation, id, payload)
         || super::notify::answer(view, capability, operation, id, payload)
         || super::store::answer(view, capability, operation, id, payload, props)

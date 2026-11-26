@@ -282,6 +282,31 @@ fn paint_picked_link(
     }
 }
 
+fn code_fill_canvas(layout: TextLayout, ranges: Vec<std::ops::Range<usize>>) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |_, (), window, cx| {
+            let fill = crate::theme::hsla(crate::theme::palette(cx).code);
+            let corners = px(design::spacing::XXS as f32);
+            let outset = px(design::spacing::HAIR as f32);
+            for range in &ranges {
+                for bounds in line_boxes(&layout, range) {
+                    window.paint_quad(gpui_kit::quad(
+                        bounds.dilate(outset),
+                        corners,
+                        fill,
+                        px(0.),
+                        gpui_kit::transparent_black(),
+                        gpui_kit::BorderStyle::Solid,
+                    ));
+                }
+            }
+        },
+    )
+    .absolute()
+    .size_full()
+}
+
 fn selection_canvas(
     layout: TextLayout,
     range: std::rc::Rc<std::cell::RefCell<Option<std::ops::Range<usize>>>>,
@@ -378,6 +403,9 @@ impl ViewTree {
             on_click,
             on_hover,
             tooltip,
+            marks,
+            language,
+            code_line,
         } = node
         else {
             unreachable!()
@@ -388,15 +416,27 @@ impl ViewTree {
             host_id(format!("rich-{index}"))
         });
         let shared: SharedString = text.clone().into();
+        let code_ranges: Vec<std::ops::Range<usize>> = marks
+            .iter()
+            .filter(|mark| mark.mark == wire::Mark::Code)
+            .map(|mark| mark.range.start as usize..mark.range.end as usize)
+            .collect();
+        let colours = self.code_colours(language.as_deref(), *code_line, text, cx);
         let mut styled = StyledText::new(shared.clone());
         styled = match runs {
-            wire::RichTextRuns::Highlights(highlights) => styled.with_highlights(
-                highlights
+            wire::RichTextRuns::Highlights(highlights) => {
+                let drawn: Vec<_> = highlights
                     .iter()
                     .cloned()
-                    .map(|(range, style)| (range, super::gpui_of::highlight(&style))),
-            ),
-            wire::RichTextRuns::Runs(runs) => styled.with_runs(
+                    .map(|(range, style)| (range, super::gpui_of::highlight(&style)))
+                    .collect();
+                let code = code_ranges
+                    .iter()
+                    .map(|range| (range.clone(), gpui_kit::HighlightStyle::default()));
+                let coloured = gpui_kit::combine_highlights(colours, drawn);
+                styled.with_highlights(gpui_kit::combine_highlights(coloured, code))
+            }
+            wire::RichTextRuns::Runs(runs) => styled.with_runs(super::code::painted(
                 runs.iter()
                     .map(|run| {
                         let mut run = super::gpui_of::text_run(run);
@@ -404,13 +444,21 @@ impl ViewTree {
                         run
                     })
                     .collect(),
-            ),
+                &colours,
+            )),
         };
-        styled = styled.with_font_family_overrides(
-            font_family_overrides
-                .iter()
-                .map(|(range, family)| (range.clone(), crate::fonts::app_family(family))),
-        );
+        let mono = crate::fonts::app_family(&design::fonts::FAMILY_MONO.into());
+        let mut families: Vec<(std::ops::Range<usize>, SharedString)> = font_family_overrides
+            .iter()
+            .map(|(range, family)| (range.clone(), crate::fonts::app_family(family)))
+            .chain(
+                code_ranges
+                    .iter()
+                    .map(|range| (range.clone(), mono.clone())),
+            )
+            .collect();
+        families.sort_by_key(|(range, _)| range.start);
+        styled = styled.with_font_family_overrides(families);
         let layout = styled.layout().clone();
         let rich_id: ElementId = "rich-text".into();
         let mut interactive = InteractiveText::new(rich_id, styled);
@@ -452,6 +500,8 @@ impl ViewTree {
             .map(|index| clickable_ranges[index].clone());
         let selection_range = std::rc::Rc::new(std::cell::RefCell::new(None));
         let selection = selection_canvas(layout.clone(), selection_range.clone(), picked);
+        let code_fills =
+            (!code_ranges.is_empty()).then(|| code_fill_canvas(layout.clone(), code_ranges));
         let content = match linked {
             Some((mut boxed, linking)) => {
                 *boxed.style() = Arc::unwrap_or_clone(self.style(*style));
@@ -461,12 +511,17 @@ impl ViewTree {
                     linking,
                     cx.entity().downgrade(),
                 );
-                boxed.child(selection).child(interactive).into_any_element()
+                boxed
+                    .children(code_fills)
+                    .child(selection)
+                    .child(interactive)
+                    .into_any_element()
             }
             None => {
                 let mut content = div()
                     .id(native_id.clone())
                     .relative()
+                    .children(code_fills)
                     .child(selection)
                     .child(interactive);
                 *content.style() = Arc::unwrap_or_clone(self.style(*style));

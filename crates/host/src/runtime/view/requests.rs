@@ -645,6 +645,7 @@ mod tests {
             on_key: None,
             on_submit: None,
             style: crate::render::plain_style(),
+            language: None,
         }
     }
 

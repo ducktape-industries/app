@@ -32,6 +32,9 @@ fn rich(tooltip: u32) -> wire::Node {
         on_click: None,
         on_hover: None,
         tooltip: Some(tooltip),
+        code_line: None,
+        language: None,
+        marks: Default::default(),
     }
 }
 

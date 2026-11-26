@@ -1117,9 +1117,9 @@ mod tests {
 
     #[test]
     fn a_role_vote_reads_in_its_programs_words() {
-        let open = abi::role::halo::Op::Open {
+        let open = halo_contract::Op::Open {
             name: "ducktape/live".into(),
-            cap: abi::role::halo::Class::Client,
+            cap: halo_contract::Class::Client,
         };
         let vote = valset::Op::Vote(valset::Motion::Role {
             role: abi::role::HALO.into(),

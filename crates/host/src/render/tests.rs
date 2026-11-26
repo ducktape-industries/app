@@ -154,6 +154,7 @@ fn input(label: &str, secure: bool, disabled: bool) -> wire::Node {
         on_key: None,
         on_submit: None,
         style: crate::render::plain_style(),
+        language: None,
     }
 }
 
@@ -187,6 +188,7 @@ fn area(
         on_key: Some(2),
         on_submit: None,
         style: crate::render::test_style(style),
+        language: None,
     }
 }
 
@@ -216,6 +218,9 @@ fn rich() -> wire::Node {
         on_click: Some(72),
         on_hover: None,
         tooltip: None,
+        code_line: None,
+        language: None,
+        marks: Default::default(),
     }
 }
 
@@ -265,6 +270,7 @@ pub(super) fn routed(pane: impl IntoElement) -> Div {
 
 mod axis_lock;
 mod boundary;
+mod code;
 mod consumed_keys;
 mod dialog_focus;
 mod edit_menu;

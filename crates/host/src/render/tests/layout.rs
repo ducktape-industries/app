@@ -315,6 +315,9 @@ fn an_unchanged_view_tree_is_not_drawn_again(cx: &mut gpui_kit::TestAppContext) 
         on_click: None,
         on_hover: None,
         tooltip: None,
+        code_line: None,
+        language: None,
+        marks: Default::default(),
     };
     let root = container_with_style(
         "card",

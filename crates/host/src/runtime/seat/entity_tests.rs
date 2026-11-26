@@ -214,6 +214,9 @@ fn an_idle_view_renders_no_more_than_it_ticks(cx: &mut TestAppContext) {
         on_click: None,
         on_hover: None,
         tooltip: None,
+        code_line: None,
+        language: None,
+        marks: Default::default(),
     };
     let card = wire::Node::Container(view_wire::ContainerNode {
         id: Some(wire::ElementIdWire::Name("card".into())),
@@ -275,6 +278,7 @@ fn a_one_line_field_blinks_only_while_focused(cx: &mut TestAppContext) {
         on_submit: None,
         secure: false,
         style: crate::render::test_style(div().w(px(200.)).h(px(24.)).style().clone()),
+        language: None,
     };
     let card = wire::Node::Container(view_wire::ContainerNode {
         id: Some(wire::ElementIdWire::Name("card".into())),
@@ -535,6 +539,7 @@ fn widget_commands_run_after_the_tree_mounted(cx: &mut TestAppContext) {
         on_submit: None,
         secure: false,
         style: crate::render::test_style(div().w(px(200.)).h(px(24.)).style().clone()),
+        language: None,
     };
     let focus_it = |instance| {
         let registry = registry().lock().unwrap();
@@ -659,6 +664,7 @@ fn a_view_moves_the_keys_only_while_its_keys_are_free(cx: &mut TestAppContext) {
         on_submit: None,
         secure: false,
         style: crate::render::test_style(div().w(px(200.)).h(px(24.)).style().clone()),
+        language: None,
     };
     let mut button = view_wire::ContainerNode {
         id: Some(wire::ElementIdWire::Name("button".into())),
@@ -822,6 +828,7 @@ fn a_views_own_cursor_command_grants_it_no_activation(cx: &mut TestAppContext) {
         on_key: None,
         on_submit: None,
         style: crate::render::test_style(div().w(px(240.)).h(px(80.)).style().clone()),
+        language: None,
     };
     crate::runtime::seat_drawing_for_test(PROGRAM, 320, root);
     let (seat, _, mut native) = open(cx, PROGRAM, false);
