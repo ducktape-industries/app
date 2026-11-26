@@ -1,6 +1,8 @@
 //! The native call: str0m on a thread of its own, the caller bringing the sound: the packets it
 //! speaks, and a sink for the packets the peer sends.
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use str0m::change::{SdpAnswer, SdpPendingOffer};
@@ -33,7 +35,10 @@ pub type Played = Box<dyn FnMut(u64, Vec<u8>) + Send>;
 /// on the data channel, `speak` one 20 ms Opus packet, `farewell` the text it sends as it hangs up.
 /// The call hangs up once [`start`]'s [`Heard`] receiver or every handle is dropped.
 #[derive(Clone)]
-pub struct Call(mpsc::UnboundedSender<Command>);
+pub struct Call {
+    commands: mpsc::UnboundedSender<Command>,
+    spoken: Arc<AtomicU64>,
+}
 
 pub fn start(
     channel: String,
@@ -43,11 +48,13 @@ pub fn start(
     let sdp = offered.sdp.clone();
     let (commands, commanded) = mpsc::unbounded_channel();
     let (tell, told) = mpsc::unbounded_channel();
+    let spoken = Arc::new(AtomicU64::new(0));
+    let counted = spoken.clone();
     std::thread::Builder::new()
         .name("voice-call".into())
-        .spawn(move || run(offered, commanded, tell, played))
+        .spawn(move || run(offered, commanded, tell, played, counted))
         .map_err(|error| error.to_string())?;
-    Ok((sdp, Call(commands), told))
+    Ok((sdp, Call { commands, spoken }, told))
 }
 
 impl Call {
@@ -60,15 +67,19 @@ impl Call {
     }
 
     pub fn speak(&self, packet: Vec<u8>) -> bool {
-        self.0.send(Command::Speak(packet)).is_ok()
+        self.commands.send(Command::Speak(packet)).is_ok()
     }
 
     pub fn farewell(&self, event: String) -> bool {
-        self.0.send(Command::Farewell(event)).is_ok()
+        self.commands.send(Command::Farewell(event)).is_ok()
     }
 
     pub fn ended(&self) -> bool {
-        self.0.is_closed()
+        self.commands.is_closed()
+    }
+
+    pub fn packets_spoken(&self) -> u64 {
+        self.spoken.load(Ordering::Relaxed) / PACKET_SAMPLES
     }
 
     async fn ask(
@@ -76,7 +87,7 @@ impl Call {
         command: impl FnOnce(oneshot::Sender<Result<(), Refused>>) -> Command,
     ) -> Result<(), Refused> {
         let (reply, replied) = oneshot::channel();
-        self.0.send(command(reply)).map_err(|_| ended())?;
+        self.commands.send(command(reply)).map_err(|_| ended())?;
         replied.await.map_err(|_| ended())?
     }
 }
@@ -116,12 +127,15 @@ fn run(
     commands: mpsc::UnboundedReceiver<Command>,
     tell: mpsc::UnboundedSender<Heard>,
     played: Played,
+    spoken: Arc<AtomicU64>,
 ) {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build();
     let reason = match runtime {
-        Ok(runtime) => runtime.block_on(Engine::new(offered, tell.clone(), played).talk(commands)),
+        Ok(runtime) => {
+            runtime.block_on(Engine::new(offered, tell.clone(), played, spoken).talk(commands))
+        }
         Err(error) => error.to_string(),
     };
     let _ = tell.send(Heard::Closed(reason));
@@ -139,7 +153,7 @@ struct Engine {
     stale: bool,
     opus: Option<Pt>,
     connected: bool,
-    samples_spoken: u64,
+    spoken: Arc<AtomicU64>,
     failed: Option<String>,
     farewell: Option<String>,
     leaving: bool,
@@ -148,7 +162,12 @@ struct Engine {
 }
 
 impl Engine {
-    fn new(offered: Offered, tell: mpsc::UnboundedSender<Heard>, played: Played) -> Self {
+    fn new(
+        offered: Offered,
+        tell: mpsc::UnboundedSender<Heard>,
+        played: Played,
+        spoken: Arc<AtomicU64>,
+    ) -> Self {
         Self {
             rtc: offered.rtc,
             mid: offered.mid,
@@ -161,7 +180,7 @@ impl Engine {
             stale: false,
             opus: None,
             connected: false,
-            samples_spoken: 0,
+            spoken,
             failed: None,
             farewell: None,
             leaving: false,
@@ -404,11 +423,14 @@ impl Engine {
     }
 
     fn speak(&mut self, packet: Vec<u8>) {
-        let at = MediaTime::new(self.samples_spoken, Frequency::FORTY_EIGHT_KHZ);
+        let at = MediaTime::new(
+            self.spoken.load(Ordering::Relaxed),
+            Frequency::FORTY_EIGHT_KHZ,
+        );
         let Some(writer) = self.rtc.writer(self.mid) else {
             return;
         };
-        self.samples_spoken += PACKET_SAMPLES;
+        self.spoken.fetch_add(PACKET_SAMPLES, Ordering::Relaxed);
         let opus = self.opus.or_else(|| {
             writer
                 .payload_params()

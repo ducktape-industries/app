@@ -54,7 +54,7 @@ use super::*;
 use crate::backend::live::{
     Ask, Data, Heard, Mode, Object, Outbox, Priority, Pushed, Session, Start, Track,
 };
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use wire::methods::{
     LiveAnnounce, LiveItem, LiveMode, LivePublish, LiveSend, LiveStart, LiveSubscribe, LiveTrack,
     Publishing, Watching,
@@ -215,8 +215,41 @@ pub(super) fn publish(view: &mut View, id: u64, payload: &[u8]) {
     open_publication(view, id, session, ask);
 }
 
+pub(super) const LEND_ENDED: &str = "the room's lend ended";
+
+pub(super) type Lender = (String, watch::Receiver<()>);
+
+type Stamped = (Track, Option<watch::Receiver<()>>);
+
+#[cfg(all(feature = "call", not(feature = "browser")))]
+fn lender_of(chain: &str, program: &str, track: &LiveTrack) -> Option<Result<Lender, String>> {
+    super::voice_room::lender_of(chain, program, track)
+}
+
+#[cfg(not(all(feature = "call", not(feature = "browser"))))]
+fn lender_of(_chain: &str, _program: &str, _track: &LiveTrack) -> Option<Result<Lender, String>> {
+    None
+}
+
+fn stamped_publication(view: &mut View, id: u64, track: &LiveTrack) -> Option<Stamped> {
+    let chain = &view.connection.chain;
+    let stamped = match lender_of(chain, view.program, track) {
+        Some(lent) => {
+            lent.and_then(|(lender, gone)| Ok((stamp(chain, &lender, track)?, Some(gone))))
+        }
+        None => stamp(chain, view.program, track).map(|track| (track, None)),
+    };
+    match stamped {
+        Ok(stamped) => Some(stamped),
+        Err(why) => {
+            view.refuse(id, refusal::MALFORMED_REQUEST, why);
+            None
+        }
+    }
+}
+
 fn open_publication(view: &mut View, id: u64, session: Arc<dyn Session>, ask: LivePublish) {
-    let Some(track) = stamped(view, id, &ask.track) else {
+    let Some((track, lend)) = stamped_publication(view, id, &ask.track) else {
         return;
     };
     view.tracks.retire();
@@ -246,19 +279,46 @@ fn open_publication(view: &mut View, id: u64, session: Arc<dyn Session>, ask: Li
         id,
         Follow::Live(LiveFollow::Publish(ask)),
         move |items| async move {
-            publishing(session, open, items, key).await;
+            publishing(session, open, items, key, lend).await;
             objects.close();
         },
     );
 }
 
-async fn publishing(session: Arc<dyn Session>, open: Ask, mut items: Items, key: crate::perf::Key) {
+async fn lent_until_gone(lend: &mut Option<watch::Receiver<()>>) {
+    match lend {
+        Some(gone) => while gone.changed().await.is_ok() {},
+        None => std::future::pending().await,
+    }
+}
+
+async fn publishing(
+    session: Arc<dyn Session>,
+    open: Ask,
+    mut items: Items,
+    key: crate::perf::Key,
+    mut lend: Option<watch::Receiver<()>>,
+) {
+    let lend_ended = || wire::Error::new(refusal::NOT_GRANTED, LEND_ENDED);
     loop {
-        let mut request = match session.open(open.clone()).await {
+        let opened = tokio::select! {
+            biased;
+            () = lent_until_gone(&mut lend) => return items.last(lend_ended()),
+            opened = session.open(open.clone()) => opened,
+        };
+        let mut request = match opened {
             Ok(request) => request,
             Err(refusal) => return items.last(refusal),
         };
-        while let Some(heard) = request.heard.recv().await {
+        loop {
+            let heard = tokio::select! {
+                biased;
+                () = lent_until_gone(&mut lend) => return items.last(lend_ended()),
+                heard = request.heard.recv() => heard,
+            };
+            let Some(heard) = heard else {
+                break;
+            };
             let item = match heard {
                 Heard::Published => {
                     crate::perf::count(key, "live.tracks", 1);

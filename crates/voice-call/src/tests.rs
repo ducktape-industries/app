@@ -179,7 +179,7 @@ async fn a_call_answered_by_a_peer_on_this_machine_carries_text_and_audio_both_w
             }
         };
         tokio::select! {
-            () = call.0.closed() => break,
+            () = call.commands.closed() => break,
             received = socket.recv_from(&mut buffer) => {
                 let (length, source) = received.unwrap();
                 let receive = Receive {

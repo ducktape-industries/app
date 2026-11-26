@@ -14,7 +14,7 @@ use ducktape_voice_call::Call;
 use tokio::sync::{mpsc, watch};
 use wire::methods::{LiveTrack, VoiceItem, VoiceJoin, VoiceLend, VoiceLent};
 
-use super::live::{HostLive, HostPublication, Subscribed, TrackHeard};
+use super::live::{HostLive, HostPublication, LEND_ENDED, Lender, Subscribed, TrackHeard};
 use super::node::spawn_host_subscription;
 use super::voice::{Hears, Mic, Speaks, VOICE_BITRATE};
 use super::*;
@@ -23,12 +23,13 @@ use crate::backend::live::{Data, Mode, Object, Start};
 
 const PACKET: Duration = Duration::from_millis(20);
 const HUNG_UP: &str = "the voice call hung up";
-const LEND_ENDED: &str = "the room's lend ended";
 
 struct Lend {
     serial: u64,
+    from: String,
     to: String,
     track: LiveTrack,
+    tracks: Vec<String>,
     hears: Vec<String>,
     live: HostLive,
     told: mpsc::UnboundedSender<VoiceLent>,
@@ -65,13 +66,26 @@ impl Drop for Lending {
     }
 }
 
-fn lend_room(
-    key: String,
+struct Terms {
+    from: String,
     to: String,
     track: LiveTrack,
+    tracks: Vec<String>,
     hears: Vec<String>,
+}
+
+fn lend_room(
+    key: String,
+    terms: Terms,
     live: HostLive,
 ) -> Result<(Lending, mpsc::UnboundedReceiver<VoiceLent>), String> {
+    let Terms {
+        from,
+        to,
+        track,
+        tracks,
+        hears,
+    } = terms;
     static SERIAL: AtomicU64 = AtomicU64::new(1);
     let mut lends = lends();
     if lends.contains_key(&key) {
@@ -82,8 +96,10 @@ fn lend_room(
     let (ending, gone) = watch::channel(());
     let lend = Lend {
         serial,
+        from,
         to,
         track,
+        tracks,
         hears,
         live,
         told,
@@ -108,13 +124,28 @@ pub(super) fn lend(view: &mut View, id: u64, payload: &[u8]) {
         room: ask.room,
         name: ask.track,
     };
+    let lent_tracks_hold = ask.tracks.iter().try_for_each(|name| {
+        let lent = LiveTrack {
+            room: track.room.clone(),
+            name: name.clone(),
+        };
+        lent.check()
+    });
     let lent = track
         .check()
+        .and(lent_tracks_hold)
         .map_err(str::to_owned)
         .and_then(|()| super::live::stamp_room(&view.connection.chain, view.program, &track.room))
         .and_then(|key| {
             let live = HostLive::of(view.program, &view.connection.on);
-            lend_room(key, ask.to, track, ask.hears, live)
+            let terms = Terms {
+                from: view.program.to_owned(),
+                to: ask.to,
+                track,
+                tracks: ask.tracks,
+                hears: ask.hears,
+            };
+            lend_room(key, terms, live)
         });
     let (lending, mut hearing) = match lent {
         Ok(lent) => lent,
@@ -132,6 +163,29 @@ pub(super) fn lend(view: &mut View, id: u64, payload: &[u8]) {
             }
         }
     });
+}
+
+pub(super) fn lender_of(
+    chain: &str,
+    program: &str,
+    track: &LiveTrack,
+) -> Option<Result<Lender, String>> {
+    let lends = lends();
+    let lend = lends.iter().find_map(|(key, lend)| {
+        let joined_by_this_program = lend.claimed && lend.to == program;
+        let claimed_here = joined_by_this_program
+            && super::live::stamp_room(chain, &lend.from, &track.room)
+                .is_ok_and(|claimed| claimed == *key);
+        claimed_here.then_some(lend)
+    })?;
+    let lent = lend.tracks.contains(&track.name);
+    Some(match lent {
+        true => Ok((lend.from.clone(), lend.gone.clone())),
+        false => Err(format!(
+            "room {} lends this call {:?}, not {}",
+            track.room, lend.tracks, track.name
+        )),
+    })
 }
 
 struct Claimed {
@@ -389,7 +443,8 @@ fn speak(
             .values()
             .map(|(by, source)| (*by, source.level()))
             .collect();
-        if let Some(said) = people.heard(levels, Instant::now())
+        let sent_ms = call.packets_spoken() * PACKET.as_millis() as u64;
+        if let Some(said) = people.heard(levels, sent_ms, Instant::now())
             && told.send(said).is_err()
         {
             return;
@@ -398,7 +453,8 @@ fn speak(
             (true, Some(encoder)) => encoder.encode(&frame).ok(),
             _ => None,
         };
-        if packet.is_some_and(|packet| !call.speak(packet)) || call.ended() {
+        let spoken = packet.map(|packet| call.speak(packet));
+        if spoken == Some(false) || call.ended() {
             return;
         }
         next += PACKET;
@@ -419,6 +475,7 @@ impl People {
     fn heard(
         &mut self,
         levels: impl IntoIterator<Item = (u64, f32)>,
+        sent_ms: u64,
         now: Instant,
     ) -> Option<VoiceItem> {
         let mut loudest: BTreeMap<u64, f32> = BTreeMap::new();
@@ -441,7 +498,11 @@ impl People {
         }
         self.told.clone_from(&told);
         let (here, speaking) = told?;
-        Some(VoiceItem::Room { here, speaking })
+        Some(VoiceItem::Room {
+            here,
+            speaking,
+            at_ms: sent_ms,
+        })
     }
 }
 
@@ -457,23 +518,56 @@ mod tests {
         (format!("net#1/huddle/{room}"), track)
     }
 
+    fn lender(chain: &str, program: &str, track: &LiveTrack) -> Option<Result<String, String>> {
+        lender_of(chain, program, track).map(|lent| lent.map(|(lender, _)| lender))
+    }
+
     #[test]
     fn a_lent_room_is_claimed_once_and_only_by_the_program_it_is_lent_to() {
         let (key, track) = lent("call-claimed");
         let lend = || {
             let live = HostLive::of("huddle", &Default::default());
-            lend_room(
-                key.clone(),
-                "speech".into(),
-                track.clone(),
-                vec!["mic/".into()],
-                live,
-            )
+            let terms = Terms {
+                from: "huddle".into(),
+                to: "speech".into(),
+                track: track.clone(),
+                tracks: vec!["words/18".into()],
+                hears: vec!["mic/".into()],
+            };
+            lend_room(key.clone(), terms, live)
         };
         let (lending, mut told) = lend().unwrap();
         assert!(lend().is_err(), "a room is lent to one call at a time");
         assert!(claim(&key, "chat", "call-claimed").is_err());
+        let words = LiveTrack {
+            room: "call-claimed".into(),
+            name: "words/18".into(),
+        };
+        assert_eq!(
+            lender("net#1", "speech", &words),
+            None,
+            "not lent before it is claimed"
+        );
         let claimed = claim(&key, "speech", "call-claimed").unwrap();
+        assert_eq!(lender("net#1", "speech", &words), Some(Ok("huddle".into())));
+        assert_eq!(
+            lender("net#2", "speech", &words),
+            None,
+            "a room of the same name on another network is not this lend"
+        );
+        let unnamed = LiveTrack {
+            name: "cam/18".into(),
+            ..words.clone()
+        };
+        assert!(matches!(lender("net#1", "speech", &unnamed), Some(Err(_))));
+        assert_eq!(
+            lender("net#1", "chat", &words),
+            None,
+            "only the claimant publishes as the lender"
+        );
+        let Some(Ok((_, published_until))) = lender_of("net#1", "speech", &words) else {
+            panic!("the claimant publishes as the lender");
+        };
         assert_eq!(told.try_recv(), Ok(VoiceLent::Claimed));
         assert!(
             claim(&key, "speech", "call-claimed").is_err(),
@@ -484,7 +578,12 @@ mod tests {
             claimed.gone.has_changed().is_err(),
             "the call hears the lend end"
         );
+        assert!(
+            published_until.has_changed().is_err(),
+            "what it published as the lender hears the lend end"
+        );
         assert!(claim(&key, "speech", "call-claimed").is_err());
+        assert_eq!(lender("net#1", "speech", &words), None, "the lend is over");
         assert!(lend().is_ok(), "the room is free to lend again");
     }
 
@@ -522,20 +621,24 @@ mod tests {
     fn who_is_here_and_who_speaks_is_told_on_each_change_only() {
         let mut people = People::default();
         let start = Instant::now();
-        let room = |here: &[u64], speaking: &[u64]| {
+        let room = |here: &[u64], speaking: &[u64], at_ms: u64| {
             Some(VoiceItem::Room {
                 here: here.to_vec(),
                 speaking: speaking.to_vec(),
+                at_ms,
             })
         };
         assert_eq!(
-            people.heard([(15, 0.), (18, 0.9)], start),
-            room(&[15, 18], &[])
+            people.heard([(15, 0.), (18, 0.9)], 0, start),
+            room(&[15, 18], &[], 0)
         );
-        assert_eq!(people.heard([(15, 0.), (18, 0.9)], start), None);
+        assert_eq!(people.heard([(15, 0.), (18, 0.9)], 20, start), None);
         let later = start + Duration::from_millis(200);
         let both = [(15, 0.), (18, 0.), (18, 0.9)];
-        assert_eq!(people.heard(both, later), room(&[15, 18], &[18]));
-        assert_eq!(people.heard([(18, 0.9)], later), room(&[18], &[18]));
+        assert_eq!(people.heard(both, 200, later), room(&[15, 18], &[18], 200));
+        assert_eq!(
+            people.heard([(18, 0.9)], 220, later),
+            room(&[18], &[18], 220)
+        );
     }
 }

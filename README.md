@@ -238,7 +238,9 @@ newest Linux archive of each channel.
   (`src/runtime/kernel/voice_seal.rs`); `src/runtime/kernel/voice.rs` over
   `crates/voice-call`), `voice.lend`/`voice.join` (natively: a view lends a room of its own to
   one call a view of the program it names joins, which hears the room's tracks the lend names
-  mixed, speaks on the lent track and the speaker, and is told who is here and who speaks;
+  mixed, speaks on the lent track and the speaker, and is told who is here and who speaks at
+  how much input audio it had sent; the joining view publishes the further tracks the lend
+  names itself, stamped as the lender's room, and no other track of it;
   `src/runtime/kernel/voice_room.rs`), and
   `store.secret_get`/`store.secret_set` (a view's secrets in the OS key
   store, one item each under its network, key, program and name, never in
