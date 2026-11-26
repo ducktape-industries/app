@@ -82,6 +82,17 @@ pub struct Entry {
     pub waiting: bool,
     #[serde(default)]
     pub ring_until: u64,
+    #[serde(default)]
+    pub item: String,
+    #[serde(default)]
+    pub item_title: String,
+}
+
+/// The item a notice is about and that item's title (`notify.about`); empty for a `notify.post`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct About {
+    pub item: String,
+    pub title: String,
 }
 
 fn ringing_until(post: &Notification) -> u64 {
@@ -210,6 +221,18 @@ impl Center {
         post: Notification,
         wall: i64,
     ) -> (Delivery, Option<Notice>) {
+        self.post_about(settings, program, view, post, About::default(), wall)
+    }
+
+    pub fn post_about(
+        &mut self,
+        settings: &Settings,
+        program: &str,
+        view: &str,
+        post: Notification,
+        about: About,
+        wall: i64,
+    ) -> (Delivery, Option<Notice>) {
         let until = post.until;
         let kind = match until != 0 && !post.tag.is_empty() {
             true => post.kind,
@@ -236,7 +259,7 @@ impl Center {
             answers: post.answers.clone(),
             chain: self.network.clone(),
         };
-        let shown = self.log(program, view, post, wall);
+        let shown = self.log(program, view, post, about, wall);
         if shown || (until != 0 && until <= seconds) {
             return (Delivery::Logged, None);
         }
@@ -309,7 +332,14 @@ impl Center {
         }
     }
 
-    fn log(&mut self, program: &str, view: &str, post: Notification, wall: i64) -> bool {
+    fn log(
+        &mut self,
+        program: &str,
+        view: &str,
+        post: Notification,
+        about: About,
+        wall: i64,
+    ) -> bool {
         let ring_until = ringing_until(&post);
         let twin = self.carried.iter().position(|copy| {
             copy.program == program
@@ -352,6 +382,8 @@ impl Center {
                 entry.waiting = post.attention;
                 entry.attention = post.attention;
                 entry.answers = post.answers;
+                entry.item = about.item;
+                entry.item_title = about.title;
                 entry
             }
             None => {
@@ -371,6 +403,8 @@ impl Center {
                     answers: post.answers,
                     waiting: post.attention,
                     ring_until,
+                    item: about.item,
+                    item_title: about.title,
                 }
             }
         };
@@ -451,6 +485,7 @@ impl Center {
                         true => notice.until,
                         false => 0,
                     },
+                    ..Entry::default()
                 };
                 self.carried.push(entry.clone());
                 if self.carried.len() > CARRIED_KEPT {

@@ -373,6 +373,9 @@ pub(super) fn run(
         Some(Spot::Account) => app
             .windows
             .update(cx, |windows, cx| windows.show_account(cx)),
+        Some(Spot::Link(link)) => app
+            .windows
+            .update(cx, |windows, cx| windows.open_link(&link, None, cx)),
         #[cfg(not(target_arch = "wasm32"))]
         Some(Spot::Notifications) => app
             .windows

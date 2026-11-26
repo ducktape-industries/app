@@ -6,7 +6,7 @@
 //! windows (`SeatsEvent`): a title to the desk holding its pane, a view
 //! seated to the desks holding it, a link or a float to `Windows`.
 use super::{Desk, Hosted, Overlays, Seats, Windows};
-use crate::runtime::{Placed, WindowKey};
+use crate::runtime::{ItemAsked, Placed, WindowKey, slot};
 use crate::shell::WindowKind;
 use crate::shell::layers::view_body;
 use crate::ui::layout::Layout;
@@ -17,6 +17,8 @@ use std::collections::BTreeMap;
 pub(crate) struct DeskSeats {
     windows: WeakEntity<Windows>,
     desks: BTreeMap<WindowKey, Subscription>,
+    sidebars: BTreeMap<WindowKey, Subscription>,
+    slotted: BTreeMap<(&'static str, u64), (String, u32)>,
     heard: Vec<(Entity<Seats>, Subscription)>,
     settings: Vec<(Entity<Overlays>, Option<Hosted>, Subscription)>,
     _observing: Subscription,
@@ -27,6 +29,8 @@ impl DeskSeats {
         let mut this = Self {
             windows: windows.downgrade(),
             desks: BTreeMap::new(),
+            sidebars: BTreeMap::new(),
+            slotted: BTreeMap::new(),
             heard: Vec::new(),
             settings: Vec::new(),
             _observing: cx.observe(windows, |this, windows, cx| {
@@ -42,14 +46,19 @@ impl DeskSeats {
             .read(cx)
             .by_window()
             .iter()
-            .map(|(key, own)| (*key, own.desk.clone()))
+            .map(|(key, own)| (*key, own.desk.clone(), own.sidebar.clone()))
             .collect();
         self.desks
-            .retain(|key, _| desks.iter().any(|(there, _)| there == key));
-        for (key, desk) in desks {
+            .retain(|key, _| desks.iter().any(|(there, ..)| there == key));
+        self.sidebars
+            .retain(|key, _| desks.iter().any(|(there, ..)| there == key));
+        for (key, desk, sidebar) in desks {
             self.desks
                 .entry(key)
                 .or_insert_with(|| cx.observe(&desk, |this, _, cx| this.reconcile(cx)));
+            self.sidebars
+                .entry(key)
+                .or_insert_with(|| cx.observe(&sidebar, |this, _, cx| this.reconcile(cx)));
         }
         let seats: Vec<Entity<Seats>> = windows
             .read(cx)
@@ -97,7 +106,15 @@ impl DeskSeats {
         let keeps_above = crate::shell::windows::can_keep_above(cx);
         let (layouts, handles, front, nets) = {
             let windows = windows.read(cx);
-            type Held = (Layout, bool, Placed, Entity<Seats>, Option<Hosted>);
+            type Held = (
+                Layout,
+                bool,
+                Placed,
+                Entity<Seats>,
+                Option<Hosted>,
+                Option<Hosted>,
+                String,
+            );
             let layouts: BTreeMap<WindowKey, Held> = windows
                 .by_window()
                 .iter()
@@ -113,7 +130,10 @@ impl DeskSeats {
                     let hosted = windows
                         .settings_over(*key)
                         .and_then(|overlays| overlays.read(cx).hosted());
-                    let held = (layout, on_desk, placed, own.net.seats.clone(), hosted);
+                    let sidebar = own.sidebar.read(cx).hosted();
+                    let chain = own.net.session.read(cx).get().chain.clone();
+                    let seats = own.net.seats.clone();
+                    let held = (layout, on_desk, placed, seats, hosted, sidebar, chain);
                     (*key, held)
                 })
                 .collect();
@@ -121,11 +141,12 @@ impl DeskSeats {
                 windows.nets().into_iter().map(|net| net.seats).collect();
             (layouts, windows.handles().clone(), windows.front(), nets)
         };
+        let mut slotted = BTreeMap::new();
         let mut wanted: Vec<(Entity<Seats>, BTreeMap<u64, Place>)> = nets
             .into_iter()
             .map(|seats| (seats, BTreeMap::new()))
             .collect();
-        for (key, (layout, on_desk, placed, seats, hosted)) in &layouts {
+        for (key, (layout, on_desk, placed, seats, hosted, sidebar, chain)) in &layouts {
             let Some((_, places)) = wanted.iter_mut().find(|(held, _)| held == seats) else {
                 continue;
             };
@@ -150,7 +171,23 @@ impl DeskSeats {
                 let window = window.map(|window| (window, hosted.body, in_front));
                 places.insert(hosted.instance, (hosted.program, window, *placed));
             }
+            if let Some(sidebar) = sidebar {
+                let window = window.map(|window| (window, sidebar.body, in_front));
+                places.insert(sidebar.instance, (sidebar.program, window, *placed));
+                let number = u32::try_from(key.0).unwrap_or(u32::MAX);
+                slotted.insert((sidebar.program, sidebar.instance), (chain.clone(), number));
+            }
         }
+        for (program, instance) in self.slotted.keys() {
+            let still_seated = slotted.contains_key(&(*program, *instance));
+            if !still_seated {
+                slot::unseat(program, *instance);
+            }
+        }
+        for ((program, instance), (chain, window)) in &slotted {
+            slot::seat(chain, program, *instance, *window);
+        }
+        self.slotted = slotted;
         for (seats, places) in wanted {
             seats.update(cx, |seats, cx| seats.place(places, cx));
         }
@@ -171,6 +208,23 @@ impl DeskSeats {
                     desk.update(cx, |desk, cx| {
                         desk.set_showing(*instance, route.clone(), cx)
                     });
+                    let seat = seats.read(cx).seat(*instance);
+                    let asked = seat
+                        .map(|seat| seat.update(cx, |seat, cx| seat.ask_item(route.clone(), cx)));
+                    let its_own_item = !matches!(asked, Some(ItemAsked::Asked(_)));
+                    if its_own_item {
+                        desk.update(cx, |desk, cx| desk.set_item(*instance, route.clone(), cx));
+                    }
+                }
+            }
+            SeatsEvent::Item(instance, ask, item) => {
+                let opened =
+                    windows.update(cx, |windows, cx| windows.item_answered(*ask, item, cx));
+                let desk = (!opened)
+                    .then(|| holding(&windows, *instance, cx))
+                    .flatten();
+                if let Some(desk) = desk {
+                    desk.update(cx, |desk, cx| desk.set_item(*instance, item.clone(), cx));
                 }
             }
             SeatsEvent::Seated(program) => {

@@ -65,6 +65,7 @@ pub use kernel::shown_title;
 // (render/av.rs)
 #[cfg(feature = "av")]
 pub use kernel::plain;
+pub use kernel::slot;
 pub use roster::{Guest, Network, Roster, changes_channel, in_hand, named, roster, slug, visit};
 pub use roster::{
     Link, Prep, RailRow, connected, deployments_checked, disconnected, props, valid_route,
@@ -174,6 +175,19 @@ pub enum Intent {
     /// `host.unfloat`: its pane back on the desk it left.
     Unfloat,
     Showing(String),
+    /// `host.item`: the item the view names for one of the host's item asks, or the asked route
+    /// itself when its seat went before it answered.
+    Item(u64, String),
+}
+
+/// What asking a view for a route's item came to: an ask it will answer as `Intent::Item`, or
+/// no ask, since the view takes none, and the route is its own item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ItemAsked {
+    /// Asked under this number.
+    Asked(u64),
+    /// The view follows no `host.items`.
+    NoAsker,
 }
 
 /// How many view loads run at once, each on a loader thread of its own
@@ -425,6 +439,9 @@ pub fn allows(capability: Capability) -> &'static str {
         Capability::Code => "hands the app texts to colour as code, a line at a time",
         Capability::Lane => {
             "asks a node directly over its program's lanes, through your node: nothing it asks or hears lands on the chain"
+        }
+        Capability::Slot => {
+            "fills the sidebar: sees which items your windows show and your notices name, and opens them"
         }
     }
 }

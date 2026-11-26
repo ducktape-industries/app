@@ -1773,6 +1773,7 @@ impl Root {
             // a phone floats no pane (`OsFacts::floats`): its views' kernel
             // knows no float method, so neither comes
             SeatsEvent::Float(..) | SeatsEvent::Unfloat(_) => {}
+            SeatsEvent::Item(..) => {}
             SeatsEvent::Showing(instance, route) => self.stack.update(cx, |stack, cx| {
                 if stack.set_showing(*instance, route) {
                     cx.notify();

@@ -287,6 +287,42 @@ fn a_method_is_reached_only_through_its_declared_capability() {
             );
             continue;
         }
+        if *kind == "notify.lists" {
+            assert_eq!(
+                refused_with(&[family], kind).as_deref(),
+                Some(refusal::UNKNOWN_REQUEST),
+                "{kind} to a view that is no notifier"
+            );
+            continue;
+        }
+        if family == Capability::Slot {
+            assert_eq!(
+                refused_with(&[family], kind).as_deref(),
+                Some(refusal::UNKNOWN_REQUEST),
+                "{kind} to a view outside the sidebar slot"
+            );
+            let mut view = view();
+            view.program = "acl-programs";
+            view.capabilities = vec![family];
+            let chain = view.connection.chain.clone();
+            slot::seat(&chain, view.program, view.instance, 1);
+            let request = wire::Request {
+                id: 1,
+                kind: (*kind).into(),
+                payload: Vec::new(),
+            };
+            view.answer(request, &None);
+            let refused = refusal_code(&mut view);
+            slot::unseat(view.program, view.instance);
+            assert!(
+                !matches!(
+                    refused.as_deref(),
+                    Some(refusal::UNDECLARED_CAPABILITY | refusal::UNKNOWN_REQUEST)
+                ),
+                "{kind} to the slot's view"
+            );
+            continue;
+        }
         if NOT_HOSTED_YET.contains(kind) {
             assert_eq!(
                 refused_with(&[family], kind).as_deref(),
@@ -1968,7 +2004,7 @@ fn notify_needs_is_refused_as_unknown_and_not_listed_as_hosted() {
         Some(refusal::UNKNOWN_REQUEST)
     );
     assert!(
-        !hosted(true, false)
+        !hosted(true, false, false)
             .iter()
             .any(|kind| kind == methods::NotifyNeeds::KIND)
     );

@@ -822,6 +822,8 @@ impl View {
             staged: _,
             notifier,
             showing: _,
+            item_asks: _,
+            asked_items: _,
             recipient,
             fanout,
         } = self;
@@ -1221,6 +1223,8 @@ impl View {
             staged: false,
             notifier,
             showing: None,
+            item_asks: None,
+            asked_items: Default::default(),
             recipient: None,
             fanout: None,
         })

@@ -84,7 +84,6 @@ pub(in crate::shell) fn chrome_inset(layout: crate::backend::Layout, sidebar: f3
 enum Row {
     Group(&'static str),
     Program(&'static str),
-    Window(u64),
 }
 
 pub(in crate::shell) struct Chrome {
@@ -111,8 +110,9 @@ pub(in crate::shell) struct Chrome {
     bar_made: u64,
     bar_drawn: Option<f32>,
     sidebar_held: Option<(f32, f32)>,
+    slot_seat: Option<(u64, Subscription)>,
     ages: Option<Task<()>>,
-    _subscriptions: [Subscription; 3],
+    _subscriptions: [Subscription; 4],
 }
 
 impl Chrome {
@@ -148,6 +148,7 @@ impl Chrome {
                 let open = *overlays.read(cx).get();
                 this.ages_follow(&open, cx)
             }),
+            cx.observe(&own.sidebar, |_, _, cx| cx.notify()),
         ];
         let mut this = Self {
             key,
@@ -173,6 +174,7 @@ impl Chrome {
             bar_made: 0,
             bar_drawn: None,
             sidebar_held: None,
+            slot_seat: None,
             ages: None,
             _subscriptions: subscriptions,
         };
@@ -534,7 +536,6 @@ struct Bar {
     account: Option<Option<(u64, String)>>,
     open: Option<Overlay>,
     focused: Option<&'static str>,
-    front: Option<u64>,
     listed: Vec<Listed>,
     rows: Vec<crate::runtime::RailRow>,
 }
@@ -923,7 +924,6 @@ impl Render for Chrome {
                 account: account.account.clone(),
                 open: *self.overlays.read(cx).get(),
                 focused: front.focused,
-                front: popped.front.or(front.front),
                 listed: [&front.open[..], &popped.open[..]].concat(),
                 rows: self.rail.read(cx).rows().to_vec(),
             }

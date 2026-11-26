@@ -64,6 +64,7 @@ impl SpotlightState {
         on_top: Option<bool>,
         held: Option<&[&'static str]>,
     ) -> Vec<SpotRow> {
+        let items = crate::runtime::slot::findable(&session.chain);
         let row = |group, title: String, meta: String, spot| SpotRow {
             group,
             title,
@@ -83,6 +84,13 @@ impl SpotlightState {
                 held: held.is_some_and(|held| held.contains(&listed.program)),
             })
             .collect();
+        rows.extend(items.iter().map(|item| SpotRow {
+            group: "Items",
+            title: item.title.clone(),
+            meta: String::new(),
+            spot: Spot::Link(item.link.clone()),
+            held: false,
+        }));
         rows.extend(
             session
                 .recent_endpoints

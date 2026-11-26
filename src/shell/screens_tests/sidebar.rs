@@ -1,10 +1,10 @@
-//! The sidebar (SPEC §5): its rows as the desk stands, what a press on one
-//! does, where its dot and its menus land. Its keys are `roving.rs`', its
-//! audit `gate.rs`' rows, a dialog over it `root_tests.rs`'.
+//! The sidebar (SPEC §5): the column seats the sidebar role's view and draws
+//! no rows of its own; where its dot and its menus land. Its audit is
+//! `gate.rs`' rows, a dialog over it `root_tests.rs`'.
 use super::*;
 use crate::shell::PaneMessage;
 use crate::shell::layers::tests::pane;
-use crate::ui::layout::{EMPTY, HELP};
+use crate::ui::layout::HELP;
 
 pub(super) fn sidebar(programs: &[&str], windows: &[(&'static str, Option<&str>)]) -> Seed {
     let mut seed = seeds::desk();
@@ -45,299 +45,6 @@ fn front(view: &Entity<WindowRoot>, native: &mut VisualTestContext) -> u64 {
     })
 }
 
-fn rows(nodes: &serde_json::Value) -> Vec<(String, String)> {
-    nodes
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|node| node["role"] == "Tab")
-        .map(|node| {
-            (
-                node["id"].as_str().unwrap().to_owned(),
-                node["name"].as_str().unwrap().to_owned(),
-            )
-        })
-        .collect()
-}
-
-#[gpui_kit::test]
-fn the_sidebar_lists_each_program_and_the_windows_it_has_open(cx: &mut TestAppContext) {
-    let seed = sidebar(
-        &["side-nodes", "side-members", "side-chat", "side-forge"],
-        &[
-            ("side-chat", None),
-            ("side-members", None),
-            ("side-chat", Some("# general")),
-            ("side-forge", Some("website")),
-            (HELP, None),
-            (EMPTY, None),
-            ("side-chat", None),
-        ],
-    );
-    let (view, mut native) = open(seed, cx);
-    let at = instances(&view, &mut native);
-    let row = |id: String, name: &str| (format!("shell:{id}"), name.to_owned());
-    let nodes = native.update(drawn);
-    assert_eq!(
-        rows(&nodes),
-        [
-            row("rail/side-nodes".into(), "Side nodes · Loading"),
-            row("rail/side-members".into(), "Side members · Loading"),
-            row("rail/side-chat".into(), "Side chat · Loading"),
-            row(format!("rail/side-chat/{}", at[0]), "Side chat"),
-            row(format!("rail/side-chat/{}", at[2]), "# general"),
-            row(format!("rail/side-chat/{}", at[6]), "Side chat 2"),
-            row("rail/side-forge".into(), "Side forge · Loading"),
-            row(format!("rail/side-forge/{}", at[3]), "website"),
-            row(format!("rail-help/{}", at[4]), "Help"),
-            row(format!("rail-new/{}", at[5]), "New window"),
-        ]
-    );
-    let [.., last] = bounds(&nodes, &format!("shell:rail/side-forge/{}", at[3]));
-    let [_, help, ..] = bounds(&nodes, &format!("shell:rail-help/{}", at[4]));
-    assert_eq!(help - last, 17., "the hairline before Help");
-    for id in [
-        "rail-rows",
-        "network-switcher",
-        "rail-search",
-        "rail-notifications",
-        "rail-connection",
-        "rail-account",
-        "settings",
-    ] {
-        node(&nodes, &format!("shell:{id}"));
-    }
-    pane(&view, PaneMessage::Focus(1), &mut native);
-    let nodes = native.update(drawn);
-    assert!(
-        rows(&nodes).contains(&row("rail/side-members".into(), "Side members · Loading")),
-        "{:?}",
-        rows(&nodes)
-    );
-    pane(&view, PaneMessage::Close(6), &mut native);
-    let chat = |nodes: &serde_json::Value| -> Vec<String> {
-        rows(nodes)
-            .into_iter()
-            .filter(|(id, ..)| id.starts_with("shell:rail/side-chat"))
-            .map(|(_, name)| name)
-            .collect()
-    };
-    let nodes = native.update(drawn);
-    assert_eq!(
-        chat(&nodes),
-        ["Side chat · Loading", "Side chat", "# general"]
-    );
-    pane(&view, PaneMessage::Close(2), &mut native);
-    let nodes = native.update(drawn);
-    assert_eq!(chat(&nodes), ["Side chat · Loading"]);
-}
-
-#[gpui_kit::test]
-fn a_press_on_a_window_row_brings_that_window_forward(cx: &mut TestAppContext) {
-    let seed = sidebar(
-        &["side-press", "side-front"],
-        &[
-            ("side-press", Some("# general")),
-            ("side-press", Some("# design")),
-            ("side-press", Some("# random")),
-            ("side-front", None),
-        ],
-    );
-    let (view, mut native) = open(seed, cx);
-    let at = instances(&view, &mut native);
-    pane(&view, PaneMessage::Close(0), &mut native);
-    let nodes = native.update(drawn);
-    let random = format!("shell:rail/side-press/{}", at[2]);
-    native.simulate_click(middle(&nodes, &random), gpui_kit::Modifiers::none());
-    assert_eq!(front(&view, &mut native), at[2], "# random came forward");
-    let nodes = native.update(drawn);
-    assert!(rows(&nodes).contains(&(random, "# random".into())));
-}
-
-#[gpui_kit::test]
-fn a_title_given_later_lists_the_window_under_its_program(cx: &mut TestAppContext) {
-    let (view, mut native) = open(sidebar(&["side-named"], &[("side-named", None)]), cx);
-    let [instance] = instances(&view, &mut native)[..] else {
-        panic!("one window")
-    };
-    let named =
-        |native: &mut VisualTestContext| -> Vec<(String, String)> { rows(&native.update(drawn)) };
-    let program = || {
-        (
-            "shell:rail/side-named".to_owned(),
-            "Side named · Loading".to_owned(),
-        )
-    };
-    assert_eq!(named(&mut native), [program()]);
-    let desk = view.read_with(&native, |view, _| view.desk.clone());
-    let title = |title: &str, native: &mut VisualTestContext| {
-        desk.update(native, |desk, cx| {
-            desk.set_title(instance, title.into(), cx)
-        })
-    };
-    title("# general", &mut native);
-    assert_eq!(
-        named(&mut native),
-        [
-            program(),
-            (
-                format!("shell:rail/side-named/{instance}"),
-                "# general".into()
-            )
-        ]
-    );
-    title("", &mut native);
-    assert_eq!(named(&mut native), [program()]);
-}
-
-#[gpui_kit::test]
-fn a_press_on_a_window_row_while_filled_fills_that_window(cx: &mut TestAppContext) {
-    let mut seed = sidebar(
-        &["side-fill"],
-        &[
-            ("side-fill", Some("# general")),
-            ("side-fill", Some("# design")),
-        ],
-    );
-    seed.layout.as_mut().unwrap().toggle_fill();
-    let (view, mut native) = open(seed, cx);
-    let at = instances(&view, &mut native);
-    let nodes = native.update(drawn);
-    assert_eq!(bounds(&nodes, "shell:pane/1"), [220., 0., 1280., 800.]);
-    let general = format!("shell:rail/side-fill/{}", at[0]);
-    native.simulate_click(middle(&nodes, &general), gpui_kit::Modifiers::none());
-    assert_eq!(front(&view, &mut native), at[0], "# general came forward");
-    assert!(view.read_with(&native, |view, cx| view.layout(cx).filled));
-    let nodes = native.update(drawn);
-    assert_eq!(bounds(&nodes, "shell:pane/0"), [220., 0., 1280., 800.]);
-    assert!(rows(&nodes).contains(&(general, "# general".into())));
-}
-
-#[gpui_kit::test]
-fn a_popped_out_window_stays_listed_and_its_row_brings_it_forward(cx: &mut TestAppContext) {
-    let seed = sidebar(
-        &["side-pop", "side-stay"],
-        &[("side-stay", None), ("side-pop", None)],
-    );
-    let (app, key, view, mut native) = crate::shell::layers::tests::open_console(seed, cx);
-    let [_, popped] = instances(&view, &mut native)[..] else {
-        panic!("two windows")
-    };
-    let (_, handle, _) = crate::shell::layers::tests::pop_out(&app, key, &view, &mut native);
-    let in_front = |native: &mut VisualTestContext| {
-        native.update(|_, cx| {
-            handle
-                .update(cx, |_, window, _| window.is_window_active())
-                .unwrap()
-        })
-    };
-    activate(&mut native);
-    assert!(!in_front(&mut native), "the console is in front");
-    let nodes = native.update(drawn);
-    let row = format!("shell:rail/side-pop/{popped}");
-    let listed = |id: &str, name: &str| (format!("shell:{id}"), name.to_owned());
-    assert_eq!(
-        rows(&nodes),
-        [
-            listed("rail/side-pop", "Side pop · Loading"),
-            listed(&format!("rail/side-pop/{popped}"), "Side pop"),
-            listed("rail/side-stay", "Side stay · Loading"),
-        ]
-    );
-
-    let nodes = native.update(drawn);
-    native.simulate_click(middle(&nodes, &row), gpui_kit::Modifiers::none());
-    native.run_until_parked();
-    assert!(in_front(&mut native), "the pop-out came forward");
-    let nodes = native.update(drawn);
-    assert!(
-        rows(&nodes).contains(&(row.clone(), "Side pop".into())),
-        "{:?}",
-        rows(&nodes)
-    );
-
-    activate(&mut native);
-    let nodes = native.update(drawn);
-    native.simulate_click(
-        middle(&nodes, "shell:rail/side-pop"),
-        gpui_kit::Modifiers::none(),
-    );
-    native.run_until_parked();
-    assert!(in_front(&mut native), "its program brought it forward");
-    let programs: Vec<&str> = view.read_with(&native, |view, cx| {
-        view.layout(cx)
-            .panes
-            .iter()
-            .map(|pane| pane.program)
-            .collect()
-    });
-    assert_eq!(
-        programs,
-        ["side-stay"],
-        "the program opened on the desk again"
-    );
-}
-
-#[gpui_kit::test]
-fn the_plus_on_a_program_row_opens_another_window_of_it(cx: &mut TestAppContext) {
-    let seed = sidebar(&["side-plus", "side-other"], &[("side-plus", None)]);
-    let (view, mut native) = open(seed, cx);
-    let plus = "shell:rail/side-plus/split";
-    let nodes = native.update(drawn);
-    assert!(
-        !ids(&nodes).iter().any(|id| id == plus),
-        "a + before the pointer came"
-    );
-    native.simulate_mouse_move(
-        middle(&nodes, "shell:rail/side-plus"),
-        None,
-        gpui_kit::Modifiers::none(),
-    );
-    let nodes = native.update(drawn);
-    assert_eq!(node(&nodes, plus)["name"], "Open another Side plus window");
-    for row in ["shell:rail/side-other", "shell:rail/side-plus"] {
-        native.simulate_mouse_move(middle(&nodes, row), None, gpui_kit::Modifiers::none());
-    }
-    let nodes = native.update(drawn);
-    native.simulate_click(middle(&nodes, plus), gpui_kit::Modifiers::none());
-    let programs: Vec<&str> = view.read_with(&native, |view, cx| {
-        view.layout(cx)
-            .panes
-            .iter()
-            .map(|pane| pane.program)
-            .collect()
-    });
-    assert_eq!(programs, ["side-plus", "side-plus"]);
-    let at = instances(&view, &mut native);
-    assert_eq!(front(&view, &mut native), at[1], "the new window in front");
-    let nodes = native.update(drawn);
-    native.simulate_mouse_move(
-        middle(&nodes, "shell:rail/side-other"),
-        None,
-        gpui_kit::Modifiers::none(),
-    );
-    let nodes = native.update(drawn);
-    assert!(!ids(&nodes).iter().any(|id| id == plus), "the + stayed");
-    native.simulate_mouse_move(
-        middle(&nodes, "shell:rail/side-plus"),
-        None,
-        gpui_kit::Modifiers::none(),
-    );
-    native.update(drawn);
-    let app = entities(&view, &mut native);
-    let switch = |layout, native: &mut VisualTestContext| {
-        app.prefs
-            .update(native, |prefs, cx| prefs.set_layout(layout, cx));
-        native.update(drawn);
-    };
-    switch(crate::backend::Layout::MenuBar, &mut native);
-    let desk = gpui_kit::point(px(900.), px(500.));
-    native.simulate_mouse_move(desk, None, gpui_kit::Modifiers::none());
-    switch(crate::backend::Layout::Sidebar, &mut native);
-    let nodes = native.update(drawn);
-    assert!(!ids(&nodes).iter().any(|id| id == plus), "a + left over");
-}
-
 fn ids(nodes: &serde_json::Value) -> Vec<String> {
     nodes
         .as_array()
@@ -345,6 +52,32 @@ fn ids(nodes: &serde_json::Value) -> Vec<String> {
         .iter()
         .filter_map(|node| node["id"].as_str().map(str::to_owned))
         .collect()
+}
+
+#[gpui_kit::test]
+fn the_column_draws_no_rows_of_its_own(cx: &mut TestAppContext) {
+    let seed = sidebar(
+        &["side-chat", "side-forge"],
+        &[
+            ("side-chat", Some("# general")),
+            ("side-forge", None),
+            (HELP, None),
+        ],
+    );
+    let (_view, mut native) = open(seed, cx);
+    let nodes = native.update(drawn);
+    let listed: Vec<String> = ids(&nodes)
+        .into_iter()
+        .filter(|id| {
+            id.starts_with("shell:rail/")
+                || id.starts_with("shell:rail-help/")
+                || id.starts_with("shell:rail-new/")
+        })
+        .collect();
+    assert!(listed.is_empty(), "{listed:?}");
+    for id in ["rail-notifications", "rail-connection", "rail-account"] {
+        node(&nodes, &format!("shell:{id}"));
+    }
 }
 
 #[gpui_kit::test]

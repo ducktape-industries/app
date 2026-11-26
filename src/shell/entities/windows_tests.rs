@@ -2645,3 +2645,75 @@ fn the_window_cycle_steps_round_the_open_windows() {
     assert_eq!(next(&order[..1], WindowKey(1), true), None);
     assert_eq!(next(&order, WindowKey(9), true), None);
 }
+
+#[gpui_kit::test]
+fn an_outside_link_to_an_item_a_pane_shows_brings_that_pane_forward(cx: &mut TestAppContext) {
+    const PROGRAM: &str = "item-link";
+    let (app, console) = console(cx);
+    listed(&app, &[PROGRAM], cx);
+    let desk = desk_of(&app, console, cx);
+    desk.update(cx, |desk, cx| {
+        desk.split(PROGRAM, cx);
+        desk.split(PROGRAM, cx);
+    });
+    let layout = desk.read_with(cx, |desk, _| desk.get().clone());
+    let shown: Vec<u64> = (layout.panes.iter())
+        .filter(|pane| pane.program == PROGRAM)
+        .map(|pane| pane.instance)
+        .collect();
+    let (general, random) = (shown[0], shown[1]);
+    desk.update(cx, |desk, cx| {
+        desk.set_item(general, "general".into(), cx);
+        desk.set_item(random, "random".into(), cx);
+    });
+    let at_random = (layout.panes.iter()).position(|pane| pane.instance == random);
+    desk.update(cx, |desk, cx| {
+        desk.focus(at_random.expect("random's pane"), cx)
+    });
+    app.windows.update(cx, |windows, cx| {
+        windows.open_link(&format!("duck://{PROGRAM}/general"), None, cx)
+    });
+    let layout = desk.read_with(cx, |desk, _| desk.get().clone());
+    assert_eq!(layout.panes[layout.focused].instance, general);
+    assert_eq!(
+        crate::runtime::take_route(crate::runtime::in_hand(), PROGRAM, general).as_deref(),
+        Some("general")
+    );
+    assert_eq!(
+        crate::runtime::take_route(crate::runtime::in_hand(), PROGRAM, random),
+        None
+    );
+}
+
+#[gpui_kit::test]
+fn a_link_to_an_item_raises_no_pane_of_another_network(cx: &mut TestAppContext) {
+    const PROGRAM: &str = "item-link-there";
+    let (app, console) = console(cx);
+    listed(&app, &[PROGRAM], cx);
+    let desk = desk_of(&app, console, cx);
+    desk.update(cx, |desk, cx| desk.split(PROGRAM, cx));
+    let (at, there) = desk.read_with(cx, |desk, _| {
+        let layout = desk.get();
+        let at = (layout.panes.iter())
+            .position(|pane| pane.program == PROGRAM)
+            .expect("its pane");
+        (at, layout.panes[at].instance)
+    });
+    desk.update(cx, |desk, cx| desk.set_item(there, "general".into(), cx));
+    app.windows.update(cx, |windows, cx| {
+        windows.pop_out(console, at, None, None, cx)
+    });
+    cx.run_until_parked();
+    let popped_key = popped(&app, console, cx);
+    app.windows.update(cx, |windows, cx| windows.leave(cx));
+    cx.run_until_parked();
+    let old = app.windows.read_with(cx, |windows, _| {
+        (windows.own(popped_key)).map(|own| own.net.network.clone())
+    });
+    let old = old.expect("the other network's window stays");
+    app.windows.update(cx, |windows, cx| {
+        windows.open_link(&format!("duck://{PROGRAM}/general"), None, cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(crate::runtime::take_route(&old, PROGRAM, there), None);
+}

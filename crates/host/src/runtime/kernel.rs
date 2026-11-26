@@ -34,7 +34,7 @@ fn seated_account(props: &Option<Vec<u8>>) -> Option<u64> {
         .and_then(|session| session.account)
 }
 
-fn hosted(floats: bool, fanned: bool) -> Vec<String> {
+fn hosted(floats: bool, fanned: bool, slotted: bool) -> Vec<String> {
     let floating = ["host.float", "host.unfloat", "host.placement"];
     let recipients = ["recipient.list", "recipient.call"];
     let captures = [
@@ -66,6 +66,7 @@ fn hosted(floats: bool, fanned: bool) -> Vec<String> {
             cfg!(all(feature = "call", not(feature = "browser"))) || !rooms.contains(kind)
         })
         .filter(|kind| !NOT_HOSTED_YET.contains(*kind))
+        .filter(|kind| slotted || !kind.starts_with("slot."))
         .map(|kind| (*kind).to_owned())
         .collect()
 }
@@ -90,8 +91,11 @@ mod voice_seal;
 pub use node::{Answered, artifact, hold_codes, put_bytes};
 #[cfg(feature = "ui")]
 pub(crate) use node::{Writes, writes};
+mod items;
+mod lists;
 mod replies;
 pub(super) mod screen;
+pub mod slot;
 
 #[cfg(test)]
 pub(super) use node::hold_for_test;
@@ -287,7 +291,7 @@ pub(super) fn answer(
         (Capability::Host, "methods") => {
             let hosted = methods::Hosted {
                 level: wire::WIRE_LEVEL,
-                kinds: hosted(view.floats, view.fanout.is_some()),
+                kinds: hosted(view.floats, view.fanout.is_some(), slot::seated(view)),
             };
             view.reply(id, Ok(methods::HostMethods::encode_reply(&hosted)));
         }
@@ -599,6 +603,17 @@ pub(super) fn answer(
                 "`host.badge` carries no count",
             ),
         },
+        (Capability::Host, "items") => items::follow(view, id, payload),
+        (Capability::Host, "item") => items::answered(view, id, payload),
+        (Capability::Slot, _) if !slot::seated(view) => return false,
+        (Capability::Slot, "windows") => slot::follow_windows(view, id),
+        (Capability::Slot, "rail") => slot::follow_rail(view, id),
+        (Capability::Slot, "notices") => slot::follow_notices(view, id),
+        (Capability::Slot, "findable") => slot::set_findable(view, id, payload),
+        (Capability::Slot, "listed") => lists::follow_listed(view, id),
+        (Capability::Slot, "list") => lists::list(view, id, payload),
+        (Capability::Notify, "lists") => lists::follow_asks(view, id, payload),
+        (Capability::Notify, "list") => lists::answered(view, id, payload),
         (Capability::Host, "title") => match methods::decode::<String>(payload) {
             Ok(title) => {
                 view.intents.push(Intent::Title(shown_title(&title)));

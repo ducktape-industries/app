@@ -109,7 +109,11 @@ pub(super) fn answer(
     match (capability, operation) {
         (Capability::Notify, "post") => {
             let center = view.center().clone();
-            post(view, &center, id, payload)
+            post(view, &center, id, payload, Posted::Plain)
+        }
+        (Capability::Notify, "about") => {
+            let center = view.center().clone();
+            post(view, &center, id, payload, Posted::About)
         }
         (Capability::Notify, "seen") => seen(view, id, payload),
         _ => return false,
@@ -130,15 +134,39 @@ fn stale(view: &View, center: &center::Center) -> bool {
 
 const STALE: &str = "view belongs to another network connection than its centre's";
 
+/// Which kind posted a notice: `notify.post`, or `notify.about` naming its item.
+#[derive(Clone, Copy)]
+enum Posted {
+    /// `notify.post`.
+    Plain,
+    /// `notify.about`.
+    About,
+}
+
 /// `notify.post` into `center` (the view's, [`View::center`]): judged by
 /// the settings as last read ([`Settings::kept`]), not a prefs read per
 /// post, or by its recipient's; the log is written at the end of the
 /// redraw ([`center::Center::flush`]). Refused for a view too late for it
 /// ([`stale`]).
-fn post(view: &mut View, center: &CenterHandle, id: u64, payload: &[u8]) {
-    let post = methods::decode::<Notification>(payload)
-        .and_then(|post| checked(post).map_err(str::to_owned));
-    let post = match post {
+fn post(view: &mut View, center: &CenterHandle, id: u64, payload: &[u8], posted: Posted) {
+    let decoded = match posted {
+        Posted::Plain => {
+            methods::decode::<Notification>(payload).map(|post| (post, center::About::default()))
+        }
+        Posted::About => methods::decode::<methods::NoticeAbout>(payload).map(|about| {
+            let item = center::About {
+                item: about.item,
+                title: about.title,
+            };
+            (about.notice, item)
+        }),
+    };
+    let post = decoded.and_then(|(post, about)| {
+        checked(post)
+            .map(|post| (post, about))
+            .map_err(str::to_owned)
+    });
+    let (post, about) = match post {
         Ok(post) => post,
         Err(error) => {
             view.refuse(id, refusal::MALFORMED_REQUEST, error);
@@ -156,7 +184,8 @@ fn post(view: &mut View, center: &CenterHandle, id: u64, payload: &[u8]) {
             drop(center);
             return view.refuse(id, refusal::STALE_CONNECTION, STALE);
         }
-        let (posted, banner) = center.post(&settings, view.program, &view.name, post, wall());
+        let (posted, banner) =
+            center.post_about(&settings, view.program, &view.name, post, about, wall());
         // a click on its banner opens the row just logged
         let entry = (posted == Delivery::Banner)
             .then(|| center.logged())

@@ -509,7 +509,7 @@ fn a_redraws_posts_read_the_prefs_once_and_write_the_log_once() {
     let reads = crate::backend::prefs_reads();
     for id in 0..256 {
         let notice = methods::encode(&post(&id.to_string(), ""));
-        super::post(&mut view, &center, id, &notice);
+        super::post(&mut view, &center, id, &notice, super::Posted::Plain);
     }
     assert_eq!(
         crate::backend::prefs_reads() - reads,
@@ -1084,7 +1084,7 @@ fn a_post_into_another_chains_centre_is_refused() {
     view.program = "chat";
     view.connection.chain = "left-net#2".into();
     let payload = methods::encode(&post("ada", "#general"));
-    super::post(&mut view, &center, 1, &payload);
+    super::post(&mut view, &center, 1, &payload, super::Posted::Plain);
     match view.pending.pop() {
         Some(view_wire::Event::Response {
             id: 1,
@@ -1095,7 +1095,7 @@ fn a_post_into_another_chains_centre_is_refused() {
     }
     assert_eq!(center.lock().entries().count(), 0, "logged anyway");
     view.connection.chain = "held-net#1".into();
-    super::post(&mut view, &center, 2, &payload);
+    super::post(&mut view, &center, 2, &payload, super::Posted::Plain);
     assert_eq!(center.lock().entries().count(), 1);
 }
 
@@ -1229,4 +1229,35 @@ fn a_program_titled_as_its_network_still_folds_its_carried_copy() {
         "an unworded copy logged twice"
     );
     assert_eq!(center.entries().count(), 1);
+}
+
+#[test]
+fn a_notice_about_an_item_keeps_the_item_and_its_title_on_its_row() {
+    let center = CenterHandle::default();
+    center.lock().open_log("about-net#1", None);
+    let mut view = crate::runtime::kernel::tests::view();
+    view.program = "chat";
+    view.connection.chain = "about-net#1".into();
+    let about = methods::NoticeAbout {
+        notice: post("ada", "#general"),
+        item: "general".into(),
+        title: "#General".into(),
+    };
+    super::post(
+        &mut view,
+        &center,
+        1,
+        &methods::encode(&about),
+        super::Posted::About,
+    );
+    let plain = methods::encode(&post("bo", "#random"));
+    super::post(&mut view, &center, 2, &plain, super::Posted::Plain);
+    let rows: Vec<(String, String)> = (center.lock().entries())
+        .map(|entry| (entry.item.clone(), entry.item_title.clone()))
+        .collect();
+    assert!(rows.contains(&("general".to_owned(), "#General".to_owned())));
+    assert!(
+        rows.contains(&(String::new(), String::new())),
+        "a plain post names no item"
+    );
 }

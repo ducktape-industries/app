@@ -91,6 +91,7 @@ pub(crate) enum Spot {
     Another(&'static str),
     Notifications,
     Account,
+    Link(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

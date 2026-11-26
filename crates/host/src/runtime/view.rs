@@ -292,6 +292,8 @@ pub(super) struct View {
     /// The route this view last named as the one it shows (`host.showing`),
     /// which `host.screen` lists while the view is on screen.
     pub(crate) showing: Option<String>,
+    pub(crate) item_asks: Option<u64>,
+    pub(crate) asked_items: std::collections::BTreeMap<u64, String>,
     /// Whom a notifier runs for when not the person at this device
     /// (`notifier::Recipient`): its centre, store and banners are the
     /// recipient's. `None` for every pane's view.

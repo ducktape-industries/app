@@ -58,6 +58,8 @@ pub enum SeatsEvent {
     /// bring up (`host.show`).
     Show(&'static str, u64, view_wire::methods::Place),
     Showing(u64, String),
+    /// From the pane `instance`: the item its view named for the ask, or the asked route.
+    Item(u64, u64, String),
 }
 
 pub struct Seats {
@@ -242,6 +244,7 @@ impl Seats {
             Intent::Float(float) => cx.emit(SeatsEvent::Float(instance, float)),
             Intent::Unfloat => cx.emit(SeatsEvent::Unfloat(instance)),
             Intent::Showing(route) => cx.emit(SeatsEvent::Showing(instance, route)),
+            Intent::Item(ask, item) => cx.emit(SeatsEvent::Item(instance, ask, item)),
         }
     }
 

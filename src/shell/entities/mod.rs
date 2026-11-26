@@ -12,6 +12,8 @@ mod dot;
 mod front;
 mod overlays;
 mod seats;
+mod sidebar_slot;
+mod slot_feed;
 mod spotlight;
 mod windows;
 
@@ -27,6 +29,8 @@ pub(crate) use ducktape_host::session::{
 pub(crate) use front::{Front, Listed, Popped};
 pub(crate) use overlays::{Hosted, Overlay, Overlays, Popover, SettingsPage, Spot, SpotRow};
 pub(crate) use seats::DeskSeats;
+pub(crate) use sidebar_slot::SidebarSlot;
+pub(crate) use slot_feed::SlotFeed;
 pub(crate) use spotlight::Spotlight;
 pub(crate) use windows::{Posted, Windows, open_banner, posted};
 #[cfg(test)]
@@ -61,6 +65,8 @@ impl Entities {
         let windows = cx.new(|cx| Windows::new(shared.common.clone(), shared.net.clone(), cx));
         let desk_seats = cx.new(|cx| DeskSeats::new(&windows, cx));
         windows.update(cx, |windows, _| windows.followed_by(desk_seats));
+        let slot_feed = cx.new(|cx| SlotFeed::new(&windows, &shared.prefs, cx));
+        windows.update(cx, |windows, _| windows.fed_by(slot_feed));
         Self { shared, windows }
     }
 
@@ -84,6 +90,7 @@ pub(crate) struct WindowEntities {
     pub(crate) spotlight: Entity<Spotlight>,
     pub(crate) front: Entity<Slice<Front>>,
     pub(crate) dot: Entity<DotSlot>,
+    pub(crate) sidebar: Entity<SidebarSlot>,
 }
 
 #[cfg(test)]

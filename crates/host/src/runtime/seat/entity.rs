@@ -541,6 +541,17 @@ impl Seat {
         self.body
     }
 
+    pub fn ask_item(&mut self, route: String, cx: &mut Context<Self>) -> crate::runtime::ItemAsked {
+        let asked = match &mut lock(&self.mounted).slot {
+            Slot::Ready(view) => view.ask_item(route),
+            _ => crate::runtime::ItemAsked::NoAsker,
+        };
+        if let crate::runtime::ItemAsked::Asked(_) = asked {
+            self.wake(cx);
+        }
+        asked
+    }
+
     /// Session, Account and the theme land here as encoded props: a turn
     /// only when the bytes moved. Called from `Seats`' observers and
     /// `Seats::reconcile`.
@@ -678,6 +689,7 @@ impl Seat {
                 },
             }
         }
+        view.give_up_item_asks();
         std::mem::take(&mut view.intents)
     }
 

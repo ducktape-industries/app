@@ -153,6 +153,11 @@ impl Desk {
         self.edit(|layout| _ = layout.set_showing(instance, Some(route)), cx);
     }
 
+    pub(crate) fn set_item(&mut self, instance: u64, item: String, cx: &mut Context<Self>) {
+        let _timed = timed();
+        self.edit(|layout| _ = layout.set_item(instance, Some(item)), cx);
+    }
+
     pub(crate) fn take_up(&mut self, kept: Layout, cx: &mut Context<Self>) {
         self.moved(
             |layout| {

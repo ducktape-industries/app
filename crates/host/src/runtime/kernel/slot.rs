@@ -1,0 +1,236 @@
+//! `slot.*`: what the view seated in a console's sidebar slot hears and hands back: its network's
+//! windows and their panes, the rail, the notification centre's rows, and the rows Search offers
+//! under Items. The shell seats it and publishes windows and rail; the centre publishes its rows.
+use super::*;
+use std::collections::BTreeMap;
+
+type Watch<T> = tokio::sync::watch::Sender<T>;
+type Windows = (Option<u32>, Vec<methods::SlotWindow>);
+
+#[derive(Default)]
+struct Slot {
+    seats: BTreeMap<(&'static str, u64), (String, u32)>,
+    windows: HashMap<String, Watch<Windows>>,
+    rails: HashMap<String, Watch<methods::SlotRail>>,
+    notices: HashMap<String, Watch<methods::SlotNotices>>,
+    findable: BTreeMap<(&'static str, u64), Vec<methods::Findable>>,
+}
+
+pub(super) fn watch<'a, T: Default>(
+    map: &'a mut HashMap<String, Watch<T>>,
+    chain: &str,
+) -> &'a Watch<T> {
+    map.entry(chain.to_owned())
+        .or_insert_with(|| tokio::sync::watch::channel(T::default()).0)
+}
+
+fn slot() -> std::sync::MutexGuard<'static, Slot> {
+    static SLOT: OnceLock<Mutex<Slot>> = OnceLock::new();
+    SLOT.get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+pub fn seat(chain: &str, program: &'static str, instance: u64, window: u32) {
+    slot()
+        .seats
+        .insert((program, instance), (chain.to_owned(), window));
+}
+
+pub fn unseat(program: &'static str, instance: u64) {
+    let mut slot = slot();
+    slot.seats.remove(&(program, instance));
+    slot.findable.remove(&(program, instance));
+}
+
+pub fn seated_instances() -> Vec<(&'static str, u64)> {
+    slot().seats.keys().copied().collect()
+}
+
+pub(super) fn seated(view: &View) -> bool {
+    slot()
+        .seats
+        .get(&(view.program, view.instance))
+        .is_some_and(|(chain, _)| *chain == view.connection.chain)
+}
+
+pub fn publish_windows(chain: &str, front: Option<u32>, windows: Vec<methods::SlotWindow>) {
+    watch(&mut slot().windows, chain).send_if_modified(|now| {
+        let next = (front, windows);
+        let moved = *now != next;
+        *now = next;
+        moved
+    });
+}
+
+pub fn publish_rail(chain: &str, rail: methods::SlotRail) {
+    watch(&mut slot().rails, chain).send_if_modified(|now| {
+        let moved = *now != rail;
+        *now = rail;
+        moved
+    });
+}
+
+pub fn publish_notices(chain: &str, notices: methods::SlotNotices) {
+    watch(&mut slot().notices, chain).send_if_modified(|now| {
+        let moved = *now != notices;
+        *now = notices;
+        moved
+    });
+}
+
+pub fn findable(chain: &str) -> Vec<methods::Findable> {
+    let slot = slot();
+    let mut rows: Vec<methods::Findable> = Vec::new();
+    let here = slot
+        .findable
+        .iter()
+        .filter(|(seat, _)| slot.seats.get(seat).is_some_and(|(on, _)| on == chain));
+    for (_, offered) in here {
+        for row in offered {
+            if !rows.iter().any(|kept| kept.link == row.link) {
+                rows.push(row.clone());
+            }
+        }
+    }
+    rows
+}
+
+pub(super) fn set_findable(view: &mut View, id: u64, payload: &[u8]) {
+    match methods::SetSlotFindable::decode_request(payload) {
+        Ok(offered) => {
+            slot()
+                .findable
+                .insert((view.program, view.instance), offered.rows);
+            view.reply(id, Ok(methods::SetSlotFindable::encode_reply(&())));
+        }
+        Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
+    }
+}
+
+pub(super) fn follow_windows(view: &mut View, id: u64) {
+    let (here, mut heard) = {
+        let mut slot = slot();
+        let here = slot
+            .seats
+            .get(&(view.program, view.instance))
+            .map_or(0, |(_, window)| *window);
+        (
+            here,
+            watch(&mut slot.windows, &view.connection.chain).subscribe(),
+        )
+    };
+    spawn_host_subscription(view, id, move |mut items| async move {
+        loop {
+            let (front, windows) = heard.borrow_and_update().clone();
+            let now = methods::SlotWindows {
+                here,
+                front,
+                windows,
+            };
+            let delivered = items.send(Ok(methods::encode(&now))).await;
+            if !delivered {
+                return;
+            }
+            if heard.changed().await.is_err() {
+                return;
+            }
+        }
+    });
+}
+
+pub(super) fn follow_rail(view: &mut View, id: u64) {
+    let mut rail = watch(&mut slot().rails, &view.connection.chain).subscribe();
+    spawn_host_subscription(view, id, move |mut items| async move {
+        loop {
+            let now = rail.borrow_and_update().clone();
+            let delivered = items.send(Ok(methods::encode(&now))).await;
+            if !delivered {
+                return;
+            }
+            if rail.changed().await.is_err() {
+                return;
+            }
+        }
+    });
+}
+
+pub(super) fn follow_notices(view: &mut View, id: u64) {
+    let mut notices = watch(&mut slot().notices, &view.connection.chain).subscribe();
+    spawn_host_subscription(view, id, move |mut items| async move {
+        loop {
+            let now = notices.borrow_and_update().clone();
+            let delivered = items.send(Ok(methods::encode(&now))).await;
+            if !delivered {
+                return;
+            }
+            if notices.changed().await.is_err() {
+                return;
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_view_seated_in_a_slot_on_its_own_network_is_the_slots() {
+        let mut view = crate::runtime::kernel::tests::view();
+        view.program = "slot-tests-seat";
+        view.instance = 41;
+        view.connection.chain = "slot-net".into();
+        assert!(!seated(&view));
+        seat("other-net", view.program, 41, 1);
+        assert!(!seated(&view), "seated for another network");
+        seat("slot-net", view.program, 41, 1);
+        assert!(seated(&view));
+        unseat(view.program, 41);
+        assert!(!seated(&view));
+    }
+
+    #[test]
+    fn host_methods_lists_the_slots_kinds_to_a_seated_view_alone() {
+        let slot_kinds = |slotted| {
+            hosted(true, false, slotted)
+                .into_iter()
+                .filter(|kind| kind.starts_with("slot."))
+                .count()
+        };
+        assert_eq!(slot_kinds(false), 0);
+        assert_eq!(slot_kinds(true), 6);
+    }
+
+    #[test]
+    fn search_takes_each_link_once_from_the_slots_on_its_network() {
+        let mut view = crate::runtime::kernel::tests::view();
+        view.program = "slot-tests-find";
+        view.connection.chain = "find-net".into();
+        seat("find-net", view.program, 51, 1);
+        seat("find-net", view.program, 52, 2);
+        let offered = |links: &[&str]| {
+            let rows = links
+                .iter()
+                .map(|link| methods::Findable {
+                    title: (*link).to_owned(),
+                    link: (*link).to_owned(),
+                })
+                .collect();
+            methods::SetSlotFindable::encode_request(&methods::SlotFindable { rows })
+        };
+        view.instance = 51;
+        set_findable(&mut view, 1, &offered(&["duck://a"]));
+        view.instance = 52;
+        set_findable(&mut view, 2, &offered(&["duck://a", "duck://b"]));
+        let links: Vec<String> = findable("find-net")
+            .into_iter()
+            .map(|row| row.link)
+            .collect();
+        assert_eq!(links, ["duck://a", "duck://b"]);
+        assert!(findable("elsewhere").is_empty());
+        unseat(view.program, 51);
+        unseat(view.program, 52);
+        assert!(findable("find-net").is_empty());
+    }
+}

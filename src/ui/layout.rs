@@ -68,6 +68,7 @@ pub(crate) struct Pane {
     pub(crate) title: Option<String>,
     pub(crate) by_hand: bool,
     pub(crate) showing: Option<String>,
+    pub(crate) item: Option<String>,
 }
 
 impl Pane {
@@ -80,6 +81,7 @@ impl Pane {
             title: None,
             by_hand: false,
             showing: None,
+            item: None,
         }
     }
 
@@ -628,6 +630,17 @@ impl Layout {
         match self.panes.iter_mut().find(|pane| pane.instance == instance) {
             Some(pane) if pane.showing != showing => {
                 pane.showing = showing;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub(crate) fn set_item(&mut self, instance: u64, item: Option<String>) -> bool {
+        let item = item.filter(|item| !item.is_empty());
+        match self.panes.iter_mut().find(|pane| pane.instance == instance) {
+            Some(pane) if pane.item != item => {
+                pane.item = item;
                 true
             }
             _ => false,
