@@ -442,13 +442,10 @@ fn open_input(host: &cpal::Host, io: &Arc<Io>, selected: Option<&str>) -> Result
     };
     let errors = io.clone();
     let on_error = move |error: cpal::Error| {
-        if matches!(
-            error.kind(),
-            cpal::ErrorKind::DeviceNotAvailable
-                | cpal::ErrorKind::BackendError
-                | cpal::ErrorKind::StreamInvalidated
-        ) {
-            errors.set_status(backend::audio_fault(&error, true), String::new());
+        if let backend::StreamEvent::Ended(status) =
+            backend::stream_event(&error, platform::ROUTED_IN_PLACE)
+        {
+            errors.set_status(status, String::new());
         }
     };
     macro_rules! typed {

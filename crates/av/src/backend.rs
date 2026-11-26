@@ -289,6 +289,29 @@ pub(crate) fn audio_fault(error: &cpal::Error, open: bool) -> Status {
     }
 }
 
+/// What an open audio stream's error means for it.
+pub(crate) enum StreamEvent {
+    /// The stream goes on as it is.
+    Kept,
+    /// The system moved the stream to another device.
+    Moved,
+    /// The stream ended, for the reason given.
+    Ended(Status),
+}
+
+pub(crate) fn stream_event(error: &cpal::Error, routed_in_place: bool) -> StreamEvent {
+    match error.kind() {
+        cpal::ErrorKind::DeviceChanged | cpal::ErrorKind::StreamInvalidated if routed_in_place => {
+            StreamEvent::Kept
+        }
+        cpal::ErrorKind::DeviceChanged => StreamEvent::Moved,
+        cpal::ErrorKind::DeviceNotAvailable
+        | cpal::ErrorKind::BackendError
+        | cpal::ErrorKind::StreamInvalidated => StreamEvent::Ended(audio_fault(error, true)),
+        _ => StreamEvent::Kept,
+    }
+}
+
 fn run_microphone(device: Option<String>, feed: &Arc<MicFeed>) {
     let _held = MICROPHONES.hold(feed.clone());
     if feed.let_go() {
@@ -475,20 +498,16 @@ fn capture(
         }
     };
     let named = named.map(str::to_owned);
-    let on_error = move |error: cpal::Error| match error.kind() {
-        cpal::ErrorKind::DeviceChanged | cpal::ErrorKind::StreamInvalidated
-            if platform::ROUTED_IN_PLACE => {}
-        cpal::ErrorKind::DeviceChanged => {
+    let on_error = move |error: cpal::Error| match stream_event(&error, platform::ROUTED_IN_PLACE) {
+        StreamEvent::Kept => {}
+        StreamEvent::Moved => {
             let to = Moved {
                 heard: platform::heard(),
                 to_loudspeaker: false,
             };
             moved(&errors, named.as_deref(), to);
         }
-        cpal::ErrorKind::DeviceNotAvailable
-        | cpal::ErrorKind::BackendError
-        | cpal::ErrorKind::StreamInvalidated => errors.end(audio_fault(&error, true)),
-        _ => {}
+        StreamEvent::Ended(status) => errors.end(status),
     };
     macro_rules! typed {
         ($t:ty) => {
@@ -693,6 +712,35 @@ fn tracing_error(what: &str, error: &dyn std::fmt::Display) {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicBool, AtomicU32};
+
+    #[test]
+    fn a_stream_the_system_reroutes_in_place_is_kept_and_elsewhere_ends() {
+        let error = |kind| cpal::Error::with_message(kind, "told");
+        let rerouted = [
+            cpal::ErrorKind::StreamInvalidated,
+            cpal::ErrorKind::DeviceChanged,
+        ];
+        for kind in rerouted {
+            assert!(matches!(
+                stream_event(&error(kind), true),
+                StreamEvent::Kept
+            ));
+        }
+        assert!(matches!(
+            stream_event(&error(cpal::ErrorKind::StreamInvalidated), false),
+            StreamEvent::Ended(Status::Gone(_))
+        ));
+        assert!(matches!(
+            stream_event(&error(cpal::ErrorKind::DeviceChanged), false),
+            StreamEvent::Moved
+        ));
+        for routed_in_place in [true, false] {
+            assert!(matches!(
+                stream_event(&error(cpal::ErrorKind::DeviceNotAvailable), routed_in_place),
+                StreamEvent::Ended(Status::Gone(_))
+            ));
+        }
+    }
 
     #[test]
     fn a_moved_microphone_is_told_and_its_monitor_stops_on_the_loudspeaker() {
