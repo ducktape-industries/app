@@ -2800,3 +2800,230 @@ fn a_title_sent_before_its_showing_in_one_turn_names_the_new_item_not_the_old(
         [told("b", "#b2", true)]
     );
 }
+
+#[gpui_kit::test]
+fn a_close_from_the_sidebar_closes_its_item_in_every_window_of_the_network(
+    cx: &mut TestAppContext,
+) {
+    use crate::runtime::{Intent, follow_items_for_test, intent_for_test, item_asks_for_test};
+    use ducktape_host::session::SeatsEvent;
+    const PROGRAM: &str = "close-everywhere";
+    const ROUTE: &str = "room/9/thread/4";
+    const ITEM: &str = "room/9";
+    let (app, console, _, mut native, _) = floating_console(PROGRAM, cx);
+    let roster = crate::runtime::Roster::listing(&[PROGRAM]);
+    app.rail
+        .update(&mut native, |rail, cx| rail.read_off(roster, cx));
+    app.windows.update(&mut native, |windows, cx| {
+        windows.open_link_window(&format!("duck://{PROGRAM}/{ROUTE}"), None, cx)
+    });
+    turn(&app, &mut native);
+    let second = popped(&app, console, &native);
+    desk_of(&app, second, &native).update(&mut native, |desk, cx| desk.resize(DESK, cx));
+    turn(&app, &mut native);
+    crate::runtime::seat_for_test(PROGRAM, 560);
+    turn(&app, &mut native);
+    let (seats, sidebar) = app.windows.read_with(&native, |windows, _| {
+        let own = windows.own(console).expect("the console");
+        (own.net.seats.clone(), own.sidebar.clone())
+    });
+    let pane_in = |key: WindowKey, native: &VisualTestContext| {
+        let open = app
+            .windows
+            .read_with(native, |windows, _| windows.own(key).is_some());
+        open.then(|| {
+            desk_of(&app, key, native).read_with(native, |desk, _| {
+                (desk.get().panes.iter())
+                    .find(|pane| pane.program == PROGRAM)
+                    .map(|pane| (pane.instance, pane.item.clone()))
+            })
+        })
+        .flatten()
+    };
+    let shown = [console, second].map(|key| pane_in(key, &native).expect("its pane").0);
+    for instance in shown {
+        follow_items_for_test(PROGRAM, instance);
+        intent_for_test(PROGRAM, instance, Intent::Showing(ROUTE.into()));
+    }
+    turn(&app, &mut native);
+    for instance in shown {
+        let asks = item_asks_for_test(PROGRAM, instance);
+        let [(ask, route)] = asks.as_slice() else {
+            panic!("pane {instance} was asked {asks:?}");
+        };
+        assert_eq!(route, ROUTE);
+        intent_for_test(PROGRAM, instance, Intent::Item(*ask, ITEM.into()));
+    }
+    turn(&app, &mut native);
+    let held = [console, second].map(|key| pane_in(key, &native).and_then(|(_, item)| item));
+    assert_eq!(
+        held,
+        [Some(ITEM.into()), Some(ITEM.into())],
+        "both panes hold the answered item, not the route"
+    );
+    native.update(|_, cx| {
+        sidebar.update(cx, |slot, cx| slot.seat(Some("sidebar"), cx));
+        let slotted = sidebar
+            .read(cx)
+            .hosted()
+            .expect("a seated sidebar")
+            .instance;
+        let item = view_wire::methods::SlotItem {
+            program: PROGRAM.into(),
+            item: ITEM.into(),
+        };
+        seats.update(cx, |_, cx| cx.emit(SeatsEvent::CloseItem(slotted, item)));
+    });
+    native.run_until_parked();
+    assert_eq!(
+        pane_in(console, &native),
+        None,
+        "the console still shows the item"
+    );
+    assert_eq!(
+        pane_in(second, &native),
+        None,
+        "the second window still shows the item"
+    );
+}
+
+#[gpui_kit::test]
+fn a_link_opens_its_route_while_the_pane_holding_its_program_is_covered(cx: &mut TestAppContext) {
+    use crate::runtime::{
+        Intent, follow_items_for_test, in_hand, intent_for_test, item_asks_for_test, take_route,
+    };
+    const CHAT: &str = "covered-chat";
+    const PAGES: &str = "front-pages";
+    let (app, console, _, mut native, chat) = floating_console(CHAT, cx);
+    crate::runtime::seat_for_test(PAGES, 560);
+    let roster = crate::runtime::Roster::listing(&[CHAT, PAGES]);
+    app.rail
+        .update(&mut native, |rail, cx| rail.read_off(roster, cx));
+    follow_items_for_test(CHAT, chat);
+    intent_for_test(CHAT, chat, Intent::Showing("room/1".into()));
+    turn(&app, &mut native);
+    let asks = item_asks_for_test(CHAT, chat);
+    let [(ask, _)] = asks.as_slice() else {
+        panic!("the chat pane was asked {asks:?}");
+    };
+    intent_for_test(CHAT, chat, Intent::Item(*ask, "room/1".into()));
+    turn(&app, &mut native);
+    let desk = desk_of(&app, console, &native);
+    desk.update(&mut native, |desk, cx| {
+        desk.split(PAGES, cx);
+        desk.fill(cx);
+    });
+    turn(&app, &mut native);
+    let covered = desk.read_with(&native, |desk, _| {
+        let layout = desk.get();
+        let at = (layout.panes.iter()).position(|pane| pane.instance == chat);
+        at.is_some_and(|at| layout.covered(at, true))
+    });
+    assert!(covered, "the pages pane fills the desk over the chat pane");
+    let handed = |native: &VisualTestContext| -> Vec<String> {
+        let layout = desk.read_with(native, |desk, _| desk.get().clone());
+        (layout.panes.iter())
+            .filter(|pane| pane.program == CHAT)
+            .filter_map(|pane| take_route(in_hand(), CHAT, pane.instance))
+            .collect()
+    };
+    for (from, room) in [("sidebar", "room/2"), (PAGES, "room/3")] {
+        app.windows.update(&mut native, |windows, cx| {
+            windows.open_link(&format!("duck://{CHAT}/{room}"), Some((from, 1)), cx)
+        });
+        turn(&app, &mut native);
+        assert_eq!(handed(&native), [room], "a link from {from} did not open");
+    }
+}
+
+#[gpui_kit::test]
+fn each_sidebar_row_opens_its_own_pane_and_raises_it_again(cx: &mut TestAppContext) {
+    use crate::runtime::{Intent, in_hand, intent_for_test, take_route};
+    const CHAT: &str = "row-panes";
+    let (app, console, _, mut native, _) = floating_console(CHAT, cx);
+    let roster = crate::runtime::Roster::listing(&[CHAT]);
+    app.rail
+        .update(&mut native, |rail, cx| rail.read_off(roster, cx));
+    let sidebar = app.windows.read_with(&native, |windows, _| {
+        windows.own(console).expect("the console").sidebar.clone()
+    });
+    let click = |room: &str, native: &mut VisualTestContext| {
+        native.update(|_, cx| {
+            sidebar.update(cx, |slot, cx| slot.seat(Some("sidebar"), cx));
+            let slotted = sidebar
+                .read(cx)
+                .hosted()
+                .expect("a seated sidebar")
+                .instance;
+            app.windows.update(cx, |windows, cx| {
+                windows.open_link(
+                    &format!("duck://{CHAT}/{room}"),
+                    Some(("sidebar", slotted)),
+                    cx,
+                )
+            });
+        });
+        turn(&app, native);
+    };
+    let desk = desk_of(&app, console, &native);
+    let panes = |native: &VisualTestContext| -> Vec<u64> {
+        let layout = desk.read_with(native, |desk, _| desk.get().clone());
+        (layout.panes.iter())
+            .filter(|pane| pane.program == CHAT)
+            .map(|pane| pane.instance)
+            .collect()
+    };
+    let before = panes(&native);
+    let mut opened = Vec::new();
+    for room in ["room/all", "room/qa"] {
+        click(room, &mut native);
+        let new: Vec<u64> = (panes(&native).into_iter())
+            .filter(|instance| !before.contains(instance) && !opened.contains(instance))
+            .collect();
+        let [instance] = new.as_slice() else {
+            panic!("{room} opened {new:?}, not one pane of its own");
+        };
+        assert_eq!(
+            take_route(in_hand(), CHAT, *instance).as_deref(),
+            Some(room)
+        );
+        opened.push(*instance);
+    }
+    crate::runtime::seat_for_test(CHAT, 560);
+    turn(&app, &mut native);
+    for (instance, room) in opened.iter().zip(["room/all", "room/qa"]) {
+        intent_for_test(CHAT, *instance, Intent::Showing(room.into()));
+    }
+    turn(&app, &mut native);
+    let count = panes(&native).len();
+    click("room/all", &mut native);
+    assert_eq!(
+        panes(&native).len(),
+        count,
+        "the first row opened a second pane"
+    );
+    let focused = desk.read_with(&native, |desk, _| {
+        let layout = desk.get();
+        layout.panes[layout.focused].instance
+    });
+    assert_eq!(focused, opened[0], "the first row's pane is not in front");
+    for _ in 0..2 {
+        native.update(|_, cx| {
+            sidebar.update(cx, |slot, cx| slot.seat(Some("sidebar"), cx));
+            let slotted = sidebar
+                .read(cx)
+                .hosted()
+                .expect("a seated sidebar")
+                .instance;
+            app.windows.update(cx, |windows, cx| {
+                windows.open_link(&format!("duck://{CHAT}"), Some(("sidebar", slotted)), cx)
+            });
+        });
+        turn(&app, &mut native);
+    }
+    assert_eq!(
+        panes(&native).len(),
+        count,
+        "a Programs row opened a pane of its own"
+    );
+}

@@ -850,6 +850,26 @@ pub fn listen_for_routes_for_test(program: &str, instance: u64) {
     view.route_subscriptions.push(99);
 }
 
+#[cfg(any(test, feature = "test-support"))]
+pub fn follow_items_for_test(program: &str, instance: u64) {
+    let registry = registry().lock().unwrap();
+    let Slot::Ready(view) = &mut registry[&(program, instance)].lock().unwrap().slot else {
+        panic!("{program} is not seated");
+    };
+    view.item_asks = Some(98);
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn item_asks_for_test(program: &str, instance: u64) -> Vec<(u64, String)> {
+    let registry = registry().lock().unwrap();
+    let Slot::Ready(view) = &mut registry[&(program, instance)].lock().unwrap().slot else {
+        panic!("{program} is not seated");
+    };
+    (view.asked_items.iter())
+        .map(|(ask, route)| (*ask, route.clone()))
+        .collect()
+}
+
 /// The routes `program`'s seat `instance` was handed, in order.
 #[cfg(any(test, feature = "test-support"))]
 pub fn routes_for_test(program: &str, instance: u64) -> Vec<String> {

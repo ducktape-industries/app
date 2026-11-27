@@ -83,7 +83,6 @@ pub(crate) struct Windows {
     /// run. Not saved.
     left: BTreeMap<&'static str, Bounds<Pixels>>,
     linked: BTreeMap<u64, (&'static str, Option<String>)>,
-    opening: BTreeMap<u64, (&'static str, String, Opens)>,
     slot_feed: Option<Entity<super::SlotFeed>>,
     /// The macOS Window menu's Keep on Top check, as last set: the front
     /// window's state (`sync_menu`).
@@ -216,7 +215,6 @@ impl Windows {
             floats: BTreeMap::new(),
             left: BTreeMap::new(),
             linked: BTreeMap::new(),
-            opening: BTreeMap::new(),
             slot_feed: None,
             menu_on_top: false,
             popped: cx.new(|_| Slice::new(Popped::default())),
@@ -2141,69 +2139,56 @@ impl Windows {
             Opens::Window => true,
             Opens::Pane(..) => false,
         };
-        if let Some(route) = route.clone().filter(|_| by_item) {
-            match self.ask_item_of(program, &route, cx) {
-                crate::runtime::ItemAsked::Asked(ask) => {
-                    self.opening.insert(ask, (program, route, opens));
-                    return;
-                }
-                crate::runtime::ItemAsked::NoAsker => {
-                    if self.raise_item(program, &route, &route, cx) {
-                        return;
-                    }
-                }
-            }
+        let raised = (route.as_deref())
+            .filter(|_| by_item)
+            .is_some_and(|route| self.raise_item(program, route, cx));
+        let slot = match opens {
+            Opens::Desk(Some((_, instance))) if route.is_some() => self.slot_window(instance, cx),
+            _ => None,
+        };
+        match (raised, slot) {
+            (true, _) => {}
+            (false, Some(key)) => self.open_row_pane(key, program, route, cx),
+            (false, None) => self.open_as_asked(program, route, opens, cx),
         }
-        self.open_as_asked(program, route, opens, cx);
     }
 
-    pub(crate) fn item_answered(&mut self, ask: u64, item: &str, cx: &mut Context<Self>) -> bool {
-        let Some((program, route, opens)) = self.opening.remove(&ask) else {
-            return false;
+    fn slot_window(&self, instance: u64, cx: &App) -> Option<WindowKey> {
+        self.by_window.iter().find_map(|(key, own)| {
+            let hosted = own.sidebar.read(cx).hosted()?;
+            (hosted.instance == instance).then_some(*key)
+        })
+    }
+
+    fn open_row_pane(
+        &mut self,
+        key: WindowKey,
+        program: &'static str,
+        route: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(own) = self.by_window.get(&key) else {
+            return;
         };
-        let raised = self.raise_item(program, item, &route, cx);
-        if !raised {
-            self.open_as_asked(program, Some(route), opens, cx);
+        let (desk, net) = (own.desk.clone(), own.net.clone());
+        let instance = desk.update(cx, |desk, cx| desk.open_new(program, None, true, cx));
+        if let Some(route) = route {
+            crate::runtime::route_to(&net.network, program, instance, route);
         }
-        true
+        self.raise(key, cx);
+        if self.active != Some(program) {
+            self.active = Some(program);
+            cx.notify();
+        }
     }
 
-    fn ask_item_of(
-        &mut self,
-        program: &'static str,
-        route: &str,
-        cx: &mut Context<Self>,
-    ) -> crate::runtime::ItemAsked {
-        let home = self.home.clone();
-        let mut here = self.by_window.values().filter(|own| own.net == home);
-        let shown = here.find_map(|own| {
-            let layout = own.desk.read(cx).get();
-            let pane = (layout.panes.iter())
-                .find(|pane| (pane.program == program) & pane.item.is_some())?;
-            Some((pane.instance, own.net.seats.clone()))
-        });
-        let Some((instance, seats)) = shown else {
-            return crate::runtime::ItemAsked::NoAsker;
-        };
-        let Some(seat) = seats.read(cx).seat(instance) else {
-            return crate::runtime::ItemAsked::NoAsker;
-        };
-        seat.update(cx, |seat, cx| seat.ask_item(route.to_owned(), cx))
-    }
-
-    fn raise_item(
-        &mut self,
-        program: &'static str,
-        item: &str,
-        route: &str,
-        cx: &mut Context<Self>,
-    ) -> bool {
+    fn raise_item(&mut self, program: &'static str, route: &str, cx: &mut Context<Self>) -> bool {
         let home = self.home.clone();
         let mut here = self.by_window.iter().filter(|(_, own)| own.net == home);
         let shown = here.find_map(|(key, own)| {
             let layout = own.desk.read(cx).get();
             let index = (layout.panes.iter()).position(|pane| {
-                (pane.program == program) & (pane.item.as_deref() == Some(item))
+                (pane.program == program) & (pane.item.as_deref() == Some(route))
             })?;
             let instance = layout.panes[index].instance;
             Some((*key, index, instance, own.desk.clone(), own.net.clone()))

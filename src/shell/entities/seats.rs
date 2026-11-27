@@ -233,10 +233,8 @@ impl DeskSeats {
                 }
             }
             SeatsEvent::Item(instance, ask, item) => {
-                let opened =
-                    windows.update(cx, |windows, cx| windows.item_answered(*ask, item, cx));
                 let its_current_ask = self.asked.get(instance) == Some(ask);
-                let desk = (!opened & its_current_ask)
+                let desk = its_current_ask
                     .then(|| holding(&windows, *instance, cx))
                     .flatten();
                 if let Some(desk) = desk {
