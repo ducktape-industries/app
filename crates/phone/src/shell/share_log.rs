@@ -1,4 +1,4 @@
-//! Share the app's log, from the Account tab: a copy of this launch's log and the one before it,
+//! Share the app's log, from the Account tab: a copy of its two files, the older first,
 //! named for this phone and the minute, handed to the OS for the person to send where they choose.
 
 use super::Root;

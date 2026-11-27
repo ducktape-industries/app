@@ -136,6 +136,8 @@ url = "2"
 # `link.read`'s http(s) links, fetched from this machine (`runtime/kernel/node/link.rs`): the node client's own, already in the graph
 reqwest = { workspace = true, features = ["stream"] }
 tracing.workspace = true
+# whether app.log still names the file a log writer holds (`backend/app_log.rs`), already in the graph
+same-file = "1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt", "std"] }
 view-wire = { workspace = true, features = ["manifest"] }
 # a focus element id crosses between the wire's gpui and the app's by its slotmap key

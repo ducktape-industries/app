@@ -186,17 +186,10 @@ fn raise_open_file_limit() {
 /// has no OS services, logs nowhere when it has none.
 #[cfg(not(target_arch = "wasm32"))]
 fn install_log() {
-    let file = backend::app_log_path().ok().and_then(|path| {
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
-            .ok()
-    });
-    ducktape_host::backend::app_log::install(file, false);
+    let log = backend::app_log_files()
+        .ok()
+        .and_then(|files| files.resume().ok());
+    ducktape_host::backend::app_log::install(log, false);
 }
 
 pub(crate) fn version() -> String {

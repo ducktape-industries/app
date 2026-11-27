@@ -53,9 +53,10 @@ The marker runs in GPUI paint after Home's children; it does not measure the com
 
 The phone writes the desktop's log format (`ducktape_host::backend::app_log`: tracing's lines at `info` plus what
 `RUST_LOG` adds, a panic's backtrace as `app_panic`) to `app.log` in the app container's caches (`<Caches>/ducktape/`
-on iOS, `cacheDir/ducktape/` on Android). Each launch begins it afresh and keeps the one before as `app.previous.log`.
+on iOS, `cacheDir/ducktape/` on Android). Each launch begins it afresh and keeps the one before as `app.previous.log`, and a launch whose log
+would pass 64 MiB turns it over the same way, so the two files hold at most 128 MiB.
 iOS writes it to stderr too (Xcode's console), and Android to logcat. Account › This phone › **Share the app's log**
-copies both, the launch before first, to `ducktape-<phone>-<day>-<hhmm>Z.log` and hands the copy to the OS (iOS's share
+copies both, the older first, to `ducktape-<phone>-<day>-<hhmm>Z.log` and hands the copy to the OS (iOS's share
 sheet, Android's create-document dialog). The shell removes the copy once the person is through.
 
 ## The artifact sheet

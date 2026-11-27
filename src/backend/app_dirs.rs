@@ -12,6 +12,7 @@
 //! set explicitly wins on EVERY platform: that is how a rig or a test points
 //! the app at a scratch directory without touching the real one.
 
+use ducktape_host::backend::app_log::Launches;
 use std::ffi::OsString;
 use std::path::PathBuf;
 
@@ -50,9 +51,12 @@ pub(crate) fn cache_dir() -> Result<PathBuf, String> {
     platform_dir("XDG_CACHE_HOME", ".cache", "Library/Caches")
 }
 
-/// the app's log (appended to, never rotated), under the state directory.
+pub fn app_log_files() -> Result<Launches, String> {
+    Ok(Launches::in_dir(&state_dir()?))
+}
+
 pub fn app_log_path() -> Result<PathBuf, String> {
-    Ok(state_dir()?.join("app.log"))
+    Ok(app_log_files()?.path().to_path_buf())
 }
 
 fn platform_dir(
