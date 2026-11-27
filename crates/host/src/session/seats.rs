@@ -12,7 +12,7 @@
 //! program's notifier (`runtime::notifier`) is handed the same session and
 //! has what it asks routed as a pane's.
 use super::{Account, Notifications, Rail, Session};
-use crate::runtime::{Intent, Network, Placed, Seat};
+use crate::runtime::{Intent, Network, Placed, Seat, Turn};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Context, Entity, EventEmitter, Subscription,
 };
@@ -60,6 +60,9 @@ pub enum SeatsEvent {
     Showing(u64, String),
     /// From the pane `instance`: the item its view named for the ask, or the asked route.
     Item(u64, u64, String),
+    /// From the slot's view `instance`: close every pane of its network showing this item.
+    CloseItem(u64, view_wire::methods::SlotItem),
+    Turned(u64),
 }
 
 pub struct Seats {
@@ -176,8 +179,8 @@ impl Seats {
             let routed = self.map.entry(instance).or_insert_with(|| {
                 moved = true;
                 let seat = cx.new(|cx| Seat::on(network.clone(), program, instance, cx));
-                let _intents = cx.subscribe(&seat, move |this, _, intent: &Intent, cx| {
-                    this.route(program, instance, intent.clone(), cx)
+                let _intents = cx.subscribe(&seat, move |this, _, turn: &Turn, cx| {
+                    this.turned(program, instance, turn.0.clone(), cx)
                 });
                 seat.update(cx, |seat, cx| seat.set_props(props.clone(), cx));
                 Routed { seat, _intents }
@@ -199,17 +202,34 @@ impl Seats {
             if let Some(tree) = routed.seat.read(cx).tree() {
                 tree.update(cx, |tree, cx| tree.release(cx));
             }
-            hidden.extend(
-                intents
-                    .into_iter()
-                    .map(|intent| (program, instance, intent)),
-            );
+            hidden.push((program, instance, intents));
         }
         if moved {
             cx.notify();
         }
-        for (program, instance, intent) in hidden {
+        for (program, instance, intents) in hidden {
+            self.turned(program, instance, intents, cx);
+        }
+    }
+
+    fn turned(
+        &mut self,
+        program: &'static str,
+        instance: u64,
+        intents: Vec<Intent>,
+        cx: &mut Context<Self>,
+    ) {
+        let placing = intents.iter().any(|intent| {
+            matches!(
+                intent,
+                Intent::Title(_) | Intent::Showing(_) | Intent::Item(..)
+            )
+        });
+        for intent in intents {
             self.route(program, instance, intent, cx);
+        }
+        if placing {
+            cx.emit(SeatsEvent::Turned(instance));
         }
     }
 
@@ -245,6 +265,7 @@ impl Seats {
             Intent::Unfloat => cx.emit(SeatsEvent::Unfloat(instance)),
             Intent::Showing(route) => cx.emit(SeatsEvent::Showing(instance, route)),
             Intent::Item(ask, item) => cx.emit(SeatsEvent::Item(instance, ask, item)),
+            Intent::CloseItem(item) => cx.emit(SeatsEvent::CloseItem(instance, item)),
         }
     }
 

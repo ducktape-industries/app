@@ -612,6 +612,8 @@ pub(super) fn answer(
         (Capability::Slot, "findable") => slot::set_findable(view, id, payload),
         (Capability::Slot, "listed") => lists::follow_listed(view, id),
         (Capability::Slot, "list") => lists::list(view, id, payload),
+        (Capability::Slot, "opened") => slot::follow_opened(view, id),
+        (Capability::Slot, "close") => slot::close(view, id, payload),
         (Capability::Notify, "lists") => lists::follow_asks(view, id, payload),
         (Capability::Notify, "list") => lists::answered(view, id, payload),
         (Capability::Host, "title") => match methods::decode::<String>(payload) {

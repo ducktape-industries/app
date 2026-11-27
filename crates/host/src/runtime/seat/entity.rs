@@ -186,7 +186,7 @@ pub struct Seat {
     pub(super) turns: u64,
 }
 
-impl EventEmitter<Intent> for Seat {}
+impl EventEmitter<crate::runtime::Turn> for Seat {}
 
 /// Where a pane sits beyond its window, as the shell says (the desktop's
 /// `DeskSeats` reads it off its windows): floated by its view
@@ -1165,8 +1165,8 @@ impl Seat {
         if commands > 0 {
             self.run_widget_commands(generation, cx);
         }
-        for intent in intents {
-            cx.emit(intent);
+        if !intents.is_empty() {
+            cx.emit(crate::runtime::Turn(intents));
         }
         self.arm_clock(next_tick, cx);
         // frame-paced, never back to back: the view ran out of budget and
@@ -1285,7 +1285,7 @@ impl Seat {
         };
         // a first view here, or a new deployment's: its minimum may be
         // new, so the desk fits its windows to it
-        cx.emit(Intent::Seated);
+        cx.emit(crate::runtime::Turn(vec![Intent::Seated]));
         if crate::perf::on() {
             crate::perf::mark(intern(&format!("first_seated.{}", self.program)));
         }
@@ -1365,13 +1365,17 @@ impl Seat {
         self._tree_opened = Some(cx.subscribe(
             &tree,
             |_, _, opened: &crate::render::web::Opened, cx| {
-                cx.emit(Intent::OpenLink(opened.0.clone()))
+                cx.emit(crate::runtime::Turn(vec![Intent::OpenLink(
+                    opened.0.clone(),
+                )]))
             },
         ));
         self._tree_artifact = Some(cx.subscribe(
             &tree,
             |_, _, artifact: &crate::render::web::OpenArtifact, cx| {
-                cx.emit(Intent::OpenArtifact(artifact.0.clone()))
+                cx.emit(crate::runtime::Turn(vec![Intent::OpenArtifact(
+                    artifact.0.clone(),
+                )]))
             },
         ));
         // the tree replaced closes its devices before the new one's open

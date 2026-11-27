@@ -178,7 +178,12 @@ pub enum Intent {
     /// `host.item`: the item the view names for one of the host's item asks, or the asked route
     /// itself when its seat went before it answered.
     Item(u64, String),
+    /// `slot.close`: the slot's view closes every pane of its network showing this item.
+    CloseItem(view_wire::methods::SlotItem),
 }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Turn(pub Vec<Intent>);
 
 /// What asking a view for a route's item came to: an ask it will answer as `Intent::Item`, or
 /// no ask, since the view takes none, and the route is its own item.

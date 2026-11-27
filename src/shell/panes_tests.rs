@@ -935,8 +935,8 @@ fn a_view_that_draws_widens_the_window_it_came_to(cx: &mut TestAppContext) {
     let said = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let _heard = native.update(|_, cx| {
         let said = said.clone();
-        cx.subscribe(&tab, move |_, intent: &crate::runtime::Intent, _| {
-            said.borrow_mut().push(intent.clone())
+        cx.subscribe(&tab, move |_, turn: &crate::runtime::Turn, _| {
+            said.borrow_mut().extend(turn.0.iter().cloned())
         })
     });
     crate::runtime::seat_for_test(PROGRAM, 1000);

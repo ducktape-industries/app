@@ -1398,6 +1398,37 @@ impl Windows {
 
     // ---------- panes across windows ----------
 
+    pub(crate) fn close_item(
+        &mut self,
+        slotted: u64,
+        program: &str,
+        item: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let chain = self.by_window.values().find_map(|own| {
+            let hosted = own.sidebar.read(cx).hosted()?;
+            (hosted.instance == slotted).then(|| own.net.session.read(cx).get().chain.clone())
+        });
+        let Some(chain) = chain else {
+            return;
+        };
+        let showing: Vec<(WindowKey, usize)> = self
+            .by_window
+            .iter()
+            .filter(|(_, own)| own.net.session.read(cx).get().chain == chain)
+            .flat_map(|(key, own)| {
+                let panes = own.desk.read(cx).get().panes.iter().enumerate();
+                let shown = panes.filter(|(_, pane)| {
+                    (pane.program == program) & (pane.item.as_deref() == Some(item))
+                });
+                shown.map(|(index, _)| (*key, index)).collect::<Vec<_>>()
+            })
+            .collect();
+        for (key, index) in showing.into_iter().rev() {
+            self.close_pane(key, index, cx);
+        }
+    }
+
     /// Pane `index` of window `key` closed. A pop-out is its one pane: it
     /// goes with it.
     pub(crate) fn close_pane(&mut self, key: WindowKey, index: usize, cx: &mut Context<Self>) {

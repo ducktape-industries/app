@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 type Watch<T> = tokio::sync::watch::Sender<T>;
 type Windows = (Option<u32>, Vec<methods::SlotWindow>);
+type Hearers = HashMap<String, Vec<tokio::sync::mpsc::UnboundedSender<methods::SlotOpened>>>;
 
 pub const ROLE: &str = "sidebar";
 
@@ -16,6 +17,7 @@ struct Slot {
     rails: HashMap<String, Watch<methods::SlotRail>>,
     notices: HashMap<String, Watch<methods::SlotNotices>>,
     findable: BTreeMap<(&'static str, u64), Vec<methods::Findable>>,
+    opened: Hearers,
 }
 
 pub(super) fn watch<'a, T: Default>(
@@ -81,6 +83,24 @@ pub fn publish_notices(chain: &str, notices: methods::SlotNotices) {
     });
 }
 
+pub fn opened(chain: &str, opened: methods::SlotOpened) {
+    if let Some(hearers) = slot().opened.get_mut(chain) {
+        hearers.retain(|hearer| hearer.send(opened.clone()).is_ok());
+    }
+}
+
+pub type Heard = tokio::sync::mpsc::UnboundedReceiver<methods::SlotOpened>;
+
+pub fn hear_opened(chain: &str) -> Heard {
+    let (hearer, heard) = tokio::sync::mpsc::unbounded_channel();
+    slot()
+        .opened
+        .entry(chain.to_owned())
+        .or_default()
+        .push(hearer);
+    heard
+}
+
 pub fn findable(chain: &str) -> Vec<methods::Findable> {
     let slot = slot();
     let mut rows: Vec<methods::Findable> = Vec::new();
@@ -139,6 +159,27 @@ pub(super) fn follow_windows(view: &mut View, id: u64) {
             }
         }
     });
+}
+
+pub(super) fn follow_opened(view: &mut View, id: u64) {
+    let mut heard = hear_opened(&view.connection.chain);
+    spawn_host_subscription(view, id, move |mut items| async move {
+        while let Some(opened) = heard.recv().await {
+            if !items.send(Ok(methods::encode(&opened))).await {
+                return;
+            }
+        }
+    });
+}
+
+pub(super) fn close(view: &mut View, id: u64, payload: &[u8]) {
+    match methods::CloseSlotItem::decode_request(payload) {
+        Ok(item) => {
+            view.intents.push(Intent::CloseItem(item));
+            view.reply(id, Ok(methods::CloseSlotItem::encode_reply(&())));
+        }
+        Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
+    }
 }
 
 pub(super) fn follow_rail(view: &mut View, id: u64) {
@@ -201,7 +242,7 @@ mod tests {
                 .count()
         };
         assert_eq!(slot_kinds(false), 0);
-        assert_eq!(slot_kinds(true), 6);
+        assert_eq!(slot_kinds(true), 8);
     }
 
     #[test]

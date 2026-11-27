@@ -2757,3 +2757,46 @@ fn a_pane_that_moves_names_no_item_until_its_new_place_is_answered(cx: &mut Test
     desk.update(cx, |desk, cx| desk.set_showing(pane, "random".into(), cx));
     assert_eq!(named(cx), (Some("random".into()), Some("#random".into())));
 }
+
+#[gpui_kit::test]
+fn a_title_sent_before_its_showing_in_one_turn_names_the_new_item_not_the_old(
+    cx: &mut TestAppContext,
+) {
+    use ducktape_host::session::SeatsEvent;
+    let (app, key) = console(cx);
+    let (seats, chain) = app.windows.read_with(cx, |windows, cx| {
+        let net = &windows.own(key).expect("its window").net;
+        (net.seats.clone(), net.session.read(cx).get().chain.clone())
+    });
+    let instance = desk_of(&app, key, cx).read_with(cx, |desk, _| desk.get().panes[0].instance);
+    let mut heard = crate::runtime::slot::hear_opened(&chain);
+    let mut turn = |said: Vec<SeatsEvent>, cx: &mut TestAppContext| {
+        seats.update(cx, |_, cx| {
+            for event in said {
+                cx.emit(event);
+            }
+            cx.emit(SeatsEvent::Turned(instance));
+        });
+        cx.run_until_parked();
+        std::iter::from_fn(|| heard.try_recv().ok())
+            .map(|opened| (opened.item, opened.title, opened.retitled))
+            .collect::<Vec<_>>()
+    };
+    let place = |title: &str, route: &str| {
+        vec![
+            SeatsEvent::Title(instance, title.into()),
+            SeatsEvent::Showing(instance, route.into()),
+        ]
+    };
+    let told = |item: &str, title: &str, retitled| (item.to_owned(), title.to_owned(), retitled);
+    assert_eq!(turn(place("#a", "a"), cx), [told("a", "#a", false)]);
+    assert_eq!(
+        turn(place("#b", "b"), cx),
+        [told("b", "#b", false)],
+        "the title names b, never a's row"
+    );
+    assert_eq!(
+        turn(vec![SeatsEvent::Title(instance, "#b2".into())], cx),
+        [told("b", "#b2", true)]
+    );
+}
