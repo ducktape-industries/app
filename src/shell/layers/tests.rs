@@ -245,6 +245,15 @@ pub(in crate::shell) fn polled(
     native.run_until_parked();
 }
 
+pub(in crate::shell) fn reconnecting(app: &Entities, native: &mut VisualTestContext) {
+    app.session.update(native, |session, cx| {
+        let mut state = session.get().clone();
+        state.link = ducktape_host::session::Link::Reconnecting;
+        session.seed(state, cx);
+    });
+    native.run_until_parked();
+}
+
 pub(in crate::shell) fn entities(
     view: &Entity<WindowRoot>,
     native: &mut VisualTestContext,

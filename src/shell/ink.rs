@@ -31,7 +31,6 @@ pub(super) struct Ink {
     pub(super) figure: Hsla,
     pub(super) danger: Hsla,
     pub(super) ok: Hsla,
-    pub(super) ok_soft: Hsla,
 }
 
 impl Ink {
@@ -65,14 +64,12 @@ impl Ink {
             figure: toward_page(palette.foreground, FIGURE_SHARE_OF_PAGE),
             danger: colour(palette.danger),
             ok: colour(palette.success),
-            ok_soft: toward_page(palette.success, OK_SOFT_SHARE_OF_PAGE),
         }
     }
 }
 
 const FIELD_SHARE_OF_PAGE: f32 = 0.45;
 const FIGURE_SHARE_OF_PAGE: f32 = 0.2;
-const OK_SOFT_SHARE_OF_PAGE: f32 = 0.5;
 
 /// The canvas is a board to present: its type reads large in a desktop
 /// window. Every size in these ports is the canvas's own, put through this:

@@ -1,9 +1,6 @@
-//! The node's breath, over the bar: a view of its own so its pulse draws
-//! itself and the window's root, never the bar. Uncached (a frame per
-//! pulse is its whole job), 12×12 absolute at `DotSlot`, where the bar's
-//! node button laid its empty well out (`Chrome` commits it after each
-//! frame). Green while the node answers, grey while it reconnects, red
-//! while disconnected; an 8px still disc with motion off.
+//! The node's status dot over the bar: an uncached view of its own, 12×12 absolute at `DotSlot`
+//! where the bar's node button laid its empty well out, so a breath draws itself and the
+//! window's root, never the bar. `status_bar::pulse` says when it breathes.
 
 use super::super::WindowKey;
 use super::super::entities::{DotSlot, Entities, Observed, Prefs, Session, Slice, WindowEntities};

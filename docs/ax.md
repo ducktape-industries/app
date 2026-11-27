@@ -318,7 +318,7 @@ Made after phase 2 landed; settled, not to be asked again.
 - **Menus hanging from the bar** (Account, Node status, the bell, Networks) close when the keys leave them: Tab or Shift+Tab past their ends, a click elsewhere, anything else. The keys stay where they went. Not modal, no focus trap. AX-104 reads every snapshot again; AX-021 counts a menu's opening control as reached when the walk closed the menu (§1.2, §1.3).
 - **Every native shell field stays `required`** (AX-109).
 - **Rich-text links go app-side, Spotlight-style** (Q6): the text is one Tab stop, the arrows pick a link, Enter presses it. The fork is not asked to let a synthetic node take focus.
-- **The node dot's `ok_soft` breath stays** as drawn.
+- **The node dot breathes only while the node reconnects or is away**; while it answers it is a still disc, so a window in front draws nothing at idle (J-1044).
 - **Text field borders** (Q1), **the editor's Tab** (Q2), **the motion switch** (Q3), **the fork asks** (Q6) and **duplicate node ids** (Q8): above.
 
 ---

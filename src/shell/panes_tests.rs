@@ -3,8 +3,8 @@
 use super::entities::tests::{active, notifies, status};
 use super::entities::{Entities, Overlay, Popover, SettingsPage, Spot};
 use super::layers::tests::{
-    frame, line, open_help, open_now, pane, polled, popped, run_spot, select_view, set_motion,
-    show, toast, tree_renders,
+    frame, line, open_help, open_now, pane, polled, popped, reconnecting, run_spot, select_view,
+    set_motion, show, toast, tree_renders,
 };
 use super::*;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext, Window, px, size};
@@ -1621,13 +1621,6 @@ fn tick_frame(native: &mut VisualTestContext) {
     );
 }
 
-/// Motion switched off with the desk otherwise idle: the empty desk's
-/// figure hears it from the pane's observer, not from a draw, so it stops
-/// on the frame that shows it and asks for none after it. Switched on
-/// again, it tumbles with nothing else drawing it in. Each of its frames
-/// draws the pane around it (the pane is cached, and a figure's frame
-/// dirties it), so the pane's count is the figure's; the window's is not,
-/// since the bar's dot pulses while motion is on.
 #[gpui_kit::test]
 fn an_empty_pane_stops_its_figure_when_motion_goes_off_without_a_frame_loop(
     cx: &mut TestAppContext,
@@ -1682,6 +1675,7 @@ fn the_breath_and_the_figure_share_frames(cx: &mut TestAppContext) {
     native.update(|window, _| window.activate_window());
     set_motion(&app, true, &mut native);
     polled(&app, status(7), &mut native);
+    reconnecting(&app, &mut native);
     for _ in 0..4 {
         frame(&mut native);
     }
@@ -1756,6 +1750,7 @@ fn a_desk_behind_another_window_draws_no_frame(cx: &mut TestAppContext) {
     native.update(|window, _| window.activate_window());
     set_motion(&app, true, &mut native);
     polled(&app, status(7), &mut native);
+    reconnecting(&app, &mut native);
     pane(&view, PaneMessage::Close(0), &mut native);
     assert_eq!(panes(&mut native, &view).0, 0, "the desk is bare");
     let run = |native: &mut VisualTestContext, ms: u64| {

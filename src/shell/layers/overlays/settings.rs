@@ -793,7 +793,7 @@ impl OverlayLayer {
         page.extend([
             setting(
                 "Moving figures",
-                "The drawings in characters turn slowly, and the node's dot breathes. Off keeps them still.",
+                "The drawings in characters turn slowly, and the node's dot breathes while it reconnects or is away. Off keeps them still.",
                 motion,
                 ink,
             ),

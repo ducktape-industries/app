@@ -3,8 +3,8 @@
 //! window's kind and screen say (docs/perf.md).
 use super::BAR;
 use super::tests::{
-    Seed, frame, line, open_console, pane, polled, pop_out, set_motion, set_screen, toast,
-    tree_renders,
+    Seed, frame, line, open_console, pane, polled, pop_out, reconnecting, set_motion, set_screen,
+    toast, tree_renders,
 };
 use crate::shell::PaneMessage;
 use crate::shell::entities::tests::{source, status};
@@ -20,6 +20,7 @@ fn a_pulse_re_renders_the_dot_and_not_the_chrome(cx: &mut TestAppContext) {
     native.update(|window, _| window.activate_window());
     set_motion(&app, true, &mut native);
     polled(&app, status(7), &mut native);
+    reconnecting(&app, &mut native);
     for _ in 0..4 {
         frame(&mut native);
     }
@@ -1524,4 +1525,35 @@ fn an_idle_window_takes_no_frames(cx: &mut TestAppContext) {
         "an idle window took frames"
     );
     assert_eq!(window_count(key, "renders"), drawn, "an idle window drew");
+}
+
+#[gpui_kit::test]
+fn a_window_in_front_takes_no_frames_while_its_node_answers(cx: &mut TestAppContext) {
+    let _on = crate::perf::on_for_test();
+    let (app, key, _, mut native) = console(cx);
+    native.update(|_, cx| cx.set_reduce_motion(false));
+    native.update(|window, _| window.activate_window());
+    set_motion(&app, true, &mut native);
+    polled(&app, status(7), &mut native);
+    for _ in 0..4 {
+        frame(&mut native);
+    }
+    let drawn = window_count(key, "renders");
+    assert_eq!(
+        ducktape_host::frames::deliver(&mut native, std::time::Duration::from_secs(1)),
+        0,
+        "a window in front took frames while its node answered"
+    );
+    assert_eq!(
+        window_count(key, "renders"),
+        drawn,
+        "a window in front drew while its node answered"
+    );
+    reconnecting(&app, &mut native);
+    let dot = window_count(key, "renders.dot");
+    ducktape_host::frames::deliver(&mut native, std::time::Duration::from_secs(1));
+    assert!(
+        window_count(key, "renders.dot") >= dot + 29,
+        "reconnecting, the dot held still"
+    );
 }
