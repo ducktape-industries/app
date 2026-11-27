@@ -2717,3 +2717,43 @@ fn a_link_to_an_item_raises_no_pane_of_another_network(cx: &mut TestAppContext) 
     cx.run_until_parked();
     assert_eq!(crate::runtime::take_route(&old, PROGRAM, there), None);
 }
+
+#[gpui_kit::test]
+fn a_pane_that_moves_names_no_item_until_its_new_place_is_answered(cx: &mut TestAppContext) {
+    const PROGRAM: &str = "item-moves";
+    let (app, console) = console(cx);
+    listed(&app, &[PROGRAM], cx);
+    let desk = desk_of(&app, console, cx);
+    desk.update(cx, |desk, cx| desk.split(PROGRAM, cx));
+    let pane = desk.read_with(cx, |desk, _| {
+        let layout = desk.get();
+        (layout.panes.iter())
+            .find(|pane| pane.program == PROGRAM)
+            .expect("its pane")
+            .instance
+    });
+    let named = |cx: &mut TestAppContext| {
+        desk.read_with(cx, |desk, _| {
+            let layout = desk.get();
+            let shown = (layout.panes.iter())
+                .find(|shown| shown.instance == pane)
+                .expect("its pane");
+            (shown.item.clone(), shown.title.clone())
+        })
+    };
+    desk.update(cx, |desk, cx| {
+        desk.set_showing(pane, "general".into(), cx);
+        desk.set_item(pane, "general".into(), cx);
+        desk.set_title(pane, "#general".into(), cx);
+    });
+    assert_eq!(named(cx), (Some("general".into()), Some("#general".into())));
+    desk.update(cx, |desk, cx| {
+        desk.set_title(pane, "#random".into(), cx);
+        desk.set_showing(pane, "random".into(), cx);
+    });
+    assert_eq!(named(cx), (None, Some("#random".into())));
+    desk.update(cx, |desk, cx| desk.set_item(pane, "random".into(), cx));
+    assert_eq!(named(cx), (Some("random".into()), Some("#random".into())));
+    desk.update(cx, |desk, cx| desk.set_showing(pane, "random".into(), cx));
+    assert_eq!(named(cx), (Some("random".into()), Some("#random".into())));
+}

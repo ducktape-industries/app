@@ -630,6 +630,7 @@ impl Layout {
         match self.panes.iter_mut().find(|pane| pane.instance == instance) {
             Some(pane) if pane.showing != showing => {
                 pane.showing = showing;
+                pane.item = None;
                 true
             }
             _ => false,
