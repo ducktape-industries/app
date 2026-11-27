@@ -8,8 +8,6 @@ use crate::ui::layout::Layout;
 use gpui_kit::{Context, Entity, Subscription, WeakEntity};
 use view_wire::methods::{SlotNotice, SlotNotices, SlotPane, SlotRail, SlotRow, SlotWindow};
 
-const SIDEBAR_ROLE: &str = "sidebar";
-
 pub(crate) struct SlotFeed {
     windows: WeakEntity<Windows>,
     prefs: Entity<Slice<Prefs>>,
@@ -85,7 +83,7 @@ impl SlotFeed {
                 .read(cx)
                 .node
                 .as_ref()
-                .and_then(|node| node.roles.bound(SIDEBAR_ROLE).ok())
+                .and_then(|node| node.roles.bound(slot::ROLE).ok())
                 .map(|program| crate::runtime::intern(program));
             let mut shown = Vec::new();
             for (key, own) in owned.iter().filter(|(_, own)| own.net == net) {

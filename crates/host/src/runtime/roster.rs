@@ -721,16 +721,19 @@ impl Roster {
     fn rail_among(&self, seats: &Registry) -> Vec<RailRow> {
         let _timed = crate::perf::time(crate::perf::Key::Shell, "rail");
         crate::perf::count(crate::perf::Key::Shell, "rail.calls", 1);
-        let account = (self.roles()).and_then(|roles| {
+        let roles = self.roles();
+        let bound = |role: &str| {
             roles
-                .bound(abi::role::PROGRAMS)
-                .ok()
-                .map(|name| intern(name))
-        });
+                .as_ref()
+                .and_then(|roles| roles.bound(role).ok().map(|name| intern(name)))
+        };
+        let account = bound(abi::role::PROGRAMS);
+        let slotted = bound(crate::runtime::slot::ROLE);
         let programs: Vec<&'static str> = self
             .lock()
             .iter()
             .map(|program| intern(&program.name))
+            .filter(|program| Some(*program) != slotted)
             .collect();
         let registry = lock(seats);
         let mut rows: Vec<((Option<String>, u32), RailRow)> = programs
@@ -1395,6 +1398,20 @@ mod rail_tests {
         assert_eq!(row(account).group.as_deref(), Some(SETTINGS_GROUP));
         assert!(row(account).in_settings());
         assert!(!row(other).in_settings());
+    }
+
+    #[test]
+    fn the_sidebar_roles_program_is_the_slots_and_never_a_rail_tab() {
+        let (sidebar, other) = ("rail-tests-sidebar-role", "rail-tests-beside-sidebar");
+        let roster = Roster::listing(&[sidebar, other]);
+        roster.bind(Some(abi::Roles::from_iter([(
+            crate::runtime::slot::ROLE,
+            sidebar,
+        )])));
+        let rows = roster.rail();
+        assert!(rows.iter().all(|row| row.program != sidebar));
+        assert!(rows.iter().any(|row| row.program == other));
+        assert!(roster.lists(sidebar), "still listed, so the slot seats it");
     }
 
     #[test]

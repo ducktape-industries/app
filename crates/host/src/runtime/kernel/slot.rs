@@ -7,6 +7,8 @@ use std::collections::BTreeMap;
 type Watch<T> = tokio::sync::watch::Sender<T>;
 type Windows = (Option<u32>, Vec<methods::SlotWindow>);
 
+pub const ROLE: &str = "sidebar";
+
 #[derive(Default)]
 struct Slot {
     seats: BTreeMap<(&'static str, u64), (String, u32)>,
