@@ -580,3 +580,75 @@ fn a_scrolling_container_keeps_its_handle_at_its_own_id(cx: &mut gpui_kit::TestA
         assert!(tree.scrolls.is_empty(), "id-less scrollers share no handle");
     });
 }
+
+#[gpui_kit::test]
+fn a_snap_to_the_end_lands_at_the_end_of_the_rows_laid_out_after_it(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let scroll_style = || {
+        let mut style = div().flex().flex_col().style().clone();
+        style.overflow.y = Some(gpui_kit::Overflow::Scroll);
+        style.size.width = Some(fixed(300.));
+        style.size.height = Some(fixed(200.));
+        style.min_size.height = Some(fixed(200.));
+        style
+    };
+    let rows = |n: usize| -> Vec<wire::Node> {
+        (0..n)
+            .map(|i| {
+                sized(
+                    &format!("row-{i}"),
+                    text(&format!("t-{i}"), "x"),
+                    Some(fixed(300.)),
+                    Some(fixed(100.)),
+                )
+            })
+            .collect()
+    };
+    let root = |n: usize| {
+        container(
+            "main",
+            [container_with_style("list", scroll_style(), rows(n))],
+        )
+    };
+    let window = cx.open_window(size(px(400.), px(600.)), |_, _| ViewTree::new(root(1)));
+    let tree = window.root(cx).unwrap();
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    native.update(crate::render::draw_frame);
+    let path = vec![named_id("main"), named_id("list")];
+    tree.read_with(&native, |tree, _| {
+        assert_eq!(tree.scrolls[&path].max_offset().y, px(0.), "one row fits");
+    });
+    let answer = native.update(|window, cx| {
+        tree.update(cx, |tree, cx| {
+            let snapped = tree.execute_widget_command(
+                wire::WidgetCommand::SnapEnd {
+                    target: path.clone(),
+                },
+                window,
+                cx,
+            );
+            tree.replace(root(12), &[], cx);
+            snapped
+        })
+    });
+    assert!(answer.is_ok(), "{answer:?}");
+    native.update(crate::render::draw_frame);
+    tree.read_with(&native, |tree, _| {
+        assert_eq!(tree.scrolls[&path].max_offset().y, px(1000.));
+        assert_eq!(
+            tree.scrolls[&path].offset().y,
+            px(-1000.),
+            "the end of the rows that landed after the snap, not of the frame before"
+        );
+    });
+    native.update(crate::render::draw_frame);
+    tree.read_with(&native, |tree, _| {
+        assert_eq!(
+            tree.scrolls[&path].offset().y,
+            px(-1000.),
+            "it stays at the end"
+        );
+    });
+}
