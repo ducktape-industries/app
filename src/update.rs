@@ -106,8 +106,8 @@ pub(crate) struct Layout {
 
 impl Layout {
     pub(crate) fn host() -> Option<Layout> {
-        let updates = crate::backend::config_dir().ok()?.join("updates");
-        let data = crate::backend::data_dir().ok()?;
+        let updates = crate::backend::install_config_dir().ok()?.join("updates");
+        let data = crate::backend::install_data_dir().ok()?;
         let data_home = data.parent()?.to_path_buf();
         let install = match cfg!(target_os = "macos") {
             true => std::env::var_os("DUCKTAPE_INSTALL_DIR")

@@ -70,7 +70,7 @@ impl DesktopOs {
         // (never the state directory, `~/Library/Logs` on macOS, where
         // support bundles collect)
         let runtime = match std::env::var_os("XDG_RUNTIME_DIR").filter(|dir| !dir.is_empty()) {
-            Some(dir) => PathBuf::from(dir).join("ducktape"),
+            Some(dir) => crate::backend::under_profile(PathBuf::from(dir).join("ducktape")),
             None => cache.join("runtime"),
         };
         // the door file's token is written there plainly: the directory is

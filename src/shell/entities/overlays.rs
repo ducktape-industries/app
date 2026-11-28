@@ -79,6 +79,7 @@ pub(crate) struct Hosted {
 pub(crate) enum Spot {
     Open(&'static str),
     Switch(String),
+    Apart(String),
     Settings,
     CreateAccount,
     Lock,

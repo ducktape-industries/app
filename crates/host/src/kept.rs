@@ -61,6 +61,22 @@ impl<R: Serialize + DeserializeOwned + PartialEq> Keeper<R> {
             return;
         }
         self.networks.insert(chain.to_owned(), record);
+        self.write_whole(cx);
+    }
+
+    pub fn forget(&mut self, chain: &str, cx: &App) {
+        if self.networks.remove(chain).is_some() {
+            self.write_whole(cx);
+        }
+    }
+
+    pub fn records(&self) -> impl Iterator<Item = (&str, &R)> {
+        self.networks
+            .iter()
+            .map(|(chain, record)| (chain.as_str(), record))
+    }
+
+    fn write_whole(&mut self, cx: &App) {
         let Some(path) = self.path.clone() else {
             return;
         };

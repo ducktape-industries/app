@@ -105,6 +105,22 @@ impl SpotlightState {
                     )
                 }),
         );
+        if cfg!(not(target_arch = "wasm32")) {
+            rows.extend(
+                session
+                    .recent_endpoints
+                    .iter()
+                    .filter(|entry| crate::shell::apart::separable(entry, &session.chain).is_some())
+                    .map(|entry| {
+                        row(
+                            "Networks",
+                            format!("Open {} separately", entry.name()),
+                            entry.host().to_owned(),
+                            Spot::Apart(entry.url.clone()),
+                        )
+                    }),
+            );
+        }
         rows.push(row(
             "Actions",
             "Help".into(),

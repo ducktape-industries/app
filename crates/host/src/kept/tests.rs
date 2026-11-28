@@ -62,3 +62,20 @@ fn a_file_that_does_not_read_is_set_aside_and_nothing_is_read_from_it() {
     );
     assert!(!path.exists());
 }
+
+#[gpui_kit::test]
+fn a_forgotten_network_is_gone_from_the_next_read_and_the_rest_are_listed(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().expect("a folder");
+    let path = dir.path().join("kept.json");
+    let mut kept = Keeper::<Vec<String>>::at(path.clone());
+    cx.update(|cx| {
+        kept.keep("one#01010101", words(&["first"]), cx);
+        kept.keep("two#02020202", words(&["other"]), cx);
+        kept.forget("one#01010101", cx);
+        kept.forget("three#03030303", cx);
+    });
+    cx.run_until_parked();
+    let read = Keeper::<Vec<String>>::at(path);
+    let listed: Vec<String> = read.records().map(|(chain, _)| chain.to_owned()).collect();
+    assert_eq!(listed, ["two#02020202"]);
+}

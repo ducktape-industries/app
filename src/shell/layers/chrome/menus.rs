@@ -324,6 +324,37 @@ impl Chrome {
                     false => entry.label(),
                 };
                 let network = entry.name();
+                let separately = cfg!(not(target_arch = "wasm32"))
+                    && crate::shell::apart::separable(entry, &session.chain).is_some();
+                let apart = separately.then(|| {
+                    let open = self.on_windows({
+                        let url = entry.url.clone();
+                        move |windows, cx| windows.open_apart(url.clone(), cx)
+                    });
+                    let overlays = overlays.clone();
+                    crate::a11y::keyboard(
+                        div()
+                            .id(SharedString::from(format!(
+                                "network-menu/apart/{}",
+                                entry.url
+                            )))
+                            .control(
+                                Role::Button,
+                                SharedString::from(format!("Open {network} separately")),
+                            )
+                            .cursor_pointer()
+                            .flex_shrink_0()
+                            .child(sans(500, 13.).text_color(ink.ink).child("Open separately"))
+                            .on_click(move |_, _, cx| {
+                                cx.stop_propagation();
+                                overlays.update(cx, |overlays, cx| {
+                                    overlays.close(Overlay::Network, cx)
+                                });
+                                open(cx);
+                            }),
+                        ink.ink,
+                    )
+                });
                 item(
                     SharedString::from(format!("network-menu/{}", entry.url)),
                     Role::MenuItemRadio,
@@ -366,6 +397,7 @@ impl Chrome {
                 } else {
                     ""
                 }))
+                .when_some(apart, |row, apart| row.child(apart))
             })
             .collect();
         let add = item(

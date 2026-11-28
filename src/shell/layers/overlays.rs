@@ -355,6 +355,9 @@ pub(super) fn run(
         Some(Spot::Switch(url)) => app
             .windows
             .update(cx, |windows, cx| windows.switch(url, cx)),
+        Some(Spot::Apart(url)) => app
+            .windows
+            .update(cx, |windows, cx| windows.open_apart(url, cx)),
         Some(Spot::OtherNetwork) => app.windows.update(cx, |windows, cx| windows.leave(cx)),
         Some(Spot::CreateAccount) => app
             .account

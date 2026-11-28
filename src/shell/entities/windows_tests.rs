@@ -3027,3 +3027,78 @@ fn each_sidebar_row_opens_its_own_pane_and_raises_it_again(cx: &mut TestAppConte
         "a Programs row opened a pane of its own"
     );
 }
+
+/// A chain opened apart is its copy's: a switch to its node, a link to it and a banner of it go
+/// to that copy, and the console stays on the network it shows.
+#[gpui_kit::test]
+fn a_chain_opened_apart_takes_its_switch_link_and_banner_and_the_console_stays(
+    cx: &mut TestAppContext,
+) {
+    use crate::shell::apart::Heard;
+    let (app, _) = console(cx);
+    let (apart, copies, _dir) = crate::shell::apart::tests::apart(cx);
+    app.windows
+        .update(cx, |windows, cx| windows.apart_by(apart.clone(), cx));
+    let node = crate::backend::RecentEndpoint {
+        genesis: Some([3; 32]),
+        ..listed_node(THERE, "apart-test")
+    };
+    let chain = crate::shell::apart::chain_of(&node).expect("its chain");
+    let here = crate::backend::RecentEndpoint {
+        genesis: Some([4; 32]),
+        ..listed_node(HERE, "apart-here")
+    };
+    let in_hand = crate::shell::apart::chain_of(&here).expect("the chain in hand");
+    app.session.update(cx, |session, cx| {
+        let state = SessionState {
+            connected: true,
+            connected_rpc: HERE.into(),
+            chain: in_hand,
+            recent_endpoints: vec![here, node],
+            ..SessionState::default()
+        };
+        session.seed(state, cx)
+    });
+    app.windows
+        .update(cx, |windows, cx| windows.open_apart(HERE.into(), cx));
+    app.windows
+        .update(cx, |windows, cx| windows.open_apart(THERE.into(), cx));
+    assert_eq!(
+        copies.reached(),
+        [(chain.clone(), THERE.into(), None)],
+        "the chain in hand opened separately"
+    );
+    let watching = Heard::Watching {
+        chain: chain.clone(),
+        node: THERE.into(),
+    };
+    apart.update(cx, |apart, cx| apart.heard(watching, cx));
+    app.windows
+        .update(cx, |windows, cx| windows.switch(THERE.into(), cx));
+    listed(&app, &["chat"], cx);
+    let link = ducklink::mint(&chain, "chat", &["room", "42"]).expect("a link");
+    app.windows
+        .update(cx, |windows, cx| windows.open_link(&link, None, cx));
+    let banner = crate::runtime::notify::Opened::Row {
+        chain: chain.clone(),
+        row: 1,
+    };
+    app.windows.update(cx, |windows, cx| {
+        windows.posted(super::windows::Posted::Banner(banner, None), cx)
+    });
+    let state = app
+        .session
+        .read_with(cx, |session, _| session.get().clone());
+    assert!(
+        state.reaching.is_empty() && !state.connecting,
+        "the console went to a chain opened apart"
+    );
+    assert_eq!(
+        copies.handed(),
+        [
+            (chain.clone(), None),
+            (chain.clone(), Some(link)),
+            (chain, None)
+        ]
+    );
+}

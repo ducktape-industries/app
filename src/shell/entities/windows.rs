@@ -115,6 +115,7 @@ pub(crate) struct Windows {
     /// waits (a cold start). Set once at launch (`launch::run`); a test's
     /// windows have none unless it gives them one.
     follower: Option<Entity<crate::shell::follow::Follower>>,
+    apart: Option<Entity<crate::shell::apart::Apart>>,
     kept: ducktape_host::kept::Keeper<Arrangement>,
     keeping: Option<String>,
     placed: BTreeMap<WindowKey, WindowBounds>,
@@ -229,6 +230,7 @@ impl Windows {
             held: Vec::new(),
             starting: None,
             follower: None,
+            apart: None,
             kept: ducktape_host::kept::Keeper::load("windows.json"),
             keeping: None,
             placed: BTreeMap::new(),
@@ -479,6 +481,58 @@ impl Windows {
         self.subscriptions
             .push(cx.observe(&follower, |this, _, cx| this.open_switched(cx)));
         self.follower = Some(follower);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn apart_by(
+        &mut self,
+        apart: Entity<crate::shell::apart::Apart>,
+        cx: &mut Context<Self>,
+    ) {
+        self.subscriptions.push(
+            cx.subscribe(&apart, |this, _, said: &crate::shell::apart::Said, cx| {
+                this.notice(said.0.clone(), cx)
+            }),
+        );
+        self.apart = Some(apart);
+    }
+
+    pub(crate) fn open_apart(&mut self, node: String, cx: &mut Context<Self>) {
+        let Some(apart) = self.apart.clone() else {
+            return;
+        };
+        let separable = {
+            let state = self.home.session.read(cx).get();
+            state
+                .recent_endpoints
+                .iter()
+                .find(|entry| entry.url == node)
+                .and_then(|entry| crate::shell::apart::separable(entry, &state.chain))
+        };
+        let Some(chain) = separable else {
+            return self.notice(
+                "Only another network this device has reached opens separately.".into(),
+                cx,
+            );
+        };
+        apart.update(cx, |apart, cx| apart.open(&chain, &node, None, cx));
+    }
+
+    fn apart_takes(&self, chain: &str, link: Option<String>, cx: &App) -> bool {
+        self.apart
+            .as_ref()
+            .is_some_and(|apart| apart.read(cx).takes(chain, link))
+    }
+
+    fn chain_of_node(&self, node: &str, cx: &App) -> Option<String> {
+        self.home
+            .session
+            .read(cx)
+            .get()
+            .recent_endpoints
+            .iter()
+            .find(|entry| entry.url == node)
+            .and_then(crate::shell::apart::chain_of)
     }
 
     pub(crate) fn entities(&self, net: &Net, cx: &Context<Self>) -> Entities {
@@ -2013,6 +2067,8 @@ impl Windows {
                     self.notice(said, cx);
                 }
             }
+            Opening::Elsewhere { chain, .. }
+                if self.apart_takes(&chain.to_string(), Some(link.to_owned()), cx) => {}
             Opening::Elsewhere { chain, .. } if self.follows(&chain.to_string(), cx) => {
                 let open = Switched::Link(link.to_owned(), opens);
                 self.switching = Some((chain.to_string(), open, false));
@@ -2420,6 +2476,14 @@ impl Windows {
         let Some((chain, open, asked)) = self.switching.clone() else {
             return;
         };
+        let link = match &open {
+            Switched::Link(link, _) => Some(link.clone()),
+            Switched::Row(_) => None,
+        };
+        if self.apart_takes(&chain, link, cx) {
+            self.switching = None;
+            return;
+        }
         let session = self.home.session.read(cx).get();
         if session.connecting {
             return;
@@ -2498,6 +2562,12 @@ impl Windows {
         connect: impl FnOnce(&mut Session, String, &mut Context<Session>) + 'static,
         cx: &mut Context<Self>,
     ) {
+        let handed = self
+            .chain_of_node(&node, cx)
+            .is_some_and(|chain| self.apart_takes(&chain, None, cx));
+        if handed {
+            return;
+        }
         let here = {
             let state = self.home.session.read(cx).get();
             node == state.connected_rpc && !state.connecting

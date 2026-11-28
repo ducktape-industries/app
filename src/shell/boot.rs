@@ -67,6 +67,12 @@ pub(crate) fn console(
     }
     let follower =
         cx.new(|cx| super::follow::Follower::new(&entities.session, &entities.account, cx));
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let apart = super::apart::by_processes(cx);
+        follower.update(cx, |follower, cx| follower.leave_apart(&apart, cx));
+        windows.update(cx, |windows, cx| windows.apart_by(apart, cx));
+    }
     windows.update(cx, |windows, cx| {
         windows.notified_by(follower, cx);
         windows.started(launch, cx);

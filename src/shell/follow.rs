@@ -25,13 +25,22 @@ pub(crate) struct Follower {
     out: Option<Task<()>>,
     rest: Option<Task<()>>,
     locked: bool,
+    apart: Option<Entity<crate::shell::apart::Apart>>,
     _observing: [Subscription; 2],
+    _apart: Option<Subscription>,
 }
 
-pub(crate) fn wanted(recent: &[RecentEndpoint], in_hand: &str) -> Vec<String> {
+pub(crate) fn wanted(
+    recent: &[RecentEndpoint],
+    in_hand: &str,
+    apart: &BTreeSet<String>,
+) -> Vec<String> {
     let mut wanted: Vec<String> = Vec::new();
     for entry in recent {
-        if entry.url != in_hand && !wanted.contains(&entry.url) {
+        let opened_apart =
+            crate::shell::apart::chain_of(entry).is_some_and(|chain| apart.contains(&chain));
+        let listed = entry.url != in_hand && !opened_apart && !wanted.contains(&entry.url);
+        if listed {
             wanted.push(entry.url.clone());
         }
     }
@@ -54,10 +63,12 @@ impl Follower {
             out: None,
             rest: None,
             locked: false,
+            apart: None,
             _observing: [
                 cx.observe(session, |this, _, cx| this.sync(cx)),
                 cx.observe(account, |this, _, cx| this.lock(cx)),
             ],
+            _apart: None,
         };
         this.lock(cx);
         this.sync(cx);
@@ -80,11 +91,33 @@ impl Follower {
         self.sync(cx);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn leave_apart(
+        &mut self,
+        apart: &Entity<crate::shell::apart::Apart>,
+        cx: &mut Context<Self>,
+    ) {
+        self._apart = Some(cx.observe(apart, |this, _, cx| this.sync(cx)));
+        self.apart = Some(apart.clone());
+        self.sync(cx);
+    }
+
+    fn apart_chains(&self, cx: &App) -> BTreeSet<String> {
+        self.apart
+            .as_ref()
+            .map(|apart| apart.read(cx).watched().map(str::to_owned).collect())
+            .unwrap_or_default()
+    }
+
     pub(crate) fn asking(&self, cx: &App) -> bool {
         let state = self.session.read(cx).get();
-        wanted(&state.recent_endpoints, &state.connected_rpc)
-            .iter()
-            .any(|node| !self.asked.contains(node))
+        wanted(
+            &state.recent_endpoints,
+            &state.connected_rpc,
+            &self.apart_chains(cx),
+        )
+        .iter()
+        .any(|node| !self.asked.contains(node))
     }
 
     fn sync(&mut self, cx: &mut Context<Self>) {
@@ -93,10 +126,12 @@ impl Follower {
             self.chain = state.chain.clone();
             self.resting.clear();
         }
-        let wanted = wanted(&state.recent_endpoints, &state.connected_rpc);
+        let apart = self.apart_chains(cx);
+        let wanted = wanted(&state.recent_endpoints, &state.connected_rpc, &apart);
         let before = self.running.len();
         self.running.retain(|node, followed| {
-            wanted.contains(node) && (state.chain.is_empty() || followed.chain() != state.chain)
+            let elsewhere = state.chain.is_empty() || followed.chain() != state.chain;
+            wanted.contains(node) && elsewhere && !apart.contains(&followed.chain())
         });
         if self.running.len() != before {
             cx.notify();
@@ -185,10 +220,53 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn a_chain_opened_apart_is_left_to_its_copy_until_it_quits(cx: &mut TestAppContext) {
+        use crate::shell::apart::Heard;
+        let there = RecentEndpoint {
+            genesis: Some([7; 32]),
+            ..listed(THERE)
+        };
+        let chain = crate::shell::apart::chain_of(&there).expect("its chain");
+        let state = SessionState {
+            connected: true,
+            connected_rpc: HERE.into(),
+            chain: "follow-elsewhere#1".into(),
+            recent_endpoints: vec![listed(HERE), there],
+            ..SessionState::default()
+        };
+        let (follower, _, _) = follower(state, cx);
+        let (apart, _, _dir) = crate::shell::apart::tests::apart(cx);
+        follower.update(cx, |follower, cx| follower.leave_apart(&apart, cx));
+        let followed = follow_for_test(THERE, &chain, "", None).expect("its set");
+        follower.update(cx, |follower, _| {
+            follower.running.insert(THERE.into(), followed)
+        });
+        let watching = Heard::Watching {
+            chain: chain.clone(),
+            node: THERE.into(),
+        };
+        apart.update(cx, |apart, cx| apart.heard(watching, cx));
+        assert!(
+            follower.read_with(cx, |follower, _| follower.running.is_empty()),
+            "the set of a chain opened apart runs on"
+        );
+        assert!(
+            !follower.read_with(cx, |follower, cx| follower.asking(cx)),
+            "the node of a chain opened apart is still to ask"
+        );
+        apart.update(cx, |apart, cx| apart.heard(Heard::Ended(chain), cx));
+        assert!(
+            follower.read_with(cx, |follower, cx| follower.asking(cx)),
+            "its node is not asked again once its copy quit"
+        );
+    }
+
+    #[gpui_kit::test]
     fn wanted_skips_the_chain_in_hand_and_dedupes(cx: &mut TestAppContext) {
         let recent = [listed("a"), listed(HERE), listed("b"), listed("a")];
-        assert_eq!(wanted(&recent, HERE), ["a", "b"]);
-        assert_eq!(wanted(&recent, ""), ["a", HERE, "b"]);
+        let none = BTreeSet::new();
+        assert_eq!(wanted(&recent, HERE, &none), ["a", "b"]);
+        assert_eq!(wanted(&recent, "", &none), ["a", HERE, "b"]);
 
         let chain = "follow-skips#1";
         let state = SessionState {
