@@ -1305,8 +1305,7 @@ House words, and where one word means several things.
   screenshot stands in.
   `memory [--regions]` (`GET /inspect/memory[?regions=1]`) answers the
   app's memory by owner beside the OS's own figures (§8).
-- **Node-less screenshots.** `dev/screens/chat-screens.sh FIXTURES OUT`
-  builds the debug binary and, per fixture in `manifest.json`, runs
-  `ducktape-app --render-tree` (`shell/fixtures.rs`: a `ViewTree` in a
-  window, no node, no model) under Xvfb and captures a PNG. Linux only; see
-  `dev/screens/README.md`.
+- **Frame PNGs.** `dev/screens/png.sh FRAME OUT [WxH] [light|dark]` draws a
+  whole frame a view test exported through the headless wgpu renderer
+  (`render/tests/snap.rs`), with no node, no model and no display. Linux
+  only; see `dev/screens/README.md`.

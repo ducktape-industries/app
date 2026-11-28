@@ -48,13 +48,6 @@ blob is successfully held. no local."
   Failed or errored checks are posted to #ci.
   A pods gates check that runs past the job's `timeout-minutes` is ended by actions-pods and reported failed;
   the `macos` job's limit holds only as far as the `mac-cargo` runner reads actions `TimeLimit` and ends it.
-- Forge runs `.forge/workflows/ui-shots.toml` on every push to a `j-*` branch: on the test Mac's `mac-gui`
-  runner, in its logged-in session, `ops/ui-shots.sh` builds the app with `ax-door` and
-  `ducktape-host/test-support` and walks the `ops/shots/` scenarios whose path prefixes in
-  `ops/shots/paths.tsv` the branch's diff against `dev` touches. It uses qa's `walk.py` and signs in as
-  test-mac. Each scenario's `shot` steps write real-app PNGs to the check's out, kept in files beside its log,
-  and the check's end notice links them in the change room. A change that draws a screen with no scenario
-  adds its row and scenario in the same change.
 - Nobody pushes to forge's `dev` or `main`. Every piece of work, from anyone,
   lands through a forge change: push the work as a branch, open a change from
   that branch into `dev`, and merge the change. The merge's result is ONE
