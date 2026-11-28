@@ -1627,3 +1627,83 @@ fn a_field_raises_the_keyboard_it_asks_for_and_again_when_that_changes(
     );
     crate::contract::testing::touch_first_for_test(false);
 }
+
+fn laid_out_carets(
+    words: &str,
+    marks: Vec<wire::TextMark>,
+    width: Pixels,
+    cx: &mut gpui_kit::TestAppContext,
+) -> (Vec<Point<Pixels>>, Pixels) {
+    use gpui_kit::EntityInputHandler as _;
+    let mut field = area("document", None, words, div().w(width).style().clone());
+    if let wire::Node::Field { marks: held, .. } = &mut field {
+        *held = marks.into();
+    }
+    let (tree, mut native) = mounted(field, cx);
+    native.update(crate::render::draw_frame);
+    native.update(crate::render::draw_frame);
+    native.update(crate::render::draw_frame);
+    native.update(|window, cx| {
+        let crate::render::inputs::Engine::Area(state) = tree
+            .read(cx)
+            .fields
+            .values()
+            .next()
+            .expect("a field")
+            .engine
+            .clone()
+        else {
+            unreachable!("a growing field is an area")
+        };
+        let carets = (0..=words.len())
+            .map(|ix| {
+                let caret = state.update(cx, |state, cx| {
+                    state.bounds_for_range(ix..ix, Bounds::default(), window, cx)
+                });
+                caret.expect("a laid-out caret").origin
+            })
+            .collect();
+        (carets, window.find(host_id("field")).bounds().size.width)
+    })
+}
+
+fn code_mark(range: std::ops::Range<usize>) -> wire::TextMark {
+    wire::TextMark {
+        range: range.into(),
+        mark: wire::Mark::Code,
+    }
+}
+
+fn within_half_a_pixel(a: Pixels, b: Pixels) -> bool {
+    (a - b).abs() < px(0.5)
+}
+
+#[gpui_kit::test]
+fn inline_code_in_a_field_has_room_laid_out_at_its_sides(cx: &mut gpui_kit::TestAppContext) {
+    let words = "ab ccc ef";
+    let (plain, _) = laid_out_carets(words, Vec::new(), px(300.), cx);
+    let (code, _) = laid_out_carets(words, vec![code_mark(3..6)], px(300.), cx);
+    let pad = px(design::spacing::XS as f32);
+    let glyph = code[5].x - code[4].x;
+    let lead = code[4].x - code[3].x - glyph;
+    let trail = code[6].x - code[5].x - glyph;
+    assert!(
+        within_half_a_pixel(lead, pad) & within_half_a_pixel(trail, pad),
+        "room {lead:?} and {trail:?}, not {pad:?}"
+    );
+    let before_moves = (0..=3).any(|ix| !within_half_a_pixel(code[ix].x, plain[ix].x));
+    let after_moves = (6..=words.len())
+        .any(|ix| !within_half_a_pixel(code[ix].x - code[6].x, plain[ix].x - plain[6].x));
+    assert!(!before_moves & !after_moves, "{code:?} against {plain:?}");
+}
+
+#[gpui_kit::test]
+fn a_code_block_body_in_a_field_lays_out_no_room(cx: &mut gpui_kit::TestAppContext) {
+    let words = "ab\ncc\ndd";
+    let (carets, _) = laid_out_carets(words, vec![code_mark(3..8)], px(300.), cx);
+    let line_starts = [carets[0].x, carets[3].x, carets[6].x];
+    let aligned = (line_starts.iter()).all(|x| within_half_a_pixel(*x, line_starts[0]));
+    let glyph = carets[7].x - carets[6].x;
+    let no_trailing_room = within_half_a_pixel(carets[8].x - carets[7].x, glyph);
+    assert!(aligned & no_trailing_room, "{carets:?}");
+}

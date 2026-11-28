@@ -991,12 +991,13 @@ impl Field {
         let colors = MarkColors::of(cx);
         self.colors = colors;
         let palette = crate::theme::palette(cx);
+        let text = engine!(&self.engine, |state| state.read(cx).value());
         let decorations: Vec<TextDecoration> = (self.colours.iter())
             .filter_map(|(range, capture)| {
                 let style = crate::code::palette::style(capture, &palette)?;
                 Some(TextDecoration::new(range.range(), style))
             })
-            .chain(self.marks.iter().map(|mark| mark_decoration(mark, colors)))
+            .chain((self.marks.iter()).map(|mark| mark_decoration(mark, &text, colors)))
             .chain(
                 (self.conceal.iter())
                     .flat_map(|piece| &piece.hidden)
@@ -1250,16 +1251,21 @@ fn carry_colours(
         .collect()
 }
 
-fn mark_decoration(mark: &wire::TextMark, colors: MarkColors) -> TextDecoration {
+fn mark_decoration(mark: &wire::TextMark, text: &str, colors: MarkColors) -> TextDecoration {
     let decoration = TextDecoration::new(mark.range.range(), mark_style(&mark.mark, colors));
     match mark.mark {
-        wire::Mark::Code => decoration
-            .with_font_family(crate::fonts::app_family(&design::fonts::FAMILY_MONO.into()))
-            .with_fill(TextFill {
-                color: colors.code,
-                corners: px(design::spacing::XXS as f32),
-                outset: px(design::spacing::HAIR as f32),
-            }),
+        wire::Mark::Code => {
+            let block_body = (text.get(mark.range.range())).is_some_and(|code| code.contains('\n'));
+            let room = if block_body { 0. } else { design::spacing::XS };
+            decoration
+                .with_font_family(crate::fonts::app_family(&design::fonts::FAMILY_MONO.into()))
+                .with_fill(TextFill {
+                    color: colors.code,
+                    corners: px(design::spacing::XXS as f32),
+                    outset: px(design::spacing::HAIR as f32),
+                    pad: px(room as f32),
+                })
+        }
         _ => decoration,
     }
 }

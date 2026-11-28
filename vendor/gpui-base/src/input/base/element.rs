@@ -1021,8 +1021,12 @@ impl<M: InputModeKind> TextElement<M> {
                 continue;
             };
             for row in rows {
-                let row = Bounds::from_corners(origin + row.top_left, origin + row.bottom_right);
-                rounded.push((row.dilate(fill.outset), fill.corners, fill.color));
+                let above = point(px(0.), fill.outset);
+                let row = Bounds::from_corners(
+                    origin + row.top_left - above,
+                    origin + row.bottom_right + above,
+                );
+                rounded.push((row, fill.corners, fill.color));
             }
         }
         (fills, frames, rounded)
@@ -1971,6 +1975,20 @@ impl<M: InputModeKind> TextElement<M> {
                 };
                 (range, width)
             }));
+            for gap in state.fill_gaps() {
+                match (metrics.iter()).position(|(range, _)| *range == gap.borders) {
+                    Some(bordered) => metrics[bordered].1 += gap.width,
+                    None => {
+                        let glyph: String = (state.text.char_at(gap.borders.start))
+                            .map(String::from)
+                            .unwrap_or_default();
+                        let run = style.to_run(glyph.len());
+                        let shaped =
+                            window.text_system().shape_line(glyph.into(), font_size, &[run], None);
+                        metrics.push((gap.borders, shaped.width + gap.width));
+                    }
+                }
+            }
             metrics.sort_by_key(|(range, _)| range.start);
             state.token_layout_cache = Some(cache);
             state.display_map.set_inline_metrics(metrics.into(), cx);
@@ -1995,6 +2013,7 @@ impl<M: InputModeKind> TextElement<M> {
         use crate::input::display_map::{InlineFragment, InputLine};
         let spans = state.token_spans();
         let hidden = state.hidden_runs();
+        let gaps = state.fill_gaps();
         let cache = state
             .token_layout_cache
             .as_ref()
@@ -2029,7 +2048,7 @@ impl<M: InputModeKind> TextElement<M> {
                         .take_while(|s| s.range().start < row.end)
                         .map(|span| {
                             let width = cache.widths.get(span.token()).copied().unwrap_or_default();
-                            (span.range(), width, None)
+                            (span.range(), width, None, false)
                         });
                     let concealed = hidden
                         .iter()
@@ -2045,12 +2064,19 @@ impl<M: InputModeKind> TextElement<M> {
                                 window.text_system().shape_line(shown.clone(), font_size, &[run], None)
                             });
                             let width = glyphs.as_ref().map_or(px(0.), |glyphs| glyphs.width);
-                            (concealed.clone(), width, glyphs)
+                            (concealed.clone(), width, glyphs, false)
                         });
-                    let mut pieces: Vec<(Range<usize>, Pixels, Option<ShapedLine>)> =
-                        tokens.chain(concealed).collect();
-                    pieces.sort_by_key(|(piece, _, _)| piece.start);
-                    for (piece, piece_width, glyphs) in pieces {
+                    let row_gaps = gaps
+                        .iter()
+                        .filter(|gap| match gap.opens {
+                            true => (gap.at >= row.start) & (gap.at < row.end),
+                            false => (gap.at > row.start) & (gap.at <= row.end),
+                        })
+                        .map(|gap| (gap.at..gap.at, gap.width, None, gap.opens));
+                    let mut pieces: Vec<(Range<usize>, Pixels, Option<ShapedLine>, bool)> =
+                        tokens.chain(concealed).chain(row_gaps).collect();
+                    pieces.sort_by_key(|(piece, _, _, _)| (piece.start, piece.end));
+                    for (piece, piece_width, glyphs, opens) in pieces {
                         let local = piece.start - line_start..piece.end - line_start;
                         if offset < local.start {
                             let part = offset..local.start;
@@ -2067,6 +2093,7 @@ impl<M: InputModeKind> TextElement<M> {
                                 width,
                                 text: Some(shaped),
                                 glyphs: None,
+                                opens_a_padded_range: false,
                             });
                             x += width;
                         }
@@ -2076,6 +2103,7 @@ impl<M: InputModeKind> TextElement<M> {
                             width: piece_width,
                             text: None,
                             glyphs,
+                            opens_a_padded_range: opens,
                         });
                         x += piece_width;
                         offset = local.end;
@@ -2095,6 +2123,7 @@ impl<M: InputModeKind> TextElement<M> {
                             width,
                             text: Some(shaped),
                             glyphs: None,
+                            opens_a_padded_range: false,
                         });
                     }
                     lines.push(InputLine::inline(text[range].to_owned().into(), fragments));

@@ -8,6 +8,7 @@ pub(crate) struct InlineFragment {
     pub(crate) width: Pixels,
     pub(crate) text: Option<ShapedLine>,
     pub(crate) glyphs: Option<ShapedLine>,
+    pub(crate) opens_a_padded_range: bool,
 }
 
 pub(crate) struct InputLine {
@@ -48,6 +49,10 @@ impl InputLine {
             Content::Text(line) => line.x_for_index(ix),
             Content::Inline(fragments) => {
                 for f in fragments {
+                    let opens_at_ix = f.opens_a_padded_range & (ix == f.range.start);
+                    if opens_at_ix {
+                        return f.x;
+                    }
                     if ix < f.range.end {
                         return f.x
                             + f.text.as_ref().map_or(

@@ -62,7 +62,25 @@ sets it on a touch device, where a placeholder is the design's faint text and no
 theme's muted text every desktop field shares. Test:
 `a_placeholder_color_outlives_the_editor_style` (`state.rs`). Offered upstream beside the first.
 
-Besides those two source files and this README, `diff -rq` against the archive lists
+A third change, "input: a padded fill lays out room at its range's ends"
+(`src/input/editor/decorations.rs`, `src/input/base/conceal.rs`, `src/input/base/element.rs`,
+`src/input/editor/display_map/inline_line.rs`, `src/input/editor/display_map/text_wrapper.rs`):
+`TextFill::pad` is room laid out before and after a filled range, so the glyphs beside it
+move over instead of the fill covering them; ducktape's host pads inline code with it (a code
+range holding a newline, a block's body, gets none). A field holding a padded fill lays its rows
+out from pieces, as it does for inline tokens and concealed runs: each end of the range is an
+empty piece `pad` wide. `fill_gaps` alone says where each room lies: it travels with what it
+borders, the glyph beside it inside the range or the token or concealed piece that end lies on,
+and a room inside a piece is none. Wrapping measures that glyph or piece with its room as one
+unit, so no row boundary falls between them and the row the layout draws a room on is the row
+the wrapper measured it on. The range's start lies before its room (a caret there sits outside
+the fill) and its end after it, so the fill, the selection and the caret read one geometry.
+`outset` reaches only above and below the glyphs; the fill spans the room sideways. Tests: ducktape's host
+`inline_code_in_a_field_has_room_laid_out_at_its_sides` and
+`a_code_block_body_in_a_field_lays_out_no_room` (`crates/host/src/render/tests/inputs.rs`),
+since this crate's own tests do not build in the app's workspace.
+
+Besides the source files these changes name and this README, `diff -rq` against the archive lists
 `examples/ios-input/` (four files): the on-target probe, gpui-base's `Input` (or, with
 `PROBE_TEXTAREA` set, its multi-line `Textarea`) under gpui_ios on the simulator, which the
 wasm-mobile Korean and Japanese flows (`lanes/P/maestro`) type into; not part of the upstream

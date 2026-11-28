@@ -82,6 +82,6 @@ impl<M: InputModeKind> InputBaseState<M> {
     }
 
     pub(super) fn inline_visible(&self) -> bool {
-        self.tokens_visible() | !self.hidden_runs().is_empty()
+        self.tokens_visible() | !self.hidden_runs().is_empty() | !self.fill_gaps().is_empty()
     }
 }
