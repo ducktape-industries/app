@@ -3163,6 +3163,7 @@ dependencies = [
  "url",
  "usvg 0.46.0",
  "valset",
+ "valset-contract",
  "view-meter",
  "view-runner",
  "view-wire",

@@ -1043,10 +1043,10 @@ impl LauncherLayer {
             let folder = state.local.then(|| {
                 let typed = Typed {
                     key: "start-folder",
-                    label: "Folder",
+                    label: "Folder name",
                     mono: true,
                     caption: Some(
-                        "Where the agents work, a folder on the computer this node runs on.",
+                        "Where the agents work: one folder name, which the node keeps in its own home under placed/.",
                     ),
                 };
                 self.typed_field(&self.fields.local_folder, typed, window, cx, &ink)

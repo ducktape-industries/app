@@ -120,6 +120,7 @@ model = { git = "duck://duckpond-725bcad1/forge/programs", rev = "2b05127f88c386
 crosspond-contract = { git = "duck://duckpond-725bcad1/forge/programs", rev = "2b05127f88c386ab98c7b6189d9f4f7f08ab1f54", package = "crosspond-contract" }
 egress-contract = { git = "duck://duckpond-725bcad1/forge/programs", rev = "2b05127f88c386ab98c7b6189d9f4f7f08ab1f54", package = "egress-contract" }
 sessions-contract = { git = "duck://duckpond-725bcad1/forge/programs", rev = "2b05127f88c386ab98c7b6189d9f4f7f08ab1f54", package = "sessions-contract" }
+valset-contract = { git = "duck://duckpond-725bcad1/forge/programs", rev = "2b05127f88c386ab98c7b6189d9f4f7f08ab1f54", package = "valset-contract" }
 rand.workspace = true
 serde.workspace = true
 serde_json.workspace = true

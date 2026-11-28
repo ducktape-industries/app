@@ -920,8 +920,12 @@ impl Founding {
             self.account.update(cx, |account, cx| account.show_desk(cx));
             return;
         };
-        if local && folder.is_empty() {
-            return self.fail("Name the folder the agents work in.", cx);
+        let one_name = !folder.contains(['/', '\\']) && !["", ".", ".."].contains(&folder.as_str());
+        if local && !one_name {
+            return self.fail(
+                "Name the folder the agents work in: one name, with no slashes.",
+                cx,
+            );
         }
         let unplaced = local & !self.state.runs(WORKSPACE);
         if unplaced {

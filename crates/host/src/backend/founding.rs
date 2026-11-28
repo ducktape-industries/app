@@ -246,22 +246,40 @@ pub async fn place(
         len: code.len,
     };
     crate::runtime::hold_codes(client.clone(), network.to_owned(), vec![entry]).await?;
-    let place = halo::Op::Place {
-        node: node.to_vec(),
-        program: program.to_owned(),
-        code: code.code,
-        grants: code.grants,
-        folder,
-        listen: Vec::new(),
-    };
-    let target = client
-        .bound(abi::role::HALO)
+    let sentence = |refusal: abi::Refusal| refusal.sentence;
+    let bound = async |role: &str| client.bound(role).await.map_err(|error| error.to_string());
+    let (target, valset) = (
+        bound(abi::role::HALO).await?,
+        bound(abi::role::VALIDATORS).await?,
+    );
+    let place = json!({"place_on": {
+        "node": hex(node),
+        "program": program,
+        "folder": folder,
+        "listen": [],
+    }});
+    let place = interface(client, network, &signer, &target)
         .await
-        .map_err(|error| error.to_string())?;
-    submitted(client, network, &target, abi::encode(&place))
+        .map_err(sentence)?
+        .encode_op(&place)
+        .map_err(|fault| format!("{target} takes no placement from the vote: {fault}"))?;
+    let motion = json!({"vote": {"role": {"role": abi::role::HALO, "op": hex(&place)}}});
+    let voted = applied(client, network, &valset, motion)
         .await
-        .map(|_| ())
-        .map_err(|refusal| refusal.sentence)
+        .map_err(sentence)?;
+    match abi::decode(&voted).map_err(sentence)? {
+        valset_contract::Voted::Counted { votes, needed } => Err(format!(
+            "Your vote to place {program} on this node is counted, {votes} of the {needed} it needs: it is placed once the other validators vote for it."
+        )),
+        valset_contract::Voted::Enacted => {
+            match placed(client, network, &signer, node, program, &code).await? {
+                true => Ok(()),
+                false => Err(format!(
+                    "The validators' vote passed, but halo refused to place {program} on this node."
+                )),
+            }
+        }
+    }
 }
 
 async fn placed(
