@@ -3475,7 +3475,7 @@ fn a_crash_ticket_previews_its_message_and_leaves_the_preview_only_by_send_or_ca
     assert_eq!(blocks.len(), 2);
     assert_eq!(
         blocks[1],
-        chat::Block::Code {
+        conversations::Block::Code {
             lang: None,
             text: "Runner: Wasmtime\nwasm function 7".into(),
         },

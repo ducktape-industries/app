@@ -63,10 +63,10 @@ impl Ticket {
         &self.diagnostics
     }
 
-    pub(super) fn blocks(&self) -> Vec<chat::Block> {
+    pub(super) fn blocks(&self) -> Vec<conversations::Block> {
         vec![
-            chat::Block::paragraph(self.header.clone()),
-            chat::Block::Code {
+            conversations::Block::paragraph(self.header.clone()),
+            conversations::Block::Code {
                 lang: None,
                 text: self.diagnostics.clone(),
             },
@@ -93,18 +93,19 @@ impl Ticket {
     }
 }
 
-async fn query(
+async fn query<Q: borsh::BorshSerialize, R: borsh::BorshDeserialize>(
     client: &RpcClient,
     signer: &dyn Signer,
     network: &str,
-    query: chat::Query,
-) -> Result<chat::Reply, String> {
+    program: &str,
+    query: Q,
+) -> Result<R, String> {
     let bytes = backend::signed_query(
         client,
         Layer::Confirmed,
         signer,
         network,
-        "chat",
+        program,
         abi::encode(&query),
     )
     .await
@@ -118,18 +119,12 @@ async fn reported(
     network: &str,
     id: &str,
 ) -> Result<bool, String> {
-    match query(
-        client,
-        signer,
-        network,
-        chat::Query::MessageById {
-            message_id: id.to_owned(),
-        },
-    )
-    .await?
-    {
-        chat::Reply::Message(message) => Ok(message.is_some()),
-        _ => Err("Chat did not answer the ticket lookup.".into()),
+    let asked = conversations::Query::MessageById {
+        message_id: id.to_owned(),
+    };
+    match query(client, signer, network, conversations::PROGRAM, asked).await? {
+        conversations::Reply::Message(message) => Ok(message.is_some()),
+        _ => Err("Conversations did not answer the ticket lookup.".into()),
     }
 }
 
@@ -152,7 +147,7 @@ pub(super) async fn send(
     signer: Arc<dyn Signer>,
     network: String,
     id: String,
-    blocks: Vec<chat::Block>,
+    blocks: Vec<conversations::Block>,
 ) -> Result<(), String> {
     if reported(&client, &*signer, &network, &id).await? {
         return Ok(());
@@ -160,10 +155,11 @@ pub(super) async fn send(
     let mut cursor = None;
     let mut channels = Vec::new();
     loop {
-        let reply = query(
+        let reply: chat::Reply = query(
             &client,
             &*signer,
             &network,
+            chat::PROGRAM,
             chat::Query::Channels {
                 page: chat::PageRequest {
                     after: cursor,
@@ -192,12 +188,12 @@ pub(super) async fn send(
         network.as_bytes(),
         status.anchor(),
         Some(salt()),
-        "chat",
-        abi::encode(&chat::Op::PostMessage {
-            channel_id,
+        conversations::PROGRAM,
+        abi::encode(&conversations::Op::Post {
+            at: conversations::Address::of(chat::room(&channel_id)),
             message_id: id.clone(),
             blocks,
-            thread: None,
+            in_timeline: false,
         }),
     )
     .await
@@ -246,7 +242,6 @@ mod tests {
                 owner: chat::Principal::Account(18),
                 archived,
             },
-            head_seq: 0,
             meta: Default::default(),
         }
     }
@@ -285,7 +280,7 @@ mod tests {
         );
     }
 
-    fn ticket_blocks() -> Vec<chat::Block> {
+    fn ticket_blocks() -> Vec<conversations::Block> {
         Ticket::new(
             "testkit".into(),
             "View crash: chat".into(),
@@ -304,8 +299,8 @@ mod tests {
         assert_eq!(
             ticket.blocks(),
             vec![
-                chat::Block::paragraph("View crash: chat"),
-                chat::Block::Code {
+                conversations::Block::paragraph("View crash: chat"),
+                conversations::Block::Code {
                     lang: None,
                     text: "trap stack".into(),
                 },
@@ -383,57 +378,71 @@ mod tests {
                                 panic!("unsigned ticket query")
                             };
                             let frame: rpc::Frame = abi::decode(&bytes).unwrap();
-                            let query: chat::Query = abi::decode(&frame.body.payload).unwrap();
-                            let reply = match query {
-                                chat::Query::Channels { page } => match page.after {
-                                    None => chat::Reply::Channels(chat::PageResponse {
-                                        height: 7,
-                                        items: vec![channel("qa", "not-qa", false)],
-                                        next: Some(vec![1]),
-                                    }),
-                                    Some(after) => {
-                                        assert_eq!(after, vec![1]);
-                                        chat::Reply::Channels(chat::PageResponse {
-                                            height: 7,
-                                            items: vec![channel("actual-qa", "qa", false)],
-                                            next: None,
-                                        })
-                                    }
-                                },
-                                chat::Query::MessageById { message_id } => {
+                            let reply = match frame.body.target == conversations::PROGRAM {
+                                true => {
+                                    let asked: conversations::Query =
+                                        abi::decode(&frame.body.payload).unwrap();
+                                    let conversations::Query::MessageById { message_id } = asked
+                                    else {
+                                        panic!("unexpected ticket query");
+                                    };
                                     assert_eq!(message_id, "one-ticket");
-                                    match landed.load(Ordering::SeqCst) {
+                                    let answer = match landed.load(Ordering::SeqCst) {
                                         true => {
                                             report_reads += 1;
-                                            let mut message =
-                                                chat::MsgRow::by(chat::Principal::Account(39));
+                                            let mut message = conversations::MsgRow::by(
+                                                chat::Principal::Account(39),
+                                            );
                                             message.message_id = message_id;
-                                            message.channel_id = "actual-qa".into();
-                                            chat::Reply::Message(Some(message))
+                                            message.root_key = chat::room("actual-qa").key();
+                                            conversations::Reply::Message(Some(message))
                                         }
                                         false => {
                                             if counted.load(Ordering::SeqCst) == 1 {
                                                 predicted.take().unwrap().send(()).unwrap();
                                             }
-                                            chat::Reply::Message(None)
+                                            conversations::Reply::Message(None)
                                         }
-                                    }
+                                    };
+                                    abi::encode(&answer)
                                 }
-                                _ => panic!("unexpected ticket query"),
+                                false => {
+                                    let asked: chat::Query =
+                                        abi::decode(&frame.body.payload).unwrap();
+                                    let chat::Query::Channels { page } = asked else {
+                                        panic!("unexpected ticket query");
+                                    };
+                                    let answer = match page.after {
+                                        None => chat::Reply::Channels(chat::PageResponse {
+                                            height: 7,
+                                            items: vec![channel("qa", "not-qa", false)],
+                                            next: Some(vec![1]),
+                                        }),
+                                        Some(after) => {
+                                            assert_eq!(after, vec![1]);
+                                            chat::Reply::Channels(chat::PageResponse {
+                                                height: 7,
+                                                items: vec![channel("actual-qa", "qa", false)],
+                                                next: None,
+                                            })
+                                        }
+                                    };
+                                    abi::encode(&answer)
+                                }
                             };
-                            abi::encode(&abi::encode(&reply))
+                            abi::encode(&reply)
                         }
                         rpc::route::SUBMIT => {
                             let submit: rpc::Submit = abi::decode(&bytes).unwrap();
                             let frame: rpc::Frame = abi::decode(&submit.frame).unwrap();
-                            let op: chat::Op = abi::decode(&frame.body.payload).unwrap();
+                            let op: conversations::Op = abi::decode(&frame.body.payload).unwrap();
                             assert_eq!(
                                 op,
-                                chat::Op::PostMessage {
-                                    channel_id: "actual-qa".into(),
+                                conversations::Op::Post {
+                                    at: conversations::Address::of(chat::room("actual-qa")),
                                     message_id: "one-ticket".into(),
                                     blocks: ticket_blocks(),
-                                    thread: None,
+                                    in_timeline: false,
                                 }
                             );
                             assert_eq!(counted.fetch_add(1, Ordering::SeqCst), 0);
@@ -443,7 +452,7 @@ mod tests {
                                 continue;
                             }
                             abi::encode(&rpc::Submitted::Preconfirmed(rpc::Receipt {
-                                program: "chat".into(),
+                                program: conversations::PROGRAM.into(),
                                 outcome: abi::Outcome::Applied { output: vec![] },
                                 events: vec![],
                                 nested: vec![],

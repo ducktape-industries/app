@@ -900,7 +900,7 @@ pub async fn greet(
     let bind = json!({"open_thread": {"agent": chief.account, "place": place}});
     once(sent(client, network, harness::PROGRAM, bind).await)?;
     let told = founded(founder, chief.account, room);
-    once(sent(client, network, chat::PROGRAM, told).await)?;
+    once(sent(client, network, conversations::PROGRAM, told).await)?;
     Ok(room.to_owned())
 }
 
@@ -927,7 +927,8 @@ fn founded(founder: u64, chief: u64, room: &str) -> Value {
         "concerns": [chief],
     });
     let id = format!("founded-{founder}");
-    json!({"notify": {"channel_id": room, "message_id": id, "notice": notice, "thread": null}})
+    let at = json!({"resource": {"program": chat::PROGRAM, "kind": chat::ROOM, "id": room}, "anchor": []});
+    json!({"notify": {"at": at, "message_id": id, "notice": notice, "by": null, "text": null}})
 }
 
 async fn write_files<Put, Held>(
@@ -1248,7 +1249,14 @@ mod tests {
     #[test]
     fn the_founded_notice_is_posted_once_in_its_room_and_concerns_the_chief() {
         let told = founded(12, 30, "founders");
-        assert_eq!(told.pointer("/notify/channel_id"), Some(&json!("founders")));
+        assert_eq!(
+            told.pointer("/notify/at/resource/id"),
+            Some(&json!("founders"))
+        );
+        assert_eq!(
+            told.pointer("/notify/at/resource/program"),
+            Some(&json!(chat::PROGRAM))
+        );
         assert_eq!(
             told.pointer("/notify/message_id"),
             Some(&json!("founded-12"))
