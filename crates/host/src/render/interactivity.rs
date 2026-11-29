@@ -254,6 +254,9 @@ fn apply_keyboard<E: StatefulInteractiveElement>(
         let own_path = own_path.clone();
         element =
             element.on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                if this.keys_go_to_a_frame(window, cx) {
+                    return;
+                }
                 mark_key(this, event);
                 let inside = !this.holds_the_keyboard(own_path.as_ref(), own_focus, window);
                 cx.emit(wire::Event::KeyDown {
@@ -275,6 +278,9 @@ fn apply_keyboard<E: StatefulInteractiveElement>(
         let own_path = own_path.clone();
         element =
             element.capture_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                if this.keys_go_to_a_frame(window, cx) {
+                    return;
+                }
                 mark_key(this, event);
                 let inside = !this.holds_the_keyboard(own_path.as_ref(), own_focus, window);
                 cx.emit(wire::Event::KeyDown {
@@ -293,7 +299,10 @@ fn apply_keyboard<E: StatefulInteractiveElement>(
     }
     if let Some(handler) = interactivity.on_key_up {
         let holds = holds.clone();
-        element = element.on_key_up(cx.listener(move |this, event: &KeyUpEvent, _, cx| {
+        element = element.on_key_up(cx.listener(move |this, event: &KeyUpEvent, window, cx| {
+            if this.keys_go_to_a_frame(window, cx) {
+                return;
+            }
             if let Some(path) = &holds {
                 this.came_up(path, &event.keystroke.key);
             }
@@ -308,23 +317,30 @@ fn apply_keyboard<E: StatefulInteractiveElement>(
         }));
     }
     if let Some(handler) = interactivity.capture_key_up {
-        element = element.capture_key_up(cx.listener(move |this, event: &KeyUpEvent, _, cx| {
-            if let Some(path) = &holds {
-                this.came_up(path, &event.keystroke.key);
-            }
-            cx.emit(wire::Event::KeyUp {
-                handler,
-                phase: wire::DispatchPhase::Capture,
-                event: wire::interactivity::KeyUp {
-                    at_micros: taken_now(),
-                    ..event.to_wire()
-                },
-            });
-        }));
+        element =
+            element.capture_key_up(cx.listener(move |this, event: &KeyUpEvent, window, cx| {
+                if this.keys_go_to_a_frame(window, cx) {
+                    return;
+                }
+                if let Some(path) = &holds {
+                    this.came_up(path, &event.keystroke.key);
+                }
+                cx.emit(wire::Event::KeyUp {
+                    handler,
+                    phase: wire::DispatchPhase::Capture,
+                    event: wire::interactivity::KeyUp {
+                        at_micros: taken_now(),
+                        ..event.to_wire()
+                    },
+                });
+            }));
     }
     if let Some(handler) = interactivity.on_modifiers_changed {
         element = element.on_modifiers_changed(cx.listener(
-            move |_, event: &ModifiersChangedEvent, _, cx| {
+            move |this, event: &ModifiersChangedEvent, window, cx| {
+                if this.keys_go_to_a_frame(window, cx) {
+                    return;
+                }
                 cx.emit(wire::Event::ModifiersChanged {
                     handler,
                     event: wire::interactivity::ModifiersChanged {
@@ -345,6 +361,9 @@ fn apply_keyboard<E: StatefulInteractiveElement>(
     if consumes_any {
         element =
             element.on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                if this.keys_go_to_a_frame(window, cx) {
+                    return;
+                }
                 let takes_as_its_own = takes(&own_keys, &event.keystroke)
                     && this.holds_the_keyboard(own_path.as_ref(), own_focus, window);
                 let stops = takes(&keys, &event.keystroke) || takes_as_its_own;
@@ -441,6 +460,9 @@ impl ViewTree {
     }
 
     fn consumed_key(&mut self, keystroke: &Keystroke, window: &mut Window, cx: &mut Context<Self>) {
+        if self.keys_go_to_a_frame(window, cx) {
+            return;
+        }
         let taker = (self.owned.values().flat_map(|owned| &owned.consumers))
             .filter(|consumer| {
                 let takes_within =
@@ -570,7 +592,7 @@ impl ViewTree {
     /// key-up handlers the node has in the tree now (a listener the view
     /// dropped and set again has a new route), capture first as gpui calls
     /// them. A node no longer in the tree hears nothing.
-    fn lift(&mut self, path: Option<&AuthoredPath>, cx: &mut Context<Self>) {
+    pub(super) fn lift(&mut self, path: Option<&AuthoredPath>, cx: &mut Context<Self>) {
         for key_up in self.release_keys_held_at(path) {
             cx.emit(key_up);
         }
