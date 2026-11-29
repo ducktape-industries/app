@@ -275,6 +275,7 @@ mod consumed_keys;
 mod dialog_focus;
 mod edit_menu;
 mod element_cost;
+mod embedded;
 #[cfg(target_os = "linux")]
 mod faces;
 mod file_drop;

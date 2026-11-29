@@ -1,4 +1,5 @@
-//! The host-owned artifact launcher and its honest filename/source label.
+//! The host-owned launchers: an artifact's and a link's that no view opens in a frame, each
+//! with its honest name/source label.
 
 use super::*;
 
@@ -30,6 +31,38 @@ fn label(link: &str) -> (String, String) {
     (title.into(), format!("Artifact · {}", link.program))
 }
 
+fn link_label(link: &str) -> (String, String) {
+    let address = link.split(['?', '#']).next().unwrap_or(link);
+    let address = address.trim_end_matches('/');
+    if let Ok(parsed) = ducklink::Link::parse(address) {
+        let name = parsed
+            .tail
+            .last()
+            .cloned()
+            .unwrap_or(parsed.program.clone());
+        return (name, parsed.program);
+    }
+    let bare = address.split_once("://").map_or(address, |(_, rest)| rest);
+    let host = bare.split('/').next().unwrap_or(bare);
+    let name = bare.rsplit('/').next().filter(|name| !name.is_empty());
+    (name.unwrap_or(host).to_owned(), host.to_owned())
+}
+
+pub(in crate::render) fn link_card(
+    id: &wire::ElementIdWire,
+    link: &str,
+    author: Option<String>,
+    cx: &mut Context<ViewTree>,
+) -> AnyElement {
+    let (title, source) = link_label(link);
+    let opened = link.to_owned();
+    let card = launcher(id, title, source, "icons/link.svg", author, cx);
+    let card = card.on_click(
+        cx.listener(move |_, _: &gpui_kit::ClickEvent, _, cx| cx.emit(Opened(opened.clone()))),
+    );
+    crate::a11y::keyboard(card, crate::a11y::ink(cx)).into_any_element()
+}
+
 pub(super) fn artifact_card(
     id: &wire::ElementIdWire,
     link: &str,
@@ -37,6 +70,35 @@ pub(super) fn artifact_card(
     cx: &mut Context<ViewTree>,
 ) -> AnyElement {
     let (title, source) = label(link);
+    let opened = link.to_owned();
+    let card = launcher(id, title, source, "icons/file.svg", author, cx);
+    let card = card.on_click(cx.listener(move |_, _: &gpui_kit::ClickEvent, _, cx| {
+        let shown = shown_in_its_sheet(
+            &opened,
+            crate::contract::os().artifacts(),
+            crate::runtime::artifact::serves,
+        );
+        if shown {
+            return;
+        }
+        let opens_in_its_window =
+            crate::runtime::artifact::serves(&opened) && opens_in_a_window(&opened);
+        match opens_in_its_window {
+            true => cx.emit(OpenArtifact(opened.clone())),
+            false => cx.emit(Opened(opened.clone())),
+        }
+    }));
+    crate::a11y::keyboard(card, crate::a11y::ink(cx)).into_any_element()
+}
+
+fn launcher(
+    id: &wire::ElementIdWire,
+    title: String,
+    source: String,
+    icon_path: &'static str,
+    author: Option<String>,
+    cx: &mut Context<ViewTree>,
+) -> gpui_kit::Stateful<Div> {
     let palette = crate::theme::palette(cx);
     let surface = crate::theme::hsla(palette.surface);
     let raised = crate::theme::hsla(palette.surface_raised);
@@ -59,7 +121,6 @@ pub(super) fn artifact_card(
     } else {
         design::height::ICON
     };
-    let opened = link.to_owned();
     let card = div()
         .id(native_id(id))
         .control(gpui_kit::Role::Button, format!("Open {title}, {source}"));
@@ -67,8 +128,7 @@ pub(super) fn artifact_card(
         Some(author) => card.accessibility_id(author),
         None => card,
     };
-    let card = card
-        .max_w_full()
+    card.max_w_full()
         .min_w_0()
         .flex()
         .items_center()
@@ -94,7 +154,7 @@ pub(super) fn artifact_card(
                 .rounded(px(design::radius::CARD as f32))
                 .child(
                     gpui_kit::component::Icon::default()
-                        .path("icons/file.svg")
+                        .path(icon_path)
                         .size(px(icon as f32))
                         .text_color(muted),
                 ),
@@ -119,24 +179,7 @@ pub(super) fn artifact_card(
                         .text_color(muted)
                         .child(source),
                 ),
-        );
-    let card = card.on_click(cx.listener(move |_, _: &gpui_kit::ClickEvent, _, cx| {
-        let shown = shown_in_its_sheet(
-            &opened,
-            crate::contract::os().artifacts(),
-            crate::runtime::artifact::serves,
-        );
-        if shown {
-            return;
-        }
-        let opens_in_its_window =
-            crate::runtime::artifact::serves(&opened) && opens_in_a_window(&opened);
-        match opens_in_its_window {
-            true => cx.emit(OpenArtifact(opened.clone())),
-            false => cx.emit(Opened(opened.clone())),
-        }
-    }));
-    crate::a11y::keyboard(card, crate::a11y::ink(cx)).into_any_element()
+        )
 }
 
 #[cfg(feature = "web")]

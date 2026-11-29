@@ -46,6 +46,8 @@ pub mod deferred;
 mod floating;
 pub use floating::{Seated, seated};
 mod drawn;
+mod embedded;
+pub use embedded::FramePlaced;
 mod frame;
 pub(crate) mod gpui_of;
 pub use drawn::DrawnStyles;
@@ -90,6 +92,7 @@ use accessibility::accessible;
 pub use accessibility::{Accessible, announce};
 use canvas::{canvas_svg, native_canvas_commands, paint_canvas_commands};
 pub use commands::dialog_entry;
+pub(crate) use commands::walk_authored_paths;
 use inputs::Field;
 pub use inspect::{Inspected, Listening, address};
 pub use pictures::PictureBytes;
@@ -354,6 +357,7 @@ pub struct ViewTree {
     media: av::Media,
     /// The video pieces' players (`video.rs`).
     videos: video::Videos,
+    frames: embedded::Frames,
     /// The pieces that publish or play a live track (`call.rs`), and the
     /// live session they open tracks on (none for a tree no view seats).
     calls: call::Calls,
@@ -532,6 +536,7 @@ impl ViewTree {
             webs: Default::default(),
             media: Default::default(),
             videos: Default::default(),
+            frames: Default::default(),
             calls: Default::default(),
             live: None,
             pictures: Default::default(),
@@ -724,6 +729,7 @@ impl ViewTree {
             Node::Remote { .. } => self.remote(node, cx),
             Node::Artifact { .. } => self.artifact(node, window, cx),
             Node::Video { .. } => self.video(node, cx),
+            Node::Embed { .. } => self.embedded(node, window, cx),
         };
         let element = match std::mem::replace(&mut self.pressed_at, outer_pressed_at) {
             Some(at) => accessibility::Measured { element, at }.into_any_element(),
@@ -861,6 +867,7 @@ impl Render for ViewTree {
         cx.emit(Drawn);
         self.order_base = (cx.entity_id().as_u64() & u64::from(u32::MAX)) << 32;
         self.settle(cx);
+        self.frames_drawing(cx);
         if let Some((entry, opener)) = self.opener.take() {
             commands::dialog_exit(&entry, opener, window, cx);
         }

@@ -11,12 +11,14 @@
 //! (the desktop's `shell::entities::DeskSeats` follows its desks). Each
 //! program's notifier (`runtime::notifier`) is handed the same session and
 //! has what it asks routed as a pane's.
+use super::rail::Opening;
 use super::{Account, Notifications, Rail, Session};
-use crate::runtime::{Intent, Network, Placed, Seat, Turn};
+use crate::runtime::{Intent, Network, Opener, Placed, Seat, Turn};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Context, Entity, EventEmitter, Subscription,
 };
 use std::collections::BTreeMap;
+use std::rc::Rc;
 use std::sync::Arc;
 
 struct Routed {
@@ -173,6 +175,7 @@ impl Seats {
             .copied()
             .collect();
         let mut moved = !gone.is_empty();
+        let opener = self.opener();
         for (instance, (program, window, placed)) in wanted {
             let props = &self.props;
             let network = &self.network;
@@ -182,7 +185,10 @@ impl Seats {
                 let _intents = cx.subscribe(&seat, move |this, _, turn: &Turn, cx| {
                     this.turned(program, instance, turn.0.clone(), cx)
                 });
-                seat.update(cx, |seat, cx| seat.set_props(props.clone(), cx));
+                seat.update(cx, |seat, cx| {
+                    seat.set_opener(opener.clone());
+                    seat.set_props(props.clone(), cx);
+                });
                 Routed { seat, _intents }
             });
             if let Some((window, body, in_front)) = window {
@@ -210,6 +216,24 @@ impl Seats {
         for (program, instance, intents) in hidden {
             self.turned(program, instance, intents, cx);
         }
+    }
+
+    fn opener(&self) -> Opener {
+        let (rail, session) = (self.rail.downgrade(), self.session.downgrade());
+        Rc::new(move |link: &str, cx: &App| {
+            let chain = session.upgrade()?.read(cx).get().chain.clone();
+            let web_links = crate::backend::WebLinks::SystemBrowser;
+            let opening = rail.upgrade()?.read(cx).opening(link, &chain, web_links);
+            let Opening::Seat {
+                program,
+                route,
+                notice: None,
+            } = opening
+            else {
+                return None;
+            };
+            Some((program, route))
+        })
     }
 
     fn turned(

@@ -461,6 +461,7 @@ mod artifact_page;
 mod card;
 pub use artifact_page::ArtifactPage;
 use card::artifact_card;
+pub(super) use card::link_card;
 
 fn link_line(
     id: &wire::ElementIdWire,

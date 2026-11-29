@@ -14,7 +14,7 @@ pub(super) enum ScrollRequest {
     End,
 }
 
-pub(super) fn walk_authored_paths(
+pub(crate) fn walk_authored_paths(
     node: &wire::Node,
     row: Option<usize>,
     path: &mut AuthoredPath,

@@ -1582,6 +1582,8 @@ mod animation_frame;
 #[cfg(feature = "ui")]
 mod entity;
 #[cfg(feature = "ui")]
+mod frames;
+#[cfg(feature = "ui")]
 mod notice;
 #[cfg(feature = "ui")]
 mod report;
@@ -1590,6 +1592,8 @@ mod standin;
 
 #[cfg(feature = "ui")]
 pub use entity::{Backgrounded, Placed, Seat, serve_starts};
+#[cfg(feature = "ui")]
+pub use frames::{Framed, MOST_NESTED, Opener};
 
 /// What a Back the shell took came to at the seat in front
 /// ([`Seat::back`]).

@@ -72,7 +72,7 @@ pub use roster::{
 };
 pub use seat::{Back, Failure};
 #[cfg(feature = "ui")]
-pub use seat::{Backgrounded, Placed, Seat, serve_starts};
+pub use seat::{Backgrounded, Framed, MOST_NESTED, Opener, Placed, Seat, serve_starts};
 
 pub(crate) use owners::owners as memory_owners;
 use roster::{Connection, code_digest, connection, networks, rail_moved};

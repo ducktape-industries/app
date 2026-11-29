@@ -145,6 +145,7 @@ pub struct Seat {
     _tree_opened: Option<Subscription>,
     _tree_artifact: Option<Subscription>,
     _tree_drops: Option<Subscription>,
+    _tree_framed: Option<Subscription>,
     /// A tick the tree has not drawn yet: turns wait for that draw.
     holding: bool,
     /// A turn asked for while holding or while a tick is in flight; it runs
@@ -182,6 +183,10 @@ pub struct Seat {
     animation_frame: super::animation_frame::AnimationFrameClock,
     /// Theme; Session and Account land as props through `Seats`.
     _observers: Vec<Subscription>,
+    pub(super) frames: super::frames::Frames,
+    opener: Option<super::frames::Opener>,
+    depth: u32,
+    pub(super) in_frame: Option<bool>,
     #[cfg(any(test, feature = "test-support"))]
     pub(super) turns: u64,
 }
@@ -281,6 +286,7 @@ impl Seat {
             _tree_opened: None,
             _tree_artifact: None,
             _tree_drops: None,
+            _tree_framed: None,
             holding: false,
             owed: false,
             in_flight: None,
@@ -302,6 +308,10 @@ impl Seat {
             busy: None,
             animation_frame: Default::default(),
             _observers: vec![theme, phase],
+            frames: Default::default(),
+            opener: None,
+            depth: 0,
+            in_frame: None,
             #[cfg(any(test, feature = "test-support"))]
             turns: 0,
         }
@@ -460,12 +470,66 @@ impl Seat {
             self.window = Some(window);
             self.body = body;
             self.in_front = in_front;
+            let in_sight = self.in_frame != Some(false);
+            self.frames.place_all(window, in_front, in_sight, cx);
             self.wake(cx);
         }
     }
 
     fn on_screen(&self, cx: &App) -> bool {
-        self.in_front && !backgrounded(cx)
+        let shows_in_its_frame = self.in_frame != Some(false);
+        self.in_front && shows_in_its_frame && !backgrounded(cx)
+    }
+
+    pub fn set_opener(&mut self, opener: super::frames::Opener) {
+        self.opener = Some(opener);
+    }
+
+    pub(super) fn sit_in_a_frame(&mut self, opener: Option<super::frames::Opener>, depth: u32) {
+        self.opener = opener;
+        self.depth = depth;
+        self.in_frame = Some(false);
+    }
+
+    pub(super) fn show_in_its_frame(&mut self, shows: bool, cx: &mut Context<Self>) {
+        if self.in_frame == Some(shows) {
+            return;
+        }
+        self.in_frame = Some(shows);
+        self.tell_the_view_whether_it_is_on_screen(cx);
+        if let Some(window) = self.window {
+            self.frames.place_all(window, self.in_front, shows, cx);
+        }
+        if shows {
+            self.wake(cx);
+        }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn frames_shown(
+        &self,
+    ) -> std::collections::HashMap<crate::runtime::AuthoredPath, super::frames::Framed> {
+        self.frames.shown()
+    }
+
+    pub(super) fn reconcile_frames(
+        &mut self,
+        wanted: Vec<(crate::runtime::AuthoredPath, String)>,
+        cx: &mut Context<Self>,
+    ) {
+        let parent = super::frames::Parent {
+            network: self.network.clone(),
+            opener: self.opener.clone(),
+            depth: self.depth,
+            props: self.props.clone(),
+            keys_free: self.keys_free,
+        };
+        let Some(shown) = self.frames.reconcile(wanted, &parent, cx) else {
+            return;
+        };
+        if let Some(tree) = &self.tree {
+            tree.update(cx, |tree, cx| tree.set_frames(shown, cx));
+        }
     }
 
     fn tell_the_view_whether_it_is_on_screen(&self, cx: &App) {
@@ -509,6 +573,7 @@ impl Seat {
     /// notify.
     pub fn set_keys_free(&mut self, keys_free: bool, cx: &mut Context<Self>) {
         self.keys_free = keys_free;
+        self.frames.set_keys_free(keys_free, cx);
         if let Some(tree) = &self.tree {
             tree.update(cx, |tree, _| tree.set_keys_grant(keys_free));
         }
@@ -564,6 +629,7 @@ impl Seat {
             self._landing = None;
             self.owed = true;
         }
+        self.frames.set_props(&props, cx);
         self.props = Some(props);
         self.wake(cx);
     }
@@ -635,6 +701,12 @@ impl Seat {
     /// no call into a view is begun there (SPEC §4.3).
     #[must_use]
     pub fn hide(&mut self, cx: &mut App) -> Vec<Intent> {
+        let mut intents = self.frames.hide_all(cx);
+        intents.extend(self.hide_view(cx));
+        intents
+    }
+
+    fn hide_view(&mut self, cx: &mut App) -> Vec<Intent> {
         let released = self
             .tree
             .as_ref()
@@ -730,8 +802,13 @@ impl Seat {
         }
         // a swap that runs owns the drawn view until it is done; it wakes
         // the seat then
-        if self.holding || self.in_flight.is_some() || lock(&self.mounted).owned || backgrounded(cx)
-        {
+        let out_of_sight_in_its_frame = self.in_frame == Some(false);
+        let waits = self.holding
+            || self.in_flight.is_some()
+            || lock(&self.mounted).owned
+            || backgrounded(cx)
+            || out_of_sight_in_its_frame;
+        if waits {
             self.owed = true;
             return;
         }
@@ -1120,6 +1197,7 @@ impl Seat {
         if let Some((root, pictures, rev, touched)) = fresh {
             let _replacing = crate::perf::time(key, "replace");
             self.revision = rev;
+            let framed = super::frames::wanted(&root.root);
             match (&self.tree, adopt) {
                 // the tree's own notify dirties its window; nothing the
                 // pane reads off the seat moved
@@ -1140,6 +1218,7 @@ impl Seat {
                     cx.notify();
                 }
             }
+            self.reconcile_frames(framed, cx);
             if first_tree && crate::perf::on() {
                 // a fresh view's first tree: from this turn's start, the
                 // first to find it seated, to its tree mounted
@@ -1370,6 +1449,18 @@ impl Seat {
                 )]))
             },
         ));
+        self._tree_framed = Some(cx.subscribe(
+            &tree,
+            |this, _, placed: &crate::render::FramePlaced, cx| {
+                let Some(window) = this.window else {
+                    return;
+                };
+                let (in_front, in_sight) = (this.in_front, this.in_frame != Some(false));
+                this.frames.place(placed, window, in_front, in_sight, cx);
+            },
+        ));
+        let shown = self.frames.shown();
+        tree.update(cx, |tree, cx| tree.set_frames(shown, cx));
         self._tree_artifact = Some(cx.subscribe(
             &tree,
             |_, _, artifact: &crate::render::web::OpenArtifact, cx| {
