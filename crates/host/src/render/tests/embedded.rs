@@ -387,3 +387,36 @@ fn a_card_frame_is_never_placed_and_a_press_in_a_seated_frame_takes_the_keys(
         "a press inside the frame moves the keys into it"
     );
 }
+
+#[gpui_kit::test]
+fn a_frame_narrower_than_its_view_lays_the_view_out_at_its_minimum(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    crate::runtime::seat_for_test("frames-render-wide", 560);
+    let framed = framing(div().w_full().max_h(px(120.)));
+    let window = cx.open_window(size(px(300.), px(400.)), |_, _| ViewTree::new(framed));
+    let tree = window.root(cx).unwrap();
+    let seat = cx.new(|cx| crate::runtime::Seat::new("frames-render-wide", 1 << 44, cx));
+    cx.update_window(window.into(), |_, window, cx| {
+        let handle = window.window_handle();
+        seat.update(cx, |seat, cx| {
+            seat.place(handle, Some((300., 120.)), true, cx)
+        })
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(seat.read_with(cx, |seat, _| seat.min_width()), 560.);
+    let (placed, _told) = told(&tree, cx);
+    tree.update(cx, |tree, cx| {
+        tree.set_frames(HashMap::from([(path(), Framed::Seated(seat))]), cx)
+    });
+    cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        placed.borrow().last().map(|placed| placed.body),
+        Some((560., 120.)),
+        "a frame never tells its view a body narrower than the view's minimum"
+    );
+}

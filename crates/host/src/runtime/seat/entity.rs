@@ -520,6 +520,7 @@ impl Seat {
         let parent = super::frames::Parent {
             network: self.network.clone(),
             opener: self.opener.clone(),
+            program: self.program(),
             depth: self.depth,
             props: self.props.clone(),
             keys_free: self.keys_free,

@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use view_wire as wire;
 
-pub const MOST_NESTED: u32 = 8;
+pub const MOST_NESTED: u32 = 1;
 
 const FIRST_FRAME_INSTANCE: u64 = 1 << 48;
 
@@ -24,6 +24,7 @@ pub enum Framed {
 pub(super) struct Parent {
     pub(super) network: Arc<Network>,
     pub(super) opener: Option<Opener>,
+    pub(super) program: &'static str,
     pub(super) depth: u32,
     pub(super) props: Option<Vec<u8>>,
     pub(super) keys_free: bool,
@@ -197,7 +198,9 @@ fn opening(link: &str, parent: &Parent, cx: &App) -> Option<(&'static str, Optio
     if nested_as_deep_as_frames_go {
         return None;
     }
-    parent.opener.as_ref()?(link, cx)
+    let (program, route) = parent.opener.as_ref()?(link, cx)?;
+    let same_kind_as_its_parent = program == parent.program;
+    (!same_kind_as_its_parent).then_some((program, route))
 }
 
 fn seat(

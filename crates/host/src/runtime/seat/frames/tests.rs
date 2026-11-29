@@ -133,60 +133,29 @@ fn a_link_no_view_opens_and_a_frame_past_the_deepest_are_cards(cx: &mut TestAppC
     );
 }
 
-struct Blank;
-
-impl Render for Blank {
-    fn render(
-        &mut self,
-        _: &mut gpui_kit::Window,
-        _: &mut gpui_kit::Context<Self>,
-    ) -> impl IntoElement {
-        div()
-    }
-}
-
 #[gpui_kit::test]
-fn a_frame_inside_a_frame_out_of_sight_is_out_of_sight_with_it(cx: &mut TestAppContext) {
+fn a_link_the_parents_own_program_opens_is_a_card(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
-    let window: gpui_kit::AnyWindowHandle = cx
-        .open_window(size(px(400.), px(300.)), |_, _| Blank)
-        .into();
-    let top = cx.new(|cx| Seat::new("frames-nest-top", instance(), cx));
-    top.update(cx, |seat, cx| {
-        seat.set_opener(opener());
-        seat.place(window, Some((400., 300.)), true, cx);
-    });
-    reconcile(&top, &[("a", "test:frames-nest-middle")], cx);
-    let middle = seated(&shown(&top, cx), &at("a"));
-    middle.update(cx, |seat, cx| {
-        seat.reconcile_frames(vec![(at("b"), "test:frames-nest-leaf".into())], cx)
-    });
-    let leaf = seated(&shown(&middle, cx), &at("b"));
-    let place = |seat: &Entity<Seat>, key: &str, visible: bool, cx: &mut TestAppContext| {
-        let placed = crate::render::FramePlaced {
-            path: at(key),
-            body: (400., 120.),
-            visible,
-        };
-        seat.update(cx, |seat, cx| {
-            let in_sight = seat.in_frame != Some(false);
-            seat.frames.place(&placed, window, true, in_sight, cx)
-        });
-    };
-    let in_frame =
-        |seat: &Entity<Seat>, cx: &TestAppContext| seat.read_with(cx, |seat, _| seat.in_frame);
-    place(&top, "a", true, cx);
-    place(&middle, "b", true, cx);
-    assert_eq!(in_frame(&leaf, cx), Some(true));
-    place(&top, "a", false, cx);
-    assert_eq!(in_frame(&middle, cx), Some(false));
-    assert_eq!(
-        in_frame(&leaf, cx),
-        Some(false),
-        "a frame inside a frame out of sight is out of sight"
+    let chat = cx.new(|cx| Seat::new("frames-chat", instance(), cx));
+    chat.update(cx, |seat, _| seat.set_opener(opener()));
+    reconcile(
+        &chat,
+        &[
+            ("a", "test:frames-chat/thread-7"),
+            ("b", "test:frames-page"),
+        ],
+        cx,
     );
-    place(&top, "a", true, cx);
-    assert_eq!(in_frame(&leaf, cx), Some(true), "and back in sight with it");
+    let shown = shown(&chat, cx);
+    assert_eq!(
+        shown.get(&at("a")),
+        Some(&Framed::Card("test:frames-chat/thread-7".into())),
+        "a chat link inside chat is a card"
+    );
+    assert!(
+        matches!(shown.get(&at("b")), Some(Framed::Seated(_))),
+        "a link another program opens is framed"
+    );
 }
 
 struct Root {
