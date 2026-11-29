@@ -5,7 +5,7 @@
 use serde_json::{Value, json};
 use view_wire::methods::ModelTo;
 
-use crate::halo::MODEL;
+use crate::halo::{MODEL, model_node};
 use crate::sign_in::{self, Failed, Keyed, Made};
 use crate::{Node, ask, hex, sent};
 
@@ -82,9 +82,13 @@ async fn add_model(
     sent(node, MODEL, add).await
 }
 
-async fn on_this_node(node: &Node<'_>, provider: String, name: String) -> Result<ModelTo, String> {
-    let key = sign_in::here(node.client).await.map_err(said)?;
-    let key = key.ok_or("this node does not say its key, so no account can be sealed for it")?;
+async fn held_by(
+    node: &Node<'_>,
+    owner: u64,
+    provider: String,
+    name: String,
+) -> Result<ModelTo, String> {
+    let key = model_node(node, owner).await?;
     Ok(ModelTo {
         provider,
         name,
@@ -94,11 +98,12 @@ async fn on_this_node(node: &Node<'_>, provider: String, name: String) -> Result
 
 pub async fn signed_in(
     node: &Node<'_>,
+    owner: u64,
     login: &str,
     pasted: &str,
     (provider, name): (String, String),
 ) -> Result<(), String> {
-    let to = on_this_node(node, provider.clone(), name.clone()).await?;
+    let to = held_by(node, owner, provider.clone(), name.clone()).await?;
     let made = sign_in::finish(node.client, login, pasted, to)
         .await
         .map_err(said)?;
@@ -107,10 +112,11 @@ pub async fn signed_in(
 
 pub async fn keyed(
     node: &Node<'_>,
+    owner: u64,
     keyed: Keyed,
     (provider, name): (String, String),
 ) -> Result<(), String> {
-    let to = on_this_node(node, provider.clone(), name.clone()).await?;
+    let to = held_by(node, owner, provider.clone(), name.clone()).await?;
     let made = sign_in::key(keyed, to).map_err(said)?;
     add_model(node, (&provider, &name), made).await
 }

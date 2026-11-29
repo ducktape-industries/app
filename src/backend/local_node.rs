@@ -430,7 +430,7 @@ mod tests {
             key: String::new(),
         };
         let to = ("anthropic".to_owned(), NETWORK.to_owned());
-        founding::keyed(&node, keyed, to).await?;
+        founding::keyed(&node, account, keyed, to).await?;
         let (accounts, _) = founding::model_accounts(&node, None).await?;
         let added = (accounts.iter())
             .any(|account| account.provider == "anthropic" && account.name == NETWORK);

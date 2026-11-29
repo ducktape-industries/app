@@ -392,18 +392,6 @@ pub fn key(keyed: Keyed, to: ModelTo) -> Result<Made, Failed> {
     sealed(to.node, account, kind)
 }
 
-pub async fn here(client: &RpcClient) -> Result<Option<Vec<u8>>, Failed> {
-    let ask = noded_client::wire::storage::Ask {
-        namespace_after: None,
-        namespace_limit: 0,
-    };
-    match client.storage(&ask).await {
-        Ok(page) => Ok(Some(page.node_key)),
-        Err(noded_client::Error::Failed { status: 404, .. }) => Ok(None),
-        Err(error) => Err(Failed::Unreached(error.to_string())),
-    }
-}
-
 fn plain(account: &Account) -> Result<Vec<u8>, Failed> {
     let json = serde_json::to_vec(account).map_err(|error| Failed::Asked(error.to_string()))?;
     Ok(abi::encode(&(PROGRAM.to_owned(), json)))

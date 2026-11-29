@@ -1222,6 +1222,13 @@ impl Founding {
         (account.client(), account.network().to_owned())
     }
 
+    fn owner(&self, cx: &Context<Self>) -> Option<u64> {
+        match self.account.read(cx).get().account {
+            Some(Some((number, _))) => Some(number),
+            _ => None,
+        }
+    }
+
     fn list(&mut self, after: Option<Value>, cx: &mut Context<Self>) {
         self.begin(cx);
         let (client, network) = self.reached(cx);
@@ -1330,6 +1337,9 @@ impl Founding {
         if pasted.is_empty() {
             return self.fail("Paste the code, or the address the browser ended on.", cx);
         }
+        let Some(owner) = self.owner(cx) else {
+            return self.fail("Your account is not made yet.", cx);
+        };
         let (client, network) = self.reached(cx);
         let Login {
             id, provider, name, ..
@@ -1337,7 +1347,7 @@ impl Founding {
         let to = (provider, name);
         let job = async move {
             let seat = Seat::new(client, network)?;
-            founding::signed_in(&seat.node(), &id, &pasted, to).await
+            founding::signed_in(&seat.node(), owner, &id, &pasted, to).await
         };
         self.changed(job, cx);
     }
@@ -1369,6 +1379,9 @@ impl Founding {
         if keyless & needs_key {
             return self.fail("Paste the API key.", cx);
         }
+        let Some(owner) = self.owner(cx) else {
+            return self.fail("Your account is not made yet.", cx);
+        };
         let (client, network) = self.reached(cx);
         let keyed = Keyed {
             wire: api.wire(),
@@ -1378,7 +1391,7 @@ impl Founding {
         let to = (api.service().to_owned(), name);
         let job = async move {
             let seat = Seat::new(client, network)?;
-            founding::keyed(&seat.node(), keyed, to).await
+            founding::keyed(&seat.node(), owner, keyed, to).await
         };
         self.changed(job, cx);
     }
