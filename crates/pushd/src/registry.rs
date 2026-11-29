@@ -3,9 +3,8 @@
 //!
 //! A phone sends a [`Registration`] (`ducktape_host::push`: the shape, the
 //! namespace, the preimage) to `POST /v1/devices`. It is taken when:
-//! - its kind is `voip`, `apns` or `activity-start` (each with an APNs
-//!   `env`, its token hex; the last a Live Activity's push to start, whose
-//!   updates go on a broadcast channel), `fcm` (no env) or `web` (no env; its token a
+//! - its kind is `voip` or `apns` (each with an APNs `env`, its token hex),
+//!   `fcm` (no env) or `web` (no env; its token a
 //!   browser's push subscription, `web_push.rs`, an https endpoint on a
 //!   named host);
 //! - its `at` is within [`AT_WINDOW_MS`] of now AND newer than the `at`
@@ -278,24 +277,23 @@ pub fn reader_key(seed: &str) -> Result<ed25519::PrivateKey, Refused> {
 /// Whether a token of `kind` and `env` is one pushd takes.
 fn taken(kind: &str, env: &str) -> Result<(), Refused> {
     match (kind, env) {
-        ("voip" | "apns" | "activity-start", "production" | "sandbox") | ("fcm" | "web", "") => {
-            Ok(())
-        }
-        ("voip" | "apns" | "activity-start", _) => {
-            Err(bad("an APNs token's env is production or sandbox"))
-        }
+        ("voip" | "apns", "production" | "sandbox") | ("fcm" | "web", "") => Ok(()),
+        ("voip" | "apns", _) => Err(bad("an APNs token's env is production or sandbox")),
         ("fcm" | "web", _) => Err(bad("an fcm or web token has no env")),
-        _ => Err(bad(
-            "a token's kind is voip, apns, activity-start, fcm or web",
-        )),
+        _ => Err(bad("a token's kind is voip, apns, fcm or web")),
     }
 }
 
-/// The rows a devices file holds, but those of a kind pushd no longer takes.
-fn rows_of(bytes: &[u8]) -> serde_json::Result<Vec<Row>> {
-    let mut rows: Vec<Row> = serde_json::from_slice(bytes)?;
-    rows.retain(|row| taken(&row.kind, &row.env).is_ok());
-    Ok(rows)
+/// The rows a devices file holds; one of a kind pushd doesn't take refuses the file.
+fn rows_of(bytes: &[u8]) -> Result<Vec<Row>, String> {
+    let rows: Vec<Row> = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
+    match (rows.iter()).find(|row| taken(&row.kind, &row.env).is_err()) {
+        Some(row) => Err(format!(
+            "a row of kind {:?} (env {:?}), which pushd doesn't take",
+            row.kind, row.env
+        )),
+        None => Ok(rows),
+    }
 }
 
 /// `registration` checked for what needs no node: its fields, its time
@@ -775,7 +773,7 @@ mod tests {
     use commonware_cryptography::Signer as _;
 
     #[test]
-    fn a_row_of_a_kind_no_longer_taken_is_dropped_as_the_file_is_read() {
+    fn a_row_of_a_kind_pushd_does_not_take_refuses_the_file() {
         let folder = tempfile::tempdir().unwrap();
         let file = folder.path().join("devices.json");
         let row = |kind: &str, account: u64| Row {
@@ -787,11 +785,10 @@ mod tests {
             at: 1,
             reader: "seed".into(),
         };
-        let rows = [row("activity", 7), row("apns", 8)];
+        let rows = [row("activity-start", 7), row("apns", 8)];
         std::fs::write(&file, serde_json::to_vec(&rows).unwrap()).unwrap();
-        let devices = Devices::load(&file).unwrap();
-        assert_eq!(devices.accounts(), [(8, "ab".to_owned())]);
-        assert_eq!(devices.reader(7), None);
+        let refused = Devices::load(&file).err().unwrap_or_default();
+        assert!(refused.contains("\"activity-start\""), "{refused}");
     }
 
     fn key() -> ed25519::PrivateKey {

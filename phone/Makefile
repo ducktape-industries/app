@@ -76,10 +76,7 @@ ios-sim:
 
 ios-check:
 	cd $(ROOT)/phone/ios && xcrun --sdk iphonesimulator swiftc -typecheck -swift-version 5 -target arm64-apple-ios15.0-simulator \
-		-import-objc-header Phone.h App.swift Artifact.swift InlinePages.swift DeviceKeyStore.swift DeskActivity/DeskAttributes.swift \
-		DeskActivity/AnswerAsk.swift
-	cd $(ROOT)/phone/ios && xcrun --sdk iphonesimulator swiftc -typecheck -swift-version 5 -target arm64-apple-ios16.2-simulator \
-		-parse-as-library DeskActivity/*.swift
+		-import-objc-header Phone.h App.swift Artifact.swift InlinePages.swift DeviceKeyStore.swift
 	cd $(ROOT)/phone/ios && xcrun --sdk iphonesimulator swiftc -typecheck -swift-version 5 -target arm64-apple-ios15.0-simulator \
 		-parse-as-library AskContent/*.swift
 	cd $(ROOT)/phone/ios && xcrun --sdk iphonesimulator swiftc -typecheck -swift-version 5 -target arm64-apple-ios17.0-simulator \

@@ -1,5 +1,4 @@
 import AVFoundation
-import ActivityKit
 import CallKit
 import CryptoKit
 import Foundation
@@ -161,7 +160,7 @@ final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNo
   private var answered: (id: UUID, end: String)?
   /// The debug entry's taps (`test`), made with the provider.
   private lazy var calls = CXCallController()
-  /// Answers taken in the background from a notice's action or a Live Activity's button, by the tag of the notice
+  /// Answers taken in the background from a notice's action, by the tag of the notice
   /// they answer: each holds the app awake until that notice is withdrawn (the ask closed) or iOS ends the time.
   private static var answering: [String: [UIBackgroundTaskIdentifier]] = [:]
 
@@ -194,10 +193,6 @@ final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNo
     UNUserNotificationCenter.current().setNotificationCategories([
       UNNotificationCategory(identifier: Ring.attention, actions: [], intentIdentifiers: [], options: [])
     ])
-    WaitingOnYou.follow()
-    if #available(iOS 17.0, *) {
-      AnswerAsk.answer = { notice, tag, key in Ring.answer(notice, tag: tag, key: key, typed: "") }
-    }
     if let mode = ProcessInfo.processInfo.environment["DUCKTAPE_RING_TEST"] { test(mode) }
     delivered()
   }
@@ -834,27 +829,5 @@ public func ducktapePhonePreview(_ paths: UnsafePointer<CChar>, _ selected: UInt
       return
     }
     Files.shared.preview(paths: paths, selected: Int(selected), ticket: ticket)
-  }
-}
-
-/// The device's push to start the Live Activity of what waits on you (`DeskActivity`), for every network, to Rust for
-/// the device registry. pushd starts it on the account's broadcast channel and updates and ends it there, so nothing
-/// of a started one comes back here. Before iOS 18 a pushed start subscribes to no channel: that iOS leaves (an empty
-/// token), since nothing could end what pushd started.
-enum WaitingOnYou {
-  static func follow() {
-    guard #available(iOS 18.0, *) else {
-      ducktape_phone_push_token("activity-start", "")
-      return
-    }
-    Task { @MainActor in
-      for await token in Activity<DeskAttributes>.pushToStartTokenUpdates {
-        ducktape_phone_push_token("activity-start", hex(token))
-      }
-    }
-  }
-
-  private static func hex(_ token: Data) -> String {
-    token.map { String(format: "%02x", $0) }.joined()
   }
 }

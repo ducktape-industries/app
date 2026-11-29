@@ -33,23 +33,7 @@
 //! A notice that needs the person (`attention`) carries `attention` and its
 //! `answers` too, and to an iPhone goes Time Sensitive (`interruption-level`)
 //! in the `attention` category, whose content extension (`AskContent`) makes
-//! the answers its actions. While any such notice stands, the account has one
-//! Live Activity ([`WaitingOnYou`], the app's `DeskActivity`): started by a
-//! push to each `activity-start` token with the first the phones take (a
-//! start alerts, so one a desk takes starts none), its attributes the
-//! network's name and chain, on the account's APNs broadcast channel for that
-//! token's env (`input-push-channel`); updated on the channel as one comes or
-//! goes (how many, and the oldest's title, body, link, program, tag and picks:
-//! its answers that take no words, the activity's buttons), ended there as the
-//! last goes, wherever the notice itself went. The phone sends pushd nothing
-//! of a started activity, so one whose app iOS never woke ends all the same.
-//! A channel is made once per env (APNs keeps its most recent message for a
-//! phone that is away) and kept with what the phones show; a start with no
-//! channel is not sent, since nothing could end it. A channel APNs refuses as
-//! unknown (`ChannelNotRegistered`, `BadChannelId`) is forgotten, so the next
-//! start makes another. With no channel kept, no activity counts as started
-//! (one kept from before the channels, or whose start found no channel): the
-//! next notice the phones take starts one.
+//! the answers its actions.
 //!
 //! A browser's subscription (`web`, [`WebPush`]) takes each notice and call as one Web Push
 //! sealed to it, `{kind, tag, group, title, body, link}`: `tag` the page's own banner's
@@ -64,7 +48,7 @@ use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use ducktape_host::contract::Banners;
-use ducktape_host::runtime::notify::{Click, Notice, NoticeAnswer, NoticeKind, SOUND};
+use ducktape_host::runtime::notify::{Click, Notice, NoticeKind, SOUND};
 use ring::signature::{self, EcdsaKeyPair, RsaKeyPair};
 
 use crate::Log;
@@ -108,13 +92,11 @@ pub struct Request {
     pub device: Option<(&'static str, String)>,
 }
 
-/// What came back: the status, the body, and the `apns-channel-id` a
-/// channel APNs made is named by.
+/// What came back: the status and the body.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Answer {
     pub status: u16,
     pub body: String,
-    pub channel: Option<String>,
 }
 
 /// What sends a [`Request`]: the [`Answer`] that came back.
@@ -163,15 +145,8 @@ impl Http for Client {
                 .await
                 .map_err(|error| error.without_url().to_string())?;
             let status = answer.status().as_u16();
-            let channel = (answer.headers().get("apns-channel-id"))
-                .and_then(|value| value.to_str().ok())
-                .map(str::to_owned);
             let body = answer.text().await.unwrap_or_default();
-            Ok(Answer {
-                status,
-                body,
-                channel,
-            })
+            Ok(Answer { status, body })
         })
     }
 }
@@ -215,14 +190,6 @@ impl Apns {
             (Some(endpoint), _) => endpoint,
             (None, "sandbox") => "https://api.sandbox.push.apple.com",
             (None, _) => "https://api.push.apple.com",
-        }
-    }
-
-    fn channels_host(&self, env: &str) -> &str {
-        match (&self.endpoint, env) {
-            (Some(endpoint), _) => endpoint,
-            (None, "sandbox") => "https://api-manage-broadcast.sandbox.push.apple.com:2195",
-            (None, _) => "https://api-manage-broadcast.push.apple.com:2196",
         }
     }
 
@@ -424,99 +391,21 @@ pub struct Push {
     /// The network's desks: a focused one takes a notice before the phones.
     pub desks: Arc<Desks>,
     standing: Mutex<HashMap<String, u64>>,
-    waiting_on_you: Mutex<WaitingOnYou>,
-    channels: Mutex<HashMap<String, String>>,
     kept: Mutex<Option<PathBuf>>,
 }
 
-/// The account's standing notices that need it, in the order they came: what its Live Activity
-/// counts and shows the oldest of.
-#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
-struct WaitingOnYou {
-    notices: HashMap<String, (u64, Waiting)>,
-    came: u64,
-    #[serde(default = "standing_activity_was_started")]
-    started: bool,
-}
-
-fn standing_activity_was_started() -> bool {
-    true
-}
-
-/// One notice the Live Activity shows, as much of it as the activity draws.
-#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
-struct Waiting {
-    title: String,
-    body: String,
-    link: String,
-    program: String,
-    tag: String,
-    answers: Vec<NoticeAnswer>,
-}
-
-impl Waiting {
-    fn of(notice: &Notice) -> Self {
-        Self {
-            title: notice.title.clone(),
-            body: notice.body.clone(),
-            link: notice.link.clone(),
-            program: notice.program.clone(),
-            tag: notice.tag.clone(),
-            answers: notice.answers.clone(),
-        }
-    }
-
-    fn notice(&self) -> Notice {
-        Notice {
-            title: self.title.clone(),
-            body: self.body.clone(),
-            link: self.link.clone(),
-            program: self.program.clone(),
-            tag: self.tag.clone(),
-            answers: self.answers.clone(),
-            attention: true,
-            ..Notice::default()
-        }
-    }
-}
-
-/// What an account's phones show, kept across a restart: the standing tags and the activity's notices.
+/// What an account's phones show, kept across a restart: the standing tags.
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 struct Shown {
     standing: HashMap<String, u64>,
-    waiting_on_you: WaitingOnYou,
-    #[serde(default)]
-    channels: HashMap<String, String>,
-}
-
-impl WaitingOnYou {
-    fn count_and_oldest(&self) -> (usize, Notice) {
-        let oldest = (self.notices.values())
-            .min_by_key(|(came, _)| *came)
-            .map(|(_, waiting)| waiting.notice());
-        (self.notices.len(), oldest.unwrap_or_default())
-    }
-}
-
-/// Where the router sent a notice: one place.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Went {
-    /// A desk's connection: the one in front, or with no phone to take it, one out of focus.
-    Desk,
-    /// The account's phones and browsers.
-    Phones,
 }
 
 const ATTENTION_CATEGORY: &str = "attention";
-const LIVE_ACTIVITY_ATTRIBUTES: &str = "DeskAttributes";
 
 type ApnsSend<'a> = (&'a Apns, String, Vec<(String, String)>);
 
 const LOUD: &str = "10";
 
-/// How long APNs keeps a broadcast channel's most recent message for a phone
-/// that is away: its longest, eight hours.
-const CHANNEL_KEEPS_SECS: u64 = 8 * 60 * 60;
 const QUIET: &str = "5";
 
 impl Push {
@@ -539,8 +428,6 @@ impl Push {
             http,
             desks: Arc::default(),
             standing: Mutex::default(),
-            waiting_on_you: Mutex::default(),
-            channels: Mutex::default(),
             kept: Mutex::default(),
         }
     }
@@ -572,8 +459,6 @@ impl Push {
         standing.retain(|_, until| *until == 0 || *until > now);
         Self {
             standing: Mutex::new(standing),
-            waiting_on_you: Mutex::new(kept.waiting_on_you),
-            channels: Mutex::new(kept.channels),
             kept: Mutex::new(Some(file)),
             ..self
         }
@@ -588,13 +473,7 @@ impl Push {
             return;
         };
         let standing = self.standing().clone();
-        let waiting_on_you = self.waiting_on_you().clone();
-        let channels = self.channels().clone();
-        let kept = Shown {
-            standing,
-            waiting_on_you,
-            channels,
-        };
+        let kept = Shown { standing };
         if let Err(error) = written_whole(file, &kept) {
             tracing::warn!(target: "pushd", account = self.account, file = %file.display(), %error, "what the phones show is not kept");
         }
@@ -637,224 +516,6 @@ impl Push {
             payload["answers"] = serde_json::to_value(&notice.answers).unwrap_or_default();
         }
         payload
-    }
-
-    fn live_activity(
-        &self,
-        event: &str,
-        (count, oldest): (usize, Notice),
-        alerting: Option<&Notice>,
-        now: u64,
-    ) -> Vec<Request> {
-        let alerting = alerting.cloned().unwrap_or_else(|| oldest.clone());
-        let Some(apns) = self.apns.as_deref() else {
-            return Vec::new();
-        };
-        let tokens = match event {
-            "start" => self.tokens("activity-start"),
-            _ => Vec::new(),
-        };
-        let channels: Vec<(String, String)> = match event {
-            "start" => Vec::new(),
-            _ => self.channels().clone().into_iter().collect(),
-        };
-        if tokens.is_empty() && channels.is_empty() {
-            return Vec::new();
-        }
-        let bearer = match apns.bearer(now) {
-            Ok(bearer) => bearer,
-            Err(error) => {
-                tracing::warn!(target: "pushd", %error, "no APNs provider token");
-                return Vec::new();
-            }
-        };
-        let body = |oldest: &Notice, alert: &Notice, channel: &str| {
-            let picks: Vec<serde_json::Value> = (oldest.answers.iter())
-                .filter(|answer| !answer.typed)
-                .map(|answer| serde_json::json!({ "key": answer.key, "label": answer.label }))
-                .collect();
-            let state = serde_json::json!({
-                "count": count,
-                "title": oldest.title,
-                "body": oldest.body,
-                "link": oldest.link,
-                "program": oldest.program,
-                "tag": oldest.tag,
-                "picks": picks,
-            });
-            let mut aps = serde_json::json!({
-                "timestamp": now,
-                "event": event,
-                "content-state": state,
-            });
-            match event {
-                "start" => {
-                    aps["attributes-type"] = LIVE_ACTIVITY_ATTRIBUTES.into();
-                    aps["input-push-channel"] = channel.into();
-                    aps["attributes"] =
-                        serde_json::json!({ "network": self.log.network, "chain": self.chain });
-                    aps["alert"] = serde_json::json!({ "title": alert.title, "body": alert.body });
-                }
-                "end" => aps["dismissal-date"] = now.into(),
-                _ => {}
-            }
-            serde_json::json!({ "aps": aps })
-        };
-        let fit = |channel: &str| {
-            let oldest = fitted(&oldest, |oldest| {
-                body(oldest, oldest, channel).to_string().len()
-            });
-            let alert = fitted(&alerting, |alert| {
-                body(&oldest, alert, channel).to_string().len()
-            });
-            body(&oldest, &alert, channel)
-        };
-        let started_on = |(token, env): &(String, String)| {
-            let channel = self.channel(apns, &bearer, env)?;
-            let headers = vec![
-                ("apns-push-type", "liveactivity".into()),
-                (
-                    "apns-topic",
-                    format!("{}.push-type.liveactivity", apns.topic),
-                ),
-                ("apns-priority", LOUD.into()),
-            ];
-            let body = fit(&channel);
-            Some(apns.request(("activity-start", token, env), &bearer, headers, &body))
-        };
-        let broadcast = |(env, channel): &(String, String)| Request {
-            url: format!("{}/4/broadcasts/apps/{}", apns.host(env), apns.topic),
-            headers: vec![
-                ("authorization", format!("bearer {bearer}")),
-                ("apns-push-type", "liveactivity".into()),
-                ("apns-channel-id", channel.clone()),
-                ("apns-priority", LOUD.into()),
-                ("apns-expiration", (now + CHANNEL_KEEPS_SECS).to_string()),
-            ],
-            body: fit(channel).to_string().into_bytes(),
-            device: None,
-        };
-        (tokens.iter().filter_map(started_on))
-            .chain(channels.iter().map(broadcast))
-            .collect()
-    }
-
-    fn channel(&self, apns: &Apns, bearer: &str, env: &str) -> Option<String> {
-        if let Some(channel) = self.channels().get(env).cloned() {
-            return Some(channel);
-        }
-        let policy =
-            serde_json::json!({ "message-storage-policy": 1, "push-type": "LiveActivity" });
-        let made = self.http.send(&Request {
-            url: format!("{}/1/apps/{}/channels", apns.channels_host(env), apns.topic),
-            headers: vec![("authorization", format!("bearer {bearer}"))],
-            body: policy.to_string().into_bytes(),
-            device: None,
-        });
-        match made {
-            Ok(Answer {
-                status: 200..=299,
-                channel: Some(channel),
-                ..
-            }) => {
-                self.channels().insert(env.to_owned(), channel.clone());
-                self.keep();
-                Some(channel)
-            }
-            Ok(Answer { status, body, .. }) => {
-                tracing::warn!(target: "pushd", account = self.account, env, status, body,
-                    "no broadcast channel made: the Live Activity is not started");
-                None
-            }
-            Err(error) => {
-                tracing::warn!(target: "pushd", account = self.account, env, %error,
-                    "no broadcast channel made: the Live Activity is not started");
-                None
-            }
-        }
-    }
-
-    fn channels(&self) -> std::sync::MutexGuard<'_, HashMap<String, String>> {
-        self.channels
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
-    fn forgot_channel(&self, request: &Request, body: &str) -> bool {
-        let said: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
-        let gone = matches!(
-            said["reason"].as_str(),
-            Some("ChannelNotRegistered" | "BadChannelId")
-        );
-        let named = (request.headers.iter()).find(|(name, _)| *name == "apns-channel-id");
-        let (true, Some((_, channel))) = (gone, named) else {
-            return false;
-        };
-        self.channels().retain(|_, kept| *kept != *channel);
-        self.keep();
-        true
-    }
-
-    fn waiting_on_you_came(&self, notice: &Notice, now: u64, went_to_the_phones: bool) {
-        let on_a_channel = !self.channels().is_empty();
-        let (event, state) = {
-            let mut waiting = self.waiting_on_you();
-            if waiting.notices.is_empty() {
-                waiting.started = false;
-            }
-            let came = match waiting.notices.get(&notice.tag) {
-                Some((came, _)) => *came,
-                None => {
-                    waiting.came += 1;
-                    waiting.came
-                }
-            };
-            waiting
-                .notices
-                .insert(notice.tag.clone(), (came, Waiting::of(notice)));
-            let event = match (waiting.started && on_a_channel, went_to_the_phones) {
-                (true, _) => "update",
-                (false, true) => "start",
-                (false, false) => return,
-            };
-            (event, waiting.count_and_oldest())
-        };
-        let taken = self.send(self.live_activity(event, state, Some(notice), now));
-        if !taken || event != "start" {
-            return;
-        }
-        let ended = {
-            let mut waiting = self.waiting_on_you();
-            let emptied = waiting.notices.is_empty();
-            waiting.started = !emptied;
-            emptied.then(|| waiting.count_and_oldest())
-        };
-        if let Some(state) = ended {
-            self.send(self.live_activity("end", state, None, now));
-        }
-    }
-
-    fn waiting_on_you_went(&self, tag: &str, now: u64) -> bool {
-        let (event, state) = {
-            let mut waiting = self.waiting_on_you();
-            if waiting.notices.remove(tag).is_none() {
-                return false;
-            }
-            let event = match (waiting.started, waiting.notices.is_empty()) {
-                (false, _) => return true,
-                (true, true) => "end",
-                (true, false) => "update",
-            };
-            (event, waiting.count_and_oldest())
-        };
-        self.send(self.live_activity(event, state, None, now));
-        true
-    }
-
-    fn waiting_on_you(&self) -> std::sync::MutexGuard<'_, WaitingOnYou> {
-        self.waiting_on_you
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     fn ring(&self, call: &Notice, now: u64) -> Vec<Request> {
@@ -1073,13 +734,7 @@ impl Push {
                                     body, %error, "a token APNs or FCM calls gone: not dropped"),
                             }
                         }
-                        _ => match self.forgot_channel(&request, &body) {
-                            true => tracing::warn!(target: "pushd", to, status, body,
-                                "a broadcast channel APNs no longer takes: forgotten"),
-                            false => {
-                                tracing::warn!(target: "pushd", to, status, body, "push refused")
-                            }
-                        },
+                        _ => tracing::warn!(target: "pushd", to, status, body, "push refused"),
                     }
                 }
                 Err(error) => {
@@ -1091,16 +746,16 @@ impl Push {
         taken
     }
 
-    fn route(&self, notice: &Notice, now: u64) -> Option<Went> {
+    fn route(&self, notice: &Notice, now: u64) -> bool {
         let held_by_a_pause =
             notice.kind == NoticeKind::Notice && self.desks.paused(self.account, now);
         if held_by_a_pause {
             tracing::info!(target: "pushd", account = self.account, tag = notice.tag, "held: paused");
-            return None;
+            return false;
         }
         if self.desks.to_focused(self.account, notice) {
             tracing::info!(target: "pushd", account = self.account, tag = notice.tag, to = "desk", "routed");
-            return Some(Went::Desk);
+            return true;
         }
         let quiet = self.standing().contains_key(&notice.tag);
         let taken = match notice.kind {
@@ -1114,13 +769,13 @@ impl Push {
         }
         if taken {
             tracing::info!(target: "pushd", account = self.account, tag = notice.tag, to = "phones", "routed");
-            return Some(Went::Phones);
+            return true;
         }
         if self.desks.to_every(self.account, notice) {
             tracing::info!(target: "pushd", account = self.account, tag = notice.tag, to = "desk out of focus", "routed");
-            return Some(Went::Desk);
+            return true;
         }
-        None
+        false
     }
 
     fn standing(&self) -> std::sync::MutexGuard<'_, HashMap<String, u64>> {
@@ -1253,13 +908,7 @@ impl Banners for Push {
         if notice.until != 0 && notice.until <= now {
             return false;
         }
-        let went = self.route(notice, now);
-        let needs_the_person = notice.attention && !notice.tag.is_empty();
-        if needs_the_person {
-            self.waiting_on_you_came(notice, now, went == Some(Went::Phones));
-            self.keep();
-        }
-        went.is_some()
+        self.route(notice, now)
     }
 
     fn withdraw(&self, chain: &str, tag: &str) {
@@ -1267,9 +916,7 @@ impl Banners for Push {
         self.desks.withdraw(self.account, tag);
         let until = self.standing().remove(tag);
         let now = now();
-        let activity_moved = self.waiting_on_you_went(tag, now);
-        let shown_moved = until.is_some() || activity_moved;
-        if shown_moved {
+        if until.is_some() {
             self.keep();
         }
         if let Some(until) = until.filter(|until| *until == 0 || *until > now) {
@@ -1283,9 +930,6 @@ mod tests {
     use super::*;
 
     const CHAIN: &str = "testkit-0a1b2c3d";
-    const CHANNEL: &str = "Y2hhbm5lbC0x";
-    const BROADCAST: &str =
-        "https://api.push.apple.com/4/broadcasts/apps/industries.ducktape.mobile";
     use ring::signature::KeyPair as _;
 
     #[derive(Default)]
@@ -1301,7 +945,6 @@ mod tests {
             Ok(Answer {
                 status: 200,
                 body: body.into(),
-                channel: (request.url.ends_with("/channels")).then(|| CHANNEL.to_owned()),
             })
         }
     }
@@ -1779,12 +1422,8 @@ mod tests {
     }
 
     #[test]
-    fn an_attention_notice_is_time_sensitive_with_its_answers_and_a_live_activity() {
-        let (push, http) = push(&[
-            ("apns", "cd34"),
-            ("activity-start", "ef56"),
-            ("fcm", "fcm-token"),
-        ]);
+    fn an_attention_notice_is_time_sensitive_with_its_answers() {
+        let (push, http) = push(&[("apns", "cd34"), ("fcm", "fcm-token")]);
         let ask = Notice {
             attention: true,
             answers: vec![
@@ -1806,60 +1445,26 @@ mod tests {
         };
         assert!(push.post(&ask, None));
         let sent = std::mem::take(&mut *http.0.lock().unwrap());
-        let body_to = |token: &str| -> serde_json::Value {
-            let to = format!("/3/device/{token}");
-            let request = (sent.iter()).find(|request| request.url.ends_with(&to));
-            serde_json::from_slice(&request.expect("a push to the token").body).unwrap()
-        };
-        let alert = body_to("cd34");
+        assert!(
+            (sent.iter()).all(|request| request.url.ends_with("/3/device/cd34")
+                || request.url.contains("fcm")
+                || request.url.contains("oauth2")),
+            "an ask goes to the phones' tokens and nowhere else"
+        );
+        let alert = (sent.iter()).find(|request| request.url.ends_with("/3/device/cd34"));
+        let alert: serde_json::Value =
+            serde_json::from_slice(&alert.expect("a push to the token").body).unwrap();
         assert_eq!(alert["aps"]["interruption-level"], "time-sensitive");
         assert_eq!(alert["aps"]["category"], "attention");
         assert_eq!(alert["attention"], true);
         assert_eq!(alert["answers"][1]["key"], "words/1");
-        let made = (sent.iter())
-            .find(|request| request.url.ends_with("/channels"))
-            .expect("a broadcast channel is made");
-        assert_eq!(
-            made.url,
-            "https://api-manage-broadcast.push.apple.com:2196/1/apps/industries.ducktape.mobile/channels"
-        );
-        let policy: serde_json::Value = serde_json::from_slice(&made.body).unwrap();
-        assert_eq!(
-            policy,
-            serde_json::json!({ "message-storage-policy": 1, "push-type": "LiveActivity" })
-        );
-        let started = body_to("ef56");
-        assert_eq!(started["aps"]["event"], "start");
-        assert_eq!(started["aps"]["input-push-channel"], CHANNEL);
-        assert_eq!(started["aps"]["attributes-type"], "DeskAttributes");
-        assert_eq!(
-            started["aps"]["attributes"],
-            serde_json::json!({ "network": "testkit", "chain": CHAIN })
-        );
-        let state = &started["aps"]["content-state"];
-        assert_eq!(state["count"], 1);
-        assert_eq!(state["title"], "ada asks you in #general");
-        assert_eq!(state["program"], "chat");
-        assert_eq!(state["tag"], "chat/ask/general/1");
-        assert_eq!(
-            state["picks"],
-            serde_json::json!([{ "key": "pick/1/Now", "label": "Now" }])
-        );
-        push.withdraw(CHAIN, &ask.tag);
-        let sent = std::mem::take(&mut *http.0.lock().unwrap());
-        let ended = (sent.iter()).find(|request| request.url == BROADCAST);
-        let ended = ended.expect("the activity ends on its channel");
-        assert_eq!(header(ended, "apns-channel-id"), CHANNEL);
-        let ended: serde_json::Value = serde_json::from_slice(&ended.body).unwrap();
-        assert_eq!(ended["aps"]["event"], "end");
-        assert_eq!(ended["aps"]["content-state"]["count"], 0);
     }
 
     #[test]
-    fn a_restarted_push_still_ends_the_live_activity_and_withdraws_the_notice() {
+    fn a_restarted_push_still_withdraws_the_notice() {
         let folder = tempfile::tempdir().unwrap();
         let file = folder.path().join("2").join("shown.json");
-        let devices = [("apns", "cd34"), ("activity-start", "ef56")];
+        let devices = [("apns", "cd34")];
         let ask = Notice {
             attention: true,
             tag: "chat/ask/general/1".into(),
@@ -1875,249 +1480,10 @@ mod tests {
         let after = after.kept_at(file);
         after.withdraw(CHAIN, &ask.tag);
         let sent = std::mem::take(&mut *http.0.lock().unwrap());
-        let to = |token: &str| {
-            let to = format!("/3/device/{token}");
-            (sent.iter()).find(|request| request.url.ends_with(&to))
-        };
-        let end = (sent.iter()).find(|request| request.url == BROADCAST);
-        let end = end.expect("the activity is told to end on the channel kept");
-        assert_eq!(header(end, "apns-channel-id"), CHANNEL);
-        assert!(!(sent.iter()).any(|request| request.url.ends_with("/channels")));
-        let end: serde_json::Value = serde_json::from_slice(&end.body).unwrap();
-        assert_eq!(end["aps"]["event"], "end");
-        let withdraw = to("cd34").expect("the notice is withdrawn");
+        let withdraw = (sent.iter()).find(|request| request.url.ends_with("/3/device/cd34"));
+        let withdraw = withdraw.expect("the notice is withdrawn");
         let withdraw: serde_json::Value = serde_json::from_slice(&withdraw.body).unwrap();
         assert_eq!(withdraw["kind"], "withdraw");
-    }
-
-    #[test]
-    fn an_activity_kept_with_no_channel_starts_again_on_one() {
-        let folder = tempfile::tempdir().unwrap();
-        let file = folder.path().join("2").join("shown.json");
-        let waiting = serde_json::json!({
-            "title": "ada asks you in #general", "body": "Ship it?", "link": "",
-            "program": "chat", "tag": "chat/ask/general/1", "answers": [],
-        });
-        let kept = serde_json::json!({
-            "standing": {},
-            "waiting_on_you": { "notices": { "chat/ask/general/1": [1, waiting] }, "came": 1 },
-        });
-        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        std::fs::write(&file, kept.to_string()).unwrap();
-        let (push, http) = push(&[("apns", "cd34"), ("activity-start", "ef56")]);
-        let push = push.kept_at(file);
-        let ask = Notice {
-            attention: true,
-            tag: "chat/ask/general/2".into(),
-            ..message(8)
-        };
-        assert!(push.post(&ask, None));
-        let sent = std::mem::take(&mut *http.0.lock().unwrap());
-        let started = (sent.iter()).find(|request| request.url.ends_with("/3/device/ef56"));
-        let started = started.expect("the activity starts on a channel");
-        let started: serde_json::Value = serde_json::from_slice(&started.body).unwrap();
-        assert_eq!(started["aps"]["event"], "start");
-        assert_eq!(started["aps"]["input-push-channel"], CHANNEL);
-        assert_eq!(started["aps"]["content-state"]["count"], 2);
-    }
-
-    #[test]
-    fn a_live_activity_with_no_channel_is_not_started() {
-        #[derive(Default)]
-        struct Refusing(Mutex<Vec<Request>>);
-        impl Http for Refusing {
-            fn send(&self, request: &Request) -> Result<Answer, String> {
-                self.0.lock().unwrap().push(request.clone());
-                let to_the_phones_alert_token = request.url.ends_with("/3/device/cd34");
-                Ok(match to_the_phones_alert_token {
-                    true => Answer {
-                        status: 200,
-                        ..Answer::default()
-                    },
-                    false => Answer {
-                        status: 400,
-                        body: r#"{"reason":"BroadcastFeatureNotEnabled"}"#.into(),
-                        channel: None,
-                    },
-                })
-            }
-        }
-        let (mut push, _) = push(&[("apns", "cd34"), ("activity-start", "ef56")]);
-        let refusing = Arc::new(Refusing::default());
-        push.http = refusing.clone();
-        let ask = Notice {
-            attention: true,
-            tag: "chat/ask/general/1".into(),
-            ..message(7)
-        };
-        push.post(&ask, None);
-        push.withdraw(CHAIN, &ask.tag);
-        let sent = std::mem::take(&mut *refusing.0.lock().unwrap());
-        assert!((sent.iter()).any(|request| request.url.ends_with("/channels")));
-        assert!(!(sent.iter()).any(|request| request.url.ends_with("/3/device/ef56")));
-        assert!(!(sent.iter()).any(|request| request.url == BROADCAST));
-    }
-
-    #[test]
-    fn a_start_apns_refused_is_sent_again_with_the_next_ask() {
-        #[derive(Default)]
-        struct RefusesTheFirstStart(Mutex<Vec<Request>>);
-        impl Http for RefusesTheFirstStart {
-            fn send(&self, request: &Request) -> Result<Answer, String> {
-                let mut sent = self.0.lock().unwrap();
-                sent.push(request.clone());
-                let start = request.url.ends_with("/3/device/ef56");
-                let starts = (sent.iter())
-                    .filter(|sent| sent.url.ends_with("/3/device/ef56"))
-                    .count();
-                Ok(match start && starts == 1 {
-                    true => Answer {
-                        status: 429,
-                        body: r#"{"reason":"TooManyRequests"}"#.into(),
-                        channel: None,
-                    },
-                    false => Answer {
-                        status: 200,
-                        body: "{}".into(),
-                        channel: (request.url.ends_with("/channels")).then(|| CHANNEL.to_owned()),
-                    },
-                })
-            }
-        }
-        let (mut push, _) = push(&[("apns", "cd34"), ("activity-start", "ef56")]);
-        let refusing = Arc::new(RefusesTheFirstStart::default());
-        push.http = refusing.clone();
-        let ask = |seq: u32| Notice {
-            attention: true,
-            tag: format!("chat/ask/general/{seq}"),
-            ..message(seq)
-        };
-        assert!(push.post(&ask(1), None));
-        assert!(push.post(&ask(2), None));
-        let sent = std::mem::take(&mut *refusing.0.lock().unwrap());
-        let starts: Vec<serde_json::Value> = (sent.iter())
-            .filter(|request| request.url.ends_with("/3/device/ef56"))
-            .map(|request| serde_json::from_slice(&request.body).unwrap())
-            .collect();
-        assert_eq!(starts.len(), 2, "{starts:?}");
-        assert_eq!(starts[1]["aps"]["event"], "start");
-        assert_eq!(starts[1]["aps"]["content-state"]["count"], 2);
-        assert!(!(sent.iter()).any(|request| request.url == BROADCAST));
-    }
-
-    #[test]
-    fn a_notice_seen_while_its_start_is_sent_ends_the_activity() {
-        #[derive(Default)]
-        struct SeenDuringTheStart {
-            sent: Mutex<Vec<Request>>,
-            push: Mutex<Option<Arc<Push>>>,
-        }
-        impl Http for SeenDuringTheStart {
-            fn send(&self, request: &Request) -> Result<Answer, String> {
-                self.sent.lock().unwrap().push(request.clone());
-                if request.url.ends_with("/3/device/ef56") {
-                    let push = self.push.lock().unwrap().take();
-                    if let Some(push) = push {
-                        push.withdraw(CHAIN, "chat/ask/general/1");
-                    }
-                }
-                Ok(Answer {
-                    status: 200,
-                    body: "{}".into(),
-                    channel: (request.url.ends_with("/channels")).then(|| CHANNEL.to_owned()),
-                })
-            }
-        }
-        let (mut push, _) = push(&[("apns", "cd34"), ("activity-start", "ef56")]);
-        let http = Arc::new(SeenDuringTheStart::default());
-        push.http = http.clone();
-        let push = Arc::new(push);
-        *http.push.lock().unwrap() = Some(push.clone());
-        let ask = Notice {
-            attention: true,
-            tag: "chat/ask/general/1".into(),
-            ..message(7)
-        };
-        assert!(push.post(&ask, None));
-        let sent = std::mem::take(&mut *http.sent.lock().unwrap());
-        let ends: Vec<serde_json::Value> = (sent.iter())
-            .filter(|request| request.url == BROADCAST)
-            .map(|request| serde_json::from_slice(&request.body).unwrap())
-            .collect();
-        assert_eq!(ends.len(), 1, "{ends:?}");
-        assert_eq!(ends[0]["aps"]["event"], "end");
-    }
-
-    #[test]
-    fn a_channel_apns_no_longer_takes_is_made_again() {
-        #[derive(Default)]
-        struct Unregisters(Mutex<Vec<Request>>);
-        impl Http for Unregisters {
-            fn send(&self, request: &Request) -> Result<Answer, String> {
-                let mut sent = self.0.lock().unwrap();
-                sent.push(request.clone());
-                let made = (sent.iter())
-                    .filter(|sent| sent.url.ends_with("/channels"))
-                    .count();
-                Ok(match request.url.as_str() {
-                    url if url.ends_with("/channels") => Answer {
-                        status: 200,
-                        body: String::new(),
-                        channel: Some(format!("c{made}")),
-                    },
-                    BROADCAST => Answer {
-                        status: 400,
-                        body: r#"{"reason":"ChannelNotRegistered"}"#.into(),
-                        channel: None,
-                    },
-                    _ => Answer {
-                        status: 200,
-                        ..Answer::default()
-                    },
-                })
-            }
-        }
-        let (mut push, _) = push(&[("apns", "cd34"), ("activity-start", "ef56")]);
-        let unregisters = Arc::new(Unregisters::default());
-        push.http = unregisters.clone();
-        let ask = |seq: u32| Notice {
-            attention: true,
-            tag: format!("chat/ask/general/{seq}"),
-            ..message(seq)
-        };
-        push.post(&ask(1), None);
-        push.withdraw(CHAIN, &ask(1).tag);
-        push.post(&ask(2), None);
-        let sent = std::mem::take(&mut *unregisters.0.lock().unwrap());
-        let started: Vec<serde_json::Value> = (sent.iter())
-            .filter(|request| request.url.ends_with("/3/device/ef56"))
-            .map(|request| serde_json::from_slice::<serde_json::Value>(&request.body).unwrap())
-            .map(|body| body["aps"]["input-push-channel"].clone())
-            .collect();
-        assert_eq!(started, [serde_json::json!("c1"), serde_json::json!("c2")]);
-    }
-
-    #[test]
-    fn a_live_activity_push_is_cut_to_fit_four_kilobytes() {
-        let (push, http) = push(&[("apns", "cd34"), ("activity-start", "ef56")]);
-        let long = Notice {
-            attention: true,
-            tag: "chat/ask/general/2".into(),
-            title: "t".repeat(3000),
-            body: "b".repeat(6000),
-            ..message(9)
-        };
-        push.post(&long, None);
-        let sent = std::mem::take(&mut *http.0.lock().unwrap());
-        let started = (sent.iter()).find(|request| request.url.ends_with("/3/device/ef56"));
-        let started = started.expect("the activity starts");
-        assert!(
-            started.body.len() <= MAX_PUSH_PAYLOAD_BYTES,
-            "{}",
-            started.body.len()
-        );
-        let body: serde_json::Value = serde_json::from_slice(&started.body).unwrap();
-        assert_eq!(body["aps"]["content-state"]["count"], 1);
     }
 
     #[test]
@@ -2341,7 +1707,6 @@ mod tests {
                     return Ok(Answer {
                         status: 200,
                         body: token.into(),
-                        channel: None,
                     });
                 }
                 let to = request.device.as_ref().map_or("", |(_, token)| token);
@@ -2358,7 +1723,6 @@ mod tests {
                 .map(|(status, body)| Answer {
                     status,
                     body: body.to_owned(),
-                    channel: None,
                 })
             }
         }
@@ -2509,58 +1873,6 @@ mod tests {
         desks.pause(2, 1);
         assert!(push.post(&notice, None));
         assert_eq!(sent(&http), 1, "a pause that ended held a notice");
-    }
-
-    #[test]
-    fn an_ask_the_desk_in_front_takes_starts_no_live_activity_until_the_phones_take_one() {
-        let (push, http) = push(&[("apns", "cd34"), ("activity-start", "ef56")]);
-        let desks = Arc::new(Desks::default());
-        let push = push.with_desks(desks.clone());
-        let (down, mut heard) = tokio::sync::mpsc::unbounded_channel();
-        let desk = desks.seat(2, "key9".into(), down);
-        let ask = |seq: u32| Notice {
-            attention: true,
-            tag: format!("chat/ask/general/{seq}"),
-            title: format!("ada asks you {seq}"),
-            ..message(seq)
-        };
-        let taken = |http: &Recorded| std::mem::take(&mut *http.0.lock().unwrap());
-        desks.focus(desk, true);
-        assert!(push.post(&ask(1), None));
-        assert!(heard.try_recv().unwrap().contains("\"notice\""));
-        assert!(
-            taken(&http).is_empty(),
-            "the phones heard an ask the desk in front took"
-        );
-        push.withdraw(CHAIN, &ask(1).tag);
-        assert!(heard.try_recv().unwrap().contains("\"withdraw\""));
-        assert!(
-            taken(&http).is_empty(),
-            "an activity never started was ended"
-        );
-        assert!(push.post(&ask(2), None));
-        assert!(heard.try_recv().unwrap().contains("\"notice\""));
-        desks.focus(desk, false);
-        assert!(push.post(&ask(3), None));
-        assert!(
-            heard.try_recv().is_err(),
-            "a desk out of focus heard what a phone took"
-        );
-        let sent = taken(&http);
-        let started = (sent.iter()).find(|request| request.url.ends_with("/3/device/ef56"));
-        let started = started.expect("the first ask the phones take starts the activity");
-        let started: serde_json::Value = serde_json::from_slice(&started.body).unwrap();
-        assert_eq!(started["aps"]["event"], "start");
-        assert_eq!(started["aps"]["content-state"]["count"], 2);
-        assert_eq!(started["aps"]["content-state"]["title"], "ada asks you 2");
-        assert_eq!(started["aps"]["alert"]["title"], "ada asks you 3");
-        push.withdraw(CHAIN, &ask(3).tag);
-        push.withdraw(CHAIN, &ask(2).tag);
-        let sent = taken(&http);
-        let ended = (sent.iter()).rfind(|request| request.url == BROADCAST);
-        let ended = ended.expect("the activity ends on its channel");
-        let ended: serde_json::Value = serde_json::from_slice(&ended.body).unwrap();
-        assert_eq!(ended["aps"]["event"], "end");
     }
 
     #[test]

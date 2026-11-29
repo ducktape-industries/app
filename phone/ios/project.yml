@@ -19,18 +19,14 @@ targets:
       testTargets:
         - DucktapeDriver
     dependencies:
-      # a notice's own answers (AskContent), the Live Activity of what waits on you with its picks' intent
-      # (DeskActivity, AnswerAsk run in the app) and a huddle's shared screen (Broadcast)
+      # a notice's own answers (AskContent) and a huddle's shared screen (Broadcast)
       - target: AskContent
-      - target: DeskActivity
       - target: Broadcast
     sources:
       - App.swift
       - Artifact.swift
       - InlinePages.swift
       - DeviceKeyStore.swift
-      - DeskActivity/DeskAttributes.swift
-      - DeskActivity/AnswerAsk.swift
       - Phone.h
       - Assets.xcassets
       - path: PrivacyInfo.xcprivacy
@@ -52,8 +48,7 @@ targets:
         SWIFT_OBJC_BRIDGING_HEADER: Phone.h
         TARGETED_DEVICE_FAMILY: "1"
         LIBRARY_SEARCH_PATHS: $(PROJECT_DIR)/build/rust/$(PLATFORM_NAME)
-        # ActivityKit and AppIntents are newer than the deployment target: linked weak, used behind #available
-        OTHER_LDFLAGS: $(inherited) -lducktape_phone $(RUST_NATIVE_LIBS) -weak_framework ActivityKit -weak_framework AppIntents
+        OTHER_LDFLAGS: $(inherited) -lducktape_phone $(RUST_NATIVE_LIBS)
         ENABLE_BITCODE: NO
         # the Rust library is built for the Apple-silicon simulator only
         "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
@@ -69,21 +64,6 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: industries.ducktape.mobile.AskContent
         INFOPLIST_FILE: AskContent/Info.plist
-        CURRENT_PROJECT_VERSION: "1"
-        SWIFT_VERSION: "5.0"
-        TARGETED_DEVICE_FAMILY: "1"
-  DeskActivity:
-    type: app-extension
-    platform: iOS
-    deploymentTarget: "16.2"
-    sources:
-      - path: DeskActivity
-        excludes:
-          - Info.plist
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: industries.ducktape.mobile.DeskActivity
-        INFOPLIST_FILE: DeskActivity/Info.plist
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"

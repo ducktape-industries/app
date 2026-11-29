@@ -44,9 +44,6 @@
 	<string>Ducktape shows your camera in the views you open that use it.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Ducktape listens to your microphone in the views you open that use it.</string>
-	<!-- what waits on you, as a Live Activity pushd starts and updates (DeskActivity) -->
-	<key>NSSupportsLiveActivities</key>
-	<true/>
 	<!-- the ring (App.swift `Ring`): PushKit's VoIP pushes launch the app for CallKit, and an answered call's voice
 	     plays on with the screen locked -->
 	<key>UIBackgroundModes</key>
