@@ -248,16 +248,20 @@ fn apply_keyboard<E: StatefulInteractiveElement>(
     let listens_up = interactivity.on_key_up.is_some() || interactivity.capture_key_up.is_some();
     let holds = path.filter(|_| listens_up).cloned();
     let own_focus = interactivity.focus_handle;
+    let own_path = path.cloned();
     if let Some(handler) = interactivity.on_key_down {
         let holds = holds.clone();
+        let own_path = own_path.clone();
         element =
             element.on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                 mark_key(this, event);
+                let inside = !this.holds_the_keyboard(own_path.as_ref(), own_focus, window);
                 cx.emit(wire::Event::KeyDown {
                     handler,
                     phase: wire::DispatchPhase::Bubble,
                     event: wire::interactivity::KeyDown {
                         at_micros: taken_now(),
+                        inside,
                         ..event.to_wire()
                     },
                 });
@@ -268,14 +272,17 @@ fn apply_keyboard<E: StatefulInteractiveElement>(
     }
     if let Some(handler) = interactivity.capture_key_down {
         let holds = holds.clone();
+        let own_path = own_path.clone();
         element =
             element.capture_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                 mark_key(this, event);
+                let inside = !this.holds_the_keyboard(own_path.as_ref(), own_focus, window);
                 cx.emit(wire::Event::KeyDown {
                     handler,
                     phase: wire::DispatchPhase::Capture,
                     event: wire::interactivity::KeyDown {
                         at_micros: taken_now(),
+                        inside,
                         ..event.to_wire()
                     },
                 });
@@ -332,22 +339,26 @@ fn apply_keyboard<E: StatefulInteractiveElement>(
     // listeners (and gpui's keyboard click, which notes Enter and Space
     // first) have heard them, as gpui's `cx.stop_propagation()` in them
     // would; the sanitizer refused a frame with a key gpui cannot read
-    let keys = consumed(interactivity);
-    if !keys.is_empty() {
-        element = element.on_key_down(move |event: &KeyDownEvent, _, cx| {
-            if takes(&keys, &event.keystroke) {
-                cx.stop_propagation();
-            }
-        });
+    let keys = parsed(&interactivity.consumes_keys);
+    let own_keys = parsed(&interactivity.consumes_own_keys);
+    let consumes_any = !(keys.is_empty() && own_keys.is_empty());
+    if consumes_any {
+        element =
+            element.on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                let takes_as_its_own = takes(&own_keys, &event.keystroke)
+                    && this.holds_the_keyboard(own_path.as_ref(), own_focus, window);
+                let stops = takes(&keys, &event.keystroke) || takes_as_its_own;
+                if stops {
+                    cx.stop_propagation();
+                }
+            }));
     }
     element
 }
 
-fn consumed(interactivity: &wire::Interactivity) -> Vec<Keystroke> {
+fn parsed(keys: &[wire::gpui::SharedString]) -> Vec<Keystroke> {
     let os = super::key_os();
-    interactivity
-        .consumes_keys
-        .iter()
+    keys.iter()
         .filter_map(|key| Keystroke::parse_with_os(key, os).ok())
         .collect()
 }
@@ -361,13 +372,30 @@ fn takes(keys: &[Keystroke], stroke: &Keystroke) -> bool {
 pub(super) struct Consumer {
     focus: FocusHandle,
     own: Option<u64>,
+    path: Option<AuthoredPath>,
     keys: Vec<Keystroke>,
+    own_keys: Vec<Keystroke>,
     capture: Option<u32>,
     bubble: Option<u32>,
     holds: Option<AuthoredPath>,
 }
 
 impl ViewTree {
+    fn holds_the_keyboard(
+        &self,
+        path: Option<&AuthoredPath>,
+        own: Option<u64>,
+        window: &Window,
+    ) -> bool {
+        let by_path =
+            (path.and_then(|path| self.focus_targets.get(path))).map(|(_, handle)| handle);
+        let by_view = own.and_then(|id| self.view_focus_targets.get(&id));
+        by_path
+            .into_iter()
+            .chain(by_view)
+            .any(|handle| handle.is_focused(window))
+    }
+
     pub(super) fn hear_keystrokes(&mut self, cx: &mut Context<Self>) {
         if self.keystrokes.is_some() {
             return;
@@ -389,17 +417,22 @@ impl ViewTree {
         identified: bool,
         cx: &mut Context<Self>,
     ) {
-        let keys = consumed(interactivity);
-        if keys.is_empty() {
+        let keys = parsed(&interactivity.consumes_keys);
+        let own_keys = parsed(&interactivity.consumes_own_keys);
+        let consumes_nothing = keys.is_empty() && own_keys.is_empty();
+        if consumes_nothing {
             return;
         }
         let listens_up =
             interactivity.on_key_up.is_some() || interactivity.capture_key_up.is_some();
         let holds = (identified && listens_up).then(|| self.authored_path.clone());
+        let path = identified.then(|| self.authored_path.clone());
         self.owned().consumers.push(Consumer {
             focus: focus.clone(),
             own: interactivity.focus_handle,
+            path,
             keys,
+            own_keys,
             capture: interactivity.capture_key_down,
             bubble: interactivity.on_key_down,
             holds,
@@ -410,7 +443,11 @@ impl ViewTree {
     fn consumed_key(&mut self, keystroke: &Keystroke, window: &mut Window, cx: &mut Context<Self>) {
         let taker = (self.owned.values().flat_map(|owned| &owned.consumers))
             .filter(|consumer| {
-                takes(&consumer.keys, keystroke) && consumer.focus.contains_focused(window, cx)
+                let takes_within =
+                    takes(&consumer.keys, keystroke) && consumer.focus.contains_focused(window, cx);
+                let takes_as_its_own = takes(&consumer.own_keys, keystroke)
+                    && self.holds_the_keyboard(consumer.path.as_ref(), consumer.own, window);
+                takes_within || takes_as_its_own
             })
             .fold(None, |inner: Option<&Consumer>, consumer| match inner {
                 Some(inner) if !inner.focus.contains(&consumer.focus, window) => Some(inner),
@@ -433,6 +470,7 @@ impl ViewTree {
             prefer_character_input: false,
         };
         mark_key(self, &down);
+        let inside = !self.holds_the_keyboard(taker.path.as_ref(), taker.own, window);
         let phases = [
             (taker.capture, wire::DispatchPhase::Capture),
             (taker.bubble, wire::DispatchPhase::Bubble),
@@ -444,6 +482,7 @@ impl ViewTree {
                     phase,
                     event: wire::interactivity::KeyDown {
                         at_micros: taken_now(),
+                        inside,
                         ..down.to_wire()
                     },
                 });

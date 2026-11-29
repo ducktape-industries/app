@@ -38,13 +38,13 @@ fn heard(events: &RefCell<Vec<wire::Event>>) -> usize {
         .count()
 }
 
-fn press(native: &mut VisualTestContext, key: &'static str) {
+pub(super) fn press(native: &mut VisualTestContext, key: &'static str) {
     native.update(|window, cx| {
         window.dispatch_keystroke(Keystroke::parse(key).unwrap(), cx);
     });
 }
 
-fn focus(tree: &Entity<ViewTree>, target: &[&str], native: &mut VisualTestContext) {
+pub(super) fn focus(tree: &Entity<ViewTree>, target: &[&str], native: &mut VisualTestContext) {
     let target = target.iter().map(|key| named_id(key)).collect();
     native.update(|window, cx| {
         tree.update(cx, |tree, cx| {
