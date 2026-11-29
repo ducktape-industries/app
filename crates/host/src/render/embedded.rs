@@ -18,7 +18,7 @@ pub(super) struct Frames {
     shown: HashMap<AuthoredPath, Framed>,
     told: HashMap<AuthoredPath, ((f32, f32), bool)>,
     drawn: HashSet<AuthoredPath>,
-    focus: HashMap<AuthoredPath, (FocusHandle, Subscription)>,
+    focus: HashMap<AuthoredPath, FocusHandle>,
     _seats: Vec<Subscription>,
 }
 
@@ -53,10 +53,6 @@ impl ViewTree {
         )
     }
 
-    pub(super) fn keys_go_to_a_frame(&self, window: &Window, cx: &App) -> bool {
-        (self.frames.focus.values()).any(|(focus, _)| focus.contains_focused(window, cx))
-    }
-
     pub(super) fn frames_drawing(&mut self, cx: &mut Context<Self>) {
         self.frames.drawn.clear();
         if self.frames.told.is_empty() {
@@ -84,12 +80,7 @@ impl ViewTree {
         }
     }
 
-    pub(super) fn embedded(
-        &mut self,
-        node: &wire::Node,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    pub(super) fn embedded(&mut self, node: &wire::Node, cx: &mut Context<Self>) -> AnyElement {
         let wire::Node::Embed { id, link, style } = node else {
             unreachable!()
         };
@@ -116,12 +107,9 @@ impl ViewTree {
         if fills {
             style.size.height = cap;
         }
-        if !self.frames.focus.contains_key(&path) {
-            let handle = cx.focus_handle();
-            let entered = cx.on_focus_in(&handle, window, |tree, _, cx| tree.lift(None, cx));
-            self.frames.focus.insert(path.clone(), (handle, entered));
-        }
-        let focus = self.frames.focus[&path].0.clone();
+        let focus = (self.frames.focus.entry(path.clone()))
+            .or_insert_with(|| cx.focus_handle())
+            .clone();
         let weak = cx.entity().downgrade();
         let measure = canvas(
             move |bounds, window, cx| {

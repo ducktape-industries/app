@@ -17,7 +17,7 @@ use gpui_kit::base::input::{
 };
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{Edges, EntityInputHandler as _, Keystroke};
+use gpui_kit::{Edges, EntityInputHandler as _, KeyContext, Keystroke};
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -634,6 +634,7 @@ impl ViewTree {
     pub(super) fn field_key(
         &mut self,
         keystroke: &Keystroke,
+        stack: &[KeyContext],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -656,24 +657,34 @@ impl ViewTree {
         let field = self.fields.get_mut(&path).expect("the focused field");
         if field.composing(window, cx) {
             field.tab_released = false;
-            return false;
+            window.prevent_default();
+            return true;
         }
-        let taken = match field.key(keystroke, window, cx) {
+        let held = match field.key(keystroke, window, cx) {
             Pressed::Claimed(event) => {
                 cx.emit(event);
+                window.prevent_default();
                 cx.stop_propagation();
                 true
             }
             Pressed::Taken => {
+                window.prevent_default();
                 cx.stop_propagation();
                 true
             }
-            Pressed::Passed => false,
+            Pressed::Passed
+                if typed(keystroke)
+                    && engine!(&field.engine, |state| state.read(cx).is_editable()) =>
+            {
+                window.prevent_default();
+                true
+            }
+            Pressed::Passed => bound_within(keystroke, stack, cx),
         };
         if keystroke.key != "escape" {
             self.activate();
         }
-        taken
+        held
     }
 
     fn field_pressed(
@@ -1535,6 +1546,24 @@ mod keyboard {
             assert!(taken_from(b));
         }
     }
+}
+
+fn typed(keystroke: &Keystroke) -> bool {
+    let modifiers = keystroke.modifiers;
+    let text = (keystroke.key_char.as_deref())
+        .is_some_and(|text| !text.is_empty() && !text.chars().any(char::is_control));
+    text && !modifiers.control && !modifiers.platform && !modifiers.function
+}
+
+fn bound_within(keystroke: &Keystroke, stack: &[KeyContext], cx: &App) -> bool {
+    let Some((_, around)) = stack.split_last() else {
+        return false;
+    };
+    let bindings = cx.key_bindings();
+    let bindings = bindings.borrow();
+    let (bound, _) = bindings.bindings_for_input(std::slice::from_ref(keystroke), stack);
+    (bound.iter())
+        .any(|binding| (binding.predicate()).is_some_and(|predicate| !predicate.eval(around)))
 }
 
 #[cfg(test)]

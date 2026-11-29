@@ -5,10 +5,10 @@
 use super::gpui_of::view::ToWire;
 use super::{AuthoredPath, ViewTree};
 use gpui_kit::{
-    App, Context, DispatchPhase, FocusHandle, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke,
-    LongPressEvent, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseExitEvent,
-    MouseMoveEvent, MousePressureEvent, MouseUpEvent, PinchEvent, ScrollEvent,
-    StatefulInteractiveElement, Subscription, TouchPhase, Window,
+    App, Context, DispatchPhase, Entity, FocusHandle, Global, IntoElement, KeyDownEvent,
+    KeyUpEvent, Keystroke, KeystrokeEvent, LongPressEvent, ModifiersChangedEvent, MouseButton,
+    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MousePressureEvent, MouseUpEvent, PinchEvent,
+    ScrollEvent, StatefulInteractiveElement, Subscription, TouchPhase, WeakEntity, Window,
 };
 use std::sync::Arc;
 use view_wire as wire;
@@ -254,7 +254,7 @@ fn apply_keyboard<E: StatefulInteractiveElement>(
         let own_path = own_path.clone();
         element =
             element.on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-                if this.keys_go_to_a_frame(window, cx) {
+                if window.default_prevented() {
                     return;
                 }
                 mark_key(this, event);
@@ -278,7 +278,7 @@ fn apply_keyboard<E: StatefulInteractiveElement>(
         let own_path = own_path.clone();
         element =
             element.capture_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-                if this.keys_go_to_a_frame(window, cx) {
+                if window.default_prevented() {
                     return;
                 }
                 mark_key(this, event);
@@ -299,10 +299,7 @@ fn apply_keyboard<E: StatefulInteractiveElement>(
     }
     if let Some(handler) = interactivity.on_key_up {
         let holds = holds.clone();
-        element = element.on_key_up(cx.listener(move |this, event: &KeyUpEvent, window, cx| {
-            if this.keys_go_to_a_frame(window, cx) {
-                return;
-            }
+        element = element.on_key_up(cx.listener(move |this, event: &KeyUpEvent, _, cx| {
             if let Some(path) = &holds {
                 this.came_up(path, &event.keystroke.key);
             }
@@ -317,30 +314,23 @@ fn apply_keyboard<E: StatefulInteractiveElement>(
         }));
     }
     if let Some(handler) = interactivity.capture_key_up {
-        element =
-            element.capture_key_up(cx.listener(move |this, event: &KeyUpEvent, window, cx| {
-                if this.keys_go_to_a_frame(window, cx) {
-                    return;
-                }
-                if let Some(path) = &holds {
-                    this.came_up(path, &event.keystroke.key);
-                }
-                cx.emit(wire::Event::KeyUp {
-                    handler,
-                    phase: wire::DispatchPhase::Capture,
-                    event: wire::interactivity::KeyUp {
-                        at_micros: taken_now(),
-                        ..event.to_wire()
-                    },
-                });
-            }));
+        element = element.capture_key_up(cx.listener(move |this, event: &KeyUpEvent, _, cx| {
+            if let Some(path) = &holds {
+                this.came_up(path, &event.keystroke.key);
+            }
+            cx.emit(wire::Event::KeyUp {
+                handler,
+                phase: wire::DispatchPhase::Capture,
+                event: wire::interactivity::KeyUp {
+                    at_micros: taken_now(),
+                    ..event.to_wire()
+                },
+            });
+        }));
     }
     if let Some(handler) = interactivity.on_modifiers_changed {
         element = element.on_modifiers_changed(cx.listener(
-            move |this, event: &ModifiersChangedEvent, window, cx| {
-                if this.keys_go_to_a_frame(window, cx) {
-                    return;
-                }
+            move |_, event: &ModifiersChangedEvent, _, cx| {
                 cx.emit(wire::Event::ModifiersChanged {
                     handler,
                     event: wire::interactivity::ModifiersChanged {
@@ -361,7 +351,7 @@ fn apply_keyboard<E: StatefulInteractiveElement>(
     if consumes_any {
         element =
             element.on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-                if this.keys_go_to_a_frame(window, cx) {
+                if window.default_prevented() {
                     return;
                 }
                 let takes_as_its_own = takes(&own_keys, &event.keystroke)
@@ -385,6 +375,53 @@ fn parsed(keys: &[wire::gpui::SharedString]) -> Vec<Keystroke> {
 fn takes(keys: &[Keystroke], stroke: &Keystroke) -> bool {
     keys.iter()
         .any(|key| key.key == stroke.key && key.modifiers == stroke.modifiers)
+}
+
+struct Keys {
+    trees: Vec<WeakEntity<ViewTree>>,
+    _heard: Subscription,
+}
+
+impl Global for Keys {}
+
+fn key_down(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
+    let keys = cx.global_mut::<Keys>();
+    keys.trees.retain(|tree| tree.upgrade().is_some());
+    let trees: Vec<Entity<ViewTree>> = keys.trees.iter().filter_map(WeakEntity::upgrade).collect();
+    let keystroke = &event.keystroke;
+    let mut held = false;
+    for tree in &trees {
+        held |= tree.update(cx, |tree, cx| {
+            tree.field_key(keystroke, &event.context_stack, window, cx)
+        });
+    }
+    if held {
+        return;
+    }
+    let mut taker: Option<(Entity<ViewTree>, Consumer)> = None;
+    for tree in &trees {
+        for consumer in tree.read(cx).holding(keystroke, window, cx) {
+            let outer = taker
+                .as_ref()
+                .is_some_and(|(_, inner)| !inner.focus.contains(&consumer.focus, window));
+            if !outer {
+                taker = Some((tree.clone(), consumer));
+            }
+        }
+    }
+    let Some((tree, taker)) = taker else {
+        return;
+    };
+    let bound = !(cx.key_bindings().borrow())
+        .bindings_for_input(std::slice::from_ref(keystroke), &event.context_stack)
+        .0
+        .is_empty();
+    if !bound {
+        return;
+    }
+    tree.update(cx, |tree, cx| tree.consumed(&taker, keystroke, window, cx));
+    window.prevent_default();
+    cx.stop_propagation();
 }
 
 #[derive(Clone)]
@@ -416,17 +453,19 @@ impl ViewTree {
     }
 
     pub(super) fn hear_keystrokes(&mut self, cx: &mut Context<Self>) {
-        if self.keystrokes.is_some() {
+        if self.hears_keys {
             return;
         }
-        let tree = cx.entity().downgrade();
-        self.keystrokes = Some(cx.intercept_keystrokes(move |event, window, cx| {
-            let _ = tree.update(cx, |this, cx| {
-                if !this.field_key(&event.keystroke, window, cx) {
-                    this.consumed_key(&event.keystroke, window, cx);
-                }
+        self.hears_keys = true;
+        if !cx.has_global::<Keys>() {
+            let heard = cx.intercept_keystrokes(key_down);
+            cx.set_global(Keys {
+                trees: Vec::new(),
+                _heard: heard,
             });
-        }));
+        }
+        let tree = cx.entity().downgrade();
+        cx.global_mut::<Keys>().trees.push(tree);
     }
 
     pub(super) fn consume_keys(
@@ -459,11 +498,8 @@ impl ViewTree {
         self.hear_keystrokes(cx);
     }
 
-    fn consumed_key(&mut self, keystroke: &Keystroke, window: &mut Window, cx: &mut Context<Self>) {
-        if self.keys_go_to_a_frame(window, cx) {
-            return;
-        }
-        let taker = (self.owned.values().flat_map(|owned| &owned.consumers))
+    fn holding(&self, keystroke: &Keystroke, window: &Window, cx: &App) -> Vec<Consumer> {
+        (self.owned.values().flat_map(|owned| &owned.consumers))
             .filter(|consumer| {
                 let takes_within =
                     takes(&consumer.keys, keystroke) && consumer.focus.contains_focused(window, cx);
@@ -471,21 +507,17 @@ impl ViewTree {
                     && self.holds_the_keyboard(consumer.path.as_ref(), consumer.own, window);
                 takes_within || takes_as_its_own
             })
-            .fold(None, |inner: Option<&Consumer>, consumer| match inner {
-                Some(inner) if !inner.focus.contains(&consumer.focus, window) => Some(inner),
-                _ => Some(consumer),
-            })
-            .cloned();
-        let Some(taker) = taker else {
-            return;
-        };
-        let bound = !(cx.key_bindings().borrow())
-            .bindings_for_input(std::slice::from_ref(keystroke), &window.context_stack())
-            .0
-            .is_empty();
-        if !bound {
-            return;
-        }
+            .cloned()
+            .collect()
+    }
+
+    fn consumed(
+        &mut self,
+        taker: &Consumer,
+        keystroke: &Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let down = KeyDownEvent {
             keystroke: keystroke.clone(),
             is_held: false,
@@ -513,7 +545,6 @@ impl ViewTree {
         if let Some(path) = &taker.holds {
             self.hold(path, taker.own, keystroke, window, cx);
         }
-        cx.stop_propagation();
     }
 }
 

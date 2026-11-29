@@ -1,6 +1,11 @@
 use super::*;
-use crate::runtime::Framed;
-use gpui_kit::{EntityInputHandler as _, VisualTestContext};
+use crate::runtime::{Framed, Seat};
+use gpui_kit::base::input::TextareaState;
+use gpui_kit::{EntityInputHandler as _, KeyBinding, VisualTestContext};
+
+gpui_kit::actions!(embedded_keys_test, [Bound]);
+
+const GRID: u32 = 1;
 
 fn framing(mut style: Div) -> wire::Node {
     container_with_style(
@@ -93,17 +98,71 @@ fn key(native: &mut VisualTestContext, key: &'static str) {
     native.run_until_parked();
 }
 
-#[gpui_kit::test]
-fn a_composer_in_a_frame_types_through_the_ime_and_back_to_plain_keys_both_ways(
+fn grid(mut node: wire::Node) -> wire::Node {
+    if let wire::Node::Container(view_wire::ContainerNode { interactivity, .. }) = &mut node {
+        let interactivity = interactivity.get_or_insert_default();
+        interactivity.focus_handle = Some(1);
+        interactivity.on_key_down = Some(GRID);
+        interactivity.consumes_keys = vec!["e".into(), "delete".into()];
+    }
+    node
+}
+
+fn bound(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        cx.bind_keys([
+            KeyBinding::new("e", Bound, None),
+            KeyBinding::new("delete", Bound, None),
+        ]);
+    });
+}
+
+fn heard(events: &RefCell<Vec<wire::Event>>) -> usize {
+    (events.borrow().iter())
+        .filter(|event| matches!(event, wire::Event::KeyDown { handler: GRID, .. }))
+        .count()
+}
+
+fn composer(
+    tree: &Entity<ViewTree>,
+    at: AuthoredPath,
+    native: &mut VisualTestContext,
+) -> Entity<TextareaState> {
+    let state = native.update(|_, cx| {
+        let field = &tree.read(cx).fields[&at];
+        let crate::render::inputs::Engine::Area(state) = field.engine.clone() else {
+            unreachable!()
+        };
+        state
+    });
+    native.update(|window, cx| {
+        state.update(cx, |state, cx| state.focus(window, cx));
+        crate::render::draw_frame(window, cx);
+    });
+    state
+}
+
+fn compose(state: &Entity<TextareaState>, native: &mut VisualTestContext, jamo: &str) {
+    native.update(|window, cx| {
+        state.update(cx, |state, cx| {
+            state.replace_and_mark_text_in_range(None, jamo, None, window, cx)
+        })
+    });
+    native.run_until_parked();
+}
+
+fn framed_composer(
     cx: &mut gpui_kit::TestAppContext,
-) {
-    cx.update(gpui_kit::init);
-    let composer = area("doc", None, "", div().w_full().h(px(80.)).style().clone());
-    crate::runtime::seat_drawing_for_test("frames-render-ime", 0, composer);
-    let framed = framing(div().w_full().h(px(120.)));
-    let window = cx.open_window(size(px(300.), px(400.)), |_, _| ViewTree::new(framed));
+    around: wire::Node,
+    name: &'static str,
+    seat: impl FnOnce(&mut gpui_kit::TestAppContext) -> Entity<Seat>,
+) -> (Entity<ViewTree>, Entity<ViewTree>, VisualTestContext) {
+    let doc = area("doc", None, "", div().w_full().h(px(80.)).style().clone());
+    crate::runtime::seat_drawing_for_test(name, 0, doc);
+    let window = cx.open_window(size(px(300.), px(400.)), |_, _| ViewTree::new(around));
     let tree = window.root(cx).unwrap();
-    let seat = cx.new(|cx| crate::runtime::Seat::new("frames-render-ime", 1 << 45, cx));
+    let seat = seat(cx);
     cx.update_window(window.into(), |_, window, cx| {
         let handle = window.window_handle();
         seat.update(cx, |seat, cx| {
@@ -120,51 +179,135 @@ fn a_composer_in_a_frame_types_through_the_ime_and_back_to_plain_keys_both_ways(
     let inner = native
         .update(|_, cx| seat.read(cx).tree())
         .expect("the framed tree");
-    let state = native.update(|_, cx| {
-        let field = &inner.read(cx).fields[&[named_id("doc")][..]];
-        let crate::render::inputs::Engine::Area(state) = field.engine.clone() else {
-            unreachable!()
-        };
-        state
+    (tree, inner, native)
+}
+
+#[gpui_kit::test]
+fn a_framed_composer_types_english_and_korean_and_the_grid_around_it_hears_none_of_it(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    bound(cx);
+    let around = grid(framing(div().w_full().h(px(120.))));
+    let (tree, inner, mut native) = framed_composer(cx, around, "frames-keys-typed", |cx| {
+        cx.new(|cx| Seat::new("frames-keys-typed", 1 << 45, cx))
     });
-    native.update(|window, cx| {
-        state.update(cx, |state, cx| state.focus(window, cx));
-        crate::render::draw_frame(window, cx);
-    });
-    let compose = |native: &mut VisualTestContext, jamo: &str| {
-        native.update(|window, cx| {
-            state.update(cx, |state, cx| {
-                state.replace_and_mark_text_in_range(None, jamo, None, window, cx)
-            })
-        });
-        native.run_until_parked();
-    };
-    key(&mut native, "a");
-    assert_eq!(typed_in(&inner, &mut native), "a", "a plain key types");
-    compose(&mut native, "ㅎ");
+    let (events, _subscription) = emitted(&tree, &mut native);
+    let state = composer(&inner, vec![named_id("doc")], &mut native);
+    key(&mut native, "e");
+    assert_eq!(
+        typed_in(&inner, &mut native),
+        "e",
+        "a key the grid consumes types in the framed composer"
+    );
+    compose(&state, &mut native, "ㅎ");
     key(&mut native, "k");
     assert_eq!(
         typed_in(&inner, &mut native),
-        "ak",
+        "ek",
         "a key while composing goes on to the platform's text input"
     );
     key(&mut native, "b");
     assert_eq!(
         typed_in(&inner, &mut native),
-        "akb",
+        "ekb",
         "back to plain keys once the composition ends"
     );
-    compose(&mut native, "ㄱ");
+    compose(&state, &mut native, "ㄱ");
     key(&mut native, "r");
     assert_eq!(
         typed_in(&inner, &mut native),
-        "akbr",
+        "ekbr",
         "and composing again after them"
+    );
+    key(&mut native, "left");
+    key(&mut native, "delete");
+    assert_eq!(
+        typed_in(&inner, &mut native),
+        "ekb",
+        "a key the grid consumes and the composer binds is the composer's"
+    );
+    assert_eq!(
+        heard(&events),
+        0,
+        "the grid around the frame hears none of it"
     );
 }
 
 #[gpui_kit::test]
-fn a_key_held_around_a_frame_comes_up_as_the_focus_enters_the_frame(
+fn a_field_inside_a_node_that_consumes_keys_types_them(cx: &mut gpui_kit::TestAppContext) {
+    bound(cx);
+    let doc = area("doc", None, "", div().w_full().h(px(80.)).style().clone());
+    let around = grid(container_with_style(
+        "root",
+        div().size_full().style().clone(),
+        [doc],
+    ));
+    let window = cx.open_window(size(px(300.), px(400.)), |_, _| ViewTree::new(around));
+    let tree = window.root(cx).unwrap();
+    let mut native = VisualTestContext::from_window(window.into(), cx);
+    let (events, _subscription) = emitted(&tree, &mut native);
+    native.update(crate::render::draw_frame);
+    composer(&tree, vec![named_id("root"), named_id("doc")], &mut native);
+    key(&mut native, "e");
+    key(&mut native, "left");
+    key(&mut native, "delete");
+    key(&mut native, "x");
+    assert_eq!(
+        typed_in(&tree, &mut native),
+        "x",
+        "the focused field takes e and delete before the node around it"
+    );
+    assert_eq!(
+        heard(&events),
+        0,
+        "the node around the field hears none of it"
+    );
+}
+
+#[gpui_kit::test]
+fn the_grid_around_a_frame_hears_its_keys_outside_the_frame_and_the_ones_nothing_in_it_takes(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    bound(cx);
+    let around = grid(framing(div().w_full().h(px(120.))));
+    let window = cx.open_window(size(px(300.), px(400.)), |_, _| ViewTree::new(around));
+    let tree = window.root(cx).unwrap();
+    let seat = cx.new(|cx| Seat::new("frames-keys-around", 1 << 43, cx));
+    tree.update(cx, |tree, cx| {
+        tree.set_frames(HashMap::from([(path(), Framed::Seated(seat))]), cx)
+    });
+    let mut native = VisualTestContext::from_window(window.into(), cx);
+    let (events, _subscription) = emitted(&tree, &mut native);
+    native.update(crate::render::draw_frame);
+    super::consumed_keys::focus(&tree, &["root"], &mut native);
+    super::consumed_keys::press(&mut native, "e");
+    native.run_until_parked();
+    assert_eq!(heard(&events), 1, "the grid takes the key it consumes");
+    native.simulate_click(point(px(20.), px(20.)), gpui_kit::Modifiers::none());
+    native.run_until_parked();
+    let in_the_frame = native.update(|window, cx| {
+        let grid = &tree.read(cx).view_focus_targets[&1];
+        window.focused(cx).is_some() && !grid.is_focused(window)
+    });
+    assert!(in_the_frame, "the press moved the keys into the frame");
+    super::consumed_keys::press(&mut native, "e");
+    native.run_until_parked();
+    assert_eq!(
+        heard(&events),
+        2,
+        "the grid takes it from inside a frame that does not"
+    );
+    super::consumed_keys::press(&mut native, "x");
+    native.run_until_parked();
+    assert_eq!(
+        heard(&events),
+        3,
+        "a key nothing in the frame takes goes on up to the grid"
+    );
+}
+
+#[gpui_kit::test]
+fn a_key_held_as_the_keys_move_into_a_frame_comes_up_to_the_view_around_it(
     cx: &mut gpui_kit::TestAppContext,
 ) {
     cx.update(gpui_kit::init);
@@ -176,7 +319,7 @@ fn a_key_held_around_a_frame_comes_up_as_the_focus_enters_the_frame(
     }
     let window = cx.open_window(size(px(300.), px(400.)), |_, _| ViewTree::new(framed));
     let tree = window.root(cx).unwrap();
-    let seat = cx.new(|cx| crate::runtime::Seat::new("frames-render-held", 1 << 46, cx));
+    let seat = cx.new(|cx| Seat::new("frames-render-held", 1 << 46, cx));
     tree.update(cx, |tree, cx| {
         tree.set_frames(HashMap::from([(path(), Framed::Seated(seat))]), cx)
     });
@@ -189,14 +332,20 @@ fn a_key_held_around_a_frame_comes_up_as_the_focus_enters_the_frame(
     super::consumed_keys::press(&mut native, "a");
     native.simulate_click(point(px(20.), px(20.)), gpui_kit::Modifiers::none());
     native.run_until_parked();
-    native.update(crate::render::draw_frame);
+    native.update(|window, cx| {
+        let up = gpui_kit::KeyUpEvent {
+            keystroke: gpui_kit::Keystroke::parse("a").unwrap(),
+        };
+        window.dispatch_event(gpui_kit::PlatformInput::KeyUp(up), cx);
+        crate::render::draw_frame(window, cx);
+    });
     native.run_until_parked();
     let came_up = (events.borrow().iter())
         .filter(|event| matches!(event, wire::Event::KeyUp { handler: 2, .. }))
         .count();
     assert_eq!(
         came_up, 1,
-        "the key the view heard go down comes up as the keys move into the frame"
+        "the key the view heard go down comes up to it once, from inside the frame"
     );
 }
 
@@ -237,28 +386,4 @@ fn a_card_frame_is_never_placed_and_a_press_in_a_seated_frame_takes_the_keys(
         focused(&mut native),
         "a press inside the frame moves the keys into it"
     );
-}
-
-#[gpui_kit::test]
-fn a_key_typed_in_a_frame_never_reaches_the_view_around_it(cx: &mut gpui_kit::TestAppContext) {
-    cx.update(gpui_kit::init);
-    let mut framed = framing(div().w_full().h(px(120.)));
-    if let wire::Node::Container(view_wire::ContainerNode { interactivity, .. }) = &mut framed {
-        interactivity.get_or_insert_default().on_key_down = Some(1);
-    }
-    let window = cx.open_window(size(px(300.), px(400.)), |_, _| ViewTree::new(framed));
-    let tree = window.root(cx).unwrap();
-    let seat = cx.new(|cx| crate::runtime::Seat::new("frames-render-typed", 1 << 43, cx));
-    tree.update(cx, |tree, cx| {
-        tree.set_frames(HashMap::from([(path(), Framed::Seated(seat))]), cx)
-    });
-    let mut native = VisualTestContext::from_window(window.into(), cx);
-    let (events, _subscription) = emitted(&tree, &mut native);
-    native.update(crate::render::draw_frame);
-    native.simulate_click(point(px(20.), px(20.)), gpui_kit::Modifiers::none());
-    native.run_until_parked();
-    super::consumed_keys::press(&mut native, "x");
-    native.run_until_parked();
-    let heard = (events.borrow().iter()).any(|event| matches!(event, wire::Event::KeyDown { .. }));
-    assert!(!heard, "the view around the frame hears none of its keys");
 }

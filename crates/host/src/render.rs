@@ -345,9 +345,7 @@ pub struct ViewTree {
 
     // Native widgets, one per mounted node.
     fields: HashMap<AuthoredPath, Field>,
-    /// The one keystroke interceptor the fields share, once one is mounted:
-    /// a view's claim on a key runs before the engine's own bindings.
-    keystrokes: Option<Subscription>,
+    hears_keys: bool,
     /// A rich text with links: its Tab stop and the link its arrows picked.
     links: HashMap<AuthoredPath, text::links::Links>,
     sensors: HashMap<AuthoredPath, SensorState>,
@@ -505,7 +503,7 @@ impl ViewTree {
             floating: None,
             float_blocked: false,
             faded: false,
-            keystrokes: None,
+            hears_keys: false,
             links: HashMap::new(),
             authored_path: Vec::new(),
             scrolls: HashMap::new(),
@@ -729,7 +727,7 @@ impl ViewTree {
             Node::Remote { .. } => self.remote(node, cx),
             Node::Artifact { .. } => self.artifact(node, window, cx),
             Node::Video { .. } => self.video(node, cx),
-            Node::Embed { .. } => self.embedded(node, window, cx),
+            Node::Embed { .. } => self.embedded(node, cx),
         };
         let element = match std::mem::replace(&mut self.pressed_at, outer_pressed_at) {
             Some(at) => accessibility::Measured { element, at }.into_any_element(),
