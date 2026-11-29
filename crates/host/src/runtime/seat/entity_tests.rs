@@ -924,6 +924,7 @@ fn a_load_that_panics_shows_the_failure_with_retry(cx: &mut TestAppContext) {
 #[cfg(feature = "av")]
 #[gpui_kit::test]
 fn a_view_that_traps_lets_its_camera_go(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
     const PROGRAM: &str = "trapping-camera";
     let camera = wire::Node::Camera {
         id: wire::ElementIdWire::Name("camera".into()),
