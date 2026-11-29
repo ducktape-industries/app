@@ -165,6 +165,7 @@ tempfile.workspace = true
 # the node's client, shared with the phone; a signer is whatever the shell
 # seats (`noded_client::Signer`), so no key crate is named here
 noded-client = { path = "../noded-client" }
+ducktape-founding = { path = "../founding" }
 # a session's state track, each object checked against its leader node's key (`runtime/kernel/session.rs`):
 # a verifier only, holding no key, so the host stays key-blind (tools/dep-gate.sh row 1)
 ed25519-dalek = "2.2"

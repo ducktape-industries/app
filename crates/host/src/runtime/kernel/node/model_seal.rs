@@ -1,8 +1,8 @@
 //! `op.model_seal`: a model account's browser sign-in begun, or its pasted code or key made into the
-//! account and sealed for the node the view names (`backend::sign_in`), a sign-in once the person
+//! account and sealed for the node the view names (`ducktape_founding::sign_in`), a sign-in once the person
 //! confirmed that node (`node::spawn_model_seal`).
 use super::*;
-use backend::sign_in::{self, Failed, Keyed, Made, Wire};
+use ducktape_founding::sign_in::{self, Failed, Keyed, Made, Wire};
 use view_wire::methods::{ModelSealAnswer, ModelSealAsk};
 
 pub(in crate::runtime::kernel) fn model_seal(node: Node, ask: Vec<u8>) -> Answered {

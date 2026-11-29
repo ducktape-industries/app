@@ -2944,6 +2944,7 @@ dependencies = [
  "design",
  "ducklink",
  "ducktape-av",
+ "ducktape-founding",
  "ducktape-gpui-linux",
  "ducktape-home",
  "ducktape-host",
@@ -3051,6 +3052,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "ducktape-founding"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "base64 0.22.1",
+ "blob",
+ "borsh",
+ "borsh-json",
+ "chat",
+ "commonware-codec",
+ "commonware-cryptography",
+ "conversations",
+ "delivery",
+ "ducktape-rt",
+ "files",
+ "futures",
+ "halo-contract",
+ "halo-extension-model-contract",
+ "harness",
+ "identity",
+ "node-seal",
+ "noded-client",
+ "programs",
+ "rand 0.8.8",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+ "toml 0.9.12+spec-1.1.0",
+ "url",
+ "valset-contract",
+ "view-wire",
+]
+
+[[package]]
 name = "ducktape-gpui-ios"
 version = "0.3.9"
 dependencies = [
@@ -3141,6 +3177,7 @@ dependencies = [
  "ducklink",
  "ducktape-a11y-platform",
  "ducktape-av",
+ "ducktape-founding",
  "ducktape-rt",
  "ducktape-voice-call",
  "ducktape-web",

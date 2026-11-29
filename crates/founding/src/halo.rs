@@ -1,0 +1,274 @@
+//! What a founder's node is given on its network: the validator vote it holds for the founder,
+//! the halo programs placed on it, its compute offer and the agents its workspace serves.
+
+use halo_contract as halo;
+use noded_client::Error;
+use noded_client::wire::{CONSENT, ConsentAsk, Layer};
+use serde_json::{Value, json};
+
+use crate::setup::ANOTHER_VERSION;
+use crate::team::agent;
+use crate::{Node, ask, bound, framed, hex, sent, submit};
+
+pub(crate) const MODEL: &str = "model";
+const COMPUTE: &str = "compute";
+const WORKSPACE: &str = "workspace";
+const VOTER: &str = "validator";
+
+pub async fn vote(node: &Node<'_>, founder: u64, key: &[u8]) -> Result<(), String> {
+    let valset = bound(node, abi::role::VALIDATORS).await?;
+    let identity = bound(node, abi::role::IDENTITY).await?;
+    let voices = json!({"voices": {"key": hex(&node.signer.public_key())}});
+    let voices = ask(node, &valset, voices).await?;
+    if voiced(&voices) {
+        return Ok(());
+    }
+    let account = agent(node, &identity, founder, VOTER).await?;
+    join_key(node, &identity, account, key, "node").await
+}
+
+fn voiced(voices: &Value) -> bool {
+    voices
+        .pointer("/voices")
+        .and_then(Value::as_array)
+        .is_some_and(|voices| !voices.is_empty())
+}
+
+async fn join_key(
+    node: &Node<'_>,
+    identity: &str,
+    account: u64,
+    key: &[u8],
+    label: &str,
+) -> Result<(), String> {
+    let joined = ask(node, identity, json!({"of_key": {"key": hex(key)}})).await?;
+    if joined.pointer("/number").and_then(Value::as_u64).is_some() {
+        return Ok(());
+    }
+    let generation = ask(node, identity, json!({"generation": {"key": hex(key)}}))
+        .await?
+        .pointer("/generation")
+        .and_then(Value::as_u64)
+        .ok_or("identity answered no generation for the key")?;
+    let consenting = ConsentAsk {
+        account,
+        generation,
+        expires_at: u64::MAX,
+    };
+    let frame = framed(node, CONSENT, abi::encode(&consenting)).await?;
+    let consented = node
+        .client
+        .consent(frame.encode())
+        .await
+        .map_err(|error| error.to_string())?;
+    let consent = json!({
+        "account": account,
+        "expires_at": u64::MAX,
+        "key": hex(&consented.key),
+        "proof": hex(&consented.proof),
+    });
+    let add = json!({"add_key": {"consent": consent, "label": label, "scheme": "ed25519"}});
+    sent(node, identity, add).await
+}
+
+pub async fn place(
+    node: &Node<'_>,
+    key: &[u8],
+    program: &str,
+    folder: Option<String>,
+) -> Result<(), String> {
+    node.client.listed().await.map_err(unlisted)?;
+    let asked = halo::Query::Node { key: key.to_vec() };
+    let halo::Reply::Node(Some(listed)) = halo_asked(node, asked).await? else {
+        return Err("This node is not listed on the network.".to_owned());
+    };
+    if listed.owner.is_none() {
+        let target = bound(node, abi::role::HALO).await?;
+        let claim = halo::Op::Claim { node: key.to_vec() };
+        submit(node, &target, abi::encode(&claim))
+            .await
+            .map_err(|refusal| refusal.sentence)?;
+    }
+    let asked = halo::Query::Code {
+        program: program.to_owned(),
+    };
+    let code = match halo_asked(node, asked).await? {
+        halo::Reply::Code(Some(code)) => code,
+        halo::Reply::Code(None) => {
+            return Err(format!("This network keeps no halo code for {program}."));
+        }
+        other => return Err(format!("halo answered {other:?} for {program}'s code")),
+    };
+    if placed(node, key, program, &code).await? {
+        return Ok(());
+    }
+    let entry = blob::contract::Entry {
+        id: code.code,
+        kind: ::programs::CODE_KIND.to_owned(),
+        len: code.len,
+    };
+    node.host.hold(vec![entry]).await?;
+    let target = bound(node, abi::role::HALO).await?;
+    let valset = bound(node, abi::role::VALIDATORS).await?;
+    let place = json!({"place_on": {
+        "node": hex(key),
+        "program": program,
+        "folder": folder,
+        "listen": [],
+    }});
+    let place = node.host.encode(&target, place).await.map_err(|refusal| {
+        format!(
+            "{target} takes no placement from the vote: {}",
+            refusal.sentence
+        )
+    })?;
+    let motion = json!({"vote": {"role": {"role": abi::role::HALO, "op": hex(&place)}}});
+    let voted = node
+        .host
+        .send(&valset, motion)
+        .await
+        .map_err(|refusal| refusal.sentence)?;
+    let voted =
+        abi::decode::<valset_contract::Voted>(&voted).map_err(|refusal| refusal.sentence)?;
+    match voted {
+        valset_contract::Voted::Counted { votes, needed } => Err(format!(
+            "Your vote to place {program} on this node is counted, {votes} of the {needed} it needs: it is placed once the other validators vote for it."
+        )),
+        valset_contract::Voted::Enacted => match placed(node, key, program, &code).await? {
+            true => Ok(()),
+            false => Err(format!(
+                "The validators' vote passed, but halo refused to place {program} on this node."
+            )),
+        },
+    }
+}
+
+fn unlisted(error: Error) -> String {
+    match error {
+        Error::Failed { status: 404, .. } => ANOTHER_VERSION.to_owned(),
+        Error::Failed { sentence, .. } => format!("This node's halo is not running: {sentence}"),
+        error => error.to_string(),
+    }
+}
+
+async fn placed(
+    node: &Node<'_>,
+    key: &[u8],
+    program: &str,
+    code: &halo::Code,
+) -> Result<bool, String> {
+    let mut after = None;
+    loop {
+        let asked = halo::Query::Placements {
+            node: key.to_vec(),
+            after,
+            limit: Some(halo::MAX_PAGE),
+        };
+        let (placements, next) = match halo_asked(node, asked).await? {
+            halo::Reply::Placements {
+                placements, next, ..
+            } => (placements, next),
+            other => return Err(format!("halo answered {other:?} for the node's placements")),
+        };
+        let same = |placement: &halo::Placement| {
+            placement.program == program && placement.code == code.code
+        };
+        if placements.iter().any(same) {
+            return Ok(true);
+        }
+        match next {
+            Some(next) => after = Some(next),
+            None => return Ok(false),
+        }
+    }
+}
+
+async fn halo_asked(node: &Node<'_>, asked: halo::Query) -> Result<halo::Reply, String> {
+    let answer = node
+        .client
+        .role_query(
+            Layer::Preconfirmed,
+            node.signer,
+            node.network.as_bytes(),
+            abi::role::HALO,
+            abi::encode(&asked),
+        )
+        .await
+        .map_err(|asked| match asked {
+            noded_client::Asked::Unsigned(refusal) => refusal.0,
+            noded_client::Asked::Node(error) => error.to_string(),
+        })?;
+    abi::decode(&answer).map_err(|refusal| refusal.sentence)
+}
+
+pub async fn offer_compute(node: &Node<'_>, key: &[u8], read: &[String]) -> Result<(), String> {
+    let offer = json!({
+        "labels": [],
+        "reserved": false,
+        "read": read,
+        "toolchains": [],
+        "connect": null,
+        "cache_bound": null,
+    });
+    let offered = json!({"offer": {"node": hex(key), "offer": offer}});
+    sent(node, COMPUTE, offered).await
+}
+
+pub async fn allow(node: &Node<'_>, key: &[u8], agents: &[u64]) -> Result<(), String> {
+    let allowed = json!({"allow": {"node": hex(key), "agents": agents}});
+    sent(node, WORKSPACE, allowed).await
+}
+
+#[cfg(test)]
+mod tests {
+    use futures::executor::block_on;
+
+    use super::*;
+    use crate::fake::{Fake, node, unreached};
+
+    #[test]
+    fn the_compute_offer_names_the_node_and_what_it_reads() {
+        let (client, host) = (unreached(), Fake::default());
+        let read = vec!["/shared".to_owned()];
+        block_on(offer_compute(&node(&client, &host), &[0x0a, 0xff], &read)).unwrap();
+        let offer = json!({"labels": [], "reserved": false, "read": ["/shared"], "toolchains": [], "connect": null, "cache_bound": null});
+        let offered = json!({"offer": {"node": "0aff", "offer": offer}});
+        assert_eq!(host.sent(), [(COMPUTE.to_owned(), offered)]);
+    }
+
+    #[test]
+    fn the_workspace_serves_the_agents_it_is_allowed_and_a_refusal_says_why() {
+        let (client, host) = (unreached(), Fake::default());
+        block_on(allow(&node(&client, &host), &[0x0a, 0xff], &[21, 22])).unwrap();
+        let allowed = json!({"allow": {"node": "0aff", "agents": [21, 22]}});
+        assert_eq!(host.sent(), [(WORKSPACE.to_owned(), allowed)]);
+        let refusal = abi::Refusal::new(abi::reason::UNAUTHORIZED, "not yours".to_owned());
+        let host = Fake::default().refusing("workspace allow", refusal);
+        let refused = block_on(allow(&node(&client, &host), &[1], &[21]));
+        assert_eq!(refused, Err("not yours".to_owned()));
+    }
+
+    #[test]
+    fn a_founder_whose_key_has_a_voice_holds_the_vote_already() {
+        assert!(voiced(&json!({"voices": [{"key": "07"}]})));
+        assert!(!voiced(&json!({"voices": []})));
+        assert!(!voiced(&json!({"other": null})));
+    }
+
+    #[test]
+    fn a_node_whose_halo_is_not_listed_says_why_and_an_older_node_says_the_versions_differ() {
+        let older = Error::Failed {
+            status: 404,
+            sentence: String::new(),
+        };
+        assert_eq!(unlisted(older), ANOTHER_VERSION);
+        let stopped = Error::Failed {
+            status: 503,
+            sentence: "the founder halo stopped serving".to_owned(),
+        };
+        assert_eq!(
+            unlisted(stopped),
+            "This node's halo is not running: the founder halo stopped serving"
+        );
+    }
+}

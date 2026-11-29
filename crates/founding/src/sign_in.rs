@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use view_wire::methods::{ModelPlan, ModelTo};
 
-use super::RpcClient;
+use noded_client::Client as RpcClient;
 
 #[cfg(test)]
 mod tests;

@@ -20,13 +20,11 @@ pub mod join;
 pub mod light;
 #[cfg_attr(not(feature = "live-client"), allow(dead_code))]
 pub mod live;
-pub mod onboarding;
 pub mod passkey;
 mod prefs;
 #[cfg(feature = "recovery")]
 pub mod recovery;
 mod session;
-pub mod sign_in;
 pub mod views;
 
 /// Where the host keeps its files: the shell's word (`contract::Dirs`).
@@ -49,9 +47,9 @@ pub use prefs::{
     save_verification, save_web_links,
 };
 pub use session::{
-    KeySeat, Opened, anchor, hold_seat, key_seat, lock_signer, open_key, open_with, query_signer,
-    seat_key, seat_moves, seated, seated_frame, seated_key, seated_role_frame, seated_sign,
-    seated_signer, signed_query, unseat,
+    KeySeat, Opened, Seated, anchor, hold_seat, key_seat, lock_signer, open_key, open_with,
+    query_signer, seat_key, seat_moves, seated, seated_frame, seated_key, seated_role_frame,
+    seated_sign, seated_signer, signed_query, unseat,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use session::{answer_open, seat_serial};

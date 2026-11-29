@@ -6,12 +6,13 @@ use std::collections::BTreeSet;
 use std::future::Future;
 
 use super::{Account, AccountStep, Link, Screen, Session, SessionState, Slice, spawn_on_runtime};
-use crate::backend::founding::{self, ModelAccount};
-use crate::backend::onboarding::Onboarding;
-use crate::backend::sign_in::{self, Keyed, Wire};
+use crate::backend::founding::{Seat, founder_key};
+use crate::backend::rpc_client;
 use crate::contract::{Installed, LocalNode};
+use ducktape_founding::sign_in::{self, Keyed, Wire};
+use ducktape_founding::{self as founding, Facts, Founded, ModelAccount, Onboarding};
 use gpui_kit::{App, Context, Entity, Subscription, Task};
-use noded_client::wire::{Found, Offered as Offering, SetupAnswer, SetupAsk};
+use noded_client::wire::{Found, Offered as Offering};
 use serde_json::Value;
 use view_wire::methods::ModelPlan;
 
@@ -530,21 +531,16 @@ impl Founding {
         self.code = Some(code.clone());
         self.begin(cx);
         let asked = origin.clone();
-        let work = async move { founding::set_up(&asked, &code, &SetupAsk::Facts).await };
+        let work = async move { founding::facts(&rpc_client(&asked), &code).await };
         self.call = Some(spawn_on_runtime(cx, work, move |this, answer, cx| {
             this.facts(origin, answer, cx)
         }));
     }
 
-    fn facts(
-        &mut self,
-        origin: String,
-        answer: Result<SetupAnswer, String>,
-        cx: &mut Context<Self>,
-    ) {
+    fn facts(&mut self, origin: String, answer: Result<Facts, String>, cx: &mut Context<Self>) {
         self.call = None;
         match answer {
-            Ok(SetupAnswer::Facts { node, halo }) => {
+            Ok(Facts { node, halo }) => {
                 self.edit(
                     |state| {
                         state.busy = false;
@@ -559,13 +555,6 @@ impl Founding {
                 self.show(Screen::Found, cx);
                 self.load_catalog(cx);
             }
-            Ok(SetupAnswer::Founded { .. }) => {
-                self.fail("This node is founded already. Connect to it instead.", cx)
-            }
-            Ok(SetupAnswer::Refused(why)) => self.fail(why, cx),
-            Ok(
-                SetupAnswer::Joined { .. } | SetupAnswer::Catalog(_) | SetupAnswer::Onboarding(_),
-            ) => self.fail("The node answered something other than its facts.", cx),
             Err(error) => self.fail(error, cx),
         }
     }
@@ -576,8 +565,9 @@ impl Founding {
         };
         let endpoint = self.state.endpoint.clone();
         let work = async move {
-            let catalog = founding::set_up(&endpoint, &code, &SetupAsk::Catalog).await?;
-            let onboarding = founding::onboarding(&endpoint, &code).await;
+            let setup = rpc_client(&endpoint);
+            let catalog = founding::catalog(&setup, &code).await?;
+            let onboarding = founding::onboarding(&setup, &code).await;
             Ok::<_, String>((catalog, onboarding))
         };
         self.cataloging = Some(spawn_on_runtime(cx, work, |this, answer, cx| {
@@ -587,12 +577,12 @@ impl Founding {
 
     fn catalogued(
         &mut self,
-        answer: Result<(SetupAnswer, Result<Onboarding, String>), String>,
+        answer: Result<(Vec<Offering>, Result<Onboarding, String>), String>,
         cx: &mut Context<Self>,
     ) {
         self.cataloging = None;
         match answer {
-            Ok((SetupAnswer::Catalog(catalog), onboarding)) => {
+            Ok((catalog, onboarding)) => {
                 self.edit(
                     |state| {
                         let founded = catalog.iter().filter(|offered| offered.founded);
@@ -603,8 +593,6 @@ impl Founding {
                     cx,
                 );
             }
-            Ok((SetupAnswer::Refused(why), _)) => self.fail(why, cx),
-            Ok(_) => self.fail("The node answered something other than its catalog.", cx),
             Err(error) => self.fail(error, cx),
         }
     }
@@ -707,7 +695,7 @@ impl Founding {
         let (endpoint, named, at) = (self.state.endpoint.clone(), network.clone(), halo.clone());
         let picked = self.state.picked.clone();
         let work = async move {
-            let founder = founding::founder_key(&named, time).await?;
+            let founder = founder_key(&named, time).await?;
             let found = Found {
                 network: named,
                 time,
@@ -715,7 +703,7 @@ impl Founding {
                 halo: at,
                 picked,
             };
-            founding::set_up(&endpoint, &code, &SetupAsk::Found(found)).await
+            founding::found(&rpc_client(&endpoint), &code, found).await
         };
         self.found_call = Some(spawn_on_runtime(cx, work, move |this, answer, cx| {
             this.founded(network, halo, answer, cx)
@@ -726,12 +714,12 @@ impl Founding {
         &mut self,
         network: String,
         halo: String,
-        answer: Result<SetupAnswer, String>,
+        answer: Result<Founded, String>,
         cx: &mut Context<Self>,
     ) {
         self.found_call = None;
         match answer {
-            Ok(SetupAnswer::Founded {
+            Ok(Founded {
                 node,
                 halo: key,
                 read,
@@ -796,13 +784,6 @@ impl Founding {
                 self.session
                     .update(cx, |session, cx| session.connect(endpoint, cx));
             }
-            Ok(
-                SetupAnswer::Facts { .. }
-                | SetupAnswer::Joined { .. }
-                | SetupAnswer::Catalog(_)
-                | SetupAnswer::Onboarding(_),
-            ) => self.fail("The node did not found the network.", cx),
-            Ok(SetupAnswer::Refused(why)) => self.fail(why, cx),
             Err(error) => self.fail(error, cx),
         }
     }
@@ -827,7 +808,8 @@ impl Founding {
         };
         let job = async move {
             use futures::StreamExt as _;
-            let routes = founding::routes(&client, &network).await?;
+            let seat = Seat::new(client.clone(), network.clone())?;
+            let routes = founding::routes(&seat.node()).await?;
             let providers = providers.unwrap_or_else(|| {
                 routes
                     .iter()
@@ -949,21 +931,20 @@ impl Founding {
             None => return self.fail("The node gave nothing to start the team with.", cx),
         };
         let job = async move {
-            let team = founding::team_accounts(&client, &network, founder, &onboarding).await?;
+            let seat = Seat::new(client, network)?;
+            let node = seat.node();
+            let team = founding::team_accounts(&node, founder, &onboarding).await?;
             let chief = team.first().ok_or("the team has no members")?;
             if local {
                 let agents: Vec<u64> = team.iter().map(|member| member.account).collect();
-                founding::place(&client, &network, &halo, WORKSPACE, Some(folder)).await?;
-                founding::allow(&client, &network, &halo, &agents).await?;
+                founding::place(&node, &halo, WORKSPACE, Some(folder)).await?;
+                founding::allow(&node, &halo, &agents).await?;
             }
-            let put = |blobs: Vec<(String, Vec<u8>)>| {
-                crate::runtime::put_bytes(client.clone(), network.clone(), blobs)
-            };
             let model = (provider.as_str(), model.as_str());
             let workspace = local.then_some(halo.as_slice());
             let wanted = founding::team_files(&onboarding, &team, model, workspace);
-            founding::configure_team(&client, &network, founder, &team, &wanted, put).await?;
-            founding::greet(&client, &network, founder, chief, &onboarding.room).await
+            founding::configure_team(&node, founder, &team, &wanted).await?;
+            founding::greet(&node, founder, chief, &onboarding.room).await
         };
         self.begin(cx);
         self.call = Some(spawn_on_runtime(
@@ -1107,16 +1088,16 @@ impl Founding {
             cx,
         );
         let job = async move {
+            let seat = Seat::new(client, network)?;
+            let on = seat.node();
             match (work, provider) {
-                (Work::Vote, _) => founding::vote(&client, &network, founder, &node).await,
+                (Work::Vote, _) => founding::vote(&on, founder, &node).await,
                 (Work::Compute, _) => {
-                    founding::place(&client, &network, &halo, COMPUTE, None).await?;
-                    founding::offer_compute(&client, &network, &halo, &read).await
+                    founding::place(&on, &halo, COMPUTE, None).await?;
+                    founding::offer_compute(&on, &halo, &read).await
                 }
-                (Work::Model, _) => founding::place(&client, &network, &halo, MODEL, None).await,
-                (Work::Route(_), Some(provider)) => {
-                    founding::route(&client, &network, provider).await
-                }
+                (Work::Model, _) => founding::place(&on, &halo, MODEL, None).await,
+                (Work::Route(_), Some(provider)) => founding::route(&on, provider).await,
                 _ => Ok(()),
             }
         };
@@ -1245,7 +1226,10 @@ impl Founding {
         self.begin(cx);
         let (client, network) = self.reached(cx);
         let first = after.is_none();
-        let job = async move { founding::model_accounts(&client, &network, after).await };
+        let job = async move {
+            let seat = Seat::new(client, network)?;
+            founding::model_accounts(&seat.node(), after).await
+        };
         self.call = Some(spawn_on_runtime(cx, job, move |this, listed, cx| {
             this.call = None;
             match listed {
@@ -1351,7 +1335,10 @@ impl Founding {
             id, provider, name, ..
         } = login;
         let to = (provider, name);
-        let job = async move { founding::signed_in(&client, &network, &id, &pasted, to).await };
+        let job = async move {
+            let seat = Seat::new(client, network)?;
+            founding::signed_in(&seat.node(), &id, &pasted, to).await
+        };
         self.changed(job, cx);
     }
 
@@ -1389,13 +1376,19 @@ impl Founding {
             key,
         };
         let to = (api.service().to_owned(), name);
-        let job = async move { founding::keyed(&client, &network, keyed, to).await };
+        let job = async move {
+            let seat = Seat::new(client, network)?;
+            founding::keyed(&seat.node(), keyed, to).await
+        };
         self.changed(job, cx);
     }
 
     pub fn remove(&mut self, provider: String, name: String, cx: &mut Context<Self>) {
         let (client, network) = self.reached(cx);
-        let job = async move { founding::remove_model(&client, &network, &provider, &name).await };
+        let job = async move {
+            let seat = Seat::new(client, network)?;
+            founding::remove_model(&seat.node(), &provider, &name).await
+        };
         self.changed(job, cx);
     }
 }
@@ -1442,11 +1435,12 @@ async fn offered_by(
     providers: &[String],
     ask: bool,
 ) -> Result<(u64, Vec<Offered>), String> {
+    let seat = Seat::new(client.clone(), network.to_owned())?;
     let (mut offered, mut failed, mut at) = (Vec::new(), None, 0);
     for provider in providers {
         let listed = match ask {
-            true => founding::models(client, network, provider).await,
-            false => founding::listed(client, network, provider).await,
+            true => founding::models(&seat.node(), provider).await,
+            false => founding::listed(&seat.node(), provider).await,
         };
         let listed = match listed {
             Ok((height, listed)) => {

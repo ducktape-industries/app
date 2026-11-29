@@ -7,7 +7,7 @@
 use identity::Op;
 use noded_client::identity::submit;
 
-use super::{RpcClient, query_signer, seated_key, seated_role_frame};
+use super::{RpcClient, query_signer, seated_role_frame};
 
 /// A self-serve account on `network` whose one key is this device's
 /// (seated) key: identity's `Create`, no passkey. Its number and name, as
@@ -19,24 +19,8 @@ pub async fn create_plain_account(
     network: &str,
     name: &str,
 ) -> Result<(u64, String), String> {
-    let device = seated_key(network)
-        .await
-        .map_err(|refusal| refusal.message)?;
-    let name = name.trim();
-    match account_of_key(client, network, device).await? {
-        Some((number, held)) if held == name => return Ok((number, held)),
-        Some((number, _)) => {
-            let rename = Op::SetName {
-                account: number,
-                name: name.to_owned(),
-            };
-            submit_seated(client, network, &rename).await?;
-            return Ok((number, name.to_owned()));
-        }
-        None => {}
-    }
-    let number = create_seated(client, network, name).await?;
-    Ok((number, name.to_owned()))
+    let seat = super::founding::Seat::new(client.clone(), network.to_owned())?;
+    ducktape_founding::account(&seat.node(), name).await
 }
 
 pub async fn create_seated(client: &RpcClient, network: &str, name: &str) -> Result<u64, String> {

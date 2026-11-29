@@ -1,0 +1,42 @@
+[package]
+name = "ducktape-founding"
+edition.workspace = true
+version.workspace = true
+publish = false
+description = "Founding a ducktape network as stateless steps the app calls in order"
+
+[dependencies]
+abi.workspace = true
+base64.workspace = true
+blob.workspace = true
+borsh-json.workspace = true
+chat = { git = "duck://duckpond-725bcad1/forge/programs", rev = "639f0e950a89b80543f8bb96b1b4df0df566d27f", package = "chat" }
+conversations = { git = "duck://duckpond-725bcad1/forge/programs", rev = "639f0e950a89b80543f8bb96b1b4df0df566d27f", package = "conversations" }
+delivery = { git = "duck://duckpond-725bcad1/forge/core", rev = "7c62308183b9edc7fafe48950a32007a9f6dc477", package = "delivery" }
+files = { git = "duck://duckpond-725bcad1/forge/programs", rev = "639f0e950a89b80543f8bb96b1b4df0df566d27f", package = "files" }
+halo-contract.workspace = true
+harness = { git = "duck://duckpond-725bcad1/forge/programs", rev = "639f0e950a89b80543f8bb96b1b4df0df566d27f", package = "harness" }
+identity.workspace = true
+model = { git = "duck://duckpond-725bcad1/forge/programs", rev = "639f0e950a89b80543f8bb96b1b4df0df566d27f", package = "halo-extension-model-contract" }
+node-seal = { git = "duck://duckpond-725bcad1/forge/core", rev = "7c62308183b9edc7fafe48950a32007a9f6dc477", package = "node-seal" }
+noded-client = { path = "../noded-client" }
+programs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "639f0e950a89b80543f8bb96b1b4df0df566d27f", package = "programs" }
+rand.workspace = true
+rt = { package = "ducktape-rt", path = "../rt" }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+toml = "0.9"
+url = "2"
+valset-contract = { git = "duck://duckpond-725bcad1/forge/programs", rev = "639f0e950a89b80543f8bb96b1b4df0df566d27f", package = "valset-contract" }
+view-wire.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+tokio = { version = "1", features = ["io-util", "net"] }
+
+[dev-dependencies]
+borsh.workspace = true
+commonware-codec.workspace = true
+commonware-cryptography.workspace = true
+futures.workspace = true
+noded-client = { path = "../noded-client", features = ["commonware"] }

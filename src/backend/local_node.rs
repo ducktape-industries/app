@@ -287,8 +287,12 @@ fn written(binary: &[u8], part: &Path) -> Result<(), String> {
 mod tests {
     use super::*;
     use commonware_cryptography::{Signer as _, ed25519};
-    use ducktape_host::backend::{self, founding};
-    use noded_client::wire::{Found, SetupAnswer, SetupAsk};
+    use ducktape_founding as founding;
+    use ducktape_founding::sign_in::{Keyed, Wire};
+    use ducktape_host::backend::{self, founding::Seat};
+    use noded_client::wire::Found;
+
+    const NETWORK: &str = "rehearsal";
 
     #[test]
     fn the_release_names_each_platforms_binary_and_its_sha256() {
@@ -324,16 +328,16 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "installs the released node under a home of its own and founds a network on it, which binds the UDP the pods sandbox refuses: integration.toml runs it on a Mac"]
-    fn the_released_node_replaces_another_founds_onboards_through_agent_routes_and_starts_over() {
+    #[ignore = "installs the released node under a home of its own and founds a network on it through every founding step, which binds the UDP the pods sandbox refuses: integration.toml runs it on a Mac"]
+    fn the_released_node_replaces_another_is_founded_through_every_step_and_starts_over() {
         let platform = PLATFORM.expect("a platform the release publishes a node for");
         let home = tempfile::tempdir().unwrap();
         let other = installed_at(home.path());
         std::fs::create_dir_all(other.parent().unwrap()).unwrap();
         std::fs::write(&other, b"a node of another release").unwrap();
-        let rehearsed = rt::task::handle().block_on(rehearsed(platform, home.path().to_owned()));
+        let founded = rt::task::handle().block_on(rehearsed(platform, home.path().to_owned()));
         let started_over = rt::task::handle().block_on(started_over(home.path().to_owned()));
-        rehearsed.unwrap();
+        founded.unwrap();
         started_over.unwrap();
     }
 
@@ -369,93 +373,76 @@ mod tests {
         let code = installed
             .setup_code
             .ok_or("the node waits under no setup code")?;
-        let code = founding::code(&code)?;
-        let endpoint = noded_client::endpoint::endpoint_origin(&installed.address)
+        founded(&installed.address, &code).await
+    }
+
+    async fn founded(address: &str, code: &str) -> Result<(), String> {
+        let code = founding::code(code)?;
+        let endpoint = noded_client::endpoint::endpoint_origin(address)
             .ok_or("the node answers at no origin")?;
-        let halo = match founding::set_up(&endpoint, &code, &SetupAsk::Facts).await? {
-            SetupAnswer::Facts { halo, .. } => halo,
-            other => return Err(format!("Facts answered {other:?}")),
-        };
-        let catalog = match founding::set_up(&endpoint, &code, &SetupAsk::Catalog).await? {
-            SetupAnswer::Catalog(catalog) => catalog,
-            other => return Err(format!("Catalog answered {other:?}")),
-        };
-        founding::onboarding(&endpoint, &code).await?;
+        let setup = backend::rpc_client(&endpoint);
+        let facts = founding::facts(&setup, &code).await?;
+        let catalog = founding::catalog(&setup, &code).await?;
+        let onboarding = founding::onboarding(&setup, &code).await?;
         let picked = catalog
             .into_iter()
             .filter(|offered| offered.founded || offered.id == "compute")
-            .map(|offered| offered.id);
+            .map(|offered| offered.id)
+            .collect();
         let founder = ed25519::PrivateKey::from_seed(41);
         let since_epoch = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_err(|error| error.to_string())?;
         let found = Found {
-            network: "rehearsal".to_owned(),
+            network: NETWORK.to_owned(),
             time: since_epoch.as_millis() as u64,
             founder: founder.public_key().as_ref().to_vec(),
-            halo: halo
+            halo: facts
+                .halo
                 .first()
                 .cloned()
                 .ok_or("the node names no halo address")?,
-            picked: picked.collect(),
+            picked,
         };
-        let founded = founding::set_up(&endpoint, &code, &SetupAsk::Found(found)).await?;
-        let SetupAnswer::Founded { node, halo, read } = founded else {
-            return Err(format!("Found answered {founded:?}"));
-        };
-        let founded = Founded {
-            node: &node,
-            halo: &halo,
-            read: &read,
-        };
-        onboarded(&endpoint, "rehearsal", founder, founded).await
-    }
-
-    struct Founded<'a> {
-        node: &'a [u8],
-        halo: &'a [u8],
-        read: &'a [String],
-    }
-
-    async fn onboarded(
-        endpoint: &str,
-        network: &str,
-        founder: ed25519::PrivateKey,
-        founded: Founded<'_>,
-    ) -> Result<(), String> {
-        let Founded { node, halo, read } = founded;
-        backend::seat_key(network, std::sync::Arc::new(founder)).await;
-        let client = backend::rpc_client(endpoint);
+        let founded = founding::found(&setup, &code, found).await?;
+        backend::seat_key(NETWORK, std::sync::Arc::new(founder)).await;
+        let client = backend::rpc_client(&endpoint);
         client
             .answering(None)
             .await
             .map_err(|error| error.to_string())?;
-        let (account, named) =
-            backend::identity::create_plain_account(&client, network, "Rehearsal").await?;
+        let seat = Seat::new(client, NETWORK.to_owned())?;
+        let node = seat.node();
+        let (account, named) = founding::account(&node, "Rehearsal").await?;
         if named != "Rehearsal" {
             return Err(format!("the founder's account is named {named}"));
         }
-        founding::vote(&client, network, account, node).await?;
-        founding::place(&client, network, halo, "compute", None).await?;
-        founding::offer_compute(&client, network, halo, read).await?;
-        founding::place(&client, network, halo, "model", None).await?;
+        founding::vote(&node, account, &founded.node).await?;
+        founding::place(&node, &founded.halo, "compute", None).await?;
+        founding::offer_compute(&node, &founded.halo, &founded.read).await?;
+        founding::place(&node, &founded.halo, "model", None).await?;
         for (provider, _) in ducktape_host::session::OFFERED {
-            founding::route(&client, network, provider).await?;
+            founding::route(&node, provider).await?;
         }
-        let keyed = backend::sign_in::Keyed {
-            wire: backend::sign_in::Wire::Anthropic,
+        let keyed = Keyed {
+            wire: Wire::Anthropic,
             base: "http://127.0.0.1:9".to_owned(),
             key: String::new(),
         };
-        let to = ("anthropic".to_owned(), "rehearsal".to_owned());
-        founding::keyed(&client, network, keyed, to).await?;
-        let (accounts, _) = founding::model_accounts(&client, network, None).await?;
-        let added = accounts
-            .iter()
-            .any(|account| account.provider == "anthropic" && account.name == "rehearsal");
-        match added {
-            true => Ok(()),
-            false => Err("model lists no account the founder added".to_owned()),
+        let to = ("anthropic".to_owned(), NETWORK.to_owned());
+        founding::keyed(&node, keyed, to).await?;
+        let (accounts, _) = founding::model_accounts(&node, None).await?;
+        let added = (accounts.iter())
+            .any(|account| account.provider == "anthropic" && account.name == NETWORK);
+        if !added {
+            return Err("model lists no account the founder added".to_owned());
         }
+        let team = founding::team_accounts(&node, account, &onboarding).await?;
+        let chief = team.first().ok_or("the team has no members")?;
+        let wanted = founding::team_files(&onboarding, &team, ("anthropic", NETWORK), None);
+        founding::configure_team(&node, account, &team, &wanted).await?;
+        founding::greet(&node, account, chief, &onboarding.room)
+            .await
+            .map(drop)
     }
 }
