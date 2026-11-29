@@ -287,7 +287,10 @@ fn a_method_is_reached_only_through_its_declared_capability() {
             );
             continue;
         }
-        if *kind == "notify.lists" {
+        if matches!(
+            *kind,
+            "notify.lists" | "notify.folder_lists" | "notify.titles"
+        ) {
             assert_eq!(
                 refused_with(&[family], kind).as_deref(),
                 Some(refusal::UNKNOWN_REQUEST),

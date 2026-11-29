@@ -604,12 +604,22 @@ pub(super) fn answer(
         (Capability::Slot, "rail") => slot::follow_rail(view, id),
         (Capability::Slot, "notices") => slot::follow_notices(view, id),
         (Capability::Slot, "findable") => slot::set_findable(view, id, payload),
-        (Capability::Slot, "listed") => lists::follow_listed(view, id),
-        (Capability::Slot, "list") => lists::list(view, id, payload),
+        (Capability::Slot, "listed") => lists::follow_listed::<lists::Flat>(view, id),
+        (Capability::Slot, "list") => lists::list::<lists::Flat>(view, id, payload),
+        (Capability::Slot, "folder_listed") => lists::follow_listed::<lists::Levels>(view, id),
+        (Capability::Slot, "folder_list") => lists::list::<lists::Levels>(view, id, payload),
+        (Capability::Slot, "titled") => lists::follow_listed::<lists::Titled>(view, id),
+        (Capability::Slot, "titles") => lists::list::<lists::Titled>(view, id, payload),
         (Capability::Slot, "opened") => slot::follow_opened(view, id),
         (Capability::Slot, "close") => slot::close(view, id, payload),
-        (Capability::Notify, "lists") => lists::follow_asks(view, id, payload),
-        (Capability::Notify, "list") => lists::answered(view, id, payload),
+        (Capability::Notify, "lists") => lists::follow_asks::<lists::Flat>(view, id, payload),
+        (Capability::Notify, "list") => lists::answered::<lists::Flat>(view, id, payload),
+        (Capability::Notify, "folder_lists") => {
+            lists::follow_asks::<lists::Levels>(view, id, payload)
+        }
+        (Capability::Notify, "folder_list") => lists::answered::<lists::Levels>(view, id, payload),
+        (Capability::Notify, "titles") => lists::follow_asks::<lists::Titled>(view, id, payload),
+        (Capability::Notify, "title") => lists::answered::<lists::Titled>(view, id, payload),
         (Capability::Host, "title") => match methods::decode::<String>(payload) {
             Ok(title) => {
                 view.intents.push(Intent::Title(shown_title(&title)));

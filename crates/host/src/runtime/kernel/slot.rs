@@ -242,7 +242,7 @@ mod tests {
                 .count()
         };
         assert_eq!(slot_kinds(false), 0);
-        assert_eq!(slot_kinds(true), 8);
+        assert_eq!(slot_kinds(true), 12);
     }
 
     #[test]
