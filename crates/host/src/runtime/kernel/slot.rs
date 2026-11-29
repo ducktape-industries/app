@@ -130,13 +130,31 @@ pub(super) fn set_findable(view: &mut View, id: u64, payload: &[u8]) {
     }
 }
 
+fn here_of(slot: &Slot, program: &'static str, instance: u64) -> u32 {
+    slot.seats
+        .get(&(program, instance))
+        .map_or(0, |(_, window)| *window)
+}
+
+fn told(here: u32, (front, windows): &Windows) -> methods::SlotWindows {
+    methods::SlotWindows {
+        here,
+        front: *front,
+        windows: windows.clone(),
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn windows_for_test(chain: &str, program: &'static str, instance: u64) -> methods::SlotWindows {
+    let mut slot = slot();
+    let here = here_of(&slot, program, instance);
+    told(here, &watch(&mut slot.windows, chain).borrow())
+}
+
 pub(super) fn follow_windows(view: &mut View, id: u64) {
     let (here, mut heard) = {
         let mut slot = slot();
-        let here = slot
-            .seats
-            .get(&(view.program, view.instance))
-            .map_or(0, |(_, window)| *window);
+        let here = here_of(&slot, view.program, view.instance);
         (
             here,
             watch(&mut slot.windows, &view.connection.chain).subscribe(),
@@ -144,12 +162,7 @@ pub(super) fn follow_windows(view: &mut View, id: u64) {
     };
     spawn_host_subscription(view, id, move |mut items| async move {
         loop {
-            let (front, windows) = heard.borrow_and_update().clone();
-            let now = methods::SlotWindows {
-                here,
-                front,
-                windows,
-            };
+            let now = told(here, &heard.borrow_and_update());
             let delivered = items.send(Ok(methods::encode(&now))).await;
             if !delivered {
                 return;

@@ -2801,6 +2801,8 @@ fn a_title_sent_before_its_showing_in_one_turn_names_the_new_item_not_the_old(
     );
 }
 
+mod scenarios;
+
 #[gpui_kit::test]
 fn a_close_from_the_sidebar_closes_its_item_in_every_window_of_the_network(
     cx: &mut TestAppContext,

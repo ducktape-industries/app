@@ -373,7 +373,9 @@ artifact pieces then show links and HTTPS opens in the system browser.
 
 CI is `.forge/workflows/gates.toml`, on every push to `dev` and `main` and every
 change: format, clippy (`-D warnings`, native, `ax-door`, the host features and
-the wasm crates) and the unit tests, `cargo test --locked --workspace --lib`.
+the wasm crates) and the unit tests, `cargo test --locked --workspace --lib`,
+then the view-wire scenario replay on its own (`every_view_wire_scenario` with
+`-- --ignored`): it reads the kernel's slot feeds, which are one per process.
 A unit test the pods sandbox cannot run (it allows no UDP, no unix socket and no
 Chromium) is `#[ignore]`d with that reason, and
 `.forge/workflows/integration.toml` runs those with `-- --ignored` on the Mac

@@ -12223,6 +12223,7 @@ dependencies = [
  "program",
  "rmp-serde",
  "serde",
+ "serde_json",
  "slotmap",
  "strum 0.28.0",
  "uuid",

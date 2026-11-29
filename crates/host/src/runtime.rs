@@ -841,6 +841,15 @@ pub fn intent_for_test(program: &str, instance: u64, intent: Intent) {
     view.intents.push(intent);
 }
 
+#[cfg(any(test, feature = "test-support"))]
+pub fn answer_for_test(program: &str, instance: u64, request: wire::Request) {
+    let registry = registry().lock().unwrap();
+    let Slot::Ready(view) = &mut registry[&(program, instance)].lock().unwrap().slot else {
+        panic!("{program} is not seated");
+    };
+    view.answer(request, &None);
+}
+
 /// `program`'s seat `instance` listens for routes, as its view's
 /// `host.route` subscription (request 99) would.
 #[cfg(any(test, feature = "test-support"))]

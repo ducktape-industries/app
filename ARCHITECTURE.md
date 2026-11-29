@@ -1252,6 +1252,14 @@ House words, and where one word means several things.
   render). Give every control a role and name through
   `a11y` and an element id the door can address; add a walk to
   `shell/screens_tests.rs` or `panes_tests.rs`.
+- **Change what a seat hears or what one of its calls does.** The
+  view-wire's scenarios (`view_wire::scenario`, programs
+  `crates/sdk/view-wire/scenarios/`) are the contract both halves replay:
+  `shell/entities/windows_tests/scenarios.rs` replays every scenario up to
+  this host's level on the shell, each seat's calls through
+  `runtime::answer_for_test` (the seat's own `View::answer`) and the slot's
+  feeds read off `kernel::slot`. A behaviour change adds a scenario at a new
+  level in programs, then bumps the pin here.
 - **Debug a view that will not load.** Read `app.log` (path from
   `backend::app_log_path`; state dir): every load logs one
   `view_source` line per outcome with stable fields, plus a `view_load`
