@@ -1,5 +1,6 @@
-//! `op.model_seal`: a model account's browser sign-in begun, or its pasted code or key made into
-//! the account and sealed for the node that will hold it (`backend::sign_in`).
+//! `op.model_seal`: a model account's browser sign-in begun, or its pasted code or key made into the
+//! account and sealed for the node the view names (`backend::sign_in`), a sign-in once the person
+//! confirmed that node (`node::spawn_model_seal`).
 use super::*;
 use backend::sign_in::{self, Failed, Keyed, Made, Wire};
 use view_wire::methods::{ModelSealAnswer, ModelSealAsk};
@@ -7,7 +8,6 @@ use view_wire::methods::{ModelSealAnswer, ModelSealAsk};
 pub(in crate::runtime::kernel) fn model_seal(node: Node, ask: Vec<u8>) -> Answered {
     Box::pin(async move {
         let ask = methods::OpModelSeal::decode_request(&ask).map_err(malformed)?;
-        let signer = node.signer();
         let made = match ask {
             ModelSealAsk::Begin { plan } => {
                 let begun = sign_in::begin(plan).map_err(failed)?;
@@ -18,7 +18,7 @@ pub(in crate::runtime::kernel) fn model_seal(node: Node, ask: Vec<u8>) -> Answer
                 return Ok(methods::OpModelSeal::encode_reply(&answer));
             }
             ModelSealAsk::Finish { login, pasted, to } => {
-                sign_in::finish(&node.client, &node.network, &*signer, &login, &pasted, to).await
+                sign_in::finish(&node.client, &login, &pasted, to).await
             }
             ModelSealAsk::Key { key, to } => {
                 let wire = Wire::of(&to.provider)
@@ -32,7 +32,7 @@ pub(in crate::runtime::kernel) fn model_seal(node: Node, ask: Vec<u8>) -> Answer
                     base: wire.base().to_owned(),
                     key,
                 };
-                sign_in::key(&node.client, &node.network, &*signer, keyed, to).await
+                sign_in::key(keyed, to)
             }
         };
         let Made {

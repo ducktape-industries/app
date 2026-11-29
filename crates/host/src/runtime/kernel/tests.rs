@@ -2085,3 +2085,23 @@ fn no_namespace_a_persons_key_signs_under_is_prefix_related_to_view_sign() {
         );
     }
 }
+
+#[test]
+fn a_sign_in_is_sealed_for_a_node_only_after_a_press() {
+    let finish = |id| wire::Request {
+        id,
+        kind: "op.model_seal".into(),
+        payload: methods::encode(&methods::ModelSealAsk::Finish {
+            login: "login".into(),
+            pasted: "code".into(),
+            to: methods::ModelTo {
+                provider: "anthropic".into(),
+                name: "claude-15-1".into(),
+                node: vec![0xc3; 32],
+            },
+        }),
+    };
+    let mut view = view();
+    view.answer(finish(1), &None);
+    assert_eq!(refusal_code(&mut view).as_deref(), Some("needs_gesture"));
+}

@@ -435,16 +435,29 @@ pub async fn add_model(
         .map_err(|refusal| refusal.sentence)
 }
 
+async fn on_this_node(
+    client: &RpcClient,
+    provider: String,
+    name: String,
+) -> Result<ModelTo, String> {
+    let node = sign_in::here(client).await.map_err(said)?;
+    let node = node.ok_or("this node does not say its key, so no account can be sealed for it")?;
+    Ok(ModelTo {
+        provider,
+        name,
+        node,
+    })
+}
+
 pub async fn signed_in(
     client: &RpcClient,
     network: &str,
     login: &str,
     pasted: &str,
-    to: ModelTo,
+    (provider, name): (String, String),
 ) -> Result<(), String> {
-    let signer = seated_signer(network).map_err(|refusal| refusal.message)?;
-    let (provider, name) = (to.provider.clone(), to.name.clone());
-    let made = sign_in::finish(client, network, &signer, login, pasted, to)
+    let to = on_this_node(client, provider.clone(), name.clone()).await?;
+    let made = sign_in::finish(client, login, pasted, to)
         .await
         .map_err(said)?;
     add_model(client, network, (&provider, &name), made).await
@@ -454,13 +467,10 @@ pub async fn keyed(
     client: &RpcClient,
     network: &str,
     keyed: Keyed,
-    to: ModelTo,
+    (provider, name): (String, String),
 ) -> Result<(), String> {
-    let signer = seated_signer(network).map_err(|refusal| refusal.message)?;
-    let (provider, name) = (to.provider.clone(), to.name.clone());
-    let made = sign_in::key(client, network, &signer, keyed, to)
-        .await
-        .map_err(said)?;
+    let to = on_this_node(client, provider.clone(), name.clone()).await?;
+    let made = sign_in::key(keyed, to).map_err(said)?;
     add_model(client, network, (&provider, &name), made).await
 }
 

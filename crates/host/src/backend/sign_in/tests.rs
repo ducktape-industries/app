@@ -135,42 +135,39 @@ fn a_providers_wire_is_its_name_before_the_member() {
 }
 
 #[test]
-fn an_account_goes_to_a_node_of_its_own_before_one_whose_owner_lets_members_add() {
-    let holder = |node: u8, owner: u64, members: bool| Holder {
-        node: vec![node; 32],
-        owner,
-        members,
+fn a_key_is_sealed_for_the_node_it_names() {
+    let keyed = Keyed {
+        wire: Wire::Anthropic,
+        base: "https://api.anthropic.com".to_owned(),
+        key: "sk-ant".to_owned(),
     };
-    let holders = [
-        holder(1, 148, true),
-        holder(2, 39, false),
-        holder(3, 15, false),
-    ];
-    assert_eq!(receiving(&holders, 15), Some(vec![3; 32]));
-    assert_eq!(receiving(&holders, 18), Some(vec![1; 32]));
-    assert_eq!(receiving(&holders[1..], 18), None);
-}
-
-#[test]
-fn a_node_halo_no_longer_lists_is_left_out_and_any_other_refusal_stops_the_add() {
-    let node = vec![7; 32];
-    let members = json!({"members": {"owner": 148, "members": true}});
-    let refused = |reason: &str| Err(abi::Refusal::new(reason, "refused"));
-    assert_eq!(
-        holder(node.clone(), Ok(members)),
-        Ok(Some(Holder {
-            node: node.clone(),
-            owner: 148,
-            members: true,
-        }))
-    );
-    assert_eq!(
-        holder(node.clone(), refused(abi::reason::WRONG_STATE)),
-        Ok(None)
-    );
-    assert_eq!(
-        holder(node.clone(), refused(abi::reason::INVALID_INPUT)),
-        Err(Failed::Unreached("refused".to_owned()))
-    );
-    assert!(holder(node, Ok(json!({"members": {}}))).is_err());
+    let seed = [7; delivery::KEY];
+    let node = {
+        use commonware_codec::DecodeExt as _;
+        use commonware_cryptography::{Signer as _, ed25519};
+        ed25519::PrivateKey::decode(seed.as_slice())
+            .unwrap()
+            .public_key()
+            .as_ref()
+            .to_vec()
+    };
+    let to = ModelTo {
+        provider: "anthropic".to_owned(),
+        name: "anthropic-key-15-1".to_owned(),
+        node: node.clone(),
+    };
+    let account = Account {
+        name: "anthropic-key-15-1".to_owned(),
+        service: "anthropic".to_owned(),
+        base: "https://api.anthropic.com".to_owned(),
+        auth: Wire::Anthropic.auth("sk-ant"),
+        headers: Vec::new(),
+    };
+    let made = key(keyed, to).unwrap();
+    assert_eq!(made.node, node);
+    assert_eq!(made.kind, model::Kind::Key);
+    let opened = delivery::open_as_node(&seed, &made.sealed).unwrap();
+    assert_eq!(opened, plain(&account).unwrap());
+    let other = delivery::open_as_node(&[8; delivery::KEY], &made.sealed);
+    assert!(other.is_err(), "another node's key opens it");
 }

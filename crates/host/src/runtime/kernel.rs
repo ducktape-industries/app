@@ -465,13 +465,7 @@ pub(super) fn answer(
             node::catalog_put,
             "host_call.op.catalog_put",
         ),
-        (Capability::Op, "model_seal") => spawn_asked(
-            view,
-            id,
-            payload,
-            node::model_seal,
-            "host_call.op.model_seal",
-        ),
+        (Capability::Op, "model_seal") => node::spawn_model_seal(view, id, payload),
         (Capability::Blob, "get") => spawn_asked(view, id, payload, blob_get, "host_call.blob.get"),
         (Capability::Link, "read") => {
             spawn_asked(view, id, payload, link_read, "host_call.link.read")

@@ -13,7 +13,7 @@ use crate::contract::{Installed, LocalNode};
 use gpui_kit::{App, Context, Entity, Subscription, Task};
 use noded_client::wire::{Found, Offered as Offering, SetupAnswer, SetupAsk};
 use serde_json::Value;
-use view_wire::methods::{ModelPlan, ModelTo};
+use view_wire::methods::ModelPlan;
 
 pub const OFFERED: [(&str, &str); 2] = [("anthropic", "Claude"), ("openai", "ChatGPT")];
 pub const HARNESS: &str = "harness";
@@ -1357,7 +1357,7 @@ impl Founding {
         let Login {
             id, provider, name, ..
         } = login;
-        let to = ModelTo { provider, name };
+        let to = (provider, name);
         let job = async move { founding::signed_in(&client, &network, &id, &pasted, to).await };
         self.changed(job, cx);
     }
@@ -1395,10 +1395,7 @@ impl Founding {
             base,
             key,
         };
-        let to = ModelTo {
-            provider: api.service().to_owned(),
-            name,
-        };
+        let to = (api.service().to_owned(), name);
         let job = async move { founding::keyed(&client, &network, keyed, to).await };
         self.changed(job, cx);
     }

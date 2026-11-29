@@ -6,15 +6,11 @@ use std::sync::{Mutex, PoisonError};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use noded_client::wire::Layer;
-use noded_client::{Asked, Signer};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use view_wire::methods::{ModelPlan, ModelTo};
 
-use super::founding::{hex, queried, unhex};
-use super::{RpcClient, seated_key};
+use super::RpcClient;
 
 #[cfg(test)]
 mod tests;
@@ -62,13 +58,6 @@ pub struct Made {
     pub base: String,
     pub kind: model::Kind,
     pub sealed: Vec<u8>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Holder {
-    node: Vec<u8>,
-    owner: u64,
-    members: bool,
 }
 
 struct Login {
@@ -318,8 +307,6 @@ async fn tokens(
 
 pub async fn finish(
     client: &RpcClient,
-    network: &str,
-    signer: &dyn Signer,
     login: &str,
     pasted: &str,
     to: ModelTo,
@@ -386,17 +373,10 @@ pub async fn finish(
         auth: Auth::Grant(grant),
         headers,
     };
-    let node = node_of(client, network, signer).await?;
-    sealed(node, account, model::Kind::Grant)
+    sealed(to.node, account, model::Kind::Grant)
 }
 
-pub async fn key(
-    client: &RpcClient,
-    network: &str,
-    signer: &dyn Signer,
-    keyed: Keyed,
-    to: ModelTo,
-) -> Result<Made, Failed> {
+pub fn key(keyed: Keyed, to: ModelTo) -> Result<Made, Failed> {
     let auth = keyed.wire.auth(keyed.key.trim());
     let kind = match auth {
         Auth::None => model::Kind::None,
@@ -409,139 +389,19 @@ pub async fn key(
         auth,
         headers: Vec::new(),
     };
-    let node = node_of(client, network, signer).await?;
-    sealed(node, account, kind)
+    sealed(to.node, account, kind)
 }
 
-async fn node_of(
-    client: &RpcClient,
-    network: &str,
-    signer: &dyn Signer,
-) -> Result<Vec<u8>, Failed> {
-    let key = seated_key(network)
-        .await
-        .map_err(|refusal| Failed::Asked(refusal.message))?;
-    let account = noded_client::identity::account_of_key(client, network, key, signer)
-        .await
-        .map_err(Failed::Unreached)?;
-    let Some((me, _)) = account else {
-        return Err(Failed::Asked(
-            "the seated key holds no account on this network".to_owned(),
-        ));
+pub async fn here(client: &RpcClient) -> Result<Option<Vec<u8>>, Failed> {
+    let ask = noded_client::wire::storage::Ask {
+        namespace_after: None,
+        namespace_limit: 0,
     };
-    let holders = holders(client, network).await?;
-    match receiving(&holders, me) {
-        Some(node) => Ok(node),
-        None => owned_node(client, network, signer, me).await,
+    match client.storage(&ask).await {
+        Ok(page) => Ok(Some(page.node_key)),
+        Err(noded_client::Error::Failed { status: 404, .. }) => Ok(None),
+        Err(error) => Err(Failed::Unreached(error.to_string())),
     }
-}
-
-fn receiving(holders: &[Holder], me: u64) -> Option<Vec<u8>> {
-    let owned = holders.iter().find(|holder| holder.owner == me);
-    let admitting = holders.iter().find(|holder| holder.members);
-    owned.or(admitting).map(|holder| holder.node.clone())
-}
-
-async fn holders(client: &RpcClient, network: &str) -> Result<Vec<Holder>, Failed> {
-    let mut nodes: Vec<Vec<u8>> = Vec::new();
-    let mut after = Value::Null;
-    loop {
-        let page = json!({"after": after, "limit": null});
-        let reply = asked(client, network, json!({"accounts": {"page": page}})).await?;
-        let rows = reply.pointer("/accounts/items").and_then(Value::as_array);
-        let operated = rows.into_iter().flatten().filter_map(|row| {
-            let account = row.get("account")?;
-            let operators = account.get("owner")?.is_null();
-            let node = unhex(account.get("node")?.as_str()?)?;
-            operators.then_some(node)
-        });
-        for node in operated {
-            if !nodes.contains(&node) {
-                nodes.push(node);
-            }
-        }
-        after = reply
-            .pointer("/accounts/next")
-            .cloned()
-            .unwrap_or(Value::Null);
-        if after.is_null() {
-            break;
-        }
-    }
-    let mut holders = Vec::with_capacity(nodes.len());
-    for node in nodes {
-        let query = json!({"members": {"node": hex(&node)}});
-        let answer = queried(client, network, PROGRAM, query).await;
-        if let Some(holder) = holder(node, answer)? {
-            holders.push(holder);
-        }
-    }
-    Ok(holders)
-}
-
-fn holder(node: Vec<u8>, answer: Result<Value, abi::Refusal>) -> Result<Option<Holder>, Failed> {
-    let reply = match answer {
-        Ok(reply) => reply,
-        Err(unlisted) if unlisted.reason == abi::reason::WRONG_STATE => return Ok(None),
-        Err(refusal) => return Err(Failed::Unreached(refusal.sentence)),
-    };
-    let owner = reply.pointer("/members/owner").and_then(Value::as_u64);
-    let members = reply.pointer("/members/members").and_then(Value::as_bool);
-    let (Some(owner), Some(members)) = (owner, members) else {
-        return Err(Failed::Unreached(format!(
-            "model answered {reply} for a node's members"
-        )));
-    };
-    Ok(Some(Holder {
-        node,
-        owner,
-        members,
-    }))
-}
-
-async fn asked(client: &RpcClient, network: &str, query: Value) -> Result<Value, Failed> {
-    queried(client, network, PROGRAM, query)
-        .await
-        .map_err(|refusal| Failed::Unreached(refusal.sentence))
-}
-
-async fn owned_node(
-    client: &RpcClient,
-    network: &str,
-    signer: &dyn Signer,
-    owner: u64,
-) -> Result<Vec<u8>, Failed> {
-    let asked = halo_contract::Query::NodesOf {
-        owner,
-        after: None,
-        limit: Some(1),
-    };
-    let answer = client
-        .role_query(
-            Layer::Preconfirmed,
-            signer,
-            network.as_bytes(),
-            abi::role::HALO,
-            abi::encode(&asked),
-        )
-        .await
-        .map_err(|asked| match asked {
-            Asked::Unsigned(refused) => Failed::Asked(refused.to_string()),
-            Asked::Node(error) => Failed::Unreached(error.to_string()),
-        })?;
-    let reply: halo_contract::Reply =
-        abi::decode(&answer).map_err(|refusal| Failed::Unreached(refusal.sentence))?;
-    let nodes = match reply {
-        halo_contract::Reply::Nodes { nodes, .. } => nodes,
-        other => return Err(Failed::Unreached(format!("halo answered {other:?}"))),
-    };
-    let first = nodes.into_iter().next().map(|node| node.key);
-    first.ok_or_else(|| {
-        Failed::Asked(
-            "no node takes your model account: you own none, and no node's owner lets members add"
-                .to_owned(),
-        )
-    })
 }
 
 fn plain(account: &Account) -> Result<Vec<u8>, Failed> {

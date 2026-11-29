@@ -497,10 +497,7 @@ mod tests {
             base: "http://127.0.0.1:9".to_owned(),
             key: String::new(),
         };
-        let to = view_wire::methods::ModelTo {
-            provider: "anthropic".to_owned(),
-            name: "rehearsal".to_owned(),
-        };
+        let to = ("anthropic".to_owned(), "rehearsal".to_owned());
         founding::keyed(&client, network, keyed, to).await?;
         let (accounts, _) = founding::model_accounts(&client, network, None).await?;
         let added = accounts
