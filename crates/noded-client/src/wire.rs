@@ -27,6 +27,7 @@ pub const READ_PARAM: &str = "read";
 
 pub mod route {
     pub const STATUS: &str = "/v1/status";
+    pub const LISTED: &str = "/v1/listed";
     pub const CAPABILITIES: &str = "/v1/capabilities";
     pub const SUBMIT: &str = "/v1/submit";
     pub const QUERY: &str = "/v1/query";

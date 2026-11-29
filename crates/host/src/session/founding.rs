@@ -1089,10 +1089,6 @@ impl Founding {
         let halo = self.state.halo_key.clone();
         let read = self.state.read.clone();
         let setup = self.setup();
-        let installing = installs_halo(work, &self.state)
-            .then(|| crate::contract::os().local_node())
-            .flatten()
-            .map(|local| local.halo(founder));
         let provider = match work {
             Work::Account => return,
             Work::Vote | Work::Compute | Work::Model => None,
@@ -1114,9 +1110,6 @@ impl Founding {
             match (work, provider) {
                 (Work::Vote, _) => founding::vote(&client, &network, founder, &node).await,
                 (Work::Compute, _) => {
-                    if let Some(installing) = installing {
-                        installing.await?;
-                    }
                     founding::place(&client, &network, &halo, COMPUTE, None).await?;
                     founding::offer_compute(&client, &network, &halo, &read).await
                 }
@@ -1493,10 +1486,6 @@ fn unreached(session: &SessionState) -> Option<String> {
     }
 }
 
-fn installs_halo(work: Work, state: &FoundingState) -> bool {
-    work == Work::Compute && state.place == NodeAt::Here
-}
-
 fn install_steps(reached: usize) -> Vec<Step> {
     let progress = |nth: usize| match nth.cmp(&reached) {
         std::cmp::Ordering::Less => Progress::Done,
@@ -1577,24 +1566,6 @@ mod tests {
             unreached(&gone).as_deref(),
             Some("Your node can't be reached: it stopped answering.")
         );
-    }
-
-    #[test]
-    fn compute_installs_the_halo_where_the_app_installed_the_node_whatever_the_team_start_toggle() {
-        use super::{FoundingState, NodeAt, installs_halo};
-        let here = FoundingState {
-            place: NodeAt::Here,
-            local: false,
-            ..FoundingState::default()
-        };
-        assert!(installs_halo(Work::Compute, &here));
-        assert!(!installs_halo(Work::Model, &here));
-        let elsewhere = FoundingState {
-            place: NodeAt::Elsewhere,
-            local: true,
-            ..FoundingState::default()
-        };
-        assert!(!installs_halo(Work::Compute, &elsewhere));
     }
 
     #[test]

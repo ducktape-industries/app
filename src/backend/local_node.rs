@@ -1,6 +1,6 @@
 //! The node this computer runs for a person founding a network here: the latest ducktape release,
 //! checked against release.json's sha256 and installed as a service in the app's own workspace,
-//! `local` under the ducktape home, with the founder's halo beside it; set aside whole to start over.
+//! `local` under the ducktape home, where the node runs the founder's halo; set aside whole to start over.
 use std::path::{Path, PathBuf};
 
 use ducktape_host::contract::{Installed, LocalNode};
@@ -9,14 +9,10 @@ use sha2::Digest as _;
 const RELEASE: &str = "https://dl.ducktape.industries/ducktape/release.json";
 const INSTALLED: i32 = 0;
 const NODES: &str = "binaries";
-const HALOS: &str = "halo";
-const LISTED: &str = "/v1/listed";
 const SETTINGS: &str = "node.toml";
 const LOCAL: &str = "local";
 const HALO_WORKSPACE: &str = "halo";
 const SET_ASIDE: &str = "local-set-aside-";
-const ANOTHER_VERSION: &str =
-    "This node and the app are different versions. Update the node, then try again.";
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 const PLATFORM: Option<&str> = Some("macos-aarch64");
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
@@ -56,11 +52,6 @@ impl LocalNode for Released {
         Box::pin(async move { installed(&binary, &workspace()?, &home()?).await })
     }
 
-    fn halo(&self, owner: u64) -> rt::Fut<'static, Result<(), String>> {
-        let platform = self.platform;
-        Box::pin(async move { listed(platform, &home()?, &workspace()?, owner).await })
-    }
-
     fn set_aside(&self) -> rt::Fut<'static, Result<PathBuf, String>> {
         Box::pin(async move { set_aside(&home()?, &workspace()?).await })
     }
@@ -89,6 +80,7 @@ async fn served_at(workspace: &Path) -> Result<Option<String>, String> {
 }
 
 async fn current(platform: &str, home: &Path, workspace: &Path) -> Result<PathBuf, String> {
+    retired_halo(home, workspace).await?;
     let path = installed_at(home);
     let client = reqwest::Client::new();
     let release = fetched(&client, RELEASE).await?;
@@ -99,54 +91,20 @@ async fn current(platform: &str, home: &Path, workspace: &Path) -> Result<PathBu
     Ok(path)
 }
 
-async fn listed(platform: &str, home: &Path, workspace: &Path, owner: u64) -> Result<(), String> {
-    let node = installed(&installed_at(home), workspace, home).await?;
-    let workspace = node.workspace.ok_or(ANOTHER_VERSION)?.join(HALO_WORKSPACE);
-    let workspace = workspace.display().to_string();
-    let client = reqwest::Client::new();
-    let release = fetched(&client, RELEASE).await?;
-    let (url, sha256) = published(&release, HALOS, platform)?;
-    let path = halo_at(home);
-    let stop = ["--workspace", workspace.as_str(), "service", "stop"];
-    placed(&client, &url, &sha256, &path, &stop, home).await?;
-    let owner = owner.to_string();
-    let install = [
-        "--workspace",
-        workspace.as_str(),
-        "--join",
-        node.address.as_str(),
-        "--owner",
-        owner.as_str(),
-        "service",
-        "install",
-    ];
-    let output = ran(&path, &install, home).await?;
-    if !output.status.success() {
-        return Err(said(&output));
-    }
-    let address = halo_address(&String::from_utf8_lossy(&output.stdout))?;
-    let url = format!("{address}{LISTED}");
-    let answer = client
-        .get(&url)
-        .send()
-        .await
-        .map_err(|error| format!("the halo stopped before it was listed: {error}"))?;
-    if answer.status().is_success() {
+async fn retired_halo(home: &Path, workspace: &Path) -> Result<(), String> {
+    let halo = halo_at(home);
+    let halo_placed = halo.exists();
+    if !halo_placed {
         return Ok(());
     }
-    Err(answer
-        .text()
-        .await
-        .unwrap_or_else(|error| format!("{url}: {error}")))
-}
-
-fn halo_address(printed: &str) -> Result<String, String> {
-    let refused = |why: String| format!("halo service install printed {}: {why}", printed.trim());
-    let value: serde_json::Value =
-        serde_json::from_str(printed.trim()).map_err(|error| refused(error.to_string()))?;
-    let address = value["address"].as_str();
-    let address = address.ok_or_else(|| refused("no address".to_owned()))?;
-    Ok(address.to_owned())
+    uninstalled(&halo, &workspace.join(HALO_WORKSPACE), home).await?;
+    let named = halo.display().to_string();
+    rt::task::blocking(move || {
+        std::fs::remove_file(&halo).map_err(|error| format!("{}: {error}", halo.display()))
+    })
+    .await
+    .map_err(|_| format!("removing {named} did not finish"))??;
+    Ok(())
 }
 
 async fn placed(
@@ -203,11 +161,7 @@ async fn installed(binary: &Path, workspace: &Path, home: &Path) -> Result<Insta
 }
 
 async fn set_aside(home: &Path, workspace: &Path) -> Result<PathBuf, String> {
-    let halo = halo_at(home);
-    let halo_placed = halo.exists();
-    if halo_placed {
-        uninstalled(&halo, &workspace.join(HALO_WORKSPACE), home).await?;
-    }
+    retired_halo(home, workspace).await?;
     uninstalled(&installed_at(home), workspace, home).await?;
     let since_epoch = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -454,7 +408,7 @@ mod tests {
             halo: &halo,
             read: &read,
         };
-        onboarded(&endpoint, "rehearsal", founder, founded, platform, &home).await
+        onboarded(&endpoint, "rehearsal", founder, founded).await
     }
 
     struct Founded<'a> {
@@ -468,8 +422,6 @@ mod tests {
         network: &str,
         founder: ed25519::PrivateKey,
         founded: Founded<'_>,
-        platform: &str,
-        home: &Path,
     ) -> Result<(), String> {
         let Founded { node, halo, read } = founded;
         backend::seat_key(network, std::sync::Arc::new(founder)).await;
@@ -484,8 +436,6 @@ mod tests {
             return Err(format!("the founder's account is named {named}"));
         }
         founding::vote(&client, network, account, node).await?;
-        let workspace = local_workspace(&home.join(".ducktape"));
-        listed(platform, home, &workspace, account).await?;
         founding::place(&client, network, halo, "compute", None).await?;
         founding::offer_compute(&client, network, halo, read).await?;
         founding::place(&client, network, halo, "model", None).await?;

@@ -223,6 +223,17 @@ impl Client {
         Ok(status)
     }
 
+    pub async fn listed(&self) -> Result<()> {
+        let answer = self.http.get(&self.url(route::LISTED)).await?;
+        let status = answer.status();
+        let body = answer.bytes().await?;
+        if status != 200 {
+            let sentence = String::from_utf8_lossy(&body).into_owned();
+            return Err(Error::Failed { status, sentence });
+        }
+        Ok(())
+    }
+
     pub fn heard(&self, tip: Tip) {
         let mut newest = self
             .newest

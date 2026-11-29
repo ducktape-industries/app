@@ -80,6 +80,14 @@ pub async fn set_up(
     answer_of(&opened)
 }
 
+fn unlisted(error: Error) -> String {
+    match error {
+        Error::Failed { status: 404, .. } => ANOTHER_VERSION.to_owned(),
+        Error::Failed { sentence, .. } => format!("This node's halo is not running: {sentence}"),
+        error => error.to_string(),
+    }
+}
+
 fn answer_of(opened: &[u8]) -> Result<SetupAnswer, String> {
     abi::decode(opened).map_err(|_| ANOTHER_VERSION.to_owned())
 }
@@ -210,6 +218,7 @@ pub async fn place(
     program: &str,
     folder: Option<String>,
 ) -> Result<(), String> {
+    client.listed().await.map_err(unlisted)?;
     let signer = seated_signer(network).map_err(|refusal| refusal.message)?;
     let asked = halo::Query::Node { key: node.to_vec() };
     let halo::Reply::Node(Some(listed)) = halo_asked(client, network, &signer, asked).await? else {
@@ -1347,6 +1356,23 @@ mod tests {
         };
         let read = answer_of(&borsh::to_vec(&older).unwrap());
         assert_eq!(read, Err(ANOTHER_VERSION.to_owned()));
+    }
+
+    #[test]
+    fn a_node_whose_halo_is_not_listed_says_why_and_an_older_node_says_the_versions_differ() {
+        let older = Error::Failed {
+            status: 404,
+            sentence: String::new(),
+        };
+        assert_eq!(unlisted(older), ANOTHER_VERSION);
+        let stopped = Error::Failed {
+            status: 503,
+            sentence: "the founder halo stopped serving".to_owned(),
+        };
+        assert_eq!(
+            unlisted(stopped),
+            "This node's halo is not running: the founder halo stopped serving"
+        );
     }
 
     #[test]
