@@ -526,8 +526,8 @@ fn open_seats() -> std::collections::HashSet<(&'static str, u64)> {
 /// is one for the whole test binary: a test whose connect lands hands it a
 /// node, and that node's roster read loads every seat any test holds. Such
 /// a test holds the runtime alone ([`alone_for_test`]) and every test that
-/// builds the shell's entities shares it ([`shared_for_test`]), so no test
-/// seats a view beside a connect.
+/// builds the shell's entities or seats a view shares it ([`shared_for_test`]),
+/// so no test seats a view beside a connect.
 #[cfg(any(test, feature = "test-support"))]
 static RUNTIME_HOLD: std::sync::RwLock<()> = std::sync::RwLock::new(());
 
@@ -602,6 +602,7 @@ pub fn seat_for_test(program: &'static str, min_width: u32) {
 /// `name` and `icon` (none when empty): a rail row no pane has opened.
 #[cfg(any(test, feature = "test-support"))]
 pub fn seat_compiled_for_test(program: &'static str, name: &str, icon: &str) {
+    shared_for_test();
     let seat = Mounted::seat();
     lock(&seat).slot = Slot::Compiled(ViewCode::for_test(name, icon, 320));
     lock(registry()).insert((program, 0), seat);
@@ -668,6 +669,7 @@ pub fn seat_empty_for_test(program: &'static str) {
 
 #[cfg(any(test, feature = "test-support"))]
 fn seat_slot_for_test(program: &'static str, slot: Slot) {
+    shared_for_test();
     let seat = Mounted::seat();
     lock(&seat).slot = slot;
     lock(registry()).insert((program, 0), seat);
@@ -1008,6 +1010,7 @@ pub fn seat_code_on_for_test(
     min_width: u32,
     code: [u8; 32],
 ) {
+    shared_for_test();
     let ready = || {
         let mut view = View::instantiate(program, runner, code, program).unwrap();
         view.min_width = min_width;
