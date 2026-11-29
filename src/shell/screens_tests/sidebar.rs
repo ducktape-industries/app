@@ -17,7 +17,7 @@ pub(super) fn sidebar(programs: &[&str], windows: &[(&'static str, Option<&str>)
         layout.set_title(instance, title.map(Into::into));
     }
     layout.measure((1060., 800.));
-    layout.settle();
+    layout.settle(crate::runtime::in_hand());
     layout.initialized = true;
     seed.layout = Some(layout);
     seed

@@ -15,7 +15,13 @@ impl PaneLayer {
         at: gpui_kit::Point<gpui_kit::Pixels>,
         cx: &gpui_kit::App,
     ) {
-        if let Some(drag) = Drag::of(&self.layout(cx), index, sides, (at.x.into(), at.y.into())) {
+        if let Some(drag) = Drag::of(
+            &self.layout(cx),
+            self.desk.read(cx).network(),
+            index,
+            sides,
+            (at.x.into(), at.y.into()),
+        ) {
             self.drag = Some(drag);
         }
     }
@@ -178,6 +184,7 @@ pub(super) struct Drag {
 impl Drag {
     pub(super) fn of(
         layout: &layout::Layout,
+        network: &crate::runtime::Network,
         index: usize,
         sides: Sides,
         from: (f32, f32),
@@ -189,7 +196,7 @@ impl Drag {
             sides,
             from,
             start: pane.frame?,
-            min_w: pane.min_width().min(desk),
+            min_w: pane.min_width(network).min(desk),
         })
     }
 
@@ -389,16 +396,16 @@ mod drag_tests {
         let mut layout = Layout::default();
         layout.split("drag-cramped-view");
         layout.measure(desk);
-        layout.settle();
+        layout.settle(crate::runtime::in_hand());
         let start = layout.panes[0].frame.unwrap();
         assert_eq!((start.x, start.w), (0., 600.));
         let left = Sides {
             left: true,
             ..Sides::NONE
         };
-        let drag = Drag::of(&layout, 0, left, (0., 0.)).unwrap();
+        let drag = Drag::of(&layout, crate::runtime::in_hand(), 0, left, (0., 0.)).unwrap();
         let held = drag.frame((50., 0.));
-        assert!(layout.set_frame(0, held, desk));
+        assert!(layout.set_frame(0, held, desk, crate::runtime::in_hand()));
         assert_eq!(layout.panes[0].frame, Some(start));
     }
 }

@@ -212,7 +212,8 @@ fn the_consoles_panes_are_sized_by_its_own_networks_views(cx: &mut TestAppContex
         "B's pane was not seated on B"
     );
     b.network.compiled_for_test(ON_B, 900);
-    assert_eq!(pane.min_width(), 902., "B's pane was not sized by B's view");
+    let min_width = desk.read_with(cx, |desk, _| pane.min_width(desk.network()));
+    assert_eq!(min_width, 902., "B's pane was not sized by B's view");
     assert_eq!(
         crate::shell::windows::popout_size(ON_B, pane.instance).width,
         px(900.),

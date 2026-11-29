@@ -5,14 +5,26 @@
 //! that changes nothing notifies nobody. What crosses windows (a pane
 //! popped out or back in, a pop-out closing with its pane) is `Windows`'.
 use super::Slice;
+use crate::runtime::Network;
 use crate::ui::layout::{Frame, Layout, Pane, PaneMessage, Side};
 use gpui_kit::Context;
+use std::sync::Arc;
 
-pub(crate) struct Desk(Slice<Layout>);
+pub(crate) struct Desk {
+    layout: Slice<Layout>,
+    network: Arc<Network>,
+}
 
 impl Desk {
-    pub(crate) fn new(layout: Layout) -> Self {
-        Self(Slice::new(layout))
+    pub(crate) fn new(layout: Layout, network: Arc<Network>) -> Self {
+        Self {
+            layout: Slice::new(layout),
+            network,
+        }
+    }
+
+    pub(crate) fn network(&self) -> &Arc<Network> {
+        &self.network
     }
 }
 
@@ -20,13 +32,13 @@ impl std::ops::Deref for Desk {
     type Target = Slice<Layout>;
 
     fn deref(&self) -> &Slice<Layout> {
-        &self.0
+        &self.layout
     }
 }
 
 impl std::ops::DerefMut for Desk {
     fn deref_mut(&mut self) -> &mut Slice<Layout> {
-        &mut self.0
+        &mut self.layout
     }
 }
 
@@ -35,28 +47,29 @@ fn timed() -> Option<crate::perf::Timer> {
 }
 
 impl Desk {
-    fn moved(&mut self, edit: impl FnOnce(&mut Layout), cx: &mut Context<Self>) -> bool {
+    fn moved(&mut self, edit: impl FnOnce(&mut Layout, &Network), cx: &mut Context<Self>) -> bool {
         let _timed = timed();
-        self.edit(
+        let network = &self.network;
+        self.layout.edit(
             |layout| {
                 layout.initialized = true;
-                edit(layout);
-                layout.settle();
+                edit(layout, network);
+                layout.settle(network);
             },
             cx,
         )
     }
 
     pub(crate) fn select(&mut self, program: &'static str, cx: &mut Context<Self>) {
-        self.moved(|layout| _ = layout.select(program), cx);
+        self.moved(|layout, _| _ = layout.select(program), cx);
     }
 
     pub(crate) fn open(&mut self, program: &'static str, cx: &mut Context<Self>) {
-        self.moved(|layout| _ = layout.open(program), cx);
+        self.moved(|layout, _| _ = layout.open(program), cx);
     }
 
     pub(crate) fn split(&mut self, program: &'static str, cx: &mut Context<Self>) {
-        self.moved(|layout| layout.split(program), cx);
+        self.moved(|layout, _| layout.split(program), cx);
     }
 
     pub(crate) fn open_beside(
@@ -65,7 +78,7 @@ impl Desk {
         showing: String,
         cx: &mut Context<Self>,
     ) {
-        self.moved(|layout| layout.open_beside(program, showing), cx);
+        self.moved(|layout, _| layout.open_beside(program, showing), cx);
     }
 
     pub(crate) fn open_new(
@@ -77,57 +90,57 @@ impl Desk {
     ) -> u64 {
         let mut opened = 0;
         self.moved(
-            |layout| opened = layout.open_new(program, beside, in_front),
+            |layout, _| opened = layout.open_new(program, beside, in_front),
             cx,
         );
         opened
     }
 
     pub(crate) fn focus(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.moved(|layout| _ = layout.focus(index), cx);
+        self.moved(|layout, _| _ = layout.focus(index), cx);
     }
 
     pub(crate) fn close(&mut self, index: usize, cx: &mut Context<Self>) -> Option<Pane> {
         let mut taken = None;
-        self.moved(|layout| taken = layout.close(index), cx);
+        self.moved(|layout, _| taken = layout.close(index), cx);
         taken
     }
 
     pub(crate) fn popin(&mut self, pane: Pane, cx: &mut Context<Self>) {
-        self.moved(|layout| layout.popin(pane), cx);
+        self.moved(|layout, _| layout.popin(pane), cx);
     }
 
     pub(crate) fn cycle(&mut self, forward: bool, cx: &mut Context<Self>) {
-        self.moved(|layout| _ = layout.cycle(forward), cx);
+        self.moved(|layout, _| _ = layout.cycle(forward), cx);
     }
 
     pub(crate) fn fill(&mut self, cx: &mut Context<Self>) {
-        self.moved(Layout::toggle_fill, cx);
+        self.moved(|layout, _| layout.toggle_fill(), cx);
     }
 
     pub(crate) fn snap(&mut self, side: Side, cx: &mut Context<Self>) {
-        self.moved(|layout| layout.snap(side), cx);
+        self.moved(|layout, network| layout.snap(side, network), cx);
     }
 
     pub(crate) fn set_frame(&mut self, index: usize, frame: Frame, cx: &mut Context<Self>) {
         self.moved(
-            |layout| {
+            |layout, network| {
                 let desk = layout.desk();
-                layout.set_frame(index, frame, desk);
+                layout.set_frame(index, frame, desk, network);
             },
             cx,
         );
     }
 
     pub(crate) fn hold(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.moved(|layout| layout.hold(index), cx);
+        self.moved(|layout, _| layout.hold(index), cx);
     }
 
     pub(crate) fn release(&mut self, keep: bool, cx: &mut Context<Self>) {
         self.moved(
-            |layout| {
+            |layout, network| {
                 let desk = layout.desk();
-                layout.release(keep, desk);
+                layout.release(keep, desk, network);
             },
             cx,
         );
@@ -140,7 +153,8 @@ impl Desk {
 
     pub(crate) fn settle(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
-        self.edit(Layout::settle, cx);
+        let network = &self.network;
+        self.layout.edit(|layout| layout.settle(network), cx);
     }
 
     pub(crate) fn set_title(&mut self, instance: u64, title: String, cx: &mut Context<Self>) {
@@ -160,7 +174,7 @@ impl Desk {
 
     pub(crate) fn take_up(&mut self, kept: Layout, cx: &mut Context<Self>) {
         self.moved(
-            |layout| {
+            |layout, _| {
                 let opened = std::mem::replace(layout, kept);
                 if let Some(desk) = opened.desk {
                     layout.measure(desk);
@@ -175,10 +189,11 @@ impl Desk {
 
     pub(crate) fn resize(&mut self, desk: (f32, f32), cx: &mut Context<Self>) {
         let _timed = timed();
-        self.edit(
+        let network = &self.network;
+        self.layout.edit(
             |layout| {
                 layout.measure(desk);
-                layout.settle();
+                layout.settle(network);
             },
             cx,
         );
@@ -188,7 +203,7 @@ impl Desk {
         if self.get().initialized {
             return;
         }
-        self.moved(|layout| _ = layout.select(program), cx);
+        self.moved(|layout, _| _ = layout.select(program), cx);
     }
 
     pub(crate) fn clear(&mut self, cx: &mut Context<Self>) {

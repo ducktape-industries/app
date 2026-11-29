@@ -691,7 +691,8 @@ impl Windows {
     /// anything opening over the desk lets go of the keyboard's hold, and
     /// "Add a device…" closing, however it did, forgets what it found.
     fn make_own(&mut self, key: WindowKey, kind: WindowKind, net: &Net, cx: &mut Context<Self>) {
-        let desk = cx.new(|_| Desk::new(Layout::default()));
+        let network = net.network.clone();
+        let desk = cx.new(|_| Desk::new(Layout::default(), network));
         let session = net.session.clone();
         let own = WindowEntities {
             kind,

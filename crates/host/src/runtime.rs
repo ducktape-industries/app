@@ -463,45 +463,15 @@ pub(crate) fn host_clock_micros(now: rt::time::Instant) -> u64 {
 /// The narrowest `program`'s view is laid out, in px, once one of its seats
 /// holds it drawn or compiled; `None` while it loads, failed, or has none.
 pub fn min_width(program: &str, instance: Option<u64>) -> Option<f32> {
-    let network = seating(program, instance);
-    let registry = lock(&network.seats);
-    registry
-        .iter()
-        .filter(|((name, _), _)| *name == program)
-        .find_map(|(_, seat)| match &lock(seat).slot {
-            Slot::Ready(view) => Some(view.min_width as f32),
-            Slot::Compiled(view) => Some(view.min_width as f32),
-            _ => None,
-        })
-}
-
-fn window_size(program: &str, instance: Option<u64>) -> (Option<f32>, Option<f32>) {
-    let network = seating(program, instance);
-    let registry = lock(&network.seats);
-    let said = registry
-        .iter()
-        .filter(|((name, _), _)| *name == program)
-        .find_map(|(_, seat)| match &lock(seat).slot {
-            Slot::Ready(view) => Some((view.width, view.height)),
-            Slot::Compiled(view) => Some((view.width, view.height)),
-            Slot::Listed(listing) | Slot::Compiling(listing) => {
-                Some((listing.width, listing.height))
-            }
-            _ => None,
-        });
-    let (width, height) = said.unwrap_or_default();
-    (
-        width.map(|width| width as f32),
-        height.map(|height| height as f32),
-    )
+    seating(program, instance).min_width(program)
 }
 
 pub fn width(program: &str, instance: Option<u64>) -> Option<f32> {
-    window_size(program, instance).0
+    seating(program, instance).width(program)
 }
 
 pub fn height(program: &str, instance: Option<u64>) -> Option<f32> {
-    window_size(program, instance).1
+    seating(program, instance).height(program)
 }
 
 fn seating(program: &str, instance: Option<u64>) -> Arc<Network> {
@@ -652,13 +622,8 @@ pub fn seat_grouped_for_test(program: &'static str, name: &str, group: &str) {
 
 #[cfg(any(test, feature = "test-support"))]
 pub fn seat_sized_for_test(program: &'static str, width: Option<u32>, height: Option<u32>) {
-    let listing = Box::new(Listing {
-        name: program.into(),
-        width,
-        height,
-        ..Default::default()
-    });
-    seat_slot_for_test(program, Slot::Listed(listing));
+    shared_for_test();
+    roster::in_hand().sized_for_test(program, width, height);
 }
 
 /// `program`'s seat holding the network's word that it ships no view.

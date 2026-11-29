@@ -234,13 +234,70 @@ impl Network {
         parse_link_among(link, &self.rail(roster))
     }
 
+    pub fn min_width(&self, program: &str) -> Option<f32> {
+        let seats = lock(&self.seats);
+        seats
+            .iter()
+            .filter(|((name, _), _)| *name == program)
+            .find_map(|(_, seat)| match &lock(seat).slot {
+                Slot::Ready(view) => Some(view.min_width as f32),
+                Slot::Compiled(view) => Some(view.min_width as f32),
+                _ => None,
+            })
+    }
+
+    pub fn width(&self, program: &str) -> Option<f32> {
+        self.window_size(program).0
+    }
+
+    pub fn height(&self, program: &str) -> Option<f32> {
+        self.window_size(program).1
+    }
+
+    fn window_size(&self, program: &str) -> (Option<f32>, Option<f32>) {
+        let seats = lock(&self.seats);
+        let said = seats
+            .iter()
+            .filter(|((name, _), _)| *name == program)
+            .find_map(|(_, seat)| match &lock(seat).slot {
+                Slot::Ready(view) => Some((view.width, view.height)),
+                Slot::Compiled(view) => Some((view.width, view.height)),
+                Slot::Listed(listing) | Slot::Compiling(listing) => {
+                    Some((listing.width, listing.height))
+                }
+                _ => None,
+            });
+        let (width, height) = said.unwrap_or_default();
+        (
+            width.map(|width| width as f32),
+            height.map(|height| height as f32),
+        )
+    }
+
     #[cfg(any(test, feature = "test-support"))]
-    pub fn compiled_for_test(&self, program: &str, min_width: u32) {
-        for ((name, _), seat) in lock(&self.seats).iter() {
+    pub fn compiled_for_test(&self, program: &'static str, min_width: u32) {
+        let mut seats = lock(&self.seats);
+        if !seats.keys().any(|(name, _)| *name == program) {
+            seats.insert((program, 0), Mounted::seat());
+        }
+        for ((name, _), seat) in seats.iter() {
             if *name == program {
                 lock(seat).slot = Slot::Compiled(ViewCode::for_test(program, "", min_width));
             }
         }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn sized_for_test(&self, program: &'static str, width: Option<u32>, height: Option<u32>) {
+        let listing = Box::new(Listing {
+            name: program.into(),
+            width,
+            height,
+            ..Default::default()
+        });
+        let seat = Mounted::seat();
+        lock(&seat).slot = Slot::Listed(listing);
+        lock(&self.seats).insert((program, 0), seat);
     }
 
     #[cfg(any(test, feature = "test-support"))]

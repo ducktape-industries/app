@@ -169,7 +169,13 @@ impl PaneLayer {
                     (true, false) => pane_drag::Sides::BOTTOM,
                 };
                 let layout = self.layout(cx);
-                if let Some(drag) = pane_drag::Drag::of(&layout, index, sides, (0., 0.)) {
+                if let Some(drag) = pane_drag::Drag::of(
+                    &layout,
+                    self.desk.read(cx).network(),
+                    index,
+                    sides,
+                    (0., 0.),
+                ) {
                     let frame = drag.frame(by);
                     self.hold_message(PaneMessage::Frame(index, frame), cx);
                 }

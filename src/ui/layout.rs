@@ -5,6 +5,7 @@
 //! program's view in a window of its own, free to move, resize and
 //! overlap: a frame on the desk and a place in the stacking order.
 
+use crate::runtime::Network;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 pub(crate) const MIN_WIDTH: f32 = 320.;
@@ -115,25 +116,19 @@ impl Pane {
             .or_else(|| ducklink::mint(chain, self.program, &[]))
     }
 
-    pub(crate) fn min_width(&self) -> f32 {
-        let view = self
-            .is_view()
-            .then(|| crate::runtime::min_width(self.program, Some(self.instance)));
+    pub(crate) fn min_width(&self, network: &Network) -> f32 {
+        let view = self.is_view().then(|| network.min_width(self.program));
         view.flatten()
             .map_or(MIN_WIDTH, |min_width| MIN_WIDTH.max(min_width + 2.))
     }
 
-    pub(crate) fn width(&self) -> Option<f32> {
-        let view = self
-            .is_view()
-            .then(|| crate::runtime::width(self.program, Some(self.instance)));
+    pub(crate) fn width(&self, network: &Network) -> Option<f32> {
+        let view = self.is_view().then(|| network.width(self.program));
         view.flatten().map(|width| width + 2. * BORDER)
     }
 
-    pub(crate) fn height(&self) -> Option<f32> {
-        let view = self
-            .is_view()
-            .then(|| crate::runtime::height(self.program, Some(self.instance)));
+    pub(crate) fn height(&self, network: &Network) -> Option<f32> {
+        let view = self.is_view().then(|| network.height(self.program));
         view.flatten().map(|height| height + 2. * BORDER + TITLE)
     }
 }
@@ -300,9 +295,9 @@ impl Layout {
         }
     }
 
-    pub(crate) fn settle(&mut self) {
+    pub(crate) fn settle(&mut self, network: &Network) {
         if let Some(desk) = self.desk {
-            self.place(desk);
+            self.place(desk, network);
         }
         let front = self.panes.get(self.focused).map(|pane| pane.instance);
         self.held = self.held.filter(|held| front == Some(held.instance));
@@ -461,7 +456,7 @@ impl Layout {
         self.raise(self.focused);
     }
 
-    pub(crate) fn place(&mut self, desk: (f32, f32)) {
+    pub(crate) fn place(&mut self, desk: (f32, f32), network: &Network) {
         for index in 0..self.panes.len() {
             if self.panes[index].frame.is_some() {
                 continue;
@@ -474,12 +469,12 @@ impl Layout {
                 .and_then(|pane| pane.frame);
             let pane = &self.panes[index];
             let w = pane
-                .width()
+                .width(network)
                 .unwrap_or((desk.0 * NEW_WINDOW_DESK_SHARE.0).round())
-                .max(pane.min_width())
+                .max(pane.min_width(network))
                 .min(desk.0.max(MIN_WIDTH));
             let h = pane
-                .height()
+                .height(network)
                 .unwrap_or((desk.1 * NEW_WINDOW_DESK_SHARE.1).round())
                 .max(MIN_HEIGHT)
                 .min(desk.1.max(MIN_HEIGHT));
@@ -507,31 +502,39 @@ impl Layout {
                 continue;
             };
             let sized_by_its_view = !pane.by_hand;
-            let width = pane.width().filter(|_| sized_by_its_view);
+            let width = pane.width(network).filter(|_| sized_by_its_view);
             if let Some(width) = width {
-                let w = width.max(pane.min_width()).min(desk.0.max(MIN_WIDTH));
+                let w = width
+                    .max(pane.min_width(network))
+                    .min(desk.0.max(MIN_WIDTH));
                 let x = frame.x + ((frame.w - w) / 2.).round();
                 frame.x = x.min(desk.0 - w).max(0.);
                 frame.w = w;
             }
-            let height = pane.height().filter(|_| sized_by_its_view);
+            let height = pane.height(network).filter(|_| sized_by_its_view);
             if let Some(height) = height {
                 let h = height.max(MIN_HEIGHT).min(desk.1.max(MIN_HEIGHT));
                 let y = frame.y + ((frame.h - h) / 2.).round();
                 frame.y = y.min(desk.1 - h).max(0.);
                 frame.h = h;
             }
-            pane.frame = Some(frame.clamped(desk, pane.min_width()));
+            pane.frame = Some(frame.clamped(desk, pane.min_width(network)));
         }
     }
 
-    pub(crate) fn set_frame(&mut self, index: usize, frame: Frame, desk: (f32, f32)) -> bool {
+    pub(crate) fn set_frame(
+        &mut self,
+        index: usize,
+        frame: Frame,
+        desk: (f32, f32),
+        network: &Network,
+    ) -> bool {
         let valid = [frame.x, frame.y, frame.w, frame.h]
             .iter()
             .all(|v| v.is_finite());
         match self.panes.get_mut(index) {
             Some(pane) if valid => {
-                let frame = Some(frame.clamped(desk, pane.min_width()));
+                let frame = Some(frame.clamped(desk, pane.min_width(network)));
                 pane.by_hand |= pane.frame != frame;
                 pane.frame = frame;
                 true
@@ -540,7 +543,7 @@ impl Layout {
         }
     }
 
-    pub(crate) fn snap(&mut self, side: Side) {
+    pub(crate) fn snap(&mut self, side: Side, network: &Network) {
         let (desk, index) = (self.desk(), self.focused);
         let (w, h) = (desk.0 - 2. * INSET, desk.1 - 2. * INSET);
         if w <= 0. || h <= 0. {
@@ -573,7 +576,7 @@ impl Layout {
                 h: h - half_h,
             },
         };
-        if self.set_frame(index, frame, desk) {
+        if self.set_frame(index, frame, desk, network) {
             self.filled = false;
         }
     }
@@ -600,7 +603,7 @@ impl Layout {
         }
     }
 
-    pub(crate) fn release(&mut self, keep: bool, desk: (f32, f32)) {
+    pub(crate) fn release(&mut self, keep: bool, desk: (f32, f32), network: &Network) {
         let Some(held) = self.held.take().filter(|_| !keep) else {
             return;
         };
@@ -609,7 +612,7 @@ impl Layout {
             .iter_mut()
             .find(|pane| pane.instance == held.instance)
         {
-            pane.frame = Some(held.frame.clamped(desk, pane.min_width()));
+            pane.frame = Some(held.frame.clamped(desk, pane.min_width(network)));
             self.filled = held.filled;
         }
     }

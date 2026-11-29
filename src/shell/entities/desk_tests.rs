@@ -2,13 +2,20 @@
 //! of the layout, framed and settled.
 use super::Desk;
 use super::tests::notifies;
+use crate::runtime::Network;
 use crate::ui::layout::{Frame, Layout};
 use gpui_kit::{AppContext as _, Entity, TestAppContext};
+use std::sync::Arc;
 
 const DESK: (f32, f32) = (1280., 764.);
 
+fn desk_on(network: &Arc<Network>, cx: &mut TestAppContext) -> Entity<Desk> {
+    let network = network.clone();
+    cx.new(|_| Desk::new(Layout::default(), network))
+}
+
 fn desk(cx: &mut TestAppContext) -> Entity<Desk> {
-    let desk = cx.new(|_| Desk::new(Layout::default()));
+    let desk = desk_on(&Network::apart(), cx);
     desk.update(cx, |desk, cx| {
         desk.resize(DESK, cx);
         desk.seed("chat", cx);
@@ -80,14 +87,15 @@ fn a_window_widens_to_its_view_once_the_view_is_seated(cx: &mut TestAppContext) 
         ("seated-console-view", 720., 640, (144., 432.), (78., 642.)),
         ("seated-cramped-view", 600., 680, (120., 360.), (0., 600.)),
     ] {
-        let desk = cx.new(|_| Desk::new(Layout::default()));
+        let network = Network::apart();
+        let desk = desk_on(&network, cx);
         desk.update(cx, |desk, cx| {
             desk.resize((width, 700.), cx);
             desk.seed(program, cx);
         });
         let frame = layout(&desk, cx).panes[0].frame.unwrap();
         assert_eq!((frame.x, frame.w), placed, "{program}");
-        crate::runtime::seat_for_test(program, min_width);
+        network.compiled_for_test(program, min_width);
         assert!(desk.read_with(cx, |desk, _| desk.holds(program)));
         desk.update(cx, |desk, cx| desk.settle(cx));
         let frame = layout(&desk, cx).panes[0].frame.unwrap();
@@ -128,11 +136,12 @@ fn a_window_opens_at_the_size_its_view_says_clipped_to_the_desk(cx: &mut TestApp
             [679., 210., 1202., 980.],
         ),
     ] {
-        let seat = || crate::runtime::seat_sized_for_test(program, said.0, said.1);
+        let network = Network::apart();
+        let seat = || network.sized_for_test(program, said.0, said.1);
         if seated_first {
             seat();
         }
-        let desk = cx.new(|_| Desk::new(Layout::default()));
+        let desk = desk_on(&network, cx);
         desk.update(cx, |desk, cx| {
             desk.resize(desk_size, cx);
             desk.seed(program, cx);
