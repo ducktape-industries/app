@@ -24,14 +24,19 @@ const PREFS: &str = "prefs.json";
 static PROFILE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
 pub(crate) fn name_profile(name: &str) -> Result<(), String> {
-    if !a_profile_name(name) {
-        return Err(format!(
-            "{name:?} is no profile name: letters, digits, '-', '_' and '.', and no '.' first"
-        ));
-    }
+    a_profile(name)?;
     PROFILE
         .set(name.to_owned())
         .map_err(|_| "this launch has named its profile already".to_owned())
+}
+
+fn a_profile(name: &str) -> Result<(), String> {
+    match a_profile_name(name) {
+        true => Ok(()),
+        false => Err(format!(
+            "{name:?} is no profile name: letters, digits, '-', '_' and '.', and no '.' first"
+        )),
+    }
 }
 
 fn a_profile_name(name: &str) -> bool {
@@ -64,6 +69,7 @@ pub(crate) fn install_config_dir() -> Result<PathBuf, String> {
 }
 
 pub(crate) fn config_dir_of(profile: &str) -> Result<PathBuf, String> {
+    a_profile(profile)?;
     Ok(profiled(install_config_dir()?, Some(profile)))
 }
 
@@ -189,5 +195,11 @@ mod tests {
         for refused in ["", ".", "..", ".hidden", "a/b", "a b"] {
             assert!(!a_profile_name(refused), "{refused:?}");
         }
+    }
+
+    #[test]
+    fn no_folder_is_named_for_a_name_no_profile_takes() {
+        let refused = config_dir_of("duckpond#725bcad1").unwrap_err();
+        assert!(refused.contains("is no profile name"), "{refused}");
     }
 }

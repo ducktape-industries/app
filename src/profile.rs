@@ -136,6 +136,13 @@ pub(crate) fn claim(launch: &Launch) -> Result<Claim, String> {
     claim_at(&config, &sockets, launch).map_err(|error| format!("{}: {error}", config.display()))
 }
 
+pub(crate) fn of_chain(chain: &str) -> Result<String, String> {
+    chain
+        .parse::<ducklink::ChainId>()
+        .map(|chain| chain.authority())
+        .map_err(|refused| format!("{chain:?} is no chain: {refused}"))
+}
+
 pub(crate) fn socket_of_profile(name: &str) -> Result<PathBuf, String> {
     Ok(socket_of(
         &crate::backend::config_dir_of(name)?,
@@ -452,6 +459,20 @@ mod tests {
         };
         assert_eq!(chosen, named);
         assert_eq!(rest, ["duck://duckpond-725bcad1/chat"]);
+    }
+
+    #[test]
+    fn a_chain_opened_apart_is_named_by_its_link_spelling_and_a_non_chain_by_nothing() {
+        for spelled in ["duckpond#725bcad1", "duckpond-725bcad1"] {
+            assert_eq!(of_chain(spelled).as_deref(), Ok("duckpond-725bcad1"));
+        }
+        assert_eq!(
+            of_chain("my-net#0a1b2c3d").as_deref(),
+            Ok("my-net-0a1b2c3d")
+        );
+        for refused in ["", "duckpond", "../x#725bcad1"] {
+            assert!(of_chain(refused).is_err(), "{refused:?}");
+        }
     }
 
     #[test]

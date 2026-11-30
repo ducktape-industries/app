@@ -47,7 +47,8 @@ impl Copies for Processes {
                     args: link.into_iter().collect(),
                     activation: None,
                 };
-                let handed = crate::profile::socket_of_profile(&chain)
+                let handed = crate::profile::of_chain(&chain)
+                    .and_then(|profile| crate::profile::socket_of_profile(&profile))
                     .and_then(|socket| crate::profile::hand_over(&socket, &launch));
                 if let Err(reason) = handed {
                     tracing::warn!(target: TARGET, event = "apart_unhanded", %chain, %reason, "the copy opened separately took nothing");
@@ -60,15 +61,18 @@ impl Copies for Processes {
 }
 
 fn reach(chain: String, node: String, link: Option<String>, heard: &UnboundedSender<Heard>) {
-    let socket = match crate::profile::socket_of_profile(&chain) {
-        Ok(socket) => socket,
+    let found = crate::profile::of_chain(&chain).and_then(|profile| {
+        crate::profile::socket_of_profile(&profile).map(|socket| (profile, socket))
+    });
+    let (profile, socket) = match found {
+        Ok(found) => found,
         Err(reason) => {
             let _ = heard.unbounded_send(Heard::Failed { chain, reason });
             return;
         }
     };
     let watched = match crate::profile::watch(&socket) {
-        Watch::Absent => match start(&chain, &node, link.as_deref()) {
+        Watch::Absent => match start(&profile, &node, link.as_deref()) {
             Ok(()) => crate::profile::watch(&socket),
             Err(reason) => {
                 let _ = heard.unbounded_send(Heard::Failed { chain, reason });
@@ -112,14 +116,14 @@ fn hand_link(socket: &Path, link: Option<String>) {
     }
 }
 
-fn start(chain: &str, node: &str, link: Option<&str>) -> Result<(), String> {
+fn start(profile: &str, node: &str, link: Option<&str>) -> Result<(), String> {
     let (mut ready, said) = std::io::pipe().map_err(|error| error.to_string())?;
     let handed = said.as_raw_fd();
     let mut command = Command::new(own_exe()?);
     command
         .args([
             crate::profile::PROFILE_FLAG,
-            chain,
+            profile,
             crate::profile::NODE_FLAG,
             node,
         ])
@@ -152,7 +156,7 @@ fn start(chain: &str, node: &str, link: Option<&str>) -> Result<(), String> {
         .take(crate::profile::READY.len() as u64)
         .read_to_end(&mut word);
     let listening = word == crate::profile::READY;
-    tracing::info!(target: TARGET, event = "apart_started", %chain, listening, "a copy opened separately started");
+    tracing::info!(target: TARGET, event = "apart_started", %profile, listening, "a copy opened separately started");
     Ok(())
 }
 
