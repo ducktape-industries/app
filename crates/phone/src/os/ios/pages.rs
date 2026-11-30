@@ -16,6 +16,7 @@ unsafe extern "C" {
     fn ducktape_pages_new_windows_out(page: u64, out: u8);
     fn ducktape_pages_appearance(dark: u8, zoom: f64);
     fn ducktape_pages_close(page: u64);
+    fn ducktape_pages_keep_clear(rects: *const f64, count: usize);
     fn ducktape_pages_serve(page: u64, prefixes: *const c_char);
     fn ducktape_pages_steer(page: u64, socket: u32, kind: u8, text: *const c_char);
 }
@@ -24,6 +25,16 @@ struct Pages;
 
 pub(crate) fn install() {
     ducktape_web::install(Box::new(Pages));
+}
+
+pub(crate) fn keep_clear(rects: &[gpui_kit::Bounds<gpui_kit::Pixels>]) {
+    let numbers: Vec<f64> = rects
+        .iter()
+        .flat_map(|rect| [rect.left(), rect.top(), rect.size.width, rect.size.height])
+        .map(|number| f64::from(f32::from(number)))
+        .collect();
+    // SAFETY: a Swift `@_cdecl` entry copying `count` rects of four numbers each, any thread.
+    unsafe { ducktape_pages_keep_clear(numbers.as_ptr(), rects.len()) }
 }
 
 fn said(text: &str) -> CString {

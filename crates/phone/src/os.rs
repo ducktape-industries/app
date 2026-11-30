@@ -1108,6 +1108,12 @@ pub fn system_bars(dark: bool) {
     let _ = dark;
 }
 
+pub(crate) fn keep_clear(rects: &[gpui_kit::Bounds<gpui_kit::Pixels>]) {
+    #[cfg(target_os = "ios")]
+    ios::pages::keep_clear(rects);
+    let _ = rects;
+}
+
 /// Puts the appearance the Account tab chose on the app's iOS windows
 /// (`overrideUserInterfaceStyle`), so what UIKit draws for the app takes it
 /// too: the keyboard, its own alerts and sheets, and the trait collection

@@ -15,8 +15,10 @@ use ducktape_host::runtime::{RailRow, Seat};
 use gpui_kit::{
     AnyElement, AnyView, App, Context, Entity, InteractiveElement as _, IntoElement, KeyContext,
     ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, StyleRefinement,
-    Styled as _, div, px, svg,
+    Styled as _, canvas, div, px, svg,
 };
+use std::cell::RefCell;
+use std::rc::Rc;
 
 const CAPSULE_CELL: f32 = 42.;
 const CAPSULE: f32 = 36.;
@@ -78,9 +80,17 @@ pub fn capsule(
     program: &'static str,
     top: gpui_kit::Pixels,
     right: gpui_kit::Pixels,
+    capsules_painted: &Rc<RefCell<Vec<gpui_kit::Bounds<gpui_kit::Pixels>>>>,
     palette: Palette,
     cx: &mut Context<Root>,
 ) -> AnyElement {
+    let capsules_painted = capsules_painted.clone();
+    let measured = canvas(
+        |_, _, _| {},
+        move |bounds, (), _, _| capsules_painted.borrow_mut().push(bounds),
+    )
+    .absolute()
+    .inset_0();
     let drawn = |icon: &'static str| {
         div()
             .w(px(CAPSULE_CELL))
@@ -133,7 +143,9 @@ pub fn capsule(
         .right(right + px(CAPSULE_RIGHT - 1.))
         .w(px(2. * look::HIT))
         .h(px(look::HIT))
+        .debug_selector(|| "capsule".to_owned())
         .occlude()
+        .child(measured)
         .child(frame)
         .child(
             press("capsule/menu", "More", 0.)

@@ -70,7 +70,7 @@ use gpui_kit::{
 };
 use sheet::Sheet;
 use stack::{Stack, Tab};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -726,6 +726,8 @@ pub struct Root {
     /// A finger dragging the sheet down, until let go.
     sheet_drag: Option<sheet::Drag>,
     consent_height: Rc<Cell<Option<gpui_kit::Pixels>>>,
+    capsules_painted: Rc<RefCell<Vec<gpui_kit::Bounds<gpui_kit::Pixels>>>>,
+    capsules_kept_clear: Vec<gpui_kit::Bounds<gpui_kit::Pixels>>,
     /// Draws so far: a test tells a still window from one a timer redraws.
     #[cfg(test)]
     renders: usize,
@@ -857,6 +859,8 @@ impl Root {
             sheet_height: Rc::default(),
             sheet_drag: None,
             consent_height: Rc::default(),
+            capsules_painted: Rc::default(),
+            capsules_kept_clear: Vec::new(),
             #[cfg(test)]
             renders: 0,
             _subscriptions: subscriptions,
@@ -1900,6 +1904,15 @@ impl Root {
         });
     }
 
+    fn keep_capsules_clear(&mut self) {
+        let painted = self.capsules_painted.take();
+        if painted == self.capsules_kept_clear {
+            return;
+        }
+        crate::os::keep_clear(&painted);
+        self.capsules_kept_clear = painted;
+    }
+
     /// The sheet up, drawn where `at` says: the frame over the window with
     /// its content. Add a device going draws what it showed as it went.
     fn sheet(
@@ -2241,7 +2254,14 @@ impl Root {
                 let seat = self.shared.seats.read(cx).seat(instance);
                 let row = home::row_of(&self.shared, program, cx);
                 let body = running::body(seat.as_ref(), row.as_ref(), palette, cx);
-                let capsule = running::capsule(program, edges.top, edges.right, palette, cx);
+                let capsule = running::capsule(
+                    program,
+                    edges.top,
+                    edges.right,
+                    &self.capsules_painted,
+                    palette,
+                    cx,
+                );
                 let layer = layer
                     .child(safe().pb(edges.bottom).child(body))
                     .child(capsule);
@@ -2352,6 +2372,12 @@ impl Render for Root {
         }
         self.networks_settled(cx);
         self.place(window, body, cx);
+        self.capsules_painted.borrow_mut().clear();
+        let this = cx.weak_entity();
+        window.defer(cx, move |_, cx| {
+            this.update(cx, |root, _| root.keep_capsules_clear())
+                .unwrap_or_default();
+        });
         // debug mode's numbers: read while the Open tab is on screen
         let open = join::step(*self.shared.screen.read(cx).get()).is_none()
             && self.page(cx) == Page::Root(Tab::Open);
@@ -4604,6 +4630,44 @@ mod tests {
             top(&stack, cx),
             Some(PROGRAM),
             "the link held over the leave did not open on the next list"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn the_pages_keep_the_capsule_clear_where_it_is_drawn_and_a_press_there_closes(
+        cx: &mut TestAppContext,
+    ) {
+        const CAPPED: &str = "phone-capsule-test";
+        let _seat = ducktape_host::backend::seat_serial();
+        ducktape_host::runtime::seat_for_test(CAPPED, 320);
+        let (root, _, cx) = phone(cx);
+        let kept = |cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, _| root.capsules_kept_clear.clone())
+        };
+        assert_eq!(kept(cx), Vec::new(), "nothing kept clear on Home");
+
+        root.update(cx, |root, cx| root.open(CAPPED, cx));
+        run_out(cx);
+        let capsule = cx
+            .debug_bounds("capsule")
+            .expect("the capsule over the program");
+        assert_eq!(
+            kept(cx),
+            vec![capsule],
+            "the pages keep the capsule clear where it is drawn"
+        );
+
+        let close = point(capsule.right() - px(look::HIT / 2.), capsule.center().y);
+        cx.simulate_click(close, gpui_kit::Modifiers::none());
+        run_out(cx);
+        assert!(
+            root.read_with(cx, |root, cx| root.page(cx) == Page::Root(Tab::Home)),
+            "a press in the kept rect's right half is the capsule's ×"
+        );
+        assert_eq!(
+            kept(cx),
+            Vec::new(),
+            "nothing kept clear once the program is off"
         );
     }
 
