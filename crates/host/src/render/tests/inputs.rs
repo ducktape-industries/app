@@ -747,9 +747,19 @@ fn a_nowrap_field_keeps_each_line_whole_inside_its_box(cx: &mut gpui_kit::TestAp
     };
     let (_, _, wrapped) = laid(false, cx);
     let (tree, mut native, whole) = laid(true, cx);
-    assert!(wrapped.height > leading * 1.5, "a wrapping field held {wrapped:?}");
-    assert!(whole.height < leading * 1.5, "a nowrap field broke into {whole:?}");
-    assert_eq!(whole.width, px(120.), "a nowrap field left its box: {whole:?}");
+    assert!(
+        wrapped.height > leading * 1.5,
+        "a wrapping field held {wrapped:?}"
+    );
+    assert!(
+        whole.height < leading * 1.5,
+        "a nowrap field broke into {whole:?}"
+    );
+    assert_eq!(
+        whole.width,
+        px(120.),
+        "a nowrap field left its box: {whole:?}"
+    );
     native.update(|window, cx| {
         tree.update(cx, |tree, cx| {
             tree.root = rooted(false);
