@@ -41,18 +41,6 @@ impl ViewTree {
         cx.notify();
     }
 
-    pub fn fills_its_body(&self) -> bool {
-        let Some(style) = self.root.style() else {
-            return false;
-        };
-        let height = self.styles[style].size.height;
-        matches!(
-            height,
-            Some(gpui_kit::Length::Definite(gpui_kit::DefiniteLength::Fraction(fraction)))
-                if fraction >= 1.
-        )
-    }
-
     pub(super) fn frames_drawing(&mut self, cx: &mut Context<Self>) {
         self.frames.drawn.clear();
         if self.frames.told.is_empty() {
@@ -100,9 +88,7 @@ impl ViewTree {
         };
         self.frames.drawn.insert(path.clone());
         let tree = seat.read(cx).tree();
-        let fills = tree
-            .as_ref()
-            .is_some_and(|tree| tree.read(cx).fills_its_body());
+        let fills = seat.read(cx).fills_its_body();
         let cap = style.max_size.height;
         if fills {
             style.size.height = cap;

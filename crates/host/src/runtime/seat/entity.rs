@@ -172,6 +172,7 @@ pub struct Seat {
     keys_free: bool,
     /// `MIN_WINDOW_WIDTH` of the seated view; the pane lays out from it.
     min_width: f32,
+    fills: bool,
     standin: Option<Standin>,
     notice: Notice,
     ticket: Option<super::report::Ticket>,
@@ -299,6 +300,7 @@ impl Seat {
             props: None,
             keys_free: false,
             min_width: 0.,
+            fills: false,
             standin: None,
             notice,
             ticket: None,
@@ -347,6 +349,10 @@ impl Seat {
 
     pub fn min_width(&self) -> f32 {
         self.min_width
+    }
+
+    pub fn fills_its_body(&self) -> bool {
+        self.fills
     }
 
     pub fn standin(&self) -> Option<&Standin> {
@@ -1139,9 +1145,10 @@ impl Seat {
                 .is_some_and(|alive| Arc::ptr_eq(alive, &view.alive));
         let fresh = (!same || self.revision != view.frame_rev).then(|| {
             let (mut tree, pictures) = view.drawn();
+            let fills = tree.fills_its_body();
             view.list_commands.hand(&mut tree.root);
             let touched = view.take_touched().under(0);
-            (native_root(tree), pictures, view.frame_rev, touched)
+            (native_root(tree), pictures, view.frame_rev, touched, fills)
         });
         let adopt = (!same).then(|| {
             (
@@ -1193,9 +1200,13 @@ impl Seat {
             self.min_width = min_width;
             cx.notify();
         }
-        if let Some((root, pictures, rev, touched)) = fresh {
+        if let Some((root, pictures, rev, touched, fills)) = fresh {
             let _replacing = crate::perf::time(key, "replace");
             self.revision = rev;
+            if self.fills != fills {
+                self.fills = fills;
+                cx.notify();
+            }
             let framed = super::frames::wanted(&root.root);
             match (&self.tree, adopt) {
                 // the tree's own notify dirties its window; nothing the

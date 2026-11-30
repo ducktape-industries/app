@@ -365,6 +365,47 @@ fn a_busy_frame_turns_once_per_frame(cx: &mut TestAppContext) {
     assert_eq!(ticks_of(&seat, cx), 3, "a quiet frame arms nothing");
 }
 
+#[gpui_kit::test]
+fn a_seat_tells_its_frame_when_its_view_stops_filling_its_body(cx: &mut TestAppContext) {
+    const PROGRAM: &str = "fills-moved-test";
+    let notes = |fills: bool| {
+        let style = match fills {
+            true => gpui_kit::StyleRefinement::default().size_full(),
+            false => gpui_kit::StyleRefinement::default().w_full(),
+        };
+        let root = wire::Node::Container(view_wire::ContainerNode {
+            id: Some(wire::ElementIdWire::Integer(u64::from(fills))),
+            style: crate::render::test_style(style),
+            interactivity: Default::default(),
+            children: vec![],
+        });
+        wire::Frame {
+            root: Some(root),
+            ..Default::default()
+        }
+    };
+    let (seat, _, mut native, _pump) = deferred(cx, PROGRAM, &[notes(true), notes(false)]);
+    draw_now(&mut native);
+    assert!(
+        seat.read_with(&native, |seat, _| seat.fills_its_body()),
+        "the view's first frame fills its body"
+    );
+    subscribe_props(&seat, &native);
+    let (told, _observing) = notifies(&seat, cx);
+    let (rev, ticks) = (frame_rev_of(&seat, &native), ticks_of(&seat, &native));
+    nudge(&seat, b"one", &mut native);
+    draw_now(&mut native);
+    assert!(
+        frame_rev_of(&seat, &native) > rev && ticks_of(&seat, &native) > ticks,
+        "the second frame landed"
+    );
+    assert!(
+        !seat.read_with(&native, |seat, _| seat.fills_its_body()),
+        "its second draws to its content, inside the seat's own root"
+    );
+    assert!(told.get() > 0, "and the seat tells whoever frames it");
+}
+
 /// Props land as a turn only when their bytes moved.
 #[gpui_kit::test]
 fn a_seat_turns_when_its_props_move_and_not_otherwise(cx: &mut TestAppContext) {

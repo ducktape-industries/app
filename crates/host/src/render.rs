@@ -226,6 +226,19 @@ pub struct Tree {
     pub styles: wire::Styles,
 }
 
+impl Tree {
+    pub fn fills_its_body(&self) -> bool {
+        let Some(style) = (self.root.style()).and_then(|id| self.styles.get(id)) else {
+            return false;
+        };
+        matches!(
+            gpui_of::style(style).size.height,
+            Some(gpui_kit::Length::Definite(gpui_kit::DefiniteLength::Fraction(fraction)))
+                if fraction >= 1.
+        )
+    }
+}
+
 fn scaled(
     style: Arc<gpui_kit::StyleRefinement>,
     scale: Option<f32>,

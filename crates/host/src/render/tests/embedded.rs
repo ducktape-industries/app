@@ -419,3 +419,181 @@ fn a_frame_narrower_than_its_views_window_minimum_places_its_seat_at_the_frames_
         "a frame places its seat at its own width: the view's minimum is a window's"
     );
 }
+
+const PLACE_ROWS: u64 = 20;
+
+fn chat_place(cap: f32) -> wire::Node {
+    let rows: Vec<wire::Node> = (0..PLACE_ROWS)
+        .map(|key| {
+            let style = gpui_kit::StyleRefinement::default().h(px(40.)).w_full();
+            wire::Node::Container(view_wire::ContainerNode {
+                id: Some(wire::ElementIdWire::Integer(key)),
+                style: crate::render::test_style(style),
+                interactivity: Default::default(),
+                children: vec![],
+            })
+        })
+        .collect();
+    let list = wire::Node::List {
+        id: named_id("messages"),
+        path: vec![named_id("pane"), named_id("place"), named_id("messages")],
+        item_count: rows.len(),
+        alignment: wire::ListAlignment::Bottom,
+        overdraw: 32.,
+        sizing: wire::ListSizingBehavior::Infer,
+        following_tail: true,
+        revision: 0,
+        commands: Vec::new(),
+        request_handler: 41,
+        scroll_handler: Some(42),
+        range_start: 0,
+        style: crate::render::test_style(
+            gpui_kit::StyleRefinement::default().w_full().max_h(px(cap)),
+        ),
+        interactivity: Default::default(),
+        children: rows,
+    };
+    wire::Node::Sensor {
+        id: named_id("pane"),
+        on_bounds: Some(7),
+        style: crate::render::test_style(gpui_kit::StyleRefinement::default().w_full()),
+        child: Box::new(container_with_style(
+            "place",
+            div().w_full().flex().flex_col().style().clone(),
+            [list],
+        )),
+    }
+}
+
+fn page_with_frame(top: f32, below: f32) -> wire::Node {
+    container_with_style(
+        "root",
+        {
+            let mut page = div().size_full().flex().flex_col();
+            page.style().overflow.y = Some(gpui_kit::Overflow::Scroll);
+            page.style().clone()
+        },
+        [
+            container_with_style(
+                "above",
+                div().w_full().flex_none().h(px(top)).style().clone(),
+                [],
+            ),
+            wire::Node::Embed {
+                id: named_id("frame"),
+                link: "test:frames-render".into(),
+                style: crate::render::test_style(
+                    div().w_full().flex_none().max_h(px(240.)).style().clone(),
+                ),
+            },
+            container_with_style(
+                "below",
+                div().w_full().flex_none().h(px(below)).style().clone(),
+                [],
+            ),
+        ],
+    )
+}
+
+fn framed_place(
+    cx: &mut gpui_kit::TestAppContext,
+    name: &'static str,
+    top: f32,
+    below: f32,
+) -> (Entity<ViewTree>, Entity<ViewTree>, VisualTestContext) {
+    cx.update(gpui_kit::init);
+    crate::runtime::seat_drawing_for_test(name, 0, chat_place(160.));
+    let around = page_with_frame(top, below);
+    let window = cx.open_window(size(px(300.), px(500.)), |_, _| ViewTree::new(around));
+    let tree = window.root(cx).unwrap();
+    let seat = cx.new(|cx| Seat::new(name, 1 << 46, cx));
+    cx.update_window(window.into(), |_, window, cx| {
+        let handle = window.window_handle();
+        seat.update(cx, |seat, cx| {
+            seat.place(handle, Some((300., 240.)), true, cx)
+        })
+    })
+    .unwrap();
+    cx.run_until_parked();
+    tree.update(cx, |tree, cx| {
+        tree.set_frames(HashMap::from([(path(), Framed::Seated(seat.clone()))]), cx)
+    });
+    let mut native = VisualTestContext::from_window(window.into(), cx);
+    native.update(|window, cx| {
+        crate::render::draw_frame(window, cx);
+        crate::render::draw_frame(window, cx);
+    });
+    native.run_until_parked();
+    native.update(crate::render::draw_frame);
+    let inner = native
+        .update(|_, cx| seat.read(cx).tree())
+        .expect("the framed tree");
+    (tree, inner, native)
+}
+
+fn place_top(inner: &Entity<ViewTree>, native: &mut VisualTestContext) -> (usize, f32) {
+    inner.read_with(native, |tree, _| {
+        let top = (tree.variable_lists.values().next())
+            .expect("the framed list")
+            .state
+            .logical_scroll_top();
+        (top.item_ix, f32::from(top.offset_in_item))
+    })
+}
+
+fn page_scrolled(tree: &Entity<ViewTree>, native: &mut VisualTestContext) -> f32 {
+    tree.read_with(native, |tree, _| {
+        let handle = tree
+            .scrolls
+            .get(&vec![named_id("root")])
+            .expect("the page scrolls");
+        f32::from(handle.offset().y)
+    })
+}
+
+fn wheel(native: &mut VisualTestContext, at: gpui_kit::Point<gpui_kit::Pixels>, up: f32) {
+    native.update(|window, cx| {
+        window.dispatch_event(
+            gpui_kit::ScrollEvent {
+                position: at,
+                delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(up))),
+                ..Default::default()
+            }
+            .to_platform_input(),
+            cx,
+        );
+    });
+    native.update(crate::render::draw_frame);
+    native.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn the_wheel_over_a_framed_list_scrolls_the_list(cx: &mut gpui_kit::TestAppContext) {
+    let (_tree, inner, mut native) = framed_place(cx, "frames-wheel", 100., 0.);
+    let before = place_top(&inner, &mut native);
+    let list = point(px(150.), px(150.));
+    wheel(&mut native, list, 120.);
+    let after = place_top(&inner, &mut native);
+    assert_ne!(
+        before, after,
+        "the wheel over the list at {list:?} moves it"
+    );
+}
+
+#[gpui_kit::test]
+fn the_wheel_over_a_framed_list_in_a_scrolling_page_scrolls_the_list_and_not_the_page(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let (tree, inner, mut native) = framed_place(cx, "frames-wheel-page", 100., 1000.);
+    let before = place_top(&inner, &mut native);
+    wheel(&mut native, point(px(150.), px(150.)), 120.);
+    let after = place_top(&inner, &mut native);
+    let page = page_scrolled(&tree, &mut native);
+    assert_ne!(before, after, "the list moves; the page is at {page}");
+    assert_eq!(page, 0., "the page stays where it is");
+    wheel(&mut native, point(px(150.), px(450.)), -120.);
+    assert!(
+        page_scrolled(&tree, &mut native) < 0.,
+        "the wheel over the page moves it"
+    );
+}
