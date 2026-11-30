@@ -2948,6 +2948,13 @@ impl<M: InputModeKind> Element for TextElement<M> {
             self.state.update(cx, |state, cx| {
                 state.display_map.on_layout_changed(wrap_width, cx);
                 state.display_map.set_wrapping_indent(wrapping_indent, cx);
+                if state.mode.is_auto_grow() {
+                    let rows = state.mode.rows();
+                    state.mode.update_auto_grow(&state.display_map);
+                    if state.mode.rows() != rows {
+                        cx.notify();
+                    }
+                }
             });
         }
 

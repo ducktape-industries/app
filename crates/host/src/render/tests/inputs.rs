@@ -723,6 +723,50 @@ fn a_wrapping_field_is_never_narrower_than_its_widest_unbreakable_run(
 }
 
 #[gpui_kit::test]
+fn a_nowrap_field_keeps_each_line_whole_inside_its_box(cx: &mut gpui_kit::TestAppContext) {
+    let leading = px(20.);
+    let words = "+--------------+     +--------------+     +--------------+";
+    let rooted = |nowrap: bool| {
+        let mut text = div().w_full().text_size(px(14.)).line_height(leading);
+        if nowrap {
+            text = text.whitespace_nowrap();
+        }
+        let field = area("document", None, words, text.style().clone());
+        let mut cell = div().flex_grow(1.).min_w_0();
+        cell.style().flex_basis = Some(px(0.).into());
+        let cell = container_with_style("cell", cell.style().clone(), [field]);
+        let mut row = div().flex().w(px(120.));
+        container_with_style("row", row.style().clone(), [cell])
+    };
+    let laid = |nowrap: bool, cx: &mut gpui_kit::TestAppContext| {
+        let (tree, mut native) = mounted(rooted(nowrap), cx);
+        native.update(crate::render::draw_frame);
+        native.update(crate::render::draw_frame);
+        let held = native.update(|window, _| window.find(host_id("field")).bounds().size);
+        (tree, native, held)
+    };
+    let (_, _, wrapped) = laid(false, cx);
+    let (tree, mut native, whole) = laid(true, cx);
+    assert!(wrapped.height > leading * 1.5, "a wrapping field held {wrapped:?}");
+    assert!(whole.height < leading * 1.5, "a nowrap field broke into {whole:?}");
+    assert_eq!(whole.width, px(120.), "a nowrap field left its box: {whole:?}");
+    native.update(|window, cx| {
+        tree.update(cx, |tree, cx| {
+            tree.root = rooted(false);
+            cx.notify();
+        });
+        crate::render::draw_frame(window, cx);
+    });
+    native.update(crate::render::draw_frame);
+    native.update(crate::render::draw_frame);
+    let rewrapped = native.update(|window, _| window.find(host_id("field")).bounds().size);
+    assert!(
+        rewrapped.height > leading * 1.5,
+        "a field whose style dropped nowrap held {rewrapped:?}"
+    );
+}
+
+#[gpui_kit::test]
 fn a_capped_editor_keeps_its_lines_inside_under_an_ancestors_leading(
     cx: &mut gpui_kit::TestAppContext,
 ) {

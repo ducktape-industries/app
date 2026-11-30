@@ -80,6 +80,14 @@ the fill) and its end after it, so the fill, the selection and the caret read on
 `a_code_block_body_in_a_field_lays_out_no_room` (`crates/host/src/render/tests/inputs.rs`),
 since this crate's own tests do not build in the app's workspace.
 
+A fourth change, "input: an auto-grow field grows with its wrap" (`src/input/base/element.rs`):
+when layout rewraps a field because its wrap width or wrapping indent changed, an auto-growing
+field takes its rows again from the rewrapped lines, as `set_input_bounds` already does for a
+resize. Before, a field switched from no wrap to wrap in place (`set_soft_wrap(true)`) rewrapped
+its lines but kept the height of its unwrapped rows. ducktape's host switches a field's wrap
+from the view's `white-space`. Test: ducktape's host
+`a_nowrap_field_keeps_each_line_whole_inside_its_box` (`crates/host/src/render/tests/inputs.rs`).
+
 Besides the source files these changes name and this README, `diff -rq` against the archive lists
 `examples/ios-input/` (four files): the on-target probe, gpui-base's `Input` (or, with
 `PROBE_TEXTAREA` set, its multi-line `Textarea`) under gpui_ios on the simulator, which the

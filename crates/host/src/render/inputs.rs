@@ -139,6 +139,7 @@ pub(super) struct Field {
     menu_wanted: std::rc::Rc<std::cell::Cell<bool>>,
     look: Option<FieldLook>,
     rows: usize,
+    wraps: bool,
     language: Option<std::sync::Arc<str>>,
     colours: Vec<(wire::TextRange, std::sync::Arc<str>)>,
     coloured: Option<(u64, u64, std::sync::Arc<str>)>,
@@ -197,6 +198,7 @@ impl ViewTree {
                 .filter(|saved| saved.value == *value && saved.secure == *secure);
             let configuration =
                 super::gpui_of::text_input(&options.text_input.configuration(*secure));
+            let wraps = lines_wrap(&style);
             let engine = match multiline {
                 false => Engine::Line(cx.new(|cx| {
                     let mut state = InputState::new(window, cx)
@@ -209,7 +211,7 @@ impl ViewTree {
                     let mut state = TextareaState::new(window, cx)
                         .placeholder(placeholder.clone())
                         .auto_grow(1, usize::MAX)
-                        .soft_wrap(true)
+                        .soft_wrap(wraps)
                         .searchable(false)
                         .context_menu(false);
                     state.set_editor_paddings(Edges::all(px(0.)));
@@ -274,6 +276,7 @@ impl ViewTree {
                 menu_wanted: Default::default(),
                 look: None,
                 rows: 0,
+                wraps,
                 language: None,
                 colours: Vec::new(),
                 coloured: None,
@@ -381,6 +384,11 @@ impl ViewTree {
             let laid = state.read(cx).line_height();
             let cap = field_rows(&style, &window.text_style(), laid, window.rem_size());
             field.set_fills(style.size.height.is_some(), cap, cx);
+            let wraps = lines_wrap(&style);
+            if field.wraps != wraps {
+                field.wraps = wraps;
+                state.update(cx, |state, cx| state.set_soft_wrap(wraps, window, cx));
+            }
             let selection = cx.theme().selection;
             state.update(cx, |state, _| {
                 state.set_editor_style(gpui_base::input::InputEditorStyle {
@@ -1417,6 +1425,10 @@ fn outdent(line: &str) -> usize {
         .take(INDENT.len())
         .take_while(|byte| *byte == b' ')
         .count()
+}
+
+fn lines_wrap(style: &gpui_kit::StyleRefinement) -> bool {
+    style.text.white_space != Some(gpui_kit::WhiteSpace::Nowrap)
 }
 
 fn field_rows(
