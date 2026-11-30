@@ -1623,8 +1623,8 @@ impl Root {
     /// OS's copy of each unread one out of its list ([`withdraw_shown`]).
     fn mark_all_read(&mut self, cx: &mut Context<Self>) {
         let notifications = self.shared.notifications.clone();
-        let entries = notifications.read(cx).entries();
-        withdraw_shown(entries.iter().filter(|entry| !entry.read));
+        let entries = notifications.read(cx).rows_where(|entry| !entry.read);
+        withdraw_shown(entries.iter());
         notifications.update(cx, |notifications, cx| notifications.mark_all_read(cx));
     }
 
@@ -1632,8 +1632,8 @@ impl Root {
     /// OS's copy of each out of its list too ([`withdraw_shown`]).
     fn clear_read(&mut self, cx: &mut Context<Self>) {
         let notifications = self.shared.notifications.clone();
-        let entries = notifications.read(cx).entries();
-        withdraw_shown(entries.iter().filter(|entry| entry.read));
+        let entries = notifications.read(cx).rows_where(|entry| entry.read);
+        withdraw_shown(entries.iter());
         notifications.update(cx, |notifications, cx| notifications.clear_read(cx));
     }
 
@@ -3335,7 +3335,9 @@ mod tests {
 
         click(format!("notifications/{older}").leak(), cx);
         let read = |cx: &mut VisualTestContext| {
-            let entries = shared.notifications.read_with(cx, |it, _| it.entries());
+            let entries = shared
+                .notifications
+                .read_with(cx, |it, _| it.rows_where(|_| true));
             entries.iter().map(|entry| entry.read).collect::<Vec<_>>()
         };
         assert_eq!(read(cx), [false, true], "the row pressed was not read");
@@ -3542,7 +3544,9 @@ mod tests {
             run_out(cx);
         };
         let rows = |cx: &mut VisualTestContext| {
-            let entries = shared.notifications.read_with(cx, |it, _| it.entries());
+            let entries = shared
+                .notifications
+                .read_with(cx, |it, _| it.rows_where(|_| true));
             let rows = entries
                 .iter()
                 .map(|entry| (entry.title.clone(), entry.tag.clone(), entry.at, entry.read));
@@ -3633,7 +3637,9 @@ mod tests {
                 cx.update(|_, cx| os_notice(notice.expect("a notice"), cx));
             }
             run_out(cx);
-            let entries = shared.notifications.read_with(cx, |it, _| it.entries());
+            let entries = shared
+                .notifications
+                .read_with(cx, |it, _| it.rows_where(|_| true));
             entries
                 .iter()
                 .map(|entry| (entry.tag.clone(), entry.read))
@@ -3662,7 +3668,9 @@ mod tests {
             [unread("hall"), unread("desk")],
             "cleared, then back from the OS's list"
         );
-        let entries = shared.notifications.read_with(cx, |it, _| it.entries());
+        let entries = shared
+            .notifications
+            .read_with(cx, |it, _| it.rows_where(|_| true));
         let hall = entries
             .iter()
             .find(|entry| entry.tag == "hall")

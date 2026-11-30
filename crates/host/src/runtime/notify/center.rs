@@ -581,6 +581,10 @@ impl Center {
         self.rows().filter(|entry| !entry.read).count()
     }
 
+    pub fn row_count(&self) -> usize {
+        self.entries.len() + self.device.len()
+    }
+
     fn rows(&self) -> impl Iterator<Item = &Entry> {
         self.entries.iter().chain(&self.device)
     }

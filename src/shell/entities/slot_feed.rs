@@ -109,9 +109,8 @@ impl SlotFeed {
             let rows = net
                 .notifications
                 .read(cx)
-                .entries()
+                .rows_where(|entry| !entry.item.is_empty())
                 .into_iter()
-                .filter(|entry| !entry.item.is_empty())
                 .map(|entry| SlotNotice {
                     program: entry.program,
                     item: entry.item,

@@ -1138,7 +1138,7 @@ fn a_bell_row_opens_the_notices_program(cx: &mut TestAppContext) {
             .center()
             .lock()
             .post(&settings, PROGRAM, "Bell", post, 0);
-        notifications.entries()[0].id
+        notifications.row_at(0).unwrap().0.id
     });
     app.notifications.update(&mut native, |notifications, cx| {
         _ = notifications.refresh(cx)
@@ -1158,6 +1158,132 @@ fn a_bell_row_opens_the_notices_program(cx: &mut TestAppContext) {
     assert!(
         native.update(|_, cx| view.read(cx).desk.read(cx).holds(PROGRAM)),
         "the notice's program never opened"
+    );
+}
+
+fn post_bell_rows(
+    app: &Entities,
+    rows: std::ops::Range<i64>,
+    native: &mut VisualTestContext,
+) -> Vec<u64> {
+    let posted: Vec<u64> = native.update(|_, cx| {
+        let notifications = app.notifications.read(cx);
+        let mut center = notifications.center().lock();
+        rows.map(|n| {
+            center.post_host(&format!("Row {n}"), "A notice.", &format!("row-{n}"), n);
+            center.entries().next().unwrap().id
+        })
+        .collect()
+    });
+    app.notifications
+        .update(native, |notifications, cx| _ = notifications.refresh(cx));
+    posted
+}
+
+fn bell_edges(node: &serde_json::Value) -> [i64; 4] {
+    std::array::from_fn(|at| node["bounds"][at].as_i64().unwrap())
+}
+
+fn bell_node(nodes: &serde_json::Value, id: &str) -> [i64; 4] {
+    let node = (nodes.as_array().unwrap().iter()).find(|node| node["id"] == id);
+    bell_edges(node.unwrap_or_else(|| panic!("no {id}: {nodes}")))
+}
+
+fn bell_list(nodes: &serde_json::Value) -> [i64; 4] {
+    bell_node(nodes, "console:notif-rows")
+}
+
+fn bell_top_row(nodes: &serde_json::Value) -> String {
+    let top = bell_list(nodes)[1];
+    nodes
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|node| {
+            node["id"]
+                .as_str()
+                .is_some_and(|id| id.starts_with("console:notif/"))
+        })
+        .filter(|node| bell_edges(node)[3] > top)
+        .min_by_key(|node| bell_edges(node)[1])
+        .and_then(|node| node["id"].as_str())
+        .unwrap_or_else(|| panic!("no bell row drawn: {nodes}"))
+        .to_owned()
+}
+
+#[gpui_kit::test]
+fn a_long_log_opens_the_bell_with_only_the_rows_on_screen_drawn(cx: &mut TestAppContext) {
+    let (app, _, view, mut native) = console(cx);
+    let posted = post_bell_rows(&app, 0..400, &mut native);
+    show(
+        &view,
+        Some(Overlay::Menu(Popover::Notifications)),
+        &mut native,
+    );
+    let nodes = native.update(draw);
+    let drawn: Vec<String> = ids(&nodes)
+        .into_iter()
+        .filter(|id| id.starts_with("console:notif/"))
+        .collect();
+    let row = |id: u64| format!("console:notif/{id}");
+    assert!(
+        drawn.contains(&row(posted[399])),
+        "the newest row is not drawn: {drawn:?}"
+    );
+    assert!(!drawn.contains(&row(posted[0])), "the oldest row was drawn");
+    assert!(drawn.len() < posted.len(), "every row was drawn");
+    let (list, card) = (
+        bell_list(&nodes),
+        bell_node(&nodes, "console:notifications"),
+    );
+    let footer = bell_node(&nodes, "console:notif-settings");
+    assert!(
+        list[3] <= footer[1] && footer[3] <= card[3],
+        "the bell's rows ran past its card: {list:?} {footer:?} in {card:?}"
+    );
+    let newest = bell_node(&nodes, &row(posted[399]));
+    assert_eq!(
+        (newest[0], newest[2]),
+        (list[0], list[2]),
+        "a row is narrower than the bell"
+    );
+}
+
+#[gpui_kit::test]
+fn a_notice_arriving_keeps_the_scrolled_bell_where_it_was(cx: &mut TestAppContext) {
+    let (app, _, view, mut native) = console(cx);
+    let posted = post_bell_rows(&app, 0..400, &mut native);
+    show(
+        &view,
+        Some(Overlay::Menu(Popover::Notifications)),
+        &mut native,
+    );
+    let nodes = native.update(draw);
+    let newest = format!("console:notif/{}", posted[399]);
+    assert_eq!(bell_top_row(&nodes), newest);
+    let [left, top, right, bottom] = bell_list(&nodes);
+    let middle = gpui_kit::point(
+        px((left + right) as f32 / 2.),
+        px((top + bottom) as f32 / 2.),
+    );
+    native.simulate_event(gpui_kit::MouseMoveEvent {
+        position: middle,
+        pressed_button: None,
+        modifiers: Default::default(),
+    });
+    frame(&mut native);
+    native.simulate_event(gpui_kit::ScrollEvent {
+        position: middle,
+        delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-1500.))),
+        ..Default::default()
+    });
+    let scrolled = bell_top_row(&native.update(draw));
+    assert_ne!(scrolled, newest, "the wheel never scrolled the bell");
+    post_bell_rows(&app, 400..401, &mut native);
+    assert_eq!(
+        bell_top_row(&native.update(draw)),
+        scrolled,
+        "a notice arriving moved the scrolled bell"
     );
 }
 

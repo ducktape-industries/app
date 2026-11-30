@@ -1,16 +1,81 @@
-//! The bell's panel: the notification centre's rows.
+//! The bell's panel: the notification centre's rows as a list that lays
+//! out only the rows on screen, each read off the centre as it is drawn.
 
 use super::Chrome;
 use crate::a11y::Control as _;
 use crate::clock::{compact_notification_age, local_midnight};
-use crate::shell::entities::{Notifications, Overlay, Popover, SettingsPage};
+use crate::shell::entities::{Notifications, Overlay, Overlays, Popover, SettingsPage, Windows};
 use crate::shell::ink::{Ink, mono, sans, tall};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+pub(super) struct BellRows {
+    list: ListState,
+    rev: u64,
+    ids: Vec<u64>,
+}
+
+struct Drawn {
+    ink: Ink,
+    now: i64,
+    midnight: i64,
+    stays: bool,
+    windows: Entity<Windows>,
+    notifications: Entity<Notifications>,
+    overlays: Entity<Overlays>,
+}
+
 impl Chrome {
+    pub(super) fn bell_follows(&mut self, open: &Option<Overlay>, window: &Window, cx: &App) {
+        let open = *open == Some(Overlay::Menu(Popover::Notifications));
+        match (open, self.bell_rows.is_some()) {
+            (true, false) => {
+                let notifications = self.notifications.read(cx);
+                let ids = notifications.row_ids();
+                self.bell_rows = Some(BellRows {
+                    list: ListState::new(
+                        ids.len(),
+                        ListAlignment::Top,
+                        window.viewport_size().height,
+                    ),
+                    rev: notifications.entries_rev(),
+                    ids,
+                });
+            }
+            (false, true) => self.bell_rows = None,
+            _ => {}
+        }
+    }
+
+    pub(super) fn bell_rows_moved(&mut self, cx: &App) {
+        let Some(rows) = &mut self.bell_rows else {
+            return;
+        };
+        let notifications = self.notifications.read(cx);
+        if notifications.entries_rev() == rows.rev {
+            return;
+        }
+        rows.rev = notifications.entries_rev();
+        let ids = notifications.row_ids();
+        if ids == rows.ids {
+            rows.list.remeasure();
+            return;
+        }
+        let top = rows.list.logical_scroll_top();
+        let kept = (top != ListOffset::default())
+            .then(|| rows.ids.get(top.item_ix))
+            .flatten()
+            .and_then(|id| ids.iter().position(|row| row == id));
+        rows.list.reset(ids.len());
+        if let Some(item_ix) = kept {
+            rows.list.scroll_to(ListOffset { item_ix, ..top });
+        }
+        rows.ids = ids;
+    }
+
     pub(super) fn bell_menu(
         &self,
+        rows: &BellRows,
         ink: &Ink,
         window: &Window,
         cx: &mut Context<Self>,
@@ -20,11 +85,8 @@ impl Chrome {
         let wide = f32::from(viewport.width);
         let width = WIDTH.min(wide - 16.).max(0.);
         let now = crate::runtime::notify::wall();
-        let midnight = local_midnight(now);
-        let stays = self.alone(cx);
         let notifications = self.notifications.read(cx);
-        let unread = notifications.unread();
-        let entries = notifications.entries();
+        let (unread, count) = (notifications.unread(), notifications.row_count());
         let small_link = |id: &'static str, text: &'static str, run: Box<dyn Fn(&mut App)>| {
             let hover = ink.ink;
             crate::a11y::keyboard(
@@ -69,7 +131,42 @@ impl Chrome {
                     .underline(),
                 )
             });
-        let mut list = div()
+        let shown = match count {
+            0 => crate::a11y::live(
+                div().id("notif-empty"),
+                Role::Status,
+                accesskit::Live::Polite,
+                "You\u{2019}re all caught up",
+            )
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(6.))
+            .py(px(44.))
+            .child(sans(500, 14.).child("You\u{2019}re all caught up"))
+            .child(
+                sans(400, 13.)
+                    .text_color(ink.muted)
+                    .child("Notices from your programs land here."),
+            )
+            .into_any_element(),
+            _ => {
+                let drawn = Drawn {
+                    ink: *ink,
+                    now,
+                    midnight: local_midnight(now),
+                    stays: self.alone(cx),
+                    windows: self.windows.clone(),
+                    notifications: self.notifications.entity().clone(),
+                    overlays: self.overlays.entity().clone(),
+                };
+                list(rows.list.clone(), move |ix, _, cx| row(ix, &drawn, cx))
+                    .with_sizing_behavior(ListSizingBehavior::Infer)
+                    .min_h(px(0.))
+                    .into_any_element()
+            }
+        };
+        let list = div()
             .id("notif-rows")
             .control(Role::Menu, "Notifications")
             .flex()
@@ -77,180 +174,7 @@ impl Chrome {
             .max_h(px(
                 (self.menu_room(window, cx) - tall(46.) - tall(38.)).max(80.)
             ))
-            .overflow_y_scroll();
-        let mut section = None;
-        for entry in &entries {
-            let today = entry.at >= midnight;
-            if section != Some(today) {
-                section = Some(today);
-                list = list.child(
-                    mono(400, 12.)
-                        .text_color(ink.muted)
-                        .px(px(16.))
-                        .pt(px(12.))
-                        .pb(px(6.))
-                        .border_b_1()
-                        .border_color(ink.line)
-                        .child(if today { "Today" } else { "Earlier" }),
-                );
-            }
-            let (windows, notifications, overlays) = (
-                self.windows.clone(),
-                self.notifications.entity().clone(),
-                self.overlays.entity().clone(),
-            );
-            let id = entry.id;
-            let surface = ink.surface;
-            let initial: String = entry
-                .title
-                .chars()
-                .next()
-                .into_iter()
-                .flat_map(char::to_uppercase)
-                .collect();
-            let source = match entry.tag.is_empty() {
-                true => entry.program.clone(),
-                false => format!("{} · {}", entry.program, entry.tag),
-            };
-            let said = format!(
-                "{}{}: {}",
-                if entry.read { "" } else { "Unread. " },
-                entry.title,
-                entry.body
-            );
-            let line = |text: String, color: Hsla| {
-                sans(400, 13.)
-                    .text_color(color)
-                    .whitespace_nowrap()
-                    .truncate()
-                    .child(text)
-            };
-            let about = format!("{} · {source}", compact_notification_age(entry.at, now));
-            list = list.child(crate::a11y::keyboard(
-                div()
-                    .id(SharedString::from(format!("notif/{id}")))
-                    .control(Role::MenuItem, SharedString::from(said))
-                    .aria_description(about)
-                    .flex()
-                    .gap(px(10.))
-                    .pl(px(8.))
-                    .pr(px(16.))
-                    .py(px(10.))
-                    .border_b_1()
-                    .border_color(ink.line)
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(surface))
-                    .on_click(move |_, _, cx| {
-                        cx.stop_propagation();
-                        if !stays {
-                            overlays.update(cx, |overlays, cx| {
-                                overlays.close(Overlay::Menu(Popover::Notifications), cx)
-                            });
-                        }
-                        let entry = notifications
-                            .update(cx, |notifications, cx| notifications.open(id, cx));
-                        if let Some(entry) = entry {
-                            windows.update(cx, |windows, cx| windows.open_notice(&entry, cx));
-                        }
-                    })
-                    .child(
-                        div()
-                            .w(px(8.))
-                            .h(px(28.))
-                            .flex_shrink_0()
-                            .flex()
-                            .items_center()
-                            .when(!entry.read, |dot| {
-                                dot.child(div().size(px(5.)).rounded_full().bg(ink.ink))
-                            }),
-                    )
-                    .child(
-                        sans(500, 12.)
-                            .size(px(28.))
-                            .flex_shrink_0()
-                            .rounded_full()
-                            .bg(ink.surface)
-                            .text_color(ink.muted)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(initial),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(8.))
-                                    .child(
-                                        sans(if entry.read { 400 } else { 500 }, 14.)
-                                            .min_w_0()
-                                            .truncate()
-                                            .text_color(match entry.read {
-                                                true => ink.muted,
-                                                false => ink.ink,
-                                            })
-                                            .child(entry.title.clone()),
-                                    )
-                                    .when(entry.count > 1, |row| {
-                                        row.child(
-                                            mono(400, 11.)
-                                                .px(px(5.))
-                                                .border_1()
-                                                .border_color(ink.line)
-                                                .text_color(ink.muted)
-                                                .child(entry.count.to_string()),
-                                        )
-                                    })
-                                    .child(div().flex_1())
-                                    .child(
-                                        mono(400, 12.)
-                                            .flex_shrink_0()
-                                            .text_color(ink.muted)
-                                            .child(compact_notification_age(entry.at, now)),
-                                    ),
-                            )
-                            .when(!entry.body.is_empty(), |text| {
-                                text.child(line(
-                                    entry.body.replace('\n', " "),
-                                    match entry.read {
-                                        true => ink.muted,
-                                        false => ink.figure,
-                                    },
-                                ))
-                            })
-                            .child(mono(400, 11.).text_color(ink.muted).child(source)),
-                    ),
-                ink.ink,
-            ));
-        }
-        if entries.is_empty() {
-            list = list.child(
-                crate::a11y::live(
-                    div().id("notif-empty"),
-                    Role::Status,
-                    accesskit::Live::Polite,
-                    "You\u{2019}re all caught up",
-                )
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap(px(6.))
-                .py(px(44.))
-                .child(sans(500, 14.).child("You\u{2019}re all caught up"))
-                .child(
-                    sans(400, 13.)
-                        .text_color(ink.muted)
-                        .child("Notices from your programs land here."),
-                ),
-            );
-        }
+            .child(shown);
         let footer = div()
             .flex()
             .items_center()
@@ -260,7 +184,7 @@ impl Chrome {
             .flex_shrink_0()
             .border_t_1()
             .border_color(ink.line)
-            .when(entries.iter().any(|entry| entry.read), |footer| {
+            .when(count > unread, |footer| {
                 footer.child(
                     small_link(
                         "notif-clear-read",
@@ -305,4 +229,166 @@ impl Chrome {
             .child(footer);
         self.popover(Popover::Notifications, width, body, ink, window, cx)
     }
+}
+
+fn row(ix: usize, drawn: &Drawn, cx: &App) -> AnyElement {
+    let Some((entry, above)) = drawn.notifications.read(cx).row_at(ix) else {
+        return div().into_any_element();
+    };
+    let (ink, now, stays) = (drawn.ink, drawn.now, drawn.stays);
+    let today = entry.at >= drawn.midnight;
+    let opens = above.is_none_or(|above| (above >= drawn.midnight) != today);
+    let (windows, notifications, overlays) = (
+        drawn.windows.clone(),
+        drawn.notifications.clone(),
+        drawn.overlays.clone(),
+    );
+    let id = entry.id;
+    let surface = ink.surface;
+    let initial: String = entry
+        .title
+        .chars()
+        .next()
+        .into_iter()
+        .flat_map(char::to_uppercase)
+        .collect();
+    let source = match entry.tag.is_empty() {
+        true => entry.program.clone(),
+        false => format!("{} · {}", entry.program, entry.tag),
+    };
+    let said = format!(
+        "{}{}: {}",
+        if entry.read { "" } else { "Unread. " },
+        entry.title,
+        entry.body
+    );
+    let line = |text: String, color: Hsla| {
+        sans(400, 13.)
+            .text_color(color)
+            .whitespace_nowrap()
+            .truncate()
+            .child(text)
+    };
+    let about = format!("{} · {source}", compact_notification_age(entry.at, now));
+    let shown = crate::a11y::keyboard(
+        div()
+            .id(SharedString::from(format!("notif/{id}")))
+            .control(Role::MenuItem, SharedString::from(said))
+            .aria_description(about)
+            .flex()
+            .gap(px(10.))
+            .pl(px(8.))
+            .pr(px(16.))
+            .py(px(10.))
+            .border_b_1()
+            .border_color(ink.line)
+            .cursor_pointer()
+            .hover(move |style| style.bg(surface))
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                if !stays {
+                    overlays.update(cx, |overlays, cx| {
+                        overlays.close(Overlay::Menu(Popover::Notifications), cx)
+                    });
+                }
+                let entry =
+                    notifications.update(cx, |notifications, cx| notifications.open(id, cx));
+                if let Some(entry) = entry {
+                    windows.update(cx, |windows, cx| windows.open_notice(&entry, cx));
+                }
+            })
+            .child(
+                div()
+                    .w(px(8.))
+                    .h(px(28.))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .when(!entry.read, |dot| {
+                        dot.child(div().size(px(5.)).rounded_full().bg(ink.ink))
+                    }),
+            )
+            .child(
+                sans(500, 12.)
+                    .size(px(28.))
+                    .flex_shrink_0()
+                    .rounded_full()
+                    .bg(ink.surface)
+                    .text_color(ink.muted)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(initial),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(
+                                sans(if entry.read { 400 } else { 500 }, 14.)
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_color(match entry.read {
+                                        true => ink.muted,
+                                        false => ink.ink,
+                                    })
+                                    .child(entry.title.clone()),
+                            )
+                            .when(entry.count > 1, |row| {
+                                row.child(
+                                    mono(400, 11.)
+                                        .px(px(5.))
+                                        .border_1()
+                                        .border_color(ink.line)
+                                        .text_color(ink.muted)
+                                        .child(entry.count.to_string()),
+                                )
+                            })
+                            .child(div().flex_1())
+                            .child(
+                                mono(400, 12.)
+                                    .flex_shrink_0()
+                                    .text_color(ink.muted)
+                                    .child(compact_notification_age(entry.at, now)),
+                            ),
+                    )
+                    .when(!entry.body.is_empty(), |text| {
+                        text.child(line(
+                            entry.body.replace('\n', " "),
+                            match entry.read {
+                                true => ink.muted,
+                                false => ink.figure,
+                            },
+                        ))
+                    })
+                    .child(mono(400, 11.).text_color(ink.muted).child(source)),
+            ),
+        ink.ink,
+    );
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .when(opens, |item| {
+            item.child(
+                mono(400, 12.)
+                    .text_color(ink.muted)
+                    .px(px(16.))
+                    .pt(px(12.))
+                    .pb(px(6.))
+                    .border_b_1()
+                    .border_color(ink.line)
+                    .child(if today { "Today" } else { "Earlier" }),
+            )
+        })
+        .child(shown)
+        .into_any_element()
 }

@@ -952,7 +952,7 @@ impl Notices {
             return;
         }
         self.read_at = Some(rev);
-        let entries = notifications.entries();
+        let entries = notifications.rows_where(|_| true);
         let any_read = entries.iter().any(|entry| entry.read);
         let listed: Vec<Listed> = entries
             .iter()

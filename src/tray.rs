@@ -550,7 +550,7 @@ impl Tray {
 
     pub(crate) fn follow(&mut self, cx: &mut Context<Self>) {
         let notifications = self.net.notifications.read(cx);
-        let entries = notifications.entries();
+        let entries = notifications.rows_where(|entry| !entry.read || entry.waiting);
         let paused_until = notifications.center().lock().paused_until;
         let prefs = self.prefs.read(cx).get();
         let headless = prefs.layout_or_default() == crate::backend::Layout::Headless;

@@ -357,9 +357,9 @@ fn an_update_notices_row_reaches_the_bell_and_opens_updates(cx: &mut TestAppCont
     assert_eq!(unread(cx), before + 1, "the bell's count stayed");
     let row = app.notifications.read_with(cx, |notifications, _| {
         notifications
-            .entries()
+            .rows_where(|entry| entry.tag == "update")
             .into_iter()
-            .find(|entry| entry.tag == "update")
+            .next()
             .unwrap()
     });
     app.windows
@@ -1541,9 +1541,8 @@ fn switched_then_opened(
     let read = |cx: &mut TestAppContext| {
         app.notifications.read_with(cx, |notifications, _| {
             notifications
-                .entries()
-                .iter()
-                .find(|entry| entry.id == row)
+                .rows_where(|entry| entry.id == row)
+                .first()
                 .map(|entry| entry.read)
         })
     };

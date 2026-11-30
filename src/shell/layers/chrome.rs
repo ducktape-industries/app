@@ -112,7 +112,8 @@ pub(in crate::shell) struct Chrome {
     sidebar_held: Option<(f32, f32)>,
     slot_seat: Option<(u64, Subscription)>,
     ages: Option<Task<()>>,
-    _subscriptions: [Subscription; 4],
+    bell_rows: Option<bell::BellRows>,
+    _subscriptions: [Subscription; 5],
 }
 
 impl Chrome {
@@ -144,10 +145,12 @@ impl Chrome {
             cx.on_focus_out(&menu, window, |this, _, window, cx| {
                 this.keys_left(window, cx)
             }),
-            cx.observe(&own.overlays, |this, overlays, cx| {
+            cx.observe_in(&own.overlays, window, |this, overlays, window, cx| {
                 let open = *overlays.read(cx).get();
-                this.ages_follow(&open, cx)
+                this.ages_follow(&open, cx);
+                this.bell_follows(&open, window, cx);
             }),
+            cx.observe(&notifications, |this, _, cx| this.bell_rows_moved(cx)),
             cx.observe(&own.sidebar, |_, _, cx| cx.notify()),
         ];
         let mut this = Self {
@@ -176,10 +179,12 @@ impl Chrome {
             sidebar_held: None,
             slot_seat: None,
             ages: None,
+            bell_rows: None,
             _subscriptions: subscriptions,
         };
         let open = *own.overlays.read(cx).get();
         this.ages_follow(&open, cx);
+        this.bell_follows(&open, window, cx);
         this
     }
 
@@ -719,7 +724,8 @@ impl Chrome {
                     )
                 }),
         );
-        (button, open.then(|| self.bell_menu(ink, window, cx)))
+        let menu = (self.bell_rows.as_ref()).map(|rows| self.bell_menu(rows, ink, window, cx));
+        (button, menu)
     }
 
     fn node(
@@ -899,7 +905,10 @@ impl Render for Chrome {
             );
             return match *self.overlays.read(cx).get() {
                 Some(Overlay::Menu(Popover::Account)) => self.account_menu(&ink, window, cx),
-                Some(Overlay::Menu(Popover::Notifications)) => self.bell_menu(&ink, window, cx),
+                Some(Overlay::Menu(Popover::Notifications)) => match &self.bell_rows {
+                    Some(rows) => self.bell_menu(rows, &ink, window, cx),
+                    None => div().into_any_element(),
+                },
                 Some(Overlay::Network) => self.network_menu(false, &ink, cx),
                 _ => div().into_any_element(),
             };
