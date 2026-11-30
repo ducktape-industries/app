@@ -389,7 +389,7 @@ fn a_card_frame_is_never_placed_and_a_press_in_a_seated_frame_takes_the_keys(
 }
 
 #[gpui_kit::test]
-fn a_frame_narrower_than_its_view_lays_the_view_out_at_its_minimum(
+fn a_frame_narrower_than_its_views_window_minimum_places_its_seat_at_the_frames_width(
     cx: &mut gpui_kit::TestAppContext,
 ) {
     cx.update(gpui_kit::init);
@@ -406,7 +406,6 @@ fn a_frame_narrower_than_its_view_lays_the_view_out_at_its_minimum(
     })
     .unwrap();
     cx.run_until_parked();
-    assert_eq!(seat.read_with(cx, |seat, _| seat.min_width()), 560.);
     let (placed, _told) = told(&tree, cx);
     tree.update(cx, |tree, cx| {
         tree.set_frames(HashMap::from([(path(), Framed::Seated(seat))]), cx)
@@ -416,7 +415,7 @@ fn a_frame_narrower_than_its_view_lays_the_view_out_at_its_minimum(
     cx.run_until_parked();
     assert_eq!(
         placed.borrow().last().map(|placed| placed.body),
-        Some((560., 120.)),
-        "a frame never tells its view a body narrower than the view's minimum"
+        Some((300., 120.)),
+        "a frame places its seat at its own width: the view's minimum is a window's"
     );
 }

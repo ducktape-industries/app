@@ -100,7 +100,6 @@ impl ViewTree {
         };
         self.frames.drawn.insert(path.clone());
         let tree = seat.read(cx).tree();
-        let min_width = seat.read(cx).min_width();
         let fills = tree
             .as_ref()
             .is_some_and(|tree| tree.read(cx).fills_its_body());
@@ -123,10 +122,7 @@ impl ViewTree {
                     ),
                     _ => viewport,
                 };
-                let body = (
-                    f32::from(bounds.size.width).max(min_width),
-                    f32::from(height),
-                );
+                let body = (f32::from(bounds.size.width), f32::from(height));
                 let _ = weak.update(cx, |this, cx| {
                     let told = this.frames.told.insert(path.clone(), (body, visible));
                     if told != Some((body, visible)) {
@@ -162,12 +158,7 @@ impl ViewTree {
                     window.blur(cx);
                 }
             })
-            .children(tree.map(|tree| {
-                div()
-                    .size_full()
-                    .min_w(px(min_width))
-                    .child(gpui_kit::AnyView::from(tree))
-            }))
+            .children(tree.map(|tree| div().size_full().child(gpui_kit::AnyView::from(tree))))
             .child(measure)
             .into_any_element()
     }

@@ -259,3 +259,61 @@ fn only_links_notices_and_host_places_pass_up_from_a_frame() {
     assert!(passes.iter().all(passes_up_from_a_frame));
     assert!(!stays.iter().any(passes_up_from_a_frame));
 }
+
+#[gpui_kit::test]
+fn a_frame_narrower_than_its_views_window_minimum_tells_the_view_the_frames_width(
+    cx: &mut TestAppContext,
+) {
+    const PARENT: &str = "frames-width-parent";
+    const CHILD: &str = "frames-width-child";
+    cx.update(gpui_kit::init);
+    crate::runtime::seat_for_test(CHILD, 560);
+    crate::runtime::seat_drawing_for_test(PARENT, 320, framing(&["test:frames-width-child"]));
+    let window = cx.open_window(size(px(400.), px(300.)), |window, cx| {
+        let seat = cx.new(|cx| Seat::new(PARENT, instance(), cx));
+        let handle = window.window_handle();
+        seat.update(cx, |seat, cx| {
+            seat.set_opener(opener());
+            seat.place(handle, Some((400., 300.)), true, cx);
+        });
+        Root {
+            seat: seat.clone(),
+            _watch: cx.observe(&seat, |_, _, cx| cx.notify()),
+        }
+    });
+    let root = window.root(cx).unwrap();
+    let parent = root.read_with(cx, |root, _| root.seat.clone());
+    let mut native = VisualTestContext::from_window(window.into(), cx);
+    native.run_until_parked();
+    let path = vec![
+        wire::ElementIdWire::Name("root".into()),
+        wire::ElementIdWire::Name("frame-0".into()),
+    ];
+    let child = seated(&shown(&parent, &native), &path);
+    draw_now(&mut native);
+    let tree = parent
+        .read_with(&native, |seat, _| seat.tree())
+        .expect("mounted");
+    let body = (300., 120.);
+    tree.update(&mut native, |_, cx| {
+        cx.emit(crate::render::FramePlaced {
+            path: path.clone(),
+            body,
+            visible: true,
+        })
+    });
+    native.run_until_parked();
+    let key = child.read_with(&native, |seat, _| (seat.program(), seat.instance()));
+    let mounted = registry().lock().unwrap()[&key].clone();
+    let told = match &mounted.lock().unwrap().slot {
+        Slot::Ready(view) => view.viewport_sent,
+        _ => None,
+    };
+    let scale = native.update(|_, cx| crate::session::text_scale(cx));
+    let frames_width = crate::render::zoom::viewport_in_view_pixels(body.0, body.1, scale);
+    assert_eq!(
+        told,
+        Some(frames_width),
+        "a framed view is told its frame's width, not its window minimum"
+    );
+}

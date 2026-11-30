@@ -942,12 +942,6 @@ impl Seat {
         );
         let touch = crate::contract::os().facts().touch_first;
         view.sync_pointer(touch);
-        // A manifest's minimum is the narrowest pointer window the view
-        // takes: under a pointer the view is never laid out narrower than
-        // it, or a float's (`layers/panes.rs` gives its body `min_w` and
-        // scrolls it); a phone lays every view out at its screen's width,
-        // whatever minimum it declares: it never refuses, scrolls or zooms
-        // a view for it
         let width = if touch {
             width
         } else {
@@ -980,9 +974,13 @@ impl Seat {
         self.after_turn(cx);
     }
 
-    /// The narrowest `view` is laid out: its own minimum, or a float's.
     fn layout_min(&self, view: &View) -> f32 {
-        self.placed.float_min.unwrap_or(view.min_width as f32)
+        let sits_in_a_frame = self.in_frame.is_some();
+        match (sits_in_a_frame, self.placed.float_min) {
+            (true, _) => 0.,
+            (false, Some(float_min)) => float_min,
+            (false, None) => view.min_width as f32,
+        }
     }
 
     /// After a turn: a swap parked while the view owed work runs once it
