@@ -263,12 +263,20 @@ fn hold_chain(session: &Entity<Session>, cx: &App) {
     });
 }
 
-/// The stack as `phone.json` keeps it for each network, and the chain it is
-/// kept for now: none until a chain is taken up, none again once the
-/// network is left.
+/// The stack as `phone.json` keeps it for each network.
 struct KeptStack {
     keeper: Keeper<stack::Kept>,
-    keeping: Option<String>,
+    keeping: Keeping,
+}
+
+/// Which network's stack is kept now.
+enum Keeping {
+    /// No network landed yet in this launch: the first brings its kept stack back.
+    Launch,
+    /// The stack is kept for this chain.
+    Chain(String),
+    /// The network was left: nothing is kept until another lands, on its home.
+    Left,
 }
 
 impl Global for KeptStack {}
@@ -276,14 +284,14 @@ impl Global for KeptStack {}
 fn keep_stack(shared: &Shared, stack: &Entity<Stack>, keeper: Keeper<stack::Kept>, cx: &mut App) {
     cx.set_global(KeptStack {
         keeper,
-        keeping: None,
+        keeping: Keeping::Launch,
     });
     let taking = stack.clone();
     cx.subscribe(
         &shared.session,
         move |session, event: &SessionEvent, cx| match event {
             SessionEvent::Connected => take_up(&session, &taking, cx),
-            SessionEvent::LeftNetwork => cx.global_mut::<KeptStack>().keeping = None,
+            SessionEvent::LeftNetwork => leave(cx),
             SessionEvent::Toast(_) => {}
         },
     )
@@ -291,23 +299,34 @@ fn keep_stack(shared: &Shared, stack: &Entity<Stack>, keeper: Keeper<stack::Kept
     cx.observe(stack, |stack, cx| keep(&stack, cx)).detach();
 }
 
+fn leave(cx: &mut App) {
+    let kept = cx.global_mut::<KeptStack>();
+    if matches!(kept.keeping, Keeping::Chain(_)) {
+        kept.keeping = Keeping::Left;
+    }
+}
+
 fn take_up(session: &Entity<Session>, stack: &Entity<Stack>, cx: &mut App) {
     let chain = session.read(cx).get().chain.clone();
     let kept = cx.global::<KeptStack>();
-    let taken = kept.keeping.as_ref() == Some(&chain);
-    if taken {
-        return;
-    }
-    if !stack.read(cx).open().is_empty() {
-        return;
-    }
-    let record = kept.keeper.of(&chain).cloned();
-    cx.global_mut::<KeptStack>().keeping = Some(chain);
-    let Some(record) = record else {
-        return;
+    let launching = match &kept.keeping {
+        Keeping::Chain(kept_for) if *kept_for == chain => return,
+        Keeping::Launch => true,
+        Keeping::Chain(_) | Keeping::Left => false,
     };
+    let record = kept.keeper.of(&chain).cloned();
+    cx.global_mut::<KeptStack>().keeping = Keeping::Chain(chain);
+    let nothing_open = stack.read(cx).open().is_empty();
+    let brings_back_the_launch = launching && nothing_open;
+    match record.filter(|_| brings_back_the_launch) {
+        Some(record) => bring_back(stack, &record, cx),
+        None => keep(stack, cx),
+    }
+}
+
+fn bring_back(stack: &Entity<Stack>, record: &stack::Kept, cx: &mut App) {
     let routes = stack.update(cx, |stack, cx| {
-        let routes = stack.take_up(&record);
+        let routes = stack.take_up(record);
         cx.notify();
         routes
     });
@@ -322,9 +341,10 @@ fn take_up(session: &Entity<Session>, stack: &Entity<Stack>, cx: &mut App) {
 }
 
 fn keep(stack: &Entity<Stack>, cx: &mut App) {
-    let Some(chain) = cx.global::<KeptStack>().keeping.clone() else {
+    let Keeping::Chain(chain) = &cx.global::<KeptStack>().keeping else {
         return;
     };
+    let chain = chain.clone();
     let record = stack.read(cx).kept();
     cx.update_global::<KeptStack, _>(|kept, cx| kept.keeper.keep(&chain, record, cx));
 }
@@ -5392,6 +5412,20 @@ mod tests {
         Shared,
         &'a mut VisualTestContext,
     ) {
+        kept_phone_after(path, chain, &[SessionEvent::Connected], cx)
+    }
+
+    fn kept_phone_after<'a>(
+        path: &std::path::Path,
+        chain: &str,
+        arrival: &[SessionEvent],
+        cx: &'a mut TestAppContext,
+    ) -> (
+        Entity<Root>,
+        Entity<Stack>,
+        Shared,
+        &'a mut VisualTestContext,
+    ) {
         cx.executor().allow_parking();
         cx.update(gpui_kit::init);
         let shared = cx.update(|cx| Shared::for_test(Default::default(), Default::default(), cx));
@@ -5421,7 +5455,9 @@ mod tests {
         };
         shared.session.update(cx, |session, cx| {
             session.seed(state, cx);
-            cx.emit(SessionEvent::Connected);
+            for event in arrival {
+                cx.emit(event.clone());
+            }
         });
         cx.run_until_parked();
         (root, stack, shared, cx)
@@ -5544,6 +5580,93 @@ mod tests {
             read(&path)["kept#0d0d0d0d"]["pushed"],
             serde_json::json!([FILES]),
             "leaving the network wrote over what it had open"
+        );
+    }
+
+    fn land_on(shared: &Shared, chain: &str, cx: &mut VisualTestContext) {
+        shared.session.update(cx, |session, cx| {
+            cx.emit(SessionEvent::LeftNetwork);
+            let state = ducktape_host::session::SessionState {
+                connected: true,
+                chain: chain.into(),
+                ..Default::default()
+            };
+            session.seed(state, cx);
+            cx.emit(SessionEvent::Connected);
+        });
+        cx.run_until_parked();
+    }
+
+    #[gpui_kit::test]
+    fn a_switch_lands_on_home_and_never_brings_back_what_the_network_had_open(
+        cx_a: &mut TestAppContext,
+        cx_b: &mut TestAppContext,
+    ) {
+        const KEPT: &str = "kept#0d0d0d0d";
+        const OTHER: &str = "other#0e0e0e0e";
+        const FILES: &str = "phone-switch-files";
+        let dir = tempfile::tempdir().expect("a folder");
+        let path = dir.path().join("phone.json");
+        let read = |path: &std::path::Path| -> serde_json::Value {
+            let bytes = std::fs::read(path).expect("phone.json written");
+            serde_json::from_slice(&bytes).expect("phone.json reads")
+        };
+        let nothing_open = |stack: &Entity<Stack>, cx: &mut VisualTestContext| {
+            stack.read_with(cx, |stack, _| stack.open().is_empty())
+        };
+
+        let (root, stack, shared, cx) = kept_phone(&path, KEPT, cx_a);
+        root.update(cx, |root, cx| root.open(FILES, cx));
+        run_out(cx);
+        assert_eq!(read(&path)[KEPT]["pushed"], serde_json::json!([FILES]));
+
+        land_on(&shared, OTHER, cx);
+        assert!(nothing_open(&stack, cx), "a switch landed on a stack");
+        assert_eq!(
+            read(&path)[OTHER]["open"],
+            serde_json::json!([]),
+            "the network landed on did not keep its home"
+        );
+
+        land_on(&shared, KEPT, cx);
+        assert!(
+            nothing_open(&stack, cx),
+            "switching back reopened what the network had open"
+        );
+        assert_eq!(read(&path)[KEPT]["pushed"], serde_json::json!([]));
+        assert_eq!(
+            read(&path)[KEPT]["open"],
+            serde_json::json!([]),
+            "the network switched back to kept what it had open before"
+        );
+
+        let (_, stack, _, cx) = kept_phone(&path, KEPT, cx_b);
+        assert!(
+            nothing_open(&stack, cx),
+            "the launch after a switch brought back a stack from before it"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_cold_launch_that_hears_a_leave_first_still_brings_back_the_stack(
+        cx_a: &mut TestAppContext,
+        cx_b: &mut TestAppContext,
+    ) {
+        const KEPT: &str = "kept#0d0d0d0d";
+        const FILES: &str = "phone-cold-files";
+        let dir = tempfile::tempdir().expect("a folder");
+        let path = dir.path().join("phone.json");
+
+        let (root, _, _, cx) = kept_phone(&path, KEPT, cx_a);
+        root.update(cx, |root, cx| root.open(FILES, cx));
+        run_out(cx);
+
+        let cold = [SessionEvent::LeftNetwork, SessionEvent::Connected];
+        let (_, stack, _, cx) = kept_phone_after(&path, KEPT, &cold, cx_b);
+        assert_eq!(
+            top(&stack, cx),
+            Some(FILES),
+            "a cold launch lost what its network had open"
         );
     }
 }
