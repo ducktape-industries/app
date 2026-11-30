@@ -278,9 +278,14 @@ impl WindowRoot {
         );
         let (windows, key) = (self.app.windows.clone(), self.key);
         cx.defer(move |cx| {
-            windows.update(cx, |windows, cx| match program {
-                Some(program) => windows.open_another_of(key, program, Some(at), cx),
-                None => windows.show_spotlight(cx),
+            windows.update(cx, |windows, cx| {
+                let Some(net) = windows.net_of(key) else {
+                    return;
+                };
+                match program {
+                    Some(program) => windows.open_another(program, &net, Some(at), cx),
+                    None => windows.show_spotlight(&net, cx),
+                }
             })
         });
     }
@@ -346,9 +351,13 @@ impl WindowRoot {
             )
             .on_action(cx.listener(|this, _: &ToggleSpotlight, _, cx| {
                 if this.app.windows.read(cx).headless() {
-                    let windows = this.app.windows.clone();
+                    let (windows, key) = (this.app.windows.clone(), this.key);
                     cx.defer(move |cx| {
-                        windows.update(cx, |windows, cx| windows.show_spotlight(cx))
+                        windows.update(cx, |windows, cx| {
+                            if let Some(net) = windows.net_of(key) {
+                                windows.show_spotlight(&net, cx)
+                            }
+                        })
                     });
                     return;
                 }

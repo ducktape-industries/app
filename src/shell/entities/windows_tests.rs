@@ -72,8 +72,9 @@ fn routed(
 fn a_picked_view_opens_beside_the_focused_one(cx: &mut TestAppContext) {
     let (app, key) = console(cx);
     let pick = |program, cx: &mut TestAppContext| {
-        app.windows
-            .update(cx, |windows, cx| windows.select_view(program, cx))
+        app.windows.update(cx, |windows, cx| {
+            windows.select_view(program, &windows.home().clone(), cx)
+        })
     };
     pick("files", cx);
     assert_eq!(programs(&app, key, cx), ["chat", "files"]);
@@ -621,7 +622,7 @@ fn spotlight_and_links_both_land_in_the_desk_and_leaving_clears_it(cx: &mut Test
     app.rail
         .update(cx, |rail, cx| rail.set_badge("pane-link", 2, cx));
     app.windows.update(cx, |windows, cx| {
-        windows.select_view("forge", cx);
+        windows.select_view("forge", &windows.home().clone(), cx);
         windows.open_link("duck://pane-link/x", None, cx);
     });
     assert_eq!(programs(&app, key, cx), ["chat", "forge", "pane-link"]);
@@ -661,8 +662,9 @@ fn opening_a_view_keeps_its_badge_until_the_view_clears_it(cx: &mut TestAppConte
     let (app, _) = console(cx);
     app.rail
         .update(cx, |rail, cx| rail.set_badge("chat", 3, cx));
-    app.windows
-        .update(cx, |windows, cx| windows.select_view("chat", cx));
+    app.windows.update(cx, |windows, cx| {
+        windows.select_view("chat", &windows.home().clone(), cx)
+    });
     assert_eq!(app.rail.read_with(cx, |rail, _| rail.badge("chat")), 3);
     app.rail
         .update(cx, |rail, cx| rail.set_badge("chat", 0, cx));
@@ -1967,8 +1969,9 @@ fn headless_puts_each_program_in_a_window_of_its_own_and_closes_the_empty_consol
         "chat left for a window of its own"
     );
     let pick = |program, cx: &mut TestAppContext| {
-        app.windows
-            .update(cx, |windows, cx| windows.select_view(program, cx));
+        app.windows.update(cx, |windows, cx| {
+            windows.select_view(program, &windows.home().clone(), cx)
+        });
         cx.run_until_parked();
     };
     pick("files", cx);
@@ -1980,8 +1983,9 @@ fn headless_puts_each_program_in_a_window_of_its_own_and_closes_the_empty_consol
         "a program that has a window comes forward, not a second"
     );
     assert_eq!(active(&app, cx), Some("files"));
-    app.windows
-        .update(cx, |windows, cx| windows.open_another("files", None, cx));
+    app.windows.update(cx, |windows, cx| {
+        windows.open_another("files", &windows.home().clone(), None, cx)
+    });
     cx.run_until_parked();
     assert_eq!(window_count(&app, cx), 3, "⌘↵ opened no second files");
     app.windows.update(cx, |windows, cx| windows.help_asked(cx));
@@ -2040,8 +2044,9 @@ fn headless_spotlight_called_over_another_app_hands_it_back_unless_ours_came_for
         let front = app.windows.read_with(cx, |windows, _| windows.front());
         assert_eq!(front, None, "another app is in front");
         let before = keys(cx);
-        app.windows
-            .update(cx, |windows, cx| windows.show_spotlight(cx));
+        app.windows.update(cx, |windows, cx| {
+            windows.show_spotlight(&windows.home().clone(), cx)
+        });
         cx.run_until_parked();
         let key = *keys(cx)
             .iter()
@@ -2103,8 +2108,9 @@ fn headless_spotlight_still_hands_back_after_a_window_of_ours_turned_key_under_i
         .find(|key| !before.contains(key))
         .expect("a Settings window");
     let before = keys(cx);
-    app.windows
-        .update(cx, |windows, cx| windows.show_spotlight(cx));
+    app.windows.update(cx, |windows, cx| {
+        windows.show_spotlight(&windows.home().clone(), cx)
+    });
     cx.run_until_parked();
     let spotlight = *keys(cx)
         .iter()
@@ -2147,8 +2153,9 @@ fn headless_spotlight_is_a_window_of_its_own_that_goes_once_closed(cx: &mut Test
         })
     };
     let before = keys(cx);
-    app.windows
-        .update(cx, |windows, cx| windows.show_spotlight(cx));
+    app.windows.update(cx, |windows, cx| {
+        windows.show_spotlight(&windows.home().clone(), cx)
+    });
     cx.run_until_parked();
     let spotlight = *keys(cx)
         .iter()
@@ -2202,8 +2209,9 @@ fn headless_spotlight_lists_a_held_program_once_and_is_as_tall_as_its_rows(
     };
     let spotlight = |cx: &mut TestAppContext| {
         let before = keys(cx);
-        app.windows
-            .update(cx, |windows, cx| windows.show_spotlight(cx));
+        app.windows.update(cx, |windows, cx| {
+            windows.show_spotlight(&windows.home().clone(), cx)
+        });
         cx.run_until_parked();
         *keys(cx)
             .iter()
@@ -2234,8 +2242,9 @@ fn headless_spotlight_lists_a_held_program_once_and_is_as_tall_as_its_rows(
         .read_with(cx, |windows, _| windows.own(key).unwrap().overlays.clone());
     overlays.update(cx, |it, cx| it.close(Overlay::Spotlight, cx));
     cx.run_until_parked();
-    app.windows
-        .update(cx, |windows, cx| windows.select_view(program, cx));
+    app.windows.update(cx, |windows, cx| {
+        windows.select_view(program, &windows.home().clone(), cx)
+    });
     cx.run_until_parked();
 
     let key = spotlight(cx);
@@ -2763,6 +2772,101 @@ fn a_new_window_opens_on_the_network_of_the_window_that_asked(cx: &mut TestAppCo
         "the new window is not on the network of the window that asked"
     );
     assert!(opened != home, "the new window took the selected network");
+}
+
+#[gpui_kit::test]
+fn spotlight_opens_on_the_network_of_the_window_that_asked(cx: &mut TestAppContext) {
+    const THERE: &str = "spotlight-there";
+    const PICKED: &str = "spotlight-picked";
+    let (app, console) = console(cx);
+    listed(&app, &[THERE, PICKED], cx);
+    let desk = desk_of(&app, console, cx);
+    desk.update(cx, |desk, cx| desk.split(THERE, cx));
+    let at = desk.read_with(cx, |desk, _| {
+        (desk.get().panes.iter())
+            .position(|pane| pane.program == THERE)
+            .expect("its pane")
+    });
+    app.windows.update(cx, |windows, cx| {
+        windows.pop_out(console, at, None, None, cx)
+    });
+    cx.run_until_parked();
+    let there = popped(&app, console, cx);
+    app.windows.update(cx, |windows, cx| windows.leave(cx));
+    cx.run_until_parked();
+    app.prefs.update(cx, |prefs, cx| {
+        prefs.set_layout(crate::backend::Layout::Headless, cx)
+    });
+    cx.run_until_parked();
+    app.windows.update(cx, |windows, cx| {
+        windows.select_view(PICKED, &windows.home().clone(), cx)
+    });
+    cx.run_until_parked();
+    let (before, handle) = app.windows.read_with(cx, |windows, _| {
+        assert!(windows.headless(), "the layout is headless");
+        let before: Vec<WindowKey> = windows.by_window().keys().copied().collect();
+        (before, windows.handles()[&there])
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.dispatch_action(Box::new(crate::shell::keys::ToggleSpotlight), cx)
+    })
+    .expect("the window that asks");
+    cx.run_until_parked();
+    let (spotlight, asked, home) = app.windows.read_with(cx, |windows, _| {
+        let spotlight = (windows.by_window().iter())
+            .find(|(key, own)| {
+                !before.contains(key) && own.kind == WindowKind::Dialog(Overlay::Spotlight)
+            })
+            .map(|(key, own)| (*key, own.net.clone()));
+        let asked = windows.own(there).map(|own| own.net.clone());
+        (spotlight, asked, windows.home().clone())
+    });
+    let (spotlight, on) = spotlight.expect("a Spotlight window");
+    let asked = asked.expect("the window that asked");
+    assert!(
+        asked != home,
+        "the window that asked is on the selected network"
+    );
+    assert!(
+        on == asked,
+        "Spotlight is not on the network of the window that asked"
+    );
+    let (view, handle) = app.windows.read_with(cx, |windows, _| {
+        (
+            windows.views()[&spotlight].clone(),
+            windows.handles()[&spotlight],
+        )
+    });
+    let view = view.upgrade().expect("Spotlight's root");
+    let mut native = VisualTestContext::from_window(handle, cx);
+    let held = native.update(|_, cx| {
+        let layer = view.read(cx).overlay_layer.clone().expect("its dialogs");
+        let rows = layer.read(cx).rows(cx);
+        let row = (rows.into_iter())
+            .find(|row| row.spot == super::Spot::Open(PICKED))
+            .expect("the picked program's row");
+        row.held
+    });
+    assert!(
+        !held,
+        "Spotlight counts another network's window as holding the program"
+    );
+    crate::shell::layers::tests::run_spot(&view, super::Spot::Open(PICKED), &mut native);
+    native.run_until_parked();
+    let opened = app.windows.read_with(cx, |windows, cx| {
+        (windows.by_window().values())
+            .filter(|own| (own.desk.read(cx).get().panes.iter()).any(|pane| pane.program == PICKED))
+            .map(|own| own.net.clone())
+            .collect::<Vec<_>>()
+    });
+    assert!(
+        opened.contains(&asked),
+        "the pick did not open on the network of the window that asked"
+    );
+    assert!(
+        opened.contains(&home),
+        "the selected network's window stays"
+    );
 }
 
 #[gpui_kit::test]

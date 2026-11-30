@@ -305,7 +305,7 @@ impl OverlayLayer {
         let windows = self.app.windows.read(cx);
         let on_top = super::super::windows::can_keep_above(cx)
             .then(|| windows.console().is_some_and(|key| windows.on_top(key)));
-        let held = windows.headless().then(|| windows.held(cx));
+        let held = windows.headless().then(|| windows.held(&self.net, cx));
         self.spotlight.read(cx).get().rows(
             self.rail.read(cx),
             self.session.read(cx).get(),
@@ -365,14 +365,14 @@ pub(super) fn run(
         Some(Spot::Lock) => app.account.update(cx, |account, cx| account.lock(cx)),
         Some(Spot::Open(program)) => app
             .windows
-            .update(cx, |windows, cx| windows.select_view(program, cx)),
+            .update(cx, |windows, cx| windows.select_view(program, &app.net, cx)),
         Some(Spot::Appearance(mode)) => app
             .prefs
             .update(cx, |prefs, cx| prefs.set_appearance(mode, cx)),
         Some(Spot::Help) => app.windows.update(cx, |windows, cx| windows.help_asked(cx)),
-        Some(Spot::Another(program)) => app
-            .windows
-            .update(cx, |windows, cx| windows.open_another(program, None, cx)),
+        Some(Spot::Another(program)) => app.windows.update(cx, |windows, cx| {
+            windows.open_another(program, &app.net, None, cx)
+        }),
         Some(Spot::Account) => app
             .windows
             .update(cx, |windows, cx| windows.show_account(cx)),

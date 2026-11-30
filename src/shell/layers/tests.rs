@@ -324,8 +324,9 @@ pub(in crate::shell) fn select_view(
     program: &'static str,
     native: &mut VisualTestContext,
 ) {
-    app.windows
-        .update(native, |windows, cx| windows.select_view(program, cx));
+    app.windows.update(native, |windows, cx| {
+        windows.select_view(program, &windows.home().clone(), cx)
+    });
     native.run_until_parked();
 }
 
