@@ -1830,6 +1830,24 @@ impl Windows {
         self.own_window_seat(program, None, true, at, cx);
     }
 
+    pub(crate) fn open_another_of(
+        &mut self,
+        from: WindowKey,
+        program: &'static str,
+        at: Option<Bounds<Pixels>>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(net) = self.by_window.get(&from).map(|own| own.net.clone()) else {
+            return;
+        };
+        let pane = Pane::new(program);
+        let kind = WindowKind::View { program };
+        let key = self.open_at(&net, kind, at.map(WindowBounds::Windowed), None, cx);
+        self.by_window[&key]
+            .desk
+            .update(cx, |desk, cx| desk.popin(pane, cx));
+    }
+
     fn own_window_seat(
         &mut self,
         program: &'static str,

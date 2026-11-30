@@ -2718,6 +2718,54 @@ fn a_link_to_an_item_raises_no_pane_of_another_network(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
+fn a_new_window_opens_on_the_network_of_the_window_that_asked(cx: &mut TestAppContext) {
+    const PROGRAM: &str = "another-there";
+    let (app, console) = console(cx);
+    listed(&app, &[PROGRAM], cx);
+    let desk = desk_of(&app, console, cx);
+    desk.update(cx, |desk, cx| desk.split(PROGRAM, cx));
+    let at = desk.read_with(cx, |desk, _| {
+        (desk.get().panes.iter())
+            .position(|pane| pane.program == PROGRAM)
+            .expect("its pane")
+    });
+    app.windows.update(cx, |windows, cx| {
+        windows.pop_out(console, at, None, None, cx)
+    });
+    cx.run_until_parked();
+    let there = popped(&app, console, cx);
+    app.windows.update(cx, |windows, cx| windows.leave(cx));
+    cx.run_until_parked();
+    app.prefs.update(cx, |prefs, cx| {
+        prefs.set_layout(crate::backend::Layout::Headless, cx)
+    });
+    cx.run_until_parked();
+    let (before, handle) = app.windows.read_with(cx, |windows, _| {
+        assert!(windows.headless(), "the layout is headless");
+        let before: Vec<WindowKey> = windows.by_window().keys().copied().collect();
+        (before, windows.handles()[&there])
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.dispatch_action(Box::new(crate::shell::keys::NewWindow), cx)
+    })
+    .expect("the window that asks");
+    cx.run_until_parked();
+    let (asked, opened, home) = app.windows.read_with(cx, |windows, _| {
+        let opened = (windows.by_window().iter())
+            .find(|(key, _)| !before.contains(key))
+            .map(|(_, own)| own.net.clone());
+        let asked = windows.own(there).map(|own| own.net.clone());
+        (asked, opened, windows.home().clone())
+    });
+    let opened = opened.expect("a new window");
+    assert!(
+        asked.as_ref() == Some(&opened),
+        "the new window is not on the network of the window that asked"
+    );
+    assert!(opened != home, "the new window took the selected network");
+}
+
+#[gpui_kit::test]
 fn a_pane_that_moves_names_no_item_until_its_new_place_is_answered(cx: &mut TestAppContext) {
     const PROGRAM: &str = "item-moves";
     let (app, console) = console(cx);

@@ -276,10 +276,10 @@ impl WindowRoot {
             window.display(cx).map(|display| display.bounds()),
             super::windows::popout_extent(program, focused.map(|(_, instance)| instance)),
         );
-        let windows = self.app.windows.clone();
+        let (windows, key) = (self.app.windows.clone(), self.key);
         cx.defer(move |cx| {
             windows.update(cx, |windows, cx| match program {
-                Some(program) => windows.open_another(program, Some(at), cx),
+                Some(program) => windows.open_another_of(key, program, Some(at), cx),
                 None => windows.show_spotlight(cx),
             })
         });
