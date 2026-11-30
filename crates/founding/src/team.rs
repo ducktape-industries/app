@@ -133,11 +133,18 @@ fn live_agents(managed: &Value) -> Vec<(String, u64)> {
     items.into_iter().flatten().filter_map(live).collect()
 }
 
+pub struct Where<'a> {
+    pub network: &'a str,
+    pub node: &'a [u8],
+    pub reached: &'a str,
+    pub read: &'a [String],
+}
+
 pub fn team_files(
     onboarding: &Onboarding,
     members: &[Member],
     (provider, model): (&str, &str),
-    workspace: Option<&[u8]>,
+    at: &Where<'_>,
 ) -> Vec<(String, Vec<u8>)> {
     let mut wanted = Vec::new();
     for Member { name, .. } in members {
@@ -150,13 +157,27 @@ pub fn team_files(
         };
         let configuration = configuration(onboarding, seeded, provider, model);
         wanted.push((configuration_path(name), configuration.into_bytes()));
-        if let Some(node) = workspace {
-            for (tool, text) in &onboarding.tools {
-                wanted.push((tool_path(name, tool), tools_on(text, node).into_bytes()));
-            }
-        }
     }
+    for (tool, text) in &onboarding.tools {
+        wanted.push((template_path(tool), text.as_bytes().to_vec()));
+    }
+    wanted.push((WHERE.to_owned(), where_things_run(at).into_bytes()));
     wanted
+}
+
+const WHERE: &str = "/shared/network/where.md";
+
+fn where_things_run(at: &Where<'_>) -> String {
+    let read = match at.read {
+        [] => "none".to_owned(),
+        read => read.join(", "),
+    };
+    format!(
+        "# Where things run on {}\n\n- Node {}, reached at {}: the founder halo and model. Folders it reads: {read}.\n\nNo node runs compute or the agents' workspace yet.\n",
+        at.network,
+        hex(at.node),
+        at.reached,
+    )
 }
 
 fn configuration(onboarding: &Onboarding, seeded: &Seeded, provider: &str, model: &str) -> String {
@@ -182,13 +203,8 @@ fn configuration_path(name: &str) -> String {
     format!("/shared/agents/{name}/agent.md")
 }
 
-fn tool_path(name: &str, tool: &str) -> String {
-    format!("/home/{name}/tools/{tool}.toml")
-}
-
-fn tools_on(text: &str, node: &[u8]) -> String {
-    let named = format!("[[step]]\nworkspace = \"{}\"", hex(node));
-    text.replace("[[step]]", &named)
+fn template_path(tool: &str) -> String {
+    format!("/shared/agents/workspace-tools/{tool}.toml")
 }
 
 fn put_change(path: &str, size: usize, chunks: &[[u8; 32]]) -> Value {
@@ -225,6 +241,20 @@ fn listed_roots(policies: &[Value]) -> Vec<u64> {
         .collect()
 }
 
+pub async fn start_team(
+    node: &Node<'_>,
+    founder: u64,
+    onboarding: &Onboarding,
+    model: (&str, &str),
+    at: &Where<'_>,
+) -> Result<String, String> {
+    let team = team_accounts(node, founder, onboarding).await?;
+    let chief = team.first().ok_or("the team has no members")?;
+    let wanted = team_files(onboarding, &team, model, at);
+    configure_team(node, founder, &team, &wanted).await?;
+    greet(node, founder, chief, &onboarding.room).await
+}
+
 pub async fn configure_team(
     node: &Node<'_>,
     founder: u64,
@@ -244,8 +274,15 @@ pub async fn configure_team(
         .roles;
     let access = roles.bound(abi::role::ACCESS).ok().cloned();
     let policy = team_policy(node, founder, root).await?;
-    for member in members {
-        let path = configuration_path(&member.name);
+    let mut guarded: Vec<String> = (members.iter())
+        .map(|member| configuration_path(&member.name))
+        .collect();
+    for (path, _) in wanted {
+        if !guarded.contains(path) {
+            guarded.push(path.clone());
+        }
+    }
+    for path in guarded {
         if let Some(access) = &access {
             let list = json!({"listed": [{"account": root}]});
             let list = json!({"set": {"program": files::PROGRAM, "key": path, "list": list}});
@@ -260,11 +297,12 @@ pub async fn configure_team(
         let key = hex(&files::guard_key(&path));
         let relink = json!({"relink": {"program": files::PROGRAM, "key": key, "policy": policy}});
         sent(node, OWNERSHIP, relink).await?;
-        if member.manager == founder {
-            let script = json!({"calls": harness::PROGRAM, "config": path});
-            let script = json!({"set_script": {"account": member.account, "script": script}});
-            sent(node, &identity, script).await?;
-        }
+    }
+    for member in members.iter().filter(|member| member.manager == founder) {
+        let config = configuration_path(&member.name);
+        let script = json!({"calls": harness::PROGRAM, "config": config});
+        let script = json!({"set_script": {"account": member.account, "script": script}});
+        sent(node, &identity, script).await?;
     }
     for op in handed_over(members, founder) {
         sent(node, &identity, op).await?;
@@ -422,7 +460,7 @@ mod tests {
     }
 
     #[test]
-    fn each_member_gets_its_configuration_and_on_this_computer_its_tools() {
+    fn each_member_gets_its_configuration_and_the_network_its_tool_templates_and_where_it_runs() {
         let onboarding = crate::onboarding::seeded();
         let members = vec![
             member("chief", 21, 20),
@@ -430,14 +468,37 @@ mod tests {
             member("stranger", 30, 20),
         ];
         let model = ("anthropic", "claude-opus-5");
-        let away = team_files(&onboarding, &members, model, None);
+        let read = vec!["/Users/eddy".to_owned()];
+        let at = Where {
+            network: "dachshund",
+            node: &[0x0a, 0xff],
+            reached: "mini.local:7000",
+            read: &read,
+        };
+        let away = team_files(&onboarding, &members, model, &at);
         let paths: Vec<&str> = away.iter().map(|(path, _)| path.as_str()).collect();
-        assert_eq!(
-            paths,
-            [
-                "/shared/agents/chief/agent.md",
-                "/shared/agents/tech/agent.md"
-            ]
+        let templates = onboarding.tools.iter().map(|(tool, _)| template_path(tool));
+        let mut expected = vec![
+            "/shared/agents/chief/agent.md".to_owned(),
+            "/shared/agents/tech/agent.md".to_owned(),
+        ];
+        expected.extend(templates);
+        expected.push(WHERE.to_owned());
+        assert_eq!(paths, expected);
+        assert!(
+            paths.iter().all(|path| !path.starts_with("/home/")),
+            "{paths:?}"
+        );
+        let template = &away[2];
+        assert_eq!(template.1, onboarding.tools[0].1.as_bytes());
+        let where_md = String::from_utf8(away.last().unwrap().1.clone()).unwrap();
+        assert!(
+            where_md.contains("Node 0aff, reached at mini.local:7000"),
+            "{where_md}"
+        );
+        assert!(
+            where_md.contains("Folders it reads: /Users/eddy."),
+            "{where_md}"
         );
         let (config, pin) = Config::parse_pinned(&away[0].1).unwrap();
         assert_eq!(config.system, "You are chief.");
@@ -447,12 +508,6 @@ mod tests {
         assert_eq!(pin.provider.as_deref(), Some("anthropic"));
         let (tech, _) = Config::parse_pinned(&away[1].1).unwrap();
         assert!(tech.listen.is_empty());
-        let here = team_files(&onboarding, &members, model, Some(&[7; 32]));
-        assert_eq!(here.len(), 2 * (1 + onboarding.tools.len()));
-        assert!(
-            here.iter()
-                .any(|(path, _)| path == "/home/tech/tools/bash.toml")
-        );
     }
 
     fn member(name: &str, account: u64, manager: u64) -> Member {
@@ -572,15 +627,5 @@ mod tests {
         assert_eq!(listing(&policies, 22), None);
         assert_eq!(listed_roots(&policies), [21]);
         assert!(listed_roots(&[]).is_empty());
-    }
-
-    #[test]
-    fn each_tool_step_names_the_node_its_workspace_runs_on() {
-        let text = "name = \"read\"\n\n[[step]]\ntool = \"read\"\n";
-        let on = tools_on(text, &[0x0a, 0xff]);
-        assert_eq!(
-            on,
-            "name = \"read\"\n\n[[step]]\nworkspace = \"0aff\"\ntool = \"read\"\n"
-        );
     }
 }

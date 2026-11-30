@@ -18,12 +18,10 @@ use view_wire::methods::ModelPlan;
 
 pub const OFFERED: [(&str, &str); 2] = [("anthropic", "Claude"), ("openai", "ChatGPT")];
 pub const HARNESS: &str = "harness";
-const COMPUTE: &str = "compute";
 const MODEL: &str = "model";
-const WORKSPACE: &str = "workspace";
 const ACCOUNT_STEP: usize = 1;
 const VOTE_STEP: usize = 2;
-const COMPUTE_STEP: usize = 3;
+const MODEL_STEP: usize = 3;
 const INSTALL: [(&str, &str); 3] = [
     (
         "Download ducktape",
@@ -58,12 +56,9 @@ pub struct FoundingState {
     pub login: Option<Login>,
     pub catalog: Option<Vec<Offering>>,
     pub picked: Vec<String>,
-    pub shown: Option<String>,
-    pub start: Start,
     pub models: Vec<Offered>,
     pub asking: bool,
     pub model: Option<usize>,
-    pub local: bool,
     pub onboarding: Option<Result<Onboarding, String>>,
     pub tab: Tab,
     pub place: NodeAt,
@@ -95,26 +90,9 @@ pub struct Offered {
     pub name: String,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Start {
-    #[default]
-    Team,
-    Barebones,
-}
-
 impl FoundingState {
     pub fn offered(&self) -> &[Offering] {
         self.catalog.as_deref().unwrap_or_default()
-    }
-
-    pub fn needed_by(&self, program: &str) -> Option<&str> {
-        let running = self.running();
-        let needing = self.offered().iter().find(|offered| {
-            offered.id != program
-                && running.contains(offered.id.as_str())
-                && offered.needs.iter().any(|need| need == program)
-        });
-        needing.map(|offered| offered.title.as_str())
     }
 
     pub fn runs(&self, program: &str) -> bool {
@@ -221,47 +199,30 @@ enum Work {
     /// The founder's account made.
     Account,
     Vote,
-    /// compute's halo code placed on the founder's node, and its runs offered there.
-    Compute,
     /// model's halo code placed on the founder's node.
     Model,
-    /// The nth offered provider routed over the harness wire.
-    Route(usize),
 }
 
 /// What the founded network sets up after the founder's account.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Setup {
-    computes: bool,
     models: bool,
-    routes: usize,
 }
 
 impl Work {
-    fn step(self, setup: Setup) -> usize {
-        let placed = COMPUTE_STEP + usize::from(setup.computes);
+    fn step(self) -> usize {
         match self {
             Work::Account => ACCOUNT_STEP,
             Work::Vote => VOTE_STEP,
-            Work::Compute => COMPUTE_STEP,
-            Work::Model => placed,
-            Work::Route(_) => placed + usize::from(setup.models),
+            Work::Model => MODEL_STEP,
         }
     }
 
     fn next(self, setup: Setup) -> Option<Work> {
-        let routing = (setup.routes > 0).then_some(Work::Route(0));
-        let modeling = match setup.models {
-            true => Some(Work::Model),
-            false => routing,
-        };
         match self {
             Work::Account => Some(Work::Vote),
-            Work::Vote if setup.computes => Some(Work::Compute),
-            Work::Vote | Work::Compute => modeling,
-            Work::Model => routing,
-            Work::Route(nth) if nth + 1 < setup.routes => Some(Work::Route(nth + 1)),
-            Work::Route(_) => None,
+            Work::Vote if setup.models => Some(Work::Model),
+            Work::Vote | Work::Model => None,
         }
     }
 }
@@ -402,7 +363,6 @@ impl Founding {
             );
         }
         match *self.screen.read(cx).get() {
-            Screen::Programs => self.show(Screen::Found, cx),
             Screen::Found => {
                 self.code = None;
                 self.show(node_screen(), cx)
@@ -597,27 +557,6 @@ impl Founding {
         }
     }
 
-    pub fn show_program(&mut self, program: &str, cx: &mut Context<Self>) {
-        self.edit(|state| state.shown = Some(program.to_owned()), cx);
-    }
-
-    pub fn toggle_program(&mut self, program: &str, cx: &mut Context<Self>) {
-        let required =
-            (self.state.offered().iter()).any(|offered| offered.id == program && offered.required);
-        if required || self.state.needed_by(program).is_some() {
-            return;
-        }
-        self.edit(
-            |state| match state.picked.iter().position(|id| id == program) {
-                Some(nth) => {
-                    state.picked.remove(nth);
-                }
-                None => state.picked.push(program.to_owned()),
-            },
-            cx,
-        );
-    }
-
     pub fn sign_in(&mut self, kind: ModelKind, cx: &mut Context<Self>) {
         let base = match kind {
             ModelKind::ClaudePlan => "claude",
@@ -664,7 +603,7 @@ impl Founding {
         }
         self.naming = Some((network, halo));
         self.clear_error(cx);
-        self.show(Screen::Programs, cx);
+        self.found(cx);
     }
 
     pub fn found(&mut self, cx: &mut Context<Self>) {
@@ -747,25 +686,10 @@ impl Founding {
                         Progress::Waiting,
                     ),
                 ];
-                if self.state.runs(COMPUTE) {
-                    steps.push(step(
-                        "Compute",
-                        "This computer runs the work agents and checks send".to_owned(),
-                        Progress::Waiting,
-                    ));
-                }
                 if self.state.runs(MODEL) {
                     steps.push(step(
                         "Models",
                         "This node holds the model accounts you add".to_owned(),
-                        Progress::Waiting,
-                    ));
-                }
-                if self.state.runs(HARNESS) {
-                    let routed = OFFERED.map(|(_, title)| title).join(" and ");
-                    steps.push(step(
-                        "Agent routes",
-                        format!("{routed} over the harness wire"),
                         Progress::Waiting,
                     ));
                 }
@@ -794,7 +718,26 @@ impl Founding {
         }
         self.show(Screen::Start, cx);
         self.list(None, cx);
-        self.list_models(None, cx);
+        self.route_accounts(cx);
+    }
+
+    fn route_accounts(&mut self, cx: &mut Context<Self>) {
+        let (client, network) = self.reached(cx);
+        let job = async move {
+            let seat = Seat::new(client, network)?;
+            founding::route_connected(&seat.node()).await
+        };
+        self.edit(|state| state.asking = true, cx);
+        self.listing = Some(spawn_on_runtime(cx, job, |this, routed, cx| {
+            this.listing = None;
+            match routed {
+                Ok(providers) => this.list_models(Some(providers), cx),
+                Err(error) => {
+                    this.edit(|state| state.asking = false, cx);
+                    this.fail(error, cx);
+                }
+            }
+        }));
     }
 
     pub fn pick_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
@@ -871,51 +814,19 @@ impl Founding {
         }));
     }
 
-    pub fn pick_start(&mut self, start: Start, cx: &mut Context<Self>) {
-        self.edit(|state| state.start = start, cx);
-    }
-
     pub fn pick_model(&mut self, nth: usize, cx: &mut Context<Self>) {
         self.edit(|state| state.model = Some(nth), cx);
     }
 
-    pub fn toggle_local(&mut self, cx: &mut Context<Self>) {
-        self.edit(|state| state.local = !state.local, cx);
-    }
-
-    pub fn start(
-        &mut self,
-        folder: String,
-        open: impl FnOnce(String, &mut App) + 'static,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn start(&mut self, open: impl FnOnce(String, &mut App) + 'static, cx: &mut Context<Self>) {
         let state = &self.state;
-        let picked = state.model.and_then(|nth| state.models.get(nth));
-        let team = match (state.start, picked) {
-            (Start::Team, Some(model)) => Some((model.provider.clone(), model.id.clone())),
-            _ => None,
-        };
-        let (folder, local) = (folder.trim().to_owned(), state.local);
-        let Some((provider, model)) = team else {
-            self.listing = None;
-            self.edit(|state| state.asking = false, cx);
-            self.account.update(cx, |account, cx| account.show_desk(cx));
-            return;
-        };
-        let one_name = !folder.contains(['/', '\\']) && !["", ".", ".."].contains(&folder.as_str());
-        if local && !one_name {
+        let Some(picked) = state.model.and_then(|nth| state.models.get(nth)) else {
             return self.fail(
-                "Name the folder the agents work in: one name, with no slashes.",
+                "Connect a model account and pick the team's model first.",
                 cx,
             );
-        }
-        let unplaced = local & !self.state.runs(WORKSPACE);
-        if unplaced {
-            return self.fail(
-                "This network was founded without Workspace, so its agents can't work on this computer.",
-                cx,
-            );
-        }
+        };
+        let (provider, model) = (picked.provider.clone(), picked.id.clone());
         let founder = match self.account.read(cx).get().account {
             Some(Some((number, _))) => number,
             _ => return self.fail("Your account is not made yet.", cx),
@@ -924,7 +835,8 @@ impl Founding {
             let account = self.account.read(cx);
             (account.client(), account.network().to_owned())
         };
-        let halo = self.state.halo_key.clone();
+        let (named, halo) = (self.state.network.clone(), self.state.halo_key.clone());
+        let (reached, read) = (self.state.endpoint.clone(), self.state.read.clone());
         let onboarding = match self.state.onboarding.clone() {
             Some(Ok(onboarding)) => onboarding,
             Some(Err(why)) => return self.fail(why, cx),
@@ -933,18 +845,14 @@ impl Founding {
         let job = async move {
             let seat = Seat::new(client, network)?;
             let node = seat.node();
-            let team = founding::team_accounts(&node, founder, &onboarding).await?;
-            let chief = team.first().ok_or("the team has no members")?;
-            if local {
-                let agents: Vec<u64> = team.iter().map(|member| member.account).collect();
-                founding::place(&node, &halo, WORKSPACE, Some(folder)).await?;
-                founding::allow(&node, &halo, &agents).await?;
-            }
             let model = (provider.as_str(), model.as_str());
-            let workspace = local.then_some(halo.as_slice());
-            let wanted = founding::team_files(&onboarding, &team, model, workspace);
-            founding::configure_team(&node, founder, &team, &wanted).await?;
-            founding::greet(&node, founder, chief, &onboarding.room).await
+            let at = founding::Where {
+                network: &named,
+                node: &halo,
+                reached: &reached,
+                read: &read,
+            };
+            founding::start_team(&node, founder, &onboarding, model, &at).await
         };
         self.begin(cx);
         self.call = Some(spawn_on_runtime(
@@ -1068,20 +976,13 @@ impl Founding {
         let (client, network) = self.reached(cx);
         let node = self.state.node.clone();
         let halo = self.state.halo_key.clone();
-        let read = self.state.read.clone();
-        let setup = self.setup();
-        let provider = match work {
-            Work::Account => return,
-            Work::Vote | Work::Compute | Work::Model => None,
-            Work::Route(nth) => match OFFERED.get(nth) {
-                Some((provider, _)) => Some(*provider),
-                None => return,
-            },
-        };
+        if work == Work::Account {
+            return;
+        }
         self.edit(
             |state| {
                 state.error.clear();
-                if let Some(step) = state.steps.get_mut(work.step(setup)) {
+                if let Some(step) = state.steps.get_mut(work.step()) {
                     step.progress = Progress::Running;
                 }
             },
@@ -1090,15 +991,10 @@ impl Founding {
         let job = async move {
             let seat = Seat::new(client, network)?;
             let on = seat.node();
-            match (work, provider) {
-                (Work::Vote, _) => founding::vote(&on, founder, &node).await,
-                (Work::Compute, _) => {
-                    founding::place(&on, &halo, COMPUTE, None).await?;
-                    founding::offer_compute(&on, &halo, &read).await
-                }
-                (Work::Model, _) => founding::place(&on, &halo, MODEL, None).await,
-                (Work::Route(_), Some(provider)) => founding::route(&on, provider).await,
-                _ => Ok(()),
+            match work {
+                Work::Vote => founding::vote(&on, founder, &node).await,
+                Work::Model => founding::place(&on, &halo, MODEL, None).await,
+                Work::Account => Ok(()),
             }
         };
         self.call = Some(spawn_on_runtime(cx, job, move |this, done, cx| {
@@ -1113,7 +1009,7 @@ impl Founding {
             self.edit(
                 |state| {
                     state.error = error;
-                    if let Some(step) = state.steps.get_mut(work.step(setup)) {
+                    if let Some(step) = state.steps.get_mut(work.step()) {
                         step.progress = Progress::Failed;
                     }
                 },
@@ -1122,14 +1018,11 @@ impl Founding {
             return;
         }
         let next = work.next(setup);
-        let step_finished = next.is_none_or(|next| next.step(setup) != work.step(setup));
+        let step_finished = next.is_none_or(|next| next.step() != work.step());
         self.pending = next;
         self.edit(
             |state| {
-                let finished = state
-                    .steps
-                    .get_mut(work.step(setup))
-                    .filter(|_| step_finished);
+                let finished = state.steps.get_mut(work.step()).filter(|_| step_finished);
                 if let Some(step) = finished {
                     step.progress = Progress::Done;
                 }
@@ -1142,14 +1035,8 @@ impl Founding {
     }
 
     fn setup(&self) -> Setup {
-        let routes = match self.state.runs(HARNESS) {
-            true => OFFERED.len(),
-            false => 0,
-        };
         Setup {
-            computes: self.state.runs(COMPUTE),
             models: self.state.runs(MODEL),
-            routes,
         }
     }
 
@@ -1271,7 +1158,7 @@ impl Founding {
             match done {
                 Ok(()) => {
                     this.list(None, cx);
-                    this.list_models(None, cx);
+                    this.route_accounts(cx);
                 }
                 Err(error) => this.fail(error, cx),
             }
@@ -1621,16 +1508,11 @@ mod tests {
         let (_, account, screen) = session.read_with(cx, |session, _| session.parts());
         let founding = cx.new(|cx| Founding::new(screen.clone(), session.clone(), account, cx));
         founding.update(cx, |founding, cx| {
-            founding.show(Screen::Programs, cx);
+            founding.show(Screen::Found, cx);
             founding.begin(cx);
             founding.found_call = Some(gpui_kit::Task::ready(()));
             founding.back(cx);
         });
-        assert_eq!(
-            screen.read_with(cx, |screen, _| *screen.get()),
-            Screen::Found
-        );
-        founding.update(cx, |founding, cx| founding.back(cx));
         assert_eq!(
             screen.read_with(cx, |screen, _| *screen.get()),
             Screen::Setup
@@ -1669,22 +1551,14 @@ mod tests {
         founding.update(cx, |founding, cx| {
             founding.name("dachshund".into(), halo.into(), cx)
         });
-        assert_eq!(
-            screen.read_with(cx, |screen, _| *screen.get()),
-            Screen::Programs
-        );
+        founding.read_with(cx, |founding, _| {
+            let named = ("dachshund".to_owned(), halo.to_owned());
+            assert_eq!(founding.naming, Some(named));
+        });
     }
 
     fn walked(setup: Setup) -> Vec<Work> {
         std::iter::successors(Some(Work::Account), |work| work.next(setup)).collect()
-    }
-
-    fn agents(routes: usize) -> Setup {
-        Setup {
-            computes: false,
-            models: true,
-            routes,
-        }
     }
 
     struct AtAccount {
@@ -1792,60 +1666,11 @@ mod tests {
     }
 
     #[test]
-    fn a_network_left_without_agents_places_and_routes_nothing() {
-        let setup = Setup {
-            computes: false,
-            models: false,
-            routes: 0,
-        };
-        assert_eq!(walked(setup), [Work::Account, Work::Vote]);
-    }
-
-    #[test]
-    fn compute_is_placed_after_the_vote_and_the_steps_after_it_move_down_one() {
-        let setup = Setup {
-            computes: true,
-            ..agents(1)
-        };
-        let expected = [
-            Work::Account,
-            Work::Vote,
-            Work::Compute,
-            Work::Model,
-            Work::Route(0),
-        ];
-        assert_eq!(walked(setup), expected);
-        assert_eq!(Work::Model.step(setup), 4);
-        assert_eq!(Work::Model.step(agents(1)), 3);
-        assert_eq!(Work::Route(0).step(setup), 5);
-        let alone = Setup {
-            computes: true,
-            models: false,
-            routes: 0,
-        };
-        assert_eq!(walked(alone), [Work::Account, Work::Vote, Work::Compute]);
-    }
-
-    #[test]
-    fn the_set_up_places_model_then_routes_each_offered_provider() {
-        let expected = [
-            Work::Account,
-            Work::Vote,
-            Work::Model,
-            Work::Route(0),
-            Work::Route(1),
-        ];
-        assert_eq!(walked(agents(2)), expected);
-    }
-
-    #[test]
-    fn routes_follow_the_vote_where_no_model_is_placed() {
-        let setup = Setup {
-            models: false,
-            ..agents(1)
-        };
-        assert_eq!(walked(setup), [Work::Account, Work::Vote, Work::Route(0)]);
-        assert_eq!(Work::Route(0).step(setup), 3);
+    fn the_set_up_makes_the_account_votes_and_places_model_and_nothing_more() {
+        let walked_with = walked(Setup { models: true });
+        assert_eq!(walked_with, [Work::Account, Work::Vote, Work::Model]);
+        assert_eq!(Work::Model.step(), 3);
+        assert_eq!(walked(Setup { models: false }), [Work::Account, Work::Vote]);
     }
 
     #[test]

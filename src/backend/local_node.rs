@@ -418,12 +418,7 @@ mod tests {
             return Err(format!("the founder's account is named {named}"));
         }
         founding::vote(&node, account, &founded.node).await?;
-        founding::place(&node, &founded.halo, "compute", None).await?;
-        founding::offer_compute(&node, &founded.halo, &founded.read).await?;
         founding::place(&node, &founded.halo, "model", None).await?;
-        for (provider, _) in ducktape_host::session::OFFERED {
-            founding::route(&node, provider).await?;
-        }
         let keyed = Keyed {
             wire: Wire::Anthropic,
             base: "http://127.0.0.1:9".to_owned(),
@@ -437,11 +432,17 @@ mod tests {
         if !added {
             return Err("model lists no account the founder added".to_owned());
         }
-        let team = founding::team_accounts(&node, account, &onboarding).await?;
-        let chief = team.first().ok_or("the team has no members")?;
-        let wanted = founding::team_files(&onboarding, &team, ("anthropic", NETWORK), None);
-        founding::configure_team(&node, account, &team, &wanted).await?;
-        founding::greet(&node, account, chief, &onboarding.room)
+        let routed = founding::route_connected(&node).await?;
+        if routed != ["anthropic"] {
+            return Err(format!("the connected account routed {routed:?}"));
+        }
+        let at = founding::Where {
+            network: NETWORK,
+            node: &founded.halo,
+            reached: "",
+            read: &founded.read,
+        };
+        founding::start_team(&node, account, &onboarding, ("anthropic", NETWORK), &at)
             .await
             .map(drop)
     }

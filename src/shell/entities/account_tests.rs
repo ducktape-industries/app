@@ -52,7 +52,6 @@ fn step(screen: Screen) -> &'static str {
         Screen::Installing => "Installing",
         Screen::Setup => "Setup",
         Screen::Found => "Found",
-        Screen::Programs => "Programs",
         Screen::Start => "Start",
         Screen::Founding => "Founding",
         Screen::Models => "Models",

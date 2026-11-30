@@ -17,14 +17,14 @@ use noded_client::{Client, Signer};
 use serde_json::Value;
 
 pub use account::account;
-pub use halo::{allow, offer_compute, place, vote};
+pub use halo::{place, vote};
 pub use models::{
-    ModelAccount, came_back, keyed, listed, model_accounts, models, remove_model, route, routes,
-    said, signed_in,
+    ModelAccount, came_back, keyed, listed, model_accounts, models, remove_model, route,
+    route_connected, routes, said, signed_in,
 };
 pub use onboarding::Onboarding;
 pub use setup::{Facts, Founded, catalog, code, facts, found, onboarding};
-pub use team::{Member, configure_team, greet, team_accounts, team_files};
+pub use team::{Member, Where, configure_team, greet, start_team, team_accounts, team_files};
 
 /// The network a step acts on, the key that signs for it and the app's services it reads through.
 pub struct Node<'a> {

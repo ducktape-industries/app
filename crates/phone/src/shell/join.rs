@@ -67,7 +67,6 @@ pub fn step(screen: Screen) -> Option<Step> {
         | Screen::Installing
         | Screen::Setup
         | Screen::Found
-        | Screen::Programs
         | Screen::Start
         | Screen::Founding
         | Screen::Models

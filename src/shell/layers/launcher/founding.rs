@@ -3,7 +3,7 @@
 //! serves.
 
 use super::super::super::entities::{
-    Api, Founding, FoundingState, ModelKind, NodeAt, Progress, Start, Tab,
+    Api, Founding, FoundingState, ModelKind, NodeAt, Progress, Tab,
 };
 use super::super::super::ink::{self, *};
 use super::super::super::theme;
@@ -171,7 +171,7 @@ impl LauncherLayer {
                 tight: false,
                 caption: "A node of your own.".into(),
                 back: None,
-                label: "[01 / 05] Node".into(),
+                label: "[01 / 04] Node".into(),
                 headline: "Set up a new node".into(),
                 lead: Some("Run ducktape run on the computer that will host your network. It prints a setup code and the address it answers at.".into()),
                 body: body.into_iter().flatten().collect(),
@@ -305,7 +305,7 @@ impl LauncherLayer {
                 tight: false,
                 caption: "A node of your own.".into(),
                 back: None,
-                label: "[02 / 05] Network".into(),
+                label: "[02 / 04] Network".into(),
                 headline: "Found your network".into(),
                 lead: None,
                 body: body.into_iter().flatten().collect(),
@@ -357,7 +357,7 @@ impl LauncherLayer {
                 tight: false,
                 caption: "A node of your own.".into(),
                 back: None,
-                label: "[04 / 05] Setting up".into(),
+                label: "[03 / 04] Setting up".into(),
                 headline: format!("Setting up {}", state.network),
                 lead: None,
                 body,
@@ -558,246 +558,6 @@ impl LauncherLayer {
         buttons(signs).into_any_element()
     }
 
-    fn program_row(
-        &self,
-        offered: &noded_client::wire::Offered,
-        shown: bool,
-        ink: &Ink,
-        cx: &App,
-    ) -> AnyElement {
-        let state = self.founding.read(cx).get();
-        let program = offered.id.clone();
-        let caption = match state.needed_by(&program) {
-            Some(needer) => format!("On with {needer}"),
-            None => offered.summary.clone(),
-        };
-        let toggled = program.clone();
-        let flip = self.on_founding(move |founding, cx| founding.toggle_program(&toggled, cx));
-        let picked = program.clone();
-        let show = self.on_founding(move |founding, cx| founding.show_program(&picked, cx));
-        let switch = ink::switch(
-            crate::runtime::intern(&format!("program-switch/{program}")),
-            crate::runtime::intern(&format!("Run {}", offered.title)),
-            state.runs(&program),
-            flip,
-            ink,
-        );
-        div()
-            .id(SharedString::from(format!("program/{program}")))
-            .flex()
-            .items_center()
-            .gap(px(12.))
-            .px(px(12.))
-            .py(px(8.))
-            .border_b_1()
-            .border_color(ink.line)
-            .when(shown, |row| row.bg(ink.line))
-            .cursor_pointer()
-            .on_click(move |_, _, cx| show(cx))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .child(sans(500, 14.).truncate().child(offered.title.clone()))
-                    .child(
-                        sans(400, 12.)
-                            .text_color(ink.muted)
-                            .truncate()
-                            .child(caption),
-                    ),
-            )
-            .child(switch)
-            .into_any_element()
-    }
-
-    fn program_detail(
-        &self,
-        offered: &noded_client::wire::Offered,
-        ink: &Ink,
-        cx: &App,
-    ) -> AnyElement {
-        let state = self.founding.read(cx).get();
-        let title = |id: &str| {
-            (state.offered().iter())
-                .find(|other| other.id == id)
-                .map_or_else(|| id.to_owned(), |other| other.title.clone())
-        };
-        let brings: Vec<String> = (offered.needs.iter())
-            .filter(|need| {
-                !state
-                    .offered()
-                    .iter()
-                    .any(|other| &other.id == *need && other.required)
-            })
-            .map(|need| title(need))
-            .collect();
-        let figure = |key: &'static str, value: String, note: String| {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(2.))
-                .min_w(px(120.))
-                .child(sans(400, 12.).text_color(ink.muted).child(key))
-                .child(sans(500, 15.).child(value))
-                .child(sans(400, 12.).text_color(ink.muted).child(note))
-        };
-        let brought = match brings.len() {
-            0 => figure("Brings", "Nothing more".into(), String::new()),
-            1 => figure("Brings", "1 app".into(), brings.join(", ")),
-            many => figure("Brings", format!("{many} apps"), brings.join(", ")),
-        };
-        let needed = match state.needed_by(&offered.id) {
-            Some(needer) => figure("Needed by", needer.to_owned(), "on while it runs".into()),
-            None => figure("Needed by", "None".into(), "nothing else needs it".into()),
-        };
-        let role = match offered.roles.is_empty() {
-            true => figure("Fills a role", "No".into(), String::new()),
-            false => figure("Fills a role", "Yes".into(), offered.roles.join(", ")),
-        };
-        let on = match state.runs(&offered.id) {
-            true => "On",
-            false => "Off",
-        };
-        div()
-            .id("program-detail")
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
-            .p(px(16.))
-            .child(
-                div()
-                    .flex()
-                    .items_baseline()
-                    .gap(px(12.))
-                    .child(sans(500, 17.).child(offered.title.clone()))
-                    .child(sans(400, 13.).text_color(ink.muted).child(on))
-                    .child(
-                        mono(400, 12.)
-                            .text_color(ink.muted)
-                            .child(offered.id.clone()),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(24.))
-                    .child(brought)
-                    .child(needed)
-                    .child(role),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .child(sans(500, 14.).child("About"))
-                    .child(sans(400, 13.).child(offered.summary.clone())),
-            )
-            .into_any_element()
-    }
-
-    pub(super) fn programs(&self, window: &mut Window, cx: &App) -> AnyElement {
-        let ink = Ink::of(
-            ducktape_host::theme::chosen(cx),
-            self.prefs.read(cx).get().dark(),
-        );
-        let state = self.founding.read(cx).get();
-        let pickable: Vec<_> = (state.offered().iter())
-            .filter(|offered| !offered.required)
-            .collect();
-        let shown = (state.shown.as_deref())
-            .and_then(|id| pickable.iter().find(|offered| offered.id == id))
-            .or(pickable.first())
-            .copied();
-        let mut side = div()
-            .id("programs-list")
-            .w(px(300.))
-            .flex_none()
-            .flex()
-            .flex_col()
-            .overflow_y_scroll()
-            .border_r_1()
-            .border_color(ink.line);
-        for (group, views) in [("Apps", false), ("Views", true)] {
-            let listed: Vec<_> = (pickable.iter())
-                .filter(|offered| offered.view == views)
-                .collect();
-            if listed.is_empty() {
-                continue;
-            }
-            side = side.child(
-                sans(400, 12.)
-                    .text_color(ink.muted)
-                    .px(px(12.))
-                    .pt(px(12.))
-                    .pb(px(4.))
-                    .child(group),
-            );
-            for offered in listed {
-                let is_shown = shown.is_some_and(|shown| shown.id == offered.id);
-                side = side.child(self.program_row(offered, is_shown, &ink, cx));
-            }
-        }
-        let grid = div()
-            .flex()
-            .min_h(px(320.))
-            .border_1()
-            .border_color(ink.line)
-            .child(side)
-            .children(shown.map(|offered| self.program_detail(offered, &ink, cx)));
-        let picked = (pickable.iter())
-            .filter(|offered| state.runs(&offered.id))
-            .count();
-        let found_in_flight = self.founding.read(cx).found_in_flight();
-        let verbs = buttons([
-            ink::button(
-                "programs-back",
-                "Back",
-                Kind::Secondary,
-                self.on_founding(Founding::back),
-                false,
-                &ink,
-            ),
-            ink::button(
-                "found-network",
-                "Found network",
-                Kind::Primary,
-                self.on_founding(Founding::found),
-                Press::busy(state.busy),
-                &ink,
-            ),
-        ]);
-        let body = [
-            Some(lead("programs-lead", "Pick what runs from the first block. Leave one off now and add it later in Apps.", &ink).into_any_element()),
-            Some(grid.into_any_element()),
-            Some(note("programs-picked", format!("{picked} apps picked · add more later in Apps"), ink.muted).into_any_element()),
-            Some(note("programs-system", "Always on: programs, valset, identity, blobs, awaits, halo, scheduler, access, ownership, egress. The network does not run without them.", ink.muted).into_any_element()),
-            self.founding_error(cx, &ink),
-            Some(verbs.into_any_element()),
-            found_in_flight.then(|| note("programs-founding", "Founding the network: the node fetches its programs, then founds it. This moves on by itself when the node answers, even if you step back meanwhile.", ink.muted).into_any_element()),
-        ];
-        self.frame(
-            LauncherScreen {
-                id: "programs",
-                tight: false,
-                caption: "A node of your own.".into(),
-                back: None,
-                label: "[03 / 05] Programs".into(),
-                headline: "What this network runs".into(),
-                lead: None,
-                body: body.into_iter().flatten().collect(),
-            },
-            window,
-            cx,
-        )
-    }
-
     pub(super) fn place(&self, window: &mut Window, cx: &App) -> AnyElement {
         let ink = Ink::of(
             ducktape_host::theme::chosen(cx),
@@ -837,7 +597,7 @@ impl LauncherLayer {
                 tight: false,
                 caption: "A node of your own.".into(),
                 back: None,
-                label: "[01 / 05] Node".into(),
+                label: "[01 / 04] Node".into(),
                 headline: "Where will your network run?".into(),
                 lead: Some("On a node: a small program that keeps your network and keeps running when the app is closed.".into()),
                 body: vec![cards.into_any_element(), verbs.into_any_element()],
@@ -902,7 +662,7 @@ impl LauncherLayer {
                 tight: false,
                 caption: "A node of your own.".into(),
                 back: None,
-                label: "[01 / 05] Node".into(),
+                label: "[01 / 04] Node".into(),
                 headline: "Starting your node".into(),
                 lead: Some("On this computer, in the background. Founding opens by itself when it answers.".into()),
                 body,
@@ -918,169 +678,120 @@ impl LauncherLayer {
             self.prefs.read(cx).get().dark(),
         );
         let state = self.founding.read(cx).get();
-        let card = |start: Start, title: &'static str, words: &'static str| {
-            let pick = self.on_founding(move |founding, cx| founding.pick_start(start, cx));
-            let id = SharedString::from(format!("start/{title}"));
-            choice(id, title, words, state.start == start, pick, &ink)
+        let mut body = Vec::new();
+        let member = |name: &str, about: &str| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .py(px(8.))
+                .border_b_1()
+                .border_color(ink.line)
+                .child(sans(500, 15.).child(SharedString::from(name.to_owned())))
+                .child(
+                    sans(400, 13.)
+                        .text_color(ink.muted)
+                        .child(SharedString::from(about.to_owned())),
+                )
+                .into_any_element()
         };
-        let cards = div().flex().gap(px(8.)).children([
-            card(Start::Team, "Built-in agents", "Agents that work as a team, made now. Work starts at once, and each turn spends model calls."),
-            card(Start::Barebones, "Barebones", "No agents. For people who chat, share files and use forge, or who want to build their own agent from scratch. No model calls at all. Make agents any time under Agents."),
-        ]);
-        let mut body = vec![cards.into_any_element()];
-        if state.start == Start::Team {
-            let member = |name: &str, about: &str| {
+        let team: Vec<AnyElement> = match &state.onboarding {
+            Some(Ok(onboarding)) => (onboarding.members.iter())
+                .map(|seeded| member(&seeded.name, &seeded.about))
+                .collect(),
+            Some(Err(why)) => vec![
+                sans(400, 13.)
+                    .text_color(ink.muted)
+                    .child(SharedString::from(why.clone()))
+                    .into_any_element(),
+            ],
+            None => Vec::new(),
+        };
+        body.push(
+            field(
+                "start-team-label",
+                "Your team",
+                div().flex().flex_col().children(team).into_any_element(),
+                None,
+                &ink,
+            )
+            .into_any_element(),
+        );
+        let mut accounts = self.account_rows(state, true, &ink);
+        accounts.push(self.signs(state, 3, &ink));
+        accounts.extend(self.signing(state, window, cx, &ink));
+        accounts.push(
+            note(
+                "start-accounts-caption",
+                "Your browser opens the provider's sign-in and comes back here by itself. The token goes to your node sealed to its key; this device never keeps it. Add more later under Models.",
+                ink.muted,
+            )
+            .into_any_element(),
+        );
+        body.push(
+            field(
+                "start-accounts-label",
+                "Model accounts",
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(2.))
-                    .py(px(8.))
-                    .border_b_1()
-                    .border_color(ink.line)
-                    .child(sans(500, 15.).child(SharedString::from(name.to_owned())))
-                    .child(
-                        sans(400, 13.)
-                            .text_color(ink.muted)
-                            .child(SharedString::from(about.to_owned())),
-                    )
-                    .into_any_element()
-            };
-            let team: Vec<AnyElement> = match &state.onboarding {
-                Some(Ok(onboarding)) => (onboarding.members.iter())
-                    .map(|seeded| member(&seeded.name, &seeded.about))
-                    .collect(),
-                Some(Err(why)) => vec![
-                    sans(400, 13.)
-                        .text_color(ink.muted)
-                        .child(SharedString::from(why.clone()))
-                        .into_any_element(),
-                ],
-                None => Vec::new(),
-            };
-            body.push(
-                field(
-                    "start-team-label",
-                    "Your team",
-                    div().flex().flex_col().children(team).into_any_element(),
-                    None,
-                    &ink,
-                )
-                .into_any_element(),
-            );
-            let mut accounts = self.account_rows(state, true, &ink);
-            accounts.push(self.signs(state, 3, &ink));
-            accounts.extend(self.signing(state, window, cx, &ink));
-            accounts.push(
-                note(
-                    "start-accounts-caption",
-                    "Your browser opens the provider's sign-in and comes back here by itself. The token goes to your node sealed to its key; this device never keeps it. Add more later under Models.",
-                    ink.muted,
-                )
-                .into_any_element(),
-            );
-            body.push(
-                field(
-                    "start-accounts-label",
-                    "Model accounts",
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(8.))
-                        .children(accounts)
-                        .into_any_element(),
-                    None,
-                    &ink,
-                )
-                .into_any_element(),
-            );
-            let models = state.models.iter().enumerate().map(|(nth, model)| {
-                let kind = match state.model == Some(nth) {
-                    true => Kind::Primary,
-                    false => Kind::Secondary,
-                };
-                let pick = self.on_founding(move |founding, cx| founding.pick_model(nth, cx));
-                let id = SharedString::from(format!("start-model/{}/{}", model.provider, model.id));
-                ink::button(id, model.name.clone(), kind, pick, false, &ink)
-            });
-            let unlisted = match (state.models.is_empty(), state.busy || state.asking) {
-                (false, _) => None,
-                (true, true) => Some(
-                    "Asking the providers you signed in to for their models. They show here as soon as one answers; Barebones starts without them.",
-                ),
-                (true, false) => Some(
-                    "None of the providers you signed in to listed a model. Choose Barebones and make agents later under Agents.",
-                ),
-            };
-            let listed = div()
-                .flex()
-                .flex_wrap()
-                .gap(px(8.))
-                .children(models)
-                .children(unlisted.map(|words| note("start-model-unlisted", words, ink.muted)));
-            body.push(
-                field(
-                    "start-model-label",
-                    "Model for the agents",
-                    listed.into_any_element(),
-                    Some(note("start-model-caption", "The models of the providers you signed in to, as each lists them. Change any agent's model later.", ink.muted).into_any_element()),
-                    &ink,
-                )
-                .into_any_element(),
-            );
-            let local = match state.local {
+                    .gap(px(8.))
+                    .children(accounts)
+                    .into_any_element(),
+                None,
+                &ink,
+            )
+            .into_any_element(),
+        );
+        let models = state.models.iter().enumerate().map(|(nth, model)| {
+            let kind = match state.model == Some(nth) {
                 true => Kind::Primary,
                 false => Kind::Secondary,
             };
-            let toggle = self.on_founding(Founding::toggle_local);
-            let switch = ink::button(
-                "start-local",
-                if state.local { "On" } else { "Off" },
-                local,
-                toggle,
-                false,
+            let pick = self.on_founding(move |founding, cx| founding.pick_model(nth, cx));
+            let id = SharedString::from(format!("start-model/{}/{}", model.provider, model.id));
+            ink::button(id, model.name.clone(), kind, pick, false, &ink)
+        });
+        let unlisted = match (state.models.is_empty(), state.busy || state.asking) {
+            (false, _) => None,
+            (true, true) => Some(
+                "Asking the providers you signed in to for their models. They show here as soon as one answers.",
+            ),
+            (true, false) => Some(
+                "None of the providers you signed in to listed a model yet. Add another account, or try this one again.",
+            ),
+        };
+        let listed = div()
+            .flex()
+            .flex_wrap()
+            .gap(px(8.))
+            .children(models)
+            .children(unlisted.map(|words| note("start-model-unlisted", words, ink.muted)));
+        body.push(
+            field(
+                "start-model-label",
+                "Model for the agents",
+                listed.into_any_element(),
+                Some(note("start-model-caption", "The models of the providers you signed in to, as each lists them. Change any agent's model later.", ink.muted).into_any_element()),
                 &ink,
-            );
-            let folder = state.local.then(|| {
-                let typed = Typed {
-                    key: "start-folder",
-                    label: "Folder name",
-                    mono: true,
-                    caption: Some(
-                        "Where the agents work: one folder name, which the node keeps in its own home under placed/.",
-                    ),
-                };
-                self.typed_field(&self.fields.local_folder, typed, window, cx, &ink)
-            });
-            body.push(
-                field(
-                    "start-local-label",
-                    "Let the agents work on this computer",
-                    buttons([switch]).into_any_element(),
-                    Some(note("start-local-caption", "Agents can read and write files and run commands here, as you, in the folder you choose. Turn it off any time.", ink.muted).into_any_element()),
-                    &ink,
-                )
-                .into_any_element(),
-            );
-            body.extend(folder);
-        }
+            )
+            .into_any_element(),
+        );
         body.extend(self.founding_error(cx, &ink));
         let windows = self.windows.clone();
         let session = self.session.entity().clone();
-        let begin = self.with_typed(
-            [&self.fields.local_folder],
-            move |founding, [folder], cx| {
-                let (windows, session) = (windows.clone(), session.clone());
-                let open = move |room: String, cx: &mut App| {
-                    let chain = session.read(cx).get().chain.clone();
-                    if let Some(link) = room_link(&chain, &room) {
-                        windows.update(cx, |windows, cx| windows.open_link(&link, None, cx));
-                    }
-                };
-                founding.start(folder, open, cx)
-            },
-        );
+        let begin = self.on_founding(move |founding, cx| {
+            let (windows, session) = (windows.clone(), session.clone());
+            let open = move |room: String, cx: &mut App| {
+                let chain = session.read(cx).get().chain.clone();
+                if let Some(link) = room_link(&chain, &room) {
+                    windows.update(cx, |windows, cx| windows.open_link(&link, None, cx));
+                }
+            };
+            founding.start(open, cx)
+        });
         let onboarded = matches!(state.onboarding, Some(Ok(_)));
-        let unready = state.start == Start::Team && (state.model.is_none() || !onboarded);
+        let unready = state.model.is_none() || !onboarded;
         body.push(
             buttons([ink::button(
                 "start-begin",
@@ -1098,7 +809,7 @@ impl LauncherLayer {
                 tight: false,
                 caption: "A node of your own.".into(),
                 back: None,
-                label: "[05 / 05] Start".into(),
+                label: "[04 / 04] Start".into(),
                 headline: "How to start".into(),
                 lead: None,
                 body,

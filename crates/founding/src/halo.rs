@@ -1,5 +1,5 @@
-//! What a founder's node is given on its network: the validator vote it holds for the founder,
-//! the halo programs placed on it, its compute offer and the agents its workspace serves.
+//! What a founder's node is given on its network: the validator vote it holds for the founder
+//! and the halo programs placed on it.
 
 use halo_contract as halo;
 use noded_client::Error;
@@ -11,8 +11,6 @@ use crate::team::agent;
 use crate::{Node, ask, bound, framed, hex, sent, submit};
 
 pub(crate) const MODEL: &str = "model";
-const COMPUTE: &str = "compute";
-const WORKSPACE: &str = "workspace";
 const VOTER: &str = "validator";
 
 pub async fn vote(node: &Node<'_>, founder: u64, key: &[u8]) -> Result<(), String> {
@@ -248,52 +246,9 @@ async fn halo_asked(node: &Node<'_>, asked: halo::Query) -> Result<halo::Reply, 
     abi::decode(&answer).map_err(|refusal| refusal.sentence)
 }
 
-pub async fn offer_compute(node: &Node<'_>, key: &[u8], read: &[String]) -> Result<(), String> {
-    let offer = json!({
-        "labels": [],
-        "reserved": false,
-        "read": read,
-        "toolchains": [],
-        "connect": null,
-        "cache_bound": null,
-    });
-    let offered = json!({"offer": {"node": hex(key), "offer": offer}});
-    sent(node, COMPUTE, offered).await
-}
-
-pub async fn allow(node: &Node<'_>, key: &[u8], agents: &[u64]) -> Result<(), String> {
-    let allowed = json!({"allow": {"node": hex(key), "agents": agents}});
-    sent(node, WORKSPACE, allowed).await
-}
-
 #[cfg(test)]
 mod tests {
-    use futures::executor::block_on;
-
     use super::*;
-    use crate::fake::{Fake, node, unreached};
-
-    #[test]
-    fn the_compute_offer_names_the_node_and_what_it_reads() {
-        let (client, host) = (unreached(), Fake::default());
-        let read = vec!["/shared".to_owned()];
-        block_on(offer_compute(&node(&client, &host), &[0x0a, 0xff], &read)).unwrap();
-        let offer = json!({"labels": [], "reserved": false, "read": ["/shared"], "toolchains": [], "connect": null, "cache_bound": null});
-        let offered = json!({"offer": {"node": "0aff", "offer": offer}});
-        assert_eq!(host.sent(), [(COMPUTE.to_owned(), offered)]);
-    }
-
-    #[test]
-    fn the_workspace_serves_the_agents_it_is_allowed_and_a_refusal_says_why() {
-        let (client, host) = (unreached(), Fake::default());
-        block_on(allow(&node(&client, &host), &[0x0a, 0xff], &[21, 22])).unwrap();
-        let allowed = json!({"allow": {"node": "0aff", "agents": [21, 22]}});
-        assert_eq!(host.sent(), [(WORKSPACE.to_owned(), allowed)]);
-        let refusal = abi::Refusal::new(abi::reason::UNAUTHORIZED, "not yours".to_owned());
-        let host = Fake::default().refusing("workspace allow", refusal);
-        let refused = block_on(allow(&node(&client, &host), &[1], &[21]));
-        assert_eq!(refused, Err("not yours".to_owned()));
-    }
 
     #[test]
     fn an_account_is_held_by_the_one_node_of_the_founders_that_runs_model() {

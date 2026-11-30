@@ -69,7 +69,6 @@ fn figure(screen: Screen) -> Figure {
         | Screen::Installing
         | Screen::Setup
         | Screen::Found
-        | Screen::Programs
         | Screen::Start
         | Screen::Founding
         | Screen::Models
@@ -95,7 +94,6 @@ pub(in crate::shell) struct Fields {
     pub(in crate::shell) model_base: NativeInput,
     pub(in crate::shell) model_key: NativeInput,
     pub(in crate::shell) model_pasted: NativeInput,
-    pub(in crate::shell) local_folder: NativeInput,
 }
 
 pub(in crate::shell) struct LauncherLayer {
@@ -254,7 +252,6 @@ impl LauncherLayer {
                 window,
                 cx,
             ),
-            local_folder: NativeInput::new("", false, founding_typed, unentered, window, cx),
         };
         let endpoint = session.read(cx).get().endpoint.clone();
         fields.endpoint.set(endpoint.clone(), window, cx);
@@ -507,7 +504,6 @@ impl Render for LauncherLayer {
             Screen::Where => self.place(window, cx),
             Screen::Installing => self.installing(window, cx),
             Screen::Found => self.found(window, cx),
-            Screen::Programs => self.programs(window, cx),
             Screen::Start => self.start(window, cx),
             Screen::Founding => self.founding_steps(window, cx),
             Screen::Models => self.models(window, cx),

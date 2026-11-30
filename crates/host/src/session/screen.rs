@@ -22,7 +22,6 @@ pub enum Screen {
     Setup,
     /// Founding the network the node was set up for.
     Found,
-    Programs,
     Start,
     /// The founded network's services and routes being set up.
     Founding,

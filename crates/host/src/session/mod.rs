@@ -25,7 +25,7 @@ pub use account::{Account, AccountEvent, AccountState, Secret, Visit};
 pub use chain::Chain;
 pub use founding::{
     Api, Founding, FoundingState, HARNESS, Login, ModelKind, NodeAt, OFFERED, Offered, Progress,
-    Start, Step, Tab,
+    Step, Tab,
 };
 pub use hand::Hand;
 #[cfg(any(test, feature = "test-support"))]

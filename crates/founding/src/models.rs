@@ -138,6 +138,34 @@ pub async fn route(node: &Node<'_>, provider: &str) -> Result<(), String> {
     sent(node, HARNESS, set_route).await
 }
 
+pub async fn route_connected(node: &Node<'_>) -> Result<Vec<String>, String> {
+    let (accounts, _) = model_accounts(node, None).await?;
+    let providers = providers_of(accounts.iter().map(|account| account.provider.as_str()));
+    let routed = routes(node).await?;
+    for provider in unrouted(&providers, &routed) {
+        route(node, provider).await?;
+    }
+    Ok(providers)
+}
+
+fn providers_of<'a>(providers: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let mut each: Vec<String> = Vec::new();
+    for provider in providers {
+        if !each.iter().any(|seen| seen == provider) {
+            each.push(provider.to_owned());
+        }
+    }
+    each
+}
+
+fn unrouted<'a>(providers: &'a [String], routed: &[(String, u64)]) -> Vec<&'a str> {
+    let routed = |provider: &String| routed.iter().any(|(name, _)| name == provider);
+    (providers.iter())
+        .filter(|provider| !routed(provider))
+        .map(String::as_str)
+        .collect()
+}
+
 pub async fn routes(node: &Node<'_>) -> Result<Vec<(String, u64)>, String> {
     let page = json!({"after": null, "limit": MODELS_PAGE});
     let query = json!({"provider_routes": {"page": page}});
@@ -329,5 +357,17 @@ mod tests {
         assert_eq!(listed, (12, vec![opus]));
         let asked = json!({"list_models": {"provider": "anthropic"}});
         assert_eq!(host.sent(), [(HARNESS.to_owned(), asked)]);
+    }
+}
+
+#[cfg(test)]
+mod connected {
+    #[test]
+    fn only_the_providers_of_connected_accounts_are_routed_each_once() {
+        let providers = super::providers_of(["openai", "anthropic", "openai"]);
+        assert_eq!(providers, ["openai", "anthropic"]);
+        let routed = vec![("anthropic".to_owned(), 1)];
+        assert_eq!(super::unrouted(&providers, &routed), ["openai"]);
+        assert!(super::providers_of([]).is_empty());
     }
 }
