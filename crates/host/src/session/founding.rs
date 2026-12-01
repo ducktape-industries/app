@@ -19,6 +19,7 @@ use view_wire::methods::ModelPlan;
 pub const OFFERED: [(&str, &str); 2] = [("anthropic", "Claude"), ("openai", "ChatGPT")];
 pub const HARNESS: &str = "harness";
 const MODEL: &str = "model";
+const CROSSPOND: &str = "crosspond";
 const ACCOUNT_STEP: usize = 1;
 const VOTE_STEP: usize = 2;
 const CODES_STEP: usize = 3;
@@ -203,21 +204,24 @@ enum Work {
     Codes,
     /// model's halo code placed on the founder's node.
     Model,
+    Link,
 }
 
 /// What the founded network sets up after the founder's account.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Setup {
     models: bool,
+    links: bool,
 }
 
 impl Work {
-    fn step(self) -> usize {
+    fn step(self, setup: Setup) -> usize {
         match self {
             Work::Account => ACCOUNT_STEP,
             Work::Vote => VOTE_STEP,
             Work::Codes => CODES_STEP,
             Work::Model => MODEL_STEP,
+            Work::Link => CODES_STEP + 1 + usize::from(setup.models),
         }
     }
 
@@ -226,7 +230,8 @@ impl Work {
             Work::Account => Some(Work::Vote),
             Work::Vote => Some(Work::Codes),
             Work::Codes if setup.models => Some(Work::Model),
-            Work::Codes | Work::Model => None,
+            Work::Codes | Work::Model if setup.links => Some(Work::Link),
+            Work::Codes | Work::Model | Work::Link => None,
         }
     }
 }
@@ -702,6 +707,13 @@ impl Founding {
                         Progress::Waiting,
                     ));
                 }
+                if self.state.runs(CROSSPOND) {
+                    steps.push(step(
+                        "Links to other networks",
+                        "This node carries the links you approve".to_owned(),
+                        Progress::Waiting,
+                    ));
+                }
                 self.edit(
                     |state| {
                         state.busy = false;
@@ -956,13 +968,14 @@ impl Founding {
         let (client, network) = self.reached(cx);
         let node = self.state.node.clone();
         let halo = self.state.halo_key.clone();
+        let setup = self.setup();
         if work == Work::Account {
             return;
         }
         self.edit(
             |state| {
                 state.error.clear();
-                if let Some(step) = state.steps.get_mut(work.step()) {
+                if let Some(step) = state.steps.get_mut(work.step(setup)) {
                     step.progress = Progress::Running;
                 }
             },
@@ -975,6 +988,7 @@ impl Founding {
                 Work::Vote => founding::vote(&on, founder, &node).await,
                 Work::Codes => founding::hold_codes(&on).await,
                 Work::Model => founding::place(&on, &halo, MODEL, None).await,
+                Work::Link => founding::place(&on, &halo, CROSSPOND, None).await,
                 Work::Account => Ok(()),
             }
         };
@@ -990,7 +1004,7 @@ impl Founding {
             self.edit(
                 |state| {
                     state.error = error;
-                    if let Some(step) = state.steps.get_mut(work.step()) {
+                    if let Some(step) = state.steps.get_mut(work.step(setup)) {
                         step.progress = Progress::Failed;
                     }
                 },
@@ -999,11 +1013,14 @@ impl Founding {
             return;
         }
         let next = work.next(setup);
-        let step_finished = next.is_none_or(|next| next.step() != work.step());
+        let step_finished = next.is_none_or(|next| next.step(setup) != work.step(setup));
         self.pending = next;
         self.edit(
             |state| {
-                let finished = state.steps.get_mut(work.step()).filter(|_| step_finished);
+                let finished = state
+                    .steps
+                    .get_mut(work.step(setup))
+                    .filter(|_| step_finished);
                 if let Some(step) = finished {
                     step.progress = Progress::Done;
                 }
@@ -1018,6 +1035,7 @@ impl Founding {
     fn setup(&self) -> Setup {
         Setup {
             models: self.state.runs(MODEL),
+            links: self.state.runs(CROSSPOND),
         }
     }
 
@@ -1647,13 +1665,39 @@ mod tests {
     }
 
     #[test]
-    fn the_set_up_makes_the_account_votes_holds_the_codes_and_places_model_and_nothing_more() {
-        let walked_with = walked(Setup { models: true });
-        let all = [Work::Account, Work::Vote, Work::Codes, Work::Model];
-        assert_eq!(walked_with, all);
-        assert_eq!((Work::Codes.step(), Work::Model.step()), (3, 4));
-        let without_models = [Work::Account, Work::Vote, Work::Codes];
-        assert_eq!(walked(Setup { models: false }), without_models);
+    fn the_set_up_places_model_then_the_link_guest_each_only_where_the_network_runs_it() {
+        let both = Setup {
+            models: true,
+            links: true,
+        };
+        let all = [
+            Work::Account,
+            Work::Vote,
+            Work::Codes,
+            Work::Model,
+            Work::Link,
+        ];
+        assert_eq!(walked(both), all);
+        let steps = (Work::Codes.step(both), Work::Model.step(both));
+        assert_eq!((steps, Work::Link.step(both)), ((3, 4), 5));
+        let links = Setup {
+            models: false,
+            links: true,
+        };
+        let without_models = [Work::Account, Work::Vote, Work::Codes, Work::Link];
+        assert_eq!(walked(links), without_models);
+        assert_eq!(Work::Link.step(links), 4);
+        let models = Setup {
+            models: true,
+            links: false,
+        };
+        let without_links = [Work::Account, Work::Vote, Work::Codes, Work::Model];
+        assert_eq!(walked(models), without_links);
+        let neither = Setup {
+            models: false,
+            links: false,
+        };
+        assert_eq!(walked(neither), [Work::Account, Work::Vote, Work::Codes]);
     }
 
     #[test]
