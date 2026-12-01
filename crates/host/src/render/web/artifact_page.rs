@@ -41,7 +41,9 @@ impl ArtifactPage {
 impl Render for ArtifactPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         follow_the_app(cx);
+        let every_window = crate::session::text_scale(None, cx).unwrap_or(1.);
         let shown = self.page.read(cx);
+        shown.follow_app_zoom(f64::from(every_window));
         match shows_its_page(shown.unavailable(), shown.state()) {
             true => div().size_full().bg(ground(cx)).child(self.page.clone()),
             false => unopened(cx),

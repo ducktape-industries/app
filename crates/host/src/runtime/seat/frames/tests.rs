@@ -320,7 +320,7 @@ fn a_frame_narrower_than_its_views_window_minimum_tells_the_view_the_frames_widt
         Slot::Ready(view) => view.viewport_sent,
         _ => None,
     };
-    let scale = native.update(|_, cx| crate::session::text_scale(cx));
+    let scale = native.update(|_, cx| crate::session::text_scale(None, cx));
     let frames_width = crate::render::zoom::viewport_in_view_pixels(body.0, body.1, scale);
     assert_eq!(
         told,

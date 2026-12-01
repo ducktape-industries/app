@@ -355,6 +355,7 @@ pub struct ViewTree {
     /// text to read, and stay out of the window's text selection.
     unselected: bool,
     text_scale: Option<f32>,
+    text_size: Option<crate::session::TextSize>,
 
     // Native widgets, one per mounted node.
     fields: HashMap<AuthoredPath, Field>,
@@ -563,6 +564,7 @@ impl ViewTree {
             walked: 0,
             unselected: false,
             text_scale: None,
+            text_size: None,
             perf_key: None,
             send_trace: crate::send_trace::enabled(),
             trace_revision: 0,
@@ -599,6 +601,17 @@ impl ViewTree {
     pub fn with_perf_key(mut self, key: crate::perf::Key) -> Self {
         self.perf_key = Some(key);
         self
+    }
+
+    pub fn set_text_size(
+        &mut self,
+        text_size: Option<crate::session::TextSize>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.text_size != text_size {
+            self.text_size = text_size;
+            cx.notify();
+        }
     }
 
     pub(crate) fn set_trace_frame(&mut self, revision: u64) {
@@ -866,7 +879,7 @@ impl Render for ViewTree {
         });
         self.authored_path.clear();
         self.render_index = 0;
-        self.text_scale = crate::session::text_scale(cx);
+        self.text_scale = crate::session::text_scale(self.text_size, cx);
         let focused = window.focused(cx);
         self.focused = focused;
         self.floating = None;

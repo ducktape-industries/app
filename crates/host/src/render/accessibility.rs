@@ -393,6 +393,7 @@ impl ViewTree {
             element,
             interactivity,
             &self.styles,
+            self.text_scale,
             focus_handle,
             path,
             cx,

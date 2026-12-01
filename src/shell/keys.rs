@@ -251,11 +251,21 @@ fn menu_bar(on_top: bool) -> Vec<Menu> {
 }
 
 impl WindowRoot {
-    fn text_size(&self, step: fn(TextSize) -> TextSize, cx: &mut Context<Self>) {
-        self.app.prefs.update(cx, |prefs, cx| {
-            let size = step(prefs.get().text_size);
-            prefs.set_text_size(size, cx);
-        });
+    fn text_size(&self, step: fn(TextSize) -> Option<TextSize>, cx: &mut Context<Self>) {
+        let overlaid = self.overlays.read(cx).get().is_some();
+        if overlaid {
+            return;
+        }
+        let layout = self.desk.read(cx).get();
+        let focused = layout.panes.get(layout.focused);
+        let Some(pane) = focused.filter(|pane| pane.is_view()) else {
+            return;
+        };
+        let every_window = self.app.prefs.read(cx).get().text_size;
+        let (instance, now) = (pane.instance, pane.text_size.unwrap_or(every_window));
+        let size = step(now);
+        self.desk
+            .update(cx, |desk, cx| desk.set_text_size(instance, size, cx));
     }
 
     pub(super) fn key_context(&self, cx: &gpui_kit::App) -> KeyContext {
@@ -323,17 +333,13 @@ impl WindowRoot {
             .on_action(cx.listener(|this, SnapPane(side): &SnapPane, window, cx| {
                 this.snap_pane(*side, window, cx)
             }))
-            .on_action(
-                cx.listener(|this, _: &TextLarger, _, cx| this.text_size(TextSize::larger, cx)),
-            )
-            .on_action(
-                cx.listener(|this, _: &TextSmaller, _, cx| this.text_size(TextSize::smaller, cx)),
-            )
-            .on_action(
-                cx.listener(|this, _: &TextReset, _, cx| {
-                    this.text_size(|_| TextSize::default(), cx)
-                }),
-            )
+            .on_action(cx.listener(|this, _: &TextLarger, _, cx| {
+                this.text_size(|size| Some(size.larger()), cx)
+            }))
+            .on_action(cx.listener(|this, _: &TextSmaller, _, cx| {
+                this.text_size(|size| Some(size.smaller()), cx)
+            }))
+            .on_action(cx.listener(|this, _: &TextReset, _, cx| this.text_size(|_| None, cx)))
             .on_action(cx.listener(|this, _: &KeepOnTop, _, cx| {
                 let key = this.key;
                 this.app

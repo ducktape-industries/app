@@ -702,13 +702,14 @@ impl OverlayLayer {
         cx: &gpui_kit::App,
     ) -> Vec<gpui_kit::Div> {
         use crate::backend::{Appearance, Layout};
-        let (appearance, layout, motion, look) = {
+        let (appearance, layout, motion, look, every_window) = {
             let prefs = self.prefs.read(cx).get();
             (
                 prefs.appearance,
                 prefs.layout_or_default(),
                 prefs.motion,
                 prefs.look,
+                prefs.text_size,
             )
         };
         let tune = self.look_rows(look, ink, cx);
@@ -749,6 +750,20 @@ impl OverlayLayer {
             ink,
             cx,
         );
+        let text_size = self.segmented(
+            "text-size",
+            "Text size",
+            ducktape_host::session::DYNAMIC_TYPE_BODY.map(|points| {
+                let size = ducktape_host::session::TextSize::of_points(Some(points));
+                (
+                    points.to_string().into(),
+                    size == every_window,
+                    self.on_prefs(move |prefs, cx| prefs.set_text_size(size, cx)),
+                )
+            }),
+            ink,
+            cx,
+        );
         let motion = self.switch(
             "motion",
             "Moving figures",
@@ -773,6 +788,12 @@ impl OverlayLayer {
                 ink,
             ),
         ];
+        page.push(setting_below(
+            "Text size",
+            "Every window's text, in points. View › Larger Text and Smaller Text size the window in front on its own; Default Text Size brings it back to this.",
+            text_size,
+            ink,
+        ));
         page.extend(tune);
         page.push(setting("Layout", layout_hint, layout, ink));
         if headless {

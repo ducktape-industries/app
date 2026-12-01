@@ -7,6 +7,7 @@
 use super::Slice;
 use crate::runtime::Network;
 use crate::ui::layout::{Frame, Layout, Pane, PaneMessage, Side};
+use ducktape_host::session::TextSize;
 use gpui_kit::Context;
 use std::sync::Arc;
 
@@ -160,6 +161,16 @@ impl Desk {
     pub(crate) fn set_title(&mut self, instance: u64, title: String, cx: &mut Context<Self>) {
         let _timed = timed();
         self.edit(|layout| _ = layout.set_title(instance, Some(title)), cx);
+    }
+
+    pub(crate) fn set_text_size(
+        &mut self,
+        instance: u64,
+        text_size: Option<TextSize>,
+        cx: &mut Context<Self>,
+    ) {
+        let _timed = timed();
+        self.edit(|layout| _ = layout.set_text_size(instance, text_size), cx);
     }
 
     pub(crate) fn set_showing(&mut self, instance: u64, route: String, cx: &mut Context<Self>) {

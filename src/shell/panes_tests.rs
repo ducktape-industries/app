@@ -2555,3 +2555,27 @@ fn a_view_whose_update_failed_draws_the_notice_over_its_tree(cx: &mut TestAppCon
         "the view stays drawn under the notice: {after:?}"
     );
 }
+
+/// Settings › Appearance › Text size sets every window's size, which a window with none of its
+/// own draws at.
+#[gpui_kit::test]
+fn settings_text_size_sets_every_windows_size(cx: &mut TestAppContext) {
+    let (app, _, view, mut native) = console(cx);
+    show(
+        &view,
+        Some(Overlay::Settings(SettingsPage::Appearance)),
+        &mut native,
+    );
+    settle(&mut native);
+    native.update(|window, cx| press("text-size/21", window, cx));
+    settle(&mut native);
+    native.update(|_, cx| {
+        assert_eq!(app.prefs.read(cx).get().text_size.points(), 21);
+        assert_eq!(ducktape_host::backend::load_text_size(), Some(21));
+        let global = cx.try_global::<ducktape_host::session::TextSize>().copied();
+        assert_eq!(
+            global.map(ducktape_host::session::TextSize::points),
+            Some(21)
+        );
+    });
+}

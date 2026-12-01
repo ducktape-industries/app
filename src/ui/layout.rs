@@ -6,6 +6,7 @@
 //! overlap: a frame on the desk and a place in the stacking order.
 
 use crate::runtime::Network;
+use ducktape_host::session::TextSize;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 pub(crate) const MIN_WIDTH: f32 = 320.;
@@ -70,6 +71,7 @@ pub(crate) struct Pane {
     pub(crate) by_hand: bool,
     pub(crate) showing: Option<String>,
     pub(crate) item: Option<String>,
+    pub(crate) text_size: Option<TextSize>,
 }
 
 impl Pane {
@@ -83,6 +85,7 @@ impl Pane {
             by_hand: false,
             showing: None,
             item: None,
+            text_size: None,
         }
     }
 
@@ -343,6 +346,7 @@ impl Layout {
             pane.frame = current.frame;
             pane.by_hand = current.by_hand;
             pane.z = current.z;
+            pane.text_size = current.text_size;
             *current = pane;
         } else {
             self.panes.push(pane);
@@ -622,6 +626,16 @@ impl Layout {
         match self.panes.iter_mut().find(|pane| pane.instance == instance) {
             Some(pane) if pane.title != title => {
                 pane.title = title;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub(crate) fn set_text_size(&mut self, instance: u64, text_size: Option<TextSize>) -> bool {
+        match self.panes.iter_mut().find(|pane| pane.instance == instance) {
+            Some(pane) if pane.text_size != text_size => {
+                pane.text_size = text_size;
                 true
             }
             _ => false,

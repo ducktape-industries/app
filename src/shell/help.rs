@@ -167,7 +167,7 @@ pub(super) fn help_view(
         Some((snap_label(), "Snap this window to half the desk")),
         Some((
             text_size_label(),
-            "Larger text, smaller, or back to the default",
+            "This window's text larger, smaller, or back to Settings' text size",
         )),
         on_top.then(|| (chord_label("⇧T"), "Keep this window above other apps")),
         Some((chord_label("/"), "This help")),

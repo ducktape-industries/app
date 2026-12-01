@@ -122,10 +122,6 @@ pub fn color_scheme(dark: bool) {
     look(|look| look.0 = Some(dark));
 }
 
-pub fn zoom(factor: f64) {
-    look(|look| look.1 = Some(factor));
-}
-
 fn look(change: impl FnOnce(&mut (Option<bool>, Option<f64>))) {
     let was = LOOK.get();
     let mut now = was;
@@ -249,6 +245,10 @@ impl Page {
 
     pub fn zoom(&self, percent: u16) {
         self.go(Go::Zoom(percent));
+    }
+
+    pub fn follow_app_zoom(&self, factor: f64) {
+        look(|look| look.1 = Some(factor));
     }
 
     pub fn print(&self) {

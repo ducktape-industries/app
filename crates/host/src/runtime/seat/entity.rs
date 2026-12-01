@@ -199,7 +199,7 @@ impl EventEmitter<crate::runtime::Turn> for Seat {}
 /// `DeskSeats` reads it off its windows): floated by its view
 /// (`host.float`), laid out down to the float's minimum width; its window
 /// kept above other windows; and whether this platform keeps any window
-/// above (a `host.float` reply says so).
+/// above (a `host.float` reply says so); and its window's own text size.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Placed {
     /// Floating, laid out down to this width (the float's minimum, which
@@ -209,6 +209,7 @@ pub struct Placed {
     pub on_top: bool,
     pub keeps_above: bool,
     pub hidden: bool,
+    pub text_size: Option<crate::session::TextSize>,
 }
 
 /// The view's root, sized to the seat: a wire root that names no size
@@ -628,6 +629,7 @@ impl Seat {
             depth: self.depth,
             props: self.props.clone(),
             keys_free: self.keys_free,
+            text_size: self.placed.text_size,
         };
         let Some(shown) = self.frames.reconcile(wanted, &parent, cx) else {
             return;
@@ -655,10 +657,26 @@ impl Seat {
         if self.placed != placed {
             self.placed = placed;
             if let Some(tree) = &self.tree {
-                tree.update(cx, |tree, cx| tree.set_hidden(placed.hidden, cx));
+                tree.update(cx, |tree, cx| {
+                    tree.set_hidden(placed.hidden, cx);
+                    tree.set_text_size(placed.text_size, cx);
+                });
             }
+            self.frames.set_text_size(placed.text_size, cx);
             self.wake(cx);
         }
+    }
+
+    pub(super) fn set_text_size(
+        &mut self,
+        text_size: Option<crate::session::TextSize>,
+        cx: &mut Context<Self>,
+    ) {
+        let placed = Placed {
+            text_size,
+            ..self.placed
+        };
+        self.set_placed(placed, cx);
     }
 
     /// The shell says whether anything of its own is drawn over the pane, or the pane is not
@@ -1055,7 +1073,7 @@ impl Seat {
         let (width, height) = crate::render::zoom::viewport_in_view_pixels(
             width,
             height,
-            crate::session::text_scale(cx),
+            crate::session::text_scale(self.placed.text_size, cx),
         );
         let root = f32::from(gpui_kit::component::Theme::global(cx).font_size);
         view.sync_viewport(width, height, root);
@@ -1277,7 +1295,7 @@ impl Seat {
         // (a microphone's monitor, a recording) may start
         let pressed = view.pressed();
         let min_width = self.layout_min(view);
-        let zoom = crate::session::text_scale(cx);
+        let zoom = crate::session::text_scale(self.placed.text_size, cx);
         let body = view
             .viewport_sent
             .map(|body| crate::render::zoom::body_in_window_pixels(body, zoom));
@@ -1503,10 +1521,12 @@ impl Seat {
                 .with_keys_grant(self.keys_free)
         });
         let (hidden, covered) = (self.placed.hidden, self.web_covered);
+        let text_size = self.placed.text_size;
         tree.update(cx, |tree, cx| {
             tree.set_pictures(pictures);
             tree.set_hidden(hidden, cx);
             tree.set_web_covered(covered, cx);
+            tree.set_text_size(text_size, cx);
         });
         let seat = self.mounted.clone();
         let (drops, alive_drops) = (seat.clone(), alive.clone());
@@ -1533,7 +1553,7 @@ impl Seat {
                     view.seated_generation() == generation && Arc::ptr_eq(&alive, &view.alive);
                 if current {
                     crate::send_trace::input(view.perf_key(), this.revision, event);
-                    let zoom = crate::session::text_scale(cx);
+                    let zoom = crate::session::text_scale(this.placed.text_size, cx);
                     view.pending
                         .push(crate::render::zoom::in_view_pixels(event.clone(), zoom));
                 }

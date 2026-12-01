@@ -431,30 +431,48 @@ fn the_snap_chords_put_the_window_in_front_on_its_half_of_the_desk(cx: &mut Test
 }
 
 #[gpui_kit::test]
-fn the_text_size_keys_step_the_size_and_keep_it_in_the_prefs(cx: &mut TestAppContext) {
+fn the_text_size_keys_size_the_window_in_front_alone(cx: &mut TestAppContext) {
     use ducktape_host::session::TextSize;
-    let (app, _, _, mut native) = desk_of_two(cx);
-    let size = |native: &mut VisualTestContext| {
+    let (app, _, view, mut native) = desk_of_two(cx);
+    let sizes = |native: &mut VisualTestContext| {
         native.update(|_, cx| {
-            (
-                app.prefs.read(cx).get().text_size.points(),
-                cx.try_global::<TextSize>()
-                    .copied()
-                    .unwrap_or_default()
-                    .points(),
-                ducktape_host::backend::load_text_size(),
-            )
+            let layout = view.read(cx).layout(cx);
+            let own: Vec<Option<u64>> = (layout.panes.iter())
+                .map(|pane| pane.text_size.map(TextSize::points))
+                .collect();
+            let seated: Vec<Option<u64>> = (layout.panes.iter())
+                .filter_map(|pane| app.seats.read(cx).seat(pane.instance))
+                .map(|seat| seat.read(cx).placed().text_size.map(TextSize::points))
+                .collect();
+            let every_window = app.prefs.read(cx).get().text_size.points();
+            let kept = ducktape_host::backend::load_text_size();
+            (own, seated, every_window, kept)
         })
     };
-    assert_eq!(size(&mut native), (17, 17, None));
+    let untouched = (vec![None, None], vec![None], 17, None);
     stroke(&mut native, "secondary-=");
-    assert_eq!(size(&mut native), (19, 19, Some(19)));
+    assert_eq!(sizes(&mut native), untouched, "an empty window has no view");
+    native.update(|window, cx| {
+        view.update(cx, |root, cx| {
+            root.pane_message(layout::PaneMessage::Focus(0), window, cx)
+        })
+    });
+    settle(&mut native);
+    show(&view, Some(Overlay::Spotlight), &mut native);
+    settle(&mut native);
+    stroke(&mut native, "secondary-=");
+    assert_eq!(sizes(&mut native), untouched, "nothing under an overlay");
+    show(&view, None, &mut native);
+    settle(&mut native);
+    stroke(&mut native, "secondary-=");
+    let sized = |points| (vec![Some(points), None], vec![Some(points)], 17, None);
+    assert_eq!(sizes(&mut native), sized(19));
     stroke(&mut native, "secondary-+");
-    assert_eq!(size(&mut native), (21, 21, Some(21)));
+    assert_eq!(sizes(&mut native), sized(21));
     for _ in 0..4 {
         stroke(&mut native, "secondary--");
     }
-    assert_eq!(size(&mut native), (15, 15, Some(15)));
+    assert_eq!(sizes(&mut native), sized(15));
     stroke(&mut native, "secondary-0");
-    assert_eq!(size(&mut native), (17, 17, None));
+    assert_eq!(sizes(&mut native), untouched);
 }

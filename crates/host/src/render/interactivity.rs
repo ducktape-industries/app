@@ -13,8 +13,11 @@ use gpui_kit::{
 use std::sync::Arc;
 use view_wire as wire;
 
-fn drawn(styles: &super::DrawnStyles, id: wire::StyleId, cx: &App) -> gpui_kit::StyleRefinement {
-    let scale = crate::session::text_scale(cx);
+fn drawn(
+    styles: &super::DrawnStyles,
+    id: wire::StyleId,
+    scale: Option<f32>,
+) -> gpui_kit::StyleRefinement {
     Arc::unwrap_or_clone(super::scaled(styles.share(id), scale))
 }
 
@@ -22,6 +25,7 @@ pub(super) fn apply<E: StatefulInteractiveElement>(
     mut element: E,
     interactivity: &wire::Interactivity,
     styles: &super::DrawnStyles,
+    scale: Option<f32>,
     focus_handle: Option<FocusHandle>,
     path: Option<&AuthoredPath>,
     cx: &mut Context<ViewTree>,
@@ -39,15 +43,15 @@ pub(super) fn apply<E: StatefulInteractiveElement>(
         element = element.track_focus(handle);
     }
     if let Some(style) = interactivity.focus {
-        let style = drawn(styles, style, cx);
+        let style = drawn(styles, style, scale);
         element = element.focus(move |_| style);
     }
     if let Some(style) = interactivity.in_focus {
-        let style = drawn(styles, style, cx);
+        let style = drawn(styles, style, scale);
         element = element.in_focus(move |_| style);
     }
     if let Some(style) = interactivity.focus_visible {
-        let style = drawn(styles, style, cx);
+        let style = drawn(styles, style, scale);
         element = element.focus_visible(move |_| style);
     }
     if let Some(group) = &interactivity.group {
@@ -58,19 +62,19 @@ pub(super) fn apply<E: StatefulInteractiveElement>(
     // there (its pressed look, `active`, is)
     let hovers = !crate::contract::os().facts().touch_first;
     if let Some(style) = interactivity.hover.filter(|_| hovers) {
-        let style = drawn(styles, style, cx);
+        let style = drawn(styles, style, scale);
         element = element.hover(move |_| style);
     }
     if let Some(style) = interactivity.active {
-        let style = drawn(styles, style, cx);
+        let style = drawn(styles, style, scale);
         element = element.active(move |_| style);
     }
     if let Some(group) = interactivity.group_hover.as_ref().filter(|_| hovers) {
-        let style = drawn(styles, group.style, cx);
+        let style = drawn(styles, group.style, scale);
         element = element.group_hover(group.group.clone(), move |_| style);
     }
     if let Some(group) = &interactivity.group_active {
-        let style = drawn(styles, group.style, cx);
+        let style = drawn(styles, group.style, scale);
         element = element.group_active(group.group.clone(), move |_| style);
     }
     if interactivity.occlude {
@@ -81,7 +85,7 @@ pub(super) fn apply<E: StatefulInteractiveElement>(
     }
     element = apply_mouse(element, interactivity, cx);
     element = apply_keyboard(element, interactivity, path, cx);
-    element = apply_misc(element, interactivity, styles, cx);
+    element = apply_misc(element, interactivity, styles, scale, cx);
     element
 }
 
@@ -684,6 +688,7 @@ fn apply_misc<E: StatefulInteractiveElement>(
     mut element: E,
     interactivity: &wire::Interactivity,
     styles: &super::DrawnStyles,
+    scale: Option<f32>,
     cx: &mut Context<ViewTree>,
 ) -> E {
     if let Some(handler) = interactivity.on_hover {
@@ -722,7 +727,7 @@ fn apply_misc<E: StatefulInteractiveElement>(
         ));
     }
     if let Some(style) = interactivity.file_drag_over {
-        let style = drawn(styles, style, cx);
+        let style = drawn(styles, style, scale);
         element = element.drag_over::<gpui_kit::ExternalPaths>(move |_, _, _, _| style.clone());
     }
     if let Some(handler) = interactivity.on_aux_click {

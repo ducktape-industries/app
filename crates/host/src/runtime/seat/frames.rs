@@ -3,6 +3,7 @@
 //! embedder's `on_ask`, placed in its box and let go with the node.
 use super::Seat;
 use crate::runtime::{AuthoredPath, Intent, Network, Turn};
+use crate::session::TextSize;
 use gpui_kit::{AnyWindowHandle, App, AppContext as _, Context, Entity, Subscription};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
@@ -30,6 +31,7 @@ pub(super) struct Parent {
     pub(super) depth: u32,
     pub(super) props: Option<Vec<u8>>,
     pub(super) keys_free: bool,
+    pub(super) text_size: Option<TextSize>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -260,6 +262,14 @@ impl Frames {
         }
     }
 
+    pub(super) fn set_text_size(&self, text_size: Option<TextSize>, cx: &mut App) {
+        for frame in self.seated.values() {
+            frame
+                .seat
+                .update(cx, |seat, cx| seat.set_text_size(text_size, cx));
+        }
+    }
+
     pub(super) fn hide_all(&mut self, cx: &mut App) -> Vec<Intent> {
         let frames: Vec<Frame> = self.seated.drain().map(|(_, frame)| frame).collect();
         self.cards.clear();
@@ -310,10 +320,12 @@ fn seat(
     let seat = cx.new(|cx| Seat::on(network, program, instance, cx));
     let (opener, depth) = (parent.opener.clone(), parent.depth + 1);
     let (props, keys_free) = (parent.props.clone(), parent.keys_free);
+    let text_size = parent.text_size;
     let framing = wanted.framing();
     seat.update(cx, |seat, cx| {
         seat.sit_in_a_frame(opener, depth);
         seat.set_keys_free(keys_free, cx);
+        seat.set_text_size(text_size, cx);
         seat.set_framed(framing, cx);
         if let Some(props) = props {
             seat.set_props(props, cx);

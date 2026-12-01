@@ -584,7 +584,7 @@ wrap_life_span_handler! {
             if let (Some(dark), Some(host)) = (crate::dark(), self.shared.host()) {
                 scheme(&host, dark);
             }
-            self.shared.zoom(crate::zoomed(), true);
+            self.shared.zoom(true);
             if let Some(host) = self.shared.host() {
                 host.was_hidden(c_int::from(self.shared.hidden.get()));
             }
@@ -632,8 +632,8 @@ wrap_load_handler! {
 
         fn on_load_start(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, _transition_type: TransitionType) {
             if let Some(frame) = frame.filter(|frame| frame.is_main() == 1) {
-                crate::zoom::tell(frame, crate::zoomed());
-                self.shared.zoom(crate::zoomed(), true);
+                crate::zoom::tell(frame, self.shared.app_zoom.get());
+                self.shared.zoom(true);
             }
         }
 
@@ -641,7 +641,7 @@ wrap_load_handler! {
             let Some(frame) = frame.filter(|frame| frame.is_main() == 1) else {
                 return;
             };
-            crate::zoom::tell(frame, crate::zoomed());
+            crate::zoom::tell(frame, self.shared.app_zoom.get());
             let status = u16::try_from(http_status_code).unwrap_or_default();
             self.shared.state.borrow_mut().loaded = Some(crate::Loaded::Answered(status));
             self.shared.dirty.set(true);

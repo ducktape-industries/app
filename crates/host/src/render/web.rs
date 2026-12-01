@@ -219,7 +219,7 @@ impl ViewTree {
                 let (page, height) = (piece.page.clone(), piece.height.get());
                 let shown = page.read(cx);
                 if shows_its_page(shown.unavailable(), shown.state()) {
-                    let zoom = crate::session::text_scale(cx).unwrap_or(1.);
+                    let zoom = self.text_scale.unwrap_or(1.);
                     let height = height.map_or(window.viewport_size().height, |height| {
                         px(height as f32 * zoom)
                     });
@@ -252,6 +252,7 @@ impl ViewTree {
         cx: &mut Context<Self>,
     ) -> &mut Piece {
         follow_the_app(cx);
+        let zoom = f64::from(self.text_scale.unwrap_or(1.));
         let key = key(&self.authored_path, node).expect("a web piece");
         if !self.webs.pages.contains_key(&key) {
             let path = self.authored_path.clone();
@@ -264,6 +265,7 @@ impl ViewTree {
         }
         let piece = self.webs.pages.get_mut(&key).expect("made above");
         piece.on_state.set(on_state);
+        piece.page.read(cx).follow_app_zoom(zoom);
         piece
     }
 }
@@ -308,7 +310,6 @@ impl ViewTree {
 #[cfg(feature = "web")]
 fn follow_the_app(cx: &gpui_kit::App) {
     ducktape_web::color_scheme(gpui_kit::component::Theme::global(cx).is_dark());
-    ducktape_web::zoom(f64::from(crate::session::text_scale(cx).unwrap_or(1.)));
 }
 
 #[cfg(all(feature = "web", feature = "test-support"))]

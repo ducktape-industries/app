@@ -393,6 +393,47 @@ fn zoom_renders_text_line_height_and_control_padding_proportionally(
 }
 
 #[gpui_kit::test]
+fn a_trees_own_text_size_draws_whatever_every_windows_size_is(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    cx.update(|cx| cx.set_global(crate::session::TextSize::of_points(Some(21))));
+    let label = wire::Node::Text(view_wire::TextNode {
+        id: Some(named_id("label")),
+        style: crate::render::test_style(
+            div()
+                .text_size(px(14.))
+                .line_height(px(20.))
+                .style()
+                .clone(),
+        ),
+        content: "Zoom".into(),
+        transform: None,
+    });
+    let root = container_with_style(
+        "control",
+        div().w(px(80.)).p(px(4.)).bg(rgb(0xff0000)).style().clone(),
+        [label],
+    );
+    let window = cx.open_window(size(px(300.), px(200.)), |_, _| ViewTree::new(root));
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    for (own, points) in [(Some(15), 15.), (Some(17), 17.), (None, 21.)] {
+        let own = own.map(|points| crate::session::TextSize::of_points(Some(points)));
+        cx.update(|cx| window.update(cx, |tree, _, cx| tree.set_text_size(own, cx)))
+            .unwrap();
+        native.update(|window, cx| {
+            crate::render::refresh_and_draw(window, cx);
+            let quad = window
+                .painted_quads()
+                .into_iter()
+                .find(|q| q.background.as_solid() == Some(rgb(0xff0000).into()))
+                .unwrap();
+            let by = points / 17. * window.scale_factor();
+            assert_eq!(quad.bounds.size.width.0, (80. * by).round(), "{own:?}");
+            assert_eq!(quad.bounds.size.height.0, (28. * by).round(), "{own:?}");
+        });
+    }
+}
+
+#[gpui_kit::test]
 fn zoom_uses_one_rem_base_below_an_already_zoomed_parent(cx: &mut gpui_kit::TestAppContext) {
     struct Host(Entity<ViewTree>);
     impl Render for Host {

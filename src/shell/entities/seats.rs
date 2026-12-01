@@ -129,6 +129,7 @@ impl DeskSeats {
                         on_top: windows.on_top(*key),
                         keeps_above,
                         hidden: !windows.presented(*key),
+                        text_size: None,
                     };
                     let layout = own.desk.read(cx).get().clone();
                     let hosted = windows
@@ -167,6 +168,7 @@ impl DeskSeats {
                 let covered = layout.covered(index, *on_desk);
                 let placed = Placed {
                     hidden: placed.hidden || covered,
+                    text_size: pane.text_size,
                     ..*placed
                 };
                 places.insert(pane.instance, (pane.program, window, placed));

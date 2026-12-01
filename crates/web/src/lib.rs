@@ -41,7 +41,6 @@ pub use ducktape_artifact_fence::private;
 #[cfg(not(feature = "cef"))]
 pub use native::{
     Engine, Go, Page, Placed, Steer, Told, child, color_scheme, install, serve, shutdown, tell,
-    zoom,
 };
 #[cfg(feature = "cef")]
 pub use page::Page;
@@ -68,33 +67,6 @@ pub fn color_scheme(dark: bool) {
 #[cfg(feature = "cef")]
 fn dark() -> Option<bool> {
     ENGINE.with_borrow(|engine| engine.dark)
-}
-
-#[cfg(feature = "cef")]
-pub fn zoom(factor: f64) {
-    use cef::ImplBrowser as _;
-    ENGINE.with_borrow_mut(|engine| {
-        if engine.zoom == Some(factor) {
-            return;
-        }
-        engine.zoom = Some(factor);
-        for (_, shared) in &engine.pages {
-            shared.zoom(factor, false);
-            let frame = shared
-                .browser
-                .borrow()
-                .as_ref()
-                .and_then(|browser| browser.main_frame());
-            if let Some(frame) = frame {
-                zoom::tell(&frame, factor);
-            }
-        }
-    });
-}
-
-#[cfg(feature = "cef")]
-fn zoomed() -> f64 {
-    ENGINE.with_borrow(|engine| engine.zoom).unwrap_or(1.)
 }
 
 #[cfg(feature = "cef")]
@@ -291,7 +263,6 @@ struct Engine {
     contexts: HashMap<PathBuf, cef::RequestContext>,
     answers: HashMap<PathBuf, Rc<RefCell<asks::Answers>>>,
     dark: Option<bool>,
-    zoom: Option<f64>,
 }
 
 #[cfg(feature = "cef")]

@@ -44,6 +44,7 @@ pub(crate) struct Shared {
     pub(crate) scale: Cell<f32>,
     pub(crate) zoom: Cell<Option<f64>>,
     pub(crate) page_zoom: Cell<f64>,
+    pub(crate) app_zoom: Cell<f64>,
     pub(crate) finding: RefCell<String>,
     pub(crate) icon_url: RefCell<String>,
     pub(crate) fullscreen: Cell<bool>,
@@ -99,6 +100,7 @@ impl Shared {
             scale: Cell::new(scale),
             zoom: Cell::default(),
             page_zoom: Cell::new(1.),
+            app_zoom: Cell::new(1.),
             finding: RefCell::default(),
             icon_url: RefCell::default(),
             fullscreen: Cell::default(),
@@ -151,7 +153,8 @@ impl Shared {
         density(self.scale.get())
     }
 
-    pub(crate) fn zoom(&self, app: f64, again: bool) {
+    pub(crate) fn zoom(&self, again: bool) {
+        let app = self.app_zoom.get();
         let level = crate::zoom::level(app * f64::from(self.density().view) * self.page_zoom.get());
         if let (true, Some(host)) = (rezoom(&self.zoom, level, again), self.host()) {
             host.set_zoom_level(level);
@@ -692,7 +695,18 @@ impl Page {
 
     pub fn zoom(&self, percent: u16) {
         self.shared.page_zoom.set(f64::from(percent) / 100.);
-        self.shared.zoom(crate::zoomed(), false);
+        self.shared.zoom(false);
+    }
+
+    pub fn follow_app_zoom(&self, factor: f64) {
+        if self.shared.app_zoom.replace(factor) == factor {
+            return;
+        }
+        self.shared.zoom(false);
+        let browser = self.shared.browser.borrow();
+        if let Some(frame) = browser.as_ref().and_then(|browser| browser.main_frame()) {
+            crate::zoom::tell(&frame, factor);
+        }
     }
 
     pub fn print(&self) {
@@ -1505,7 +1519,7 @@ fn paint(
     if let Some(host) = shared.host() {
         if told.screen {
             host.notify_screen_info_changed();
-            shared.zoom(crate::zoomed(), false);
+            shared.zoom(false);
         }
         if told.resize {
             host.was_resized();

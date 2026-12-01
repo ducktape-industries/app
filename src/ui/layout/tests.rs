@@ -642,3 +642,21 @@ fn a_window_is_covered_only_where_the_windows_above_it_cover_it_and_its_grips() 
     assert!(!filled.covered(0, true), "the window filling the desk");
     assert!(filled.covered(1, true) && filled.covered(2, true));
 }
+
+#[test]
+fn a_window_keeps_its_text_size_as_another_view_loads_into_it() {
+    let mut layout = Layout::default();
+    layout.load("chat");
+    let instance = layout.panes[0].instance;
+    let size = Some(TextSize::of_points(Some(21)));
+    assert!(layout.set_text_size(instance, size));
+    assert!(!layout.set_text_size(instance, size), "unchanged");
+    layout.load("files");
+    assert_eq!(layout.panes[0].program, "files");
+    assert_eq!(layout.panes[0].text_size, size);
+    layout.split("chat");
+    assert_eq!(
+        layout.panes[1].text_size, None,
+        "a new window starts at every window's size"
+    );
+}

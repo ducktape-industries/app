@@ -49,9 +49,14 @@ impl gpui_kit::Global for TextSize {}
 
 impl TextSize {
     pub fn of_points(points: Option<u64>) -> Self {
-        points
-            .and_then(|points| DYNAMIC_TYPE_BODY.iter().position(|body| *body == points))
-            .map_or_else(Self::default, Self)
+        points.and_then(Self::step_at).unwrap_or_default()
+    }
+
+    pub fn step_at(points: u64) -> Option<Self> {
+        DYNAMIC_TYPE_BODY
+            .iter()
+            .position(|body| *body == points)
+            .map(Self)
     }
 
     pub fn points(self) -> u64 {
@@ -75,10 +80,11 @@ impl TextSize {
     }
 }
 
-pub fn text_scale(cx: &gpui_kit::App) -> Option<f32> {
-    cx.try_global::<TextSize>()
+pub fn text_scale(window: Option<TextSize>, cx: &gpui_kit::App) -> Option<f32> {
+    window
+        .or_else(|| cx.try_global::<TextSize>().copied())
         .filter(|size| !size.is_default())
-        .map(|size| size.scale())
+        .map(TextSize::scale)
 }
 
 impl Prefs {
@@ -275,5 +281,21 @@ mod tests {
         assert_eq!(TextSize::of_points(Some(28)).points(), 28);
         assert_eq!(TextSize::of_points(Some(18)), default, "not a step");
         assert_eq!(TextSize::of_points(None), default);
+        assert_eq!(TextSize::step_at(18), None);
+        assert_eq!(TextSize::step_at(21).map(TextSize::points), Some(21));
+    }
+
+    #[gpui_kit::test]
+    fn a_windows_own_size_wins_and_a_window_without_one_follows_every_windows(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let own = |points| Some(TextSize::of_points(Some(points)));
+        cx.update(|cx| {
+            assert_eq!(text_scale(None, cx), None);
+            cx.set_global(TextSize::of_points(Some(21)));
+            assert_eq!(text_scale(None, cx), Some(21. / 17.));
+            assert_eq!(text_scale(own(15), cx), Some(15. / 17.));
+            assert_eq!(text_scale(own(17), cx), None);
+        });
     }
 }
