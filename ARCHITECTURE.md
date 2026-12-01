@@ -706,7 +706,10 @@ draws nothing.
   opens another window of the program in front, ⌘` steps through the
   app's windows (`Windows::cycle`), the app outlives its last window
   (`QuitMode::Explicit` while headless), and
-  `native::dock` keeps a Dock icon only while a window is open.
+  `native::dock` keeps a Dock icon only while a window is open; adding a
+  network ("Add a network" in the Networks dialog or Settings › Networks,
+  "Other network…" in the tray or Spotlight, each `Windows::leave`) opens
+  the console on the launcher of the network it starts.
 - **Layers.** `layers::WindowRoot` (`layers/root.rs`, one thin uncached
   view per OS window) holds `Entities` (every app-wide entity and
   `Windows`) and lays the window's layers out as siblings. Before the desk

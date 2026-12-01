@@ -2025,6 +2025,39 @@ fn headless_brings_up_the_key_step_in_a_console_once_the_seat_locks(cx: &mut Tes
 }
 
 #[gpui_kit::test]
+fn headless_adding_a_network_shows_its_launcher_in_a_console(cx: &mut TestAppContext) {
+    let (app, _) = console(cx);
+    app.screen
+        .update(cx, |screen, cx| screen.set(super::Screen::Desk, cx));
+    cx.run_until_parked();
+    app.prefs.update(cx, |prefs, cx| {
+        prefs.set_layout(crate::backend::Layout::Headless, cx)
+    });
+    cx.run_until_parked();
+    let (emptied, left) = app
+        .windows
+        .read_with(cx, |windows, _| (windows.console(), windows.home().clone()));
+    assert_eq!(emptied, None);
+    app.windows.update(cx, |windows, cx| windows.leave(cx));
+    cx.run_until_parked();
+    let (shown, home) = app.windows.read_with(cx, |windows, _| {
+        let shown = (windows.console())
+            .and_then(|key| windows.own(key))
+            .map(|own| own.net.clone());
+        (shown, windows.home().clone())
+    });
+    assert!(home != left, "the network left is still the one selected");
+    assert!(
+        shown.as_ref() == Some(&home),
+        "no console shows the network added"
+    );
+    let launcher = home
+        .screen
+        .read_with(cx, |screen, _| *screen.get() != super::Screen::Desk);
+    assert!(launcher, "the console does not show the launcher");
+}
+
+#[gpui_kit::test]
 fn headless_spotlight_called_over_another_app_hands_it_back_unless_ours_came_forward(
     cx: &mut TestAppContext,
 ) {

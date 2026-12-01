@@ -504,6 +504,34 @@ fn approved(told: &mut consent::Told) -> bool {
 }
 
 #[gpui_kit::test]
+fn settings_networks_add_a_network_leaves_for_the_launcher(cx: &mut TestAppContext) {
+    let _seat = crate::backend::seat_serial();
+    let (view, mut native) = open(seeds::desk(), cx);
+    let app = super::super::layers::tests::entities(&view, &mut native);
+    show(
+        &view,
+        &mut native,
+        Some(Overlay::Settings(SettingsPage::Networks)),
+    );
+    let nodes = native.update(|window, cx| {
+        draw(window, cx);
+        crate::shell::layers::tests::natives("shell", window, cx)
+    });
+    let add = find(&nodes, "Button", "Add a network");
+    let at = |n: usize| add["bounds"][n].as_f64().unwrap() as f32;
+    native.simulate_click(
+        gpui_kit::point(px((at(0) + at(2)) / 2.), px((at(1) + at(3)) / 2.)),
+        gpui_kit::Modifiers::none(),
+    );
+    native.run_until_parked();
+    let screen = app.screen.read_with(&native, |screen, _| *screen.get());
+    assert!(
+        screen == crate::shell::entities::Screen::Connect,
+        "Add a network did not leave for the launcher"
+    );
+}
+
+#[gpui_kit::test]
 fn headless_approve_in_the_cards_own_window_answers_it(cx: &mut TestAppContext) {
     let (view, mut native) = open(seeds::desk(), cx);
     let app = super::super::layers::tests::entities(&view, &mut native);

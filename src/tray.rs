@@ -424,10 +424,7 @@ pub(crate) fn picked(pick: Pick, tray: &Entity<Tray>, windows: &Entity<Windows>,
         Pick::Open => windows.update(cx, |windows, cx| windows.raise_console(cx)),
         Pick::Quit => windows.update(cx, |windows, cx| windows.quit(cx)),
         Pick::Switch(url) => windows.update(cx, |windows, cx| windows.switch(url, cx)),
-        Pick::OtherNetwork => windows.update(cx, |windows, cx| {
-            windows.raise_console(cx);
-            windows.leave(cx);
-        }),
+        Pick::OtherNetwork => windows.update(cx, |windows, cx| windows.leave(cx)),
         Pick::Account => windows.update(cx, |windows, cx| windows.show_account(cx)),
         Pick::Settings => windows.update(cx, |windows, cx| windows.open_settings(None, cx)),
         Pick::Lock => net.account.update(cx, |account, cx| account.lock(cx)),

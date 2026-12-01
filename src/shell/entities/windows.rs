@@ -2609,15 +2609,18 @@ impl Windows {
     }
 
     pub(crate) fn leave(&mut self, cx: &mut Context<Self>) {
-        if !self.shows(&self.home) {
-            return self
+        match self.shows(&self.home) {
+            false => self
                 .home
                 .session
-                .update(cx, |session, cx| session.disconnect(cx));
+                .update(cx, |session, cx| session.disconnect(cx)),
+            true => {
+                let net = Net::new(&self.common, crate::runtime::Network::apart(), false, cx);
+                self.hear(&net, cx);
+                self.move_console(net, cx);
+            }
         }
-        let net = Net::new(&self.common, crate::runtime::Network::apart(), false, cx);
-        self.hear(&net, cx);
-        self.move_console(net, cx);
+        self.raise_console(cx);
     }
 
     fn console_answered(&mut self, cx: &mut Context<Self>) {

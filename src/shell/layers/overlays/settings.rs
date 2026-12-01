@@ -1301,6 +1301,15 @@ impl OverlayLayer {
                 &ink,
             )
         });
+        let windows = self.app.windows.clone();
+        let add = div().pt(px(16.)).child(ink::button(
+            "settings/add-network",
+            "Add a network",
+            ink::Kind::Secondary,
+            move |cx: &mut App| windows.update(cx, |windows, cx| windows.leave(cx)),
+            false,
+            &ink,
+        ));
         [
             heading("Networks", &ink),
             ink::note("networks-intro", "Nodes this device reached. Forgetting one takes it off the list; its key stays on this device.", muted)
@@ -1309,6 +1318,7 @@ impl OverlayLayer {
         .into_iter()
         .chain(verification)
         .chain(rows)
+        .chain(std::iter::once(add))
         .collect()
     }
 }
