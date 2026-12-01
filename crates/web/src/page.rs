@@ -262,9 +262,7 @@ impl Shared {
         self.made.set(false);
         let closed = self.bridge.borrow_mut().began();
         self.sockets.borrow_mut().extend(closed);
-        if let Some(host) = browser.host() {
-            host.close_browser(1);
-        }
+        crate::close_after_cef_work(browser);
         self.dirty.set(true);
     }
 
@@ -319,8 +317,9 @@ impl Shared {
     pub(crate) fn close(&self) {
         self.closing.set(true);
         self.pending.borrow_mut().take();
-        if let Some(host) = self.host() {
-            host.close_browser(1);
+        let browser = self.browser.borrow().clone();
+        if let Some(browser) = browser {
+            crate::close_after_cef_work(browser);
         }
         crate::schedule(0);
     }

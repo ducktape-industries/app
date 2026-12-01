@@ -568,9 +568,10 @@ wrap_life_span_handler! {
 
         fn on_after_created(&self, browser: Option<&mut Browser>) {
             if self.shared.closing.get() {
-                *self.shared.browser.borrow_mut() = browser.map(|browser| browser.clone());
-                if let Some(host) = self.shared.host() {
-                    host.close_browser(1);
+                let browser = browser.map(|browser| browser.clone());
+                *self.shared.browser.borrow_mut() = browser.clone();
+                if let Some(browser) = browser {
+                    crate::close_after_cef_work(browser);
                 }
                 return;
             }

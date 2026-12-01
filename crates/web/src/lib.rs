@@ -245,7 +245,7 @@ pub fn shutdown() {
         let now = Instant::now();
         let asked = match due {
             Some(at) if at <= now => {
-                cef::do_message_loop_work();
+                work();
                 due = None;
                 continue;
             }
@@ -258,6 +258,7 @@ pub fn shutdown() {
         let Some(delay) = asked else { break };
         due = Some(next_due(due, delay, Instant::now()));
     }
+    close_browsers_held_for_after_cef_work();
     for (_, shared) in &pages {
         shared.forget();
     }
@@ -309,6 +310,7 @@ impl Engine {
 #[cfg(feature = "cef")]
 thread_local! {
     static ENGINE: RefCell<Engine> = RefCell::default();
+    static CLOSES_AFTER_CEF_WORK: RefCell<Vec<cef::Browser>> = RefCell::default();
 }
 
 /// CEF up, once, for a page whose profiles live under `root`: `Ok` while
@@ -430,7 +432,7 @@ fn turn(cx: &mut AsyncApp) -> bool {
     }
     #[cfg(target_os = "linux")]
     glib::turn();
-    cef::do_message_loop_work();
+    work();
     let pages = ENGINE.with_borrow_mut(|engine| {
         engine.drop_closed_pages();
         engine.pages.clone()
@@ -443,6 +445,28 @@ fn turn(cx: &mut AsyncApp) -> bool {
         let _ = page.update(cx, |page, cx| page.pumped(cx));
     }
     true
+}
+
+#[cfg(feature = "cef")]
+fn work() {
+    cef::do_message_loop_work();
+    close_browsers_held_for_after_cef_work();
+}
+
+#[cfg(feature = "cef")]
+pub(crate) fn close_after_cef_work(browser: cef::Browser) {
+    CLOSES_AFTER_CEF_WORK.with_borrow_mut(|browsers| browsers.push(browser));
+    schedule(0);
+}
+
+#[cfg(feature = "cef")]
+fn close_browsers_held_for_after_cef_work() {
+    use cef::{ImplBrowser as _, ImplBrowserHost as _};
+    for browser in CLOSES_AFTER_CEF_WORK.take() {
+        if let Some(host) = browser.host() {
+            host.close_browser(1);
+        }
+    }
 }
 
 /// Asks the pump for work in `delay_ms` (any thread).
