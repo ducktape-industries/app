@@ -824,6 +824,10 @@ impl View {
             showing: _,
             item_asks: _,
             asked_items: _,
+            framed: _,
+            framed_follow: _,
+            frame_asks: _,
+            heard_asks: _,
             recipient,
             fanout,
         } = self;
@@ -1225,6 +1229,10 @@ impl View {
             showing: None,
             item_asks: None,
             asked_items: Default::default(),
+            framed: Default::default(),
+            framed_follow: None,
+            frame_asks: Default::default(),
+            heard_asks: Default::default(),
             recipient: None,
             fanout: None,
         })

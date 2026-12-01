@@ -180,6 +180,8 @@ pub enum Intent {
     Item(u64, String),
     /// `slot.close`: the slot's view closes every pane of its network showing this item.
     CloseItem(view_wire::methods::SlotItem),
+    FrameAsk(Option<u64>, String, Vec<u8>),
+    FrameAnswer(u64, Vec<u8>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

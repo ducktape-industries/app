@@ -15,6 +15,8 @@ fn framing(mut style: Div) -> wire::Node {
             id: named_id("frame"),
             link: "test:frames-render".into(),
             style: crate::render::test_style(style.style().clone()),
+            given: Vec::new(),
+            on_ask: None,
         }],
     )
 }
@@ -485,6 +487,8 @@ fn page_with_frame(top: f32, below: f32) -> wire::Node {
                 style: crate::render::test_style(
                     div().w_full().flex_none().max_h(px(240.)).style().clone(),
                 ),
+                given: Vec::new(),
+                on_ask: None,
             },
             container_with_style(
                 "below",

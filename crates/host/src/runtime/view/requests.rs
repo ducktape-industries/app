@@ -202,6 +202,9 @@ impl View {
             if self.props_subscription == Some(id) {
                 self.props_subscription = None;
             }
+            if self.framed_follow == Some(id) {
+                self.framed_follow = None;
+            }
             self.live_subscriptions.retain(|(live, _)| *live != id);
             self.tracks.cancel(id);
             self.visibility_subscriptions

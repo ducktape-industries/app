@@ -1,15 +1,17 @@
 //! The frames a seat's view places (`wire::Node::Embed`): one seat for each, by the node's
-//! path, running the view that opens its link, placed in its box and let go with the node.
+//! path, running the view that opens its link, handed its `given`, its asks carried to the
+//! embedder's `on_ask`, placed in its box and let go with the node.
 use super::Seat;
 use crate::runtime::{AuthoredPath, Intent, Network, Turn};
 use gpui_kit::{AnyWindowHandle, App, AppContext as _, Context, Entity, Subscription};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use view_wire as wire;
+use wire::methods::Framed as Framing;
 
-pub const MOST_NESTED: u32 = 1;
+pub const MOST_NESTED: u32 = 2;
 
 const FIRST_FRAME_INSTANCE: u64 = 1 << 48;
 
@@ -30,12 +32,30 @@ pub(super) struct Parent {
     pub(super) keys_free: bool,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Wanted {
+    link: String,
+    given: Vec<u8>,
+    on_ask: Option<u32>,
+}
+
+impl Wanted {
+    fn framing(&self) -> Framing {
+        Framing {
+            given: self.given.clone(),
+            hears: self.on_ask.is_some(),
+        }
+    }
+}
+
 struct Frame {
     link: String,
     program: &'static str,
     instance: u64,
     seat: Entity<Seat>,
     placed: Option<((f32, f32), bool)>,
+    on_ask: Option<u32>,
+    asks: BTreeMap<u64, u64>,
     _turns: Subscription,
 }
 
@@ -45,11 +65,26 @@ pub(super) struct Frames {
     cards: HashMap<AuthoredPath, String>,
 }
 
-pub(super) fn wanted(root: &wire::Node) -> Vec<(AuthoredPath, String)> {
+pub(super) fn wanted(root: &wire::Node) -> Vec<(AuthoredPath, Wanted)> {
     let mut wanted = Vec::new();
     crate::render::walk_authored_paths(root, None, &mut Vec::new(), &mut |node, path| {
-        if let wire::Node::Embed { link, .. } = node {
-            wanted.push((path.clone(), link.clone()));
+        if let wire::Node::Embed {
+            link,
+            given,
+            on_ask,
+            ..
+        } = node
+        {
+            let link = link.clone();
+            let (given, on_ask) = (given.clone(), *on_ask);
+            wanted.push((
+                path.clone(),
+                Wanted {
+                    link,
+                    given,
+                    on_ask,
+                },
+            ));
         }
     });
     wanted
@@ -70,7 +105,7 @@ impl Frames {
 
     pub(super) fn reconcile(
         &mut self,
-        wanted: Vec<(AuthoredPath, String)>,
+        wanted: Vec<(AuthoredPath, Wanted)>,
         parent: &Parent,
         cx: &mut Context<Seat>,
     ) -> Option<HashMap<AuthoredPath, Framed>> {
@@ -91,8 +126,8 @@ impl Frames {
             }
         }
         self.cards.retain(|path, _| kept.contains(path));
-        for (path, link) in wanted {
-            self.frame(path, link, parent, &mut last, cx);
+        for (path, wanted) in wanted {
+            self.frame(path, wanted, parent, &mut last, cx);
         }
         if !last.is_empty() {
             cx.emit(Turn(last));
@@ -104,41 +139,83 @@ impl Frames {
     fn frame(
         &mut self,
         path: AuthoredPath,
-        link: String,
+        wanted: Wanted,
         parent: &Parent,
         last: &mut Vec<Intent>,
         cx: &mut Context<Seat>,
     ) {
-        let Some((program, route)) = opening(&link, parent, cx) else {
+        let Some((program, route)) = opening(&wanted.link, parent, cx) else {
             if let Some(frame) = self.seated.remove(&path) {
                 last.extend(let_go(frame, cx));
             }
-            self.cards.insert(path, link);
+            self.cards.insert(path, wanted.link);
             return;
         };
         self.cards.remove(&path);
-        let unmoved = self
-            .seated
-            .get(&path)
-            .is_some_and(|frame| frame.link == link);
-        if unmoved {
-            return;
-        }
-        let same_view = self
-            .seated
-            .get(&path)
-            .is_some_and(|frame| frame.program == program);
-        let routed = same_view.then_some(route.as_ref()).flatten();
-        if let (Some(route), Some(frame)) = (routed, self.seated.get_mut(&path)) {
-            crate::runtime::route_to(&parent.network, program, frame.instance, route.clone());
-            frame.link = link;
-            return;
+        if let Some(frame) = self.seated.get_mut(&path) {
+            if frame.link == wanted.link {
+                frame.reframe(&wanted, cx);
+                return;
+            }
+            if frame.program == program
+                && let Some(route) = &route
+            {
+                let network = &parent.network;
+                crate::runtime::route_to(network, program, frame.instance, route.clone());
+                frame.link = wanted.link.clone();
+                frame.reframe(&wanted, cx);
+                return;
+            }
         }
         if let Some(frame) = self.seated.remove(&path) {
             last.extend(let_go(frame, cx));
         }
-        let frame = seat(program, route, link, parent, cx);
+        let frame = seat(program, route, path.clone(), wanted, parent, cx);
         self.seated.insert(path, frame);
+    }
+
+    pub(super) fn asked(
+        &mut self,
+        path: &AuthoredPath,
+        child: Option<u64>,
+        cx: &mut App,
+    ) -> Option<(u32, Option<u64>)> {
+        let frame = self.seated.get_mut(path)?;
+        let Some(handler) = frame.on_ask else {
+            if let Some(child) = child {
+                (frame.seat).update(cx, |seat, cx| seat.frame_answered(child, None, cx));
+            }
+            return None;
+        };
+        let Some(child) = child else {
+            return Some((handler, None));
+        };
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let ask = NEXT.fetch_add(1, Ordering::Relaxed);
+        frame.asks.insert(ask, child);
+        Some((handler, Some(ask)))
+    }
+
+    pub(super) fn answer(&mut self, ask: u64, answer: Option<Vec<u8>>, cx: &mut App) {
+        let found = (self.seated.values_mut())
+            .find_map(|frame| Some((frame.asks.remove(&ask)?, frame.seat.clone())));
+        if let Some((child, seat)) = found {
+            seat.update(cx, |seat, cx| seat.frame_answered(child, answer, cx));
+        }
+    }
+
+    pub(super) fn forget_unheard(&mut self, heard: &BTreeSet<u64>, cx: &mut App) {
+        for frame in self.seated.values_mut() {
+            let unheard: Vec<u64> = (frame.asks.keys())
+                .filter(|ask| !heard.contains(ask))
+                .copied()
+                .collect();
+            for ask in unheard {
+                if let Some(child) = frame.asks.remove(&ask) {
+                    (frame.seat).update(cx, |seat, cx| seat.frame_answered(child, None, cx));
+                }
+            }
+        }
     }
 
     pub(super) fn place(
@@ -193,6 +270,19 @@ impl Frames {
     }
 }
 
+impl Frame {
+    fn reframe(&mut self, wanted: &Wanted, cx: &mut App) {
+        if self.on_ask != wanted.on_ask && wanted.on_ask.is_none() {
+            for (_, child) in std::mem::take(&mut self.asks) {
+                (self.seat).update(cx, |seat, cx| seat.frame_answered(child, None, cx));
+            }
+        }
+        self.on_ask = wanted.on_ask;
+        let framing = wanted.framing();
+        (self.seat).update(cx, |seat, cx| seat.set_framed(framing, cx));
+    }
+}
+
 fn opening(link: &str, parent: &Parent, cx: &App) -> Option<(&'static str, Option<String>)> {
     let nested_as_deep_as_frames_go = parent.depth >= MOST_NESTED;
     if nested_as_deep_as_frames_go {
@@ -206,7 +296,8 @@ fn opening(link: &str, parent: &Parent, cx: &App) -> Option<(&'static str, Optio
 fn seat(
     program: &'static str,
     route: Option<String>,
-    link: String,
+    path: AuthoredPath,
+    wanted: Wanted,
     parent: &Parent,
     cx: &mut Context<Seat>,
 ) -> Frame {
@@ -219,14 +310,21 @@ fn seat(
     let seat = cx.new(|cx| Seat::on(network, program, instance, cx));
     let (opener, depth) = (parent.opener.clone(), parent.depth + 1);
     let (props, keys_free) = (parent.props.clone(), parent.keys_free);
+    let framing = wanted.framing();
     seat.update(cx, |seat, cx| {
         seat.sit_in_a_frame(opener, depth);
         seat.set_keys_free(keys_free, cx);
+        seat.set_framed(framing, cx);
         if let Some(props) = props {
             seat.set_props(props, cx);
         }
     });
-    let _turns = cx.subscribe(&seat, |_, _, turn: &Turn, cx| {
+    let _turns = cx.subscribe(&seat, move |embedder, _, turn: &Turn, cx| {
+        for intent in &turn.0 {
+            if let Intent::FrameAsk(child, kind, body) = intent {
+                embedder.frame_asked(&path, *child, kind.clone(), body.clone(), cx);
+            }
+        }
         let passed: Vec<Intent> = (turn.0.iter())
             .filter(|intent| passes_up_from_a_frame(intent))
             .cloned()
@@ -236,11 +334,13 @@ fn seat(
         }
     });
     Frame {
-        link,
+        link: wanted.link,
         program,
         instance,
         seat,
         placed: None,
+        on_ask: wanted.on_ask,
+        asks: BTreeMap::new(),
         _turns,
     }
 }
@@ -261,7 +361,9 @@ fn passes_up_from_a_frame(intent: &Intent) -> bool {
         | Intent::Unfloat
         | Intent::Showing(_)
         | Intent::Item(..)
-        | Intent::CloseItem(_) => false,
+        | Intent::CloseItem(_)
+        | Intent::FrameAsk(..)
+        | Intent::FrameAnswer(..) => false,
     }
 }
 

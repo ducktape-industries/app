@@ -4,6 +4,7 @@ use gpui_kit::{
     IntoElement, ParentElement as _, Render, Styled as _, TestAppContext, VisualTestContext, div,
     px, size,
 };
+use view_wire::methods::Method as _;
 
 fn instance() -> u64 {
     static NEXT: AtomicU64 = AtomicU64::new(1 << 40);
@@ -29,6 +30,8 @@ fn framing(links: &[&str]) -> wire::Node {
             id: wire::ElementIdWire::Name(format!("frame-{at}").into()),
             link: (*link).into(),
             style: crate::render::plain_style(),
+            given: Vec::new(),
+            on_ask: None,
         })
         .collect();
     wire::Node::Container(view_wire::ContainerNode {
@@ -37,6 +40,14 @@ fn framing(links: &[&str]) -> wire::Node {
         interactivity: Default::default(),
         children,
     })
+}
+
+fn wanted_link(link: &str) -> Wanted {
+    Wanted {
+        link: link.into(),
+        given: Vec::new(),
+        on_ask: None,
+    }
 }
 
 fn seated(shown: &HashMap<AuthoredPath, Framed>, path: &AuthoredPath) -> Entity<Seat> {
@@ -48,7 +59,7 @@ fn seated(shown: &HashMap<AuthoredPath, Framed>, path: &AuthoredPath) -> Entity<
 
 fn reconcile(seat: &Entity<Seat>, wanted: &[(&str, &str)], cx: &mut TestAppContext) {
     let wanted = (wanted.iter())
-        .map(|(key, link)| (at(key), (*link).to_owned()))
+        .map(|(key, link)| (at(key), wanted_link(link)))
         .collect();
     seat.update(cx, |seat, cx| seat.reconcile_frames(wanted, cx));
 }
@@ -124,7 +135,7 @@ fn a_link_no_view_opens_and_a_frame_past_the_deepest_are_cards(cx: &mut TestAppC
     reconcile(&nested, &[("a", "test:frames-a")], cx);
     let inner = seated(&shown(&nested, cx), &at("a"));
     inner.update(cx, |seat, cx| {
-        seat.reconcile_frames(vec![(at("b"), "test:frames-b".into())], cx)
+        seat.reconcile_frames(vec![(at("b"), wanted_link("test:frames-b"))], cx)
     });
     assert_eq!(
         shown(&inner, cx).get(&at("b")),
@@ -315,5 +326,184 @@ fn a_frame_narrower_than_its_views_window_minimum_tells_the_view_the_frames_widt
         told,
         Some(frames_width),
         "a framed view is told its frame's width, not its window minimum"
+    );
+}
+
+#[gpui_kit::test]
+fn a_frame_is_handed_its_given_and_heard_only_through_on_ask(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let parent = cx.new(|cx| Seat::new("frames-asks", instance(), cx));
+    parent.update(cx, |seat, _| seat.set_opener(opener()));
+    let heard = Wanted {
+        link: "test:frames-a".into(),
+        given: b"room".to_vec(),
+        on_ask: Some(3),
+    };
+    parent.update(cx, |seat, cx| {
+        seat.reconcile_frames(vec![(at("a"), heard)], cx)
+    });
+    let child = seated(&shown(&parent, cx), &at("a"));
+    let given = Framing {
+        given: b"room".to_vec(),
+        hears: true,
+    };
+    assert_eq!(child.read_with(cx, |seat, _| seat.framed().clone()), given);
+    let asked = parent.update(cx, |seat, cx| seat.frames.asked(&at("a"), Some(5), cx));
+    assert!(
+        matches!(asked, Some((3, Some(_)))),
+        "an ask of a heard frame reaches its on_ask: {asked:?}"
+    );
+    reconcile(&parent, &[("a", "test:frames-a")], cx);
+    assert_eq!(
+        seated(&shown(&parent, cx), &at("a")),
+        child,
+        "the same link keeps its seat"
+    );
+    assert!(!child.read_with(cx, |seat, _| seat.framed().hears));
+    let asked = parent.update(cx, |seat, cx| seat.frames.asked(&at("a"), Some(6), cx));
+    assert_eq!(asked, None, "a frame with no on_ask hears no ask");
+}
+
+fn ready(seat: &Entity<Seat>, cx: &mut TestAppContext) {
+    let view = crate::runtime::kernel::tests::view();
+    seat.update(cx, |seat, _| seat.seat_a_view_for_test(view));
+}
+
+fn kernel(
+    seat: &Entity<Seat>,
+    operation: &str,
+    id: u64,
+    payload: Vec<u8>,
+    cx: &mut TestAppContext,
+) {
+    seat.update(cx, |seat, cx| {
+        seat.with_view_for_test(|view| {
+            let host = wire::methods::Capability::Host;
+            let routed = crate::runtime::kernel::answer(view, host, operation, id, &payload, &None);
+            assert!(routed, "{operation} is the kernel's");
+        });
+        seat.finish_intents_for_test(cx);
+    });
+}
+
+fn heard_frame(name: &str, cx: &mut TestAppContext) -> (Entity<Seat>, Entity<Seat>) {
+    cx.update(gpui_kit::init);
+    let parent = cx.new(|cx| Seat::new(crate::runtime::intern(name), instance(), cx));
+    parent.update(cx, |seat, _| seat.set_opener(opener()));
+    let heard = Wanted {
+        link: "test:frames-a".into(),
+        given: Vec::new(),
+        on_ask: Some(3),
+    };
+    parent.update(cx, |seat, cx| {
+        seat.reconcile_frames(vec![(at("a"), heard)], cx)
+    });
+    let child = seated(&shown(&parent, cx), &at("a"));
+    ready(&child, cx);
+    let framing = Framing {
+        given: Vec::new(),
+        hears: true,
+    };
+    child.update(cx, |seat, _| {
+        seat.with_view_for_test(|view| view.sync_framed(&framing))
+    });
+    (parent, child)
+}
+
+fn asking() -> Vec<u8> {
+    wire::methods::FrameAsk::encode_request(&wire::methods::FrameAsking {
+        kind: "thread".into(),
+        body: vec![1],
+    })
+}
+
+fn asked_of(seat: &Entity<Seat>, cx: &mut TestAppContext) -> Vec<Option<u64>> {
+    seat.update(cx, |seat, _| {
+        seat.with_view_for_test(|view| {
+            (view.pending.iter())
+                .filter_map(|event| match event {
+                    wire::Event::FrameAsked {
+                        handler: 3, ask, ..
+                    } => Some(*ask),
+                    _ => None,
+                })
+                .collect()
+        })
+    })
+}
+
+fn reply_of(
+    seat: &Entity<Seat>,
+    id: u64,
+    cx: &mut TestAppContext,
+) -> Option<Result<Vec<u8>, String>> {
+    seat.update(cx, |seat, _| {
+        seat.with_view_for_test(|view| {
+            view.pending.iter().find_map(|event| match event {
+                wire::Event::Response { id: at, result, .. } if *at == id => Some(match result {
+                    Ok(reply) => Ok(reply.clone()),
+                    Err(refusal) => Err(refusal.code.to_string()),
+                }),
+                _ => None,
+            })
+        })
+    })
+}
+
+#[gpui_kit::test]
+fn an_ask_crosses_to_the_embedder_and_its_answer_comes_back(cx: &mut TestAppContext) {
+    let (parent, child) = heard_frame("frames-cross", cx);
+    ready(&parent, cx);
+    kernel(&child, "frame_ask", 9, asking(), cx);
+    let [Some(asked)] = asked_of(&parent, cx)[..] else {
+        panic!("the child's ask reaches its embedder's view under a number");
+    };
+    let told = wire::methods::FrameTell::encode_request(&wire::methods::FrameAsking {
+        kind: "shown".into(),
+        body: vec![3],
+    });
+    kernel(&child, "frame_tell", 10, told, cx);
+    assert_eq!(
+        asked_of(&parent, cx),
+        [Some(asked), None],
+        "a notice comes unnumbered"
+    );
+    let answering = wire::methods::FrameAnswer::encode_request(&wire::methods::FrameAnswering {
+        ask: asked,
+        body: vec![2],
+    });
+    kernel(&parent, "frame_answer", 20, answering, cx);
+    let answer = reply_of(&child, 9, cx)
+        .map(|reply| reply.map(|bytes| wire::methods::FrameAsk::decode_reply(&bytes).unwrap()));
+    assert_eq!(
+        answer,
+        Some(Ok(vec![2])),
+        "the embedder's answer is the child's reply"
+    );
+}
+
+#[gpui_kit::test]
+fn an_ask_no_embedder_view_hears_is_refused_unheard(cx: &mut TestAppContext) {
+    let (parent, child) = heard_frame("frames-unheard", cx);
+    kernel(&child, "frame_ask", 9, asking(), cx);
+    let unheard = Some(Err(wire::methods::refusal::UNHEARD.to_owned()));
+    assert_eq!(
+        reply_of(&child, 9, cx),
+        unheard,
+        "an embedder with no view refuses at once"
+    );
+    ready(&parent, cx);
+    kernel(&child, "frame_ask", 10, asking(), cx);
+    assert_eq!(
+        reply_of(&child, 10, cx),
+        None,
+        "a seated embedder holds the ask"
+    );
+    ready(&parent, cx);
+    parent.update(cx, |seat, cx| seat.finish_intents_for_test(cx));
+    assert_eq!(
+        reply_of(&child, 10, cx),
+        unheard,
+        "an embedder whose view went before answering refuses the ask"
     );
 }

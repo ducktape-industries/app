@@ -294,6 +294,10 @@ pub(super) struct View {
     pub(crate) showing: Option<String>,
     pub(crate) item_asks: Option<u64>,
     pub(crate) asked_items: std::collections::BTreeMap<u64, String>,
+    pub(crate) framed: wire::methods::Framed,
+    pub(crate) framed_follow: Option<u64>,
+    pub(crate) frame_asks: std::collections::BTreeMap<u64, u64>,
+    pub(crate) heard_asks: std::collections::BTreeSet<u64>,
     /// Whom a notifier runs for when not the person at this device
     /// (`notifier::Recipient`): its centre, store and banners are the
     /// recipient's. `None` for every pane's view.

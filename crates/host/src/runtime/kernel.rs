@@ -91,6 +91,7 @@ mod voice_seal;
 pub use node::{Answered, artifact, hold_codes, put_bytes};
 #[cfg(feature = "ui")]
 pub(crate) use node::{Writes, writes};
+mod framing;
 mod items;
 mod lists;
 mod replies;
@@ -599,6 +600,10 @@ pub(super) fn answer(
         },
         (Capability::Host, "items") => items::follow(view, id, payload),
         (Capability::Host, "item") => items::answered(view, id, payload),
+        (Capability::Host, "framed") => framing::follow(view, id, payload),
+        (Capability::Host, "frame_ask") => framing::ask(view, id, payload),
+        (Capability::Host, "frame_tell") => framing::tell(view, id, payload),
+        (Capability::Host, "frame_answer") => framing::answered(view, id, payload),
         (Capability::Slot, _) if !slot::seated(view) => return false,
         (Capability::Slot, "windows") => slot::follow_windows(view, id),
         (Capability::Slot, "rail") => slot::follow_rail(view, id),

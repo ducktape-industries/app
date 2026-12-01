@@ -69,7 +69,10 @@ impl ViewTree {
     }
 
     pub(super) fn embedded(&mut self, node: &wire::Node, cx: &mut Context<Self>) -> AnyElement {
-        let wire::Node::Embed { id, link, style } = node else {
+        let wire::Node::Embed {
+            id, link, style, ..
+        } = node
+        else {
             unreachable!()
         };
         let path = self.authored_path.clone();

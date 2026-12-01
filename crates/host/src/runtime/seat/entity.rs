@@ -188,6 +188,7 @@ pub struct Seat {
     opener: Option<super::frames::Opener>,
     depth: u32,
     pub(super) in_frame: Option<bool>,
+    framed: wire::methods::Framed,
     #[cfg(any(test, feature = "test-support"))]
     pub(super) turns: u64,
 }
@@ -314,6 +315,7 @@ impl Seat {
             opener: None,
             depth: 0,
             in_frame: None,
+            framed: Default::default(),
             #[cfg(any(test, feature = "test-support"))]
             turns: 0,
         }
@@ -497,6 +499,102 @@ impl Seat {
         self.in_frame = Some(false);
     }
 
+    pub(super) fn set_framed(&mut self, framed: wire::methods::Framed, cx: &mut Context<Self>) {
+        if self.framed == framed {
+            return;
+        }
+        self.framed = framed;
+        self.wake(cx);
+    }
+
+    #[cfg(test)]
+    pub(super) fn framed(&self) -> &wire::methods::Framed {
+        &self.framed
+    }
+
+    pub(super) fn frame_answered(
+        &mut self,
+        ask: u64,
+        answer: Option<Vec<u8>>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Slot::Ready(view) = &mut lock(&self.mounted).slot {
+            view.frame_answered(ask, answer);
+        }
+        self.wake(cx);
+    }
+
+    pub(super) fn frame_asked(
+        &mut self,
+        path: &crate::runtime::AuthoredPath,
+        child: Option<u64>,
+        kind: String,
+        body: Vec<u8>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((handler, ask)) = self.frames.asked(path, child, cx) else {
+            return;
+        };
+        let delivered = match &mut lock(&self.mounted).slot {
+            Slot::Ready(view) => {
+                view.frame_asked(handler, ask, kind, body);
+                true
+            }
+            _ => false,
+        };
+        if !delivered {
+            if let Some(ask) = ask {
+                self.frames.answer(ask, None, cx);
+            }
+            return;
+        }
+        self.wake(cx);
+    }
+
+    fn hand_on(
+        &mut self,
+        intents: Vec<crate::runtime::Intent>,
+        heard: &std::collections::BTreeSet<u64>,
+        cx: &mut Context<Self>,
+    ) {
+        let (answers, intents): (Vec<_>, Vec<_>) = (intents.into_iter())
+            .partition(|intent| matches!(intent, crate::runtime::Intent::FrameAnswer(..)));
+        for answer in answers {
+            if let crate::runtime::Intent::FrameAnswer(ask, body) = answer {
+                self.frames.answer(ask, Some(body), cx);
+            }
+        }
+        self.frames.forget_unheard(heard, cx);
+        if !intents.is_empty() {
+            cx.emit(crate::runtime::Turn(intents));
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn seat_a_view_for_test(&mut self, view: crate::runtime::View) {
+        lock(&self.mounted).slot = Slot::Ready(Box::new(view));
+    }
+
+    #[cfg(test)]
+    pub(super) fn with_view_for_test<R>(
+        &self,
+        then: impl FnOnce(&mut crate::runtime::View) -> R,
+    ) -> R {
+        match &mut lock(&self.mounted).slot {
+            Slot::Ready(view) => then(view),
+            _ => panic!("no view is seated"),
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn finish_intents_for_test(&mut self, cx: &mut Context<Self>) {
+        let (intents, heard) = self.with_view_for_test(|view| {
+            let intents = std::mem::take(&mut view.intents);
+            (intents, view.heard_frame_asks().clone())
+        });
+        self.hand_on(intents, &heard, cx);
+    }
+
     pub(super) fn show_in_its_frame(&mut self, shows: bool, cx: &mut Context<Self>) {
         if self.in_frame == Some(shows) {
             return;
@@ -520,7 +618,7 @@ impl Seat {
 
     pub(super) fn reconcile_frames(
         &mut self,
-        wanted: Vec<(crate::runtime::AuthoredPath, String)>,
+        wanted: Vec<(crate::runtime::AuthoredPath, super::frames::Wanted)>,
         cx: &mut Context<Self>,
     ) {
         let parent = super::frames::Parent {
@@ -938,6 +1036,7 @@ impl Seat {
         view.set_visible(self.on_screen(cx));
         view.set_presented(!self.placed.hidden);
         view.keeps_above = self.placed.keeps_above;
+        view.sync_framed(&self.framed);
         view.set_placement(wire::methods::Placement {
             floating: self.placed.float_min.is_some(),
             on_top: self.placed.on_top,
@@ -1172,6 +1271,7 @@ impl Seat {
             })
             .collect();
         let intents = std::mem::take(&mut view.intents);
+        let heard = view.heard_frame_asks().clone();
         let tooltips = std::mem::take(&mut view.tooltip_responses);
         // the frame came with the person's press or key: a sound it starts
         // (a microphone's monitor, a recording) may start
@@ -1254,9 +1354,7 @@ impl Seat {
         if commands > 0 {
             self.run_widget_commands(generation, cx);
         }
-        if !intents.is_empty() {
-            cx.emit(crate::runtime::Turn(intents));
-        }
+        self.hand_on(intents, &heard, cx);
         self.arm_clock(next_tick, cx);
         // frame-paced, never back to back: the view ran out of budget and
         // wants the next tick soon, not now
