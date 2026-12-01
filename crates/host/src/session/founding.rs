@@ -1,6 +1,6 @@
 //! Founding a network from this app and the model accounts its node holds: the setup code's
-//! channel to an unfounded node, the founding, the halo code placed and the routes set once the
-//! founder's account is made, and the accounts the model program keeps for that node.
+//! channel to an unfounded node, the founding, the halo code placed once the founder's account is
+//! made, and the accounts the model program keeps for that node.
 
 use std::collections::BTreeSet;
 use std::future::Future;
@@ -718,33 +718,14 @@ impl Founding {
         }
         self.show(Screen::Start, cx);
         self.list(None, cx);
-        self.route_accounts(cx);
-    }
-
-    fn route_accounts(&mut self, cx: &mut Context<Self>) {
-        let (client, network) = self.reached(cx);
-        let job = async move {
-            let seat = Seat::new(client, network)?;
-            founding::route_connected(&seat.node()).await
-        };
-        self.edit(|state| state.asking = true, cx);
-        self.listing = Some(spawn_on_runtime(cx, job, |this, routed, cx| {
-            this.listing = None;
-            match routed {
-                Ok(providers) => this.list_models(Some(providers), cx),
-                Err(error) => {
-                    this.edit(|state| state.asking = false, cx);
-                    this.fail(error, cx);
-                }
-            }
-        }));
+        self.list_models(cx);
     }
 
     pub fn pick_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
         self.edit(|state| state.tab = tab, cx);
     }
 
-    fn list_models(&mut self, providers: Option<Vec<String>>, cx: &mut Context<Self>) {
+    fn list_models(&mut self, cx: &mut Context<Self>) {
         let (client, network) = {
             let account = self.account.read(cx);
             (account.client(), account.network().to_owned())
@@ -752,19 +733,9 @@ impl Founding {
         let job = async move {
             use futures::StreamExt as _;
             let seat = Seat::new(client.clone(), network.clone())?;
-            let routes = founding::routes(&seat.node()).await?;
-            let providers = providers.unwrap_or_else(|| {
-                routes
-                    .iter()
-                    .map(|(provider, _)| provider.clone())
-                    .collect()
-            });
-            let services: Vec<u64> = (providers.iter())
-                .map(|provider| {
-                    let route = routes.iter().find(|(routed, _)| routed == provider);
-                    route.map_or(0, |(_, services)| *services)
-                })
-                .collect();
+            let pool = founding::connected(&seat.node()).await?;
+            let ready: Vec<u64> = pool.iter().map(|(_, ready)| *ready).collect();
+            let providers: Vec<String> = pool.into_iter().map(|(provider, _)| provider).collect();
             let unheard = |error: noded_client::Error| error.to_string();
             let wrote = client.changed_keys(HARNESS).await.map_err(unheard)?;
             let heads = client.heads_kept(None).await.map_err(unheard)?;
@@ -773,7 +744,7 @@ impl Founding {
                 heads.map(|head| head.map(|head| Heard::Head(head.height))),
             );
             let (at, mut offered) = offered_by(&client, &network, &providers, true).await?;
-            let asking = Asking::after(at, &services);
+            let asking = Asking::after(at, &ready);
             while offered.is_empty() && !providers.is_empty() {
                 let Some(next) = heard.next().await else {
                     return Err(
@@ -1078,7 +1049,7 @@ impl Founding {
         );
         self.show(Screen::Models, cx);
         self.list(None, cx);
-        self.list_models(None, cx);
+        self.list_models(cx);
     }
 
     pub fn leave_models(&mut self, cx: &mut Context<Self>) {
@@ -1158,7 +1129,7 @@ impl Founding {
             match done {
                 Ok(()) => {
                     this.list(None, cx);
-                    this.route_accounts(cx);
+                    this.list_models(cx);
                 }
                 Err(error) => this.fail(error, cx),
             }
@@ -1312,9 +1283,9 @@ struct Asking {
 }
 
 impl Asking {
-    fn after(at: u64, services: &[u64]) -> Self {
-        let longest = services.iter().copied().max().unwrap_or_default();
-        let wait = egress_contract::DEFAULT_WAIT.saturating_mul(longest);
+    fn after(at: u64, ready: &[u64]) -> Self {
+        let most = ready.iter().copied().max().unwrap_or_default();
+        let wait = model::DEFAULT_WAIT.saturating_mul(most);
         Self {
             until: at.saturating_add(wait),
         }
@@ -1487,15 +1458,15 @@ mod tests {
     }
 
     #[test]
-    fn asking_reads_on_each_harness_write_and_ends_once_every_service_could_expire() {
+    fn asking_reads_on_each_harness_write_and_ends_once_every_ready_account_could_expire() {
         use super::{Asking, Heard, Next};
-        let wait = egress_contract::DEFAULT_WAIT;
+        let wait = model::DEFAULT_WAIT;
         let asking = Asking::after(100, &[1, 2]);
         assert_eq!(asking.heard(Heard::Wrote), Next::Read);
         assert_eq!(asking.heard(Heard::Head(100 + 2 * wait - 1)), Next::Wait);
         assert_eq!(asking.heard(Heard::Head(100 + 2 * wait)), Next::Last);
-        let unrouted = Asking::after(100, &[]);
-        assert_eq!(unrouted.heard(Heard::Head(100)), Next::Last);
+        let unserved = Asking::after(100, &[]);
+        assert_eq!(unserved.heard(Heard::Head(100)), Next::Last);
     }
 
     #[gpui_kit::test]

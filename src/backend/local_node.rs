@@ -432,10 +432,6 @@ mod tests {
         if !added {
             return Err("model lists no account the founder added".to_owned());
         }
-        let routed = founding::route_connected(&node).await?;
-        if routed != ["anthropic"] {
-            return Err(format!("the connected account routed {routed:?}"));
-        }
         let at = founding::Where {
             network: NETWORK,
             node: &founded.halo,

@@ -1,6 +1,6 @@
-//! The model accounts a founder's node holds and the routes its agents reach models by: an
-//! account made here from a browser sign-in or a key and sealed to that node, and the models
-//! each provider lists.
+//! The model accounts of the network's one pool: an account made here from a browser sign-in or a
+//! key and sealed to the founder's node, each provider's ready accounts, and the models each
+//! provider lists.
 
 use serde_json::{Value, json};
 use view_wire::methods::ModelTo;
@@ -61,11 +61,7 @@ pub async fn model_accounts(
     Ok((rows.into_iter().flatten().filter_map(held).collect(), next))
 }
 
-async fn add_model(
-    node: &Node<'_>,
-    (provider, name): (&str, &str),
-    made: Made,
-) -> Result<(), String> {
+async fn add_model(node: &Node<'_>, name: &str, made: Made) -> Result<(), String> {
     let kind = match made.kind {
         model::Kind::None => "none",
         model::Kind::Key => "key",
@@ -73,7 +69,6 @@ async fn add_model(
     };
     let add = json!({"add": {
         "node": hex(&made.node),
-        "provider": provider,
         "name": name,
         "base": made.base,
         "kind": kind,
@@ -107,7 +102,7 @@ pub async fn signed_in(
     let made = sign_in::finish(node.client, login, pasted, to)
         .await
         .map_err(said)?;
-    add_model(node, (&provider, &name), made).await
+    add_model(node, &name, made).await
 }
 
 pub async fn keyed(
@@ -118,7 +113,7 @@ pub async fn keyed(
 ) -> Result<(), String> {
     let to = held_by(node, owner, provider.clone(), name.clone()).await?;
     let made = sign_in::key(keyed, to).map_err(said)?;
-    add_model(node, (&provider, &name), made).await
+    add_model(node, &name, made).await
 }
 
 pub fn said(failed: Failed) -> String {
@@ -132,56 +127,29 @@ pub async fn remove_model(node: &Node<'_>, provider: &str, name: &str) -> Result
     sent(node, MODEL, remove).await
 }
 
-pub async fn route(node: &Node<'_>, provider: &str) -> Result<(), String> {
-    let services = [json!({"service": provider, "wire": "harness"})];
-    let set_route = json!({"set_route": {"provider": provider, "services": services}});
-    sent(node, HARNESS, set_route).await
-}
-
-pub async fn route_connected(node: &Node<'_>) -> Result<Vec<String>, String> {
-    let (accounts, _) = model_accounts(node, None).await?;
-    let providers = providers_of(accounts.iter().map(|account| account.provider.as_str()));
-    let routed = routes(node).await?;
-    for provider in unrouted(&providers, &routed) {
-        route(node, provider).await?;
-    }
-    Ok(providers)
-}
-
-fn providers_of<'a>(providers: impl IntoIterator<Item = &'a str>) -> Vec<String> {
-    let mut each: Vec<String> = Vec::new();
-    for provider in providers {
-        if !each.iter().any(|seen| seen == provider) {
-            each.push(provider.to_owned());
+pub async fn connected(node: &Node<'_>) -> Result<Vec<(String, u64)>, String> {
+    let mut providers: Vec<String> = Vec::new();
+    let mut after = None;
+    loop {
+        let (accounts, next) = model_accounts(node, after).await?;
+        for account in accounts {
+            if !providers.contains(&account.provider) {
+                providers.push(account.provider);
+            }
+        }
+        match next {
+            Some(next) => after = Some(next),
+            None => break,
         }
     }
-    each
-}
-
-fn unrouted<'a>(providers: &'a [String], routed: &[(String, u64)]) -> Vec<&'a str> {
-    let routed = |provider: &String| routed.iter().any(|(name, _)| name == provider);
-    (providers.iter())
-        .filter(|provider| !routed(provider))
-        .map(String::as_str)
-        .collect()
-}
-
-pub async fn routes(node: &Node<'_>) -> Result<Vec<(String, u64)>, String> {
-    let page = json!({"after": null, "limit": MODELS_PAGE});
-    let query = json!({"provider_routes": {"page": page}});
-    let reply = ask(node, HARNESS, query).await?;
-    let rows = reply
-        .pointer("/provider_routes/items")
-        .and_then(Value::as_array);
-    let routed = |row: &Value| {
-        let provider = row.get("provider")?.as_str()?.to_owned();
-        let services = row.get("services")?.as_array()?;
-        let listing = services
-            .iter()
-            .filter(|service| service.get("wire").and_then(Value::as_str) == Some("harness"));
-        Some((provider, listing.count() as u64))
-    };
-    Ok(rows.into_iter().flatten().filter_map(routed).collect())
+    let mut pool = Vec::with_capacity(providers.len());
+    for provider in providers {
+        let reply = ask(node, MODEL, json!({"ready": {"provider": provider}})).await?;
+        let ready = (reply.pointer("/ready").and_then(Value::as_u64))
+            .ok_or_else(|| format!("model's ready count for {provider} did not read"))?;
+        pool.push((provider, ready));
+    }
+    Ok(pool)
 }
 
 pub async fn models(
@@ -318,30 +286,33 @@ mod tests {
     }
 
     #[test]
-    fn a_route_counts_only_the_services_on_the_harness_wire() {
-        let items = json!([{"provider": "anthropic", "services": [{"service": "anthropic", "wire": "harness"}, {"service": "mirror", "wire": "http"}]}]);
-        let reply = json!({"provider_routes": {"items": items}});
+    fn the_pool_is_each_providers_ready_count_as_model_says_it() {
+        let rows = json!([
+            {"account": {"provider": "anthropic", "name": "work", "base": "https://api.anthropic.com", "kind": "key", "state": "ready"}},
+            {"account": {"provider": "openai", "name": "home", "base": "https://chatgpt.com", "kind": "grant", "state": {"lapsed": "signed out"}}},
+            {"account": {"provider": "anthropic", "name": "spare", "base": "https://api.anthropic.com", "kind": "key", "state": "ready"}},
+        ]);
+        let accounts = json!({"accounts": {"items": rows, "next": null}});
         let (client, host) = (
             unreached(),
-            Fake::answering(&[("harness provider_routes", reply)]),
+            Fake::answering(&[
+                ("model accounts", accounts),
+                ("model ready", json!({"ready": 1})),
+            ]),
         );
-        let routed = block_on(routes(&node(&client, &host))).unwrap();
-        assert_eq!(routed, [("anthropic".to_owned(), 1)]);
+        let pool = block_on(connected(&node(&client, &host))).unwrap();
+        assert_eq!(
+            pool,
+            [("anthropic".to_owned(), 1), ("openai".to_owned(), 1)]
+        );
     }
 
     #[test]
-    fn a_route_and_a_removal_go_to_their_programs() {
+    fn a_removal_goes_to_model() {
         let (client, host) = (unreached(), Fake::default());
-        let on = node(&client, &host);
-        block_on(route(&on, "anthropic")).unwrap();
-        block_on(remove_model(&on, "anthropic", "work")).unwrap();
-        let services = json!([{"service": "anthropic", "wire": "harness"}]);
-        let routed = json!({"set_route": {"provider": "anthropic", "services": services}});
+        block_on(remove_model(&node(&client, &host), "anthropic", "work")).unwrap();
         let removed = json!({"remove": {"provider": "anthropic", "name": "work"}});
-        assert_eq!(
-            host.sent(),
-            [(HARNESS.to_owned(), routed), (MODEL.to_owned(), removed)]
-        );
+        assert_eq!(host.sent(), [(MODEL.to_owned(), removed)]);
     }
 
     #[test]
@@ -357,17 +328,5 @@ mod tests {
         assert_eq!(listed, (12, vec![opus]));
         let asked = json!({"list_models": {"provider": "anthropic"}});
         assert_eq!(host.sent(), [(HARNESS.to_owned(), asked)]);
-    }
-}
-
-#[cfg(test)]
-mod connected {
-    #[test]
-    fn only_the_providers_of_connected_accounts_are_routed_each_once() {
-        let providers = super::providers_of(["openai", "anthropic", "openai"]);
-        assert_eq!(providers, ["openai", "anthropic"]);
-        let routed = vec![("anthropic".to_owned(), 1)];
-        assert_eq!(super::unrouted(&providers, &routed), ["openai"]);
-        assert!(super::providers_of([]).is_empty());
     }
 }
