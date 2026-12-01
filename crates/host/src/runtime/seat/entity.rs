@@ -432,7 +432,7 @@ impl Seat {
                     return;
                 }
                 ticket.progress = match result {
-                    Ok(()) => Progress::Reported,
+                    Ok(reached) => Progress::Reported(reached),
                     Err(error) => Progress::Failed(error),
                 };
                 cx.notify();

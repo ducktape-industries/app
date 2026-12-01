@@ -252,7 +252,15 @@ pub async fn start_team(
     let chief = team.first().ok_or("the team has no members")?;
     let wanted = team_files(onboarding, &team, model, at);
     configure_team(node, founder, &team, &wanted).await?;
+    open_rooms(node, &onboarding.rooms).await?;
     greet(node, founder, chief, &onboarding.room).await
+}
+
+pub async fn open_rooms(node: &Node<'_>, rooms: &[String]) -> Result<(), String> {
+    for room in rooms {
+        once(node.host.send(chat::PROGRAM, open_room(room)).await)?;
+    }
+    Ok(())
 }
 
 pub async fn configure_team(
@@ -580,6 +588,20 @@ mod tests {
             once(refused(abi::reason::UNAUTHORIZED)),
             Err("refused".to_owned())
         );
+    }
+
+    #[test]
+    fn start_opens_each_onboarding_room_and_goes_on_past_one_already_open() {
+        let exists = abi::Refusal::new(abi::reason::ALREADY_EXISTS, "the room is open".to_owned());
+        let opened = format!("{} create_channel", chat::PROGRAM);
+        let (client, host) = (unreached(), Fake::default().refusing(&opened, exists));
+        let rooms = ["qa".to_owned(), "bugs".to_owned()];
+        block_on(open_rooms(&node(&client, &host), &rooms)).unwrap();
+        let ids: Vec<Value> = (host.sent().into_iter())
+            .filter(|(program, _)| program == chat::PROGRAM)
+            .filter_map(|(_, op)| op.pointer("/create_channel/channel_id").cloned())
+            .collect();
+        assert_eq!(ids, [json!("qa"), json!("bugs")]);
     }
 
     #[test]

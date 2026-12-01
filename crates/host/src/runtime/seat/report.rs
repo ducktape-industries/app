@@ -4,12 +4,18 @@ use noded_client::Signer;
 use noded_client::wire::{ANCHOR_WINDOW, Frame, salt};
 use std::sync::Arc;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Destination {
+    Qa,
+    Duckpond,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Progress {
     Ready,
     Confirming,
     Sending,
-    Reported,
+    Reported(Destination),
     Failed(String),
 }
 
@@ -23,7 +29,8 @@ impl Progress {
             Self::Ready => "Submit ticket",
             Self::Confirming => "Send",
             Self::Sending => "Sending…",
-            Self::Reported => "Reported to #qa",
+            Self::Reported(Destination::Qa) => "Reported to #qa",
+            Self::Reported(Destination::Duckpond) => "Reported to duckpond",
             Self::Failed(_) => "Retry ticket",
         }
     }
@@ -80,7 +87,7 @@ impl Ticket {
                 Press::Previewed
             }
             Progress::Confirming | Progress::Failed(_) => Press::Send,
-            Progress::Sending | Progress::Reported => Press::Ignored,
+            Progress::Sending | Progress::Reported(_) => Press::Ignored,
         }
     }
 
@@ -128,6 +135,48 @@ async fn reported(
     }
 }
 
+const DUCKPOND: &str = "725bcad16a1005eef8efe8db1d84ec5d58d00a6b4fd38d6446e5a3d845f71fb5";
+
+fn pond_rooms(channels: &[chat::ChannelInfo]) -> Vec<(String, crosspond_contract::LinkId)> {
+    channels
+        .iter()
+        .filter(|info| !info.channel.archived)
+        .filter_map(|info| Some((info.channel.id.clone(), chat::pond_link(&info.channel.id)?)))
+        .collect()
+}
+
+async fn ponds(
+    client: &RpcClient,
+    signer: &dyn Signer,
+    network: &str,
+    channels: &[chat::ChannelInfo],
+) -> Result<Vec<(String, crosspond_contract::Link)>, String> {
+    let mut ponds = Vec::new();
+    for (room, link) in pond_rooms(channels) {
+        let asked = crosspond_contract::Query::Link { link };
+        match query(client, signer, network, crosspond_contract::PROGRAM, asked).await? {
+            crosspond_contract::Reply::Link(Some(row)) => ponds.push((room, row)),
+            crosspond_contract::Reply::Link(None) => {}
+            _ => return Err("Crosspond did not answer the link lookup.".into()),
+        }
+    }
+    Ok(ponds)
+}
+
+fn to_duckpond(link: &crosspond_contract::Link) -> bool {
+    !link.closed && abi::hex(&link.network) == DUCKPOND
+}
+
+fn destination(
+    channels: Vec<chat::ChannelInfo>,
+    ponds: Vec<(String, crosspond_contract::Link)>,
+) -> Result<(String, Destination), String> {
+    match ponds.into_iter().find(|(_, link)| to_duckpond(link)) {
+        Some((pond, _)) => Ok((pond, Destination::Duckpond)),
+        None => Ok((qa_channel(channels)?, Destination::Qa)),
+    }
+}
+
 fn qa_channel(channels: impl IntoIterator<Item = chat::ChannelInfo>) -> Result<String, String> {
     let mut matches = channels
         .into_iter()
@@ -148,10 +197,7 @@ pub(super) async fn send(
     network: String,
     id: String,
     blocks: Vec<conversations::Block>,
-) -> Result<(), String> {
-    if reported(&client, &*signer, &network, &id).await? {
-        return Ok(());
-    }
+) -> Result<Destination, String> {
     let mut cursor = None;
     let mut channels = Vec::new();
     loop {
@@ -177,7 +223,11 @@ pub(super) async fn send(
             None => break,
         }
     }
-    let channel_id = qa_channel(channels)?;
+    let ponds = ponds(&client, &*signer, &network, &channels).await?;
+    let (channel_id, reached) = destination(channels, ponds)?;
+    if reported(&client, &*signer, &network, &id).await? {
+        return Ok(reached);
+    }
     let status = client.status().await.map_err(|error| error.to_string())?;
     let mut heads = client
         .heads_kept(Some(status.block_time_ms))
@@ -207,7 +257,7 @@ pub(super) async fn send(
         Err(error) => Some(error.to_string()),
     };
     if reported(&client, &*signer, &network, &id).await? {
-        return Ok(());
+        return Ok(reached);
     }
     if let Some(error) = failure {
         return Err(error);
@@ -215,7 +265,7 @@ pub(super) async fn send(
     while let Some(head) = heads.next().await {
         let head = head.map_err(|error| error.to_string())?;
         if reported(&client, &*signer, &network, &id).await? {
-            return Ok(());
+            return Ok(reached);
         }
         if head.height > status.height.saturating_add(ANCHOR_WINDOW) {
             return Err("The ticket was not confirmed before its transaction expired.".into());
@@ -244,6 +294,49 @@ mod tests {
             },
             meta: Default::default(),
         }
+    }
+
+    fn link(network: abi::NetworkId, closed: bool) -> crosspond_contract::Link {
+        crosspond_contract::Link {
+            network,
+            peer: Some(1),
+            name: "duckpond".into(),
+            epoch_length: 64,
+            trusted: 0,
+            header: None,
+            next_in: 0,
+            next_out: 0,
+            refused: None,
+            closed,
+            validators: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_ticket_goes_to_the_open_link_to_duckpond_and_else_to_qa() {
+        let duckpond: abi::NetworkId = (0..32)
+            .map(|at| u8::from_str_radix(&DUCKPOND[at * 2..at * 2 + 2], 16).unwrap())
+            .collect::<Vec<u8>>()
+            .try_into()
+            .unwrap();
+        let pond = chat::pond_channel_id(3);
+        let rooms = || {
+            vec![
+                channel(&pond, "pond/duckpond", false),
+                channel(&chat::pond_channel_id(4), "pond/elsewhere", true),
+                channel("local-qa", "qa", false),
+            ]
+        };
+        assert_eq!(pond_rooms(&rooms()), vec![(pond.clone(), 3)]);
+        let to = |network, closed| vec![(pond.clone(), link(network, closed))];
+        assert_eq!(
+            destination(rooms(), to(duckpond, false)),
+            Ok((pond.clone(), Destination::Duckpond)),
+        );
+        let qa = Ok(("local-qa".to_string(), Destination::Qa));
+        assert_eq!(destination(rooms(), to(duckpond, true)), qa);
+        assert_eq!(destination(rooms(), to([7; 32], false)), qa);
+        assert_eq!(destination(rooms(), Vec::new()), qa);
     }
 
     #[test]
@@ -322,7 +415,7 @@ mod tests {
             Press::Send,
             "a retry resends what was confirmed"
         );
-        ticket.progress = Progress::Reported;
+        ticket.progress = Progress::Reported(Destination::Qa);
         assert_eq!(ticket.press(), Press::Ignored);
     }
 
@@ -406,6 +499,9 @@ mod tests {
                                     };
                                     abi::encode(&answer)
                                 }
+                                false if frame.body.target == crosspond_contract::PROGRAM => {
+                                    panic!("a network with no pond room reads no crosspond")
+                                }
                                 false => {
                                     let asked: chat::Query =
                                         abi::decode(&frame.body.payload).unwrap();
@@ -486,16 +582,16 @@ mod tests {
                 );
             }
             commit.send(()).unwrap();
-            reporting.await.unwrap().unwrap();
-            send(
+            assert_eq!(reporting.await.unwrap(), Ok(Destination::Qa));
+            let again = send(
                 client,
                 signer,
                 "testkit".into(),
                 "one-ticket".into(),
                 ticket_blocks(),
             )
-            .await
-            .unwrap();
+            .await;
+            assert_eq!(again, Ok(Destination::Qa));
             assert_eq!(submissions.load(Ordering::SeqCst), 1);
             serving.join().unwrap();
         }

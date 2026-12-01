@@ -151,6 +151,7 @@ impl Standin {
                     _ => None,
                 };
                 let confirming = progress == super::report::Progress::Confirming;
+                let copied = format!("{header}\n\n{diagnostics}");
                 let preview = confirming.then(|| {
                     div()
                         .flex()
@@ -194,7 +195,7 @@ impl Standin {
                     .gap_2()
                     .child(crate::a11y::words(
                         "view-report-disclosure",
-                        "Sends the app version, view error and VM diagnostics to #qa on this network.",
+                        "Sends the app version, view error and VM diagnostics to duckpond when this network links to it, or else to #qa on this network.",
                     ).in_view(program))
                     .children(preview)
                     .child({
@@ -211,7 +212,23 @@ impl Standin {
                             crate::a11y::inspected(div().id("view-report").child(button), move || {
                                 pressed(said)
                             });
-                        div().flex().gap_2().child(submit).children(cancel)
+                        let copy = Button::new("view-report-copy")
+                            .accessibility_id(crate::render::in_view(
+                                program,
+                                "view-report-copy".into(),
+                            ))
+                            .label("Copy diagnostics")
+                            .outline()
+                            .on_click(move |_, _, cx| {
+                                cx.stop_propagation();
+                                let item = gpui_kit::ClipboardItem::new_string(copied.clone());
+                                cx.write_to_clipboard(item);
+                            });
+                        let copy =
+                            crate::a11y::inspected(div().id("view-report-copy").child(copy), || {
+                                pressed("Copy diagnostics")
+                            });
+                        div().flex().gap_2().child(submit).children(cancel).child(copy)
                     })
                     .children(error.map(|error| {
                         crate::a11y::words("view-report-error", error).in_view(program)
