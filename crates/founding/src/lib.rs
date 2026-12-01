@@ -17,7 +17,7 @@ use noded_client::{Client, Signer};
 use serde_json::Value;
 
 pub use account::account;
-pub use halo::{place, vote};
+pub use halo::{hold_codes, place, vote};
 pub use models::{
     ModelAccount, came_back, connected, keyed, listed, model_accounts, models, remove_model, said,
     signed_in,

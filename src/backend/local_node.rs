@@ -418,6 +418,7 @@ mod tests {
             return Err(format!("the founder's account is named {named}"));
         }
         founding::vote(&node, account, &founded.node).await?;
+        founding::hold_codes(&node).await?;
         founding::place(&node, &founded.halo, "model", None).await?;
         let keyed = Keyed {
             wire: Wire::Anthropic,

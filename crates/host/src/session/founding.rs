@@ -21,7 +21,8 @@ pub const HARNESS: &str = "harness";
 const MODEL: &str = "model";
 const ACCOUNT_STEP: usize = 1;
 const VOTE_STEP: usize = 2;
-const MODEL_STEP: usize = 3;
+const CODES_STEP: usize = 3;
+const MODEL_STEP: usize = 4;
 const INSTALL: [(&str, &str); 3] = [
     (
         "Download ducktape",
@@ -199,6 +200,7 @@ enum Work {
     /// The founder's account made.
     Account,
     Vote,
+    Codes,
     /// model's halo code placed on the founder's node.
     Model,
 }
@@ -214,6 +216,7 @@ impl Work {
         match self {
             Work::Account => ACCOUNT_STEP,
             Work::Vote => VOTE_STEP,
+            Work::Codes => CODES_STEP,
             Work::Model => MODEL_STEP,
         }
     }
@@ -221,8 +224,9 @@ impl Work {
     fn next(self, setup: Setup) -> Option<Work> {
         match self {
             Work::Account => Some(Work::Vote),
-            Work::Vote if setup.models => Some(Work::Model),
-            Work::Vote | Work::Model => None,
+            Work::Vote => Some(Work::Codes),
+            Work::Codes if setup.models => Some(Work::Model),
+            Work::Codes | Work::Model => None,
         }
     }
 }
@@ -685,6 +689,11 @@ impl Founding {
                         "This node's vote, held by your account".to_owned(),
                         Progress::Waiting,
                     ),
+                    step(
+                        "Program code",
+                        "Held for each program a node of this network can run".to_owned(),
+                        Progress::Waiting,
+                    ),
                 ];
                 if self.state.runs(MODEL) {
                     steps.push(step(
@@ -964,6 +973,7 @@ impl Founding {
             let on = seat.node();
             match work {
                 Work::Vote => founding::vote(&on, founder, &node).await,
+                Work::Codes => founding::hold_codes(&on).await,
                 Work::Model => founding::place(&on, &halo, MODEL, None).await,
                 Work::Account => Ok(()),
             }
@@ -1637,11 +1647,13 @@ mod tests {
     }
 
     #[test]
-    fn the_set_up_makes_the_account_votes_and_places_model_and_nothing_more() {
+    fn the_set_up_makes_the_account_votes_holds_the_codes_and_places_model_and_nothing_more() {
         let walked_with = walked(Setup { models: true });
-        assert_eq!(walked_with, [Work::Account, Work::Vote, Work::Model]);
-        assert_eq!(Work::Model.step(), 3);
-        assert_eq!(walked(Setup { models: false }), [Work::Account, Work::Vote]);
+        let all = [Work::Account, Work::Vote, Work::Codes, Work::Model];
+        assert_eq!(walked_with, all);
+        assert_eq!((Work::Codes.step(), Work::Model.step()), (3, 4));
+        let without_models = [Work::Account, Work::Vote, Work::Codes];
+        assert_eq!(walked(Setup { models: false }), without_models);
     }
 
     #[test]

@@ -1,5 +1,5 @@
-//! What a founder's node is given on its network: the validator vote it holds for the founder
-//! and the halo programs placed on it.
+//! What a founder's node is given on its network: the validator vote it holds for the founder,
+//! every halo code the network approves held on it, and the halo programs placed on it.
 
 use halo_contract as halo;
 use noded_client::Error;
@@ -100,12 +100,6 @@ pub async fn place(
     if placed(node, key, program, &code).await? {
         return Ok(());
     }
-    let entry = blob::contract::Entry {
-        id: code.code,
-        kind: ::programs::CODE_KIND.to_owned(),
-        len: code.len,
-    };
-    node.host.hold(vec![entry]).await?;
     let target = bound(node, abi::role::HALO).await?;
     let valset = bound(node, abi::role::VALIDATORS).await?;
     let place = json!({"place_on": {
@@ -138,6 +132,41 @@ pub async fn place(
                 "The validators' vote passed, but halo refused to place {program} on this node."
             )),
         },
+    }
+}
+
+pub async fn hold_codes(node: &Node<'_>) -> Result<(), String> {
+    let mut held = Vec::new();
+    let mut after = None;
+    loop {
+        let asked = halo::Query::Codes {
+            after,
+            limit: Some(halo::MAX_PAGE),
+        };
+        let (codes, next) = codes_of(halo_asked(node, asked).await?)?;
+        held.extend(codes);
+        match next {
+            Some(next) => after = Some(next),
+            None => break,
+        }
+    }
+    if held.is_empty() {
+        return Ok(());
+    }
+    node.host.hold(held).await
+}
+
+fn codes_of(reply: halo::Reply) -> Result<(Vec<blob::contract::Entry>, Option<String>), String> {
+    match reply {
+        halo::Reply::Codes { codes, next, .. } => {
+            let held = codes.into_iter().map(|approved| blob::contract::Entry {
+                id: approved.code.code,
+                kind: ::programs::CODE_KIND.to_owned(),
+                len: approved.code.len,
+            });
+            Ok((held.collect(), next))
+        }
+        other => Err(format!("halo answered {other:?} for the codes it approves")),
     }
 }
 
@@ -256,6 +285,34 @@ mod tests {
         assert!(holder_of(Vec::new()).is_err_and(|why| why.starts_with("None of your nodes")));
         let two = vec![vec![7; 32], vec![8; 32]];
         assert!(holder_of(two).is_err_and(|why| why.starts_with("More than one")));
+    }
+
+    #[test]
+    fn every_approved_code_is_held_as_program_code_and_another_answer_says_what_it_was() {
+        let approved = |program: &str, byte: u8| halo::Approved {
+            program: program.to_owned(),
+            code: halo::Code {
+                code: abi::BlobId::Sha256([byte; 32]),
+                len: u64::from(byte),
+                grants: Vec::new(),
+            },
+        };
+        let page = halo::Reply::Codes {
+            height: 9,
+            codes: vec![approved("compute", 7), approved("model", 8)],
+            next: Some("model".to_owned()),
+        };
+        let (held, next) = codes_of(page).expect("a page of codes");
+        let held: Vec<_> = (held.iter())
+            .map(|entry| (entry.id, entry.kind.as_str(), entry.len))
+            .collect();
+        let kind = ::programs::CODE_KIND;
+        let seven = (abi::BlobId::Sha256([7; 32]), kind, 7);
+        let eight = (abi::BlobId::Sha256([8; 32]), kind, 8);
+        assert_eq!(held, [seven, eight]);
+        assert_eq!(next.as_deref(), Some("model"));
+        let other = codes_of(halo::Reply::Code(None));
+        assert!(other.is_err_and(|why| why.contains("Code(None)")));
     }
 
     #[test]
