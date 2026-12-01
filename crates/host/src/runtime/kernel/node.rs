@@ -1921,22 +1921,11 @@ fn blob_named(id: &str) -> Result<abi::BlobId, wire::Error> {
 /// the host. `None` is the node's word that it holds no such blob.
 pub(super) fn blob_manifest(node: Node, ask: Vec<u8>) -> Answered {
     Box::pin(async move {
-        use backend::views::{Fetch, VIEW_SECTION, program_bytes, section, unkept_bytes};
+        use backend::views::{VIEW_SECTION, section};
         use view_wire::manifest::{MANIFEST_SECTION, read_manifest};
         let id = blob_id(&ask)?;
-        let read = match node.roster().runs(&id) {
-            true => program_bytes(&node.client, &id)
-                .await
-                .map(|(bytes, _)| bytes),
-            false => unkept_bytes(&node.client, &id).await,
-        };
-        let bytes = match read {
-            Ok(bytes) => bytes,
-            Err(Fetch::NotHeld) => return Ok(methods::encode(&None::<methods::Manifested>)),
-            Err(Fetch::Unreachable(reason)) => {
-                return Err(wire::Error::new(refusal::RPC_CLIENT, reason));
-            }
-            Err(error) => return Err(host_fault(error)),
+        let Some(bytes) = read_as_a_seat_reads(&node, &id).await? else {
+            return Ok(methods::encode(&None::<methods::Manifested>));
         };
         let view = section(&bytes, VIEW_SECTION)
             // no section: the blob is a view itself, or carries none
@@ -1950,6 +1939,37 @@ pub(super) fn blob_manifest(node: Node, ask: Vec<u8>) -> Answered {
             view,
         })))
     })
+}
+
+pub(super) fn blob_section(node: Node, ask: Vec<u8>) -> Answered {
+    Box::pin(async move {
+        let asked: methods::SectionAsk = methods::decode(&ask).map_err(malformed)?;
+        let id = blob_named(&asked.id)?;
+        let Some(bytes) = read_as_a_seat_reads(&node, &id).await? else {
+            return Ok(methods::encode(&None::<methods::Sectioned>));
+        };
+        let section = backend::views::section(&bytes, &asked.name).map(<[u8]>::to_vec);
+        Ok(methods::encode(&Some(methods::Sectioned { section })))
+    })
+}
+
+async fn read_as_a_seat_reads(
+    node: &Node,
+    id: &abi::BlobId,
+) -> Result<Option<backend::views::Blob>, wire::Error> {
+    use backend::views::{Fetch, program_bytes, unkept_bytes};
+    let read = match node.roster().runs(id) {
+        true => program_bytes(&node.client, id)
+            .await
+            .map(|(bytes, _)| bytes),
+        false => unkept_bytes(&node.client, id).await,
+    };
+    match read {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(Fetch::NotHeld) => Ok(None),
+        Err(Fetch::Unreachable(reason)) => Err(wire::Error::new(refusal::RPC_CLIENT, reason)),
+        Err(error) => Err(host_fault(error)),
+    }
 }
 
 pub(super) fn blob_get(node: Node, ask: Vec<u8>) -> Answered {

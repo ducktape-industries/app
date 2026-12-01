@@ -102,8 +102,8 @@ pub mod slot;
 pub(super) use node::hold_for_test;
 pub(super) use node::{Joints, NodeTask, reconnected, spawn_host_subscription, spawn_reply};
 use node::{
-    blob_get, blob_manifest, block, blocks, changes, facts, heads, invite, link_read, link_write,
-    network, query, spawn_asked, spawn_put, spawn_submit, status, tx, txs, watch,
+    blob_get, blob_manifest, blob_section, block, blocks, changes, facts, heads, invite, link_read,
+    link_write, network, query, spawn_asked, spawn_put, spawn_submit, status, tx, txs, watch,
 };
 #[cfg(feature = "ui")]
 pub(super) use node::{
@@ -476,6 +476,9 @@ pub(super) fn answer(
         }
         (Capability::Blob, "manifest") => {
             spawn_asked(view, id, payload, blob_manifest, "host_call.blob.manifest")
+        }
+        (Capability::Blob, "section") => {
+            spawn_asked(view, id, payload, blob_section, "host_call.blob.section")
         }
         (Capability::Program, "describe") => spawn_asked(
             view,

@@ -701,6 +701,61 @@ async fn blob_manifest_answers_what_the_view_in_a_blob_declares() {
 }
 
 #[tokio::test]
+async fn blob_section_answers_the_named_section_of_a_blob() {
+    use sha2::Digest as _;
+    let program = module(&[
+        ("ducktape.view", b"a view".as_slice()),
+        ("ducktape.schema", b"the schema".as_slice()),
+    ]);
+    let mut framed = format!("program {}\0", program.len()).into_bytes();
+    framed.extend_from_slice(&program);
+    let id = format!(
+        "sha256:{}",
+        noded_client::hex::hex_encode(&sha2::Sha256::digest(&framed))
+    );
+    let ask = |name: &str| {
+        methods::encode(&methods::SectionAsk {
+            id: id.clone(),
+            name: name.into(),
+        })
+    };
+    let read = |answer: Vec<u8>| methods::decode::<Option<methods::Sectioned>>(&answer).unwrap();
+    let held = fake_node(vec![(
+        noded_client::wire::route::BLOB_GET,
+        Mode::Answer(abi::encode(&Some(framed.clone()))),
+    )]);
+    let answer = blob_section(held.node.clone(), ask("ducktape.schema"))
+        .await
+        .unwrap();
+    assert_eq!(
+        read(answer),
+        Some(methods::Sectioned {
+            section: Some(b"the schema".to_vec()),
+        })
+    );
+    let answer = blob_section(held.node.clone(), ask("ducktape.describe"))
+        .await
+        .unwrap();
+    assert_eq!(
+        read(answer),
+        Some(methods::Sectioned { section: None }),
+        "a blob with no section by that name"
+    );
+    let absent = fake_node(vec![(
+        noded_client::wire::route::BLOB_GET,
+        Mode::Answer(abi::encode(&None::<Vec<u8>>)),
+    )]);
+    let answer = blob_section(absent.node.clone(), ask("ducktape.schema"))
+        .await
+        .unwrap();
+    assert_eq!(read(answer), None, "a blob the node holds none of");
+    let refusal = blob_section(held.node.clone(), methods::encode(&"sha256:00".to_string()))
+        .await
+        .unwrap_err();
+    assert_eq!(refusal.code, refusal::MALFORMED_REQUEST);
+}
+
+#[tokio::test]
 async fn blob_manifest_keeps_only_code_the_network_runs() {
     use sha2::Digest as _;
     use std::sync::atomic::Ordering::SeqCst;

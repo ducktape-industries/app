@@ -496,6 +496,12 @@ a view (its `ducktape.view` section, or the blob itself when it is a
 view-only entry, known by its manifest section) and that view's manifest
 as the loader reads it. The bytes stay on the host.
 
+`blob.section` (`kernel/node.rs`) reads a blob the same way and answers
+one custom section of it by name (a program's `ducktape.schema`), `None`
+where the node holds no such blob and no section where the blob carries
+none by that name, so a view reads a program's interface without the rest
+of its code.
+
 `link.read` (`kernel/node.rs`) reads what an egress link names, off chain:
 `duck://<chain>/egress/<service>/<path>` on the chain in hand (its
 connection's `label#salt`, not the network's bare name), the egress
