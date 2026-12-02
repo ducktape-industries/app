@@ -5,7 +5,7 @@ use super::super::super::entities::{Founding, Progress, Session};
 use super::super::super::ink::{self, *};
 use super::super::super::theme;
 use super::super::fields::TextField;
-use super::{LauncherLayer, LauncherScreen, closing, row, step_rows};
+use super::{Footer, LauncherLayer, LauncherScreen, closing, row, step_rows};
 use crate::a11y::Control as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -60,20 +60,8 @@ impl LauncherLayer {
         let form = field(
             "endpoint-label",
             "Node address",
-            div()
-                .flex()
-                .gap(px(8.))
-                .child(div().flex_1().child(
-                    field_box(input, focused, border, 44., &ink).font_family(theme::FAMILY_MONO),
-                ))
-                .child(ink::button(
-                    "connect",
-                    "Connect",
-                    Kind::Primary,
-                    self.on_session(Session::submit),
-                    Press::busy(session.connecting),
-                    &ink,
-                ))
+            field_box(input, focused, border, 44., &ink)
+                .font_family(theme::FAMILY_MONO)
                 .into_any_element(),
             below,
             &ink,
@@ -175,12 +163,32 @@ impl LauncherLayer {
             true => "No network yet.",
             false => "A node, drawn in characters.",
         };
+        let connect = ink::button(
+            "connect",
+            match session.connecting {
+                true => "Connecting…",
+                false => "Connect",
+            },
+            Kind::Primary,
+            self.on_session(Session::submit),
+            Press::busy(session.connecting),
+            &ink,
+        );
+        let reaching = session
+            .connecting
+            .then(|| format!("Reaching {}", session.reaching));
         self.frame(
             LauncherScreen {
                 id: "connect",
-                tight: false,
                 caption: caption.into(),
-                back: None,
+                now: reaching,
+                footer: Footer {
+                    nudge: session
+                        .connecting
+                        .then(|| "Moves on by itself when the node answers.".into()),
+                    actions: vec![connect],
+                    ..Footer::default()
+                },
                 label: "Network".into(),
                 headline: "Connect to a network".into(),
                 lead: Some("Any node on it will do. The node serves the programs you use and keeps your account.".into()),

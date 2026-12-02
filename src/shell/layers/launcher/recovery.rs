@@ -5,7 +5,7 @@
 use super::super::super::entities::{Account, Progress};
 use super::super::super::ink::{self, *};
 use super::super::fields::TextField;
-use super::{LauncherLayer, LauncherScreen, buttons, row, step_rows};
+use super::{Footer, LauncherLayer, LauncherScreen, row, step_rows};
 use crate::a11y::Control as _;
 use gpui_kit::*;
 
@@ -57,28 +57,34 @@ impl LauncherLayer {
                 failed.then(|| alert("unlock-error", account.error.clone(), &ink)),
                 &ink,
             ))
-            .child(buttons([ink::button(
-                "recover-submit",
-                match account.busy {
-                    true => "Adding…",
-                    false => "Add this device",
-                },
-                Kind::Primary,
-                self.with_field(&self.fields.restore, Account::recover_with),
-                Press::busy(account.busy),
-                &ink,
-            )]))
             .children(step_rows(&adding, &ink));
+        let add = ink::button(
+            "recover-submit",
+            match account.busy {
+                true => "Adding…",
+                false => "Add this device",
+            },
+            Kind::Primary,
+            self.with_field(&self.fields.restore, Account::recover_with),
+            Press::busy(account.busy),
+            &ink,
+        );
         self.frame(
             LauncherScreen {
                 id: "recover",
-                tight: false,
                 caption: self.node_caption(cx),
-                back: Some((
-                    "recover-back",
-                    "← Back",
-                    Box::new(self.on_account(Account::recover_cancel)),
-                )),
+                now: account
+                    .busy
+                    .then(|| format!("Adding this device to {network}")),
+                footer: Footer {
+                    back: Some((
+                        "recover-back",
+                        "Back",
+                        Box::new(self.on_account(Account::recover_cancel)),
+                    )),
+                    actions: vec![add],
+                    ..Footer::default()
+                },
                 label: "Account · recovery key".into(),
                 headline: format!("Your {} recovery key", self.session.read(cx).get().network),
                 lead: Some("The 24 words you wrote down for this account. They add this device; nothing else changes.".into()),
@@ -127,43 +133,44 @@ impl LauncherLayer {
                 .gap(px(24.))
                 .children(columns),
         );
-        let done = div()
-            .flex()
-            .items_center()
-            .gap(px(16.))
-            .child(ink::button(
-                "phrase-done",
-                "I wrote them down",
-                Kind::Primary,
-                self.on_account(Account::phrase_written_down),
-                false,
-                &ink,
-            ))
-            .child(ink::note(
-                "phrase-warning",
-                "Nobody can recover them for you.",
-                ink.muted,
-            ))
-            .child(link_running(
-                "phrase-cancel",
-                "Not now",
-                self.on_account(Account::phrase_cancel),
-                false,
-                &ink,
-            ));
+        let done = ink::button(
+            "phrase-done",
+            "I wrote them down",
+            Kind::Primary,
+            self.on_account(Account::phrase_written_down),
+            false,
+            &ink,
+        );
+        let warning = ink::note(
+            "phrase-warning",
+            "Nobody can recover them for you.",
+            ink.muted,
+        );
+        let not_now = link_running(
+            "phrase-cancel",
+            "Not now",
+            self.on_account(Account::phrase_cancel),
+            true,
+            &ink,
+        );
         self.frame(
             LauncherScreen {
                 id: "recovery",
-                tight: true,
                 caption: "Twenty-four words, on paper.".into(),
-                back: None,
+                now: None,
+                footer: Footer {
+                    links: vec![not_now],
+                    nudge: Some("Next: three of them, to check.".into()),
+                    actions: vec![done],
+                    ..Footer::default()
+                },
                 label: "Recovery key".into(),
                 headline: "Write these down".into(),
                 lead: Some(format!(
                 "In order, on paper. With them a new device joins your {} account when no other is at hand — and so can anyone holding them.",
                 self.session.read(cx).get().network
             )),
-                body: vec![sheet.into_any_element(), done.into_any_element()],
+                body: vec![sheet.into_any_element(), warning.into_any_element()],
             },
             window,
             cx,
@@ -223,36 +230,33 @@ impl LauncherLayer {
                 (!account.error.is_empty())
                     .then(|| alert("unlock-error", account.error.clone(), &ink)),
             )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(16.))
-                    .mt(px(4.))
-                    .child(ink::button(
-                        "phrase-check",
-                        "Confirm",
-                        Kind::Primary,
-                        self.check_phrase(),
-                        account.busy,
-                        &ink,
-                    ))
-                    .child(link_running(
-                        "phrase-show",
-                        "See the words again",
-                        self.on_account(Account::phrase_show_again),
-                        false,
-                        &ink,
-                    )),
-            )
             .children(step_rows(&confirming, &ink));
+        let confirm = ink::button(
+            "phrase-check",
+            "Confirm",
+            Kind::Primary,
+            self.check_phrase(),
+            account.busy,
+            &ink,
+        );
+        let again = link_running(
+            "phrase-show",
+            "See the words again",
+            self.on_account(Account::phrase_show_again),
+            true,
+            &ink,
+        );
         let prompt = format!("Type words {a}, {b} and {c} from your paper.");
         self.frame(
             LauncherScreen {
                 id: "recovery-check",
-                tight: false,
                 caption: "Twenty-four words, on paper.".into(),
-                back: None,
+                now: None,
+                footer: Footer {
+                    links: vec![again],
+                    actions: vec![confirm],
+                    ..Footer::default()
+                },
                 label: "Recovery key · check".into(),
                 headline: "Now, three of them".into(),
                 lead: Some(prompt),

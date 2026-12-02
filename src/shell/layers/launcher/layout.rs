@@ -3,7 +3,7 @@
 //! The pick stays on the layer until Continue saves it (`Account::layout_chosen`).
 
 use super::super::super::ink::{self, *};
-use super::{LauncherLayer, LauncherScreen, buttons};
+use super::{Footer, LauncherLayer, LauncherScreen};
 use crate::a11y::Control as _;
 use crate::backend::Layout;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -110,34 +110,28 @@ impl LauncherLayer {
         .flex()
         .gap(px(12.))
         .children(cards);
-        let go = buttons([
-            ink::button(
-                "layout-continue",
-                "Continue",
-                Kind::Primary,
-                move |cx| go(cx),
-                false,
-                &ink,
-            ),
-            ink::note(
-                "layout-note",
-                "Change it any time in Settings, Appearance.",
-                ink.muted,
-            )
-            .into_any_element(),
-        ])
-        .items_center()
-        .gap(px(14.));
+        let go = ink::button(
+            "layout-continue",
+            "Continue",
+            Kind::Primary,
+            move |cx| go(cx),
+            false,
+            &ink,
+        );
         self.frame(
             LauncherScreen {
                 id: "layout-step",
-                tight: false,
                 caption: self.node_caption(cx),
-                back: None,
+                now: None,
+                footer: Footer {
+                    nudge: Some("Change it any time in Settings, Appearance.".into()),
+                    actions: vec![go],
+                    ..Footer::default()
+                },
                 label: "Screen layout".into(),
                 headline: "How should Ducktape sit on your screen?".into(),
                 lead: Some("This only arranges windows and the program list. Every program stays available.".into()),
-                body: vec![group.into_any_element(), go.into_any_element()],
+                body: vec![group.into_any_element()],
             },
             window,
             cx,

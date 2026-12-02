@@ -8,7 +8,7 @@ use super::super::super::entities::{
 use super::super::super::ink::{self, *};
 use super::super::super::theme;
 use super::super::fields::{NativeInput, TextField};
-use super::{LauncherLayer, LauncherScreen, buttons, closing, row, step_rows};
+use super::{Footer, LauncherLayer, LauncherScreen, buttons, progress, row, running, step_rows};
 use ducktape_host::session::{OFFERED, model_name, newest};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -156,29 +156,21 @@ impl LauncherLayer {
             [&fields.setup_endpoint, &fields.setup_code],
             |founding, [endpoint, code], cx| founding.ask(endpoint, code, cx),
         );
-        let verbs = buttons([
-            ink::button(
-                "setup-back",
-                "Back",
-                Kind::Secondary,
-                self.on_founding(Founding::back),
-                false,
-                &ink,
-            ),
-            ink::button(
-                "setup-continue",
-                "Continue",
-                Kind::Primary,
-                ask,
-                Press::busy(busy),
-                &ink,
-            ),
-        ]);
+        let go = ink::button(
+            "setup-continue",
+            match busy {
+                true => "Checking…",
+                false => "Continue",
+            },
+            Kind::Primary,
+            ask,
+            Press::busy(busy),
+            &ink,
+        );
         let body = [
             Some(self.typed_field(&fields.setup_endpoint, address, window, cx, &ink)),
             Some(self.typed_field(&fields.setup_code, code, window, cx, &ink)),
             self.founding_error(cx, &ink),
-            Some(verbs.into_any_element()),
         ]
         .into_iter()
         .flatten()
@@ -186,9 +178,13 @@ impl LauncherLayer {
         self.frame(
             LauncherScreen {
                 id: "setup",
-                tight: false,
                 caption: "A node of your own.".into(),
-                back: None,
+                now: running(&asking),
+                footer: Footer {
+                    back: Some(("setup-back", "Back", Box::new(self.on_founding(Founding::back)))),
+                    actions: vec![go],
+                    ..Footer::default()
+                },
                 label: "Node".into(),
                 headline: "Set up a new node".into(),
                 lead: Some("Run ducktape run on the computer that will host your network. It prints a setup code and the address it answers at.".into()),
@@ -283,24 +279,14 @@ impl LauncherLayer {
             [&fields.network_name, &fields.halo_other],
             |founding, [network, other], cx| founding.name(network, other, cx),
         );
-        let verbs = buttons([
-            ink::button(
-                "found-back",
-                "Back",
-                Kind::Secondary,
-                self.on_founding(Founding::back),
-                false,
-                &ink,
-            ),
-            ink::button(
-                "found-next",
-                "Next",
-                Kind::Primary,
-                found,
-                Press::busy(state.busy),
-                &ink,
-            ),
-        ]);
+        let go = ink::button(
+            "found-next",
+            "Next",
+            Kind::Primary,
+            found,
+            Press::busy(state.busy),
+            &ink,
+        );
         let body = [
             Some(facts.into_any_element()),
             Some(self.refusable_field(&fields.network_name, named, name_refused, window, cx, &ink)),
@@ -315,7 +301,7 @@ impl LauncherLayer {
                 .into_any_element(),
             ),
             self.founding_error(cx, &ink),
-            Some(verbs.into_any_element()),
+            (!state.found.is_empty()).then(|| progress("Founding", &state.found, &ink)),
         ]
         .into_iter()
         .flatten()
@@ -323,9 +309,19 @@ impl LauncherLayer {
         self.frame(
             LauncherScreen {
                 id: "found",
-                tight: false,
                 caption: "A node of your own.".into(),
-                back: None,
+                now: running(&state.found),
+                footer: Footer {
+                    back: Some((
+                        "found-back",
+                        "Back",
+                        Box::new(self.on_founding(Founding::back)),
+                    )),
+                    nudge: (!state.found.is_empty())
+                        .then(|| "Each step ticks as the node answers.".into()),
+                    actions: vec![go],
+                    ..Footer::default()
+                },
                 label: "Network".into(),
                 headline: "Found your network".into(),
                 lead: None,
@@ -366,18 +362,21 @@ impl LauncherLayer {
             !founding.set_up_done(),
             &ink,
         );
-        let body = rows
+        let body = std::iter::once(progress(&state.network, &state.steps, &ink))
+            .chain(rows)
             .chain(self.founding_error(cx, &ink))
-            .chain(std::iter::once(
-                buttons(retry.into_iter().chain(std::iter::once(connect))).into_any_element(),
-            ))
             .collect();
+        let waiting = !founding.set_up_done();
         self.frame(
             LauncherScreen {
                 id: "founding",
-                tight: false,
                 caption: "A node of your own.".into(),
-                back: None,
+                now: running(&state.steps),
+                footer: Footer {
+                    nudge: waiting.then(|| "Each step ticks as the node answers.".into()),
+                    actions: retry.into_iter().chain(std::iter::once(connect)).collect(),
+                    ..Footer::default()
+                },
                 label: "Setting up".into(),
                 headline: format!("Setting up {}", state.network),
                 lead: None,
@@ -564,7 +563,6 @@ impl LauncherLayer {
         }
         let leading = newest(&state.models);
         let this = cx.weak_entity();
-        let others = self.others;
         let group = |provider: &str| {
             let label = OFFERED.iter().find(|(id, _)| *id == provider);
             let label = label.map_or(provider.to_owned(), |(_, name)| (*name).to_owned());
@@ -572,6 +570,7 @@ impl LauncherLayer {
                 (0..state.models.len()).filter(|nth| state.models[*nth].provider == provider);
             let (first, rest): (Vec<usize>, Vec<usize>) =
                 theirs.partition(|nth| leading.contains(nth));
+            let others = self.others.contains(provider);
             let shown = first.iter().chain(rest.iter().filter(|_| others));
             let chip = |nth: usize| {
                 let model = &state.models[nth];
@@ -592,9 +591,12 @@ impl LauncherLayer {
             };
             let models: Vec<AnyElement> = shown.map(|&nth| chip(nth)).collect();
             let this = this.clone();
+            let expanding = provider.to_owned();
             let flip = move |cx: &mut App| {
                 let _ = this.update(cx, |this, cx| {
-                    this.others = !this.others;
+                    if !this.others.remove(&expanding) {
+                        this.others.insert(expanding.clone());
+                    }
                     cx.notify();
                 });
             };
@@ -654,34 +656,30 @@ impl LauncherLayer {
             card(NodeAt::Here, "This computer", "Ducktape downloads the node and starts it in the background. Nothing to type."),
             card(NodeAt::Elsewhere, "Another computer", "A node you started with ducktape run. Enter the address and setup code it printed."),
         ]);
-        let verbs = buttons([
-            ink::button(
-                "place-back",
-                "Back",
-                Kind::Secondary,
-                self.on_founding(Founding::back),
-                false,
-                &ink,
-            ),
-            ink::button(
-                "place-continue",
-                "Continue",
-                Kind::Primary,
-                self.on_founding(Founding::place),
-                false,
-                &ink,
-            ),
-        ]);
+        let go = ink::button(
+            "place-continue",
+            "Continue",
+            Kind::Primary,
+            self.on_founding(Founding::place),
+            false,
+            &ink,
+        );
+        let here = state.place == NodeAt::Here;
         self.frame(
             LauncherScreen {
                 id: "place",
-                tight: false,
                 caption: "A node of your own.".into(),
-                back: None,
+                now: None,
+                footer: Footer {
+                    back: Some(("place-back", "Back", Box::new(self.on_founding(Founding::back)))),
+                    nudge: here.then(|| "Next: download and start the node here.".into()),
+                    actions: vec![go],
+                    ..Footer::default()
+                },
                 label: "Node".into(),
                 headline: "Where will your network run?".into(),
                 lead: Some("On a node: a small program that keeps your network and keeps running when the app is closed.".into()),
-                body: vec![cards.into_any_element(), verbs.into_any_element()],
+                body: vec![cards.into_any_element()],
             },
             window,
             cx,
@@ -717,32 +715,31 @@ impl LauncherLayer {
                 &ink,
             ),
         });
-        let back = ink::button(
-            "installing-back",
-            "Back",
-            Kind::Secondary,
-            self.on_founding(Founding::back),
-            false,
-            &ink,
-        );
         let same_node = note(
             SharedString::from("installing-same-node"),
             "A terminal reaches this node with ducktape --workspace ~/.ducktape/local service stop, or service uninstall.",
             ink.muted,
         );
-        let body = step_rows(&state.install, &ink)
+        let body = std::iter::once(progress("Node", &state.install, &ink))
+            .chain(step_rows(&state.install, &ink))
             .chain(self.founding_error(cx, &ink))
-            .chain([
-                same_node.into_any_element(),
-                buttons(std::iter::once(back).chain(again)).into_any_element(),
-            ])
+            .chain([same_node.into_any_element()])
             .collect();
         self.frame(
             LauncherScreen {
                 id: "installing",
-                tight: false,
                 caption: "A node of your own.".into(),
-                back: None,
+                now: running(&state.install),
+                footer: Footer {
+                    back: Some((
+                        "installing-back",
+                        "Back",
+                        Box::new(self.on_founding(Founding::back)),
+                    )),
+                    nudge: (!failed).then(|| "Founding opens by itself.".into()),
+                    actions: again.into_iter().collect(),
+                    ..Footer::default()
+                },
                 label: "Node".into(),
                 headline: "Starting your node".into(),
                 lead: Some("On this computer, in the background. Founding opens by itself when it answers.".into()),
@@ -838,7 +835,7 @@ impl LauncherLayer {
         let back = (!state.busy).then(|| -> super::Back {
             (
                 "start-back",
-                "← Models",
+                "Models",
                 Box::new(self.on_founding(Founding::back)),
             )
         });
@@ -856,24 +853,29 @@ impl LauncherLayer {
         });
         let onboarded = matches!(state.onboarding, Some(Ok(_)));
         let unready = state.model.is_none() || !onboarded;
-        body.push(
-            buttons([ink::button(
-                "start-begin",
-                "Start",
-                Kind::Primary,
-                begin,
-                Press::busy(state.busy || unready),
-                &ink,
-            )])
-            .into_any_element(),
+        let start = ink::button(
+            "start-begin",
+            match state.busy {
+                true => "Starting…",
+                false => "Start",
+            },
+            Kind::Primary,
+            begin,
+            Press::busy(state.busy || unready),
+            &ink,
         );
+        body.extend((!state.team.is_empty()).then(|| progress("Team", &state.team, &ink)));
         body.extend(step_rows(&state.team, &ink));
         self.frame(
             LauncherScreen {
                 id: "start",
-                tight: false,
                 caption: "A node of your own.".into(),
-                back,
+                now: running(&state.team),
+                footer: Footer {
+                    back,
+                    actions: vec![start],
+                    ..Footer::default()
+                },
                 label: "Team".into(),
                 headline: "Meet your team".into(),
                 lead: Some(words),
@@ -895,17 +897,19 @@ impl LauncherLayer {
         let ready = founding.set_up_done();
         let failed = (state.steps.iter()).any(|step| step.progress == Progress::Failed);
         let retry = failed.then(|| {
-            buttons([ink::button(
+            ink::button(
                 "models-retry",
                 "Try again",
                 Kind::Secondary,
                 self.on_founding(Founding::retry),
                 false,
                 &ink,
-            )])
-            .into_any_element()
+            )
         });
-        let setting_up = (!ready).then(|| step_rows(&state.steps, &ink));
+        let setting_up = (!ready).then(|| {
+            std::iter::once(progress(&state.network, &state.steps, &ink))
+                .chain(step_rows(&state.steps, &ink))
+        });
         let more = state.more.is_some().then(|| {
             ink::link_running(
                 "models-more",
@@ -951,15 +955,20 @@ impl LauncherLayer {
                 &ink,
             ),
         };
-        let done = closing([go], &ink);
         let body = (setting_up.into_iter().flatten())
-            .chain(retry)
             .chain(self.providers(state, to_team, cx, &ink))
             .chain(more)
             .chain(add)
             .chain(self.founding_error(cx, &ink))
-            .chain(std::iter::once(done.into_any_element()))
             .collect();
+        let nudge = match (to_team, ready) {
+            (false, _) => None,
+            (true, false) => Some(format!(
+                "Sign-in opens once {} holds model accounts.",
+                state.network
+            )),
+            (true, true) => Some("Next: meet your team.".to_owned()),
+        };
         let (headline, words) = match to_team {
             true => (
                 "Connect your models",
@@ -973,10 +982,14 @@ impl LauncherLayer {
         self.frame(
             LauncherScreen {
                 id: "models",
-                tight: true,
                 caption: "The models this network reaches, and the sign-ins it reaches them with."
                     .into(),
-                back: None,
+                now: (!ready).then(|| running(&state.steps)).flatten(),
+                footer: Footer {
+                    nudge,
+                    actions: retry.into_iter().chain(std::iter::once(go)).collect(),
+                    ..Footer::default()
+                },
                 label: "Models".into(),
                 headline: headline.into(),
                 lead: Some(words.into()),

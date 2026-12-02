@@ -5,7 +5,7 @@
 use super::super::super::entities::{Account, Progress};
 use super::super::super::ink::{self, *};
 use super::super::fields::TextField;
-use super::{LauncherLayer, LauncherScreen, buttons, closing, row, step_rows};
+use super::{Footer, LauncherLayer, LauncherScreen, closing, row, step_rows};
 use crate::a11y::Control as _;
 use gpui_kit::*;
 
@@ -68,42 +68,34 @@ impl LauncherLayer {
                 Some(below),
                 &ink,
             ))
-            .child(
-                buttons(
-                    [
-                        Some(ink::button(
-                            "create-account",
-                            match busy {
-                                true => "Creating…",
-                                false => "Create account",
-                            },
-                            Kind::Primary,
-                            self.with_field(&self.fields.name, Account::create_submit),
-                            Press::busy(busy),
-                            &ink,
-                        )),
-                        Some(ink::button(
-                            "passkey-create",
-                            "Create with a passkey",
-                            Kind::Secondary,
-                            self.with_field(&self.fields.name, Account::passkey_create),
-                            busy,
-                            &ink,
-                        )),
-                        Some(link_running(
-                            "create-account-later",
-                            "Not now",
-                            self.on_account(Account::create_later),
-                            true,
-                            &ink,
-                        )),
-                    ]
-                    .into_iter()
-                    .flatten(),
-                )
-                .items_center(),
-            )
             .children(step_rows(&creating, &ink));
+        let create = ink::button(
+            "create-account",
+            match busy {
+                true => "Creating…",
+                false => "Create account",
+            },
+            Kind::Primary,
+            self.with_field(&self.fields.name, Account::create_submit),
+            Press::busy(busy),
+            &ink,
+        );
+        let passkey = ink::button(
+            "passkey-create",
+            "Create with a passkey",
+            Kind::Secondary,
+            self.with_field(&self.fields.name, Account::passkey_create),
+            busy,
+            &ink,
+        );
+        let later = link_running(
+            "create-account-later",
+            "Not now",
+            self.on_account(Account::create_later),
+            true,
+            &ink,
+        );
+        let now = busy.then(|| format!("Creating {typed}"));
         let join = closing(
             [
                 Some(
@@ -158,9 +150,13 @@ impl LauncherLayer {
         self.frame(
             LauncherScreen {
                 id: "account-step",
-                tight: false,
                 caption: self.node_caption(cx),
-                back: None,
+                now,
+                footer: Footer {
+                    links: vec![later],
+                    actions: vec![passkey, create],
+                    ..Footer::default()
+                },
                 label: "Account".into(),
                 headline: "What should people call you?".into(),
                 lead: Some(format!(
@@ -179,16 +175,6 @@ impl LauncherLayer {
             ducktape_host::theme::chosen(cx),
             self.prefs.read(cx).get().dark(),
         );
-        let links = closing(
-            [link_running(
-                "passkey-cancel",
-                "Cancel",
-                self.on_account(Account::passkey_cancel),
-                false,
-                &ink,
-            )],
-            &ink,
-        );
         let passkey = [row(
             "Your passkey, in the browser",
             "This screen moves on when the browser answers",
@@ -197,18 +183,24 @@ impl LauncherLayer {
         self.frame(
             LauncherScreen {
                 id: "passkey-waiting",
-                tight: false,
                 caption: self.node_caption(cx),
-                back: None,
+                now: Some("Passkey, in your browser".into()),
+                footer: Footer {
+                    back: Some((
+                        "passkey-cancel",
+                        "Cancel",
+                        Box::new(self.on_account(Account::passkey_cancel)),
+                    )),
+                    nudge: Some("Closed the browser? Cancel, then choose the passkey again.".into()),
+                    ..Footer::default()
+                },
                 label: "Account · passkey".into(),
                 headline: "Continue in your browser".into(),
                 lead: Some(
                     "Your browser asks for your passkey twice. If it is on your phone, choose the phone in that window."
                         .into(),
                 ),
-                body: step_rows(&passkey, &ink)
-                    .chain(std::iter::once(links.into_any_element()))
-                    .collect(),
+                body: step_rows(&passkey, &ink).collect(),
             },
             window,
             cx,
@@ -295,13 +287,17 @@ impl LauncherLayer {
         self.frame(
             LauncherScreen {
                 id: "link-waiting",
-                tight: false,
                 caption: self.node_caption(cx),
-                back: Some((
-                    "link-back",
-                    "← Back",
-                    Box::new(self.on_account(Account::link_cancel)),
-                )),
+                now: Some("Waiting for approval".into()),
+                footer: Footer {
+                    back: Some((
+                        "link-back",
+                        "Back",
+                        Box::new(self.on_account(Account::link_cancel)),
+                    )),
+                    nudge: Some("Moves on by itself once approved.".into()),
+                    ..Footer::default()
+                },
                 label: "Account · another device".into(),
                 headline: "Approve this device".into(),
                 lead: None,

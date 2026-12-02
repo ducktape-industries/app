@@ -4,7 +4,7 @@
 use super::super::super::entities::{Account, Progress, Screen, Session};
 use super::super::super::ink::{self, *};
 use super::super::fields::TextField;
-use super::{LauncherLayer, LauncherScreen, buttons, closing, row, step_rows};
+use super::{Footer, LauncherLayer, LauncherScreen, progress, row, step_rows};
 use crate::a11y::Named as _;
 use ducktape_host::backend::KeySeat;
 use gpui_kit::*;
@@ -115,15 +115,14 @@ impl LauncherLayer {
             (false, false) => no_key_seated.then_some("Unlock"),
         }
         .map(|text| {
-            buttons([ink::button(
+            ink::button(
                 "unlock",
                 text,
                 Kind::Primary,
                 self.with_field(&self.fields.password, crate::shell::sign_in::unlock),
                 busy,
                 &ink,
-            )])
-            .into_any_element()
+            )
         });
         let loose_error =
             (failed && !password_kept).then(|| alert("unlock-error", account.error.clone(), &ink));
@@ -134,32 +133,40 @@ impl LauncherLayer {
             .children(other_chain)
             .children(password)
             .children(loose_error)
-            .children(primary)
+            .children(opening.then(|| progress("Signing in", &opening_steps, &ink)))
             .children(step_rows(&opening_steps, &ink));
-        let links = closing(
-            [link_running(
-                "browse",
-                "Read without a key",
-                self.on_account(Account::browse_without_key),
-                false,
-                &ink,
-            )],
+        let browse = link_running(
+            "browse",
+            "Read without a key",
+            self.on_account(Account::browse_without_key),
+            true,
             &ink,
         );
+        let now = match (opening, awaiting) {
+            (false, _) => None,
+            (true, false) => Some("Waiting for the system".to_owned()),
+            (true, true) => Some(format!("Your account on {network}")),
+        };
         self.frame(
             LauncherScreen {
                 id: "sign-in",
-                tight: false,
                 caption: self.node_caption(cx),
-                back: Some((
-                    "disconnect",
-                    "Other networks",
-                    Box::new(self.on_session(Session::disconnect)),
-                )),
+                now,
+                footer: Footer {
+                    back: Some((
+                        "disconnect",
+                        "Other networks",
+                        Box::new(self.on_session(Session::disconnect)),
+                    )),
+                    links: vec![browse],
+                    nudge: (opening && primary.is_none())
+                        .then(|| "This screen moves on by itself.".into()),
+                    actions: primary.into_iter().collect(),
+                },
                 label,
                 headline,
                 lead: lead.map(str::to_owned),
-                body: vec![form.into_any_element(), links.into_any_element()],
+                body: vec![form.into_any_element()],
             },
             window,
             cx,

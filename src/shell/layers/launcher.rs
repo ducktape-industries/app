@@ -43,7 +43,7 @@ pub(in crate::shell) const LAUNCHER_SIZE: (f32, f32) = (960., 640.);
 
 const COLUMN_MIN: f32 = 440.;
 
-const FIGURE_W: f32 = 380.;
+const FIGURE_W: f32 = 300.;
 
 const _: () = assert!(LAUNCHER_SIZE.0 >= FIGURE_W + COLUMN_MIN);
 
@@ -95,20 +95,34 @@ fn flow(screen: Screen, founding: bool, signed_in_before: bool) -> Option<(Path,
     }
 }
 
-fn rail(path: Path, at: usize, ink: &Ink) -> Stateful<Div> {
+fn step_tag(path: Path, at: usize) -> String {
+    let steps = path.steps();
+    format!("{} · {} of {}", steps[at], at + 1, steps.len())
+}
+
+fn rail(path: Path, at: usize, now: Option<String>, ink: &Ink) -> Stateful<Div> {
+    let now = &now;
     let steps = path.steps().iter().enumerate().map(|(nth, name)| {
         let (mark, color, weight) = match nth.cmp(&at) {
             std::cmp::Ordering::Less => ("✓", ink.ink, 400),
             std::cmp::Ordering::Equal => ("●", ink.ink, 600),
             std::cmp::Ordering::Greater => ("○", ink.muted, 400),
         };
+        let here = now.clone().filter(|_| nth == at);
         div()
             .id(SharedString::from(format!("flow/{nth}")))
             .flex()
-            .items_baseline()
-            .gap(px(12.))
-            .child(sans(500, 13.).text_color(color).child(mark))
-            .child(sans(weight, 15.).text_color(color).child(*name))
+            .flex_col()
+            .gap(px(2.))
+            .child(
+                div()
+                    .flex()
+                    .items_baseline()
+                    .gap(px(12.))
+                    .child(sans(500, 13.).text_color(color).child(mark))
+                    .child(sans(weight, 15.).text_color(color).child(*name)),
+            )
+            .children(here.map(|now| sans(400, 13.).pl(px(25.)).text_color(ink.muted).child(now)))
     });
     div()
         .id("flow")
@@ -125,6 +139,38 @@ fn row(title: impl Into<String>, caption: impl Into<String>, progress: Progress)
         caption: caption.into(),
         progress,
     }
+}
+
+fn progress(label: &str, steps: &[Step], ink: &Ink) -> AnyElement {
+    let done = steps
+        .iter()
+        .filter(|step| matches!(step.progress, Progress::Done))
+        .count();
+    let filled = match steps.len() {
+        0 => 0.,
+        all => done as f32 / all as f32,
+    };
+    div()
+        .id("progress")
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .child(sans(500, 13.).child(format!("{label} · {done} of {}", steps.len())))
+        .child(
+            div()
+                .h(px(4.))
+                .w_full()
+                .bg(ink.line)
+                .child(div().h_full().w(relative(filled)).bg(ink.ink)),
+        )
+        .into_any_element()
+}
+
+fn running(steps: &[Step]) -> Option<String> {
+    let now = steps
+        .iter()
+        .find(|step| matches!(step.progress, Progress::Running));
+    now.map(|step| step.title.clone())
 }
 
 fn step_rows<'a>(steps: &'a [Step], ink: &'a Ink) -> impl Iterator<Item = AnyElement> + 'a {
@@ -160,11 +206,60 @@ fn step_rows<'a>(steps: &'a [Step], ink: &'a Ink) -> impl Iterator<Item = AnyEle
     })
 }
 
+#[derive(Default)]
+struct Footer {
+    back: Option<Back>,
+    links: Vec<AnyElement>,
+    nudge: Option<String>,
+    actions: Vec<AnyElement>,
+}
+
+impl Footer {
+    fn draw(self, ink: &Ink) -> Option<Div> {
+        let Footer {
+            back,
+            links,
+            nudge,
+            actions,
+        } = self;
+        let empty = back.is_none() && links.is_empty() && nudge.is_none() && actions.is_empty();
+        if empty {
+            return None;
+        }
+        let back = back.map(|(key, text, run)| {
+            button(key, format!("← {text}"), Kind::Secondary, run, false, ink)
+        });
+        let nudge = nudge.map(|nudge| sans(400, 13.).text_color(ink.muted).child(nudge));
+        Some(
+            div()
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .gap(px(16.))
+                .px(px(40.))
+                .py(px(16.))
+                .border_t_1()
+                .border_color(ink.line)
+                .children(back)
+                .child(div().flex().items_center().gap(px(20.)).children(links))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .justify_end()
+                        .children(nudge),
+                )
+                .child(div().flex().items_center().gap(px(12.)).children(actions)),
+        )
+    }
+}
+
 struct LauncherScreen {
     id: &'static str,
-    tight: bool,
     caption: String,
-    back: Option<Back>,
+    now: Option<String>,
+    footer: Footer,
     label: String,
     headline: String,
     lead: Option<String>,
@@ -220,7 +315,7 @@ pub(in crate::shell) struct LauncherLayer {
     shown: Screen,
     layout: crate::backend::Layout,
     layout_stop: FocusHandle,
-    others: bool,
+    others: std::collections::BTreeSet<String>,
     _subscriptions: [Subscription; 3],
 }
 
@@ -389,7 +484,7 @@ impl LauncherLayer {
             shown,
             layout: Default::default(),
             layout_stop: cx.focus_handle().tab_stop(true),
-            others: false,
+            others: Default::default(),
             _subscriptions: subscriptions,
         };
         this.phrase = this.phrase_words(cx);
@@ -491,9 +586,9 @@ impl LauncherLayer {
     fn frame(&self, screen: LauncherScreen, window: &mut Window, cx: &App) -> AnyElement {
         let LauncherScreen {
             id,
-            tight,
             caption,
-            back,
+            now,
+            footer,
             label,
             headline,
             lead,
@@ -508,8 +603,9 @@ impl LauncherLayer {
             *self.screen.read(cx).get(),
             self.founding_here(cx),
             signed_in_before,
-        )
-        .map(|(path, at)| rail(path, at, &ink));
+        );
+        let label = walked.map_or(label, |(path, at)| step_tag(path, at));
+        let walked = walked.map(|(path, at)| rail(path, at, now, &ink));
         let titlebar = theme::traffic_lights(window).map(|lights| {
             div()
                 .id("launcher-titlebar")
@@ -552,20 +648,17 @@ impl LauncherLayer {
             .child(tag("caption", caption, &ink));
         let column = div()
             .flex_shrink_0()
-            .pt(px(if tight { 24. } else { 32. }))
+            .pt(px(28.))
             .px(px(40.))
-            .pb(px(32.))
+            .pb(px(24.))
             .flex()
             .flex_col()
-            .gap(px(if tight { 16. } else { 22. }))
-            .children(
-                back.map(|(key, text, run)| div().child(link_running(key, text, run, true, &ink))),
-            )
+            .gap(px(20.))
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(18.))
+                    .gap(px(14.))
                     .child(tag("step", label, &ink))
                     .child(h1("headline", headline, &ink))
                     .children(lead.map(|text| ink::lead("lead", text, &ink))),
@@ -575,10 +668,17 @@ impl LauncherLayer {
             .id(id)
             .flex_1()
             .min_w_0()
-            .overflow_y_scroll()
             .flex()
             .flex_col()
-            .child(column);
+            .child(
+                div()
+                    .id("launcher-body")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(column),
+            )
+            .children(footer.draw(&ink));
         div()
             .id("launcher")
             .size_full()
@@ -670,7 +770,7 @@ fn closing(children: impl IntoIterator<Item = AnyElement>, ink: &Ink) -> Div {
 
 #[cfg(test)]
 mod flow_tests {
-    use super::{Path, Screen, flow};
+    use super::{Path, Screen, flow, step_tag};
 
     #[test]
     fn each_screen_names_its_step_on_the_path_it_is_walked_on() {
@@ -690,6 +790,13 @@ mod flow_tests {
         assert_eq!(flow(Screen::Layout, true, false), Some((Path::Founding, 4)));
         assert_eq!(flow(Screen::Layout, false, false), Some((Path::Joining, 3)));
         assert_eq!(flow(Screen::Desk, true, false), None);
+    }
+
+    #[test]
+    fn the_step_tag_names_the_step_and_where_it_falls_on_its_path() {
+        assert_eq!(step_tag(Path::Founding, 2), "Models · 3 of 5");
+        assert_eq!(step_tag(Path::Joining, 0), "Network · 1 of 4");
+        assert_eq!(step_tag(Path::Founding, 4), "Screen layout · 5 of 5");
     }
 
     #[test]
