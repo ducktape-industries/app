@@ -1025,6 +1025,7 @@ mod tests {
             chain: CHAIN.into(),
             attention: false,
             answers: Vec::new(),
+            opens_on_device: false,
         }
     }
 
@@ -1278,6 +1279,7 @@ mod tests {
             chain: CHAIN.into(),
             attention: false,
             answers: Vec::new(),
+            opens_on_device: false,
         };
         assert!(push.post(
             &notice,
@@ -1375,6 +1377,7 @@ mod tests {
             chain: CHAIN.into(),
             attention: false,
             answers: Vec::new(),
+            opens_on_device: false,
         }
     }
 

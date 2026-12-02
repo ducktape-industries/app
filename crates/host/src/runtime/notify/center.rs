@@ -38,6 +38,7 @@ pub struct Notice {
     pub end_link: String,
     pub attention: bool,
     pub answers: Vec<NoticeAnswer>,
+    pub opens_on_device: bool,
     /// The chain id (`<network>#<salt>`) whose centre let it through: two
     /// listed networks' programs may raise one tag, and each stands.
     pub chain: String,
@@ -88,11 +89,13 @@ pub struct Entry {
     pub item_title: String,
 }
 
-/// The item a notice is about and that item's title (`notify.about`); empty for a `notify.post`.
+/// The item a notice is about and that item's title (`notify.about`), and whether its words open
+/// on the device (`notify.sealed`); empty for a `notify.post`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct About {
     pub item: String,
     pub title: String,
+    pub opens_on_device: bool,
 }
 
 fn ringing_until(post: &Notification) -> u64 {
@@ -122,7 +125,7 @@ fn named(network: &str) -> &str {
     network.rsplit_once('#').map_or(network, |(label, _)| label)
 }
 
-fn headline(title: &str, network: &str) -> String {
+pub(super) fn headline(title: &str, network: &str) -> String {
     match (title.is_empty(), named(network)) {
         (_, "") => title.to_owned(),
         (true, name) => name.to_owned(),
@@ -130,7 +133,7 @@ fn headline(title: &str, network: &str) -> String {
     }
 }
 
-fn program_title<'a>(banner: &'a str, network: &str) -> &'a str {
+pub(super) fn program_title<'a>(banner: &'a str, network: &str) -> &'a str {
     match named(network) {
         "" => banner,
         name => banner.strip_suffix(&format!(" ({name})")).unwrap_or(banner),
@@ -257,6 +260,7 @@ impl Center {
             end_link: post.end_link.clone(),
             attention: post.attention,
             answers: post.answers.clone(),
+            opens_on_device: about.opens_on_device,
             chain: self.network.clone(),
         };
         let shown = self.log(program, view, post, about, wall);

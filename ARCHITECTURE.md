@@ -1217,6 +1217,14 @@ House words, and where one word means several things.
   with no `snapshot`/`restore`; `runtime/notifier.rs`); a roster read
   starts, keeps or replaces it, a connect or leaving the network stops it,
   and a program the person blocked runs none.
+- **opens on device / store turn** — a notice marked `opens_on_device` is
+  one whose text only this device can read (a sealed post): a carried one
+  goes to its program's notifier (`notify.opening`), which words it here
+  (`notify.opened`) before the host raises it (`runtime/notify/opening.rs`),
+  and is raised as carried when no notifier answers. `store.turn` is one
+  instance's exclusive turn on a store key across every instance and
+  process of the program on the device (an OS file lock beside the store
+  file), which keeps one owner of the device's MLS state.
 - **door file / rig / walk / reveal / mask / settle / compact / offer /
   delta / nearest** — AX-door words: the `{port, token}` file; the QA
   harness launching the app; one QA scenario run; the private-mode read of

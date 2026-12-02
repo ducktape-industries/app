@@ -1,5 +1,5 @@
 //! Files written whole or not at all, and the device's kept files as one seat (`Disk`): read whole,
-//! written whole, renamed. `Native` is the file system's; a browser keeps them in its own store.
+//! written whole, renamed, and held against every other holder on the device. `Native` is the file system's; a browser keeps them in its own store.
 
 use std::path::Path;
 
@@ -7,6 +7,7 @@ pub trait Disk: Send + Sync {
     fn read(&self, path: &Path) -> std::io::Result<Option<Vec<u8>>>;
     fn write(&self, path: &Path, bytes: &[u8], private: bool) -> std::io::Result<()>;
     fn rename(&self, from: &Path, to: &Path) -> std::io::Result<()>;
+    fn hold(&self, path: &Path) -> std::io::Result<Option<Box<dyn Send>>>;
 }
 
 pub struct Native;
@@ -28,6 +29,17 @@ impl Disk for Native {
     fn rename(&self, from: &Path, to: &Path) -> std::io::Result<()> {
         folder_of(to)?;
         std::fs::rename(from, to)
+    }
+
+    fn hold(&self, path: &Path) -> std::io::Result<Option<Box<dyn Send>>> {
+        folder_of(path)?;
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(path)?;
+        file.lock()?;
+        Ok(Some(Box::new(file)))
     }
 }
 
@@ -84,6 +96,20 @@ pub fn atomic_write(path: &Path, bytes: &[u8], private: bool) -> std::io::Result
 #[cfg(all(test, not(target_family = "wasm")))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_held_path_is_held_against_every_other_open_of_it_until_its_hold_is_dropped() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a").join("kept.turn");
+        let held = Native.hold(&path).unwrap().expect("the native disk holds");
+        let other = std::fs::File::open(&path).unwrap();
+        assert!(
+            matches!(other.try_lock(), Err(std::fs::TryLockError::WouldBlock)),
+            "another open of a held path waits for it"
+        );
+        drop(held);
+        other.try_lock().expect("a dropped hold lets the path go");
+    }
 
     #[test]
     fn the_native_disk_reads_nothing_where_nothing_is_and_makes_the_folders_it_writes_into() {

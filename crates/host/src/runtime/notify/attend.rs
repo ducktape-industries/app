@@ -2,7 +2,8 @@
 //! app is open it holds one connection to the server for the network in
 //! hand, opened by an attend the seated key signs, and says on each
 //! activation whether one of its windows is in front. The server routes each
-//! notice to one place; one routed here is logged and raised ([`arrived`]),
+//! notice to one place; one routed here is logged and raised ([`raise`]),
+//! one marked to open on this device once its notifier here words it,
 //! a withdraw takes its banner down, and a read here goes up as a seen.
 //! While the server carries a chain for this desk ([`carries`]), this
 //! device's own run of the notifiers logs rows and badges only.
@@ -243,10 +244,16 @@ async fn attend(wanted: &Signing, session: &mut watch::Receiver<Option<Vec<u8>>>
     ended
 }
 
+fn arrived(chain: &str, carried: Carried) {
+    if let Some(carried) = super::opening::hand(chain, carried) {
+        raise(chain, carried);
+    }
+}
+
 /// A notice the server routed here: logged in its chain's centre, folded
 /// with this device's own run of it, and raised as a banner unless the
 /// person's word or the view in front holds it back.
-fn arrived(chain: &str, carried: Carried) {
+pub(super) fn raise(chain: &str, carried: Carried) {
     let notice = carried.notice(chain);
     let held = match center().lock().network() == chain {
         true => Some(center().clone()),

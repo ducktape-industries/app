@@ -55,6 +55,7 @@ fn hosted(floats: bool, fanned: bool, slotted: bool) -> Vec<String> {
         "voice.farewell",
     ];
     let rooms = ["voice.lend", "voice.join"];
+    let device_shared = ["store.turn", "notify.opening", "notify.opened"];
     methods::ALL
         .iter()
         .filter(|kind| floats || !floating.contains(kind))
@@ -64,6 +65,10 @@ fn hosted(floats: bool, fanned: bool, slotted: bool) -> Vec<String> {
         .filter(|kind| cfg!(feature = "call") || !voices.contains(kind))
         .filter(|kind| {
             cfg!(all(feature = "call", not(feature = "browser"))) || !rooms.contains(kind)
+        })
+        .filter(|kind| {
+            cfg!(all(feature = "sockets", not(feature = "browser")))
+                || !device_shared.contains(kind)
         })
         .filter(|kind| !NOT_HOSTED_YET.contains(*kind))
         .filter(|kind| slotted || !kind.starts_with("slot."))

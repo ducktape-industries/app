@@ -26,6 +26,12 @@
 //! tells each the keys another one set, once the value is in the file, so
 //! a `get` it asks then reads it. An instance never hears its own, and it
 //! hears the file of the key it runs with now ([`follow`]).
+//!
+//! Each step runs under an OS lock on a file beside the program's, so
+//! another process's steps (a phone's notification extension) interleave
+//! whole. `store.turn` is one instance's turn on a key across every
+//! instance and process of the program on the device: an OS lock on a file
+//! beside the program's, held until the view drops it or ends.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -41,6 +47,7 @@ type Kept = BTreeMap<String, Vec<u8>>;
 enum Ask {
     File(Request),
     Changes,
+    Turn(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -68,6 +75,13 @@ impl Ask {
             (Capability::Store, "list") => methods::decode(payload)
                 .map_err(malformed)
                 .map(Request::List),
+            (Capability::Store, "turn") => {
+                return Some(
+                    methods::decode(payload)
+                        .map_err(malformed)
+                        .and_then(|asked: String| key(&asked).map(|()| Self::Turn(asked))),
+                );
+            }
             (Capability::Store, "changes") => {
                 return Some(match payload.is_empty() {
                     true => Ok(Self::Changes),
@@ -104,6 +118,7 @@ pub(super) fn answer(
     match (asked, file(view, props)) {
         (Err(refused), _) | (Ok(_), Err(refused)) => view.reply(id, Err(refused)),
         (Ok(Ask::Changes), Ok(file)) => listen(view, id, file),
+        (Ok(Ask::Turn(asked)), Ok(file)) => turn(view, id, file, asked),
         (Ok(Ask::File(request)), Ok(file)) => ask(view, id, file, request),
     }
     true
@@ -129,12 +144,69 @@ fn applied(mut kept: Kept, request: &Request) -> (Vec<u8>, Option<Kept>) {
     }
 }
 
+fn step(file: &File, request: &Request) -> Answer {
+    let _held = hold(&beside(&file.path, "lock"))?;
+    moved(file)?;
+    adopt(file)?;
+    run(&file.path, request)
+}
+
 fn run(path: &Path, request: &Request) -> Answer {
     let (answer, changed) = applied(load(path)?, request);
     if let Some(kept) = changed {
         write(path, &methods::encode(&kept))?;
     }
     Ok(answer)
+}
+
+fn beside(path: &Path, suffix: &str) -> PathBuf {
+    let mut named = path.as_os_str().to_owned();
+    named.push(".");
+    named.push(suffix);
+    PathBuf::from(named)
+}
+
+fn hold(path: &Path) -> Result<Option<Box<dyn Send>>, wire::Error> {
+    crate::contract::os()
+        .disk()
+        .hold(path)
+        .map_err(|error| refusal(methods::refusal::HOST_FAULT, error))
+}
+
+fn turn(view: &mut View, id: u64, file: File, asked: String) {
+    let path = beside(&file.path, &format!("turn-{}", escaped(&asked)));
+    spawn_host_subscription(view, id, move |mut items| async move {
+        let (tell, held) = tokio::sync::oneshot::channel();
+        let name = path.to_string_lossy().into_owned();
+        in_order(&name, move || {
+            let _ = tell.send(hold(&path));
+        });
+        let held = match held.await {
+            Ok(Ok(Some(held))) => held,
+            Ok(Ok(None)) => {
+                let alone = "this device's store holds no turn across its instances";
+                let _ = items
+                    .send(Err(refusal(methods::refusal::UNKNOWN_REQUEST, alone)))
+                    .await;
+                return;
+            }
+            Ok(Err(refused)) => {
+                let _ = items.send(Err(refused)).await;
+                return;
+            }
+            Err(_) => {
+                let died = "the store job died";
+                let _ = items
+                    .send(Err(refusal(methods::refusal::HOST_FAULT, died)))
+                    .await;
+                return;
+            }
+        };
+        let _held = held;
+        if items.send(Ok(methods::encode(&()))).await {
+            std::future::pending::<()>().await;
+        }
+    });
 }
 
 fn adopt(file: &File) -> Result<(), wire::Error> {
@@ -283,9 +355,7 @@ fn ask(view: &mut View, id: u64, file: File, request: Request) {
     let name = file.path.to_string_lossy().into_owned();
     in_order(&name, move || {
         let _timed = crate::perf::time(crate::perf::Key::Shell, request.stage());
-        let answered = moved(&file)
-            .and_then(|()| adopt(&file))
-            .and_then(|()| run(&file.path, &request));
+        let answered = step(&file, &request);
         if let (Ok(_), Request::Set(key, _)) = (&answered, request) {
             told(&file, key, writer);
         }

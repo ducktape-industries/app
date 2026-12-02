@@ -19,6 +19,11 @@
 //! (`notify.seen`): its own rows under the tag read, its standing banner
 //! under it taken down. Another view's rows are never touched.
 //!
+//! A notice the push server carried here marked to open on this device is
+//! worded by its program's notifier here before it is raised
+//! (`notify.opening`, `notify.opened`); with none here, it is raised as it
+//! came.
+//!
 //! A notice with an `until` is never raised past it, and its banner is
 //! taken down at it by a timer of the host's ([`withdraw_at`]). A call
 //! ([`NoticeKind::Call`]) is the OS's call banner (Answer opens its row as
@@ -54,6 +59,8 @@ use super::{Intent, View};
 #[cfg(all(feature = "sockets", not(feature = "browser")))]
 pub mod attend;
 mod center;
+#[cfg(all(feature = "sockets", not(feature = "browser")))]
+mod opening;
 mod settings;
 #[cfg(test)]
 mod tests;
@@ -115,7 +122,15 @@ pub(super) fn answer(
             let center = view.center().clone();
             post(view, &center, id, payload, Posted::About)
         }
+        (Capability::Notify, "sealed") => {
+            let center = view.center().clone();
+            post(view, &center, id, payload, Posted::Sealed)
+        }
         (Capability::Notify, "seen") => seen(view, id, payload),
+        #[cfg(all(feature = "sockets", not(feature = "browser")))]
+        (Capability::Notify, "opening") => opening::opening(view, id),
+        #[cfg(all(feature = "sockets", not(feature = "browser")))]
+        (Capability::Notify, "opened") => opening::opened(view, id, payload),
         _ => return false,
     }
     true
@@ -141,6 +156,8 @@ enum Posted {
     Plain,
     /// `notify.about`.
     About,
+    /// `notify.sealed`: `notify.about` of a notice whose words open on the device.
+    Sealed,
 }
 
 /// `notify.post` into `center` (the view's, [`View::center`]): judged by
@@ -153,13 +170,16 @@ fn post(view: &mut View, center: &CenterHandle, id: u64, payload: &[u8], posted:
         Posted::Plain => {
             methods::decode::<Notification>(payload).map(|post| (post, center::About::default()))
         }
-        Posted::About => methods::decode::<methods::NoticeAbout>(payload).map(|about| {
-            let item = center::About {
-                item: about.item,
-                title: about.title,
-            };
-            (about.notice, item)
-        }),
+        Posted::About | Posted::Sealed => {
+            methods::decode::<methods::NoticeAbout>(payload).map(|about| {
+                let item = center::About {
+                    item: about.item,
+                    title: about.title,
+                    opens_on_device: matches!(posted, Posted::Sealed),
+                };
+                (about.notice, item)
+            })
+        }
     };
     let post = decoded.and_then(|(post, about)| {
         checked(post)

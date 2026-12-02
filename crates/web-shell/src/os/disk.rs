@@ -55,6 +55,10 @@ impl noded_client::fs::Disk for WebDisk {
         Ok(self.files().get(path).cloned())
     }
 
+    fn hold(&self, _path: &Path) -> std::io::Result<Option<Box<dyn Send>>> {
+        Ok(None)
+    }
+
     fn write(&self, path: &Path, bytes: &[u8], _private: bool) -> std::io::Result<()> {
         let key = key_of(path)?;
         idb::written_through(idb::DISK)

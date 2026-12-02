@@ -199,6 +199,8 @@ pub struct Carried {
     pub attention: bool,
     #[serde(default)]
     pub answers: Vec<crate::runtime::notify::NoticeAnswer>,
+    #[serde(default)]
+    pub opens_on_device: bool,
 }
 
 impl Carried {
@@ -215,6 +217,7 @@ impl Carried {
             end_link: notice.end_link.clone(),
             attention: notice.attention,
             answers: notice.answers.clone(),
+            opens_on_device: notice.opens_on_device,
         }
     }
 
@@ -235,6 +238,7 @@ impl Carried {
             chain: chain.to_owned(),
             attention: self.attention,
             answers: self.answers.clone(),
+            opens_on_device: self.opens_on_device,
         }
     }
 }
@@ -330,6 +334,7 @@ mod tests {
             chain: "testkit#0a1b2c3d".into(),
             attention: false,
             answers: Vec::new(),
+            opens_on_device: true,
         };
         let line = serde_json::to_string(&Down::Notice(Carried::of(&notice))).unwrap();
         let Down::Notice(back) = serde_json::from_str(&line).unwrap() else {
