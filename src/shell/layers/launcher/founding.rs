@@ -1,14 +1,15 @@
-//! The founding screens, ported from the fnf boards: a new node set up by the code it printed, the
-//! network founded, the set-up steps once the founder's account is made, and the models its node
-//! serves.
+//! The founding screens: a new node set up by the code it printed, the network founded, its models
+//! connected while the node sets up (or, from the desk, the models screen alone), and the team
+//! that Start makes.
 
 use super::super::super::entities::{
-    Api, Founding, FoundingState, ModelKind, NodeAt, Progress, Tab,
+    Api, Founding, FoundingState, ModelKind, ModelsNext, NodeAt, Progress,
 };
 use super::super::super::ink::{self, *};
 use super::super::super::theme;
 use super::super::fields::{NativeInput, TextField};
 use super::{LauncherLayer, LauncherScreen, buttons, closing, row, step_rows};
+use ducktape_host::session::{OFFERED, model_name, newest};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -387,9 +388,11 @@ impl LauncherLayer {
         )
     }
 
-    fn account_rows(&self, state: &FoundingState, removable: bool, ink: &Ink) -> Vec<AnyElement> {
+    fn account_rows(&self, state: &FoundingState, provider: &str, ink: &Ink) -> Vec<AnyElement> {
         let danger = ink.danger;
-        let rows = state.accounts.iter().map(|account| {
+        let theirs = state.accounts.iter();
+        let theirs = theirs.filter(|account| account.provider == provider);
+        let rows = theirs.map(|account| {
             let (provider, name) = (account.provider.clone(), account.name.clone());
             let remove = self.on_founding(move |founding, cx| {
                 founding.remove(provider.clone(), name.clone(), cx)
@@ -420,15 +423,13 @@ impl LauncherLayer {
                                 )),
                         ),
                 )
-                .when(removable, |row| {
-                    row.child(div().text_color(danger).child(ink::link_running(
-                        "model-remove",
-                        "Remove",
-                        remove,
-                        true,
-                        ink,
-                    )))
-                })
+                .child(div().text_color(danger).child(ink::link_running(
+                    "model-remove",
+                    "Remove",
+                    remove,
+                    true,
+                    ink,
+                )))
                 .into_any_element()
         });
         rows.collect()
@@ -536,44 +537,104 @@ impl LauncherLayer {
         add
     }
 
-    fn model_rows(&self, state: &FoundingState, ink: &Ink) -> Vec<AnyElement> {
-        if state.models.is_empty() {
-            let none = "No model listed yet. Sign in to a provider under Accounts.";
+    fn providers(
+        &self,
+        state: &FoundingState,
+        pick: bool,
+        cx: &Context<Self>,
+        ink: &Ink,
+    ) -> Vec<AnyElement> {
+        let mut providers: Vec<&str> = Vec::new();
+        let named = state
+            .accounts
+            .iter()
+            .map(|account| account.provider.as_str());
+        let listed = state.models.iter().map(|model| model.provider.as_str());
+        for provider in named.chain(listed) {
+            if !providers.contains(&provider) {
+                providers.push(provider);
+            }
+        }
+        if providers.is_empty() {
+            let none = match state.asking {
+                true => "Asking the providers you signed in to for their models.",
+                false => "No account yet. Each subscription you sign in to brings its models.",
+            };
             return vec![lead("models-none", none, ink).into_any_element()];
         }
-        let rows = state.models.iter().map(|model| {
-            let id = SharedString::from(format!("model/{}/{}", model.provider, model.id));
+        let leading = newest(&state.models);
+        let this = cx.weak_entity();
+        let others = self.others;
+        let group = |provider: &str| {
+            let label = OFFERED.iter().find(|(id, _)| *id == provider);
+            let label = label.map_or(provider.to_owned(), |(_, name)| (*name).to_owned());
+            let theirs =
+                (0..state.models.len()).filter(|nth| state.models[*nth].provider == provider);
+            let (first, rest): (Vec<usize>, Vec<usize>) =
+                theirs.partition(|nth| leading.contains(nth));
+            let shown = first.iter().chain(rest.iter().filter(|_| others));
+            let chip = |nth: usize| {
+                let model = &state.models[nth];
+                let id = SharedString::from(format!("model/{}/{}", model.provider, model.id));
+                let name = model_name(&state.models, nth).to_owned();
+                let kind = match state.model == Some(nth) {
+                    true => Kind::Primary,
+                    false => Kind::Secondary,
+                };
+                match pick {
+                    true => {
+                        let choose =
+                            self.on_founding(move |founding, cx| founding.pick_model(nth, cx));
+                        ink::button(id, name, kind, choose, false, ink)
+                    }
+                    false => mono(400, 13.).id(id).child(name).into_any_element(),
+                }
+            };
+            let models: Vec<AnyElement> = shown.map(|&nth| chip(nth)).collect();
+            let this = this.clone();
+            let flip = move |cx: &mut App| {
+                let _ = this.update(cx, |this, cx| {
+                    this.others = !this.others;
+                    cx.notify();
+                });
+            };
+            let toggle = (!rest.is_empty()).then(|| {
+                let text = match others {
+                    true => "Newest only".to_owned(),
+                    false => format!("Others ({})", rest.len()),
+                };
+                ink::link_running("models-others", text, flip, true, ink)
+            });
             div()
-                .id(id)
+                .id(SharedString::from(format!("models-provider/{provider}")))
                 .flex()
-                .justify_between()
-                .gap(px(12.))
-                .py(px(8.))
-                .border_b_1()
-                .border_color(ink.line)
-                .child(sans(500, 15.).text_color(ink.ink).child(model.name.clone()))
+                .flex_col()
+                .gap(px(8.))
+                .child(tag("models-provider", label, ink))
+                .children(self.account_rows(state, provider, ink))
                 .child(
-                    mono(400, 12.)
-                        .text_color(ink.muted)
-                        .child(format!("{} · {}", model.provider, model.id)),
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(8.))
+                        .children(models)
+                        .children(toggle),
                 )
                 .into_any_element()
-        });
-        rows.collect()
+        };
+        providers.into_iter().map(group).collect()
     }
 
-    fn signs(&self, state: &FoundingState, offered: usize, ink: &Ink) -> AnyElement {
+    fn signs(&self, state: &FoundingState, offered: usize, locked: bool, ink: &Ink) -> AnyElement {
+        let press = match locked {
+            true => Press::Off,
+            false => Press::busy(state.busy),
+        };
         let signs = SIGNS.iter().take(offered).map(|&(kind, text)| {
             let id = SharedString::from(format!("sign/{text}"));
             let sign = self.on_founding(move |founding, cx| founding.sign_in(kind, cx));
-            ink::button(
-                id,
-                text,
-                Kind::Secondary,
-                sign,
-                Press::busy(state.busy),
-                ink,
-            )
+            ink::button(id, text, Kind::Secondary, sign, press, ink)
         });
         buttons(signs).into_any_element()
     }
@@ -737,67 +798,50 @@ impl LauncherLayer {
             )
             .into_any_element(),
         );
-        let mut accounts = self.account_rows(state, true, &ink);
-        accounts.push(self.signs(state, 3, &ink));
-        accounts.extend(self.signing(state, window, cx, &ink));
-        accounts.push(
-            note(
-                "start-accounts-caption",
-                "Your browser opens the provider's sign-in and comes back here by itself. The token goes to your node sealed to its key; this device never keeps it. Add more later under Models.",
-                ink.muted,
-            )
-            .into_any_element(),
-        );
-        body.push(
-            field(
-                "start-accounts-label",
-                "Model accounts",
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .children(accounts)
-                    .into_any_element(),
-                None,
-                &ink,
-            )
-            .into_any_element(),
-        );
-        let models = state.models.iter().enumerate().map(|(nth, model)| {
-            let kind = match state.model == Some(nth) {
-                true => Kind::Primary,
-                false => Kind::Secondary,
-            };
-            let pick = self.on_founding(move |founding, cx| founding.pick_model(nth, cx));
-            let id = SharedString::from(format!("start-model/{}/{}", model.provider, model.id));
-            ink::button(id, model.name.clone(), kind, pick, false, &ink)
-        });
-        let unlisted = match (state.models.is_empty(), state.busy || state.asking) {
-            (false, _) => None,
-            (true, true) => Some(
-                "Asking the providers you signed in to for their models. They show here as soon as one answers.",
-            ),
-            (true, false) => Some(
-                "None of the providers you signed in to listed a model yet. Add another account, or try this one again.",
-            ),
+        let picked = state
+            .model
+            .and_then(|nth| state.models.get(nth).map(|model| (nth, model)));
+        let their_model = match picked {
+            Some((nth, model)) => {
+                let provider = OFFERED.iter().find(|(id, _)| *id == model.provider);
+                let provider = provider.map_or(model.provider.as_str(), |(_, name)| *name);
+                format!("{} · {provider}", model_name(&state.models, nth))
+            }
+            None => "None picked yet: go back to Models.".to_owned(),
         };
-        let listed = div()
-            .flex()
-            .flex_wrap()
-            .gap(px(8.))
-            .children(models)
-            .children(unlisted.map(|words| note("start-model-unlisted", words, ink.muted)));
         body.push(
             field(
                 "start-model-label",
-                "Model for the agents",
-                listed.into_any_element(),
-                Some(note("start-model-caption", "The models of the providers you signed in to, as each lists them. Change any agent's model later.", ink.muted).into_any_element()),
+                "Their model",
+                sans(400, 15.).child(their_model).into_any_element(),
+                Some(
+                    note(
+                        "start-model-caption",
+                        "Change any agent's model later.",
+                        ink.muted,
+                    )
+                    .into_any_element(),
+                ),
                 &ink,
             )
             .into_any_element(),
         );
         body.extend(self.founding_error(cx, &ink));
+        let room = match &state.onboarding {
+            Some(Ok(onboarding)) => format!(" in #{}", onboarding.room),
+            _ => String::new(),
+        };
+        let words = format!(
+            "They work with you on {}. Start makes their accounts, writes their prompts and opens their rooms; then they say hello{room}, and help opens in front.",
+            state.network
+        );
+        let back = (!state.busy).then(|| -> super::Back {
+            (
+                "start-back",
+                "← Models",
+                Box::new(self.on_founding(Founding::back)),
+            )
+        });
         let windows = self.windows.clone();
         let session = self.session.entity().clone();
         let begin = self.on_founding(move |founding, cx| {
@@ -829,10 +873,10 @@ impl LauncherLayer {
                 id: "start",
                 tight: false,
                 caption: "A node of your own.".into(),
-                back: None,
-                label: "Start".into(),
-                headline: "How to start".into(),
-                lead: None,
+                back,
+                label: "Team".into(),
+                headline: "Meet your team".into(),
+                lead: Some(words),
                 body,
             },
             window,
@@ -840,17 +884,28 @@ impl LauncherLayer {
         )
     }
 
-    pub(super) fn models(&self, window: &mut Window, cx: &App) -> AnyElement {
+    pub(super) fn models(&self, window: &mut Window, cx: &Context<Self>) -> AnyElement {
         let ink = Ink::of(
             ducktape_host::theme::chosen(cx),
             self.prefs.read(cx).get().dark(),
         );
-        let state = self.founding.read(cx).get();
-        let rows = self.account_rows(state, true, &ink).into_iter();
-        let empty = state
-            .accounts
-            .is_empty()
-            .then(|| lead("models-empty", "No model on this node yet.", &ink).into_any_element());
+        let founding = self.founding.read(cx);
+        let state = founding.get();
+        let to_team = state.models_next == ModelsNext::Team;
+        let ready = founding.set_up_done();
+        let failed = (state.steps.iter()).any(|step| step.progress == Progress::Failed);
+        let retry = failed.then(|| {
+            buttons([ink::button(
+                "models-retry",
+                "Try again",
+                Kind::Secondary,
+                self.on_founding(Founding::retry),
+                false,
+                &ink,
+            )])
+            .into_any_element()
+        });
+        let setting_up = (!ready).then(|| step_rows(&state.steps, &ink));
         let more = state.more.is_some().then(|| {
             ink::link_running(
                 "models-more",
@@ -862,38 +917,59 @@ impl LauncherLayer {
         });
         let mut add = vec![
             tag("models-add", "Add an account", &ink).into_any_element(),
-            self.signs(state, SIGNS.len(), &ink),
+            self.signs(state, SIGNS.len(), !ready, &ink),
         ];
         add.extend(self.signing(state, window, cx, &ink));
-        let done = closing(
-            [ink::button(
+        add.push(
+            note(
+                "models-sealed",
+                "Your browser opens the provider's sign-in and comes back here by itself. The token goes to your node sealed to its key; this device never keeps it.",
+                ink.muted,
+            )
+            .into_any_element(),
+        );
+        let unpicked = !ready || state.model.is_none();
+        let next = match (state.busy, unpicked) {
+            (true, _) => Press::Busy,
+            (false, off) => Press::from(off),
+        };
+        let go = match to_team {
+            true => ink::button(
+                "models-next",
+                "Next",
+                Kind::Primary,
+                self.on_founding(Founding::meet_team),
+                next,
+                &ink,
+            ),
+            false => ink::button(
                 "models-done",
                 "Done",
                 Kind::Secondary,
                 self.on_founding(Founding::leave_models),
                 false,
                 &ink,
-            )],
-            &ink,
-        );
-        let tabs = [(Tab::Models, "Models"), (Tab::Accounts, "Accounts")].map(|(tab, text)| {
-            let kind = match state.tab == tab {
-                true => Kind::Primary,
-                false => Kind::Secondary,
-            };
-            let pick = self.on_founding(move |founding, cx| founding.pick_tab(tab, cx));
-            let id = SharedString::from(format!("models-tab/{text}"));
-            ink::button(id, text, kind, pick, false, &ink)
-        });
-        let shown: Vec<AnyElement> = match state.tab {
-            Tab::Models => self.model_rows(state, &ink),
-            Tab::Accounts => rows.chain(empty).chain(more).chain(add).collect(),
+            ),
         };
-        let body = std::iter::once(buttons(tabs).into_any_element())
-            .chain(shown)
+        let done = closing([go], &ink);
+        let body = (setting_up.into_iter().flatten())
+            .chain(retry)
+            .chain(self.providers(state, to_team, cx, &ink))
+            .chain(more)
+            .chain(add)
             .chain(self.founding_error(cx, &ink))
             .chain(std::iter::once(done.into_any_element()))
             .collect();
+        let (headline, words) = match to_team {
+            true => (
+                "Connect your models",
+                "Each subscription you sign in to brings its models. Pick the one your agents start on.",
+            ),
+            false => (
+                "Models",
+                "Each subscription this network signs in with, and the models it brings.",
+            ),
+        };
         self.frame(
             LauncherScreen {
                 id: "models",
@@ -902,11 +978,8 @@ impl LauncherLayer {
                     .into(),
                 back: None,
                 label: "Models".into(),
-                headline: match state.tab {
-                    Tab::Models => "Models".into(),
-                    Tab::Accounts => "Accounts".into(),
-                },
-                lead: None,
+                headline: headline.into(),
+                lead: Some(words.into()),
                 body,
             },
             window,

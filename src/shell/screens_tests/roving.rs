@@ -194,11 +194,11 @@ fn the_layout_cards_are_one_tab_stop_whose_arrows_pick_and_enter_continues(
         &mut native,
         &[
             ("right", "shell:layout-cards/Sidebar"),
-            ("right", "shell:layout-cards/Headless"),
+            ("right", "shell:layout-cards/Separate windows"),
             ("right", "shell:layout-cards/Menu bar"),
-            ("left", "shell:layout-cards/Headless"),
+            ("left", "shell:layout-cards/Separate windows"),
             ("home", "shell:layout-cards/Menu bar"),
-            ("end", "shell:layout-cards/Headless"),
+            ("end", "shell:layout-cards/Separate windows"),
             ("left", "shell:layout-cards/Sidebar"),
         ],
     );

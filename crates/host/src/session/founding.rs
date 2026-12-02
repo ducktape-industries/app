@@ -65,7 +65,7 @@ pub struct FoundingState {
     pub asking: bool,
     pub model: Option<usize>,
     pub onboarding: Option<Result<Onboarding, String>>,
-    pub tab: Tab,
+    pub models_next: ModelsNext,
     pub place: NodeAt,
     pub install: Vec<Step>,
     pub found: Vec<Step>,
@@ -83,11 +83,12 @@ pub enum NodeAt {
     Elsewhere,
 }
 
+/// Where the models screen goes on: a new network's team, or back to the desk it was opened from.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Tab {
+pub enum ModelsNext {
     #[default]
-    Models,
-    Accounts,
+    Team,
+    Desk,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -414,6 +415,7 @@ impl Founding {
                 self.edit(|state| state.install.clear(), cx);
                 self.show(before_setup(), cx)
             }
+            Screen::Start => self.show(Screen::Models, cx),
             _ => {
                 self.code = None;
                 self.show(Screen::Connect, cx)
@@ -803,16 +805,15 @@ impl Founding {
     }
 
     pub fn finish_setting_up(&mut self, cx: &mut Context<Self>) {
-        if !self.state.runs(HARNESS) {
-            return self.account.update(cx, |account, cx| account.show_desk(cx));
-        }
-        self.show(Screen::Start, cx);
-        self.list(None, cx);
-        self.list_models(cx);
+        self.account.update(cx, |account, cx| account.show_desk(cx));
     }
 
-    pub fn pick_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
-        self.edit(|state| state.tab = tab, cx);
+    pub fn meet_team(&mut self, cx: &mut Context<Self>) {
+        if self.state.model.is_none() {
+            return self.fail("Pick the agents' model first.", cx);
+        }
+        self.clear_error(cx);
+        self.show(Screen::Start, cx);
     }
 
     fn list_models(&mut self, cx: &mut Context<Self>) {
@@ -864,7 +865,7 @@ impl Founding {
                     this.edit(
                         |state| {
                             state.busy = false;
-                            state.model = (!models.is_empty()).then_some(0);
+                            state.model = newest(&models).first().copied();
                             state.models = models;
                         },
                         cx,
@@ -1083,7 +1084,11 @@ impl Founding {
             },
             cx,
         );
-        self.show(Screen::Founding, cx);
+        self.edit(|state| state.models_next = ModelsNext::Team, cx);
+        match self.state.runs(HARNESS) {
+            true => self.show(Screen::Models, cx),
+            false => self.show(Screen::Founding, cx),
+        }
         self.pending = Work::Account.next(self.setup());
         if let Some(work) = self.pending {
             self.work(work, cx);
@@ -1156,8 +1161,13 @@ impl Founding {
             },
             cx,
         );
-        if let Some(next) = next {
-            self.work(next, cx);
+        match next {
+            Some(next) => self.work(next, cx),
+            None if self.state.runs(HARNESS) => {
+                self.list(None, cx);
+                self.list_models(cx);
+            }
+            None => {}
         }
     }
 
@@ -1201,6 +1211,7 @@ impl Founding {
             |state| {
                 state.login = None;
                 state.error.clear();
+                state.models_next = ModelsNext::Desk;
             },
             cx,
         );
@@ -1490,6 +1501,55 @@ async fn offered_by(
     match (offered.is_empty(), failed) {
         (true, Some(error)) => Err(error),
         _ => Ok((at, offered)),
+    }
+}
+
+pub fn newest(models: &[Offered]) -> Vec<usize> {
+    let mut held: Vec<(&str, &str, Vec<u64>, usize)> = Vec::new();
+    for (nth, model) in models.iter().enumerate() {
+        let (family, version) = versioned(&model.name);
+        let kin = held
+            .iter_mut()
+            .find(|(provider, kin, ..)| *provider == model.provider.as_str() && *kin == family);
+        match kin {
+            Some(kin) if version > kin.2 => {
+                kin.2 = version;
+                kin.3 = nth;
+            }
+            Some(_) => {}
+            None => held.push((&model.provider, family, version, nth)),
+        }
+    }
+    held.into_iter().map(|(.., nth)| nth).collect()
+}
+
+fn versioned(name: &str) -> (&str, Vec<u64>) {
+    let Some((family, last)) = name.trim().rsplit_once(' ') else {
+        return (name, Vec::new());
+    };
+    let version: Option<Vec<u64>> = last.split('.').map(|part| part.parse().ok()).collect();
+    match version {
+        Some(version) => (family, version),
+        None => (name, Vec::new()),
+    }
+}
+
+pub fn model_name(models: &[Offered], nth: usize) -> &str {
+    let Some(model) = models.get(nth) else {
+        return "";
+    };
+    let first = |name: &str| name.split_once(' ').map(|(word, _)| word.len());
+    let word = first(&model.name).map(|len| &model.name[..len]);
+    let theirs = models
+        .iter()
+        .filter(|other| other.provider == model.provider);
+    let shared = word.filter(|word| {
+        let mut theirs = theirs.clone();
+        theirs.all(|other| other.name.split_once(' ').map(|(head, _)| head) == Some(*word))
+    });
+    match shared {
+        Some(word) => model.name[word.len()..].trim_start(),
+        None => &model.name,
     }
 }
 
@@ -2000,6 +2060,72 @@ mod tests {
             links: false,
         };
         assert_eq!(walked(neither), [Work::Account, Work::Vote, Work::Codes]);
+    }
+
+    #[test]
+    fn the_picker_leads_with_the_newest_of_each_family_by_the_version_its_name_ends_in() {
+        let listed = |provider: &str, names: &[&str]| -> Vec<super::Offered> {
+            let each = names.iter().map(|name| super::Offered {
+                provider: provider.to_owned(),
+                id: name.to_lowercase().replace(' ', "-"),
+                name: (*name).to_owned(),
+            });
+            each.collect()
+        };
+        let mut models = listed(
+            "anthropic",
+            &[
+                "Claude Fable 5",
+                "Claude Fable 5.2",
+                "Claude Haiku 4.5",
+                "Claude Haiku 5.5",
+                "Claude Opus 4.10",
+                "Claude Opus 4.8",
+                "Claude Opus Preview",
+            ],
+        );
+        assert_eq!(super::newest(&models), [1, 3, 4, 6]);
+        assert_eq!(super::model_name(&models, 4), "Opus 4.10");
+        models.extend(listed("openai", &["GPT-5", "Luna 2"]));
+        assert_eq!(super::newest(&models), [1, 3, 4, 6, 7, 8]);
+        assert_eq!(super::model_name(&models, 7), "GPT-5");
+        assert_eq!(super::model_name(&models, 8), "Luna 2");
+        assert_eq!(super::model_name(&models, 1), "Fable 5.2");
+    }
+
+    #[gpui_kit::test]
+    fn a_network_with_a_team_goes_from_the_founders_name_to_its_models_while_it_sets_up(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let at = AtAccount::new(cx);
+        let harness = noded_client::wire::Offered {
+            id: super::HARNESS.to_owned(),
+            title: String::new(),
+            summary: String::new(),
+            roles: Vec::new(),
+            view: false,
+            founded: false,
+            required: true,
+            needs: Vec::new(),
+            needed_by: Vec::new(),
+            code: abi::BlobId::Sha256([0; 32]),
+            code_len: 0,
+            params: Vec::new(),
+        };
+        at.founding.update(cx, |founding, _| {
+            founding.state.catalog = Some(vec![harness]);
+            founding.state.models_next = super::ModelsNext::Desk;
+        });
+        at.resolve(Some((7, "founder".to_owned())), cx);
+        at.account.update(cx, |account, cx| {
+            account.account_created(Ok((7, "ada".to_owned())), cx)
+        });
+        assert_eq!(at.shown(cx), super::Screen::Models);
+        assert_eq!(at.progress(cx), (Some(Work::Vote), true));
+        let next = at
+            .founding
+            .read_with(cx, |founding, _| founding.get().models_next);
+        assert_eq!(next, super::ModelsNext::Team);
     }
 
     #[test]

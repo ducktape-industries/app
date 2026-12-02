@@ -1,5 +1,5 @@
-//! The launcher's last step: where the programs sit on this device, across
-//! the top, down the side or each in a window of its own, asked once before the desk (`Screen::Layout`).
+//! The launcher's last step: how Ducktape sits on this device's screen, programs across the
+//! top, down the side or each in a window of its own, asked once before the desk (`Screen::Layout`).
 //! The pick stays on the layer until Continue saves it (`Account::layout_chosen`).
 
 use super::super::super::ink::{self, *};
@@ -14,17 +14,17 @@ const CARDS: [(Layout, &str, &str); 3] = [
     (
         Layout::MenuBar,
         "Menu bar",
-        "Programs across the top. Their windows open on the desk, to move, stack and split.",
+        "Programs in a bar across the top. Their windows open on one desk, to move, stack and split.",
     ),
     (
         Layout::Sidebar,
         "Sidebar",
-        "Programs down the side, each with its open windows listed under it.",
+        "Programs in a list down the side, each with its open windows under it.",
     ),
     (
         Layout::Headless,
-        "Headless",
-        "No main window. Each program opens in a window of its own; a shortcut or the tray icon finds the rest.",
+        "Separate windows",
+        "No main window. Each program opens a window of its own; the tray icon or a shortcut finds the rest.",
     ),
 ];
 
@@ -134,9 +134,9 @@ impl LauncherLayer {
                 tight: false,
                 caption: self.node_caption(cx),
                 back: None,
-                label: "Layout".into(),
-                headline: "Where should the programs sit?".into(),
-                lead: Some("Pick how this device lays out the network's programs.".into()),
+                label: "Screen layout".into(),
+                headline: "How should Ducktape sit on your screen?".into(),
+                lead: Some("This only arranges windows and the program list. Every program stays available.".into()),
                 body: vec![group.into_any_element(), go.into_any_element()],
             },
             window,

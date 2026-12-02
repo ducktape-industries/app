@@ -24,8 +24,8 @@ mod toast;
 pub use account::{Account, AccountEvent, AccountState, Secret, Visit};
 pub use chain::Chain;
 pub use founding::{
-    Api, Founding, FoundingState, HARNESS, Login, ModelKind, NodeAt, OFFERED, Offered, Progress,
-    Step, Tab,
+    Api, Founding, FoundingState, HARNESS, Login, ModelKind, ModelsNext, NodeAt, OFFERED, Offered,
+    Progress, Step, model_name, newest,
 };
 pub use hand::Hand;
 #[cfg(any(test, feature = "test-support"))]

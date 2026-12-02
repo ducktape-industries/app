@@ -738,7 +738,7 @@ impl OverlayLayer {
             [
                 ("Menu bar", Layout::MenuBar),
                 ("Sidebar", Layout::Sidebar),
-                ("Headless", Layout::Headless),
+                ("Separate windows", Layout::Headless),
             ]
             .map(|(label, pick)| {
                 (

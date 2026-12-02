@@ -20,7 +20,8 @@
 //! (`on_session`, `on_account`), a typed secret going in the call.
 
 use super::super::entities::{
-    Account, Entities, Founding, Observed, Prefs, Progress, Screen, Secret, Session, Slice, Windows,
+    Account, Entities, Founding, ModelsNext, Observed, Prefs, Progress, Screen, Secret, Session,
+    Slice, Windows,
 };
 use super::super::figure::Figure;
 use super::super::ink::{self, *};
@@ -64,8 +65,8 @@ impl Path {
 
     fn steps(self) -> &'static [&'static str] {
         match self {
-            Path::Founding => &["Node", "Network", "Setting up", "Start", "Layout"],
-            Path::Joining => &["Network", "Key", "Account", "Layout"],
+            Path::Founding => &["Node", "Network", "Models", "Team", "Screen layout"],
+            Path::Joining => &["Network", "Key", "Account", "Screen layout"],
         }
     }
 }
@@ -76,15 +77,20 @@ fn flow(screen: Screen, founding: bool, signed_in_before: bool) -> Option<(Path,
         false => Path::Joining,
     };
     match screen {
+        Screen::Models if founding => Some((Path::Founding, 2)),
         Screen::Models | Screen::Phrase { .. } | Screen::Desk => None,
         Screen::Unlock { .. } if signed_in_before => None,
         Screen::Where | Screen::Installing | Screen::Setup => Some((Path::Founding, 0)),
-        Screen::Found => Some((Path::Founding, 1)),
-        Screen::Founding => Some((Path::Founding, 2)),
+        Screen::Found | Screen::Founding => Some((Path::Founding, 1)),
         Screen::Start => Some((Path::Founding, 3)),
         Screen::Connect => Some((Path::Joining, 0)),
         Screen::Unlock { .. } if !founding => Some((Path::Joining, 1)),
-        Screen::Unlock { .. } | Screen::Account { .. } | Screen::Recover => Some((shared, 2)),
+        Screen::Unlock { .. } | Screen::Account { .. } | Screen::Recover if founding => {
+            Some((Path::Founding, 1))
+        }
+        Screen::Unlock { .. } | Screen::Account { .. } | Screen::Recover => {
+            Some((Path::Joining, 2))
+        }
         Screen::Layout => Some((shared, shared.steps().len().saturating_sub(1))),
     }
 }
@@ -214,6 +220,7 @@ pub(in crate::shell) struct LauncherLayer {
     shown: Screen,
     layout: crate::backend::Layout,
     layout_stop: FocusHandle,
+    others: bool,
     _subscriptions: [Subscription; 3],
 }
 
@@ -382,6 +389,7 @@ impl LauncherLayer {
             shown,
             layout: Default::default(),
             layout_stop: cx.focus_handle().tab_stop(true),
+            others: false,
             _subscriptions: subscriptions,
         };
         this.phrase = this.phrase_words(cx);
@@ -597,7 +605,8 @@ impl LauncherLayer {
         let founding = self.founding.read(cx).get();
         let founded_from_here = !founding.steps.is_empty();
         let on_that_network = founding.network == self.account.read(cx).network();
-        founded_from_here && on_that_network
+        let onboarding = founding.models_next == ModelsNext::Team;
+        founded_from_here && on_that_network && onboarding
     }
 
     fn node_caption(&self, cx: &App) -> String {
@@ -670,8 +679,11 @@ mod flow_tests {
         let opening = Screen::Unlock { awaiting: false };
         assert_eq!(flow(opening, false, false), Some((Path::Joining, 1)));
         let awaiting = Screen::Unlock { awaiting: true };
-        assert_eq!(flow(awaiting, true, false), Some((Path::Founding, 2)));
+        assert_eq!(flow(awaiting, true, false), Some((Path::Founding, 1)));
         assert_eq!(flow(Screen::Found, false, false), Some((Path::Founding, 1)));
+        let founding = flow(Screen::Founding, true, false);
+        assert_eq!(founding, Some((Path::Founding, 1)));
+        assert_eq!(flow(Screen::Models, true, false), Some((Path::Founding, 2)));
         assert_eq!(flow(Screen::Start, true, false), Some((Path::Founding, 3)));
         let recover = flow(Screen::Recover, false, false);
         assert_eq!(recover, Some((Path::Joining, 2)));
@@ -682,7 +694,7 @@ mod flow_tests {
 
     #[test]
     fn a_screen_the_desk_opens_or_a_returning_sign_in_shows_no_path() {
-        assert_eq!(flow(Screen::Models, true, false), None);
+        assert_eq!(flow(Screen::Models, false, false), None);
         assert_eq!(flow(Screen::Models, false, true), None);
         assert_eq!(flow(Screen::Phrase { quiz: None }, false, false), None);
         let asked = Some([1, 2, 3]);
