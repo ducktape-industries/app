@@ -8,7 +8,8 @@
 use super::layout;
 use gpui_kit::{Bounds, Pixels, Point, Size, point, px, size};
 
-/// A window's size before the person resizes it.
+/// A pop-out's size where its view names none, and the desk's where no
+/// display answers for it to fill.
 pub(in crate::shell) const WINDOW_SIZE: (f32, f32) = (1280., 800.);
 
 /// How far a pop-out steps down and right of the window it left.

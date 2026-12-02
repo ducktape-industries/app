@@ -3408,3 +3408,73 @@ fn a_launch_handed_a_notice_row_opens_that_row(cx: &mut TestAppContext) {
         "the handed row did not open"
     );
 }
+
+/// The founder's desk: #founders opens, then help greets in front of it.
+#[gpui_kit::test]
+fn a_founder_meets_help_in_front_of_the_room(cx: &mut TestAppContext) {
+    const PROGRAM: &str = "founders-room";
+    let (app, console) = console(cx);
+    listed(&app, &[PROGRAM], cx);
+    app.windows.update(cx, |windows, cx| {
+        windows.open_link(&format!("duck://{PROGRAM}/founders"), None, cx)
+    });
+    app.account.update(cx, |account, cx| account.welcome(cx));
+    cx.run_until_parked();
+    let desk = desk_of(&app, console, cx);
+    let layout = desk.read_with(cx, |desk, _| desk.get().clone());
+    let room = (layout.panes.iter()).any(|pane| pane.program == PROGRAM);
+    assert!(room, "the room stays on the desk");
+    let front = layout.panes[layout.focused].program;
+    assert_eq!(front, crate::ui::layout::HELP, "help in front");
+}
+
+/// The desk first opens over its display's work area, in place rather
+/// than a full-screen space: crossing from the launcher, and opened as
+/// the desk.
+#[gpui_kit::test]
+fn the_first_desk_fills_its_display(cx: &mut TestAppContext) {
+    use crate::shell::layers::LAUNCHER_SIZE;
+    let opened_on = |screen: super::Screen, cx: &mut TestAppContext| {
+        let app = cx.update(|cx| {
+            gpui_kit::init(cx);
+            let app = super::tests::entities(cx);
+            Windows::forget_closed(&app.windows, cx);
+            app
+        });
+        app.screen.update(cx, |it, cx| it.set(screen, cx));
+        cx.run_until_parked();
+        let key = app.windows.update(cx, |windows, cx| {
+            windows.open(WindowKind::Console, None, None, cx)
+        });
+        cx.run_until_parked();
+        let handle = app
+            .windows
+            .read_with(cx, |windows, _| windows.handles()[&key]);
+        (app, handle)
+    };
+    let frame = |handle: gpui_kit::AnyWindowHandle, cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            handle
+                .update(cx, |_, window, cx| {
+                    let display = window.display(cx).expect("a display");
+                    let work = display.visible_bounds().size;
+                    (window.bounds().size, work, window.is_fullscreen())
+                })
+                .expect("the console")
+        })
+    };
+    let (app, handle) = opened_on(super::Screen::Connect, cx);
+    let launcher = size(px(LAUNCHER_SIZE.0), px(LAUNCHER_SIZE.1));
+    assert_eq!(frame(handle, cx).0, launcher, "the launcher at its size");
+    app.screen
+        .update(cx, |it, cx| it.set(super::Screen::Desk, cx));
+    cx.run_until_parked();
+    let (desk, work, full) = frame(handle, cx);
+    assert_eq!(desk, work, "crossed from the launcher, it fills");
+    assert!(!full, "in place");
+
+    let (_app, handle) = opened_on(super::Screen::Desk, cx);
+    let (desk, work, full) = frame(handle, cx);
+    assert_eq!(desk, work, "opened as the desk, it fills the work area");
+    assert!(!full, "in place");
+}

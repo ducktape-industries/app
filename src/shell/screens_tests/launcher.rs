@@ -134,9 +134,11 @@ fn a_size_the_compositor_gave_the_console_stays_across_the_crossing(cx: &mut Tes
         native.run_until_parked();
         set_screen(&view, Screen::Desk, &mut native);
         native.run_until_parked();
-        let (id, drawn) = native.update(|window, cx| {
+        let (id, drawn, work) = native.update(|window, cx| {
             draw(window, cx);
-            (window.window_handle().window_id(), window.viewport_size())
+            let display = window.display(cx).expect("a display");
+            let (id, drawn) = (window.window_handle().window_id(), window.viewport_size());
+            (id, drawn, display.visible_bounds().size)
         });
         let asked = crate::shell::windows::BOUNDED.with_borrow(|told| {
             told.iter()
@@ -147,8 +149,8 @@ fn a_size_the_compositor_gave_the_console_stays_across_the_crossing(cx: &mut Tes
         match compositor_sizes {
             false => assert_eq!(
                 asked,
-                Some(size(px(1280.), px(800.))),
-                "the desk takes its own size where the app sizes it"
+                Some(work),
+                "the desk fills its display's work area where the app sizes it"
             ),
             true => {
                 assert_eq!(asked, None, "the compositor's size was asked over");

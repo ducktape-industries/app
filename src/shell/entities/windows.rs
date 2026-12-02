@@ -837,9 +837,15 @@ impl Windows {
         };
         let spotlight = kind == WindowKind::Dialog(Overlay::Spotlight);
         let dialog = matches!(kind, WindowKind::Dialog(_));
+        let desk = kind == WindowKind::Console && !launcher;
+        let filled = desk
+            .then(|| cx.primary_display())
+            .flatten()
+            .map(|display| WindowBounds::Windowed(display.visible_bounds()));
         let options = WindowOptions {
             window_bounds: Some(
-                at.unwrap_or_else(|| WindowBounds::Windowed(Bounds::centered(None, extent, cx))),
+                at.or(filled)
+                    .unwrap_or_else(|| WindowBounds::Windowed(Bounds::centered(None, extent, cx))),
             ),
             titlebar: (!spotlight).then(|| TitlebarOptions {
                 title: Some(title.into()),
@@ -2806,6 +2812,7 @@ impl Windows {
     /// another. The launcher comes up centred on the window's display, at
     /// its fixed size; the desk comes back where it was, at its size,
     /// maximized or fullscreen again if it had been, and resizes again.
+    /// The first desk fills its display's work area.
     fn swap_console(&mut self, cx: &mut Context<Self>) {
         let Some(key) = self.console else {
             return;
@@ -2893,9 +2900,9 @@ impl Windows {
                         px(layers::LAUNCHER_SIZE.1),
                     )),
                     (false, Some(desk)) => desk.get_bounds(),
-                    (false, None) => {
+                    (false, None) => display.unwrap_or_else(|| {
                         centred(size(px(windows::WINDOW_SIZE.0), px(windows::WINDOW_SIZE.1)))
-                    }
+                    }),
                 };
                 // the launcher is fixed at its size, the desk resizes; set
                 // first: a fixed window still takes the new size, and the

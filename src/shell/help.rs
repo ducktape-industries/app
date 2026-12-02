@@ -1,8 +1,8 @@
 //! The app's help, in a window on the desk: how to open a program, how the
 //! windows and the bar (or the sidebar) work, the account, and the keys,
-//! in the words of the layout the prefs pick. A new account
-//! opens on it, greeted; ⌘/, ⌘K's Help and the empty desk's Help bring it
-//! back.
+//! in the words of the layout the prefs pick. A new account, or a founder
+//! once the team started, opens on it, greeted, in front; ⌘/, ⌘K's Help
+//! and the empty desk's Help bring it back.
 
 use super::*;
 use crate::a11y::Control as _;

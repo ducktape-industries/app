@@ -15,7 +15,7 @@
 //!
 //! What other entities do for it follows through events: a notice
 //! (`AccountEvent::Toast`, `Toast`), Help opened greeted for a new
-//! account (`Welcome`, `Windows`), "Add a device…" closing once approved
+//! account or a network's founder (`Welcome`, `Windows`), "Add a device…" closing once approved
 //! (`Approved`, `Windows`).
 
 use super::{AccountStep, Prefs, Screen, Slice, spawn_on_runtime};
@@ -80,7 +80,8 @@ pub struct Visit {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AccountEvent {
     Toast(String),
-    /// A new account: Help opens on the desk, greeting it.
+    /// A new account, or a founder once the team started: Help opens on
+    /// the desk, in front, greeting it.
     Welcome,
     /// Another device approved: its dialog closes.
     Approved,
@@ -995,7 +996,8 @@ impl Account {
         }
     }
 
-    fn welcome(&mut self, cx: &mut Context<Self>) {
+    /// Help greets this account in front of what the desk opened before it.
+    pub fn welcome(&mut self, cx: &mut Context<Self>) {
         self.edit(|state| state.welcome = true, cx);
         cx.emit(AccountEvent::Welcome);
     }

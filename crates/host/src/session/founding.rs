@@ -995,6 +995,7 @@ impl Founding {
                 );
                 self.account.update(cx, |account, cx| account.show_desk(cx));
                 (starting.open)(room, cx);
+                self.account.update(cx, |account, cx| account.welcome(cx));
             }
         }
     }
