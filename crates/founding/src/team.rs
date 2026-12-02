@@ -190,7 +190,7 @@ fn configuration(onboarding: &Onboarding, seeded: &Seeded, provider: &str, model
         listen: seeded.listen.clone(),
         compact_at: None,
         system: seeded.prompt.trim().to_owned(),
-        single_conversation: false,
+        single_conversation: seeded.single_conversation,
     };
     let pin = Pin {
         provider: Some(provider.to_owned()),
@@ -335,9 +335,6 @@ pub async fn greet(
     room: &str,
 ) -> Result<String, String> {
     once(node.host.send(chat::PROGRAM, open_room(room)).await)?;
-    let place = json!({"channel": {"channel": room}});
-    let bind = json!({"open_thread": {"agent": chief.account, "place": place}});
-    once(node.host.send(harness::PROGRAM, bind).await)?;
     let told = founded(founder, chief.account, room);
     once(node.host.send(conversations::PROGRAM, told).await)?;
     Ok(room.to_owned())
@@ -511,11 +508,13 @@ mod tests {
         let (config, pin) = Config::parse_pinned(&away[0].1).unwrap();
         assert_eq!(config.system, "You are chief.");
         assert_eq!(config.listen, ["founders"]);
+        assert!(config.single_conversation);
         assert_eq!(config.max_tokens, 32000);
         assert_eq!(config.model, "claude-opus-5");
         assert_eq!(pin.provider.as_deref(), Some("anthropic"));
         let (tech, _) = Config::parse_pinned(&away[1].1).unwrap();
         assert!(tech.listen.is_empty());
+        assert!(!tech.single_conversation);
     }
 
     fn member(name: &str, account: u64, manager: u64) -> Member {
@@ -605,7 +604,7 @@ mod tests {
     }
 
     #[test]
-    fn a_greeting_opens_its_room_binds_the_chief_there_and_tells_it_once() {
+    fn a_greeting_opens_its_room_and_tells_the_chief_once_binding_it_nowhere() {
         let exists = abi::Refusal::new(abi::reason::ALREADY_EXISTS, "the room is open".to_owned());
         let opened = format!("{} create_channel", chat::PROGRAM);
         let (client, host) = (unreached(), Fake::default().refusing(&opened, exists));
@@ -617,12 +616,9 @@ mod tests {
             .into_iter()
             .map(|(program, _)| program)
             .collect();
-        assert_eq!(
-            programs,
-            [chat::PROGRAM, harness::PROGRAM, conversations::PROGRAM]
-        );
-        let bound = &host.sent()[1].1;
-        assert_eq!(bound.pointer("/open_thread/agent"), Some(&json!(21)));
+        assert_eq!(programs, [chat::PROGRAM, conversations::PROGRAM]);
+        let told = &host.sent()[1].1;
+        assert_eq!(told.pointer("/notify/notice/concerns"), Some(&json!([21])));
     }
 
     #[test]

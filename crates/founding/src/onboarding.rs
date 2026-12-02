@@ -1,6 +1,6 @@
 //! What Start seeds a new network with, as the release channel's programs pack carries it in
-//! `onboarding/`: the team, each member's prompt and where it listens, the room the first member
-//! greets in, the other rooms Start opens, and the tools each member gets on this computer.
+//! `onboarding/`: the team, each member's prompt, rooms and conversations, the room the first
+//! member greets in, the other rooms Start opens, and the tools each member gets on this computer.
 
 use noded_client::wire::OnboardingFile;
 use serde::Deserialize;
@@ -16,13 +16,14 @@ pub struct Onboarding {
     pub tools: Vec<(String, String)>,
 }
 
-/// A member as the onboarding seeds it: its name, what it does, its prompt and its rooms.
+/// A member as the onboarding seeds it: its name, what it does, its prompt, its rooms and whether it keeps a single conversation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Seeded {
     pub name: String,
     pub about: String,
     pub prompt: String,
     pub listen: Vec<String>,
+    pub single_conversation: bool,
 }
 
 #[derive(Deserialize)]
@@ -42,6 +43,8 @@ struct Member {
     prompt: String,
     #[serde(default)]
     listen: Vec<String>,
+    #[serde(default)]
+    single_conversation: bool,
 }
 
 #[derive(Deserialize)]
@@ -68,6 +71,7 @@ impl Onboarding {
                 about: member.about,
                 prompt,
                 listen: member.listen,
+                single_conversation: member.single_conversation,
             });
         }
         let folder = format!("{}/", manifest.workspace.tools);
@@ -109,7 +113,7 @@ fn packed() -> Vec<OnboardingFile> {
         path: path.to_owned(),
         bytes: text.as_bytes().to_vec(),
     };
-    let manifest = "room = \"founders\"\nrooms = [\"qa\"]\nmax_tokens = 32000\n\n[[members]]\nname = \"chief\"\nabout = \"The one you talk to.\"\nprompt = \"agents/chief.md\"\nlisten = [\"founders\"]\n\n[[members]]\nname = \"tech\"\nabout = \"Does the work.\"\nprompt = \"agents/tech.md\"\n\n[[members]]\nname = \"reviewer\"\nabout = \"Reads each change.\"\nprompt = \"agents/reviewer.md\"\n\n[workspace]\ntools = \"tools\"\n";
+    let manifest = "room = \"founders\"\nrooms = [\"qa\"]\nmax_tokens = 32000\n\n[[members]]\nname = \"chief\"\nabout = \"The one you talk to.\"\nprompt = \"agents/chief.md\"\nlisten = [\"founders\"]\nsingle_conversation = true\n\n[[members]]\nname = \"tech\"\nabout = \"Does the work.\"\nprompt = \"agents/tech.md\"\n\n[[members]]\nname = \"reviewer\"\nabout = \"Reads each change.\"\nprompt = \"agents/reviewer.md\"\n\n[workspace]\ntools = \"tools\"\n";
     vec![
         file("agents/chief.md", "You are chief.\n"),
         file("agents/reviewer.md", "You are reviewer.\n"),
@@ -125,13 +129,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_onboarding_reads_its_members_in_order_with_their_prompts_and_rooms() {
+    fn the_onboarding_reads_its_members_in_order_with_their_prompts_rooms_and_conversations() {
         let onboarding = seeded();
         assert_eq!(onboarding.names(), ["chief", "tech", "reviewer"]);
         assert_eq!(onboarding.members[0].prompt, "You are chief.\n");
         assert_eq!(onboarding.members[0].about, "The one you talk to.");
         assert_eq!(onboarding.members[0].listen, ["founders"]);
         assert!(onboarding.members[1].listen.is_empty());
+        assert!(onboarding.members[0].single_conversation);
+        assert!(!onboarding.members[1].single_conversation);
         assert_eq!(onboarding.room, "founders");
         assert_eq!(onboarding.rooms, ["qa"]);
     }
