@@ -20,13 +20,14 @@
 //! (`on_session`, `on_account`), a typed secret going in the call.
 
 use super::super::entities::{
-    Account, Entities, Founding, Observed, Prefs, Screen, Secret, Session, Slice, Windows,
+    Account, Entities, Founding, Observed, Prefs, Progress, Screen, Secret, Session, Slice, Windows,
 };
 use super::super::figure::Figure;
 use super::super::ink::{self, *};
 use super::super::spin::{self, Spin};
 use super::super::{WindowKey, theme};
 use super::fields::NativeInput;
+use ducktape_host::session::Step;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -47,8 +48,110 @@ const _: () = assert!(LAUNCHER_SIZE.0 >= FIGURE_W + COLUMN_MIN);
 
 type Back = (&'static str, &'static str, Box<dyn Fn(&mut App)>);
 
-fn step(native: usize, name: &str) -> String {
-    format!("[{native:02} / 04] {name}")
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Path {
+    Founding,
+    Joining,
+}
+
+impl Path {
+    fn title(self) -> &'static str {
+        match self {
+            Path::Founding => "Founding a network",
+            Path::Joining => "Joining a network",
+        }
+    }
+
+    fn steps(self) -> &'static [&'static str] {
+        match self {
+            Path::Founding => &["Node", "Network", "Setting up", "Start", "Layout"],
+            Path::Joining => &["Network", "Key", "Account", "Layout"],
+        }
+    }
+}
+
+fn flow(screen: Screen, founding: bool, signed_in_before: bool) -> Option<(Path, usize)> {
+    let shared = match founding {
+        true => Path::Founding,
+        false => Path::Joining,
+    };
+    match screen {
+        Screen::Models | Screen::Phrase { .. } | Screen::Desk => None,
+        Screen::Unlock { .. } if signed_in_before => None,
+        Screen::Where | Screen::Installing | Screen::Setup => Some((Path::Founding, 0)),
+        Screen::Found => Some((Path::Founding, 1)),
+        Screen::Founding => Some((Path::Founding, 2)),
+        Screen::Start => Some((Path::Founding, 3)),
+        Screen::Connect => Some((Path::Joining, 0)),
+        Screen::Unlock { .. } if !founding => Some((Path::Joining, 1)),
+        Screen::Unlock { .. } | Screen::Account { .. } | Screen::Recover => Some((shared, 2)),
+        Screen::Layout => Some((shared, shared.steps().len().saturating_sub(1))),
+    }
+}
+
+fn rail(path: Path, at: usize, ink: &Ink) -> Stateful<Div> {
+    let steps = path.steps().iter().enumerate().map(|(nth, name)| {
+        let (mark, color, weight) = match nth.cmp(&at) {
+            std::cmp::Ordering::Less => ("✓", ink.ink, 400),
+            std::cmp::Ordering::Equal => ("●", ink.ink, 600),
+            std::cmp::Ordering::Greater => ("○", ink.muted, 400),
+        };
+        div()
+            .id(SharedString::from(format!("flow/{nth}")))
+            .flex()
+            .items_baseline()
+            .gap(px(12.))
+            .child(sans(500, 13.).text_color(color).child(mark))
+            .child(sans(weight, 15.).text_color(color).child(*name))
+    });
+    div()
+        .id("flow")
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .child(tag("flow-path", path.title(), ink))
+        .children(steps)
+}
+
+fn row(title: impl Into<String>, caption: impl Into<String>, progress: Progress) -> Step {
+    Step {
+        title: title.into(),
+        caption: caption.into(),
+        progress,
+    }
+}
+
+fn step_rows<'a>(steps: &'a [Step], ink: &'a Ink) -> impl Iterator<Item = AnyElement> + 'a {
+    steps.iter().enumerate().map(move |(nth, step)| {
+        let (mark, color) = match step.progress {
+            Progress::Done => ("✓", ink.ink),
+            Progress::Running => ("…", ink.ink),
+            Progress::Waiting => ("○", ink.muted),
+            Progress::Failed => ("×", ink.danger),
+        };
+        div()
+            .id(SharedString::from(format!("step/{nth}")))
+            .flex()
+            .items_baseline()
+            .gap(px(12.))
+            .py(px(12.))
+            .border_b_1()
+            .border_color(ink.line)
+            .child(sans(500, 15.).text_color(color).child(mark))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(sans(500, 15.).child(step.title.clone()))
+                    .child(
+                        sans(400, 13.)
+                            .text_color(ink.muted)
+                            .child(step.caption.clone()),
+                    ),
+            )
+            .into_any_element()
+    })
 }
 
 struct LauncherScreen {
@@ -392,6 +495,13 @@ impl LauncherLayer {
             ducktape_host::theme::chosen(cx),
             self.prefs.read(cx).get().dark(),
         );
+        let signed_in_before = self.account.read(cx).get().presumed_signed_in;
+        let walked = flow(
+            *self.screen.read(cx).get(),
+            self.founding_here(cx),
+            signed_in_before,
+        )
+        .map(|(path, at)| rail(path, at, &ink));
         let titlebar = theme::traffic_lights(window).map(|lights| {
             div()
                 .id("launcher-titlebar")
@@ -430,6 +540,7 @@ impl LauncherLayer {
                     .bg(ink.surface)
                     .child(spin::drawing(&self.spin)),
             )
+            .children(walked)
             .child(tag("caption", caption, &ink));
         let column = div()
             .flex_shrink_0()
@@ -480,6 +591,13 @@ impl LauncherLayer {
                     .child(reading),
             )
             .into_any_element()
+    }
+
+    fn founding_here(&self, cx: &App) -> bool {
+        let founding = self.founding.read(cx).get();
+        let founded_from_here = !founding.steps.is_empty();
+        let on_that_network = founding.network == self.account.read(cx).network();
+        founded_from_here && on_that_network
     }
 
     fn node_caption(&self, cx: &App) -> String {
@@ -539,4 +657,39 @@ fn closing(children: impl IntoIterator<Item = AnyElement>, ink: &Ink) -> Div {
         .border_t_1()
         .border_color(ink.line)
         .children(children)
+}
+
+#[cfg(test)]
+mod flow_tests {
+    use super::{Path, Screen, flow};
+
+    #[test]
+    fn each_screen_names_its_step_on_the_path_it_is_walked_on() {
+        let connect = flow(Screen::Connect, false, false);
+        assert_eq!(connect, Some((Path::Joining, 0)));
+        let opening = Screen::Unlock { awaiting: false };
+        assert_eq!(flow(opening, false, false), Some((Path::Joining, 1)));
+        let awaiting = Screen::Unlock { awaiting: true };
+        assert_eq!(flow(awaiting, true, false), Some((Path::Founding, 2)));
+        assert_eq!(flow(Screen::Found, false, false), Some((Path::Founding, 1)));
+        assert_eq!(flow(Screen::Start, true, false), Some((Path::Founding, 3)));
+        let recover = flow(Screen::Recover, false, false);
+        assert_eq!(recover, Some((Path::Joining, 2)));
+        assert_eq!(flow(Screen::Layout, true, false), Some((Path::Founding, 4)));
+        assert_eq!(flow(Screen::Layout, false, false), Some((Path::Joining, 3)));
+        assert_eq!(flow(Screen::Desk, true, false), None);
+    }
+
+    #[test]
+    fn a_screen_the_desk_opens_or_a_returning_sign_in_shows_no_path() {
+        assert_eq!(flow(Screen::Models, true, false), None);
+        assert_eq!(flow(Screen::Models, false, true), None);
+        assert_eq!(flow(Screen::Phrase { quiz: None }, false, false), None);
+        let asked = Some([1, 2, 3]);
+        let quiz = Screen::Phrase { quiz: asked };
+        assert_eq!(flow(quiz, true, true), None);
+        let opening = Screen::Unlock { awaiting: false };
+        assert_eq!(flow(opening, false, true), None);
+        assert_eq!(flow(opening, true, true), None);
+    }
 }

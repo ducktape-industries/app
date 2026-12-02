@@ -1,11 +1,11 @@
 //! The Connect screen, first in the launcher: a node address, the nodes
 //! reached before, and why the last try did not land.
 
-use super::super::super::entities::{Founding, Session};
+use super::super::super::entities::{Founding, Progress, Session};
 use super::super::super::ink::{self, *};
 use super::super::super::theme;
 use super::super::fields::TextField;
-use super::{LauncherLayer, LauncherScreen, closing};
+use super::{LauncherLayer, LauncherScreen, closing, row, step_rows};
 use crate::a11y::Control as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -39,18 +39,19 @@ impl LauncherLayer {
         let below = match (&note, session.connecting) {
             (Some(note), _) => Some(alert("connect-error", note.clone(), &ink)),
             (None, true) => {
-                let status = format!("Reaching {}…", session.reaching);
+                let reaching = [row(
+                    format!("Reaching {}", session.reaching),
+                    "Waiting for the node to answer",
+                    Progress::Running,
+                )];
                 Some(
                     crate::a11y::live(
-                        sans(400, 13.)
-                            .line_height(px(13. * 1.55))
-                            .text_color(ink.muted)
-                            .id("connect-status"),
+                        div().id("connect-status"),
                         Role::Status,
                         accesskit::Live::Polite,
-                        status.clone(),
+                        format!("Reaching {}…", session.reaching),
                     )
-                    .child(status)
+                    .children(step_rows(&reaching, &ink))
                     .into_any_element(),
                 )
             }
@@ -70,7 +71,7 @@ impl LauncherLayer {
                     "Connect",
                     Kind::Primary,
                     self.on_session(Session::submit),
-                    false,
+                    Press::busy(session.connecting),
                     &ink,
                 ))
                 .into_any_element(),
@@ -180,7 +181,7 @@ impl LauncherLayer {
                 tight: false,
                 caption: caption.into(),
                 back: None,
-                label: super::step(1, "Network"),
+                label: "Network".into(),
                 headline: "Connect to a network".into(),
                 lead: Some("Any node on it will do. The node serves the programs you use and keeps your account.".into()),
                 body: std::iter::once(form.into_any_element())

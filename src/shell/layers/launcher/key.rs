@@ -1,10 +1,10 @@
 //! The launcher's key screen: this device's key opening, locked, failed, or
 //! behind a password from before. See launcher.rs for key vs account.
 
-use super::super::super::entities::{Account, Session};
+use super::super::super::entities::{Account, Progress, Screen, Session};
 use super::super::super::ink::{self, *};
 use super::super::fields::TextField;
-use super::{LauncherLayer, LauncherScreen, buttons, closing};
+use super::{LauncherLayer, LauncherScreen, buttons, closing, row, step_rows};
 use crate::a11y::Named as _;
 use ducktape_host::backend::KeySeat;
 use gpui_kit::*;
@@ -34,12 +34,12 @@ impl LauncherLayer {
                 None,
             ),
             (false, false, true) => (
-                super::step(2, "Key"),
+                "Key".to_owned(),
                 "The key didn't open".to_string(),
                 Some("The system holds this device's key and didn't hand it over."),
             ),
             (false, false, false) => (
-                super::step(2, "Key"),
+                "Key".to_owned(),
                 "Opening this device's key…".to_string(),
                 Some(
                     "It signs what you write, and the system keeps it: no password, nothing to write down.",
@@ -85,6 +85,30 @@ impl LauncherLayer {
         });
         let busy = account.busy;
         let no_key_seated = account.signer_key().is_empty();
+        let opening = !(password_kept || locked || failed);
+        let awaiting = matches!(
+            *self.screen.read(cx).get(),
+            Screen::Unlock { awaiting: true }
+        );
+        let key_row = |progress| {
+            row(
+                "This device's key",
+                "Waiting for the system to hand it over",
+                progress,
+            )
+        };
+        let account_row = |progress| {
+            row(
+                format!("Your account on {network}"),
+                "The node says whether this key has one",
+                progress,
+            )
+        };
+        let opening_steps = match (opening, awaiting) {
+            (false, _) => Vec::new(),
+            (true, false) => vec![key_row(Progress::Running), account_row(Progress::Waiting)],
+            (true, true) => vec![key_row(Progress::Done), account_row(Progress::Running)],
+        };
         let primary = match (password_kept || locked, failed) {
             (true, _) => Some("Unlock"),
             (false, true) => Some("Try again"),
@@ -110,7 +134,8 @@ impl LauncherLayer {
             .children(other_chain)
             .children(password)
             .children(loose_error)
-            .children(primary);
+            .children(primary)
+            .children(step_rows(&opening_steps, &ink));
         let links = closing(
             [link_running(
                 "browse",

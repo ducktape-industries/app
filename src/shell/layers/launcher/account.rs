@@ -2,10 +2,10 @@
 //! to one that exists through a passkey (`passkey_waiting`) or another
 //! device (`link_waiting`). See launcher.rs for key vs account.
 
-use super::super::super::entities::Account;
+use super::super::super::entities::{Account, Progress};
 use super::super::super::ink::{self, *};
 use super::super::fields::TextField;
-use super::{LauncherLayer, LauncherScreen, buttons, closing};
+use super::{LauncherLayer, LauncherScreen, buttons, closing, row, step_rows};
 use crate::a11y::Control as _;
 use gpui_kit::*;
 
@@ -45,6 +45,14 @@ impl LauncherLayer {
             false => alert("create-account-error", account.error.clone(), &ink),
         };
         let busy = account.busy;
+        let typed = self.fields.name.state.read(cx).value().trim().to_owned();
+        let creating = Vec::from_iter(busy.then(|| {
+            row(
+                format!("Creating {typed}"),
+                "Signed by this device; the network gives it a number",
+                Progress::Running,
+            )
+        }));
         let form = div()
             .flex()
             .flex_col()
@@ -94,7 +102,8 @@ impl LauncherLayer {
                     .flatten(),
                 )
                 .items_center(),
-            );
+            )
+            .children(step_rows(&creating, &ink));
         let join = closing(
             [
                 Some(
@@ -152,7 +161,7 @@ impl LauncherLayer {
                 tight: false,
                 caption: self.node_caption(cx),
                 back: None,
-                label: super::step(3, "Account"),
+                label: "Account".into(),
                 headline: "What should people call you?".into(),
                 lead: Some(format!(
                 "Your account is the name beside everything you write on {}. This device's key signs for it.",
@@ -180,19 +189,26 @@ impl LauncherLayer {
             )],
             &ink,
         );
+        let passkey = [row(
+            "Your passkey, in the browser",
+            "This screen moves on when the browser answers",
+            Progress::Running,
+        )];
         self.frame(
             LauncherScreen {
                 id: "passkey-waiting",
                 tight: false,
                 caption: self.node_caption(cx),
                 back: None,
-                label: super::step(3, "Account · passkey"),
+                label: "Account · passkey".into(),
                 headline: "Continue in your browser".into(),
                 lead: Some(
-                    "Your browser asks for your passkey twice. If it is on your phone, choose the phone in that window. This screen moves on by itself."
+                    "Your browser asks for your passkey twice. If it is on your phone, choose the phone in that window."
                         .into(),
                 ),
-                body: vec![links.into_any_element()],
+                body: step_rows(&passkey, &ink)
+                    .chain(std::iter::once(links.into_any_element()))
+                    .collect(),
             },
             window,
             cx,
@@ -232,6 +248,12 @@ impl LauncherLayer {
                 &ink,
             )
         };
+        let network = self.session.read(cx).get().network.clone();
+        let approval = [row(
+            "Waiting for approval",
+            format!("On a device already signed in to {network}"),
+            Progress::Running,
+        )];
         let body = vec![
             div()
                 .flex()
@@ -245,6 +267,9 @@ impl LauncherLayer {
                         .child(copy),
                 )
                 .child(big("link-fingerprint", "This device", fingerprint))
+                .into_any_element(),
+            div()
+                .children(step_rows(&approval, &ink))
                 .into_any_element(),
             crate::a11y::live(
                 sans(400, 13.)
@@ -277,7 +302,7 @@ impl LauncherLayer {
                     "← Back",
                     Box::new(self.on_account(Account::link_cancel)),
                 )),
-                label: super::step(3, "Account · another device"),
+                label: "Account · another device".into(),
                 headline: "Approve this device".into(),
                 lead: None,
                 body,

@@ -8,7 +8,7 @@ use super::super::super::entities::{
 use super::super::super::ink::{self, *};
 use super::super::super::theme;
 use super::super::fields::{NativeInput, TextField};
-use super::{LauncherLayer, LauncherScreen, buttons, closing};
+use super::{LauncherLayer, LauncherScreen, buttons, closing, row, step_rows};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -125,6 +125,20 @@ impl LauncherLayer {
         );
         let busy = self.founding.read(cx).get().busy;
         let fields = &self.fields;
+        let reaching = fields
+            .setup_endpoint
+            .state
+            .read(cx)
+            .value()
+            .trim()
+            .to_owned();
+        let asking = Vec::from_iter(busy.then(|| {
+            row(
+                format!("Asking the node at {reaching}"),
+                "It checks the setup code and says what it is",
+                Progress::Running,
+            )
+        }));
         let address = Typed {
             key: "setup-endpoint",
             label: "Node address",
@@ -164,17 +178,20 @@ impl LauncherLayer {
             Some(self.typed_field(&fields.setup_code, code, window, cx, &ink)),
             self.founding_error(cx, &ink),
             Some(verbs.into_any_element()),
-        ];
+        ]
+        .into_iter()
+        .flatten()
+        .chain(step_rows(&asking, &ink));
         self.frame(
             LauncherScreen {
                 id: "setup",
                 tight: false,
                 caption: "A node of your own.".into(),
                 back: None,
-                label: "[01 / 04] Node".into(),
+                label: "Node".into(),
                 headline: "Set up a new node".into(),
                 lead: Some("Run ducktape run on the computer that will host your network. It prints a setup code and the address it answers at.".into()),
-                body: body.into_iter().flatten().collect(),
+                body: body.collect(),
             },
             window,
             cx,
@@ -308,7 +325,7 @@ impl LauncherLayer {
                 tight: false,
                 caption: "A node of your own.".into(),
                 back: None,
-                label: "[02 / 04] Network".into(),
+                label: "Network".into(),
                 headline: "Found your network".into(),
                 lead: None,
                 body: body.collect(),
@@ -360,7 +377,7 @@ impl LauncherLayer {
                 tight: false,
                 caption: "A node of your own.".into(),
                 back: None,
-                label: "[03 / 04] Setting up".into(),
+                label: "Setting up".into(),
                 headline: format!("Setting up {}", state.network),
                 lead: None,
                 body,
@@ -600,7 +617,7 @@ impl LauncherLayer {
                 tight: false,
                 caption: "A node of your own.".into(),
                 back: None,
-                label: "[01 / 04] Node".into(),
+                label: "Node".into(),
                 headline: "Where will your network run?".into(),
                 lead: Some("On a node: a small program that keeps your network and keeps running when the app is closed.".into()),
                 body: vec![cards.into_any_element(), verbs.into_any_element()],
@@ -665,7 +682,7 @@ impl LauncherLayer {
                 tight: false,
                 caption: "A node of your own.".into(),
                 back: None,
-                label: "[01 / 04] Node".into(),
+                label: "Node".into(),
                 headline: "Starting your node".into(),
                 lead: Some("On this computer, in the background. Founding opens by itself when it answers.".into()),
                 body,
@@ -813,7 +830,7 @@ impl LauncherLayer {
                 tight: false,
                 caption: "A node of your own.".into(),
                 back: None,
-                label: "[04 / 04] Start".into(),
+                label: "Start".into(),
                 headline: "How to start".into(),
                 lead: None,
                 body,
@@ -896,42 +913,6 @@ impl LauncherLayer {
             cx,
         )
     }
-}
-
-fn step_rows<'a>(
-    steps: &'a [ducktape_host::session::Step],
-    ink: &'a Ink,
-) -> impl Iterator<Item = AnyElement> + 'a {
-    steps.iter().enumerate().map(move |(nth, step)| {
-        let (mark, color) = match step.progress {
-            Progress::Done => ("✓", ink.ink),
-            Progress::Running => ("…", ink.ink),
-            Progress::Waiting => ("○", ink.muted),
-            Progress::Failed => ("×", ink.danger),
-        };
-        div()
-            .id(SharedString::from(format!("step/{nth}")))
-            .flex()
-            .items_baseline()
-            .gap(px(12.))
-            .py(px(12.))
-            .border_b_1()
-            .border_color(ink.line)
-            .child(sans(500, 15.).text_color(color).child(mark))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .child(sans(500, 15.).child(step.title.clone()))
-                    .child(
-                        sans(400, 13.)
-                            .text_color(ink.muted)
-                            .child(step.caption.clone()),
-                    ),
-            )
-            .into_any_element()
-    })
 }
 
 fn choice(

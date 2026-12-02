@@ -2,10 +2,10 @@
 //! this device (`recover`); a new key's words shown once (`phrase`), then
 //! three of them asked back (`phrase_check`).
 
-use super::super::super::entities::Account;
+use super::super::super::entities::{Account, Progress};
 use super::super::super::ink::{self, *};
 use super::super::fields::TextField;
-use super::{LauncherLayer, LauncherScreen, buttons};
+use super::{LauncherLayer, LauncherScreen, buttons, row, step_rows};
 use crate::a11y::Control as _;
 use gpui_kit::*;
 
@@ -28,6 +28,14 @@ impl LauncherLayer {
             cx,
         );
         let focused = self.fields.restore.focused(window, cx);
+        let network = self.session.read(cx).get().network.clone();
+        let adding = Vec::from_iter(account.busy.then(|| {
+            row(
+                format!("Adding this device to {network}"),
+                "With the recovery key you typed",
+                Progress::Running,
+            )
+        }));
         let form = div()
             .flex()
             .flex_col()
@@ -59,7 +67,8 @@ impl LauncherLayer {
                 self.with_field(&self.fields.restore, Account::recover_with),
                 Press::busy(account.busy),
                 &ink,
-            )]));
+            )]))
+            .children(step_rows(&adding, &ink));
         self.frame(
             LauncherScreen {
                 id: "recover",
@@ -70,7 +79,7 @@ impl LauncherLayer {
                     "← Back",
                     Box::new(self.on_account(Account::recover_cancel)),
                 )),
-                label: super::step(3, "Account · recovery key"),
+                label: "Account · recovery key".into(),
                 headline: format!("Your {} recovery key", self.session.read(cx).get().network),
                 lead: Some("The 24 words you wrote down for this account. They add this device; nothing else changes.".into()),
                 body: vec![form.into_any_element()],
@@ -198,6 +207,13 @@ impl LauncherLayer {
                 .into_any_element()
             })
             .collect();
+        let confirming = Vec::from_iter(account.busy.then(|| {
+            row(
+                "Adding the recovery key",
+                "Signed by this device",
+                Progress::Running,
+            )
+        }));
         let form = div()
             .flex()
             .flex_col()
@@ -228,7 +244,8 @@ impl LauncherLayer {
                         false,
                         &ink,
                     )),
-            );
+            )
+            .children(step_rows(&confirming, &ink));
         let prompt = format!("Type words {a}, {b} and {c} from your paper.");
         self.frame(
             LauncherScreen {
