@@ -3,7 +3,7 @@
 The signer (core `ops/signer/signer.py`, its manual in core `ops/README.md` § Signing on a Mac) runs
 only its own pinned tools. These three sign, publish and mirror the app's releases, for the release
 workflows' `macos-sign`, `publish` and `mirror` jobs (`.forge/workflows/release-stable.toml`, a
-push to `main`, `release-nightly.toml`, a `nightly` dispatch, and `release-development.toml`, a push to `dev`). Each is called as
+push to `main`, `release-nightly.toml`, a `nightly` dispatch, and `release-development.toml`, a `development` dispatch). Each is called as
 `<tool> <inputs> <out>`, with every needed job's outputs at `inputs/<job>/<path>` and `SIGNER_*`
 set; what it writes in `out` the signer records as the check's outputs. `publish` and `mirror`
 also wait on the workflows' `contract` job, which runs `ops/contract-gate.py` once `linux` and
