@@ -8,6 +8,7 @@ description = "Founding a ducktape network as stateless steps the app calls in o
 [dependencies]
 abi.workspace = true
 base64.workspace = true
+borsh = { workspace = true, features = ["unstable__schema"] }
 blob.workspace = true
 borsh-json.workspace = true
 chat = { git = "duck://duckpond-725bcad1/forge/programs", rev = "96e33b3b1d824564cdad018932061ec92d6d1ddf", package = "chat" }
@@ -35,7 +36,6 @@ view-wire.workspace = true
 tokio = { version = "1", features = ["io-util", "net"] }
 
 [dev-dependencies]
-borsh.workspace = true
 commonware-codec.workspace = true
 commonware-cryptography.workspace = true
 futures.workspace = true

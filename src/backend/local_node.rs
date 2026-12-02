@@ -383,6 +383,7 @@ mod tests {
         let setup = backend::rpc_client(&endpoint);
         let facts = founding::facts(&setup, &code).await?;
         let catalog = founding::catalog(&setup, &code).await?;
+        founding::speaks(&setup, &code).await?;
         let onboarding = founding::onboarding(&setup, &code).await?;
         let picked = catalog
             .into_iter()

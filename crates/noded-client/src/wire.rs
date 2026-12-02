@@ -157,6 +157,21 @@ pub struct OnboardingFile {
     pub bytes: Vec<u8>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+pub struct ShapesAsk {
+    pub programs: Vec<String>,
+}
+
+/// A program's op, query and reply as the pack's code declares them: each the borsh of a
+/// `BorshSchemaContainer` holding the definitions that root reaches.
+#[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+pub struct Shape {
+    pub id: String,
+    pub op: Vec<u8>,
+    pub query: Vec<u8>,
+    pub reply: Vec<u8>,
+}
+
 /// An ask on an unfounded node's setup channel.
 #[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 pub enum SetupAsk {
@@ -169,6 +184,7 @@ pub enum SetupAsk {
     Catalog,
     /// A page of what Start seeds a new network with.
     Onboarding(OnboardingAsk),
+    Shapes(ShapesAsk),
 }
 
 /// What the setup channel answers.
@@ -193,6 +209,7 @@ pub enum SetupAnswer {
     },
     Catalog(Vec<Offered>),
     Onboarding(OnboardingPage),
+    Shapes(Vec<Shape>),
 }
 
 /// A secret as an age file sealed to the one-time recipient the node handed out for it.
