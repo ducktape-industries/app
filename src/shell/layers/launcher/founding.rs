@@ -298,7 +298,10 @@ impl LauncherLayer {
             ),
             self.founding_error(cx, &ink),
             Some(verbs.into_any_element()),
-        ];
+        ]
+        .into_iter()
+        .flatten()
+        .chain(step_rows(&state.found, &ink));
         self.frame(
             LauncherScreen {
                 id: "found",
@@ -308,7 +311,7 @@ impl LauncherLayer {
                 label: "[02 / 04] Network".into(),
                 headline: "Found your network".into(),
                 lead: None,
-                body: body.into_iter().flatten().collect(),
+                body: body.collect(),
             },
             window,
             cx,
@@ -803,6 +806,7 @@ impl LauncherLayer {
             )])
             .into_any_element(),
         );
+        body.extend(step_rows(&state.team, &ink));
         self.frame(
             LauncherScreen {
                 id: "start",

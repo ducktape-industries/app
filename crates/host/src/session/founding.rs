@@ -4,14 +4,16 @@
 
 use std::collections::BTreeSet;
 use std::future::Future;
+use std::sync::Arc;
 
 use super::{Account, AccountStep, Link, Screen, Session, SessionState, Slice, spawn_on_runtime};
 use crate::backend::founding::{Seat, founder_key};
 use crate::backend::rpc_client;
 use crate::contract::{Installed, LocalNode};
 use ducktape_founding::sign_in::{self, Keyed, Wire};
-use ducktape_founding::{self as founding, Facts, Founded, ModelAccount, Onboarding};
+use ducktape_founding::{self as founding, Facts, Founded, Member, ModelAccount, Onboarding};
 use gpui_kit::{App, Context, Entity, Subscription, Task};
+use noded_client::Signer;
 use noded_client::wire::{Found, Offered as Offering};
 use serde_json::Value;
 use view_wire::methods::ModelPlan;
@@ -37,6 +39,7 @@ const INSTALL: [(&str, &str); 3] = [
 ];
 const STARTING_STEP: usize = 1;
 const ANSWERING_STEP: usize = 2;
+const FOUNDING_STEP: usize = 1;
 
 /// What the founding and models screens draw.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -65,6 +68,8 @@ pub struct FoundingState {
     pub tab: Tab,
     pub place: NodeAt,
     pub install: Vec<Step>,
+    pub found: Vec<Step>,
+    pub team: Vec<Step>,
     pub founded_here: bool,
 }
 
@@ -236,6 +241,33 @@ impl Work {
     }
 }
 
+/// A step of the team Start makes, in the order `FoundingState::team` lists them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Team {
+    Accounts,
+    Files,
+    Rooms,
+    Hello,
+}
+
+/// What a team step answers: the members it made, the step after it, or the room the team greets in.
+enum Teamed {
+    Members(Vec<Member>),
+    Next(Team),
+    Greeted(String),
+}
+
+/// What Start carries from one team step to the next.
+struct Starting {
+    founder: u64,
+    onboarding: Onboarding,
+    model: (String, String),
+    members: Vec<Member>,
+    open: OpenRoom,
+}
+
+type OpenRoom = Box<dyn FnOnce(String, &mut App)>;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Seen {
     Nothing,
@@ -367,6 +399,7 @@ impl Founding {
                 |state| {
                     state.busy = false;
                     state.error.clear();
+                    state.found.clear();
                 },
                 cx,
             );
@@ -640,19 +673,46 @@ impl Founding {
         };
         self.chosen = Some((network.clone(), time));
         self.begin(cx);
-        let (endpoint, named, at) = (self.state.endpoint.clone(), network.clone(), halo.clone());
-        let picked = self.state.picked.clone();
-        let work = async move {
-            let founder = founder_key(&named, time).await?;
-            let found = Found {
-                network: named,
-                time,
-                founder: founder.public_key().to_vec(),
-                halo: at,
-                picked,
-            };
-            founding::found(&rpc_client(&endpoint), &code, found).await
+        let steps = found_steps(&network, &self.state.endpoint);
+        self.edit(|state| state.found = steps, cx);
+        let named = network.clone();
+        let key = async move { founder_key(&named, time).await };
+        self.found_call = Some(spawn_on_runtime(cx, key, move |this, key, cx| {
+            this.keyed(code, (network, halo, time), key, cx)
+        }));
+    }
+
+    fn keyed(
+        &mut self,
+        code: node_seal::SetupCode,
+        (network, halo, time): (String, String, u64),
+        key: Result<Arc<dyn Signer>, String>,
+        cx: &mut Context<Self>,
+    ) {
+        let founder = match key {
+            Ok(founder) => founder,
+            Err(error) => {
+                self.found_call = None;
+                self.edit(
+                    |state| {
+                        state.busy = false;
+                        fail_at(&mut state.found, 0, error);
+                    },
+                    cx,
+                );
+                return;
+            }
         };
+        self.edit(|state| reach(&mut state.found, FOUNDING_STEP), cx);
+        let found = Found {
+            network: network.clone(),
+            time,
+            founder: founder.public_key().to_vec(),
+            halo: halo.clone(),
+            picked: self.state.picked.clone(),
+        };
+        let endpoint = self.state.endpoint.clone();
+        let work = async move { founding::found(&rpc_client(&endpoint), &code, found).await };
         self.found_call = Some(spawn_on_runtime(cx, work, move |this, answer, cx| {
             this.founded(network, halo, answer, cx)
         }));
@@ -722,6 +782,7 @@ impl Founding {
                         state.halo_key = key;
                         state.read = read;
                         state.steps = steps;
+                        state.found.clear();
                     },
                     cx,
                 );
@@ -729,7 +790,15 @@ impl Founding {
                 self.session
                     .update(cx, |session, cx| session.connect(endpoint, cx));
             }
-            Err(error) => self.fail(error, cx),
+            Err(error) => {
+                self.edit(
+                    |state| {
+                        state.busy = false;
+                        fail_at(&mut state.found, FOUNDING_STEP, error);
+                    },
+                    cx,
+                );
+            }
         }
     }
 
@@ -823,52 +892,111 @@ impl Founding {
             Some(Some((number, _))) => number,
             _ => return self.fail("Your account is not made yet.", cx),
         };
-        let (client, network) = {
-            let account = self.account.read(cx);
-            (account.client(), account.network().to_owned())
-        };
-        let (named, halo) = (self.state.network.clone(), self.state.halo_key.clone());
-        let (reached, read) = (self.state.endpoint.clone(), self.state.read.clone());
         let onboarding = match self.state.onboarding.clone() {
             Some(Ok(onboarding)) => onboarding,
             Some(Err(why)) => return self.fail(why, cx),
             None => return self.fail("The node gave nothing to start the team with.", cx),
         };
+        let steps = team_steps(&onboarding.names(), &onboarding.rooms, &onboarding.room);
+        let starting = Starting {
+            founder,
+            onboarding,
+            model: (provider, model),
+            members: Vec::new(),
+            open: Box::new(open),
+        };
+        self.begin(cx);
+        self.edit(|state| state.team = steps, cx);
+        self.team(Team::Accounts, starting, cx);
+    }
+
+    fn team(&mut self, step: Team, starting: Starting, cx: &mut Context<Self>) {
+        self.edit(|state| reach(&mut state.team, step as usize), cx);
+        let (client, network) = {
+            let account = self.account.read(cx);
+            (account.client(), account.network().to_owned())
+        };
+        let (founder, onboarding) = (starting.founder, starting.onboarding.clone());
+        let members = starting.members.clone();
+        let wanted = match step {
+            Team::Files => {
+                let at = founding::Where {
+                    network: &self.state.network,
+                    node: &self.state.halo_key,
+                    reached: &self.state.endpoint,
+                    read: &self.state.read,
+                };
+                let model = (starting.model.0.as_str(), starting.model.1.as_str());
+                founding::team_files(&onboarding, &members, model, &at)
+            }
+            Team::Accounts | Team::Rooms | Team::Hello => Vec::new(),
+        };
         let job = async move {
             let seat = Seat::new(client, network)?;
             let node = seat.node();
-            let model = (provider.as_str(), model.as_str());
-            let at = founding::Where {
-                network: &named,
-                node: &halo,
-                reached: &reached,
-                read: &read,
-            };
-            founding::start_team(&node, founder, &onboarding, model, &at).await
-        };
-        self.begin(cx);
-        self.call = Some(spawn_on_runtime(
-            cx,
-            job,
-            move |this, set_up: Result<String, String>, cx| {
-                this.call = None;
-                match set_up {
-                    Ok(room) => {
-                        this.listing = None;
-                        this.edit(
-                            |state| {
-                                state.busy = false;
-                                state.asking = false;
-                            },
-                            cx,
-                        );
-                        this.account.update(cx, |account, cx| account.show_desk(cx));
-                        open(room, cx);
-                    }
-                    Err(error) => this.fail(error, cx),
+            match step {
+                Team::Accounts => founding::team_accounts(&node, founder, &onboarding)
+                    .await
+                    .map(Teamed::Members),
+                Team::Files => founding::configure_team(&node, founder, &members, &wanted)
+                    .await
+                    .map(|()| Teamed::Next(Team::Rooms)),
+                Team::Rooms => founding::open_rooms(&node, &onboarding.rooms)
+                    .await
+                    .map(|()| Teamed::Next(Team::Hello)),
+                Team::Hello => {
+                    let greeter = members
+                        .first()
+                        .ok_or_else(|| "the team has no members".to_owned())?;
+                    founding::greet(&node, founder, greeter, &onboarding.room)
+                        .await
+                        .map(Teamed::Greeted)
                 }
-            },
-        ));
+            }
+        };
+        self.call = Some(spawn_on_runtime(cx, job, move |this, teamed, cx| {
+            this.teamed(step, starting, teamed, cx)
+        }));
+    }
+
+    fn teamed(
+        &mut self,
+        step: Team,
+        mut starting: Starting,
+        teamed: Result<Teamed, String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.call = None;
+        match teamed {
+            Err(error) => {
+                self.edit(
+                    |state| {
+                        state.busy = false;
+                        fail_at(&mut state.team, step as usize, error);
+                    },
+                    cx,
+                );
+            }
+            Ok(Teamed::Members(members)) => {
+                starting.members = members;
+                self.team(Team::Files, starting, cx);
+            }
+            Ok(Teamed::Next(next)) => self.team(next, starting, cx),
+            Ok(Teamed::Greeted(room)) => {
+                self.listing = None;
+                self.edit(
+                    |state| {
+                        state.busy = false;
+                        state.asking = false;
+                        let every_step = state.team.len();
+                        reach(&mut state.team, every_step);
+                    },
+                    cx,
+                );
+                self.account.update(cx, |account, cx| account.show_desk(cx));
+                (starting.open)(room, cx);
+            }
+        }
     }
 
     fn session_moved(&mut self, session: &Entity<Session>, cx: &mut Context<Self>) {
@@ -1380,15 +1508,69 @@ fn unreached(session: &SessionState) -> Option<String> {
 }
 
 fn install_steps(reached: usize) -> Vec<Step> {
-    let progress = |nth: usize| match nth.cmp(&reached) {
-        std::cmp::Ordering::Less => Progress::Done,
-        std::cmp::Ordering::Equal => Progress::Running,
-        std::cmp::Ordering::Greater => Progress::Waiting,
+    let steps = INSTALL.iter();
+    let steps = steps.map(|(title, caption)| step(title, *caption, Progress::Waiting));
+    let mut steps: Vec<Step> = steps.collect();
+    reach(&mut steps, reached);
+    steps
+}
+
+fn found_steps(network: &str, endpoint: &str) -> Vec<Step> {
+    let mut steps = vec![
+        step(
+            "Founder key",
+            format!("Made on this device for {network}"),
+            Progress::Waiting,
+        ),
+        step(
+            &format!("Founding {network}"),
+            format!("The node at {endpoint} makes the genesis and starts the chain"),
+            Progress::Waiting,
+        ),
+    ];
+    reach(&mut steps, 0);
+    steps
+}
+
+fn team_steps(names: &[&str], rooms: &[String], room: &str) -> Vec<Step> {
+    let hello = match names.first() {
+        Some(first) => format!("{first} says hello"),
+        None => "Hello".to_owned(),
     };
-    let steps = INSTALL.iter().enumerate();
-    let steps =
-        steps.map(|(nth, (title, caption))| step(title, (*caption).to_owned(), progress(nth)));
-    steps.collect()
+    let rooms: Vec<String> = rooms.iter().map(|room| format!("#{room}")).collect();
+    let mut steps = vec![
+        step(
+            "Team accounts",
+            format!("{}, managed by your account", names.join(", ")),
+            Progress::Waiting,
+        ),
+        step(
+            "Prompts and tools",
+            "Each member's prompt and where it listens, written to files".to_owned(),
+            Progress::Waiting,
+        ),
+        step("Rooms", rooms.join(", "), Progress::Waiting),
+        step(&hello, format!("In #{room}"), Progress::Waiting),
+    ];
+    reach(&mut steps, 0);
+    steps
+}
+
+fn reach(steps: &mut [Step], reached: usize) {
+    for (nth, step) in steps.iter_mut().enumerate() {
+        step.progress = match nth.cmp(&reached) {
+            std::cmp::Ordering::Less => Progress::Done,
+            std::cmp::Ordering::Equal => Progress::Running,
+            std::cmp::Ordering::Greater => Progress::Waiting,
+        };
+    }
+}
+
+fn fail_at(steps: &mut [Step], nth: usize, reason: String) {
+    if let Some(step) = steps.get_mut(nth) {
+        step.progress = Progress::Failed;
+        step.caption = reason;
+    }
 }
 
 fn node_screen() -> Screen {
@@ -1405,10 +1587,10 @@ fn before_setup() -> Screen {
     }
 }
 
-fn step(title: &str, caption: String, progress: Progress) -> Step {
+fn step(title: &str, caption: impl Into<String>, progress: Progress) -> Step {
     Step {
         title: title.to_owned(),
-        caption,
+        caption: caption.into(),
         progress,
     }
 }
@@ -1473,6 +1655,50 @@ mod tests {
         assert_eq!(progress(super::ANSWERING_STEP), [Done, Done, Running]);
     }
 
+    fn progress_of(steps: &[super::Step]) -> Vec<super::Progress> {
+        steps.iter().map(|step| step.progress).collect()
+    }
+
+    #[test]
+    fn founding_walks_the_key_then_the_node_and_a_refusal_names_its_reason_on_its_step() {
+        use super::Progress::{Done, Failed, Running, Waiting};
+        let progress = progress_of;
+        let mut steps = super::found_steps("halving", "http://127.0.0.1:8545");
+        assert_eq!(progress(&steps), [Running, Waiting]);
+        assert_eq!(steps[1].title, "Founding halving");
+        super::reach(&mut steps, super::FOUNDING_STEP);
+        assert_eq!(progress(&steps), [Done, Running]);
+        let refused = "This node is founded already. Connect to it instead.";
+        super::fail_at(&mut steps, super::FOUNDING_STEP, refused.to_owned());
+        assert_eq!(progress(&steps), [Done, Failed]);
+        assert_eq!(steps[1].caption, refused);
+    }
+
+    #[test]
+    fn the_team_lists_its_members_rooms_and_greeting_and_walks_each_step_in_turn() {
+        use super::Progress::{Done, Failed, Running, Waiting};
+        use super::Team;
+        let progress = progress_of;
+        let rooms = ["qa".to_owned()];
+        let names = ["chief", "tech", "reviewer"];
+        let mut steps = super::team_steps(&names, &rooms, "founders");
+        assert_eq!(progress(&steps), [Running, Waiting, Waiting, Waiting]);
+        let made = "chief, tech, reviewer, managed by your account";
+        assert_eq!(steps[0].caption, made);
+        assert_eq!(steps[2].caption, "#qa");
+        assert_eq!(steps[3].title, "chief says hello");
+        assert_eq!(steps[3].caption, "In #founders");
+        super::reach(&mut steps, Team::Rooms as usize);
+        assert_eq!(progress(&steps), [Done, Done, Running, Waiting]);
+        let refused = "chat refused it";
+        super::fail_at(&mut steps, Team::Rooms as usize, refused.to_owned());
+        assert_eq!(progress(&steps), [Done, Done, Failed, Waiting]);
+        assert_eq!(steps[2].caption, refused);
+        let every_step = steps.len();
+        super::reach(&mut steps, every_step);
+        assert_eq!(progress(&steps), [Done, Done, Done, Done]);
+    }
+
     #[test]
     fn install_reads_the_address_and_the_code_the_node_waits_under() {
         use crate::contract::Installed;
@@ -1524,6 +1750,81 @@ mod tests {
         founding.read_with(cx, |founding, _| {
             assert!(!founding.found_in_flight());
             assert!(!founding.get().busy);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_refused_found_fails_the_founding_step_with_the_nodes_reason(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use super::Progress::{Done, Failed};
+        use super::{Founding, Screen};
+        use gpui_kit::AppContext as _;
+        let session = cx.update(super::super::tests::session);
+        let (_, account, screen) = session.read_with(cx, |session, _| session.parts());
+        let founding = cx.new(|cx| Founding::new(screen, session.clone(), account, cx));
+        let refused = "This node is founded already. Connect to it instead.";
+        founding.update(cx, |founding, cx| {
+            founding.show(Screen::Found, cx);
+            founding.begin(cx);
+            let steps = super::found_steps("halving", "http://127.0.0.1:8545");
+            founding.edit(|state| state.found = steps, cx);
+            founding.edit(
+                |state| super::reach(&mut state.found, super::FOUNDING_STEP),
+                cx,
+            );
+            let (network, halo) = ("halving".to_owned(), "127.0.0.1:4101".to_owned());
+            founding.founded(network, halo, Err(refused.to_owned()), cx);
+        });
+        founding.read_with(cx, |founding, _| {
+            let state = founding.get();
+            assert!(!state.busy);
+            assert_eq!(progress_of(&state.found), [Done, Failed]);
+            assert_eq!(state.found[1].caption, refused);
+            assert!(state.error.is_empty());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_refused_team_step_fails_that_step_and_leaves_the_later_ones_waiting(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use super::Progress::{Done, Failed, Waiting};
+        use super::{Founding, Starting, Team};
+        use gpui_kit::AppContext as _;
+        let session = cx.update(super::super::tests::session);
+        let (_, account, screen) = session.read_with(cx, |session, _| session.parts());
+        let founding = cx.new(|cx| Founding::new(screen, session.clone(), account, cx));
+        let refused = "files refused the write";
+        founding.update(cx, |founding, cx| {
+            founding.begin(cx);
+            let rooms = ["qa".to_owned()];
+            let steps = super::team_steps(&["chief"], &rooms, "founders");
+            founding.edit(|state| state.team = steps, cx);
+            founding.edit(
+                |state| super::reach(&mut state.team, Team::Files as usize),
+                cx,
+            );
+            let starting = Starting {
+                founder: 1,
+                onboarding: ducktape_founding::Onboarding {
+                    room: "founders".to_owned(),
+                    rooms: rooms.to_vec(),
+                    max_tokens: 1,
+                    members: Vec::new(),
+                    tools: Vec::new(),
+                },
+                model: ("anthropic".to_owned(), "a model".to_owned()),
+                members: Vec::new(),
+                open: Box::new(|_, _| {}),
+            };
+            founding.teamed(Team::Files, starting, Err(refused.to_owned()), cx);
+        });
+        founding.read_with(cx, |founding, _| {
+            let state = founding.get();
+            assert!(!state.busy);
+            assert_eq!(progress_of(&state.team), [Done, Failed, Waiting, Waiting]);
+            assert_eq!(state.team[1].caption, refused);
         });
     }
 

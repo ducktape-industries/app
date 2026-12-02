@@ -439,7 +439,12 @@ mod tests {
             reached: "",
             read: &founded.read,
         };
-        founding::start_team(&node, account, &onboarding, ("anthropic", NETWORK), &at)
+        let team = founding::team_accounts(&node, account, &onboarding).await?;
+        let wanted = founding::team_files(&onboarding, &team, ("anthropic", NETWORK), &at);
+        founding::configure_team(&node, account, &team, &wanted).await?;
+        founding::open_rooms(&node, &onboarding.rooms).await?;
+        let greeter = team.first().ok_or("the team has no members")?;
+        founding::greet(&node, account, greeter, &onboarding.room)
             .await
             .map(drop)
     }

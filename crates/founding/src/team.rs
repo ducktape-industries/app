@@ -241,21 +241,6 @@ fn listed_roots(policies: &[Value]) -> Vec<u64> {
         .collect()
 }
 
-pub async fn start_team(
-    node: &Node<'_>,
-    founder: u64,
-    onboarding: &Onboarding,
-    model: (&str, &str),
-    at: &Where<'_>,
-) -> Result<String, String> {
-    let team = team_accounts(node, founder, onboarding).await?;
-    let chief = team.first().ok_or("the team has no members")?;
-    let wanted = team_files(onboarding, &team, model, at);
-    configure_team(node, founder, &team, &wanted).await?;
-    open_rooms(node, &onboarding.rooms).await?;
-    greet(node, founder, chief, &onboarding.room).await
-}
-
 pub async fn open_rooms(node: &Node<'_>, rooms: &[String]) -> Result<(), String> {
     for room in rooms {
         once(node.host.send(chat::PROGRAM, open_room(room)).await)?;
