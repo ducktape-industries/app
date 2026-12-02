@@ -156,8 +156,8 @@ mod inner {
     use super::shared::*;
     use super::*;
     use crate::backend::live::media::{
-        AudioNumbering, Chunker, FRESH, Frame, GOP, Ladder, Pace, PictureKind, Reassembler, Rung,
-        VoiceRate,
+        AudioNumbering, Chunker, FRESH, Frame, GOP, Ladder, Pace, PictureKind, Reassembler,
+        Received, Rung, VoiceRate,
     };
     use crate::backend::live::{Data, Mode, Object, Pushed, Start};
     use crate::runtime::{HostLive, HostPublication, Subscribed, TrackHeard};
@@ -584,8 +584,9 @@ mod inner {
                 });
                 let feed = feed.expect("made above");
                 let word = standing.clone();
+                let name = track.name.to_string();
                 spawn("call-video", move || {
-                    play_video(&mut subscription, feed, word);
+                    play_video(&mut subscription, feed, word, name);
                 });
                 Plays::Video(camera)
             }
@@ -943,6 +944,7 @@ mod inner {
         subscription: &mut crate::runtime::HostSubscription,
         feed: Arc<CameraFeed>,
         standing: Arc<Mutex<Standing>>,
+        track: String,
     ) {
         let mut decoder = VideoDecoder::new().ok();
         if decoder.is_none() {
@@ -952,6 +954,7 @@ mod inner {
         let mut got = ducktape_av::fake::tap("recv.log");
         let mut frames = Reassembler::default();
         let mut showing = false;
+        let mut received = Received::default();
         while let Some(item) = futures::executor::block_on(subscription.recv()) {
             match &item {
                 Subscribed::Heard(heard) => tap(&mut got, format_args!("heard {heard:?}")),
@@ -976,22 +979,41 @@ mod inner {
                     word.track = heard;
                 }
                 Subscribed::Data(data) => {
+                    received.heard(&data);
+                    let cut_short = matches!(
+                        data,
+                        Data::GroupEnd {
+                            complete: false,
+                            ..
+                        }
+                    );
+                    if cut_short {
+                        told(&track, "call_video_group_cut", &received);
+                    }
                     let frame = frames.push(data);
                     let lost_its_place = showing && !frames.armed();
                     if lost_its_place {
                         showing = false;
+                        received.rejoins += 1;
+                        told(&track, "call_video_lost_place", &received);
                         subscription.rejoin();
                         continue;
                     }
                     let Some(frame) = frame else {
                         continue;
                     };
+                    received.frames += 1;
                     let Some(decoder) = &mut decoder else {
                         continue;
                     };
                     match decoder.decode(&frame.data) {
                         Ok(Some(picture)) => {
+                            received.decoded += 1;
+                            let showing_again = !showing;
                             showing = true;
+                            if showing_again {
+                                told(&track, "call_video_showing", &received);
+                            }
                             if shown.is_some()
                                 && let Some(n) = ducktape_av::fake::read_stamp(&picture)
                             {
@@ -1002,11 +1024,30 @@ mod inner {
                             lock(&standing).status = Status::Live;
                         }
                         Ok(None) => {}
-                        Err(_) => frames.reset(),
+                        Err(_) => {
+                            received.undecodable += 1;
+                            frames.reset();
+                        }
                     }
                 }
             }
         }
+        told(&track, "call_video_ended", &received);
+    }
+
+    fn told(track: &str, event: &'static str, received: &Received) {
+        tracing::info!(
+            target: "ducktape::call",
+            event,
+            track,
+            groups = received.groups,
+            groups_cut = received.groups_cut,
+            frames = received.frames,
+            decoded = received.decoded,
+            undecodable = received.undecodable,
+            rejoins = received.rejoins,
+            "a remote picture's counts"
+        );
     }
 
     fn play_audio(

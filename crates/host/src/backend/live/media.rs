@@ -195,6 +195,37 @@ impl Reassembler {
     }
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "browser", allow(dead_code))]
+pub(crate) struct Received {
+    pub(crate) groups: u64,
+    pub(crate) groups_cut: u64,
+    pub(crate) frames: u64,
+    pub(crate) decoded: u64,
+    pub(crate) undecodable: u64,
+    pub(crate) rejoins: u64,
+    last_group: Option<u64>,
+}
+
+#[cfg_attr(feature = "browser", allow(dead_code))]
+impl Received {
+    pub(crate) fn heard(&mut self, data: &Data) {
+        match data {
+            Data::Object { group, .. } => {
+                let a_new_group = self.last_group != Some(*group);
+                if a_new_group {
+                    self.groups += 1;
+                    self.last_group = Some(*group);
+                }
+            }
+            Data::GroupEnd {
+                complete: false, ..
+            } => self.groups_cut += 1,
+            Data::GroupEnd { complete: true, .. } => {}
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct AudioNumbering {
     next: u64,
@@ -435,6 +466,27 @@ mod tests {
                 body,
             })
             .collect()
+    }
+
+    #[test]
+    fn a_remote_track_counts_each_group_once_and_each_group_cut() {
+        let mut received = Received::default();
+        for data in objects_of(4, vec![vec![0; 8], vec![0; 8]]) {
+            received.heard(&data);
+        }
+        received.heard(&Data::GroupEnd {
+            group: 4,
+            complete: true,
+        });
+        for data in objects_of(5, vec![vec![0; 8]]) {
+            received.heard(&data);
+        }
+        received.heard(&Data::GroupEnd {
+            group: 5,
+            complete: false,
+        });
+        assert_eq!(received.groups, 2);
+        assert_eq!(received.groups_cut, 1);
     }
 
     fn voice_packet(object: u32) -> Object {
