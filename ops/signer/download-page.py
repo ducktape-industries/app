@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# The mirror's download page: `download-page.py <staged> <key>=<file>` writes `index.html` in <staged>, in ducktape.industries' look, listing the app's stable and nightly channel files and the node's release and nightly release.json by the urls each names.
+# The mirror's download page: `download-page.py <staged> <key>=<file>` writes `index.html` in <staged>, in ducktape.industries' look, listing the app's stable, nightly and development channel files and the node's release, nightly and development release.json by the urls each names.
 # <key> is the document the calling mirror is about to publish, read from <file>; the others are read from the mirror, each left out while one of its links doesn't answer.
 import html
 import json
@@ -14,8 +14,10 @@ NODE = {"linux-x86_64": "Linux (x86_64)", "linux-aarch64": "Linux (arm64)", "mac
 DOCUMENTS = {
     "app/stable.json": ("app", "app-stable", "Stable"),
     "app/nightly.json": ("app", "app-nightly", "Nightly"),
+    "app/development.json": ("app", "app-development", "Development"),
     "ducktape/release.json": ("node", "node-release", "Release"),
     "ducktape/nightly/release.json": ("node", "node-nightly", "Nightly"),
+    "ducktape/development/release.json": ("node", "node-development", "Development"),
 }
 GROUPS = {
     "app": ("The app", 'For Mac and Linux. Once installed it keeps itself up to date on the channel you pick in Settings › Updates. '
@@ -47,7 +49,7 @@ def node_release(key, text):
     rows = [(label, binaries[platform].get("url") or f"{MIRROR}{folder}/ducktape-{platform}",
              binaries[platform].get("size"), str(binaries[platform].get("sha256", "")))
             for platform, label in NODE.items() if platform in binaries]
-    published = time.strftime(WHEN, time.gmtime(int(released["time"])))
+    published = time.strftime(WHEN, time.gmtime(max(int(released[key]) for key in ("time", "programs_time") if key in released)))
     return str(released.get("commit", ""))[:7], published, rows
 
 
@@ -138,7 +140,7 @@ PAGE = """<!doctype html>
   section {{ margin-top: 1.75rem; }}
   section > h3 {{ display: flex; align-items: center; gap: 0.5rem; font: 500 1rem/1.3 var(--sans); margin: 0; }}
   section > h3::before {{ content: ""; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--tape); }}
-  section[id$="-nightly"] > h3::before {{ background: none; box-shadow: inset 0 0 0 1.5px var(--muted); }}
+  section[id$="-nightly"] > h3::before, section[id$="-development"] > h3::before {{ background: none; box-shadow: inset 0 0 0 1.5px var(--muted); }}
   .version {{ font: 0.8125rem/1 var(--mono); color: var(--muted); }}
   .when {{ font: 0.75rem/1.4 var(--mono); color: var(--muted); margin: 0.25rem 0 0.75rem 1rem; }}
   .builds {{ list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); gap: 0.75rem; }}
@@ -160,7 +162,7 @@ PAGE = """<!doctype html>
 <main>
 <p class="eyebrow">dl.ducktape.industries</p>
 <h1>All builds</h1>
-<p class="lede">The newest build on each channel. Stable is the release; nightly is built each day from the development branch.</p>
+<p class="lede">The newest build on each channel. Stable is the release; nightly is built once a day from the development branch and is what stable is taken from; development is built at each merge into it.</p>
 {groups}
 </main>
 <footer><span>Each link is the one its signed file names.</span><a href="https://ducktape.industries/">ducktape.industries</a></footer>

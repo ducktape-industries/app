@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# The signer's ducktape-mirror tool: `ducktape-mirror.sh <inputs> <out>` uploads a ducktape release (core's release-ducktape workflow, or with CHANNEL nightly its nightly) to the R2 mirror under ducktape/ (ducktape/nightly/): the programs and web packs, each node binary and halo binary with its .sha256, the download page (download-page.py), and release.json, naming each binary's url, last.
-# It mirrors only over a release the bucket itself holds as older (a missing release.json is none), stops on any other read, and reads the R2 credentials from the keychain (README.md).
+# The signer's ducktape-mirror tool: `ducktape-mirror.sh <inputs> <out>` uploads a ducktape release to the R2 mirror under ducktape/, ducktape/nightly/ or ducktape/development/ for CHANNEL: the programs pack (programs' pack or core's release-ducktape workflows), the web pack with each node and halo binary and its .sha256 (core's), the download page (download-page.py), and release.json last.
+# Each part goes up only over an older one the bucket's release.json holds (the pack by its programs commit's time, the binaries by core's), and release.json keeps the newer of each; it stops on any other read, and reads the R2 credentials from the keychain (README.md).
 set -euo pipefail
 inputs=${1:?the inputs folder the signer hands over}
 out=${2:?the folder the signer keeps}
 case "${SIGNER_ENV_CHANNEL:-}" in
   "" | stable) folder=ducktape ;;
   nightly) folder=ducktape/nightly ;;
+  development) folder=ducktape/development ;;
   *) echo "ducktape-mirror: no node release is published on channel $SIGNER_ENV_CHANNEL" >&2; exit 1 ;;
 esac
 mirror=https://dl.ducktape.industries/$folder
@@ -18,41 +19,41 @@ secret() {
 }
 staged="$(dirname "$out")/mirrored"
 mkdir -p "$staged" "$out"
-time=$(python3 - "$inputs" "$staged" "$mirror" "${platforms[@]}" <<'PY'
+python3 - "$inputs" "$staged" "$mirror" "${platforms[@]}" <<'PY'
 import hashlib, json, shutil, sys
 from pathlib import Path
 inputs, staged, mirror, platforms = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], sys.argv[4:]
 def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
-programs = inputs / "programs"
-release = json.loads((programs / "release.json").read_text())
-order, binaries, halos = [], {}, {}
-for packed in ("programs", "web"):
-    pack_sha = (inputs / packed / f"{packed}.sha256").read_text().split()[0]
-    pack = inputs / packed / f"{packed}-{pack_sha}.tar.zst"
+def packed(name):
+    pack_sha = (inputs / name / f"{name}.sha256").read_text().split()[0]
+    pack = inputs / name / f"{name}-{pack_sha}.tar.zst"
     if not pack.is_file() or sha(pack) != pack_sha:
-        sys.exit(f"ducktape-mirror: the {packed} pack handed over is not {packed}-{pack_sha}.tar.zst")
+        sys.exit(f"ducktape-mirror: the {name} pack handed over is not {name}-{pack_sha}.tar.zst")
     shutil.copy(pack, staged / pack.name)
-    order.append(pack.name)
-for platform in platforms:
-    for kind, listed in (("ducktape", binaries), ("halo", halos)):
-        name = f"{kind}-{platform}"
-        binary = inputs / platform / name
-        written = (inputs / platform / f"{name}.sha256").read_text().split()
-        if not binary.is_file() or written != [sha(binary), name]:
-            sys.exit(f"ducktape-mirror: {name}.sha256 does not name the {name} handed over")
-        listed[platform] = {"url": f"{mirror}/{name}", "sha256": written[0], "size": binary.stat().st_size}
-        for file in (name, f"{name}.sha256"):
-            shutil.copy(inputs / platform / file, staged / file)
-            order.append(file)
-release["binaries"] = binaries
-release["halo"] = halos
-(staged / "release.json").write_text(json.dumps(release) + "\n")
-order.append("release.json")
-(staged / "order").write_text("\n".join(order) + "\n")
-print(int(release["time"]))
+    return pack.name
+handed = {"record": json.loads((inputs / "programs" / "release.json").read_text()), "pack": [], "binaries": [], "listed": {}}
+if (inputs / "programs" / "programs.sha256").is_file():
+    handed["pack"].append(packed("programs"))
+if (inputs / "web").is_dir():
+    handed["binaries"].append(packed("web"))
+    binaries, halos = {}, {}
+    for platform in platforms:
+        for kind, listed in (("ducktape", binaries), ("halo", halos)):
+            name = f"{kind}-{platform}"
+            binary = inputs / platform / name
+            written = (inputs / platform / f"{name}.sha256").read_text().split()
+            if not binary.is_file() or written != [sha(binary), name]:
+                sys.exit(f"ducktape-mirror: {name}.sha256 does not name the {name} handed over")
+            listed[platform] = {"url": f"{mirror}/{name}", "sha256": written[0], "size": binary.stat().st_size}
+            for file in (name, f"{name}.sha256"):
+                shutil.copy(inputs / platform / file, staged / file)
+                handed["binaries"].append(file)
+    handed["listed"] = {"binaries": binaries, "halo": halos}
+if not handed["pack"] and not handed["binaries"]:
+    sys.exit("ducktape-mirror: neither a programs pack nor the web pack and binaries were handed over")
+(staged / "handed.json").write_text(json.dumps(handed))
 PY
-)
 access_key_id=$(secret r2-access-key-id)
 secret_access_key=$(secret r2-secret-access-key)
 account_id=$(secret r2-account-id)
@@ -64,18 +65,58 @@ r2() {
 held="$staged/held-release.json"
 refusal="$staged/held-release.err"
 if r2 s3api get-object --bucket "$bucket" --key "$folder/release.json" "$held" >/dev/null 2>"$refusal"; then
-  mirrored=$(python3 -c 'import json, sys; print(int(json.load(open(sys.argv[1]))["time"]))' "$held" 2>/dev/null) || {
-    echo "ducktape-mirror: the bucket's $folder/release.json names no time: not mirrored" >&2
-    exit 1
-  }
+  :
 elif grep -q NoSuchKey "$refusal"; then
-  mirrored=0
+  rm -f "$held"
 else
   echo "ducktape-mirror: the bucket's $folder/release.json did not read, so nothing is mirrored: $(cat "$refusal")" >&2
   exit 1
 fi
-if [[ "$mirrored" -ge "$time" ]]; then
-  echo "ducktape-mirror: the bucket already holds a release of $mirrored, not older than $time: not mirrored"
+time=$(python3 - "$staged" "$held" "$folder" <<'PY'
+import json, sys
+from pathlib import Path
+staged, held_path, folder = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
+handed = json.loads((staged / "handed.json").read_text())
+record = handed["record"]
+def made(document):
+    binaries = document.get("time")
+    pack = document.get("programs_time", binaries)
+    return (None if binaries is None else int(binaries)), (None if pack is None else int(pack))
+held = None
+if held_path.is_file():
+    try:
+        held = json.loads(held_path.read_text())
+        held_binaries, held_pack = made(held)
+    except (ValueError, TypeError, AttributeError):
+        held_pack = None
+    if held_pack is None:
+        sys.exit(f"ducktape-mirror: the bucket's {folder}/release.json names no time: not mirrored")
+handed_binaries, handed_pack = made(record)
+if handed["binaries"] and handed_binaries is None:
+    sys.exit("ducktape-mirror: the release.json handed over names no time for its binaries")
+if handed["pack"] and handed_pack is None:
+    sys.exit("ducktape-mirror: the release.json handed over names no time for its pack")
+newer_pack = bool(handed["pack"]) and (held is None or handed_pack > held_pack)
+newer_binaries = bool(handed["binaries"]) and (held is None or held_binaries is None or handed_binaries > held_binaries)
+merged = dict(held or {})
+order, times = [], []
+if newer_pack:
+    merged.update({key: record[key] for key in ("programs", "lab", "board", "pack", "programs_time") if key in record})
+    order += handed["pack"]
+    times.append(handed_pack)
+if newer_binaries:
+    merged.update({key: record[key] for key in ("commit", "time")})
+    merged.update(handed["listed"])
+    order += handed["binaries"]
+    times.append(handed_binaries)
+if order:
+    (staged / "release.json").write_text(json.dumps(merged) + "\n")
+    (staged / "order").write_text("\n".join(order + ["release.json"]) + "\n")
+    print(max(times))
+PY
+)
+if [[ -z "$time" ]]; then
+  echo "ducktape-mirror: the bucket's $folder/release.json already holds parts not older than these: not mirrored"
   exit 0
 fi
 while read -r name; do

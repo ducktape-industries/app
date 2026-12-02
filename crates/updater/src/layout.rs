@@ -21,26 +21,24 @@ use crate::sha::Sha;
 /// bucket other repos (programs, modules-lab) publish into as well.
 pub const BASE_URL: &str = "https://dl.ducktape.industries/app/";
 
-/// A release channel: its own signed manifest under [`BASE_URL`], signed by
-/// the same key as the other. Stable is `main`, nightly is `dev` once a day.
-/// Sequences are ONE order across both (a release's sequence is its commit's
-/// committer time), so "newer" means the same thing whichever channel a
-/// release came from.
+/// A release channel: one signed manifest under [`BASE_URL`], its sequence the commit's committer time, one order across every channel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Channel {
     #[default]
     Stable,
     Nightly,
+    Development,
 }
 
 impl Channel {
-    pub const ALL: [Channel; 2] = [Channel::Stable, Channel::Nightly];
+    pub const ALL: [Channel; 3] = [Channel::Stable, Channel::Nightly, Channel::Development];
 
     /// The manifest's `channel` field and its file's stem.
     pub fn name(self) -> &'static str {
         match self {
             Channel::Stable => "stable",
             Channel::Nightly => "nightly",
+            Channel::Development => "development",
         }
     }
 
@@ -76,6 +74,8 @@ mod tests {
         assert_eq!(Channel::Stable.file(), "stable.json");
         assert_eq!(Channel::Nightly.file(), "nightly.json");
         assert_eq!(Channel::of("nightly"), Some(Channel::Nightly));
+        assert_eq!(Channel::Development.file(), "development.json");
+        assert_eq!(Channel::of("development"), Some(Channel::Development));
         assert_eq!(Channel::of("beta"), None);
         assert_eq!(Channel::default(), Channel::Stable);
         assert!(BASE_URL.starts_with("https://") && BASE_URL.ends_with('/'));

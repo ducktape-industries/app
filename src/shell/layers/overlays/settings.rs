@@ -1213,6 +1213,7 @@ impl OverlayLayer {
                 let label = match channel {
                     Channel::Stable => "Stable",
                     Channel::Nightly => "Nightly",
+                    Channel::Development => "Development",
                 };
                 let pick: Pick = Rc::new(move |cx| {
                     crate::update::choose(channel);

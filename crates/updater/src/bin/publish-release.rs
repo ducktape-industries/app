@@ -26,7 +26,7 @@ use ducktape_updater::{
     verify_manifest, verify_record,
 };
 
-const USAGE: &str = "usage: RELEASE_SIGNING_KEY=<64 hex> publish-release --channel stable|nightly \
+const USAGE: &str = "usage: RELEASE_SIGNING_KEY=<64 hex> publish-release --channel stable|nightly|development \
 --sequence <committer time> --display TEXT \
 --published-at TIME --out DIR --archive <os>-<arch>=PATH [--archive ...] [--notes-url URL] \
 [--expect-key HEX] [--record FILES_ROOT, as the signer's release-manifest tool: SIGNER_INPUTS, \
@@ -103,7 +103,8 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
         let value = args.next().ok_or(format!("{flag} needs a value"))?;
         match flag.as_str() {
             "--channel" => {
-                channel = Some(Channel::of(&value).ok_or("--channel is stable or nightly")?);
+                channel =
+                    Some(Channel::of(&value).ok_or("--channel is stable, nightly or development")?);
             }
             "--sequence" => {
                 sequence = Some(value.parse().map_err(|_| "--sequence takes a number")?);
@@ -329,7 +330,7 @@ mod tests {
         let bad = parse(["--archive", "linux=/a"].map(String::from)).unwrap_err();
         assert!(bad.contains("<os>-<arch>"), "{bad}");
         let bad = parse(["--channel", "beta"].map(String::from)).unwrap_err();
-        assert!(bad.contains("stable or nightly"), "{bad}");
+        assert!(bad.contains("stable, nightly or development"), "{bad}");
         let unnamed = parse(["--archive", "linux-x86_64=/a"].map(String::from)).unwrap_err();
         assert_eq!(unnamed, "--channel is required");
     }

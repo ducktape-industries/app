@@ -93,10 +93,10 @@ provided by views; review the capture before sharing it.
 
 Releases are published to `https://dl.ducktape.industries/app/`: one
 channel file per channel (`stable.json` is `main`, `nightly.json` is `dev`
-once a day) naming each platform's archive by its sha256, size and url, all
-under the release signature (`index.html` there links both channels'
-newest archives, and the newest `ducktape` node binaries, released and
-nightly, by the urls their `release.json` names). An installed app keeps itself up to date from the url
+once a day, `development.json` is `dev` at each push) naming each platform's archive by its sha256, size and url, all
+under the release signature (`index.html` there links each channel's
+newest archives, and the newest `ducktape` node binaries, released,
+nightly and development, by the urls their `release.json` names). An installed app keeps itself up to date from the url
 its channel names; Settings › Updates picks the channel.
 Its "Update automatically" switch (on unless turned off) stops that: off,
 the app still checks and says what is newer, but downloads and installs
@@ -104,7 +104,7 @@ nothing until you press Update now there.
 Updates shows the compressed archive's total download size for your platform
 beside an available update and while downloading. This is not the installed
 app's disk footprint or the bytes remaining on a resumed download.
-For nightly, read `nightly.json` instead of `stable.json` below.
+For nightly or development, read `nightly.json` or `development.json` instead of `stable.json` below.
 
 Default desktop builds and releases carry the web view (CEF), which draws web
 pages and artifacts in place. A download a web page starts (never an artifact) saves to `~/Downloads`
