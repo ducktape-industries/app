@@ -5,13 +5,14 @@ use super::super::fields;
 use super::{OverlayLayer, card_edge, dialog_fit, run, scrim};
 use crate::a11y::Control as _;
 use crate::shell::entities::{Overlay, Spot};
+use gpui_kit::assets::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 #[cfg(target_os = "macos")]
-const ANOTHER: &str = "⌘↵ for a new window";
+const SECONDARY: &str = "⌘";
 #[cfg(not(target_os = "macos"))]
-const ANOTHER: &str = "ctrl ↵ for a new window";
+const SECONDARY: &str = "ctrl";
 
 impl OverlayLayer {
     pub(super) fn spotlight(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -20,7 +21,13 @@ impl OverlayLayer {
             self.prefs.read(cx).get().dark(),
         );
         let input = self.field.clone();
-        let field = fields::bare("spotlight", &input, 20., false, cx);
+        let field = fields::bare(
+            "spotlight",
+            &input,
+            design::type_scale::TITLE as f32,
+            false,
+            cx,
+        );
         let rows = self.rows(cx);
         let count = rows.len();
         let pick = self
@@ -37,6 +44,15 @@ impl OverlayLayer {
                 _ => None,
             })
             .filter(|_| headless);
+        let switches = rows
+            .get(pick)
+            .is_some_and(|row| row.held || matches!(row.spot, Spot::Switch(_)));
+        let mut verbs = vec![(if switches { "Switch" } else { "Open" }, vec!["↵"])];
+        if another.is_some() {
+            verbs.push(("New window", vec![SECONDARY, "↵"]));
+        }
+        let network = self.session.read(cx).get().network.clone();
+        let query = self.spotlight.read(cx).get().query.trim().to_owned();
         let (runner, entities) = (self.overlays.entity().clone(), self.app.clone());
         let alone = self.inset(window, cx).alone;
         let mut list = div()
@@ -50,22 +66,21 @@ impl OverlayLayer {
         let mut children = 0;
         let mut at = Vec::with_capacity(count);
         let chords = crate::shell::chords();
-        let mut group = "";
+        let mut section = None;
         for (nth, row) in rows.into_iter().enumerate() {
-            if row.group != group {
-                group = row.group;
-                if nth > 0 {
-                    list = list.child(div().mt(px(6.)).mb(px(6.)).h(px(1.)).bg(ink.line));
+            if row.section != section {
+                section = row.section;
+                if let Some(head) = section {
                     children += 1;
+                    list = list.child(
+                        sans(500, design::type_scale::CAPTION as f32)
+                            .text_color(ink.muted)
+                            .px(px(design::spacing::BLOCK as f32))
+                            .pt(px(design::spacing::SM as f32))
+                            .pb(px(design::spacing::XXS as f32))
+                            .child(head),
+                    );
                 }
-                children += 1;
-                list = list.child(
-                    sans(500, 12.)
-                        .text_color(ink.muted)
-                        .px(px(16.))
-                        .py(px(6.))
-                        .child(group),
-                );
             }
             let (overlays, app) = (self.overlays.entity().clone(), self.app.clone());
             let spot = row.spot.clone();
@@ -75,35 +90,54 @@ impl OverlayLayer {
                 .iter()
                 .find(|(name, _)| *name == row.title)
                 .map(|(_, chord)| chord.clone());
-            let hint = match (picked, held || matches!(row.spot, Spot::Switch(_))) {
-                (false, _) => "",
-                (true, true) => "switch ↵",
-                (true, false) => "↵",
-            };
+            let icon = lead(&row.spot);
             at.push(if nth == 0 { 0 } else { children });
             children += 1;
             list = list.child(
-                sans(400, 13.)
+                sans(400, design::type_scale::BODY as f32)
                     .id(SharedString::from(format!("spotlight/{nth}")))
                     .control(Role::ListBoxOption, SharedString::from(row.title.clone()))
                     .aria_selected(picked)
                     .when(picked, |row| row.aria_active_descendant())
-                    .when_some(chord, |row, chord| row.aria_keyshortcuts(chord))
+                    .when_some(chord.clone(), |row, chord| row.aria_keyshortcuts(chord))
                     .flex()
-                    .items_baseline()
-                    .gap(px(12.))
-                    .px(px(16.))
-                    .py(px(10.))
+                    .items_center()
+                    .flex_shrink_0()
+                    .gap(px(design::spacing::LG as f32))
+                    .mx(px(design::spacing::XXS as f32))
+                    .px(px((design::spacing::BLOCK - design::spacing::XXS) as f32))
+                    .h(px(
+                        design::height::CONTROL as f32 + 2. * design::spacing::XXS as f32
+                    ))
                     .cursor_pointer()
-                    .when(picked, |row| row.bg(ink.surface))
+                    .when(picked, |row| row.bg(ink.raised))
                     .on_click(move |_, _, cx| run(&overlays, &app, Some(spot.clone()), cx))
                     .child(
-                        sans(if picked { 500 } else { 400 }, 15.)
+                        div()
+                            .flex_none()
+                            .size(px(design::height::HIT as f32))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .bg(if picked { ink.bg } else { ink.raised })
                             .text_color(ink.ink)
-                            .child(row.title),
+                            .child(
+                                gpui_kit::component::Icon::new(icon)
+                                    .size(px(design::height::ICON as f32)),
+                            ),
                     )
                     .child(
-                        div()
+                        sans(
+                            if picked { 500 } else { 400 },
+                            design::type_scale::BODY as f32,
+                        )
+                        .min_w_0()
+                        .truncate()
+                        .text_color(ink.ink)
+                        .child(row.title),
+                    )
+                    .child(
+                        sans(400, design::type_scale::SECONDARY as f32)
                             .flex_1()
                             .min_w_0()
                             .truncate()
@@ -122,16 +156,22 @@ impl OverlayLayer {
                                 .child("Open window"),
                         )
                     })
-                    .child(sans(400, 12.).text_color(ink.muted).child(hint)),
+                    .when_some(chord, |line, chord| line.child(keycap(&ink, chord)))
+                    .child(
+                        sans(400, design::type_scale::CAPTION as f32)
+                            .flex_none()
+                            .text_color(ink.muted)
+                            .child(row.kind),
+                    ),
             );
         }
         if count == 0 {
             list = list.child(
-                sans(400, 14.)
-                    .px(px(16.))
-                    .py(px(12.))
+                sans(400, design::type_scale::BODY as f32)
+                    .px(px(design::spacing::BLOCK as f32))
+                    .py(px(design::spacing::LG as f32))
                     .text_color(ink.muted)
-                    .child("Nothing here by that name."),
+                    .child(format!("Nothing matches \u{201c}{query}\u{201d}")),
             );
         }
         let combo = crate::a11y::combo_box("spotlight/search", &input.read(cx).focus_handle(cx), {
@@ -159,7 +199,9 @@ impl OverlayLayer {
         let popped = alone && cfg!(target_os = "macos");
         let focused = input.read(cx).focus_handle(cx).is_focused(window);
         let header = div()
-            .h(px(tall(56.)))
+            .h(px(
+                design::height::CONTROL as f32 + 2. * design::spacing::MD as f32
+            ))
             .flex_shrink_0()
             .px(px(16.))
             .flex()
@@ -171,7 +213,7 @@ impl OverlayLayer {
             })
             .gap(px(12.))
             .child(div().flex_1().child(field))
-            .child(mono(400, 12.).text_color(ink.muted).child("esc"));
+            .child(keycap(&ink, "esc"));
         let header = crate::a11y::around_field(header, focused && !popped, ink.ring(false));
         let spotlight = self.spotlight.entity().clone();
         let scroll = self.spotlight_rows.clone();
@@ -234,24 +276,7 @@ impl OverlayLayer {
                     spotlight.update(cx, |spotlight, cx| spotlight.move_pick(down, count, cx));
                 })
                 .child(combo.child(header).child(list))
-                .child(
-                    sans(400, 12.)
-                        .flex_shrink_0()
-                        .flex()
-                        .gap(px(20.))
-                        .px(px(16.))
-                        .py(px(10.))
-                        .border_t_1()
-                        .border_color(ink.line)
-                        .text_color(ink.muted)
-                        .child("↑ ↓ to move")
-                        .child(match headless {
-                            true => "↵ to switch or open",
-                            false => "↵ to open",
-                        })
-                        .when(headless, |footer| footer.child(ANOTHER))
-                        .child("esc to close"),
-                )
+                .when(count > 0, |card| card.child(footer(&ink, network, verbs)))
                 .into_any_element()
             },
         )
@@ -278,4 +303,85 @@ fn fit_window(asked: std::rc::Rc<std::cell::Cell<Option<Pixels>>>, edge: f32) ->
     )
     .absolute()
     .size_full()
+}
+
+fn keycap(ink: &Ink, label: impl Into<SharedString>) -> Div {
+    mono(400, design::type_scale::CAPTION as f32)
+        .flex_none()
+        .h(px(design::height::AVATAR as f32))
+        .min_w(px(design::height::AVATAR as f32))
+        .px(px(design::spacing::XS as f32))
+        .flex()
+        .items_center()
+        .justify_center()
+        .border_1()
+        .border_color(ink.strong)
+        .bg(ink.surface)
+        .text_color(ink.muted)
+        .child(label.into())
+}
+
+fn footer(ink: &Ink, network: String, verbs: Vec<(&'static str, Vec<&'static str>)>) -> Div {
+    let mut does = div()
+        .flex()
+        .items_center()
+        .gap(px(design::spacing::LG as f32));
+    for (nth, (verb, keys)) in verbs.into_iter().enumerate() {
+        if nth > 0 {
+            does = does.child(
+                div()
+                    .w(px(1.))
+                    .h(px(design::height::ICON as f32))
+                    .bg(ink.strong),
+            );
+        }
+        does = does.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(design::spacing::XXS as f32))
+                .child(
+                    sans(500, design::type_scale::SECONDARY as f32)
+                        .mr(px(design::spacing::XXS as f32))
+                        .text_color(ink.ink)
+                        .child(verb),
+                )
+                .children(keys.into_iter().map(|key| keycap(ink, key))),
+        );
+    }
+    sans(400, design::type_scale::CAPTION as f32)
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_between()
+        .h(px(
+            design::height::CONTROL as f32 + 2. * design::spacing::XXS as f32
+        ))
+        .px(px(design::spacing::BLOCK as f32))
+        .border_t_1()
+        .border_color(ink.line)
+        .bg(ink.surface)
+        .text_color(ink.muted)
+        .child(network)
+        .child(does)
+}
+
+fn lead(spot: &Spot) -> IconName {
+    use crate::backend::Appearance;
+    match spot {
+        Spot::Open(_) | Spot::Another(_) => IconName::WindowRestore,
+        Spot::Switch(_) => IconName::Globe,
+        Spot::Apart(_) => IconName::SquareArrowOutUpRight,
+        Spot::Link(_) => IconName::FileText,
+        Spot::Settings => IconName::Settings,
+        Spot::Notifications => IconName::Bell,
+        Spot::OtherNetwork => IconName::Plus,
+        Spot::FillWindow | Spot::HoldWindow | Spot::KeepOnTop => IconName::PanelLeft,
+        Spot::Help => IconName::Info,
+        Spot::Account | Spot::CreateAccount => IconName::User,
+        Spot::Lock => IconName::EyeOff,
+        Spot::Appearance(Appearance::Light) => IconName::Sun,
+        Spot::Appearance(Appearance::Dark) => IconName::Moon,
+        Spot::Appearance(Appearance::System) => IconName::Palette,
+    }
 }

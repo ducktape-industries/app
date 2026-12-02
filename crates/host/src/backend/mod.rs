@@ -25,6 +25,7 @@ mod prefs;
 #[cfg(feature = "recovery")]
 pub mod recovery;
 mod session;
+mod spotlight_recent;
 pub mod views;
 
 /// Where the host keeps its files: the shell's word (`contract::Dirs`).
@@ -54,6 +55,9 @@ pub use session::{
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use session::{answer_open, seat_serial};
+pub use spotlight_recent::{
+    NetworkRecent, RecentRow, SpotlightRecent, load_spotlight_recent, save_spotlight_recent,
+};
 
 use std::path::Path;
 

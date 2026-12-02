@@ -323,14 +323,23 @@ impl OverlayLayer {
         let on_top = super::super::windows::can_keep_above(cx)
             .then(|| windows.console().is_some_and(|key| windows.on_top(key)));
         let held = windows.headless().then(|| windows.held(&self.net, cx));
-        self.spotlight.read(cx).get().rows(
+        let session = self.session.read(cx).get();
+        let spotlight = self.spotlight.read(cx).get();
+        let listed = spotlight.listed(
             self.rail.read(cx),
-            self.session.read(cx).get(),
+            session,
             self.account.read(cx).get(),
             self.framed,
             on_top,
             held.as_deref(),
-        )
+        );
+        let recent = self
+            .prefs
+            .read(cx)
+            .get()
+            .spotlight_recent
+            .of(&session.chain);
+        spotlight.found(listed, recent)
     }
 }
 
@@ -365,7 +374,14 @@ pub(super) fn run(
         let index = layout.focused;
         layout.panes.get(index)?.frame.map(|_| (desk, index))
     };
-    match overlays.update(cx, |overlays, cx| overlays.submit(picked, cx)) {
+    let ran = overlays.update(cx, |overlays, cx| overlays.submit(picked, cx));
+    if let Some(spot) = &ran {
+        let chain = overlays.read(cx).chain(cx);
+        app.prefs.update(cx, |prefs, cx| {
+            prefs.note_spotlight(&chain, &spot.key(), cx)
+        });
+    }
+    match ran {
         Some(Spot::Settings) => app
             .windows
             .update(cx, |windows, cx| windows.open_settings(None, cx)),

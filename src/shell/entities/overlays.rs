@@ -95,13 +95,41 @@ pub(crate) enum Spot {
     Link(String),
 }
 
+impl Spot {
+    pub(crate) fn key(&self) -> String {
+        use crate::backend::Appearance;
+        match self {
+            Spot::Open(program) | Spot::Another(program) => format!("program/{program}"),
+            Spot::Switch(url) => format!("network/{url}"),
+            Spot::Apart(url) => format!("apart/{url}"),
+            Spot::Link(link) => link.clone(),
+            Spot::Settings => "settings".into(),
+            Spot::CreateAccount => "create-account".into(),
+            Spot::Lock => "lock".into(),
+            Spot::Appearance(Appearance::Light) => "appearance/light".into(),
+            Spot::Appearance(Appearance::Dark) => "appearance/dark".into(),
+            Spot::Appearance(Appearance::System) => "appearance/system".into(),
+            Spot::OtherNetwork => "add-network".into(),
+            Spot::Help => "help".into(),
+            Spot::FillWindow => "fill-window".into(),
+            Spot::HoldWindow => "move-window".into(),
+            Spot::KeepOnTop => "keep-on-top".into(),
+            Spot::Notifications => "notifications".into(),
+            Spot::Account => "account".into(),
+        }
+    }
+}
+
+/// One row Spotlight lists: what it is (`kind`), its words, what running it does, and the
+/// part of the list it sits in when nothing is typed (`section`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SpotRow {
-    pub(crate) group: &'static str,
+    pub(crate) kind: String,
     pub(crate) title: String,
     pub(crate) meta: String,
     pub(crate) spot: Spot,
     pub(crate) held: bool,
+    pub(crate) section: Option<&'static str>,
 }
 
 pub(crate) struct Overlays {
@@ -273,6 +301,10 @@ impl Overlays {
 
     pub(crate) fn take_left_by_keys(&mut self) -> bool {
         std::mem::take(&mut self.left_by_keys)
+    }
+
+    pub(crate) fn chain(&self, cx: &gpui_kit::App) -> String {
+        self.session.read(cx).get().chain.clone()
     }
 
     pub(crate) fn submit(&mut self, picked: Option<Spot>, cx: &mut Context<Self>) -> Option<Spot> {

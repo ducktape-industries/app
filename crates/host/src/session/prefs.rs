@@ -31,6 +31,7 @@ pub struct Prefs {
     pub look: design::Look,
     pub web_links: WebLinks,
     pub view_bytes: Option<u64>,
+    pub spotlight_recent: backend::SpotlightRecent,
 }
 
 const MIB: u64 = 1 << 20;
@@ -128,6 +129,7 @@ impl Prefs {
             look: backend::load_look(),
             web_links: backend::load_web_links(),
             view_bytes: backend::load_view_bytes(),
+            spotlight_recent: backend::load_spotlight_recent(),
         }
     }
 
@@ -205,6 +207,13 @@ impl Slice<Prefs> {
         self.edit(|prefs| prefs.layout = Some(layout), cx);
     }
 
+    pub fn note_spotlight(&mut self, chain: &str, key: &str, cx: &mut Context<Self>) {
+        let _timed = timed();
+        let recent = self.get().spotlight_recent.noted(chain, key);
+        backend::save_spotlight_recent(&recent);
+        self.edit(|prefs| prefs.spotlight_recent = recent, cx);
+    }
+
     pub fn set_launcher_shortcut(&mut self, chord: Option<String>, cx: &mut Context<Self>) {
         let _timed = timed();
         backend::save_launcher_shortcut(chord.as_deref());
@@ -280,6 +289,7 @@ impl Slice<Prefs> {
                 prefs.look = loaded.look;
                 prefs.web_links = loaded.web_links;
                 prefs.view_bytes = loaded.view_bytes;
+                prefs.spotlight_recent = loaded.spotlight_recent;
             },
             cx,
         );
