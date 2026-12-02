@@ -1,7 +1,7 @@
 //! The copies opened separately as processes: each found by its profile's socket, else started as
 //! this executable under that profile on its node, and watched over that socket on a thread.
 
-use super::{Copies, Heard};
+use super::{Copies, Handed, Heard};
 use crate::profile::{Launch, Watch};
 use futures::channel::mpsc::UnboundedSender;
 use std::io::Read as _;
@@ -38,15 +38,13 @@ impl Copies for Processes {
         }
     }
 
-    fn hand(&self, chain: &str, link: Option<String>) {
+    fn hand(&self, chain: &str, handed: Handed) {
+        crate::os::yield_activation_to_copies();
+        let launch = handed.launch(chain);
         let chain = chain.to_owned();
         let handing = std::thread::Builder::new()
             .name("apart".into())
             .spawn(move || {
-                let launch = Launch {
-                    args: link.into_iter().collect(),
-                    activation: None,
-                };
                 let handed = crate::profile::of_chain(&chain)
                     .and_then(|profile| crate::profile::socket_of_profile(&profile))
                     .and_then(|socket| crate::profile::hand_over(&socket, &launch));
@@ -110,6 +108,7 @@ fn hand_link(socket: &Path, link: Option<String>) {
     let launch = Launch {
         args: vec![link],
         activation: None,
+        notice: None,
     };
     if let Err(reason) = crate::profile::hand_over(socket, &launch) {
         tracing::warn!(target: TARGET, event = "apart_unhanded", %reason, "the copy opened separately did not take its link");

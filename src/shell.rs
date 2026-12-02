@@ -70,6 +70,14 @@ mod windows;
 pub(crate) struct Launch {
     pub(crate) args: Vec<String>,
     pub(crate) activation: Option<String>,
+    pub(crate) notice: Option<NoticeRow>,
+}
+
+/// A row of a chain's notification log, opened as a click on its banner opens it.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct NoticeRow {
+    pub(crate) chain: String,
+    pub(crate) row: u64,
 }
 
 #[cfg(not(target_arch = "wasm32"))]

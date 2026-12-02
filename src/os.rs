@@ -123,6 +123,11 @@ pub(crate) fn withdraw_host() {
     platform::withdraw_host()
 }
 
+pub(crate) fn yield_activation_to_copies() {
+    #[cfg(target_os = "macos")]
+    macos::yield_activation_to_copies();
+}
+
 /// A key of this process's own, never kept: what signs a query while no
 /// key is seated.
 fn reader_key() -> commonware_cryptography::ed25519::PrivateKey {

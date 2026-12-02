@@ -152,6 +152,7 @@ mod tests {
         let launch = Launch {
             args: Vec::new(),
             activation: Some("busy-1_TIME7".into()),
+            notice: None,
         };
         let Claim::Busy(busy) = claim_at(config.path(), sockets.path(), &launch).unwrap() else {
             panic!("nothing took the second launch");

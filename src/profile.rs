@@ -127,6 +127,7 @@ pub(crate) fn launch() -> Launch {
         activation: ACTIVATION
             .into_iter()
             .find_map(|name| std::env::var(name).ok().filter(|token| !token.is_empty())),
+        notice: None,
     }
 }
 
@@ -337,6 +338,7 @@ fn read_launch(asked: &[u8]) -> Option<(Launch, &'static [u8])> {
         Launch {
             args,
             activation: None,
+            notice: None,
         },
         TAKEN,
     ))
@@ -533,6 +535,7 @@ mod tests {
         let launch = Launch {
             args: vec!["duck://garage/chat".into()],
             activation: None,
+            notice: None,
         };
         let second = claim_at(config.path(), sockets.path(), &launch).unwrap();
         assert!(
@@ -579,6 +582,7 @@ mod tests {
         let launch = Launch {
             args: vec!["duck://garage/chat/dm 1".into()],
             activation: Some("ducktape-1_TIME42".into()),
+            notice: None,
         };
         let second = claim_at(config.path(), sockets.path(), &launch).unwrap();
         assert!(matches!(second, Claim::HandedOver));
@@ -635,6 +639,7 @@ mod tests {
         let launch = Launch {
             args: vec!["duck://garage/chat".into()],
             activation: Some("x_TIME1".into()),
+            notice: None,
         };
         let claim = claim_at(config.path(), sockets.path(), &launch).unwrap();
         assert!(matches!(claim, Claim::HandedOver));

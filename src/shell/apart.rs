@@ -32,7 +32,37 @@ pub(crate) enum Heard {
 /// Where the copies opened separately are reached, started and handed what is theirs.
 pub(crate) trait Copies {
     fn reach(&self, chain: &str, node: &str, link: Option<String>);
-    fn hand(&self, chain: &str, link: Option<String>);
+    fn hand(&self, chain: &str, handed: Handed);
+}
+
+/// What a copy opened separately is handed to open.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Handed {
+    /// Nothing to open: it comes forward.
+    Forward,
+    /// A `duck://` link of its chain.
+    Link(String),
+    /// A row of its chain's notification log, as a click on its banner names it.
+    Row(u64),
+}
+
+impl Handed {
+    pub(crate) fn launch(self, chain: &str) -> crate::shell::Launch {
+        match self {
+            Handed::Forward => crate::shell::Launch::default(),
+            Handed::Link(link) => crate::shell::Launch {
+                args: vec![link],
+                ..crate::shell::Launch::default()
+            },
+            Handed::Row(row) => crate::shell::Launch {
+                notice: Some(crate::shell::NoticeRow {
+                    chain: chain.to_owned(),
+                    row,
+                }),
+                ..crate::shell::Launch::default()
+            },
+        }
+    }
 }
 
 /// Where a chain opened separately stands.
@@ -103,7 +133,9 @@ impl Apart {
         cx: &mut Context<Self>,
     ) {
         match self.states.get(chain) {
-            Some(State::Watching) => self.copies.hand(chain, link),
+            Some(State::Watching) => self
+                .copies
+                .hand(chain, link.map_or(Handed::Forward, Handed::Link)),
             Some(State::Reaching) => {}
             Some(State::Unwatchable) | None => {
                 self.states.insert(chain.to_owned(), State::Reaching);
@@ -113,10 +145,10 @@ impl Apart {
         }
     }
 
-    pub(crate) fn takes(&self, chain: &str, link: Option<String>) -> bool {
+    pub(crate) fn takes(&self, chain: &str, handed: Handed) -> bool {
         let watched = self.watches(chain);
         if watched {
-            self.copies.hand(chain, link);
+            self.copies.hand(chain, handed);
         }
         watched
     }
@@ -188,7 +220,7 @@ pub(crate) mod tests {
     #[derive(Default)]
     pub(crate) struct Fake {
         reached: RefCell<Vec<Reached>>,
-        handed: RefCell<Vec<(String, Option<String>)>>,
+        handed: RefCell<Vec<(String, Handed)>>,
     }
 
     impl Fake {
@@ -196,7 +228,7 @@ pub(crate) mod tests {
             self.reached.borrow().clone()
         }
 
-        pub(crate) fn handed(&self) -> Vec<(String, Option<String>)> {
+        pub(crate) fn handed(&self) -> Vec<(String, Handed)> {
             self.handed.borrow().clone()
         }
     }
@@ -207,8 +239,8 @@ pub(crate) mod tests {
             self.reached.borrow_mut().push(reached);
         }
 
-        fn hand(&self, chain: &str, link: Option<String>) {
-            self.handed.borrow_mut().push((chain.to_owned(), link));
+        fn hand(&self, chain: &str, handed: Handed) {
+            self.handed.borrow_mut().push((chain.to_owned(), handed));
         }
     }
 
@@ -293,15 +325,18 @@ pub(crate) mod tests {
         apart.update(cx, |apart, cx| {
             apart.heard(watching("one", "http://one"), cx)
         });
-        let link = Some("duck://one/chat".to_owned());
+        let link = Handed::Link("duck://one/chat".to_owned());
         let (one, other) = apart.update(cx, |apart, _| {
-            (apart.takes("one", link.clone()), apart.takes("other", None))
+            (
+                apart.takes("one", link.clone()),
+                apart.takes("other", Handed::Forward),
+            )
         });
         assert!(one && !other);
         apart.update(cx, |apart, cx| apart.open("one", "http://one", None, cx));
         assert_eq!(
             fake.handed(),
-            [("one".into(), link), ("one".into(), None)],
+            [("one".into(), link), ("one".into(), Handed::Forward)],
             "opening a watched chain again brings its copy forward"
         );
         assert!(fake.reached().is_empty());
@@ -328,7 +363,7 @@ pub(crate) mod tests {
                 cx,
             );
         });
-        let took = apart.update(cx, |apart, _| apart.takes("earlier", None));
+        let took = apart.update(cx, |apart, _| apart.takes("earlier", Handed::Forward));
         assert!(!took, "a copy that can't be watched took its chain");
         assert!(fake.handed().is_empty());
         assert_eq!(said.borrow().len(), 2);

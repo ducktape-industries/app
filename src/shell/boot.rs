@@ -104,6 +104,7 @@ pub(crate) fn web(
     let launch = Launch {
         args,
         activation: None,
+        notice: None,
     };
     console(&entities, node, launch, cx);
     (shared, inbound)

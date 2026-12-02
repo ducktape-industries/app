@@ -6,7 +6,7 @@
 use ducktape_host::runtime::notify::{Click, Notice, NoticeKind, SOUND};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool, NSObject, NSObjectProtocol, ProtocolObject};
-use objc2::{ClassType, DeclaredClass, declare_class, msg_send_id, mutability};
+use objc2::{ClassType, DeclaredClass, declare_class, msg_send, msg_send_id, mutability, sel};
 use objc2_foundation::{NSArray, NSBundle, NSDictionary, NSError, NSSet, NSString};
 use objc2_user_notifications::{
     UNAuthorizationOptions, UNMutableNotificationContent, UNNotification, UNNotificationAction,
@@ -35,6 +35,26 @@ const DECLINE: &str = "decline";
 fn bundled() -> bool {
     // SAFETY: reading the main bundle's identifier is valid on any thread.
     unsafe { NSBundle::mainBundle().bundleIdentifier().is_some() }
+}
+
+pub(super) fn yield_activation_to_copies() {
+    let Some(main_thread) = objc2_foundation::MainThreadMarker::new() else {
+        return;
+    };
+    // SAFETY: reading the main bundle's identifier is valid on any thread.
+    let Some(bundle) = (unsafe { NSBundle::mainBundle().bundleIdentifier() }) else {
+        return;
+    };
+    let app = objc2_app_kit::NSApplication::sharedApplication(main_thread);
+    let yields = sel!(yieldActivationToApplicationWithBundleIdentifier:);
+    // SAFETY: respondsToSelector: takes any selector and answers a BOOL.
+    let answered: Bool = unsafe { msg_send![&*app, respondsToSelector: yields] };
+    if answered.as_bool() {
+        // SAFETY: this NSApplication answers the selector, which takes one NSString and returns
+        // nothing.
+        let _: () =
+            unsafe { msg_send![&*app, yieldActivationToApplicationWithBundleIdentifier: &*bundle] };
+    }
 }
 
 declare_class!(

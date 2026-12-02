@@ -1784,6 +1784,7 @@ fn a_link_a_later_launch_hands_over_reaches_its_pane_whole(cx: &mut TestAppConte
     let later = crate::profile::Launch {
         args: vec![format!("duck://{PROGRAM}/channel-7/thread/42")],
         activation: Some(token.into()),
+        notice: None,
     };
     let claim = crate::profile::claim_at(dir.path(), sockets.path(), &later).unwrap();
     assert!(matches!(claim, crate::profile::Claim::HandedOver));
@@ -1860,6 +1861,7 @@ fn a_first_launch_ends_its_startup_as_its_console_maps(cx: &mut TestAppContext) 
         let launch = crate::profile::Launch {
             args: Vec::new(),
             activation: Some(token.into()),
+            notice: None,
         };
         windows.started(launch, cx);
     });
@@ -3220,7 +3222,7 @@ fn each_sidebar_row_opens_its_own_pane_and_raises_it_again(cx: &mut TestAppConte
 fn a_chain_opened_apart_takes_its_switch_link_and_banner_and_the_console_stays(
     cx: &mut TestAppContext,
 ) {
-    use crate::shell::apart::Heard;
+    use crate::shell::apart::{Handed, Heard};
     let (app, _) = console(cx);
     let (apart, copies, _dir) = crate::shell::apart::tests::apart(cx);
     app.windows
@@ -3282,9 +3284,127 @@ fn a_chain_opened_apart_takes_its_switch_link_and_banner_and_the_console_stays(
     assert_eq!(
         copies.handed(),
         [
-            (chain.clone(), None),
-            (chain.clone(), Some(link)),
-            (chain, None)
+            (chain.clone(), Handed::Forward),
+            (chain.clone(), Handed::Link(link)),
+            (chain, Handed::Row(1))
         ]
+    );
+}
+
+/// A banner of a chain opened apart, its row or its link, goes whole to that chain's copy, and
+/// this copy does not come forward for it.
+#[gpui_kit::test]
+fn a_banner_of_a_chain_opened_apart_goes_whole_to_its_copy_and_this_copy_stays_back(
+    cx: &mut TestAppContext,
+) {
+    use crate::runtime::notify::Opened;
+    use crate::shell::apart::{Handed, Heard};
+    let (app, _) = console(cx);
+    let (apart, copies, _dir) = crate::shell::apart::tests::apart(cx);
+    app.windows
+        .update(cx, |windows, cx| windows.apart_by(apart.clone(), cx));
+    let node = crate::backend::RecentEndpoint {
+        genesis: Some([5; 32]),
+        ..listed_node(THERE, "apart-banner")
+    };
+    let chain = crate::shell::apart::chain_of(&node).expect("its chain");
+    let here = crate::backend::RecentEndpoint {
+        genesis: Some([6; 32]),
+        ..listed_node(HERE, "apart-banner-here")
+    };
+    let in_hand = crate::shell::apart::chain_of(&here).expect("the chain in hand");
+    app.session.update(cx, |session, cx| {
+        let state = SessionState {
+            connected: true,
+            connected_rpc: HERE.into(),
+            chain: in_hand,
+            recent_endpoints: vec![here, node],
+            ..SessionState::default()
+        };
+        session.seed(state, cx)
+    });
+    let watching = Heard::Watching {
+        chain: chain.clone(),
+        node: THERE.into(),
+    };
+    apart.update(cx, |apart, cx| apart.heard(watching, cx));
+    listed(&app, &["chat"], cx);
+    let activated = || crate::shell::windows::ACTIVATED.with_borrow(|told| told.len());
+    let before = activated();
+    let link = ducklink::mint(&chain, "chat", &["room", "42"]).expect("a link");
+    let clicked = [
+        Opened::Row {
+            chain: chain.clone(),
+            row: 7,
+        },
+        Opened::Link(link.clone()),
+    ];
+    for opened in clicked {
+        app.windows.update(cx, |windows, cx| {
+            let banner = super::windows::Posted::Banner(opened, Some("banner-1_TIME9".into()));
+            windows.posted(banner, cx)
+        });
+    }
+    cx.run_until_parked();
+    assert_eq!(
+        copies.handed(),
+        [(chain.clone(), Handed::Row(7)), (chain, Handed::Link(link))],
+        "the copy was not handed the banner's row and link"
+    );
+    assert_eq!(
+        activated(),
+        before,
+        "this copy came forward for a banner its copy opens"
+    );
+}
+
+/// A launch handed a notice row of its chain (its banner clicked in another copy) opens that row
+/// as a click on the banner here does.
+#[gpui_kit::test]
+fn a_launch_handed_a_notice_row_opens_that_row(cx: &mut TestAppContext) {
+    let (app, _) = console(cx);
+    let chain = "home#0b0b0b0b";
+    app.session.update(cx, |session, cx| {
+        let state = SessionState {
+            connected: true,
+            chain: chain.into(),
+            ..SessionState::default()
+        };
+        session.seed(state, cx)
+    });
+    listed(&app, &["chat"], cx);
+    app.screen
+        .update(cx, |screen, cx| screen.set(super::Screen::Desk, cx));
+    app.notifications.read_with(cx, |notifications, _| {
+        let at = crate::runtime::notify::wall();
+        notifications.center().lock().post_host(
+            "Ducktape 0.2.0 is ready.",
+            "Restart to update.",
+            "update",
+            at,
+        )
+    });
+    let row = app.notifications.read_with(cx, |notifications, _| {
+        notifications
+            .rows_where(|entry| entry.tag == "update")
+            .into_iter()
+            .next()
+            .expect("the update's row")
+            .id
+    });
+    let launch = crate::profile::Launch {
+        notice: Some(crate::shell::NoticeRow {
+            chain: chain.into(),
+            row,
+        }),
+        ..crate::profile::Launch::default()
+    };
+    app.windows
+        .update(cx, |windows, cx| windows.launched(launch, cx));
+    cx.run_until_parked();
+    assert_eq!(
+        settings_shown(&app, cx),
+        Some(Overlay::Settings(super::SettingsPage::Updates)),
+        "the handed row did not open"
     );
 }

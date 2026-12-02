@@ -32,6 +32,7 @@ use super::{
 };
 use crate::runtime::WindowKey;
 use crate::runtime::notify::{CenterHandle, Entry};
+use crate::shell::apart::Handed;
 use crate::shell::layers::{self, WindowRoot};
 use crate::shell::windows::{release_window_input, remove};
 use crate::shell::{WindowKind, theme, windows};
@@ -149,6 +150,15 @@ enum Opens {
 enum Switched {
     Row(u64),
     Link(String, Opens),
+}
+
+/// Which copy of the app opens a target.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Opener {
+    /// This copy opens it, or waits to.
+    Here,
+    /// The copy opened separately that holds its chain was handed it.
+    Apart,
 }
 
 fn quit_mode(layout: crate::backend::Layout) -> gpui_kit::QuitMode {
@@ -482,7 +492,9 @@ impl Windows {
         cx: &mut Context<Self>,
     ) {
         self.subscriptions
-            .push(cx.observe(&follower, |this, _, cx| this.open_switched(cx)));
+            .push(cx.observe(&follower, |this, _, cx| {
+                this.open_switched(cx);
+            }));
         self.follower = Some(follower);
     }
 
@@ -521,10 +533,10 @@ impl Windows {
         apart.update(cx, |apart, cx| apart.open(&chain, &node, None, cx));
     }
 
-    fn apart_takes(&self, chain: &str, link: Option<String>, cx: &App) -> bool {
+    fn apart_takes(&self, chain: &str, handed: Handed, cx: &App) -> bool {
         self.apart
             .as_ref()
-            .is_some_and(|apart| apart.read(cx).takes(chain, link))
+            .is_some_and(|apart| apart.read(cx).takes(chain, handed))
     }
 
     fn chain_of_node(&self, node: &str, cx: &App) -> Option<String> {
@@ -2037,8 +2049,14 @@ impl Windows {
     pub(crate) fn launched(&mut self, launch: crate::shell::Launch, cx: &mut Context<Self>) {
         self.come_forward(launch.activation, cx);
         let linked = launch.args.iter().any(|arg| a_link(arg));
-        if self.headless_desk() && !linked {
+        let opens_nothing = !linked && launch.notice.is_none();
+        let shows_spotlight = self.headless_desk() && opens_nothing;
+        if shows_spotlight {
             self.show_spotlight(&self.home.clone(), cx);
+        }
+        if let Some(notice) = launch.notice {
+            self.switching = Some((notice.chain, Switched::Row(notice.row), false));
+            self.open_switched(cx);
         }
         self.hold_links(launch.args, cx);
     }
@@ -2061,7 +2079,7 @@ impl Windows {
         }
     }
 
-    fn open_link_into(&mut self, link: &str, opens: Opens, cx: &mut Context<Self>) {
+    fn open_link_into(&mut self, link: &str, opens: Opens, cx: &mut Context<Self>) -> Opener {
         let _timed = timed();
         let chain = self.home.session.read(cx).get().chain.clone();
         let web_links = self.common.prefs.read(cx).get().web_links;
@@ -2075,16 +2093,23 @@ impl Windows {
                 if let Some(said) = notice {
                     self.notice(said, cx);
                 }
+                Opener::Here
             }
             Opening::Elsewhere { chain, .. }
-                if self.apart_takes(&chain.to_string(), Some(link.to_owned()), cx) => {}
+                if self.apart_takes(&chain.to_string(), Handed::Link(link.to_owned()), cx) =>
+            {
+                Opener::Apart
+            }
             Opening::Elsewhere { chain, .. } if self.follows(&chain.to_string(), cx) => {
                 let open = Switched::Link(link.to_owned(), opens);
                 self.switching = Some((chain.to_string(), open, false));
-                self.open_switched(cx);
+                self.open_switched(cx)
             }
             Opening::Elsewhere { chain, .. }
-                if self.visit_as_guest(link, &chain.to_string(), cx) => {}
+                if self.visit_as_guest(link, &chain.to_string(), cx) =>
+            {
+                Opener::Here
+            }
             // another chain's page is not this chain's to show
             Opening::Elsewhere { program, chain } => {
                 self.seat_opens(program, None, opens, cx);
@@ -2093,9 +2118,16 @@ impl Windows {
                     format!("That link is to {label}, not this network; opened {program}."),
                     cx,
                 );
+                Opener::Here
             }
-            Opening::Browser(url) => ducktape_host::contract::open_web_page(&url, cx),
-            Opening::Nothing(said) => self.notice(said, cx),
+            Opening::Browser(url) => {
+                ducktape_host::contract::open_web_page(&url, cx);
+                Opener::Here
+            }
+            Opening::Nothing(said) => {
+                self.notice(said, cx);
+                Opener::Here
+            }
         }
     }
 
@@ -2449,24 +2481,26 @@ impl Windows {
         use crate::runtime::notify::Opened;
         match posted {
             Posted::Banner(opened, activation) => {
-                self.come_forward(activation, cx);
-                match opened {
+                let opener = match opened {
                     Opened::Row { chain, row } => {
                         self.switching = Some((chain, Switched::Row(row), false));
-                        self.open_switched(cx);
+                        self.open_switched(cx)
                     }
                     Opened::Link(url) => {
-                        // the banner's row was read as it was clicked
                         self.home
                             .notifications
                             .update(cx, |notifications, cx| _ = notifications.refresh(cx));
-                        self.open_link(&url, None, cx);
+                        self.open_link_into(&url, Opens::Desk(None), cx)
                     }
                     Opened::Updates => {
                         if !ducktape_host::contract::os().take_update() {
                             self.open_settings(Some(SettingsPage::Updates), cx)
                         }
+                        Opener::Here
                     }
+                };
+                if opener == Opener::Here {
+                    self.come_forward(activation, cx);
                 }
             }
             #[cfg(not(target_arch = "wasm32"))]
@@ -2490,21 +2524,21 @@ impl Windows {
     /// out, the switch to the node following its chain (Touch ID or the
     /// password, as any switch), asked once. No node follows it, and none
     /// is left to ask: said, as a link to another chain is.
-    pub(crate) fn open_switched(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn open_switched(&mut self, cx: &mut Context<Self>) -> Opener {
         let Some((chain, open, asked)) = self.switching.clone() else {
-            return;
+            return Opener::Here;
         };
-        let link = match &open {
-            Switched::Link(link, _) => Some(link.clone()),
-            Switched::Row(_) => None,
+        let handed = match &open {
+            Switched::Link(link, _) => Handed::Link(link.clone()),
+            Switched::Row(row) => Handed::Row(*row),
         };
-        if self.apart_takes(&chain, link, cx) {
+        if self.apart_takes(&chain, handed, cx) {
             self.switching = None;
-            return;
+            return Opener::Apart;
         }
         let session = self.home.session.read(cx).get();
         if session.connecting {
-            return;
+            return Opener::Here;
         }
         if session.chain != chain {
             let following = self
@@ -2522,7 +2556,7 @@ impl Windows {
                     self.switching = None;
                     match open {
                         Switched::Link(link, opens) if !asked => {
-                            self.open_link_into(&link, opens, cx)
+                            return self.open_link_into(&link, opens, cx);
                         }
                         Switched::Link(..) => {
                             self.notice(format!("That link is to {chain}, not this network."), cx)
@@ -2534,13 +2568,13 @@ impl Windows {
                     }
                 }
             }
-            return;
+            return Opener::Here;
         }
         let ready = session.connected
             && !self.home.rail.read(cx).rows().is_empty()
             && *self.home.screen.read(cx).get() == Screen::Desk;
         if !ready {
-            return;
+            return Opener::Here;
         }
         self.switching = None;
         match open {
@@ -2555,6 +2589,7 @@ impl Windows {
             }
             Switched::Link(link, _) => self.open_link(&link, None, cx),
         }
+        Opener::Here
     }
 
     pub(crate) fn switch(&mut self, node: String, cx: &mut Context<Self>) {
@@ -2582,7 +2617,7 @@ impl Windows {
     ) {
         let handed = self
             .chain_of_node(&node, cx)
-            .is_some_and(|chain| self.apart_takes(&chain, None, cx));
+            .is_some_and(|chain| self.apart_takes(&chain, Handed::Forward, cx));
         if handed {
             return;
         }
