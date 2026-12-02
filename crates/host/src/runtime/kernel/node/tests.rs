@@ -480,8 +480,8 @@ fn changes_node(heights: &'static [u64]) -> Node {
 /// the client closed since.
 struct Watched {
     node: Node,
-    opened: std::sync::Arc<std::sync::atomic::AtomicUsize>,
-    closed: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    opened: std::sync::Arc<tokio::sync::watch::Sender<usize>>,
+    closed: std::sync::Arc<tokio::sync::watch::Sender<usize>>,
 }
 
 /// [`changes_node`], each change sent once `paced` (if any) gives a permit,
@@ -490,8 +490,8 @@ fn counted_changes_node(
     heights: &'static [u64],
     paced: Option<std::sync::Arc<tokio::sync::Semaphore>>,
 ) -> Watched {
-    let opened = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let closed = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let opened = std::sync::Arc::new(tokio::sync::watch::channel(0usize).0);
+    let closed = std::sync::Arc::new(tokio::sync::watch::channel(0usize).0);
     let (taken, gone) = (opened.clone(), closed.clone());
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
@@ -510,7 +510,7 @@ fn counted_changes_node(
                 let Ok(mut socket) = tokio_tungstenite::accept_async(stream).await else {
                     return;
                 };
-                taken.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                taken.send_modify(|count| *count += 1);
                 for &height in heights {
                     // each block once the test lets it go
                     if let Some(paced) = &paced {
@@ -528,7 +528,7 @@ fn counted_changes_node(
                     socket.send(sent).await.unwrap();
                 }
                 while let Some(Ok(_)) = socket.next().await {}
-                gone.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                gone.send_modify(|count| *count += 1);
             });
         }
     });
@@ -571,7 +571,7 @@ fn followers_of_one_programs_changes_share_one_socket() {
             assert_eq!(drained(follower, 1), [block(height)]);
         }
     }
-    assert_eq!(sockets.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(*sockets.borrow(), 1);
 }
 
 /// A changes node the test takes away and brings back, as a node restart
@@ -815,14 +815,7 @@ fn a_reconnect_opens_a_views_subscriptions_again_on_the_new_node() {
         .filter_map(|(id, task)| task.follows.as_ref().map(|_| *id))
         .collect();
     assert_eq!(following, [1, 3], "both subscriptions run again");
-    let mut items = Vec::new();
-    for _ in 0..200 {
-        view.replies.drain_into(&mut items);
-        if items.len() >= 3 {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
+    let items = drained(&view, 3);
     let item = |change: Option<methods::Change>| wire::Event::Response {
         id: 1,
         result: Ok(methods::encode(&change)),
@@ -847,17 +840,17 @@ fn a_reconnect_opens_a_views_subscriptions_again_on_the_new_node() {
     assert_eq!(view.live_subscriptions, [(1, "chat".to_owned())]);
 }
 
-/// What `view`'s replies hold once `count` have come, waiting up to two
-/// seconds for them.
+/// What `view`'s replies hold once `count` have come, woken by each reply.
 fn drained(view: &View, count: usize) -> Vec<wire::Event> {
+    let mut changes = view.replies.changes();
     let mut items = Vec::new();
-    for _ in 0..200 {
+    handle().block_on(async {
         view.replies.drain_into(&mut items);
-        if items.len() >= count {
-            break;
+        while items.len() < count {
+            changes.changed().await.expect("the replies are alive");
+            view.replies.drain_into(&mut items);
         }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
+    });
     items
 }
 
@@ -1656,15 +1649,16 @@ async fn the_try_network_holds_a_put() {
     }
 }
 
-/// `count`'s value once it is `want`, waiting up to two seconds for it.
-fn counted(count: &std::sync::atomic::AtomicUsize, want: usize) -> usize {
-    for _ in 0..200 {
-        if count.load(std::sync::atomic::Ordering::SeqCst) == want {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    count.load(std::sync::atomic::Ordering::SeqCst)
+/// `count`'s value once it reached `want`, woken by each change of it.
+fn counted(count: &tokio::sync::watch::Sender<usize>, want: usize) -> usize {
+    let mut seen = count.subscribe();
+    handle().block_on(async move {
+        let reached = seen
+            .wait_for(|count| *count >= want)
+            .await
+            .map(|count| *count);
+        reached.expect("the fake node keeps the count")
+    })
 }
 
 /// One `program.changes` item: the block at `height`, as the watched node
