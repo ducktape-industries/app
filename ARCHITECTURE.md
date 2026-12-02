@@ -215,7 +215,7 @@ roster ─► blob ─► ducktape.view ─► compile ─► seat ─► tick �
    `View::instantiate` builds a store whose `ViewLimits`
    (`view/abi.rs`, a wasmtime `ResourceLimiter`) charges linear memory and
    table elements against the device's `memory.view_bytes` setting
-   (`backend::memory_bounds`; a grow past it traps), and binds `Exports`
+   (`backend::view_bytes`; a grow past it traps), and binds `Exports`
    (`memory`, `alloc`, `init`, `tick`, `snapshot`,
    `restore`); `View::load` then runs `init` on a fresh view, or `restore`
    on a replacement.
@@ -953,10 +953,19 @@ and `shell/layers/launcher/` (screens), `shell/layers/overlays/approve.rs`;
   `program.describe` keeps its own fuel budget (`describe::host::FUEL`).
   `RUST_LOG=ducktape::perf=debug` logs fuel used per tick, and
   `DUCKTAPE_PERF=1` keeps the counters `GET /perf` reads (docs/perf.md).
-- **Memory settings** (`backend::memory_bounds`, `backend/prefs.rs`): three
-  byte counts under `memory` in `prefs.json`, read once per run.
-  `view_bytes` (64 MiB unless set) is what one view's linear memory and
-  tables may grow to (`ViewLimits`, `runtime/view/abi.rs`).
+- **Memory settings** (`backend/prefs.rs`): three byte counts under
+  `memory` in `prefs.json`. `view_bytes` is what one view's linear memory
+  and tables may grow to (`ViewLimits`, `runtime/view/abi.rs`; the meter's
+  maximum on JSC and the page). Unless set it is the device's most
+  (`backend::device_view_bytes`, read once a run): a whole wasm32 memory,
+  4 GiB, or less where the shell's `OsServices::memory_limit` says the device
+  holds less: the OS's limit on the process where it sets one (iOS:
+  `phys_footprint` plus `limit_bytes_remaining` from one `TASK_VM_INFO`
+  read), else physical memory (Android: `/proc/meminfo`'s `MemTotal`;
+  desktop: `_SC_PHYS_PAGES`). Settings sets it (desktop:
+  Appearance › View memory; phone: Settings › Memory), and `Slice<Prefs>::set_view_bytes`
+  applies it to every view seated after; one seated before keeps its bound.
+  The other two are read once per run (`backend::memory_bounds`).
   `picture_bytes` (64 MiB) bounds a seat's picture store
   (`runtime/pictures.rs`), the per-seat cache of decoded pictures
   (`render/pictures.rs` `Rasters`, evicting the least recently drawn; its

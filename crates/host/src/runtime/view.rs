@@ -604,8 +604,7 @@ pub fn prepared_on_for_test(
     let hash = sha2::Sha256::digest(code).into();
     // the tests write their views as text; a runner takes wasm
     let code = wat::parse_bytes(code).expect("the test's view parses");
-    let view_bytes =
-        usize::try_from(crate::backend::memory_bounds().view_bytes).unwrap_or(usize::MAX);
+    let view_bytes = usize::try_from(crate::backend::view_bytes()).unwrap_or(usize::MAX);
     let prepared = runner
         .prepare(hash, Code::of(&code), view_bytes)
         .expect("the test's code compiles");

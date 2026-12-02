@@ -447,7 +447,7 @@ person sees in what the view may do: they tell one view about every other.
 
 | Ceiling | Value | Effect |
 |---|---|---|
-| `memory.view_bytes` (`prefs.json`, `ViewLimits`) | 64 MiB unless set | trap on grow |
+| `memory.view_bytes` (`prefs.json`, `ViewLimits`) | the device's most unless set: 4 GiB, or less where the device holds less: the process's limit where the OS sets one (iOS), else physical memory | trap on grow |
 | `MAX_DEPTH` (view-wire) | 64 | a deeper frame does not decode → fault |
 
 ### 4.2 Initial budgets
@@ -512,7 +512,7 @@ Measured so far (fold in, attribute, do not over-trust):
 Rules, in `qa`'s `perf-budgets.json`, keyed by program and by window:
 
 1. **Hard ceiling**: 50% of each kill ceiling, every view: memory max
-   ≤ 32 MiB (half the default `memory.view_bytes`).
+   ≤ 32 MiB (half the 64 MiB `memory.view_bytes` default it was set under).
 2. **Regression budget**: baseline × 1.25 on the D metrics — fuel max and
    p95, frame bytes max, nodes max, requests max, truncations, snapshot
    bytes, memory max, picture bytes, view bytes — refreshed from a green

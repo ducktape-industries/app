@@ -8,7 +8,7 @@ pub(super) fn random(view: &mut View, id: u64, payload: &[u8]) {
         Ok(count) => count,
         Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
     };
-    if u64::from(count) > crate::backend::memory_bounds().view_bytes {
+    if u64::from(count) > crate::backend::view_bytes() {
         let past = format!("{count} bytes are more than a view's memory holds");
         return view.refuse(id, refusal::MALFORMED_REQUEST, past);
     }

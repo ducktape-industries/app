@@ -660,6 +660,52 @@ impl OverlayLayer {
         cx.notify();
     }
 
+    pub(super) fn set_view_memory(&mut self, cx: &mut Context<Self>) {
+        let typed = self.view_memory.state.read(cx).value().to_string();
+        match ducktape_host::session::view_bytes_typed(&typed) {
+            Ok(bytes) => {
+                self.view_memory_refused = None;
+                self.prefs
+                    .entity()
+                    .update(cx, |prefs, cx| prefs.set_view_bytes(bytes, cx));
+            }
+            Err(refused) => self.view_memory_refused = Some(refused),
+        }
+        cx.notify();
+    }
+
+    fn view_memory_field(&self, ink: &Ink, window: &Window, cx: &gpui_kit::App) -> gpui_kit::Div {
+        use gpui_kit::*;
+        let refused = self.view_memory_refused;
+        let input = self.view_memory.input(
+            "view-memory",
+            TextField {
+                label: "View memory, MiB".into(),
+                private: false,
+                error: refused.map(str::to_owned),
+                size: 13.,
+            },
+            cx,
+        );
+        let focused = self.view_memory.focused(window, cx);
+        let border = match refused {
+            Some(_) => ink.danger,
+            None => ink.field,
+        };
+        div()
+            .w(px(220.))
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(
+                ink::field_box(input, focused, border, 32., ink)
+                    .font_family(super::super::super::theme::FAMILY_MONO),
+            )
+            .children(
+                refused.map(|refused| ink::alert("view-memory-refused", refused.to_owned(), ink)),
+            )
+    }
+
     fn launcher_shortcut_field(
         &self,
         ink: &Ink,
@@ -829,6 +875,16 @@ impl OverlayLayer {
                 ink,
             ));
         }
+        let device_most =
+            ducktape_host::session::view_mib(ducktape_host::backend::device_view_bytes());
+        page.push(setting(
+            "View memory",
+            format!(
+                "The most one program's view may hold, in MiB. Empty is the most this device allows, {device_most} MiB. A view opened after a change uses it; one open now keeps its own until it opens again."
+            ),
+            self.view_memory_field(ink, window, cx),
+            ink,
+        ));
         page
     }
 
@@ -1397,7 +1453,7 @@ fn launch_command(ink: &Ink) -> gpui_kit::Div {
 
 fn setting(
     label: &'static str,
-    hint: &'static str,
+    hint: impl Into<gpui_kit::SharedString>,
     control: impl gpui_kit::IntoElement,
     ink: &Ink,
 ) -> gpui_kit::Div {
@@ -1608,5 +1664,50 @@ mod tests {
         typed("", &mut native);
         assert_eq!(chosen(&native), None);
         assert_eq!(refused(&native), None);
+    }
+
+    #[gpui_kit::test]
+    fn the_view_memory_field_sets_the_pref_and_the_next_seats_bound_on_enter(
+        cx: &mut TestAppContext,
+    ) {
+        let (app, console, _, mut native) = crate::shell::panes_tests::console(cx);
+        let layer = app.windows.read_with(&native, |windows, cx| {
+            let root = windows.views()[&console].upgrade().expect("its root");
+            root.read(cx).overlay_layer.clone().expect("its dialogs")
+        });
+        let typed = |text: &str, native: &mut VisualTestContext| {
+            native.update(|window, cx| {
+                layer.update(cx, |layer, cx| {
+                    layer.view_memory.set(text.to_owned(), window, cx);
+                    layer.set_view_memory(cx);
+                })
+            });
+            native.run_until_parked();
+        };
+        let chosen = |native: &VisualTestContext| {
+            app.prefs
+                .read_with(native, |prefs, _| prefs.get().view_bytes)
+        };
+        let refused = |native: &VisualTestContext| {
+            layer.read_with(native, |layer, _| layer.view_memory_refused)
+        };
+        typed("512", &mut native);
+        assert_eq!(chosen(&native), Some(512 << 20));
+        assert_eq!(ducktape_host::backend::load_view_bytes(), Some(512 << 20));
+        assert_eq!(ducktape_host::backend::view_bytes(), 512 << 20);
+        typed("half a gig", &mut native);
+        assert_eq!(chosen(&native), Some(512 << 20));
+        assert_eq!(
+            refused(&native),
+            Some(ducktape_host::session::VIEW_MEMORY_REFUSED)
+        );
+        typed("", &mut native);
+        assert_eq!(chosen(&native), None);
+        assert_eq!(refused(&native), None);
+        assert_eq!(ducktape_host::backend::load_view_bytes(), None);
+        assert_eq!(
+            ducktape_host::backend::view_bytes(),
+            ducktape_host::backend::device_view_bytes()
+        );
     }
 }

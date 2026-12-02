@@ -697,6 +697,9 @@ pub struct Root {
     code: Entity<InputState>,
     code_keys: Entity<TextInput<InputMode>>,
     approve_left: AccountState,
+    view_memory: Entity<InputState>,
+    view_memory_keys: Entity<TextInput<InputMode>>,
+    view_memory_refused: Option<&'static str>,
     /// Each placed seat, observed: a tree, a standin or a fault that moved
     /// draws the window again.
     watched: BTreeMap<u64, Subscription>,
@@ -815,6 +818,9 @@ impl Root {
         subscriptions.extend(crate::os::follow(window, cx));
         let (code, code_keys, typed) = approve::field(window, cx);
         subscriptions.push(typed);
+        let (view_memory, view_memory_keys, typed_memory) =
+            account::view_memory_field(&shared, window, cx);
+        subscriptions.push(typed_memory);
         let appearance = shared.prefs.read(cx).get().appearance;
         sync_appearance(appearance, window, cx);
         let join = cx.new(|cx| join::Join::new(shared.clone(), window, cx));
@@ -844,6 +850,9 @@ impl Root {
             code,
             code_keys,
             approve_left: AccountState::default(),
+            view_memory,
+            view_memory_keys,
+            view_memory_refused: None,
             watched: BTreeMap::new(),
             moving: None,
             dragged: None,
@@ -2337,7 +2346,17 @@ impl Root {
             Tab::Account => {
                 self.read_storage(cx);
                 let storage = self.storage.as_ref().map(|(_, kept)| kept);
-                account::tab(&self.shared, storage, palette, cx)
+                let memory = account::ViewMemory {
+                    input: &self.view_memory,
+                    focused: self
+                        .view_memory
+                        .read(cx)
+                        .focus_handle(cx)
+                        .is_focused(window),
+                    refused: self.view_memory_refused,
+                };
+                account::tab(&self.shared, storage, memory, palette, cx)
+                    .child(TextInput::element(&self.view_memory_keys))
             }
         }
     }

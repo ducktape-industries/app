@@ -386,7 +386,7 @@ pub async fn read(address: String) -> Read {
     match source {
         Source::File(path) => file_read(&asking, &path).await,
         Source::Member { zip_path, member } => {
-            let most = crate::backend::memory_bounds().view_bytes;
+            let most = crate::backend::view_bytes();
             member_read(&asking, (chain.to_string(), zip_path), &member, most).await
         }
         Source::Blob(id) => match node.client.blob(id).await {

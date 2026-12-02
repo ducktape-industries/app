@@ -164,6 +164,12 @@ pub trait OsServices: Send + Sync + 'static {
     fn memory(&self, _regions: bool) -> Option<crate::memory::OsMemory> {
         None
     }
+    /// The most memory this process may hold, in bytes: the OS's limit on
+    /// the process where it sets one, else the device's physical memory;
+    /// `None` where the shell reads neither.
+    fn memory_limit(&self) -> Option<u64> {
+        None
+    }
 }
 
 /// A shell's player of video files ([`OsServices::videos`]): the host reads each video's bytes
@@ -1024,6 +1030,10 @@ pub mod testing {
 
         fn disk(&self) -> &dyn noded_client::fs::Disk {
             &noded_client::fs::Native
+        }
+
+        fn memory_limit(&self) -> Option<u64> {
+            Some(64 << 20)
         }
 
         fn device_key(

@@ -50,6 +50,9 @@ pub const GROW_REFUSED: i64 = i64::MIN;
 pub(crate) const SMALL_BULK_OP_FOLDING_LIMIT: i64 = 128;
 pub(crate) const PAGE: u64 = 1 << 16;
 pub(crate) const MEMORY_PAGES: u64 = 1 << 16;
+
+/// The most a 32-bit wasm memory addresses: 65536 pages of 64 KiB, 4 GiB.
+pub const WASM32_MEMORY_BYTES: u64 = MEMORY_PAGES * PAGE;
 const ELEMENT_BYTES: u64 = 8;
 
 /// Why [`meter`] gave no module.

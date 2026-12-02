@@ -270,13 +270,11 @@ pub fn note_device_key(keyring: &str, key: &str) -> bool {
     edit_prefs(|prefs| prefs["device_keys"][keyring] = serde_json::json!(key))
 }
 
-const DEFAULT_VIEW_BYTES: u64 = 64 << 20;
 const DEFAULT_PICTURE_BYTES: u64 = 64 << 20;
 const DEFAULT_SVG_RASTER_BYTES: u64 = 256 << 20;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MemoryBounds {
-    pub view_bytes: u64,
     pub picture_bytes: u64,
     pub svg_raster_bytes: u64,
 }
@@ -286,7 +284,6 @@ pub fn load_memory_bounds() -> MemoryBounds {
     let memory = &prefs["memory"];
     let bytes = |key: &str, default: u64| memory[key].as_u64().unwrap_or(default);
     MemoryBounds {
-        view_bytes: bytes("view_bytes", DEFAULT_VIEW_BYTES),
         picture_bytes: bytes("picture_bytes", DEFAULT_PICTURE_BYTES),
         svg_raster_bytes: bytes("svg_raster_bytes", DEFAULT_SVG_RASTER_BYTES),
     }
@@ -295,6 +292,49 @@ pub fn load_memory_bounds() -> MemoryBounds {
 pub fn memory_bounds() -> MemoryBounds {
     static BOUNDS: std::sync::OnceLock<MemoryBounds> = std::sync::OnceLock::new();
     *BOUNDS.get_or_init(load_memory_bounds)
+}
+
+pub fn device_view_bytes() -> u64 {
+    static DEVICE: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *DEVICE.get_or_init(|| device_view_bytes_under(crate::contract::os().memory_limit()))
+}
+
+fn device_view_bytes_under(device_memory_limit: Option<u64>) -> u64 {
+    let wasm32_memory = view_meter::WASM32_MEMORY_BYTES;
+    device_memory_limit.map_or(wasm32_memory, |limit| limit.min(wasm32_memory))
+}
+
+pub fn load_view_bytes() -> Option<u64> {
+    read_prefs().unwrap_or_default()["memory"]["view_bytes"].as_u64()
+}
+
+pub fn save_view_bytes(bytes: Option<u64>) -> bool {
+    edit_prefs(|prefs| match bytes {
+        None => {
+            let memory = prefs
+                .get_mut("memory")
+                .and_then(serde_json::Value::as_object_mut);
+            if let Some(memory) = memory {
+                memory.remove("view_bytes");
+            }
+        }
+        Some(bytes) => prefs["memory"]["view_bytes"] = serde_json::json!(bytes),
+    })
+}
+
+fn running_view_bytes() -> &'static std::sync::atomic::AtomicU64 {
+    static RUNNING: std::sync::OnceLock<std::sync::atomic::AtomicU64> = std::sync::OnceLock::new();
+    RUNNING.get_or_init(|| {
+        std::sync::atomic::AtomicU64::new(load_view_bytes().unwrap_or_else(device_view_bytes))
+    })
+}
+
+pub fn view_bytes() -> u64 {
+    running_view_bytes().load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn seat_views_in(bytes: u64) {
+    running_view_bytes().store(bytes, std::sync::atomic::Ordering::Relaxed);
 }
 
 pub fn load_verification(chain: &str, node: &str) -> bool {
@@ -331,11 +371,49 @@ mod tests {
         assert_eq!(
             load_memory_bounds(),
             MemoryBounds {
-                view_bytes: 2048,
                 picture_bytes: 1024,
                 ..defaults
             }
         );
+        assert_eq!(load_view_bytes(), Some(2048));
+    }
+
+    #[test]
+    fn a_view_holds_a_whole_wasm32_memory_unless_the_device_holds_less() {
+        let wasm32_memory = 1 << 32;
+        assert_eq!(view_meter::WASM32_MEMORY_BYTES, wasm32_memory);
+        assert_eq!(device_view_bytes_under(None), wasm32_memory);
+        assert_eq!(
+            device_view_bytes_under(Some(2 << 30)),
+            2 << 30,
+            "a process limit the OS sets"
+        );
+        assert_eq!(
+            device_view_bytes_under(Some(3 << 30)),
+            3 << 30,
+            "a 3 GiB phone's physical memory"
+        );
+        assert_eq!(device_view_bytes_under(Some(16 << 30)), wasm32_memory);
+        assert_eq!(
+            device_view_bytes(),
+            64 << 20,
+            "the test host's process limit"
+        );
+    }
+
+    #[test]
+    fn the_view_memory_reads_back_as_saved_and_the_device_default_is_no_key() {
+        assert_eq!(load_view_bytes(), None);
+        assert!(edit_prefs(|prefs| {
+            prefs["memory"] = serde_json::json!({"picture_bytes": 1024})
+        }));
+        assert!(save_view_bytes(Some(512 << 20)));
+        assert_eq!(load_view_bytes(), Some(512 << 20));
+        assert!(save_view_bytes(None));
+        assert_eq!(load_view_bytes(), None);
+        let prefs = read_prefs().expect("the prefs read");
+        assert_eq!(prefs["memory"], serde_json::json!({"picture_bytes": 1024}));
+        assert!(save_view_bytes(None), "no key to take is no change");
     }
 
     #[test]

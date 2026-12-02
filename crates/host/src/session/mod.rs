@@ -32,7 +32,9 @@ pub use hand::Hand;
 pub use node::{HeadsSource, StatusSource};
 pub use node::{Link, Session, SessionEvent, SessionState};
 pub use notifications::{Notifications, permission};
-pub use prefs::{DYNAMIC_TYPE_BODY, Prefs, TextSize, text_scale};
+pub use prefs::{
+    DYNAMIC_TYPE_BODY, Prefs, TextSize, VIEW_MEMORY_REFUSED, text_scale, view_bytes_typed, view_mib,
+};
 pub use rail::{Opening, Rail};
 pub use screen::{AccountStep, Screen};
 pub use seats::{Place, Seats, SeatsEvent};

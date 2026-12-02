@@ -290,6 +290,11 @@ impl OsServices for DesktopOs {
     fn memory(&self, regions: bool) -> Option<ducktape_host::memory::OsMemory> {
         memory::read(regions)
     }
+
+    /// No desktop OS bounds the process, so the device's physical memory.
+    fn memory_limit(&self) -> Option<u64> {
+        memory::physical()
+    }
 }
 
 /// The desktop's banners: the platform module's.

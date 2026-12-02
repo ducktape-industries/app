@@ -1,6 +1,6 @@
-//! The process's memory as this OS counts it: macOS's footprint, its
-//! graphics ledger and its VM regions by tag; Linux's resident pages, the
-//! allocator's bytes in use and `/proc/self/smaps` by mapping.
+//! The process's memory as this OS counts it (macOS's footprint, graphics
+//! ledger and VM regions by tag; Linux's resident pages, allocator bytes and
+//! `/proc/self/smaps` by mapping), and the device's physical memory.
 
 use ducktape_host::memory::{Figure, OsMemory, Region};
 use std::collections::BTreeMap;
@@ -257,6 +257,18 @@ pub(super) fn read(_regions: bool) -> Option<OsMemory> {
     None
 }
 
+#[cfg(unix)]
+pub(super) fn physical() -> Option<u64> {
+    let pages = u64::try_from(unsafe { libc::sysconf(libc::_SC_PHYS_PAGES) }).ok()?;
+    let page = u64::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).ok()?;
+    Some(pages * page)
+}
+
+#[cfg(not(unix))]
+pub(super) fn physical() -> Option<u64> {
+    None
+}
+
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
@@ -289,5 +301,10 @@ Rss:                  64 kB
         let live = read(true).expect("this process reads");
         assert_eq!(live.figure, Figure::Resident);
         assert!(live.bytes > 0 && live.regions.is_some_and(|regions| !regions.is_empty()));
+    }
+
+    #[test]
+    fn the_device_reads_its_physical_memory() {
+        assert!(physical().is_some_and(|bytes| bytes > 0));
     }
 }

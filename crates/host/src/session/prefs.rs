@@ -30,6 +30,29 @@ pub struct Prefs {
     pub text_size: TextSize,
     pub look: design::Look,
     pub web_links: WebLinks,
+    pub view_bytes: Option<u64>,
+}
+
+const MIB: u64 = 1 << 20;
+
+pub const VIEW_MEMORY_REFUSED: &str = "A whole number of MiB, more than 0.";
+
+pub fn view_bytes_typed(typed: &str) -> Result<Option<u64>, &'static str> {
+    let typed = typed.trim();
+    if typed.is_empty() {
+        return Ok(None);
+    }
+    typed
+        .parse::<u64>()
+        .ok()
+        .filter(|mib| *mib > 0)
+        .and_then(|mib| mib.checked_mul(MIB))
+        .map(Some)
+        .ok_or(VIEW_MEMORY_REFUSED)
+}
+
+pub fn view_mib(bytes: u64) -> String {
+    (bytes / MIB).to_string()
 }
 
 pub const DYNAMIC_TYPE_BODY: [u64; 12] = [14, 15, 16, 17, 19, 21, 23, 28, 33, 40, 47, 53];
@@ -104,6 +127,7 @@ impl Prefs {
             text_size: TextSize::of_points(backend::load_text_size()),
             look: backend::load_look(),
             web_links: backend::load_web_links(),
+            view_bytes: backend::load_view_bytes(),
         }
     }
 
@@ -205,6 +229,13 @@ impl Slice<Prefs> {
         self.edit(|prefs| prefs.text_size = size, cx);
     }
 
+    pub fn set_view_bytes(&mut self, bytes: Option<u64>, cx: &mut Context<Self>) {
+        let _timed = timed();
+        backend::save_view_bytes(bytes);
+        backend::seat_views_in(bytes.unwrap_or_else(backend::device_view_bytes));
+        self.edit(|prefs| prefs.view_bytes = bytes, cx);
+    }
+
     /// What the theme says the OS is: written by whoever syncs the theme.
     pub fn set_system_dark(&mut self, dark: bool, cx: &mut Context<Self>) {
         self.edit(|prefs| prefs.system_dark = dark, cx);
@@ -248,9 +279,11 @@ impl Slice<Prefs> {
                 prefs.text_size = loaded.text_size;
                 prefs.look = loaded.look;
                 prefs.web_links = loaded.web_links;
+                prefs.view_bytes = loaded.view_bytes;
             },
             cx,
         );
+        backend::seat_views_in(loaded.view_bytes.unwrap_or_else(backend::device_view_bytes));
         crate::theme::choose(loaded.look, cx);
         crate::runtime::set_debug(loaded.debug);
         cx.set_global(loaded.text_size);
@@ -283,6 +316,23 @@ mod tests {
         assert_eq!(TextSize::of_points(None), default);
         assert_eq!(TextSize::step_at(18), None);
         assert_eq!(TextSize::step_at(21).map(TextSize::points), Some(21));
+    }
+
+    #[test]
+    fn view_memory_is_typed_in_whole_mib_and_empty_is_the_device_default() {
+        assert_eq!(view_bytes_typed(""), Ok(None));
+        assert_eq!(view_bytes_typed("  "), Ok(None));
+        assert_eq!(view_bytes_typed("512"), Ok(Some(512 << 20)));
+        assert_eq!(view_bytes_typed(" 4096 "), Ok(Some(4 << 30)));
+        for refused in ["0", "-1", "1.5", "512 MiB", "lots", &u64::MAX.to_string()] {
+            assert_eq!(
+                view_bytes_typed(refused),
+                Err(VIEW_MEMORY_REFUSED),
+                "{refused}"
+            );
+        }
+        assert_eq!(view_mib(512 << 20), "512");
+        assert_eq!(view_mib(4 << 30), "4096");
     }
 
     #[gpui_kit::test]

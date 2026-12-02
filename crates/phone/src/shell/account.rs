@@ -8,33 +8,126 @@
 //! kept); Network (the one in hand, Switch network…, This node: the
 //! validators role's view at `here`);
 //! Appearance (System, Light or Dark, the look and its tune, where web links
-//! open, and debug mode's switch); the app's version at the foot. Add a device and Switch network
+//! open, and debug mode's switch); Memory (View memory, the most one view
+//! may hold); the app's version at the foot. Add a device and Switch network
 //! open as sheets over it (`Sheet::AddDevice`, `Sheet::Switch`). The Expo
 //! dev build's Relay section is not here: a phone build is never one.
 //!
 //! It reads the session (the node, the network), the chain (the network's
 //! founding time), the account (its name, this phone's key), the prefs and
-//! what the key store said for the keyring in hand; it writes four prefs,
-//! the appearance, the look, where web links open and debug mode (the Expo
-//! build had none: it followed the system).
+//! what the key store said for the keyring in hand; it writes five prefs,
+//! the appearance, the look, where web links open, debug mode and view
+//! memory (the Expo build had none: it followed the system).
 
 use super::look::{self, Palette};
 use super::{Root, about, home, join};
 use ducktape_host::a11y::Control as _;
 use ducktape_host::backend::{Appearance, WebLinks};
 use ducktape_host::contract::{KeyLevel, KeyStorage};
-use ducktape_host::session::Shared;
+use ducktape_host::session::{Shared, view_bytes_typed, view_mib};
+use ducktape_host::text_input::TextInput;
+use gpui_kit::base::input::InputMode;
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, Context, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, div, px, svg,
+    AnyElement, AppContext as _, Context, Div, Entity, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, Role, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Window, div, px, svg,
 };
+
+/// The View memory field as the tab draws it: its text, whether it has the
+/// keys, and why Enter refused what was typed.
+pub(super) struct ViewMemory<'a> {
+    pub(super) input: &'a Entity<InputState>,
+    pub(super) focused: bool,
+    pub(super) refused: Option<&'static str>,
+}
+
+pub(super) fn view_memory_field(
+    shared: &Shared,
+    window: &mut Window,
+    cx: &mut Context<Root>,
+) -> (
+    Entity<InputState>,
+    Entity<TextInput<InputMode>>,
+    Subscription,
+) {
+    let input = cx.new(|cx| InputState::new(window, cx).placeholder("This phone's most"));
+    let chosen = shared.prefs.read(cx).get().view_bytes;
+    let held = chosen.map(view_mib).unwrap_or_default();
+    input.update(cx, |input, cx| input.set_value(held, window, cx));
+    let keys = TextInput::new(&input, Default::default(), cx);
+    let heard = cx.subscribe_in(
+        &input,
+        window,
+        |root, input, event: &InputEvent, window, cx| match event {
+            InputEvent::Change => {
+                root.view_memory_refused = None;
+                cx.notify();
+            }
+            InputEvent::PressEnter { .. } => {
+                let typed = input.read(cx).value().to_string();
+                match view_bytes_typed(&typed) {
+                    Ok(bytes) => {
+                        root.view_memory_refused = None;
+                        root.shared
+                            .prefs
+                            .update(cx, |prefs, cx| prefs.set_view_bytes(bytes, cx));
+                    }
+                    Err(refused) => root.view_memory_refused = Some(refused),
+                }
+                cx.notify();
+            }
+            InputEvent::Focus => join::keyboard(window, Some(Default::default())),
+            InputEvent::Blur => join::keyboard(window, None),
+        },
+    );
+    (input, keys, heard)
+}
+
+fn view_memory(memory: ViewMemory<'_>, palette: Palette) -> Div {
+    let most = view_mib(ducktape_host::backend::device_view_bytes());
+    let under = match memory.refused {
+        Some(refused) => look::text(look::CAPTION, FontWeight::NORMAL, palette.danger())
+            .id("account/view-memory-refused")
+            .control(Role::Alert, refused)
+            .child(refused)
+            .into_any_element(),
+        None => caption(
+            format!(
+                "The most one program's view may hold. Empty is this phone's most, {most} MiB. A view opened after a change uses it."
+            ),
+            palette,
+        )
+        .into_any_element(),
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(look::gap::XS))
+        .py(px(look::gap::SM))
+        .px(px(look::GUTTER))
+        .border_b_1()
+        .border_color(palette.border())
+        .child(join::field(
+            memory.input,
+            Default::default(),
+            "account/view-memory",
+            "View memory, MiB",
+            true,
+            memory.focused,
+            memory.refused.is_some(),
+            palette,
+        ))
+        .child(under)
+}
 
 /// The tab, `storage` what the key store said for the keyring in hand: its
 /// big title, then the rows and sections, scrolled.
 pub fn tab(
     shared: &Shared,
     storage: Option<&Result<KeyStorage, String>>,
+    memory: ViewMemory<'_>,
     palette: Palette,
     cx: &mut Context<Root>,
 ) -> Div {
@@ -343,6 +436,8 @@ pub fn tab(
                     (!cfg!(target_arch = "wasm32")).then(|| web_links_row(shared, palette, cx)),
                 )
                 .child(debug)
+                .child(about::section("Memory", None, palette))
+                .child(view_memory(memory, palette))
                 .child(version),
         )
 }

@@ -1092,7 +1092,7 @@ impl View {
     }
 
     pub fn view_bytes() -> usize {
-        usize::try_from(crate::backend::memory_bounds().view_bytes).unwrap_or(usize::MAX)
+        usize::try_from(crate::backend::view_bytes()).unwrap_or(usize::MAX)
     }
 
     /// [`Self::seated`] for a seat no pane holds, taken at once: a test's,

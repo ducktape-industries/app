@@ -9,7 +9,7 @@ pub(in crate::runtime::kernel) fn link_read(_node: Node, ask: Vec<u8>) -> Answer
     Box::pin(async move {
         let ask: methods::LinkAsk =
             methods::decode(&ask).map_err(|_| malformed("link.read takes a LinkAsk"))?;
-        let limit = ask.limit.min(crate::backend::memory_bounds().view_bytes);
+        let limit = ask.limit.min(crate::backend::view_bytes());
         if artifact::serves(&ask.link) {
             let ranged = artifact::range(ask.link, ask.offset, limit).await;
             return Ok(methods::encode(&methods::LinkContent {
@@ -34,7 +34,7 @@ pub(in crate::runtime::kernel) fn link_write(_node: Node, ask: Vec<u8>) -> Answe
         let put: methods::LinkPut =
             methods::decode(&ask).map_err(|_| malformed("link.write takes a LinkPut"))?;
         let url = written_to(&put.link).map_err(malformed)?;
-        let most = crate::backend::memory_bounds().view_bytes;
+        let most = crate::backend::view_bytes();
         if put.body.len() as u64 > most {
             return Err(malformed(format!("link.write puts at most {most} bytes")));
         }

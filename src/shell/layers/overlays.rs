@@ -55,6 +55,8 @@ pub(in crate::shell) struct OverlayLayer {
     approve_code: NativeInput,
     launcher_shortcut: NativeInput,
     launcher_shortcut_refused: Option<String>,
+    view_memory: NativeInput,
+    view_memory_refused: Option<&'static str>,
     spotlight_rows: gpui_kit::ScrollHandle,
     spotlight_fit: std::rc::Rc<std::cell::Cell<Option<gpui_kit::Pixels>>>,
     settings_rows: settings::Page,
@@ -124,6 +126,19 @@ impl OverlayLayer {
         .unwrap_or_default()
         .to_owned();
         launcher_shortcut.set(held_shortcut, window, cx);
+        let view_memory = NativeInput::new(
+            "Device most",
+            false,
+            |this: &mut Self, _, _| this.view_memory_refused = None,
+            |this: &mut Self, cx| this.set_view_memory(cx),
+            window,
+            cx,
+        );
+        let chosen_view_bytes = prefs.read(cx).get().view_bytes;
+        let held_view_memory = chosen_view_bytes
+            .map(ducktape_host::session::view_mib)
+            .unwrap_or_default();
+        view_memory.set(held_view_memory, window, cx);
         let subscriptions = [
             cx.observe_in(&own.overlays, window, |this, _, window, cx| {
                 this.moved(window, cx)
@@ -171,6 +186,8 @@ impl OverlayLayer {
             approve_code,
             launcher_shortcut,
             launcher_shortcut_refused: None,
+            view_memory,
+            view_memory_refused: None,
             spotlight_rows: Default::default(),
             spotlight_fit: Default::default(),
             settings_rows: Default::default(),

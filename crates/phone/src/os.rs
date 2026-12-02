@@ -832,6 +832,25 @@ impl OsServices for PhoneOs {
         Some(&Movies)
     }
 
+    fn memory_limit(&self) -> Option<u64> {
+        #[cfg(target_os = "ios")]
+        {
+            let (info, filled) = vm_info()?;
+            let reaches =
+                std::mem::offset_of!(mach2::task_info::task_vm_info, limit_bytes_remaining)
+                    + size_of::<u64>();
+            let remaining = info.limit_bytes_remaining;
+            let limit = info.phys_footprint + remaining;
+            (reaches <= filled && remaining > 0).then_some(limit)
+        }
+        #[cfg(target_os = "android")]
+        {
+            mem_total_bytes(&std::fs::read_to_string("/proc/meminfo").ok()?)
+        }
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        None
+    }
+
     fn memory(&self, _regions: bool) -> Option<ducktape_host::memory::OsMemory> {
         use ducktape_host::memory::{Figure, OsMemory};
         let (footprint, peak) = footprint_bytes();
@@ -1176,43 +1195,58 @@ fn open_in_the_default_browser(url: &str) -> bool {
 /// (dirty and compressed pages, not shared clean ones). Each is `None`
 /// where the kernel's answer does not reach it, and both are elsewhere
 /// (Android's resident figure is the host's, `/proc/self/statm`).
-#[cfg_attr(
-    target_os = "ios",
-    allow(unsafe_code, reason = "Mach's task_info on this task")
-)]
 pub fn footprint_bytes() -> (Option<u64>, Option<u64>) {
     #[cfg(target_os = "ios")]
     {
-        use mach2::task_info::{TASK_VM_INFO, task_vm_info};
-        let mut info = task_vm_info::default();
-        let mut count =
-            (size_of::<task_vm_info>() / size_of::<mach2::vm_types::natural_t>()) as u32;
-        // SAFETY: this task's own port, and an out struct of `count`
-        // naturals, which the kernel fills no further than
-        let answered = unsafe {
-            mach2::task::task_info(
-                mach2::traps::mach_task_self(),
-                TASK_VM_INFO,
-                (&raw mut info).cast(),
-                &mut count,
-            )
-        };
-        if answered != mach2::kern_return::KERN_SUCCESS {
+        use mach2::task_info::task_vm_info;
+        let Some((info, filled)) = vm_info() else {
             return (None, None);
-        }
-        let filled = |end: usize| end <= count as usize * size_of::<mach2::vm_types::natural_t>();
+        };
         let now = std::mem::offset_of!(task_vm_info, phys_footprint) + size_of::<u64>();
         let peak =
             std::mem::offset_of!(task_vm_info, ledger_phys_footprint_peak) + size_of::<i64>();
         (
-            filled(now).then_some(info.phys_footprint),
-            filled(peak)
+            (now <= filled).then_some(info.phys_footprint),
+            (peak <= filled)
                 .then(|| u64::try_from(info.ledger_phys_footprint_peak).ok())
                 .flatten(),
         )
     }
     #[cfg(not(target_os = "ios"))]
     (None, None)
+}
+
+/// This task's `TASK_VM_INFO` from one `task_info` call, and how many of
+/// its bytes the kernel filled; `None` where the call fails.
+#[cfg(target_os = "ios")]
+#[allow(unsafe_code, reason = "Mach's task_info on this task")]
+fn vm_info() -> Option<(mach2::task_info::task_vm_info, usize)> {
+    use mach2::task_info::{TASK_VM_INFO, task_vm_info};
+    use mach2::vm_types::natural_t;
+    let mut info = task_vm_info::default();
+    let mut count = (size_of::<task_vm_info>() / size_of::<natural_t>()) as u32;
+    // SAFETY: this task's own port, and an out struct of `count`
+    // naturals, which the kernel fills no further than
+    let answered = unsafe {
+        mach2::task::task_info(
+            mach2::traps::mach_task_self(),
+            TASK_VM_INFO,
+            (&raw mut info).cast(),
+            &mut count,
+        )
+    };
+    (answered == mach2::kern_return::KERN_SUCCESS)
+        .then_some((info, count as usize * size_of::<natural_t>()))
+}
+
+/// The device's physical memory in bytes, from `/proc/meminfo`'s `MemTotal`.
+#[cfg(any(target_os = "android", test))]
+fn mem_total_bytes(meminfo: &str) -> Option<u64> {
+    let total = meminfo
+        .lines()
+        .find_map(|line| line.strip_prefix("MemTotal:"))?;
+    let kib: u64 = total.trim().strip_suffix("kB")?.trim().parse().ok()?;
+    Some(kib << 10)
 }
 
 /// The system, as a sentence names it ("Light and dark come from iOS's
@@ -1280,6 +1314,13 @@ pub fn back_at_root() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_device_memory_is_meminfos_total() {
+        let meminfo = "MemTotal:        3884512 kB\nMemFree:          120000 kB\n";
+        assert_eq!(mem_total_bytes(meminfo), Some(3884512 << 10));
+        assert_eq!(mem_total_bytes("MemFree:          120000 kB\n"), None);
+    }
 
     #[test]
     fn a_frame_the_phone_signs_names_the_phone_as_its_client() {

@@ -558,7 +558,7 @@ fn a_view_on_another_wire_runs_and_its_failure_names_the_node_and_both_wires() {
 }
 
 fn growing_past_memory(in_init: bool) -> View {
-    let pages = crate::backend::memory_bounds().view_bytes / 65536 + 1;
+    let pages = crate::backend::view_bytes() / 65536 + 1;
     let grow = format!("(drop (memory.grow (i32.const {pages})))");
     let (init, tick) = match in_init {
         true => (grow.as_str(), ""),
