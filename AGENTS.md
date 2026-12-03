@@ -85,7 +85,7 @@ blob is successfully held. no local."
   are left out there), so it sums up in one sentence what people get since
   the last stable.
 - A checkout reaches forge through a remote `forge`, with git-remote-duck
-  (the release core's `ops/k8s/git-remote-duck` pins and fetches from duckpond's node) on `PATH`:
+  (a link of that name to a release `ducktape`, which acts as the helper under it) on `PATH`:
   `git remote add forge duck://duckpond-725bcad1/forge/app` and
   `git config duck.duckpond-725bcad1.node https://duckpond.ducktape.industries`.
   `git fetch forge` needs nothing more. A push signs with a git key on a
