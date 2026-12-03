@@ -59,6 +59,26 @@ pub(crate) fn fresh_instance() -> u64 {
     NEXT_INSTANCE.fetch_add(1, Ordering::Relaxed)
 }
 
+/// Which pane of a program an opening takes, when the desk has one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Seat {
+    /// Any pane of the program: a route goes to its seat.
+    Any,
+    /// Only a pane showing the program's root, with no item and no link in it.
+    Root,
+}
+
+impl Seat {
+    pub(crate) fn takes(self, pane: &Pane, program: &str) -> bool {
+        let shows_root = pane.item.is_none() & pane.showing.is_none();
+        (pane.program == program)
+            & match self {
+                Seat::Any => true,
+                Seat::Root => shows_root,
+            }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Pane {
     /// The program shown, or [`EMPTY`] / [`HELP`] / [`MEMORY`] / [`ARTIFACT`] / [`SETTINGS`]:
@@ -328,12 +348,12 @@ impl Layout {
         true
     }
 
-    pub(crate) fn open(&mut self, program: &'static str) -> bool {
+    pub(crate) fn open(&mut self, program: &'static str, seat: Seat) -> bool {
         if self.panes.get(self.focused).is_some_and(Pane::is_empty) {
             self.load(program);
             return true;
         }
-        if let Some(index) = self.panes.iter().position(|pane| pane.program == program) {
+        if let Some(index) = self.panes.iter().position(|pane| seat.takes(pane, program)) {
             return self.focus(index);
         }
         self.split(program);

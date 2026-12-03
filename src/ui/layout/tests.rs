@@ -425,13 +425,41 @@ fn the_menu_bar_fills_an_empty_window_focuses_an_open_one_else_opens_another() {
     let mut layout = Layout::default();
     layout.split(EMPTY);
     let empty = layout.panes[0].instance;
-    assert!(layout.open("chat"));
+    assert!(layout.open("chat", Seat::Root));
     assert_eq!((layout.panes.len(), layout.panes[0].program), (1, "chat"));
     assert_ne!(layout.panes[0].instance, empty);
-    assert!(layout.open("files"), "a window of its own");
+    assert!(layout.open("files", Seat::Root), "a window of its own");
     assert_eq!((layout.panes.len(), layout.focused), (2, 1), "and the keys");
-    assert!(layout.open("chat"));
+    assert!(layout.open("chat", Seat::Root));
     assert_eq!((layout.panes.len(), layout.focused), (2, 0));
+}
+
+#[test]
+fn a_programs_root_takes_only_a_pane_showing_its_root_and_a_route_takes_any_of_its_panes() {
+    for program in ["chat", "pages"] {
+        let mut layout = Layout::default();
+        layout.split(program);
+        layout.panes[0].item = Some("an-item".into());
+        layout.open(program, Seat::Root);
+        assert_eq!(
+            (layout.panes.len(), layout.focused),
+            (2, 1),
+            "{program}'s root opens beside its open item"
+        );
+        assert_eq!(layout.panes[1].item, None);
+        layout.open(program, Seat::Root);
+        assert_eq!(
+            (layout.panes.len(), layout.focused),
+            (2, 1),
+            "{program}'s root shown already is focused, not opened twice"
+        );
+        layout.open(program, Seat::Any);
+        assert_eq!(
+            (layout.panes.len(), layout.focused),
+            (2, 0),
+            "a route still goes to {program}'s first pane"
+        );
+    }
 }
 
 #[test]

@@ -71,7 +71,10 @@ impl WindowRoot {
             }
             PaneMessage::PopIn => windows.update(cx, |windows, cx| windows.pop_in(key, cx)),
             PaneMessage::Open(program) => {
-                _ = windows.update(cx, |windows, cx| windows.open_program(key, program, cx))
+                let seat = crate::ui::layout::Seat::Any;
+                _ = windows.update(cx, |windows, cx| {
+                    windows.open_program(key, program, seat, cx)
+                })
             }
             message => self.desk.update(cx, |desk, cx| desk.moved_by(message, cx)),
         }

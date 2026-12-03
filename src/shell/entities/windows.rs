@@ -1757,6 +1757,7 @@ impl Windows {
         &mut self,
         key: WindowKey,
         program: &'static str,
+        seat: layout::Seat,
         cx: &mut Context<Self>,
     ) -> Option<u64> {
         let _timed = timed();
@@ -1765,7 +1766,7 @@ impl Windows {
             .get(&key)
             .map(|own| (own.desk.clone(), own.net.clone()))?;
         let pane_of = |layout: &Layout| {
-            let pane = layout.panes.iter().find(|pane| pane.program == program);
+            let pane = layout.panes.iter().find(|pane| seat.takes(pane, program));
             pane.map(|pane| pane.instance)
         };
         let layout = desk.read(cx).get();
@@ -1787,7 +1788,7 @@ impl Windows {
                 Some(instance)
             }
             None => {
-                desk.update(cx, |desk, cx| desk.open(program, cx));
+                desk.update(cx, |desk, cx| desk.open(program, seat, cx));
                 // `Layout::open` leaves the pane it opened or found focused
                 let layout = desk.read(cx).get();
                 let pane = layout.panes.get(layout.focused)?;
@@ -1904,15 +1905,18 @@ impl Windows {
             return self.own_window_seat(&net, layout::HELP, None, false, None, cx);
         }
         if let Some(own) = self.console_own() {
-            own.desk.update(cx, |desk, cx| desk.open(layout::HELP, cx));
+            own.desk.update(cx, |desk, cx| {
+                desk.open(layout::HELP, layout::Seat::Any, cx)
+            });
         }
     }
 
     pub(crate) fn open_memory(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
         if let Some(own) = self.console_own() {
-            own.desk
-                .update(cx, |desk, cx| desk.open(layout::MEMORY, cx));
+            own.desk.update(cx, |desk, cx| {
+                desk.open(layout::MEMORY, layout::Seat::Any, cx)
+            });
         }
     }
 
@@ -2438,9 +2442,13 @@ impl Windows {
         if self.headless() {
             return self.own_window_seat(on, program, route, false, None, cx);
         }
+        let taken = match route.is_some() {
+            true => layout::Seat::Any,
+            false => layout::Seat::Root,
+        };
         let seat = self
             .console
-            .and_then(|console| self.open_program(console, program, cx));
+            .and_then(|console| self.open_program(console, program, taken, cx));
         if let Some((route, instance)) = route.zip(seat) {
             crate::runtime::route_to(&self.home.network, program, instance, route);
         }

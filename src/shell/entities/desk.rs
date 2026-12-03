@@ -6,7 +6,7 @@
 //! popped out or back in, a pop-out closing with its pane) is `Windows`'.
 use super::Slice;
 use crate::runtime::Network;
-use crate::ui::layout::{Frame, Layout, Pane, PaneMessage, Side};
+use crate::ui::layout::{Frame, Layout, Pane, PaneMessage, Seat, Side};
 use ducktape_host::session::TextSize;
 use gpui_kit::Context;
 use std::sync::Arc;
@@ -65,8 +65,8 @@ impl Desk {
         self.moved(|layout, _| _ = layout.select(program), cx);
     }
 
-    pub(crate) fn open(&mut self, program: &'static str, cx: &mut Context<Self>) {
-        self.moved(|layout, _| _ = layout.open(program), cx);
+    pub(crate) fn open(&mut self, program: &'static str, seat: Seat, cx: &mut Context<Self>) {
+        self.moved(|layout, _| _ = layout.open(program, seat), cx);
     }
 
     pub(crate) fn split(&mut self, program: &'static str, cx: &mut Context<Self>) {
@@ -225,7 +225,7 @@ impl Desk {
     pub(crate) fn moved_by(&mut self, message: PaneMessage, cx: &mut Context<Self>) {
         match message {
             PaneMessage::Select(program) => self.select(program, cx),
-            PaneMessage::Open(program) => self.open(program, cx),
+            PaneMessage::Open(program) => self.open(program, Seat::Any, cx),
             PaneMessage::Split(program) => self.split(program, cx),
             PaneMessage::Focus(index) => self.focus(index, cx),
             PaneMessage::Cycle { forward } => self.cycle(forward, cx),

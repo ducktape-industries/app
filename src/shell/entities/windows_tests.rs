@@ -834,7 +834,9 @@ fn an_appearance_change_syncs_the_theme(cx: &mut TestAppContext) {
 fn the_front_follows_focus_and_not_frames(cx: &mut TestAppContext) {
     let (app, key) = console(cx);
     let desk = desk_of(&app, key, cx);
-    desk.update(cx, |desk, cx| desk.open("front-test-view", cx));
+    desk.update(cx, |desk, cx| {
+        desk.open("front-test-view", crate::ui::layout::Seat::Any, cx)
+    });
     let front = app
         .windows
         .read_with(cx, |windows, _| windows.own(key).unwrap().front.clone());
@@ -3477,4 +3479,52 @@ fn the_first_desk_fills_its_display(cx: &mut TestAppContext) {
     let (desk, work, full) = frame(handle, cx);
     assert_eq!(desk, work, "opened as the desk, it fills the work area");
     assert!(!full, "in place");
+}
+
+#[gpui_kit::test]
+fn a_programs_root_opens_beside_its_open_item_rather_than_jumping_to_it(cx: &mut TestAppContext) {
+    use ducktape_host::session::SeatsEvent;
+    let (app, key) = console(cx);
+    let seats = app.windows.read_with(cx, |windows, _| {
+        windows.own(key).expect("its window").net.seats.clone()
+    });
+    let desk = desk_of(&app, key, cx);
+    let pick = |program: &'static str, cx: &mut TestAppContext| {
+        app.windows.update(cx, |windows, cx| {
+            windows.select_view(program, &windows.home().clone(), cx)
+        });
+        cx.run_until_parked();
+    };
+    for program in ["chat", "pages"] {
+        pick(program, cx);
+        let shown = desk.read_with(cx, |desk, _| {
+            let layout = desk.get();
+            layout.panes[layout.focused].instance
+        });
+        let item = format!("{program}-item");
+        seats.update(cx, |_, cx| {
+            cx.emit(SeatsEvent::Showing(shown, item.clone()));
+            cx.emit(SeatsEvent::Turned(shown));
+        });
+        cx.run_until_parked();
+        pick(program, cx);
+        let layout = desk.read_with(cx, |desk, _| desk.get().clone());
+        let front = &layout.panes[layout.focused];
+        assert_eq!(front.program, program);
+        assert_ne!(
+            front.instance, shown,
+            "{program}'s root is in front, not its open item"
+        );
+        assert_eq!(front.item, None);
+        let item_stays = (layout.panes.iter())
+            .any(|pane| (pane.instance == shown) & (pane.item.as_deref() == Some(item.as_str())));
+        assert!(item_stays, "{program}'s open item stays open");
+        pick(program, cx);
+        let again = desk.read_with(cx, |desk, _| desk.get().clone());
+        assert_eq!(
+            (again.panes.len(), again.panes[again.focused].instance),
+            (layout.panes.len(), front.instance),
+            "{program}'s root shown already comes forward, not opened twice"
+        );
+    }
 }
