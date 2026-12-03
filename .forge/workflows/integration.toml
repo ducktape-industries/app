@@ -30,3 +30,6 @@ runners = [138]
 steps = [
     "tools=$(ops/cef-tools-macos.sh \"${CARGO_TARGET_DIR:-target}/cef-tools\") && PATH=\"$(printf '%s\\n' \"$tools\" | tr '\\n' :)$PATH\" env -u DUCKTAPE_HOME cargo test --locked -p ducktape-app --lib backend::local_node -- --ignored",
 ]
+
+[jobs.env]
+DUCKTAPE_CHANNEL = "nightly"

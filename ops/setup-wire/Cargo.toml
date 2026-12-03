@@ -1,0 +1,9 @@
+[package]
+name = "setup-wire-check"
+edition.workspace = true
+version.workspace = true
+publish = false
+
+[dependencies]
+borsh = { workspace = true }
+node-client = { path = "../node-client" }

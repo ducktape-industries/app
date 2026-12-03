@@ -587,8 +587,9 @@ impl Client {
     }
 
     pub async fn setup(&self, closed: Vec<u8>) -> Result<Vec<u8>> {
-        let answer = accepted(self.http.post(&self.url(route::SETUP), closed).await?).await?;
-        Ok(answer.bytes().await?.to_vec())
+        let answer = self.http.post(&self.url(route::SETUP), closed).await?;
+        let status = answer.status();
+        set_up(status, answer.bytes().await?.to_vec())
     }
 
     pub async fn catalog(&self, asked: &wire::CatalogAsk) -> Result<wire::CatalogPage> {
@@ -906,6 +907,16 @@ async fn accepted(answer: net::Answer) -> Result<net::Answer> {
     Err(refusal(status, plain, &body))
 }
 
+fn set_up(status: u16, body: Vec<u8>) -> Result<Vec<u8>> {
+    match status {
+        200 => Ok(body),
+        status => Err(Error::Failed {
+            status,
+            sentence: String::from_utf8_lossy(&body).into_owned(),
+        }),
+    }
+}
+
 pub(crate) fn refusal(status: u16, plain: bool, body: &[u8]) -> Error {
     match status {
         400 => match abi::decode(body) {
@@ -988,6 +999,21 @@ mod tests {
         stream.write_all(reply.as_bytes()).await.unwrap();
         stream.write_all(&answer).await.unwrap();
         (head, body)
+    }
+
+    #[test]
+    fn the_setup_channel_refuses_in_its_own_plain_words() {
+        let older = set_up(400, b"the ask is not a setup ask".to_vec());
+        let said = matches!(
+            &older,
+            Err(Error::Failed { status: 400, sentence }) if sentence == "the ask is not a setup ask"
+        );
+        assert!(said, "{older:?}");
+        let answered = set_up(200, vec![7]);
+        assert!(
+            matches!(&answered, Ok(body) if body == &[7]),
+            "{answered:?}"
+        );
     }
 
     #[tokio::test]

@@ -571,7 +571,6 @@ impl Founding {
         let work = async move {
             let setup = rpc_client(&endpoint);
             let catalog = founding::catalog(&setup, &code).await?;
-            founding::speaks(&setup, &code).await?;
             let onboarding = founding::onboarding(&setup, &code).await;
             Ok::<_, String>((catalog, onboarding))
         };

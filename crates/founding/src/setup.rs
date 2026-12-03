@@ -1,14 +1,8 @@
 //! The setup channel an unfounded node answers under its setup code: its facts, the apps it
-//! offers, whether its programs speak as this app does, what it seeds a network with, and the
-//! founding itself.
+//! offers, what it seeds a network with, and the founding itself.
 
-use std::collections::BTreeMap;
-
-use borsh::BorshDeserialize;
-use borsh::schema::{BorshSchema, BorshSchemaContainer, Declaration, Definition, Fields};
-use halo_contract as halo;
 use node_seal::SetupCode;
-use noded_client::wire::{Found, Offered, OnboardingAsk, SetupAnswer, SetupAsk, Shape, ShapesAsk};
+use noded_client::wire::{Found, Offered, OnboardingAsk, SetupAnswer, SetupAsk};
 use noded_client::{Client, Error};
 
 use crate::onboarding::Onboarding;
@@ -17,7 +11,6 @@ const ONBOARDING_PAGE: u32 = 100;
 const FOUNDED_ALREADY: &str = "This node is founded already. Connect to it instead.";
 pub(crate) const ANOTHER_VERSION: &str =
     "This node and the app are different versions. Update the node, then try again.";
-const SPOKEN_OTHERWISE: &str = "This node's programs and the app are different versions. Update both to the newest Ducktape, then try again.";
 
 /// An unfounded node's key and the addresses its halo may be reached at.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,12 +38,6 @@ pub async fn facts(client: &Client, code: &SetupCode) -> Result<Facts, String> {
 
 pub async fn catalog(client: &Client, code: &SetupCode) -> Result<Vec<Offered>, String> {
     catalog_of(set_up(client, code, &SetupAsk::Catalog).await?)
-}
-
-pub async fn speaks(client: &Client, code: &SetupCode) -> Result<(), String> {
-    let programs = vec![halo::PROGRAM.to_owned()];
-    let ask = SetupAsk::Shapes(ShapesAsk { programs });
-    spoken(shapes_of(set_up(client, code, &ask).await?)?)
 }
 
 pub async fn onboarding(client: &Client, code: &SetupCode) -> Result<Onboarding, String> {
@@ -119,95 +106,6 @@ fn catalog_of(answer: SetupAnswer) -> Result<Vec<Offered>, String> {
     }
 }
 
-fn shapes_of(answer: SetupAnswer) -> Result<Vec<Shape>, String> {
-    match answer {
-        SetupAnswer::Shapes(shapes) => Ok(shapes),
-        SetupAnswer::Refused(why) => Err(why),
-        _ => Err("The node answered something other than its programs' shapes.".to_owned()),
-    }
-}
-
-fn spoken(shapes: Vec<Shape>) -> Result<(), String> {
-    let halo = shapes.iter().find(|shape| shape.id == halo::PROGRAM);
-    let same = halo.is_some_and(|shape| {
-        let op = reads_as::<halo::Op>(&shape.op);
-        let query = reads_as::<halo::Query>(&shape.query);
-        let reply = reads_as::<halo::Reply>(&shape.reply);
-        op && query && reply
-    });
-    match same {
-        true => Ok(()),
-        false => Err(SPOKEN_OTHERWISE.to_owned()),
-    }
-}
-
-fn reads_as<T: BorshSchema>(shape: &[u8]) -> bool {
-    let declared = BorshSchemaContainer::try_from_slice(shape);
-    declared.is_ok_and(|pack| extends(&BorshSchemaContainer::for_type::<T>(), &pack))
-}
-
-fn extends(app: &BorshSchemaContainer, pack: &BorshSchemaContainer) -> bool {
-    let ours = app.get_definition(app.declaration());
-    let theirs = pack.get_definition(pack.declaration());
-    match (ours, theirs) {
-        (
-            Some(Definition::Enum {
-                tag_width,
-                variants,
-            }),
-            Some(Definition::Enum {
-                tag_width: width,
-                variants: offered,
-            }),
-        ) => {
-            let kept = |variant: &(i64, String, Declaration)| {
-                let (_, _, declared) = variant;
-                offered.contains(variant) && reached(app, declared) == reached(pack, declared)
-            };
-            tag_width == width && variants.iter().all(kept)
-        }
-        _ => reached(app, app.declaration()) == reached(pack, pack.declaration()),
-    }
-}
-
-fn reached(schema: &BorshSchemaContainer, root: &Declaration) -> BTreeMap<Declaration, Definition> {
-    let mut definitions = BTreeMap::new();
-    let mut next = vec![root.clone()];
-    while let Some(declaration) = next.pop() {
-        if definitions.contains_key(&declaration) {
-            continue;
-        }
-        let Some(definition) = schema.get_definition(&declaration) else {
-            continue;
-        };
-        next.extend(declared_by(definition));
-        definitions.insert(declaration, definition.clone());
-    }
-    definitions
-}
-
-fn declared_by(definition: &Definition) -> Vec<Declaration> {
-    match definition {
-        Definition::Primitive(_) => Vec::new(),
-        Definition::Sequence { elements, .. } => vec![elements.clone()],
-        Definition::Tuple { elements } => elements.clone(),
-        Definition::Enum { variants, .. } => (variants.iter())
-            .map(|(_, _, declaration)| declaration.clone())
-            .collect(),
-        Definition::Struct {
-            fields: Fields::NamedFields(named),
-        } => (named.iter())
-            .map(|(_, declaration)| declaration.clone())
-            .collect(),
-        Definition::Struct {
-            fields: Fields::UnnamedFields(unnamed),
-        } => unnamed.clone(),
-        Definition::Struct {
-            fields: Fields::Empty,
-        } => Vec::new(),
-    }
-}
-
 fn founded_of(answer: SetupAnswer) -> Result<Founded, String> {
     match answer {
         SetupAnswer::Founded { node, halo, read } => Ok(Founded { node, halo, read }),
@@ -237,99 +135,6 @@ mod tests {
         };
         let read = answer_of(&borsh::to_vec(&older).unwrap());
         assert!(read.is_err_and(|why| why == ANOTHER_VERSION));
-    }
-
-    #[test]
-    fn a_pack_whose_halo_speaks_as_the_app_does_passes_and_any_other_is_refused() {
-        let container = |schema: BorshSchemaContainer| borsh::to_vec(&schema).unwrap();
-        let shape = |reply| Shape {
-            id: halo::PROGRAM.to_owned(),
-            op: container(BorshSchemaContainer::for_type::<halo::Op>()),
-            query: container(BorshSchemaContainer::for_type::<halo::Query>()),
-            reply,
-        };
-        let same = container(BorshSchemaContainer::for_type::<halo::Reply>());
-        assert_eq!(spoken(vec![shape(same)]), Ok(()));
-        let drifted = container(BorshSchemaContainer::for_type::<Vec<String>>());
-        let refused = Err(SPOKEN_OTHERWISE.to_owned());
-        assert_eq!(spoken(vec![shape(drifted)]), refused);
-        assert_eq!(spoken(vec![shape(b"not a schema".to_vec())]), refused);
-        assert_eq!(spoken(Vec::new()), refused);
-        assert!(shapes_of(SetupAnswer::Refused("no".to_owned())).is_err_and(|why| why == "no"));
-    }
-
-    #[expect(dead_code, reason = "each Op is read only as its schema")]
-    mod shaped {
-        pub mod app {
-            #[derive(borsh::BorshSchema)]
-            pub enum Op {
-                Claim { node: Vec<u8> },
-                Code(String),
-            }
-        }
-
-        pub mod appended {
-            #[derive(borsh::BorshSchema)]
-            pub enum Op {
-                Claim { node: Vec<u8> },
-                Code(String),
-                Leave,
-            }
-        }
-
-        pub mod changed {
-            #[derive(borsh::BorshSchema)]
-            pub enum Op {
-                Claim { node: Vec<u16> },
-                Code(String),
-            }
-        }
-
-        pub mod inserted {
-            #[derive(borsh::BorshSchema)]
-            pub enum Op {
-                Claim { node: Vec<u8> },
-                Leave,
-                Code(String),
-            }
-        }
-
-        pub mod missing {
-            #[derive(borsh::BorshSchema)]
-            pub enum Op {
-                Claim { node: Vec<u8> },
-            }
-        }
-    }
-
-    use shaped::{app, appended, changed, inserted, missing};
-
-    #[test]
-    fn a_pack_that_only_appends_variants_speaks_as_the_app_and_any_other_change_does_not() {
-        let ours = BorshSchemaContainer::for_type::<app::Op>();
-        assert!(extends(&ours, &BorshSchemaContainer::for_type::<app::Op>()));
-        assert!(extends(
-            &ours,
-            &BorshSchemaContainer::for_type::<appended::Op>()
-        ));
-        assert!(!extends(
-            &ours,
-            &BorshSchemaContainer::for_type::<changed::Op>()
-        ));
-        assert!(!extends(
-            &ours,
-            &BorshSchemaContainer::for_type::<inserted::Op>()
-        ));
-        assert!(!extends(
-            &ours,
-            &BorshSchemaContainer::for_type::<missing::Op>()
-        ));
-        let strings = BorshSchemaContainer::for_type::<Vec<String>>();
-        assert!(!extends(&ours, &strings));
-        assert!(extends(
-            &strings,
-            &BorshSchemaContainer::for_type::<Vec<String>>()
-        ));
     }
 
     #[test]

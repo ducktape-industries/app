@@ -29,11 +29,17 @@ runners = [38]
 image = "rust-1.96.1"
 steps = ["git config --global --add safe.directory '*'", "ops/release-linux.sh \"$OUT\""]
 
+[jobs.env]
+DUCKTAPE_CHANNEL = "nightly"
+
 [[jobs]]
 id = "macos"
 runs-on = ["mac"]
 runners = [44]
 steps = ["ops/release-macos.sh \"$OUT\""]
+
+[jobs.env]
+DUCKTAPE_CHANNEL = "nightly"
 
 [[jobs]]
 id = "macos-sign"
@@ -43,10 +49,20 @@ needs = ["macos"]
 steps = ["developer-id"]
 
 [[jobs]]
+id = "setup-wire"
+runs-on = ["pods"]
+runners = [38]
+image = "rust-1.96.1"
+steps = ["git config --global --add safe.directory '*'", "ops/setup-wire-check.sh"]
+
+[jobs.env]
+DUCKTAPE_CHANNEL = "nightly"
+
+[[jobs]]
 id = "publish"
 runs-on = ["sign:dev.ducktape.app"]
 runners = [63]
-needs = ["contract", "linux", "macos-sign"]
+needs = ["contract", "linux", "macos-sign", "setup-wire"]
 steps = ["release-manifest"]
 
 [jobs.env]

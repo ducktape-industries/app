@@ -1,4 +1,4 @@
-//! The node this computer runs for a person founding a network here: the latest ducktape release,
+//! The node this computer runs for a person founding a network here: the ducktape release this build names,
 //! checked against release.json's sha256 and installed as a service in the app's own workspace,
 //! `local` under the ducktape home, where the node runs the founder's halo; set aside whole to start over.
 use std::path::{Path, PathBuf};
@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 use ducktape_host::contract::{Installed, LocalNode};
 use sha2::Digest as _;
 
-const RELEASE: &str = "https://dl.ducktape.industries/ducktape/release.json";
 const INSTALLED: i32 = 0;
 const NODES: &str = "binaries";
 const SETTINGS: &str = "node.toml";
@@ -31,11 +30,12 @@ const PLATFORM: Option<&str> = None;
 /// The release's node, fetched and installed for this platform.
 struct Released {
     platform: &'static str,
+    release: &'static str,
 }
 
-static RELEASED: Option<Released> = match PLATFORM {
-    Some(platform) => Some(Released { platform }),
-    None => None,
+static RELEASED: Option<Released> = match (PLATFORM, option_env!("DUCKTAPE_NODE_RELEASE")) {
+    (Some(platform), Some(release)) => Some(Released { platform, release }),
+    _ => None,
 };
 
 pub(crate) fn on_this_computer() -> Option<&'static dyn LocalNode> {
@@ -44,8 +44,8 @@ pub(crate) fn on_this_computer() -> Option<&'static dyn LocalNode> {
 
 impl LocalNode for Released {
     fn fetch(&self) -> rt::Fut<'static, Result<PathBuf, String>> {
-        let platform = self.platform;
-        Box::pin(async move { current(platform, &home()?, &workspace()?).await })
+        let (platform, release) = (self.platform, self.release);
+        Box::pin(async move { current(release, platform, &home()?, &workspace()?).await })
     }
 
     fn install(&self, binary: PathBuf) -> rt::Fut<'static, Result<Installed, String>> {
@@ -79,12 +79,17 @@ async fn served_at(workspace: &Path) -> Result<Option<String>, String> {
     Ok(http.map(|http| format!("http://{http}")))
 }
 
-async fn current(platform: &str, home: &Path, workspace: &Path) -> Result<PathBuf, String> {
+async fn current(
+    release: &str,
+    platform: &str,
+    home: &Path,
+    workspace: &Path,
+) -> Result<PathBuf, String> {
     retired_halo(home, workspace).await?;
     let path = installed_at(home);
     let client = reqwest::Client::new();
-    let release = fetched(&client, RELEASE).await?;
-    let (url, sha256) = published(&release, NODES, platform)?;
+    let named = fetched(&client, release).await?;
+    let (url, sha256) = published(&named, release, NODES, platform)?;
     let workspace = workspace.display().to_string();
     let stop = ["--workspace", workspace.as_str(), "service", "stop"];
     placed(&client, &url, &sha256, &path, &stop, home).await?;
@@ -220,14 +225,19 @@ async fn fetched(client: &reqwest::Client, url: &str) -> Result<Vec<u8>, String>
     Ok(body.to_vec())
 }
 
-fn published(release: &[u8], kind: &str, platform: &str) -> Result<(String, String), String> {
+fn published(
+    release: &[u8],
+    at: &str,
+    kind: &str,
+    platform: &str,
+) -> Result<(String, String), String> {
     let release: serde_json::Value =
-        serde_json::from_slice(release).map_err(|error| format!("{RELEASE}: {error}"))?;
+        serde_json::from_slice(release).map_err(|error| format!("{at}: {error}"))?;
     let binary = &release[kind][platform];
     let url = binary["url"].as_str();
     let sha256 = binary["sha256"].as_str();
     let (Some(url), Some(sha256)) = (url, sha256) else {
-        return Err(format!("{RELEASE} publishes no {kind} for {platform}"));
+        return Err(format!("{at} publishes no {kind} for {platform}"));
     };
     Ok((url.to_owned(), sha256.to_owned()))
 }
@@ -297,11 +307,59 @@ mod tests {
     #[test]
     fn the_release_names_each_platforms_binary_and_its_sha256() {
         let release = br#"{"commit": "c", "binaries": {"macos-aarch64": {"url": "https://dl.ducktape.industries/ducktape/ducktape-macos-aarch64", "sha256": "ab12", "size": 3}}}"#;
-        let named = published(release, NODES, "macos-aarch64").unwrap();
+        let at = "release.json";
+        let named = published(release, at, NODES, "macos-aarch64").unwrap();
         let url = "https://dl.ducktape.industries/ducktape/ducktape-macos-aarch64";
         assert_eq!(named, (url.to_owned(), "ab12".to_owned()));
-        let missing = published(release, NODES, "linux-x86_64").unwrap_err();
+        let missing = published(release, at, NODES, "linux-x86_64").unwrap_err();
         assert!(missing.contains("linux-x86_64"), "{missing}");
+        assert!(missing.contains(at), "{missing}");
+    }
+
+    #[test]
+    fn each_release_builds_installs_and_checks_its_own_channels_node() {
+        let releases = [
+            (
+                "stable",
+                include_str!("../../.forge/workflows/release-stable.toml"),
+            ),
+            (
+                "nightly",
+                include_str!("../../.forge/workflows/release-nightly.toml"),
+            ),
+            (
+                "development",
+                include_str!("../../.forge/workflows/release-development.toml"),
+            ),
+        ];
+        for (channel, workflow) in releases {
+            let jobs = jobs_of(workflow);
+            for id in ["linux", "macos", "setup-wire"] {
+                assert_eq!(stamped(&jobs, id), Some(channel), "release-{channel} {id}");
+            }
+            let publish = job(&jobs, "publish");
+            assert_eq!(publish["env"]["CHANNEL"].as_str(), Some(channel));
+            let needs = publish["needs"].as_array().unwrap();
+            assert!(needs.iter().any(|need| need.as_str() == Some("setup-wire")));
+        }
+        let gates = jobs_of(include_str!("../../.forge/workflows/gates.toml"));
+        assert_eq!(stamped(&gates, "setup-wire"), Some("nightly"));
+        let integration = jobs_of(include_str!("../../.forge/workflows/integration.toml"));
+        assert_eq!(stamped(&integration, "node"), Some("nightly"));
+    }
+
+    fn jobs_of(workflow: &str) -> Vec<toml::Value> {
+        let workflow: toml::Table = workflow.parse().unwrap();
+        workflow["jobs"].as_array().unwrap().clone()
+    }
+
+    fn job<'a>(jobs: &'a [toml::Value], id: &str) -> &'a toml::Value {
+        let found = jobs.iter().find(|job| job["id"].as_str() == Some(id));
+        found.unwrap_or_else(|| panic!("no {id} job"))
+    }
+
+    fn stamped<'a>(jobs: &'a [toml::Value], id: &str) -> Option<&'a str> {
+        job(jobs, id).get("env")?.get("DUCKTAPE_CHANNEL")?.as_str()
     }
 
     #[test]
@@ -359,8 +417,10 @@ mod tests {
 
     async fn rehearsed(platform: &'static str, home: PathBuf) -> Result<(), String> {
         let workspace = local_workspace(&home.join(".ducktape"));
-        let binary = current(platform, &home, &workspace).await?;
-        let kept = current(platform, &home, &workspace).await?;
+        let release = option_env!("DUCKTAPE_NODE_RELEASE")
+            .ok_or("integration.toml builds this test with DUCKTAPE_CHANNEL")?;
+        let binary = current(release, platform, &home, &workspace).await?;
+        let kept = current(release, platform, &home, &workspace).await?;
         assert_eq!(kept, binary);
         let installed = installed(&binary, &workspace, &home).await?;
         let served = served_at(&workspace).await?;
@@ -383,7 +443,6 @@ mod tests {
         let setup = backend::rpc_client(&endpoint);
         let facts = founding::facts(&setup, &code).await?;
         let catalog = founding::catalog(&setup, &code).await?;
-        founding::speaks(&setup, &code).await?;
         let onboarding = founding::onboarding(&setup, &code).await?;
         let picked = catalog
             .into_iter()
