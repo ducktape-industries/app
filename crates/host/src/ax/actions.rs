@@ -1,37 +1,8 @@
-//! What the AX door does to a window: reveal a private node's text, send
-//! keys and drags through the window's own dispatch, list the shortcuts
-//! focus can reach, read a window's tree, and perform an AccessKit action
-//! on a node by id.
+//! What the AX door does to a window: send keys and drags through the
+//! window's own dispatch, list the shortcuts focus can reach, read a
+//! window's tree, and perform an AccessKit action on a node by id.
 
 use super::*;
-
-pub(super) fn reveal(name: &str, window: &Window, a11y: &WindowA11y, id: &str) -> Reply {
-    let tree = a11y.tree();
-    let shown = snapshot(name, tree.as_ref(), window, false);
-    let Some(found) = shown.iter().find(|node| node.id == id) else {
-        return Reply::new(
-            404,
-            json!({ "error": "no such node", "nearest": nearest(id, &shown) }),
-        );
-    };
-    let node = tree
-        .as_ref()
-        .and_then(|update| update.nodes.iter().find(|(node, _)| *node == found.node))
-        .map(|(_, node)| node);
-    match node {
-        Some(node) if node.role() == Role::PasswordInput => Reply::new(
-            403,
-            json!({ "error": "a secure input is never shown on screen" }),
-        ),
-        Some(node) if node.class_name() == Some(crate::a11y::AX_PRIVATE) => Reply::ok(json!({
-            "id": id,
-            "role": found.role,
-            "name": node.label().unwrap_or_default(),
-            "value": node.value(),
-        })),
-        _ => Reply::new(400, json!({ "error": "not private: the tree shows it" })),
-    }
-}
 
 pub(super) fn press_keys(
     window: &mut Window,

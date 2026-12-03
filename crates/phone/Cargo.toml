@@ -25,8 +25,6 @@ build = "../../build.rs"
 name = "ducktape_phone"
 
 [features]
-# the AX test door on the phone: the gate build (wasm-mobile SPEC §11.1)
-ax-door = ["ducktape-host/ax-door"]
 # calls on the phone (the host's `call`: codecs, the echo-cancelled voice
 # I/O); on, as the desktop's default is
 default = ["call"]
@@ -71,7 +69,7 @@ serde.workspace = true
 # the camera and microphone pieces open the phone's own (AVFoundation and
 # the app's audio session, `crates/av`); the usage strings are
 # `phone/ios/Info.plist`'s
-ducktape-host = { path = "../host", default-features = false, features = ["av", "live-client", "sockets", "web"] }
+ducktape-host = { path = "../host", default-features = false, features = ["av", "live-client", "sockets", "web", "door"] }
 # a call's voice I/O, whose life the launcher's CallKit call follows
 ducktape-av = { path = "../av" }
 ducktape-host-jsc = { path = "../host-jsc" }
@@ -98,7 +96,7 @@ objc2-ui-kit = { version = "0.3.2", default-features = false, features = [
 mach2 = "0.6"
 
 [target.'cfg(not(any(target_os = "ios", target_arch = "wasm32")))'.dependencies]
-ducktape-host = { path = "../host", features = ["wasmtime"] }
+ducktape-host = { path = "../host", features = ["wasmtime", "door"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 gpui-kit = "=0.8.1"
@@ -128,7 +126,7 @@ ducktape-av = { path = "../av", features = ["capture"] }
 ndk-context = "0.1"
 
 [dev-dependencies]
-ducktape-host = { path = "../host", features = ["test-support", "ax-door"] }
+ducktape-host = { path = "../host", features = ["test-support"] }
 gpui-kit = { version = "=0.8.1", features = ["test-support"] }
 ducktape-a11y-platform = { path = "../a11y-platform", features = ["test-support"] }
 tempfile.workspace = true

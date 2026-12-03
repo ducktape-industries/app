@@ -61,6 +61,17 @@ pub fn serve(cx: &mut App) {
     cx.refresh_windows();
 }
 
+/// Stops recording, as the door closes: no draw keeps a native element.
+pub fn stop(cx: &mut App) {
+    if cx.has_global::<Natives>() {
+        cx.remove_global::<Natives>();
+    }
+    if cx.has_global::<Views>() {
+        cx.remove_global::<Views>();
+    }
+    cx.refresh_windows();
+}
+
 pub fn mark(native: Native) -> impl IntoElement {
     canvas(
         move |bounds, window, cx| record(native, bounds, window, cx),
@@ -235,7 +246,7 @@ pub fn type_into(
     Ok(())
 }
 
-#[cfg(all(test, feature = "ax-door"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::a11y::Control as _;

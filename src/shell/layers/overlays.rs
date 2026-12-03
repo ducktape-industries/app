@@ -34,7 +34,7 @@ mod consent;
 mod settings;
 mod spotlight;
 
-#[cfg(any(test, feature = "ax-door"))]
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use settings::Kept;
 
 struct Shown;

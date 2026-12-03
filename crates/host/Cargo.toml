@@ -4,7 +4,7 @@
 # store, clipboard, roster), the backend's shared half (`backend`: the
 # node client and the frames it signs, the roster's views, prefs, the app's
 # own directories), fonts, the product theme, the a11y helpers and the AX
-# door (feature `ax-door`).
+# door (`src/ax`, feature `door`, open while Debug mode is on).
 #
 # It names no shell, no window manager and no user program. What a shell
 # must provide arrives through its interface file (`src/contract.rs`);
@@ -49,11 +49,13 @@ live-client = [
 # tungstenite and with `browser` over the page's own WebSocket (`rt::socket`). Without it the host
 # answers neither.
 sockets = ["dep:tokio-tungstenite"]
-# the AX test door (`src/ax`): the windows' trees through the wrapped platform, in kit and qa
-# builds and every test
-ax-door = ["ui", "dep:ducktape-a11y-platform"]
-# gpui's own frame and input histograms into `GET /perf` (docs/perf.md §3.5)
-perf-deep = ["ui", "gpui-kit/profiler"]
+# the AX door (`src/ax`): the windows' trees through the wrapped platform, served while Debug mode
+# is on. Every shell that can listen on a port turns it on, the desktop and the phone; a browser
+# page cannot
+door = ["ui", "dep:ducktape-a11y-platform"]
+# gpui's own frame and input histograms in the door's `GET /perf` (docs/perf.md §3.5): the
+# desktop turns it on
+frame-timing = ["door", "gpui-kit/profiler"]
 # the web piece draws pages (`render/web.rs`, `crates/web`): through CEF on a desktop, through
 # the phone's own web view on a phone
 web = ["ui", "dep:ducktape-web"]
@@ -83,7 +85,7 @@ light = ["dep:light"]
 # the test helpers the desktop shell's tests reach (`*_for_test`,
 # `test_style`, ...): on for every test build, never for a shipped one;
 # `wat` turns the test views' text into the wasm a runner takes
-test-support = ["ui", "gpui-kit/test-support", "wasmtime", "dep:wat", "dep:libc", "ducktape-a11y-platform?/test-support"]
+test-support = ["ui", "door", "gpui-kit/test-support", "wasmtime", "dep:wat", "dep:libc", "ducktape-a11y-platform?/test-support"]
 
 [dependencies]
 # without gpui-kit's `multithreaded`, which a browser build cannot take on stable; the app and

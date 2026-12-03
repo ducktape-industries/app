@@ -41,7 +41,7 @@ impl<E: StatefulInteractiveElement> Named for E {}
 
 pub struct Words {
     text: gpui_kit::Text,
-    #[cfg(feature = "ax-door")]
+    #[cfg(feature = "door")]
     said: SharedString,
     author: Option<String>,
 }
@@ -52,7 +52,7 @@ pub fn words(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Words {
     Words {
         author: segment(&id),
         text: gpui_kit::Text::new(id, said.clone()),
-        #[cfg(feature = "ax-door")]
+        #[cfg(feature = "door")]
         said,
     }
 }
@@ -115,7 +115,7 @@ impl gpui_kit::Element for Words {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        #[cfg(feature = "ax-door")]
+        #[cfg(feature = "door")]
         crate::ax::natives::record(
             Native {
                 role: gpui_kit::Element::a11y_role(&self.text),
@@ -199,13 +199,14 @@ pub struct Native {
 
 /// `element` as the inspector reads it: each draw while the door serves
 /// records what `native` says of it (`ax::natives`), under its own id.
-#[cfg(feature = "ax-door")]
+#[cfg(feature = "door")]
 pub fn inspected<E: ParentElement>(element: E, native: impl FnOnce() -> Native) -> E {
     element.child(crate::ax::natives::mark(native()))
 }
 
-/// `element` as it is: a build with no door has no inspector to read it.
-#[cfg(not(feature = "ax-door"))]
+/// `element` as it is: a shell with no door (a browser page) has no
+/// inspector to read it.
+#[cfg(not(feature = "door"))]
 pub fn inspected<E: ParentElement>(element: E, _: impl FnOnce() -> Native) -> E {
     element
 }
@@ -571,7 +572,7 @@ pub fn whole<E: InteractiveElement>(element: E) -> E {
 
 /// Marks the element's accessible node [`AX_PRIVATE`]: the recovery phrase.
 pub fn private<E: InteractiveElement + ParentElement>(element: E) -> E {
-    #[cfg(feature = "ax-door")]
+    #[cfg(feature = "door")]
     let element = element.child(crate::ax::natives::mask());
     Patch::default().class_name(AX_PRIVATE).on(element)
 }

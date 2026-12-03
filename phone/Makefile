@@ -10,12 +10,12 @@
 #   make ios-driver         the mac service's XCUITest driver, built for testing after ios-sim (on a Mac)
 #   make ios-archive        the App Store archive, ad-hoc signed with its entitlements (on a Mac); BUILD=<n> is its CFBundleVersion
 #
-# FEATURES=ax-door (the default) is the gate build with the AX test door on
-# 127.0.0.1:7777; FEATURES= builds without it.
+# FEATURES names more of the crate's cargo features; none by default. The AX
+# door is in every build and opens on 127.0.0.1:7777 while Debug mode is on.
 
 ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/..)
 export CARGO_TARGET_DIR ?= $(ROOT)/target
-FEATURES ?= ax-door
+FEATURES ?=
 CARGO_FEATURES := $(if $(FEATURES),--features $(FEATURES))
 
 ANDROID_ABI ?= x86_64
@@ -89,7 +89,7 @@ ios-driver:
 	@ls -t $(ROOT)/phone/ios/build/derived/Build/Products/*.xctestrun | head -1
 
 # What ships to TestFlight (.forge/workflows/testflight.toml): the phone's
-# library without the AX door, whatever FEATURES says, archived without a
+# library on its default features, whatever FEATURES says, archived without a
 # signing identity; the workflow signs it on export.
 ios-archive:
 	mkdir -p $(IOS_OUT)/iphoneos

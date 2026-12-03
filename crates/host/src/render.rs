@@ -776,7 +776,7 @@ impl ViewTree {
             ),
             None => element,
         };
-        #[cfg(feature = "ax-door")]
+        #[cfg(feature = "door")]
         let element = match entered_scope && cx.has_global::<crate::ax::shown::Views>() {
             true => crate::ax::shown::recorded(element, cx.entity_id(), &self.authored_path),
             false => element,

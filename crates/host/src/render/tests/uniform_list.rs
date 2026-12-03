@@ -562,7 +562,7 @@ fn each_of_two_lists_side_by_side_drags_its_own_bar(cx: &mut gpui_kit::TestAppCo
     assert!(b < 0., "the second list scrolls: {b}");
 }
 
-#[cfg(feature = "ax-door")]
+#[cfg(feature = "door")]
 #[gpui_kit::test]
 fn a_wheel_at_a_list_asks_the_view_for_the_rows_it_brings(cx: &mut gpui_kit::TestAppContext) {
     use crate::ax::shown;

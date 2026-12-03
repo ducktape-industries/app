@@ -48,14 +48,14 @@ fn size_of(window: &Window) -> (f32, f32) {
     (size.width.into(), size.height.into())
 }
 
-#[cfg(any(test, feature = "ax-door"))]
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) struct Kept {
     app: crate::shell::entities::Entities,
     prefs: Option<serde_json::Value>,
     asking: std::collections::BTreeSet<String>,
 }
 
-#[cfg(any(test, feature = "ax-door"))]
+#[cfg(not(target_arch = "wasm32"))]
 impl Kept {
     pub(crate) fn of(window: &Window, cx: &gpui_kit::App) -> Option<Self> {
         let root = window.root::<gpui_kit::component::Root>().flatten()?;

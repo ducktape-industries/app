@@ -105,8 +105,8 @@ branch's head:
 1. **archive** (the mac relay, account 44): `ops/testflight-archive.sh` takes the commit's committer time
    (`git show -s --format=%ct`) as the build number, as the desktop release's sequence. One commit is always one
    number, a later `dev` commit a higher one, all far above the Expo builds' 2 and 3. It runs `tools/dep-gate.sh`, then
-   `make -C phone ios-archive BUILD=<build>`, which builds the phone's library for `aarch64-apple-ios` without the AX
-   door and archives the app unsigned; the app must link WebKit, and `ios/privacy-scan.sh` fails the run if the binary
+   `make -C phone ios-archive BUILD=<build>`, which builds the phone's library for `aarch64-apple-ios` (its AX door
+   opens only while Debug mode is on) and archives the app unsigned; the app must link WebKit, and `ios/privacy-scan.sh` fails the run if the binary
    reaches a required-reason API that `ios/PrivacyInfo.xcprivacy` does not declare. The only job that runs the
    commit's code; it holds no key.
 2. **contract** (pods, after archive): `ops/contract-gate.py` on the commit, which says `live` while duckpond's

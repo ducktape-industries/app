@@ -105,7 +105,7 @@ the core free of every shell, OS and key crate.
 | `backend/` (core) | what crosses the process boundary on every host: `noded` client and signed `Frame`, `session` (the seated key, any `noded_client::Signer`), `views`, `prefs`, recent nodes, `app_log` (the app's log: one format and panic hook for every shell, and the phone's file begun at each launch beside the one before), `identity`, `join` (another device), `live` (the live session with the node's relay over core's `live-wire`: QUIC on the node's live port, or the websocket `/v1/live`; one per connection, on `Connection.live`, closed at quit) | async, polled where the caller polls (see below) |
 | `src/os.rs`, `src/backend/` (desktop) | the desktop's `OsServices` (`app_dirs`, the freedesktop / macOS banners, `invite`), `device_key`, `key_dir`, `passkey` through `auth_page` and `loopback`, `recovery`, `send` (`ducktape-app send`: one transaction from the terminal, signed with the device key) | same |
 | `a11y.rs` | role/name/keyboard/state helpers for shell and renderer, plus the class markers the AX door reads | window thread |
-| `ax.rs`, `ax/` | the windows' AccessKit trees, served by the AX test door: loopback HTTP over them and its CLI client, built with the `ax-door` feature only | `ax-door` accept thread; answers on the window thread |
+| `ax.rs`, `ax/` | the windows' AccessKit trees, served by the AX test door: loopback HTTP over them and its CLI client, in every build but a browser's and open while Debug mode is on | `ax-door` accept thread; answers on the window thread |
 | `fonts.rs`, `tray.rs`, `tray/`, `clock.rs` | bundled faces and fallback chains; the status item (`Tray`, an entity observing the home network's `Session`, `Chain` (each block re-reads the ages, the pause and a ring's end), `Account` and `Notifications`, drawn by `tray/native.rs` as AppKit's own NSStatusItem and NSMenu, and on Linux by `tray/linux.rs` as a StatusNotifierItem (ksni, on its own thread, its picks sent back to the window thread), one line a row, clipped, the whole row on hover: you and your network, whose submenu switches networks and opens Other network…, Account…, Settings… and Lock; Needs you (a call still ringing, its row's `ring_until`, then the centre rows still `waiting`, longest first, three shown and the rest behind "N more…"; a row opens its place); Unread (the unread places newest first, a chat thread folded into its room, each named once with its count, four shown); All notifications, Open (in the Headless layout Open… for the launcher and Windows ▸, each open window, raised when picked), Do Not Disturb (`notify::pause`, told to the push server, which holds every device's notices while it lasts), Quit; a profile other than the default one names its network beside the icon); `tray/shortcut.rs`, the launcher's global shortcut (`Prefs::launcher_shortcut`, set in Settings › Appearance: ⌥Space on macOS and none on Linux until set, so Linux grabs no key and a key binder runs `ducktape-app` instead; a key grab on macOS and X11, the GlobalShortcuts portal on Wayland asked for it as its preferred trigger, bound on its own thread; held only in the Headless layout, sent through the tray's picks); wall-clock words | window thread |
 
 Dependencies, top down (an arrow means "calls into"):
@@ -899,24 +899,22 @@ and `shell/layers/launcher/` (screens), `shell/layers/overlays/approve.rs`;
   reaches gpui. It also says whether gpui wants a frame (`WindowA11y::wants_frame`: its
   frame waker, cleared as a draw begins) and tells `WindowA11y::next_frame` once a drawn
   frame is presented or the window stops presenting. The door reaches it (`ax::Door::reach`:
-  `ax-door` desktop builds wrap their platform through `ax::wrap`, Android through
+  desktop builds wrap their platform through `ax::wrap`, Android through
   gpui-pre-mobile's `wrap_platform`). Tests read no accessibility tree: they read what the window drew through
   the inspector (`ax/natives.rs` for the shell's own controls, `render/inspect.rs` for a view's
   nodes), which records each control's role, name, value, bounds and whether it holds the keys.
-- **The door** (`crates/host/src/ax.rs`, `crates/host/src/ax/{http,tree,actions}.rs`). Built only
-  with the `ax-door` cargo feature (the kit and qa builds); a default build
-  has no door and no `ax` client. Off unless
-  `DUCKTAPE_AX_DOOR=<port|0>` is set (0 picks a port). `ax::open`
-  binds 127.0.0.1 only, starts the `ax-door` thread, then writes
+- **The door** (`crates/host/src/ax.rs`, `crates/host/src/ax/{http,tree,actions}.rs`). In every
+  build but a browser's, and so is the `ax` client. Open while Debug mode is on (Settings › About,
+  per profile, off by default; `ax::follow`), and only then: the desktop on a port the OS picks,
+  the phone on 7777. `ax::open` binds 127.0.0.1 only, starts the `ax-door` thread, then writes
   `{port, token}` to `$XDG_RUNTIME_DIR/ducktape/ax-door.json` (else the
-  cache dir) mode 0600, and removes it on quit (and a stale one when its
-  port will not bind); the `ax-door` thread parses HTTP and forwards each
+  cache dir) mode 0600; Debug mode turned off, or the app quitting, closes the listener and
+  removes the file (and a stale one goes when its port will not bind); the `ax-door` thread parses HTTP and forwards each
   `Request` over a channel to `ax::serve` on the window thread. Endpoints: `GET /tree`
   (`?compact`, `?bounds`, `?window`, `?view`), `GET /actions`, `POST /act`,
   `POST /key`, `GET /keys`, `POST /drag`, `POST /wait` (checked again on any change the wrapper
   sees, `WindowA11y::next_change_anywhere`: a presented frame, a window opening or closing, a
-  hidden window's frame demand, until the caller's deadline), and `POST /reveal`
-  only with `DUCKTAPE_AX_DOOR_PRIVATE=1`. Every read lets the app's queued work run, waits
+  hidden window's frame demand, until the caller's deadline). Every read lets the app's queued work run, waits
   for the seats' ticks to land (`ax::Door::settle`) and for the frame each window wants
   (`WindowA11y::next_frame`); it draws only a window that isn't presenting
   (`WindowA11y::presents`: the inner window's visibility), which owes no frame, and
@@ -931,15 +929,15 @@ and `shell/layers/launcher/` (screens), `shell/layers/overlays/approve.rs`;
   view's own `view/<other>` id is never taken for one. Answers carry
   `X-Ax-Revision`, which moves when a tree changed. `ducktape-app ax …`
   (`ax::cli`) is the command-line client.
-- **How qa drives it.** The qa repo builds the app with `--features
-  ax-door`; its rig launches the app with
-  `DUCKTAPE_AX_DOOR=0`, reads the door file, and walks scenarios through
+- **How qa drives it.** The qa repo's rig seeds Debug mode in the profile's
+  `prefs.json` (`"debug": true`), launches the app, reads the door file, and walks scenarios through
   these endpoints; element ids such as `rail/<program>` and `pane/<n>/…` are
   its contract. In-repo, `shell/panes_tests.rs`, `shell/screens_tests.rs`
   and `render/tests/accessibility.rs` read `ax::snapshot` directly.
 - **Caveat.** Activating the door switches the a11y tree on through the
   same flag an assistive technology sets, so the door proves the tree's
-  shape, not that anything reached the OS. The plan is in
+  shape, not that anything reached the OS. The tree stays on after Debug
+  mode closes the door, until the app restarts. The plan is in
   [docs/ax.md](docs/ax.md).
 
 ## 8. Performance facts
@@ -1308,11 +1306,10 @@ House words, and where one word means several things.
   `DUCKTAPE_RPC=<url>` skips the connect screen. Keys go to the OS store;
   `DUCKTAPE_DEVICE_KEY_STORE=file` and XDG variables point a scratch run
   elsewhere (`backend/app_dirs.rs`).
-- **Run the AX door.** `DUCKTAPE_AX_DOOR=0 cargo run -p ducktape-app
-  --features ax-door`, then
+- **Run the AX door.** Turn on Debug mode (Settings › About) in any build, then
   `ducktape-app ax tree` (or `actions`, `act <id> <action>`, `key`, `keys`,
-  `drag`, `wait`); the client reads the door file for port and
-  token. `DUCKTAPE_AX_DOOR_PRIVATE=1` adds `reveal`.
+  `drag`, `wait`, `perf`); the client reads the door file for port and
+  token.
 - **Inspect a running app.** On the same door, `ducktape-app ax inspect
   tree [--in W[:V]]`, `find [--id --role --label --text --in]`,
   `press <id> [click|aux_click|submit|dismiss]`, `type <id> <text>`,

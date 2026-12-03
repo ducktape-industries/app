@@ -32,7 +32,7 @@ mod help;
 pub(crate) mod launcher_shortcut;
 pub(crate) use help::chords;
 
-#[cfg(feature = "ax-door")]
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn kept_restore(
     window: &gpui_kit::Window,
     cx: &gpui_kit::App,

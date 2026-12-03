@@ -1,7 +1,6 @@
 // the host core, shared with the phone: `crate::render`, `crate::runtime`,
 // ... name its modules, so the shell reads as it did when they were here
 #[cfg(not(target_arch = "wasm32"))]
-#[cfg(any(test, feature = "ax-door"))]
 use ducktape_host::ax;
 use ducktape_host::{a11y, fonts, perf, render, runtime};
 mod backend;
@@ -38,18 +37,11 @@ pub fn main() {
             println!("ducktape-app {}+{build}", env!("CARGO_PKG_VERSION"));
             return;
         }
-        // the test door's client: talks to a running app, opens nothing
-        #[cfg(feature = "ax-door")]
+        // the inspector door's client: talks to a running app, opens nothing
         Some("ax") => {
             let _ = install_os();
             let args: Vec<String> = std::env::args().skip(2).collect();
             std::process::exit(ax::cli(&args));
-        }
-        // a build without the door says so rather than launching the app
-        #[cfg(not(feature = "ax-door"))]
-        Some("ax") => {
-            eprintln!("ax: this build has no AX door (it is built with the `ax-door` feature)");
-            std::process::exit(2);
         }
         // lay down a self-updating install of this binary
         Some("install") => std::process::exit(update::install_cli()),
@@ -82,8 +74,9 @@ pub fn main() {
             println!(
                 "       ducktape-app send <network> <program> <op>  (one transaction, signed with this device's key; the op as JSON, hex or base64)"
             );
-            #[cfg(feature = "ax-door")]
-            println!("       ducktape-app ax <command...>  (the AX door's client)");
+            println!(
+                "       ducktape-app ax <command...>  (the inspector door's client; Debug mode on)"
+            );
             #[cfg(debug_assertions)]
             println!("       ducktape-app --render-tree  (debug build: the render-tree fixture)");
             #[cfg(debug_assertions)]

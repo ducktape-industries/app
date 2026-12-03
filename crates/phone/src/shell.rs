@@ -79,11 +79,10 @@ use std::sync::Arc;
 /// `phone:home/<program>`.
 pub const WINDOW: &str = "phone";
 
-/// The port the gate build's door listens on: a phone launch takes no
-/// environment, so it is compiled in (wasm-mobile SPEC §11.1). 127.0.0.1
-/// only; the walk reaches it through `adb forward` or the simulator's
-/// shared loopback.
-#[cfg(feature = "ax-door")]
+/// The port the door listens on while Debug mode is on: a phone launch
+/// takes no environment, so it is compiled in (wasm-mobile SPEC §11.1).
+/// 127.0.0.1 only; a walk reaches it through `adb forward` or the
+/// simulator's shared loopback.
 pub const DOOR_PORT: u16 = 7777;
 
 /// What the shell keeps for the process: the host's entities, the stack
@@ -152,11 +151,6 @@ pub fn started(
     let (host, inbound) = ducktape_host::start::start(boot, cx);
     crate::os::install_inbound(inbound.clone());
     let shared = host.shared.clone();
-    // debug mode left on: the counters on from the start (never turned off
-    // here, where `DUCKTAPE_PERF=1` may have turned them on)
-    if host.shared.prefs.read(cx).get().debug {
-        ducktape_host::perf::switch(true);
-    }
     if let Some(target) = connect {
         host.shared
             .session
@@ -415,8 +409,8 @@ pub fn open_window(cx: &mut App) {
                 root.update(cx, |root, cx| root.take_link(link, cx));
             }
             root.update(cx, |root, cx| root.consent_moved(cx));
-            #[cfg(feature = "ax-door")]
-            open_door(cx);
+            #[cfg(not(target_arch = "wasm32"))]
+            follow_door(cx);
         }
         Err(error) => {
             tracing::error!(target: "ducktape::phone", %error, "the phone's window did not open");
@@ -511,24 +505,22 @@ fn sync_appearance(appearance: Appearance, window: &mut Window, cx: &mut App) {
     crate::os::system_bars(Theme::global(cx).is_dark());
 }
 
-/// The AX door over the phone's window, on [`DOOR_PORT`]; the door file in
-/// `Dirs::runtime` for the walk to read its token from.
-#[cfg(feature = "ax-door")]
-fn open_door(cx: &mut App) {
-    use ducktape_host::ax;
-    static OPENED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    if OPENED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+/// The AX door over the phone's window while Debug mode is on, on
+/// [`DOOR_PORT`]; the door file in `Dirs::runtime` for a walk to read its
+/// token from. Followed once, however often the window opens.
+#[cfg(not(target_arch = "wasm32"))]
+fn follow_door(cx: &mut App) {
+    static FOLLOWED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if FOLLOWED.swap(true, std::sync::atomic::Ordering::SeqCst) {
         return;
     }
-    let Some((calls, written)) = ax::open_at(DOOR_PORT) else {
-        return;
-    };
-    let mut written = Some(written);
-    cx.on_app_quit(move |_| {
-        drop(written.take());
-        async {}
-    })
-    .detach();
+    let prefs = cx.global::<Phone>().shared.prefs.clone();
+    ducktape_host::ax::follow(DOOR_PORT, &prefs, serve_door, cx);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn serve_door(calls: ducktape_host::ax::Calls, cx: &mut App) -> gpui_kit::Task<()> {
+    use ducktape_host::ax;
     let seats = cx.global::<Phone>().shared.seats.clone();
     cx.spawn(async move |cx: &mut AsyncApp| {
         let windows = |cx: &App| {
@@ -562,7 +554,6 @@ fn open_door(cx: &mut App) {
         };
         ax::serve(calls, door, cx).await;
     })
-    .detach();
 }
 
 /// What the stack shows full screen: a tab root, the program on top, or

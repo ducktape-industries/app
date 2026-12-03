@@ -54,6 +54,9 @@ fn started(
     center.lock().open_device();
     crate::perf::mark("boot");
     let shared = Shared::new(crate::runtime::in_hand().clone(), center, changes, cx);
+    if shared.prefs.read(cx).get().debug {
+        crate::perf::switch(true);
+    }
     let (inbound, signals) = Inbound::channel();
     let (to_shell, from_host) = async_channel::unbounded();
     drain(signals, shared.session.downgrade(), to_shell, cx);

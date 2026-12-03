@@ -23,9 +23,10 @@ pub struct Prefs {
     pub open_groups: Vec<String>,
     /// Read off disk once, and again only after a notice setting was saved.
     pub notify: notify::Settings,
-    /// Debug mode (the phone's App settings): the perf counters on
-    /// (`perf::switch`) and what each program costs shown. The shell
-    /// switches the counters on at launch when it is.
+    /// Debug mode (Settings › About; the phone's App settings): the perf
+    /// counters on (`perf::switch`), what each program costs shown and the
+    /// AX door open (`ax::follow`). `start` switches the counters on at
+    /// launch when it is.
     pub debug: bool,
     pub text_size: TextSize,
     pub look: design::Look,
@@ -271,7 +272,7 @@ impl Slice<Prefs> {
 
     /// Everything read off disk again: the door's walk put the prefs file
     /// back (`layers::Kept::restore`).
-    #[cfg(any(test, feature = "ax-door"))]
+    #[cfg(feature = "door")]
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
         let loaded = Prefs::load();

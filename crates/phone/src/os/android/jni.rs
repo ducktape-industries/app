@@ -97,7 +97,6 @@ pub extern "system" fn Java_industries_ducktape_mobile_Native_create<'caller>(
             stop: stop_screen,
         });
         host::on_open_window(|_, cx| crate::shell::open_window(cx));
-        #[cfg(feature = "ax-door")]
         host::wrap_platform(ducktape_host::ax::wrap);
         host::start_with_assets(crate::assets::PhoneAssets, move |cx| {
             crate::os::start(files, cache, cx);

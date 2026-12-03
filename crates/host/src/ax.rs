@@ -25,9 +25,8 @@ pub mod natives;
 pub mod shown;
 mod tree;
 
-use actions::{current, drag_by_id, perform, press_keys, read, reveal, shortcuts, type_text};
-#[cfg(feature = "ax-door")]
-pub use http::{cli, open, open_at};
+use actions::{current, drag_by_id, perform, press_keys, read, shortcuts, type_text};
+pub use http::{Calls, Opened, cli, follow, open};
 pub use tree::{AxNode, modal_active, snapshot};
 use tree::{compact, delta, nearest, offers};
 
@@ -179,7 +178,6 @@ pub enum Request {
     Actions(Filter),
     Act(Act),
     Wait(Wait),
-    Reveal(Reveal),
     Key(Key),
     Keys(Filter),
     Drag(Drag),
@@ -211,11 +209,6 @@ pub struct Motion {
     reduce: bool,
 }
 
-#[derive(Debug, Deserialize, PartialEq)]
-pub struct Reveal {
-    id: String,
-}
-
 #[derive(Debug, PartialEq)]
 pub struct Reply {
     status: u16,
@@ -236,7 +229,6 @@ impl Reply {
         Self::new(200, body)
     }
 
-    #[cfg_attr(not(feature = "ax-door"), allow(dead_code))]
     fn revised(self, revision: u64) -> Self {
         Self {
             revision: Some(revision),
@@ -298,20 +290,17 @@ pub struct Door<'a> {
     pub stopped: &'a dyn Fn(&App) -> Vec<Stopped>,
 }
 
-#[cfg(feature = "ax-door")]
 thread_local! {
     static PLATFORM: std::cell::RefCell<Option<Rc<ducktape_a11y_platform::A11yPlatform>>> =
         const { std::cell::RefCell::new(None) };
 }
 
-#[cfg(feature = "ax-door")]
 pub fn wrap(platform: Rc<dyn gpui_kit::Platform>) -> Rc<dyn gpui_kit::Platform> {
     let wrapped = ducktape_a11y_platform::A11yPlatform::new(platform);
     PLATFORM.with(|kept| kept.replace(Some(wrapped.clone())));
     wrapped
 }
 
-#[cfg(feature = "ax-door")]
 pub fn reach(window: AnyWindowHandle) -> Option<Rc<WindowA11y>> {
     PLATFORM.with(|kept| kept.borrow().as_ref()?.window(window))
 }
@@ -357,14 +346,13 @@ async fn queued_work_runs(cx: &mut AsyncApp) {
     cx.spawn(async |_: &mut AsyncApp| {}).await;
 }
 
-/// Answers the door's calls on the app's thread until the door is gone.
-#[cfg_attr(not(feature = "ax-door"), allow(dead_code))]
+/// Answers the door's calls on the app's thread until the door closes;
+/// `follow` starts and stops recording what is drawn.
 pub async fn serve(
     mut calls: futures::channel::mpsc::UnboundedReceiver<Call>,
     door: Door<'_>,
     cx: &mut AsyncApp,
 ) {
-    cx.update(natives::serve);
     let mut seen = Seen::default();
     while let Some((request, reply)) = calls.next().await {
         let answer = answer(request, &door, &mut seen, cx).await;
@@ -614,20 +602,6 @@ async fn answer(request: Request, door: &Door<'_>, seen: &mut Seen, cx: &mut Asy
             cx.update(|cx| cx.set_reduce_motion(reduce));
             Reply::ok(json!({}))
         }
-        Request::Reveal(Reveal { id }) => {
-            let _ = read(door, &all, false, None, seen, cx).await;
-            let name = id.split_once(':').map_or("", |(name, _)| name).to_owned();
-            cx.update(|cx| (door.windows)(cx))
-                .into_iter()
-                .find_map(|(window, _, handle)| (window == name).then_some(handle))
-                .and_then(|handle| {
-                    let a11y = (door.reach)(handle)?;
-                    handle
-                        .update(cx, |_, window, _| reveal(&name, window, &a11y, &id))
-                        .ok()
-                })
-                .unwrap_or_else(|| Reply::new(404, json!({ "error": "no such window" })))
-        }
     }
 }
 
@@ -641,7 +615,7 @@ struct ServedPerf {
 fn perf_off() -> Reply {
     Reply::new(
         409,
-        json!({ "error": "perf is off: launch with DUCKTAPE_PERF=1" }),
+        json!({ "error": "perf is off: turn on Debug mode (Settings › About)" }),
     )
 }
 
@@ -672,7 +646,7 @@ fn perf_reply(by_instance: bool, windows: &[ServedPerf]) -> Reply {
     Reply::ok(snapshot)
 }
 
-#[cfg(feature = "perf-deep")]
+#[cfg(feature = "frame-timing")]
 fn gpui_perf(window: &Window) -> serde_json::Value {
     macro_rules! us {
         ($histogram:expr) => {
@@ -696,12 +670,12 @@ fn gpui_perf(window: &Window) -> serde_json::Value {
     })
 }
 
-#[cfg(not(feature = "perf-deep"))]
+#[cfg(not(feature = "frame-timing"))]
 fn gpui_perf(_: &Window) -> serde_json::Value {
     serde_json::Value::Null
 }
 
-#[cfg(feature = "perf-deep")]
+#[cfg(feature = "frame-timing")]
 fn perf_frames(names: &[(WindowId, String)]) -> Reply {
     use gpui_kit::profiler::{FrameEvent, FrameTimingCollector, set_trace_enabled};
     use std::cell::RefCell;
@@ -751,9 +725,12 @@ fn perf_frames(names: &[(WindowId, String)]) -> Reply {
     })
 }
 
-#[cfg(not(feature = "perf-deep"))]
+#[cfg(not(feature = "frame-timing"))]
 fn perf_frames(_: &[(WindowId, String)]) -> Reply {
-    Reply::new(409, json!({ "error": "frames need a perf-deep build" }))
+    Reply::new(
+        409,
+        json!({ "error": "this shell times no frames (a phone)" }),
+    )
 }
 
 pub(crate) async fn settled(door: &Door<'_>, until: Option<Instant>, cx: &mut AsyncApp) {

@@ -1,21 +1,12 @@
-//! The door's transport and its client. The server side: `DUCKTAPE_AX_DOOR`
-//! parsed, 127.0.0.1 bound, the `{port, token}` door file written 0600, a
-//! hand-written HTTP/1.1 loop on the `ax-door` thread that checks the bearer
-//! token and routes each request to [`Request`] for [`serve`]. The client
-//! side: `ducktape-app ax …` ([`cli`]) reads the same door file and prints
-//! the door's JSON.
+//! The door's transport and its client: open on 127.0.0.1 while Debug mode is on ([`follow`]),
+//! its `{port, token}` file written 0600, one HTTP/1.1 request per connection checked against the
+//! token and routed to [`serve`]; `ducktape-app ax …` ([`cli`]) reads the same file.
 use super::*;
-
-/// `DUCKTAPE_AX_DOOR`: unset or empty is no door; a port (0 picks one) is a
-/// door; anything else — an address included — is refused.
-fn door_port(value: Option<&str>) -> Result<Option<u16>, String> {
-    match value.map(str::trim) {
-        None | Some("") => Ok(None),
-        Some(port) => port.parse().map(Some).map_err(|_| {
-            format!("DUCKTAPE_AX_DOOR={port}: a port number (0 picks one); the door binds 127.0.0.1 only")
-        }),
-    }
-}
+use crate::session::{Prefs, Slice};
+use gpui_kit::Entity;
+use std::cell::RefCell;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The only listener the door opens: 127.0.0.1, on `port`.
 fn bind(port: u16) -> std::io::Result<TcpListener> {
@@ -32,12 +23,11 @@ struct DoorFile {
 /// `$XDG_RUNTIME_DIR/ducktape` on the desktop, else its cache directory;
 /// never the state directory, which is `~/Library/Logs` on macOS, where
 /// support bundles collect).
-#[cfg_attr(not(feature = "ax-door"), allow(dead_code))]
 fn door_file() -> PathBuf {
     crate::backend::dirs().runtime.join("ax-door.json")
 }
 
-/// The door file as this app wrote it. Dropped (the app quitting), the file
+/// The door file as this app wrote it. Dropped (the door closing), the file
 /// goes, unless another app has written its own door there since.
 pub struct Written {
     path: PathBuf,
@@ -63,40 +53,84 @@ fn write_door_file(path: PathBuf, door: &DoorFile) -> std::io::Result<Written> {
     Ok(Written { path, text })
 }
 
-/// Opens the door when `DUCKTAPE_AX_DOOR` asks for it; the calls it takes
-/// arrive on the returned channel for [`serve`], and the door file stays
-/// while the [`Written`] does.
-#[cfg_attr(not(feature = "ax-door"), allow(dead_code))]
-pub fn open() -> Option<(futures::channel::mpsc::UnboundedReceiver<Call>, Written)> {
-    open_env(
-        std::env::var("DUCKTAPE_AX_DOOR").ok().as_deref(),
-        std::env::var("DUCKTAPE_AX_DOOR_PRIVATE").ok().as_deref(),
-        Ok(door_file()),
-    )
+pub type Calls = futures::channel::mpsc::UnboundedReceiver<Call>;
+
+/// An open door. Dropped, it returns once its listener is gone, whatever
+/// connections are still being answered.
+pub struct Opened {
+    port: u16,
+    closed: Arc<AtomicBool>,
+    gone: std::sync::mpsc::Receiver<()>,
+    _written: Written,
 }
 
-/// Opens the door on `port`, whatever the environment says: for a shell
-/// whose launch takes no environment (a phone, wasm-mobile SPEC §11.1).
-#[cfg_attr(not(feature = "ax-door"), allow(dead_code))]
-pub fn open_at(port: u16) -> Option<(futures::channel::mpsc::UnboundedReceiver<Call>, Written)> {
-    open_env(Some(&port.to_string()), None, Ok(door_file()))
+impl Drop for Opened {
+    fn drop(&mut self) {
+        if shut(self.port, &self.closed) {
+            let _ = self.gone.recv();
+        }
+        tracing::info!(target: "ducktape::app", port = self.port, "ax_door_closed");
+    }
 }
 
-/// `private`: `DUCKTAPE_AX_DOOR_PRIVATE`; exactly `1` adds [`reveal`].
-/// `file`: where the door file goes ([`door_file`]).
-fn open_env(
-    value: Option<&str>,
-    private: Option<&str>,
-    file: Result<PathBuf, String>,
-) -> Option<(futures::channel::mpsc::UnboundedReceiver<Call>, Written)> {
-    let private = private.map(str::trim) == Some("1");
-    let port = match door_port(value) {
-        Ok(port) => port?,
-        Err(error) => {
-            tracing::warn!(target: "ducktape::app", reason = "ax_door_refused", %error, "the test door stays shut");
-            return None;
+/// Marks the door closed and wakes its accept loop; false when the loop
+/// could not be reached, so nothing will wake it.
+fn shut(port: u16, closed: &AtomicBool) -> bool {
+    closed.store(true, Ordering::SeqCst);
+    TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_ok()
+}
+
+/// What follow holds while the door is open: the shell's serving task,
+/// dropped first so no call is answered past the close, then the door.
+struct Following {
+    _serving: gpui_kit::Task<()>,
+    _door: Opened,
+}
+
+pub fn follow(
+    port: u16,
+    prefs: &Entity<Slice<Prefs>>,
+    serving: impl Fn(Calls, &mut App) -> gpui_kit::Task<()> + 'static,
+    cx: &mut App,
+) {
+    let held: Rc<RefCell<Option<Following>>> = Rc::default();
+    let kept = held.clone();
+    let turn = move |prefs: Entity<Slice<Prefs>>, cx: &mut App| {
+        let on = prefs.read(cx).get().debug;
+        let opened = held.borrow().is_some();
+        match (on, opened) {
+            (true, false) => {
+                let Some((calls, door)) = open(port) else {
+                    return;
+                };
+                super::natives::serve(cx);
+                let serving = serving(calls, cx);
+                *held.borrow_mut() = Some(Following {
+                    _serving: serving,
+                    _door: door,
+                });
+            }
+            (false, true) => {
+                held.borrow_mut().take();
+                super::natives::stop(cx);
+            }
+            _ => {}
         }
     };
+    turn(prefs.clone(), cx);
+    cx.observe(prefs, turn).detach();
+    cx.on_app_quit(move |_| {
+        kept.borrow_mut().take();
+        async {}
+    })
+    .detach();
+}
+
+pub fn open(port: u16) -> Option<(Calls, Opened)> {
+    open_in(port, Ok(door_file()))
+}
+
+fn open_in(port: u16, file: Result<PathBuf, String>) -> Option<(Calls, Opened)> {
     // the door file's path is settled, and its directory there, before the
     // port is taken: a door no client can learn of is never opened. The
     // directory is the shell's to make and make private (`contract::Dirs`);
@@ -130,44 +164,56 @@ fn open_env(
     };
     let (sender, calls) = futures::channel::mpsc::unbounded();
     let token = door.token.clone();
+    let closed = Arc::new(AtomicBool::new(false));
+    let closing = closed.clone();
+    let (left, gone) = std::sync::mpsc::channel();
     std::thread::Builder::new()
         .name("ax-door".into())
         .spawn(move || {
-            accept(listener, &token, private, |request| {
+            accept(listener, &token, &closing, left, |request| {
                 let (reply, answer) = std::sync::mpsc::channel();
                 sender.unbounded_send((request, reply)).ok()?;
                 answer.recv().ok()
             })
         })
         .ok()?;
-    // written once the thread is up, so the file never names a door no one
-    // answers; on a failure here the thread stays, and no client can learn
-    // its token
     let written = match write_door_file(file, &door) {
         Ok(written) => written,
         Err(error) => {
+            shut(port, &closed);
             tracing::warn!(target: "ducktape::app", reason = "ax_door_file_unwritten", %error, "the test door stays shut");
             return None;
         }
     };
     tracing::info!(target: "ducktape::app", port, "ax_door_open");
-    if private {
-        tracing::info!(target: "ducktape::app", "ax_door_private=on");
-    }
-    Some((calls, written))
+    Some((
+        calls,
+        Opened {
+            port,
+            closed,
+            gone,
+            _written: written,
+        },
+    ))
 }
 
 /// The door's HTTP/1.1 loop: one request per connection, each connection
 /// read and answered on a thread of its own, so a caller that stalls or
-/// trickles holds up no other; `/reveal` exists only when `private`.
+/// trickles holds up no other. At the first connection after the door
+/// closed the listener goes and `left` drops; the connections already taken
+/// finish on their own threads.
 fn accept(
     listener: TcpListener,
     token: &str,
-    private: bool,
+    closed: &AtomicBool,
+    left: std::sync::mpsc::Sender<()>,
     answer: impl Fn(Request) -> Option<Reply> + Sync,
 ) {
     std::thread::scope(|scope| {
         for stream in listener.incoming() {
+            if closed.load(Ordering::SeqCst) {
+                break;
+            }
             let Ok(stream) = stream else {
                 // out of descriptors, say: the caller waits in the backlog
                 // rather than the thread spinning
@@ -175,24 +221,21 @@ fn accept(
                 continue;
             };
             let answer = &answer;
-            scope.spawn(move || serve(stream, token, private, answer));
+            scope.spawn(move || serve(stream, token, answer));
         }
+        drop(listener);
+        drop(left);
     });
 }
 
 /// One connection to the door: its request read, routed and answered.
-fn serve(
-    mut stream: TcpStream,
-    token: &str,
-    private: bool,
-    answer: &impl Fn(Request) -> Option<Reply>,
-) {
+fn serve(mut stream: TcpStream, token: &str, answer: &impl Fn(Request) -> Option<Reply>) {
     let reply = match read_request(&stream, token) {
         Err(_) => Reply::new(400, json!({ "error": "not an HTTP/1.1 request" })),
         Ok((_, _, auth, _)) if !same(auth.as_deref().unwrap_or_default(), token) => {
             Reply::new(401, json!({ "error": "the door's token is required" }))
         }
-        Ok((method, target, _, body)) => match route(&method, &target, &body, private) {
+        Ok((method, target, _, body)) => match route(&method, &target, &body) {
             Ok(request) => answer(request)
                 .unwrap_or_else(|| Reply::new(503, json!({ "error": "the app is closing" }))),
             Err(reply) => reply,
@@ -284,7 +327,7 @@ fn read_request(
     }
 }
 
-fn route(method: &str, target: &str, body: &[u8], private: bool) -> Result<Request, Reply> {
+fn route(method: &str, target: &str, body: &[u8]) -> Result<Request, Reply> {
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     let params: HashMap<&str, &str> = query
         .split('&')
@@ -304,7 +347,6 @@ fn route(method: &str, target: &str, body: &[u8], private: bool) -> Result<Reque
         ("GET", "actions") => Ok(Request::Actions(filter)),
         ("POST", "act") => parse(body).map(Request::Act),
         ("POST", "wait") => parse(body).map(Request::Wait),
-        ("POST", "reveal") if private => parse(body).map(Request::Reveal),
         ("POST", "key") => parse(body).map(Request::Key),
         ("GET", "keys") => Ok(Request::Keys(filter)),
         ("POST", "drag") => parse(body).map(Request::Drag),
@@ -358,7 +400,7 @@ fn route(method: &str, target: &str, body: &[u8], private: bool) -> Result<Reque
             }
         }
         _ => {
-            let mut endpoints = vec![
+            let endpoints = vec![
                 "GET /tree",
                 "GET /actions",
                 "POST /act",
@@ -381,9 +423,6 @@ fn route(method: &str, target: &str, body: &[u8], private: bool) -> Result<Reque
                 "GET /inspect/memory",
                 "GET /inspect/listeners",
             ];
-            if private {
-                endpoints.push("POST /reveal");
-            }
             Err(Reply::new(
                 404,
                 json!({ "error": "no such endpoint", "endpoints": endpoints }),
@@ -398,7 +437,6 @@ fn parse<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, Reply> {
 }
 
 /// One call to the door: its status and body.
-#[cfg_attr(not(feature = "ax-door"), allow(dead_code))]
 fn call(door: &DoorFile, method: &str, target: &str, body: &str) -> std::io::Result<(u16, String)> {
     let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, door.port))?;
     write!(
@@ -418,7 +456,6 @@ fn call(door: &DoorFile, method: &str, target: &str, body: &str) -> std::io::Res
     Ok((status, body.to_owned()))
 }
 
-#[cfg_attr(not(feature = "ax-door"), allow(dead_code))]
 const USAGE: &str = "usage: ducktape-app ax tree [--window W] [--view V] [--compact] [--bounds]
        ducktape-app ax actions [--window W] [--view V]
        ducktape-app ax act <id> <press|focus|set_value|type|increment|decrement|expand|collapse|context_menu|scroll_into_view> [value]
@@ -427,8 +464,7 @@ const USAGE: &str = "usage: ducktape-app ax tree [--window W] [--view V] [--comp
        ducktape-app ax drag <x1,y1> <x2,y2> [--id ID] [--steps N] [--window W]   (px; local to ID's bounds when given)
        ducktape-app ax audit [--window W] [--view V] [--walk] [--launcher]   (docs/ax.md phase 1; --launcher: the shell screen is not the desk)
        ducktape-app ax wait [--role R] [--name N] [--state S] [--in W[/V]] [--gone] [--deadline-ms MS]
-       ducktape-app ax perf [--by instance | --reset]   (docs/perf.md; the app launched with DUCKTAPE_PERF=1; --reset zeroes the counters)
-       ducktape-app ax reveal <id>   (only with DUCKTAPE_AX_DOOR_PRIVATE=1)
+       ducktape-app ax perf [--by instance | --reset]   (docs/perf.md; Debug mode on; --reset zeroes the counters)
        ducktape-app ax inspect tree [--in W[:V]]   (the views' own trees by authored path, and the shell's own controls by id; no accessibility tree)
        ducktape-app ax inspect find [--id ID] [--role R] [--label L] [--text T] [--in W[:V]]
        ducktape-app ax inspect press <id> [click|aux_click|submit|dismiss]   (scrolled into view first; a view's node: its own handler event; a native control: a pointer's click, refused when covered)
@@ -446,7 +482,6 @@ fn point(word: &str) -> Option<[f32; 2]> {
 
 /// `ducktape-app ax …`: prints the door's JSON. Exit 0 answered, 1 not
 /// found, refused or timed out, 2 the door is not open.
-#[cfg_attr(not(feature = "ax-door"), allow(dead_code))]
 pub fn cli(args: &[String]) -> i32 {
     let Some((method, target, body)) = request(args) else {
         eprintln!("{USAGE}");
@@ -460,7 +495,7 @@ pub fn cli(args: &[String]) -> i32 {
                 serde_json::from_str::<DoorFile>(&text).map_err(|error| error.to_string())
             })
     };
-    let shut = "the door is not open: launch the app with DUCKTAPE_AX_DOOR=<port|0>";
+    let shut = "the door is not open: turn on Debug mode (Settings › About)";
     let door = match door {
         Ok(door) => door,
         Err(error) => {
@@ -515,7 +550,6 @@ fn request(args: &[String]) -> Option<(&'static str, String, String)> {
             "/act".to_owned(),
             json!({ "id": id, "action": action, "value": value.first() }).to_string(),
         ),
-        (Some("reveal"), [id]) => ("POST", "/reveal".to_owned(), json!({ "id": id }).to_string()),
         (Some("key"), keys) if keys.len() <= 1 => (
             "POST",
             "/key".to_owned(),
@@ -618,28 +652,22 @@ mod tests {
     #[test]
     fn perf_routes() {
         assert_eq!(
-            route("GET", "/perf", b"", false),
+            route("GET", "/perf", b""),
             Ok(Request::Perf { by_instance: false })
         );
         assert_eq!(
-            route("GET", "/perf?by=instance", b"", false),
+            route("GET", "/perf?by=instance", b""),
             Ok(Request::Perf { by_instance: true })
         );
-        assert_eq!(
-            route("POST", "/perf/reset", b"", false),
-            Ok(Request::PerfReset)
-        );
-        let Err(refused) = route("GET", "/perf/reset", b"", false) else {
+        assert_eq!(route("POST", "/perf/reset", b""), Ok(Request::PerfReset));
+        let Err(refused) = route("GET", "/perf/reset", b"") else {
             panic!("a GET never resets");
         };
         assert_eq!(refused.status, 404);
         assert!(refused.body.contains("POST /perf/reset"));
         assert!(refused.body.contains("GET /perf/frames"));
-        assert_eq!(
-            route("GET", "/perf/frames", b"", false),
-            Ok(Request::PerfFrames)
-        );
-        assert!(route("POST", "/perf/frames", b"", false).is_err());
+        assert_eq!(route("GET", "/perf/frames", b""), Ok(Request::PerfFrames));
+        assert!(route("POST", "/perf/frames", b"").is_err());
     }
 
     /// `POST /motion` carries whether to ask for less motion; a body
@@ -647,14 +675,14 @@ mod tests {
     #[test]
     fn motion_route() {
         assert_eq!(
-            route("POST", "/motion", br#"{"reduce":true}"#, false),
+            route("POST", "/motion", br#"{"reduce":true}"#),
             Ok(Request::Motion(crate::ax::Motion { reduce: true }))
         );
-        let Err(refused) = route("POST", "/motion", b"{}", false) else {
+        let Err(refused) = route("POST", "/motion", b"{}") else {
             panic!("a motion request says which");
         };
         assert_eq!(refused.status, 400);
-        let Err(refused) = route("GET", "/motion", b"", false) else {
+        let Err(refused) = route("GET", "/motion", b"") else {
             panic!("a GET never sets it");
         };
         assert!(refused.body.contains("POST /motion"));
@@ -688,12 +716,7 @@ mod tests {
     #[test]
     fn listeners_route_and_cli_words() {
         assert_eq!(
-            route(
-                "GET",
-                "/inspect/listeners?x=10&y=20.5&window=console",
-                b"",
-                false
-            ),
+            route("GET", "/inspect/listeners?x=10&y=20.5&window=console", b""),
             Ok(Request::Inspect(inspect::Ask::Listeners {
                 window: Some("console".into()),
                 x: 10.,
@@ -701,7 +724,7 @@ mod tests {
             }))
         );
         assert_eq!(
-            route("GET", "/inspect/listeners?x=10", b"", false)
+            route("GET", "/inspect/listeners?x=10", b"")
                 .unwrap_err()
                 .status,
             400
@@ -719,11 +742,11 @@ mod tests {
     #[test]
     fn memory_route_and_cli_words() {
         assert_eq!(
-            route("GET", "/inspect/memory?regions=1", b"", false),
+            route("GET", "/inspect/memory?regions=1", b""),
             Ok(Request::Inspect(inspect::Ask::Memory { regions: true }))
         );
         assert_eq!(
-            route("GET", "/inspect/memory", b"", false),
+            route("GET", "/inspect/memory", b""),
             Ok(Request::Inspect(inspect::Ask::Memory { regions: false }))
         );
         assert_eq!(
@@ -740,7 +763,7 @@ mod tests {
     /// without it means the delta, as before.
     #[test]
     fn key_route_parses_the_no_delta_flag() {
-        let key = |body: &str| match route("POST", "/key", body.as_bytes(), false) {
+        let key = |body: &str| match route("POST", "/key", body.as_bytes()) {
             Ok(Request::Key(key)) => key,
             other => panic!("not a key request: {other:?}"),
         };
@@ -789,15 +812,22 @@ mod tests {
     /// A door on an ephemeral port that answers `{}` to every request it
     /// routes, and what reached its `answer`. Its thread outlives the test:
     /// `accept` never returns.
-    fn door(private: bool) -> (u16, std::sync::mpsc::Receiver<Request>) {
+    fn door() -> (u16, std::sync::mpsc::Receiver<Request>) {
         let listener = bind(0).unwrap();
         let port = listener.local_addr().unwrap().port();
         let (heard, seen) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            accept(listener, TOKEN, private, move |request| {
-                heard.send(request).ok()?;
-                Some(Reply::ok(json!({})))
-            })
+            let left = std::sync::mpsc::channel().0;
+            accept(
+                listener,
+                TOKEN,
+                &AtomicBool::new(false),
+                left,
+                move |request| {
+                    heard.send(request).ok()?;
+                    Some(Reply::ok(json!({})))
+                },
+            )
         });
         (port, seen)
     }
@@ -832,7 +862,7 @@ mod tests {
     /// request; the right one reaches it.
     #[test]
     fn a_wrong_token_is_refused_before_the_app_hears_of_it() {
-        let (port, seen) = door(false);
+        let (port, seen) = door();
         let wrong = TOKEN.replace('0', "1");
         let (status, _) = send(port, &request_with(&wrong, "GET", "/tree", "")).unwrap();
         assert_eq!(status, 401);
@@ -844,19 +874,16 @@ mod tests {
         assert!(seen.try_recv().is_err(), "only the request with the token");
     }
 
-    /// `POST /reveal` is routed by a private door only; elsewhere it is a
-    /// 404 whose endpoint list leaves it out.
+    /// `POST /reveal` is no endpoint: a 404 whose endpoint list leaves it
+    /// out, and the app never hears of it.
     #[test]
-    fn reveal_is_routed_on_a_private_door_only() {
+    fn reveal_is_no_endpoint() {
         let reveal = request_with(TOKEN, "POST", "/reveal", r#"{"id":"console:x"}"#);
-        let (port, seen) = door(false);
+        let (port, seen) = door();
         let (status, body) = send(port, &reveal).unwrap();
         assert_eq!(status, 404);
         assert!(body.contains("POST /act") && !body.contains("reveal"));
         assert!(seen.try_recv().is_err());
-        let (port, seen) = door(true);
-        assert_eq!(send(port, &reveal).unwrap().0, 200);
-        assert!(matches!(seen.try_recv(), Ok(Request::Reveal(_))));
     }
 
     /// A caller that sends a byte now and then, never a whole request,
@@ -864,7 +891,7 @@ mod tests {
     /// still sending.
     #[test]
     fn a_trickling_caller_holds_up_no_other() {
-        let (port, seen) = door(false);
+        let (port, seen) = door();
         let mut slow = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
         slow.write_all(b"G").unwrap();
         let (status, _) = send(port, &request_with(TOKEN, "GET", "/tree", "")).unwrap();
@@ -873,19 +900,47 @@ mod tests {
         drop(slow);
     }
 
-    /// An open door has its file, naming a port that answers; the file goes
-    /// with the [`Written`] (the app quitting).
+    /// An open door has its file, naming a port that answers; closed, the
+    /// file goes, its calls end once its thread let the listener go, and
+    /// the port is free again.
     #[test]
-    fn an_open_door_has_its_file_until_the_app_quits() {
+    fn a_closed_door_takes_its_file_and_frees_its_port() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("ax-door.json");
-        let (_calls, written) = open_env(Some("0"), None, Ok(path.clone())).unwrap();
+        let (calls, opened) = open_in(0, Ok(path.clone())).unwrap();
         let door: DoorFile =
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         let (status, _) = send(door.port, &request_with("wrong", "GET", "/tree", "")).unwrap();
         assert_eq!(status, 401);
-        drop(written);
+        drop(opened);
         assert!(!path.exists(), "the file outlived the door");
+        assert!(futures::executor::block_on(calls.collect::<Vec<_>>()).is_empty());
+        bind(door.port).expect("the closed door still holds its port");
+    }
+
+    /// Closing the door frees its port at once, while a call it took is
+    /// still unanswered (a long `POST /wait`): Debug mode turned back on
+    /// binds the same fixed port again, as the phone's door does. The call
+    /// left behind is answered 503.
+    #[test]
+    fn a_closed_door_frees_its_port_with_a_call_in_flight() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ax-door.json");
+        let (mut calls, opened) = open_in(0, Ok(path.clone())).unwrap();
+        let door: DoorFile =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let mut waiting = TcpStream::connect((Ipv4Addr::LOCALHOST, door.port)).unwrap();
+        waiting
+            .write_all(&request_with(&door.token, "GET", "/tree", ""))
+            .unwrap();
+        let (_, reply) = futures::executor::block_on(calls.next()).unwrap();
+        drop(opened);
+        let again = bind(door.port).expect("the closed door still holds its port");
+        drop(again);
+        drop(reply);
+        let mut answer = String::new();
+        waiting.read_to_string(&mut answer).unwrap();
+        assert_eq!(answer.split_whitespace().nth(1), Some("503"));
     }
 
     /// The door never makes its own directory: a runtime directory the
@@ -899,7 +954,7 @@ mod tests {
         let held = bind(0).unwrap();
         let port = held.local_addr().unwrap().port();
         drop(held);
-        assert!(open_env(Some(&port.to_string()), None, Ok(path)).is_none());
+        assert!(open_in(port, Ok(path)).is_none());
         assert!(!missing.exists(), "the door made the directory itself");
         bind(port).expect("the port was taken by a door with no file");
     }
@@ -926,11 +981,11 @@ mod tests {
     #[test]
     fn a_door_that_cannot_bind_takes_a_stale_file_away() {
         let held = bind(0).unwrap();
-        let port = held.local_addr().unwrap().port().to_string();
+        let port = held.local_addr().unwrap().port();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("ax-door.json");
         std::fs::write(&path, r#"{"port":1,"token":"stale"}"#).unwrap();
-        assert!(open_env(Some(&port), None, Ok(path.clone())).is_none());
+        assert!(open_in(port, Ok(path.clone())).is_none());
         assert!(!path.exists(), "the stale door file stayed");
     }
 
@@ -941,7 +996,7 @@ mod tests {
         let held = bind(0).unwrap();
         let port = held.local_addr().unwrap().port();
         drop(held);
-        assert!(open_env(Some(&port.to_string()), None, Err("no cache dir".into())).is_none());
+        assert!(open_in(port, Err("no cache dir".into())).is_none());
         bind(port).expect("the port was taken by a door no client can use");
     }
 
@@ -949,7 +1004,7 @@ mod tests {
     /// never sends the body, and the door does not wait for it.
     #[test]
     fn a_wrong_token_is_refused_without_reading_the_body() {
-        let (port, seen) = door(false);
+        let (port, seen) = door();
         let head = format!(
             "POST /act HTTP/1.1\r\nAuthorization: Bearer wrong\r\nContent-Length: {}\r\n\r\n",
             1u64 << 40
@@ -962,7 +1017,7 @@ mod tests {
     #[test]
     fn typed_text_is_taken_whole() {
         let status = |path: &str, body: serde_json::Value| {
-            route("POST", path, body.to_string().as_bytes(), false)
+            route("POST", path, body.to_string().as_bytes())
                 .map_or_else(|reply| reply.status, |_| 200)
         };
         let long = "é".repeat(1 << 16);

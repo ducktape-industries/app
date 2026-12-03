@@ -29,7 +29,7 @@ pub(super) use empty_pane::{CHAT_READY, CONTEXT, EmptyPane};
 pub(super) use help_pane::HelpPane;
 pub(super) use launcher::{LAUNCHER_SIZE, LauncherLayer};
 pub(super) use memory_pane::MemoryPane;
-#[cfg(any(test, feature = "ax-door"))]
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use overlays::Kept;
 pub(super) use overlays::{OverlayLayer, dialog_size};
 #[cfg(test)]

@@ -294,7 +294,7 @@ impl Seats {
         }
     }
 
-    #[cfg(any(test, feature = "ax-door"))]
+    #[cfg(feature = "door")]
     pub fn settle(&self, cx: &mut Context<Self>) -> Option<crate::ax::Landing> {
         let mut landing = None;
         for routed in self.map.values() {
@@ -317,7 +317,7 @@ impl Seats {
 
     /// Every placed seat's view, for the inspector (`ax::inspect`): the
     /// window it is drawn in, its program and its tree.
-    #[cfg(any(test, feature = "ax-door"))]
+    #[cfg(feature = "door")]
     pub fn seated(&self, cx: &App) -> Vec<crate::ax::inspect::Seated> {
         self.map
             .values()
@@ -328,7 +328,7 @@ impl Seats {
             .collect()
     }
 
-    #[cfg(any(test, feature = "ax-door"))]
+    #[cfg(feature = "door")]
     pub fn stopped(&self, cx: &App) -> Vec<crate::ax::Stopped> {
         self.map
             .values()

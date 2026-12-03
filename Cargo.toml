@@ -87,14 +87,6 @@ libc = "0.2"
 rpassword = "7"
 
 [features]
-# dev and qa builds only (owner, 2026-09-28): gpui's own frame and input
-# histograms and its first present into `GET /perf` (docs/perf.md §3.5).
-# A default build compiles none of it: hdrhistogram is not in its graph.
-perf-deep = ["gpui-kit/profiler", "ducktape-host/perf-deep"]
-# kit and qa builds only (chief, 2026-10-01, hub audit Q7): the AX door
-# (crates/host/src/ax) and its `ducktape-app ax` client. A default build
-# compiles none of it: DUCKTAPE_AX_DOOR does nothing there.
-ax-door = ["ducktape-host/ax-door"]
 web = ["ducktape-host/web"]
 # The camera and the microphone: a view whose manifest declares `camera`
 # or `microphone` draws its pieces with a real device
@@ -155,7 +147,7 @@ flate2 = "1"
 raw-window-handle = "0.6"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-ducktape-host = { path = "crates/host", features = ["passkey", "recovery"] }
+ducktape-host = { path = "crates/host", features = ["passkey", "recovery", "door", "frame-timing"] }
 gpui-kit = "=0.8.1"
 ducktape-home.workspace = true
 keystore.workspace = true
@@ -222,7 +214,7 @@ global-hotkey = "0.9.0"
 
 [dev-dependencies]
 # the host core's test helpers (`*_for_test`, `test_style`, the door)
-ducktape-host = { path = "crates/host", features = ["test-support", "ax-door"] }
+ducktape-host = { path = "crates/host", features = ["test-support"] }
 view-wire = { workspace = true, features = ["manifest", "scenario"] }
 ducktape-founding = { path = "crates/founding" }
 gpui-kit = { version = "=0.8.1", features = ["test-support"] }

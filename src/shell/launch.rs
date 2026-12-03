@@ -3,7 +3,7 @@
 //! open-URL requests and the links a banner posts (`Windows::open_link`),
 //! the tray (it follows `Session`, `Chain` and `Notifications`; its picks
 //! go through `tray::picked`), a window closing (`Windows::forget_closed`), the
-//! AX door (`Windows::served`, `Seats::settle`), quitting
+//! AX door with Debug mode (`ax::follow`, `Windows::served`), quitting
 //! (`Windows::quit`). Fonts and the theme are registered here too.
 
 use super::*;
@@ -44,17 +44,9 @@ pub(super) fn application() -> gpui_kit::Application {
     ))))
 }
 
-#[cfg(all(feature = "ax-door", any(target_os = "linux", target_os = "macos")))]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn door(platform: std::rc::Rc<dyn gpui_kit::Platform>) -> std::rc::Rc<dyn gpui_kit::Platform> {
     crate::ax::wrap(platform)
-}
-
-#[cfg(all(
-    not(feature = "ax-door"),
-    any(target_os = "linux", target_os = "macos")
-))]
-fn door(platform: std::rc::Rc<dyn gpui_kit::Platform>) -> std::rc::Rc<dyn gpui_kit::Platform> {
-    platform
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
@@ -185,16 +177,9 @@ fn booted(
         Boot::Live(live) => super::live::boot(live, &entities, cx),
     }
     first_present(cx);
-    #[cfg(feature = "ax-door")]
-    if let Some((calls, written)) = crate::ax::open() {
-        // the door file goes as the app quits
-        let mut written = Some(written);
-        cx.on_app_quit(move |_| {
-            drop(written.take());
-            async {}
-        })
-        .detach();
-        let door_windows = windows.downgrade();
+    let door_windows = windows.downgrade();
+    let serve_door = move |calls: crate::ax::Calls, cx: &mut gpui_kit::App| {
+        let door_windows = door_windows.clone();
         cx.spawn(async move |cx: &mut AsyncApp| {
             let (views_windows, stopped_windows, settle_windows) = (
                 door_windows.clone(),
@@ -248,8 +233,8 @@ fn booted(
             };
             crate::ax::serve(calls, door, cx).await;
         })
-        .detach();
-    }
+    };
+    crate::ax::follow(0, &entities.prefs, serve_door, cx);
     // the only strong handles to the entities and the tray: they live
     // until the app quits
     let mut kept = Some((tray, entities));
@@ -262,10 +247,8 @@ fn booted(
     .detach();
 }
 
-/// With `perf-deep` and perf on: gpui's first present as the
-/// `first_present` mark, read off the foreground journal once a second
-/// until it lands. A default build has no journal.
-#[cfg(feature = "perf-deep")]
+/// With perf on: gpui's first present as the `first_present` mark, read
+/// off the foreground journal once a second until it lands.
 fn first_present(cx: &mut gpui_kit::App) {
     use std::time::Duration;
     if !crate::perf::on() {
@@ -290,9 +273,6 @@ fn first_present(cx: &mut gpui_kit::App) {
     })
     .detach();
 }
-
-#[cfg(not(feature = "perf-deep"))]
-fn first_present(_: &mut gpui_kit::App) {}
 
 /// The bundled fonts into gpui's text system, then the product theme.
 pub(super) fn initialize_rendering(cx: &mut gpui_kit::App) {

@@ -39,7 +39,7 @@ so use normal mode for unbiased performance comparisons.
 
 ## Memory ownership inspection
 
-On desktop, enable **Settings → About → Debug mode**, then open **Account → Memory**. The pane reads ownership on each draw; **Read regions again** refreshes both ownership and OS regions. `ducktape-app ax inspect memory --regions` provides the same host reading on builds with the AX door.
+On desktop, enable **Settings → About → Debug mode**, then open **Account → Memory**. The pane reads ownership on each draw; **Read regions again** refreshes both ownership and OS regions. `ducktape-app ax inspect memory --regions` provides the same host reading through the AX door, which Debug mode opens.
 
 On mobile, Debug mode adds memory and cost readings to **Open**. The app-process footprint is not the sum of view WASM memory: on iOS the latter runs in WebKit's separate content process. Tracked native buffers show prepared WASM byte buffers and source/decoded view images separately. They are logical payload sizes, not measured resident pages, and do not exhaust the app footprint or account for every GPU allocation. Decoded images exclude the shell's SVG cache.
 
@@ -73,15 +73,13 @@ Prepared WASM buffers are counted once per shared `host-jsc::Code`, follow its l
 - **No new crate in the core mechanism.** The registry is stdlib: a
   `Mutex<BTreeMap>` of fixed-size sample rings. `serde_json` is already a
   dependency for the door's replies.
-- **`hdrhistogram` via `gpui-kit/profiler` is the one dependency, and only
-  behind the `perf-deep` feature** (owner, 2026-09-28; §7). The gpui-pre
+- **`hdrhistogram` via `gpui-kit/profiler` is the one dependency, in every
+  desktop build** (orthory, task 1196; §7). The gpui-pre
   fork carries a frame profiler (`WindowProfiler`, the foreground journal,
   `HangDetector`) behind its `profiler` cargo feature; `gpui-kit` 0.6.1
-  exposes it as `profiler = ["gpui/profiler"]`, and the app's
-  `perf-deep = ["gpui-kit/profiler"]` turns it on for dev and qa builds.
-  A default build compiles none of it: `hdrhistogram` is in `Cargo.lock`
-  and absent from `cargo tree -e normal` without the feature. Turning it on
-  is not zero-cost when off: the journal allocates its ring at `App` build,
+  exposes it as `profiler = ["gpui/profiler"]`, and the app and
+  `ducktape-host` turn it on for every desktop target (not a phone, not a
+  browser). It is not zero-cost when off: the journal allocates its ring at `App` build,
   and the draw, input and task-poll paths take timestamps whenever the
   feature is compiled in. It is the only way to get present time and
   gpui-level long-frame causes.
@@ -302,7 +300,7 @@ only when on and only when the tree changed.
   the root and the pane views once (`door_draws`), while every cached
   layer and tree that did not move hits. `/perf` is answered in
   `ax::answer` from `perf::snapshot()`; its one window access reads
-  `is_a11y_active` (and, with `perf-deep`, the profiler's histograms) and
+  `is_a11y_active` (and, on a desktop, the profiler's histograms) and
   never draws.
 - Reply shape: one flat object of stage → value per key. A counter is a
   number, a gauge `{max, last}`, a histogram `{n, sum, mean, p50, p95,
@@ -336,7 +334,7 @@ only when on and only when the tree changed.
   as a door read or an assistive client leaves it: such a window builds its
   accessibility tree on every draw, and its cached layers and trees replay
   their nodes (§4.3).
-- `"gpui"` per window only with `perf-deep` (§3.5), µs from nanosecond
+- `"gpui"` per window on a desktop (§3.5), µs from nanosecond
   histograms kept since the window opened, not since the last reset;
   `door_draws` counts the door's own draws for the process,
   since `ax::actions::current` has no window key.
@@ -417,16 +415,14 @@ person sees in what the view may do: they tell one view about every other.
   `view_load`, so the swap/snapshot/restore path cannot be profiled that way.
 - **Not `Store::call_hook`.** It needs wasmtime's non-default `call-hook`
   feature.
-- **gpui histograms.** The app feature `perf-deep = ["gpui-kit/profiler"]`
-  (owner, §7) reads `Window::frame_duration_snapshot` and
+- **gpui histograms.** Every desktop build (`gpui-kit/profiler`, §7) reads `Window::frame_duration_snapshot` and
   `Window::input_latency_snapshot` into each window's `"gpui"` object in
   `/perf` (`ax::gpui_perf`), and polls a `HangDetector` over
   `App::foreground_journal` once a second (`shell::launch::first_present`)
   until it latches the `first_present` startup mark. gpui's histograms
   cover the window's whole life: `POST /perf/reset` does not clear them.
-  `cargo build --features perf-deep`; a default build has none of it.
-- **Per-frame times: `GET /perf/frames`** (`ax perf frames`, perf-deep
-  builds only; others answer 409). The first read turns on gpui's frame
+- **Per-frame times: `GET /perf/frames`** (`ax perf frames`, desktop
+  builds; a phone answers 409). The first read turns on gpui's frame
   trace (`profiler::set_trace_enabled`) and starts a collector; each read
   answers every frame event since the read before: `frames`, one per window
   draw (`window`, `at_ms` from the first read, `draw_ms`, `layout_ms`,
@@ -575,7 +571,7 @@ Rules, in `qa`'s `perf-budgets.json`, keyed by program and by window:
    `POST /perf/reset`, 2 s with **no door calls**, then `GET /perf`:
    first the **animations** window, motion on; then the **idle** window,
    motion reduced (the runner asks through the door, `POST /motion
-   {"reduce": true}`, ax-door builds, and lets the ask's own frame draw
+   {"reduce": true}`, and lets the ask's own frame draw
    before the reset: 0.5 s, since the ask redraws every window, and a
    wake armed before it draws once more and arms nothing; it takes the
    ask back after). In both windows:
@@ -791,7 +787,7 @@ Design:
   Oracles cannot do this: they see trees and context, not the door.
 - **Baseline**: `--perf-baseline <run-dir>` fails any D `max` above 1.25 ×
   baseline; a green run on `dev` refreshes it.
-- **Rig**: `DUCKTAPE_PERF=1` beside `DUCKTAPE_AX_DOOR=0` in `walk.py`'s rig.
+- **Rig**: `DUCKTAPE_PERF=1` beside Debug mode seeded in `prefs.json` (`"debug": true`, which opens the door) in `walk.py`'s rig.
 - **A scenario that drives the gate** (`scenarios/perf-drive.json`): connect to the local node, open every
   program in the rail, switch panes and windows across all of them, type
   into chat, open forge with a large file, settle, then the idle window.
@@ -892,7 +888,7 @@ Where the landed code differs from §2: `input::Observe` no longer exists,
 so gpui's passes over a view's tree are timed inside the tree, at
 `render::deferred::Layer`, as four histograms beside `render`
 (`layout.request`, `layout.solve`, `prepaint`, `paint`: the row in §2
-says what each holds; gpui's own, under `perf-deep`, cover the window);
+says what each holds; gpui's own, on a desktop, cover the window);
 `first_tree` runs from the start of the
 frame that found the view seated to its tree mounted; `door_draws` is
 process-wide; the registry's JSON is flat (§3.3).
@@ -940,9 +936,10 @@ design, not merged. What still informs:
    only, accepting that users and qa then run different binaries; (c)
    always on, accepting the cost.
 
-   **Answered (owner, 2026-09-28): (b).** `perf-deep` is declared; under it
-   `/perf` carries each window's frame and input histograms and the
-   `first_present` mark (§3.5). A default build compiles none of it.
+   **Answered (owner, 2026-09-28): (b); revised (orthory, task 1196): (c).**
+   Nothing the inspector needs sits behind a dev or qa build, so every
+   desktop build carries it: `/perf` has each window's frame and input
+   histograms and the `first_present` mark (§3.5).
 2. **A time budget.** The `crates/host/src/runtime.rs` doc claimed one; none exists.
    Either add epoch interruption (always on; then the view profiler no
    longer splits the compile cache) or delete the claim.

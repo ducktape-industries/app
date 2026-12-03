@@ -20,8 +20,8 @@
 //!   (`GET /inspect/memory`).
 //! - [`motion`]: how a phone moves: each transition's duration and curve,
 //!   Reduce Motion's cross-fade, a motion under way.
-//! - [`ax`] (feature `ax-door`, and every test): the windows' trees, which the AX test door
-//!   serves.
+//! - [`ax`] (feature `door`, which the desktop and the phone turn on): the windows' trees, which
+//!   the AX door serves while Debug mode is on.
 //! - [`contract`]: THE interface file: what a shell gives the host
 //!   (`OsServices`, `Boot`), feeds it (`Inbound`), and what a view runner
 //!   implements. Read it first.
@@ -45,7 +45,7 @@
 
 #[cfg(feature = "ui")]
 pub mod a11y;
-#[cfg(any(test, feature = "ax-door"))]
+#[cfg(feature = "door")]
 pub mod ax;
 pub mod backend;
 pub mod code;

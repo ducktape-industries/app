@@ -28,7 +28,6 @@ if [ -n "$hits" ]; then printf '%s\\n' "$hits"; echo 'a test names the live node
     "tools/dep-gate.sh",
     "cargo fmt --all --check",
     "cargo clippy --locked --workspace --all-targets -- -D warnings",
-    "cargo clippy --locked --workspace --all-targets --features ax-door -- -D warnings",
 ]
 
 [[jobs]]

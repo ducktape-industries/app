@@ -335,7 +335,6 @@ pub fn mark(stage: &'static str) {
 }
 
 /// A milestone reached at `at` rather than now: gpui's first present.
-#[cfg(feature = "perf-deep")]
 pub fn mark_at(stage: &'static str, at: Instant) {
     if !on() {
         return;
@@ -456,7 +455,6 @@ fn json_of(metrics: &[&Metric]) -> serde_json::Value {
 }
 
 /// Clears every counter and sample; the startup marks stay.
-#[cfg(any(test, feature = "ax-door", feature = "test-support"))]
 pub fn reset() {
     let mut registry = registry();
     registry.metrics.clear();
