@@ -342,11 +342,22 @@ mod tests {
             let needs = publish["needs"].as_array().unwrap();
             assert!(needs.iter().any(|need| need.as_str() == Some("setup-wire")));
         }
+        for (channel, workflow) in releases {
+            let jobs = jobs_of(workflow);
+            let steps = job(&jobs, "setup-wire")["steps"].as_array().unwrap();
+            let kept = |step: &toml::Value| step.as_str().is_some_and(|step| step.contains(OUTPUT));
+            assert!(
+                steps.iter().any(kept),
+                "release-{channel} setup-wire keeps an output"
+            );
+        }
         let gates = jobs_of(include_str!("../../.forge/workflows/gates.toml"));
         assert_eq!(stamped(&gates, "setup-wire"), Some("nightly"));
         let integration = jobs_of(include_str!("../../.forge/workflows/integration.toml"));
         assert_eq!(stamped(&integration, "node"), Some("nightly"));
     }
+
+    const OUTPUT: &str = "> \"$OUT/";
 
     fn jobs_of(workflow: &str) -> Vec<toml::Value> {
         let workflow: toml::Table = workflow.parse().unwrap();
