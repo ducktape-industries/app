@@ -100,20 +100,12 @@ pub async fn place(
     if placed(node, key, program, &code).await? {
         return Ok(());
     }
-    let target = bound(node, abi::role::HALO).await?;
     let valset = bound(node, abi::role::VALIDATORS).await?;
-    let place = json!({"place_on": {
-        "node": hex(key),
-        "program": program,
-        "folder": folder,
-        "listen": [],
-    }});
-    let place = node.host.encode(&target, place).await.map_err(|refusal| {
-        format!(
-            "{target} takes no placement from the vote: {}",
-            refusal.sentence
-        )
-    })?;
+    let place = abi::encode(&halo::Op::PlaceOn {
+        node: key.to_vec(),
+        program: program.to_owned(),
+        folder,
+    });
     let motion = json!({"vote": {"role": {"role": abi::role::HALO, "op": hex(&place)}}});
     let voted = node
         .host
