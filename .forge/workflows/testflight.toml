@@ -13,14 +13,12 @@ channel = "ci"
 
 [[jobs]]
 id = "archive"
-timeout-minutes = 15
 runs-on = ["mac"]
 runners = [44]
 steps = ["ops/testflight-archive.sh \"$OUT\""]
 
 [[jobs]]
 id = "contract"
-timeout-minutes = 10
 runs-on = ["pods"]
 needs = ["archive"]
 runners = [38]
@@ -32,7 +30,6 @@ NODE = "https://duckpond.ducktape.industries"
 
 [[jobs]]
 id = "upload"
-timeout-minutes = 10
 runs-on = ["sign:dev.ducktape.app"]
 runners = [63]
 needs = ["archive", "contract"]

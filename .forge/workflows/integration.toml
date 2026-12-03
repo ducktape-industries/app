@@ -13,7 +13,6 @@ channel = "ci"
 [[jobs]]
 id = "integration"
 runs-on = ["mac-cargo"]
-timeout-minutes = 75
 steps = [
     "tools=$(ops/cef-tools-macos.sh \"${CARGO_TARGET_DIR:-target}/cef-tools\") && PATH=\"$(printf '%s\\n' \"$tools\" | tr '\\n' :)$PATH\" cargo test --locked -p ducktape-host --lib backend::live::client -- --ignored",
     "tools=$(ops/cef-tools-macos.sh \"${CARGO_TARGET_DIR:-target}/cef-tools\") && PATH=\"$(printf '%s\\n' \"$tools\" | tr '\\n' :)$PATH\" cargo test --locked -p ducktape-voice-call --lib -- --ignored",
@@ -28,7 +27,6 @@ steps = [
 id = "node"
 runs-on = ["mac-gui"]
 runners = [138]
-timeout-minutes = 75
 steps = [
     "tools=$(ops/cef-tools-macos.sh \"${CARGO_TARGET_DIR:-target}/cef-tools\") && PATH=\"$(printf '%s\\n' \"$tools\" | tr '\\n' :)$PATH\" env -u DUCKTAPE_HOME cargo test --locked -p ducktape-app --lib backend::local_node -- --ignored",
 ]

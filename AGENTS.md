@@ -46,8 +46,7 @@ blob is successfully held. no local."
   labelled `mac-cargo`). Android's Rust is checked by no job: its C dependencies need the NDK, which no runner holds.
   It does not clone tools or invoke a shared execution wrapper.
   Failed or errored checks are posted to #ci.
-  A pods gates check that runs past the job's `timeout-minutes` is ended by actions-pods and reported failed;
-  the `macos` job's limit holds only as far as the `mac-cargo` runner reads actions `TimeLimit` and ends it.
+  No job states a time limit: a check ends when its run passes, fails or is lost.
 - Nobody pushes to forge's `dev` or `main`. Every piece of work, from anyone,
   lands through a forge change: push the work as a branch, open a change from
   that branch into `dev`, and merge the change. The merge's result is ONE

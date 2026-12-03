@@ -13,7 +13,6 @@ channel = "ci"
 
 [[jobs]]
 id = "contract"
-timeout-minutes = 20
 runs-on = ["pods"]
 needs = ["linux", "macos-sign"]
 runners = [38]
@@ -32,14 +31,12 @@ steps = ["git config --global --add safe.directory '*'", "ops/release-linux.sh \
 
 [[jobs]]
 id = "macos"
-timeout-minutes = 45
 runs-on = ["mac"]
 runners = [44]
 steps = ["ops/release-macos.sh \"$OUT\""]
 
 [[jobs]]
 id = "macos-sign"
-timeout-minutes = 10
 runs-on = ["sign:dev.ducktape.app"]
 runners = [63]
 needs = ["macos"]
@@ -47,7 +44,6 @@ steps = ["developer-id"]
 
 [[jobs]]
 id = "publish"
-timeout-minutes = 15
 runs-on = ["sign:dev.ducktape.app"]
 runners = [63]
 needs = ["contract", "linux", "macos-sign"]
@@ -58,7 +54,6 @@ CHANNEL = "stable"
 
 [[jobs]]
 id = "mirror"
-timeout-minutes = 10
 runs-on = ["sign:dev.ducktape.app"]
 runners = [63]
 needs = ["contract", "linux", "macos-sign", "publish"]
