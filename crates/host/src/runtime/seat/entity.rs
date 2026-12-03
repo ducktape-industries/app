@@ -617,12 +617,8 @@ impl Seat {
         self.frames.shown()
     }
 
-    pub(super) fn reconcile_frames(
-        &mut self,
-        wanted: Vec<(crate::runtime::AuthoredPath, super::frames::Wanted)>,
-        cx: &mut Context<Self>,
-    ) {
-        let parent = super::frames::Parent {
+    pub(super) fn frame_parent(&self) -> super::frames::Parent {
+        super::frames::Parent {
             network: self.network.clone(),
             opener: self.opener.clone(),
             program: self.program(),
@@ -630,10 +626,38 @@ impl Seat {
             props: self.props.clone(),
             keys_free: self.keys_free,
             text_size: self.placed.text_size,
-        };
+        }
+    }
+
+    pub(super) fn reconcile_frames(
+        &mut self,
+        wanted: Vec<(crate::runtime::AuthoredPath, super::frames::Wanted)>,
+        cx: &mut Context<Self>,
+    ) {
+        let parent = self.frame_parent();
         let Some(shown) = self.frames.reconcile(wanted, &parent, cx) else {
             return;
         };
+        if let Some(tree) = &self.tree {
+            tree.update(cx, |tree, cx| tree.set_frames(shown, cx));
+        }
+    }
+
+    pub(super) fn frame_placed(
+        &mut self,
+        placed: &crate::render::FramePlaced,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(window) = self.window else {
+            return;
+        };
+        let sight = (self.in_front, self.in_frame != Some(false));
+        let parent = self.frame_parent();
+        let moved = (self.frames).place(placed, window, sight, &parent, cx);
+        if !moved {
+            return;
+        }
+        let shown = self.frames.shown();
         if let Some(tree) = &self.tree {
             tree.update(cx, |tree, cx| tree.set_frames(shown, cx));
         }
@@ -1577,16 +1601,11 @@ impl Seat {
                 )]))
             },
         ));
-        self._tree_framed = Some(cx.subscribe(
-            &tree,
-            |this, _, placed: &crate::render::FramePlaced, cx| {
-                let Some(window) = this.window else {
-                    return;
-                };
-                let (in_front, in_sight) = (this.in_front, this.in_frame != Some(false));
-                this.frames.place(placed, window, in_front, in_sight, cx);
-            },
-        ));
+        self._tree_framed = Some(
+            cx.subscribe(&tree, |this, _, placed: &crate::render::FramePlaced, cx| {
+                this.frame_placed(placed, cx)
+            }),
+        );
         let shown = self.frames.shown();
         tree.update(cx, |tree, cx| tree.set_frames(shown, cx));
         self._tree_artifact = Some(cx.subscribe(

@@ -1,6 +1,6 @@
-//! Which view opens a file a files link names: the one whose manifest lists the file's
-//! extension (`opens`), the first by program name among those this network lists, when
-//! more do. Each manifest read says what it lists ([`seen`]).
+//! Which view opens a file a files link names: the first name along the path with an extension a
+//! listed view's manifest opens (`opens`, the first view by program name when more do), the names
+//! after it a part of that file for the view to read. Each manifest read says what it lists ([`seen`]).
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
@@ -18,14 +18,16 @@ pub fn seen(program: &'static str, opens: Vec<String>) {
 }
 
 pub fn view_for(path: &str, lists: impl Fn(&str) -> bool) -> Option<&'static str> {
-    let name = path.rsplit('/').next()?;
-    let (_, extension) = name.rsplit_once('.')?;
     let views = openers().lock().expect("openers");
-    let opens = |listed: &Vec<String>| listed.iter().any(|opens| opens == extension);
-    views
-        .iter()
-        .find(|(program, listed)| opens(listed) && lists(program))
-        .map(|(program, _)| *program)
+    let opener = |extension: &str| {
+        let opens = |listed: &Vec<String>| listed.iter().any(|opens| opens == extension);
+        (views.iter())
+            .find(|(program, listed)| opens(listed) && lists(program))
+            .map(|(program, _)| *program)
+    };
+    (path.split('/'))
+        .filter_map(|name| name.rsplit_once('.').map(|(_, extension)| extension))
+        .find_map(opener)
 }
 
 #[cfg(test)]
@@ -42,7 +44,15 @@ mod tests {
         let only_c = |program: &str| program == "opens-test-c";
         assert_eq!(view_for("/shared/a.grida", only_c), Some("opens-test-c"));
         assert_eq!(view_for("/shared/a.json", listed), None);
-        assert_eq!(view_for("/shared.grida/a", listed), None);
+        assert_eq!(
+            view_for("/shared/a.grida/frame-1", listed),
+            Some("opens-test-b")
+        );
+        assert_eq!(view_for("/shared/a.json/frame-1", listed), None);
+        assert_eq!(
+            view_for("/shared/notes.d/a.md", listed),
+            Some("opens-test-c")
+        );
         seen("opens-test-b", Vec::new());
         assert_eq!(view_for("/shared/a.grida", listed), Some("opens-test-c"));
         seen("opens-test-c", Vec::new());

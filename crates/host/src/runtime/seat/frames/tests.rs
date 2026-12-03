@@ -62,6 +62,20 @@ fn reconcile(seat: &Entity<Seat>, wanted: &[(&str, &str)], cx: &mut TestAppConte
         .map(|(key, link)| (at(key), wanted_link(link)))
         .collect();
     seat.update(cx, |seat, cx| seat.reconcile_frames(wanted, cx));
+    in_sight(seat, cx);
+}
+
+fn in_sight(seat: &Entity<Seat>, cx: &mut TestAppContext) {
+    seat.update(cx, |seat, cx| {
+        let parent = seat.frame_parent();
+        let asleep: Vec<AuthoredPath> = (seat.frames_shown().into_iter())
+            .filter(|(_, framed)| matches!(framed, Framed::Asleep(_)))
+            .map(|(path, _)| path)
+            .collect();
+        for path in asleep {
+            seat.frames.wake(&path, &parent, cx);
+        }
+    });
 }
 
 fn shown(seat: &Entity<Seat>, cx: &TestAppContext) -> HashMap<AuthoredPath, Framed> {
@@ -75,6 +89,14 @@ fn a_frame_keeps_its_seat_by_path_routes_within_its_view_and_reseats_for_another
     cx.update(gpui_kit::init);
     let parent = cx.new(|cx| Seat::new("frames-parent", instance(), cx));
     parent.update(cx, |seat, _| seat.set_opener(opener()));
+    parent.update(cx, |seat, cx| {
+        seat.reconcile_frames(vec![(at("a"), wanted_link("test:frames-a"))], cx)
+    });
+    assert_eq!(
+        shown(&parent, cx).get(&at("a")),
+        Some(&Framed::Asleep(None)),
+        "a new frame runs no view until its box shows"
+    );
     reconcile(&parent, &[("a", "test:frames-a")], cx);
     let first = seated(&shown(&parent, cx), &at("a"));
     assert_eq!(first.read_with(cx, |seat, _| seat.program()), "frames-a");
@@ -195,7 +217,9 @@ fn draw_now(native: &mut VisualTestContext) {
 }
 
 #[gpui_kit::test]
-fn a_frame_out_of_sight_keeps_its_seat_and_turns_only_once_it_shows(cx: &mut TestAppContext) {
+fn a_frame_out_of_sight_lets_its_seat_go_keeps_its_box_and_is_seated_again_in_sight(
+    cx: &mut TestAppContext,
+) {
     const PARENT: &str = "frames-sight-parent";
     const CHILD: &str = "frames-sight-child";
     cx.update(gpui_kit::init);
@@ -221,32 +245,32 @@ fn a_frame_out_of_sight_keeps_its_seat_and_turns_only_once_it_shows(cx: &mut Tes
         wire::ElementIdWire::Name("root".into()),
         wire::ElementIdWire::Name("frame-0".into()),
     ];
+    draw_now(&mut native);
     let child = seated(&shown(&parent, &native), &path);
     let turns = |native: &VisualTestContext| child.read_with(native, |seat, _| seat.turns);
     draw_now(&mut native);
     let shown_at = turns(&native);
     assert!(shown_at > 0, "a frame drawn in sight turns");
-    let tree = parent
-        .read_with(&native, |seat, _| seat.tree())
-        .expect("mounted");
-    let placed = |visible| crate::render::FramePlaced {
+    let out_of_sight = crate::render::FramePlaced {
         path: path.clone(),
         body: (400., 300.),
-        visible,
+        visible: false,
+        height: 120.,
     };
-    tree.update(&mut native, |_, cx| cx.emit(placed(false)));
-    native.run_until_parked();
-    child.update(&mut native, |seat, cx| seat.set_props(vec![7], cx));
-    native.run_until_parked();
-    assert_eq!(turns(&native), shown_at, "out of sight, the frame waits");
-    assert_eq!(
-        seated(&shown(&parent, &native), &path),
-        child,
-        "and keeps its seat"
-    );
-    tree.update(&mut native, |_, cx| cx.emit(placed(true)));
-    native.run_until_parked();
-    assert!(turns(&native) > shown_at, "back in sight, it turns");
+    parent.update(&mut native, |seat, cx| {
+        seat.frame_placed(&out_of_sight, cx);
+        assert_eq!(
+            seat.frames_shown().get(&path),
+            Some(&Framed::Asleep(Some(120.))),
+            "out of sight, the frame lets its seat go and keeps its box"
+        );
+    });
+    let again = seated(&shown(&parent, &native), &path);
+    assert_ne!(again, child, "its box drawn in sight, it is seated anew");
+    draw_now(&mut native);
+    let turned = again.read_with(&native, |seat, _| seat.turns);
+    assert!(turned > 0, "and turns");
+    assert_eq!(turns(&native), shown_at, "the seat let go turns no more");
 }
 
 #[test]
@@ -300,6 +324,7 @@ fn a_frame_narrower_than_its_views_window_minimum_tells_the_view_the_frames_widt
         wire::ElementIdWire::Name("root".into()),
         wire::ElementIdWire::Name("frame-0".into()),
     ];
+    draw_now(&mut native);
     let child = seated(&shown(&parent, &native), &path);
     draw_now(&mut native);
     let tree = parent
@@ -311,6 +336,7 @@ fn a_frame_narrower_than_its_views_window_minimum_tells_the_view_the_frames_widt
             path: path.clone(),
             body,
             visible: true,
+            height: 120.,
         })
     });
     native.run_until_parked();
@@ -342,6 +368,7 @@ fn a_frame_is_handed_its_given_and_heard_only_through_on_ask(cx: &mut TestAppCon
     parent.update(cx, |seat, cx| {
         seat.reconcile_frames(vec![(at("a"), heard)], cx)
     });
+    in_sight(&parent, cx);
     let child = seated(&shown(&parent, cx), &at("a"));
     let given = Framing {
         given: b"room".to_vec(),
@@ -398,6 +425,7 @@ fn heard_frame(name: &str, cx: &mut TestAppContext) -> (Entity<Seat>, Entity<Sea
     parent.update(cx, |seat, cx| {
         seat.reconcile_frames(vec![(at("a"), heard)], cx)
     });
+    in_sight(&parent, cx);
     let child = seated(&shown(&parent, cx), &at("a"));
     ready(&child, cx);
     let framing = Framing {

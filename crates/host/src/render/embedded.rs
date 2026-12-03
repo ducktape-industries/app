@@ -1,5 +1,6 @@
 //! A frame (`wire::Node::Embed`): the seat its tree's seat holds for it, drawn in its box and
-//! told the body it lays out in and whether it shows; a card where no view opens its link.
+//! told the body it lays out in and whether it shows; a card where no view opens its link, and an
+//! empty box of its last height while it is out of sight and its seat let go.
 use super::*;
 use crate::runtime::Framed;
 use std::collections::HashSet;
@@ -9,6 +10,7 @@ pub struct FramePlaced {
     pub path: AuthoredPath,
     pub body: (f32, f32),
     pub visible: bool,
+    pub height: f32,
 }
 
 impl EventEmitter<FramePlaced> for ViewTree {}
@@ -16,7 +18,7 @@ impl EventEmitter<FramePlaced> for ViewTree {}
 #[derive(Default)]
 pub(super) struct Frames {
     shown: HashMap<AuthoredPath, Framed>,
-    told: HashMap<AuthoredPath, ((f32, f32), bool)>,
+    told: HashMap<AuthoredPath, ((f32, f32), bool, f32)>,
     drawn: HashSet<AuthoredPath>,
     focus: HashMap<AuthoredPath, FocusHandle>,
     _seats: Vec<Subscription>,
@@ -34,7 +36,7 @@ impl ViewTree {
         frames._seats = (shown.values())
             .filter_map(|framed| match framed {
                 Framed::Seated(seat) => Some(cx.observe(seat, |_, _, cx| cx.notify())),
-                Framed::Card(_) => None,
+                Framed::Card(_) | Framed::Asleep(_) => None,
             })
             .collect();
         frames.shown = shown;
@@ -54,16 +56,17 @@ impl ViewTree {
 
     fn frames_left_unseen(&mut self, cx: &mut Context<Self>) {
         let drawn = &self.frames.drawn;
-        let unseen: Vec<(AuthoredPath, (f32, f32))> = (self.frames.told.iter())
-            .filter(|(path, (_, visible))| *visible && !drawn.contains(*path))
-            .map(|(path, (body, _))| (path.clone(), *body))
+        let unseen: Vec<(AuthoredPath, (f32, f32), f32)> = (self.frames.told.iter())
+            .filter(|(path, (_, visible, _))| *visible && !drawn.contains(*path))
+            .map(|(path, (body, _, height))| (path.clone(), *body, *height))
             .collect();
-        for (path, body) in unseen {
-            self.frames.told.insert(path.clone(), (body, false));
+        for (path, body, height) in unseen {
+            self.frames.told.insert(path.clone(), (body, false, height));
             cx.emit(FramePlaced {
                 path,
                 body,
                 visible: false,
+                height,
             });
         }
     }
@@ -77,8 +80,22 @@ impl ViewTree {
         };
         let path = self.authored_path.clone();
         let mut style = (*self.style(*style)).clone();
+        let cap = style.max_size.height;
         let seat = match self.frames.shown.get(&path).cloned() {
             Some(Framed::Seated(seat)) => seat,
+            Some(Framed::Asleep(height)) => {
+                self.frames.drawn.insert(path.clone());
+                let asleep = div()
+                    .id(native_id(id))
+                    .relative()
+                    .refine_style(&style)
+                    .min_h(px(1.));
+                let asleep = match height {
+                    Some(height) => asleep.h(px(height.max(1.))),
+                    None => asleep,
+                };
+                return asleep.child(self.measure(path, cap, cx)).into_any_element();
+            }
             Some(Framed::Card(_)) => {
                 return web::link_card(id, link, self.author_of(&native_id(id)), cx);
             }
@@ -92,41 +109,13 @@ impl ViewTree {
         self.frames.drawn.insert(path.clone());
         let tree = seat.read(cx).tree();
         let fills = seat.read(cx).fills_its_body();
-        let cap = style.max_size.height;
         if fills {
             style.size.height = cap;
         }
         let focus = (self.frames.focus.entry(path.clone()))
             .or_insert_with(|| cx.focus_handle())
             .clone();
-        let weak = cx.entity().downgrade();
-        let measure = canvas(
-            move |bounds, window, cx| {
-                let visible = window.content_mask().bounds.intersects(&bounds);
-                let viewport = window.viewport_size().height;
-                let height = match cap {
-                    Some(gpui_kit::Length::Definite(cap)) => cap.to_pixels(
-                        gpui_kit::AbsoluteLength::Pixels(viewport),
-                        window.rem_size(),
-                    ),
-                    _ => viewport,
-                };
-                let body = (f32::from(bounds.size.width), f32::from(height));
-                let _ = weak.update(cx, |this, cx| {
-                    let told = this.frames.told.insert(path.clone(), (body, visible));
-                    if told != Some((body, visible)) {
-                        cx.emit(FramePlaced {
-                            path,
-                            body,
-                            visible,
-                        });
-                    }
-                });
-            },
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .inset_0();
+        let measure = self.measure(path, cap, cx);
         let pressed = focus.clone();
         let left = focus.clone();
         div()
@@ -150,5 +139,46 @@ impl ViewTree {
             .children(tree.map(|tree| div().size_full().child(gpui_kit::AnyView::from(tree))))
             .child(measure)
             .into_any_element()
+    }
+
+    fn measure(
+        &self,
+        path: AuthoredPath,
+        cap: Option<gpui_kit::Length>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let weak = cx.entity().downgrade();
+        canvas(
+            move |bounds, window, cx| {
+                let visible = window.content_mask().bounds.intersects(&bounds);
+                let viewport = window.viewport_size().height;
+                let height = match cap {
+                    Some(gpui_kit::Length::Definite(cap)) => cap.to_pixels(
+                        gpui_kit::AbsoluteLength::Pixels(viewport),
+                        window.rem_size(),
+                    ),
+                    _ => viewport,
+                };
+                let body = (f32::from(bounds.size.width), f32::from(height));
+                let drawn = f32::from(bounds.size.height);
+                let _ = weak.update(cx, |this, cx| {
+                    let told = (this.frames.told).insert(path.clone(), (body, visible, drawn));
+                    let moved =
+                        told.map(|(body, visible, _)| (body, visible)) != Some((body, visible));
+                    if moved {
+                        cx.emit(FramePlaced {
+                            path,
+                            body,
+                            visible,
+                            height: drawn,
+                        });
+                    }
+                });
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0()
+        .into_any_element()
     }
 }

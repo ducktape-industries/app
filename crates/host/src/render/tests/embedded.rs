@@ -56,13 +56,10 @@ fn a_seated_frame_is_told_its_body_and_told_when_no_draw_reaches_it(
     cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
         .unwrap();
     cx.run_until_parked();
+    let seen = |placed: &FramePlaced| (placed.path.clone(), placed.body, placed.visible);
     assert_eq!(
-        placed.borrow().as_slice(),
-        [FramePlaced {
-            path: path(),
-            body: (300., 120.),
-            visible: true,
-        }],
+        placed.borrow().iter().map(seen).collect::<Vec<_>>(),
+        [(path(), (300., 120.), true)],
         "the frame lays out in its box's width and its cap"
     );
     tree.update(cx, |tree, cx| {
@@ -73,13 +70,24 @@ fn a_seated_frame_is_told_its_body_and_told_when_no_draw_reaches_it(
         .unwrap();
     cx.run_until_parked();
     assert_eq!(
-        placed.borrow().last(),
-        Some(&FramePlaced {
-            path: path(),
-            body: (300., 120.),
-            visible: false,
-        }),
+        placed.borrow().last().map(seen),
+        Some((path(), (300., 120.), false)),
         "a frame the draw left out is out of sight"
+    );
+    tree.update(cx, |tree, cx| {
+        tree.root = framing(div().w_full().max_h(px(120.)));
+        tree.set_frames(HashMap::from([(path(), Framed::Asleep(Some(80.)))]), cx)
+    });
+    cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        placed
+            .borrow()
+            .last()
+            .map(|placed| (placed.visible, placed.height)),
+        Some((true, 80.)),
+        "a frame asleep keeps a box of its last height, measured as before"
     );
 }
 
