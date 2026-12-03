@@ -493,7 +493,7 @@ mod tests {
         founding::place(&node, &founded.halo, "model", None).await?;
         let keyed = Keyed {
             wire: Wire::Anthropic,
-            base: "http://127.0.0.1:9".to_owned(),
+            base: "https://api.anthropic.com".to_owned(),
             key: String::new(),
         };
         let to = ("anthropic".to_owned(), NETWORK.to_owned());
