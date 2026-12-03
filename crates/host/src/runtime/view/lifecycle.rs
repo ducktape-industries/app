@@ -1049,7 +1049,11 @@ impl View {
         view.height = listing.height;
         view.wire = listing.wire;
         super::web::seen(program, &view.capabilities);
-        super::opens::seen(program, view_wire::manifest::read_opens(bytes));
+        super::opens::seen(
+            program,
+            view_wire::manifest::read_opens(bytes),
+            view_wire::manifest::read_stills(bytes),
+        );
         view.init(shown)?;
         Ok(view)
     }
@@ -1370,7 +1374,11 @@ fn view_code(
 ) -> ViewCode {
     let listing = manifest_of(bytes);
     super::web::seen(program, &listing.capabilities);
-    super::opens::seen(program, view_wire::manifest::read_opens(bytes));
+    super::opens::seen(
+        program,
+        view_wire::manifest::read_opens(bytes),
+        view_wire::manifest::read_stills(bytes),
+    );
     ViewCode {
         runner: runner.clone(),
         blob,

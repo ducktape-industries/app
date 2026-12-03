@@ -507,6 +507,7 @@ pub(super) fn answer(
             Intent::OpenPaneInFront,
         ),
         (Capability::Link, "press") => press_link(view, id, payload),
+        (Capability::Link, "shows") => link_shows(view, id, payload),
         (Capability::Link, "window") => open_link(
             view,
             id,
@@ -814,6 +815,19 @@ fn press_link(view: &mut View, id: u64, payload: &[u8]) {
         false => methods::Pressed::Preview { at: held.at },
     };
     view.reply(id, Ok(methods::encode(&pressed)));
+}
+
+fn link_shows(view: &mut View, id: u64, payload: &[u8]) {
+    match methods::LinkShows::decode_request(payload) {
+        Ok(links) => view.intents.push(Intent::LinkShows(id, links)),
+        Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
+    }
+}
+
+impl View {
+    pub(crate) fn link_shows_answered(&mut self, id: u64, shows: Vec<Option<methods::Shows>>) {
+        self.reply(id, Ok(methods::LinkShows::encode_reply(&shows)));
+    }
 }
 
 /// Whether `link.open` may open `link`: `duck://` or `https://` with

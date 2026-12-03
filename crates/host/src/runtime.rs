@@ -182,6 +182,8 @@ pub enum Intent {
     CloseItem(view_wire::methods::SlotItem),
     FrameAsk(Option<u64>, String, Vec<u8>),
     FrameAnswer(u64, Vec<u8>),
+    /// `link.shows`: the links a view asked how each shows in a frame, answered by its seat.
+    LinkShows(u64, Vec<String>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

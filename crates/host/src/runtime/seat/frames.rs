@@ -371,6 +371,12 @@ fn opening(link: &str, parent: &Parent, cx: &App) -> Option<(&'static str, Optio
     (!same_kind_as_its_parent).then_some((program, route))
 }
 
+pub(super) fn shows(link: &str, parent: &Parent, cx: &App) -> Option<wire::methods::Shows> {
+    let (program, _) = opening(link, parent, cx)?;
+    let stills = crate::runtime::opens::draws_stills(program);
+    Some(wire::methods::Shows { stills })
+}
+
 fn seat(
     program: &'static str,
     route: Option<String>,
@@ -444,7 +450,8 @@ fn passes_up_from_a_frame(intent: &Intent) -> bool {
         | Intent::Item(..)
         | Intent::CloseItem(_)
         | Intent::FrameAsk(..)
-        | Intent::FrameAnswer(..) => false,
+        | Intent::FrameAnswer(..)
+        | Intent::LinkShows(..) => false,
     }
 }
 

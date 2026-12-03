@@ -535,3 +535,39 @@ fn an_ask_no_embedder_view_hears_is_refused_unheard(cx: &mut TestAppContext) {
         "an embedder whose view went before answering refuses the ask"
     );
 }
+
+#[gpui_kit::test]
+fn a_view_hears_how_each_link_shows_as_its_frame_would_open_it(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let seat = cx.new(|cx| Seat::new("frames-shows", instance(), cx));
+    seat.update(cx, |seat, _| seat.set_opener(opener()));
+    ready(&seat, cx);
+    crate::runtime::opens::seen("frames-shows-still", Vec::new(), true);
+    let links: Vec<String> = [
+        "test:frames-shows-still/frame-1",
+        "test:frames-shows-live",
+        "test:frames-shows",
+        "nothing-opens-this",
+    ]
+    .map(str::to_owned)
+    .into();
+    let asked = wire::methods::LinkShows::encode_request(&links);
+    seat.update(cx, |seat, cx| {
+        seat.with_view_for_test(|view| {
+            let link = wire::methods::Capability::Link;
+            let routed = crate::runtime::kernel::answer(view, link, "shows", 9, &asked, &None);
+            assert!(routed, "link.shows is the kernel's");
+        });
+        seat.finish_intents_for_test(cx);
+    });
+    let shows = reply_of(&seat, 9, cx)
+        .map(|reply| reply.map(|bytes| wire::methods::LinkShows::decode_reply(&bytes).unwrap()));
+    let still = Some(wire::methods::Shows { stills: true });
+    let live = Some(wire::methods::Shows { stills: false });
+    assert_eq!(
+        shows,
+        Some(Ok(vec![still, live, None, None])),
+        "a link answers as its frame would open it: its view's stills, or none for a card"
+    );
+    crate::runtime::opens::seen("frames-shows-still", Vec::new(), false);
+}

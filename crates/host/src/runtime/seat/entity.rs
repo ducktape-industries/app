@@ -558,6 +558,13 @@ impl Seat {
         heard: &std::collections::BTreeSet<u64>,
         cx: &mut Context<Self>,
     ) {
+        let (shows, intents): (Vec<_>, Vec<_>) = (intents.into_iter())
+            .partition(|intent| matches!(intent, crate::runtime::Intent::LinkShows(..)));
+        for asked in shows {
+            if let crate::runtime::Intent::LinkShows(id, links) = asked {
+                self.answer_link_shows(id, &links, cx);
+            }
+        }
         let (answers, intents): (Vec<_>, Vec<_>) = (intents.into_iter())
             .partition(|intent| matches!(intent, crate::runtime::Intent::FrameAnswer(..)));
         for answer in answers {
@@ -569,6 +576,17 @@ impl Seat {
         if !intents.is_empty() {
             cx.emit(crate::runtime::Turn(intents));
         }
+    }
+
+    fn answer_link_shows(&mut self, id: u64, links: &[String], cx: &mut Context<Self>) {
+        let parent = self.frame_parent();
+        let shows = (links.iter())
+            .map(|link| super::frames::shows(link, &parent, cx))
+            .collect();
+        if let Slot::Ready(view) = &mut lock(&self.mounted).slot {
+            view.link_shows_answered(id, shows);
+        }
+        self.wake(cx);
     }
 
     #[cfg(test)]

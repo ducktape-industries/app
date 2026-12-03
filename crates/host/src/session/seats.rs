@@ -290,7 +290,7 @@ impl Seats {
             Intent::Showing(route) => cx.emit(SeatsEvent::Showing(instance, route)),
             Intent::Item(ask, item) => cx.emit(SeatsEvent::Item(instance, ask, item)),
             Intent::CloseItem(item) => cx.emit(SeatsEvent::CloseItem(instance, item)),
-            Intent::FrameAsk(..) | Intent::FrameAnswer(..) => {}
+            Intent::FrameAsk(..) | Intent::FrameAnswer(..) | Intent::LinkShows(..) => {}
         }
     }
 
