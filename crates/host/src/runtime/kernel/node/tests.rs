@@ -2064,6 +2064,7 @@ enum Seen {
     Opened,
     Ask(u32, Box<noded::Frame>),
     Drop(u32),
+    Closed,
 }
 
 struct WatchNode {
@@ -2091,6 +2092,10 @@ fn at_ask(body: &[u8], id: u32) -> noded::Outcome {
         )),
         b"denied" => noded::Outcome::Refused(abi::Refusal::new("not_member", "not in this room")),
         b"moved" => noded::Outcome::Moved,
+        b"stale" => noded::Outcome::Refused(abi::Refusal::new(
+            abi::reason::ANCHOR,
+            "the anchor is behind",
+        )),
         body => noded::Outcome::Answered(first(body, id)),
     }
 }
@@ -2171,6 +2176,7 @@ async fn serve_watch(
         let sent = tokio::select! {
             message = heard.next() => {
                 let Some(Ok(message)) = message else {
+                    let _ = saw.send(Seen::Closed);
                     return;
                 };
                 let Message::Binary(bytes) = message else {
@@ -2423,6 +2429,29 @@ fn a_refused_ask_ends_its_watch_and_the_socket_goes_on() {
 }
 
 #[test]
+fn a_passing_refusal_at_ask_keeps_the_question_held_and_the_next_block_asks_it_again() {
+    let fake = watch_node(true);
+    let mut view = view();
+    on(&mut view, &fake);
+    changes_of_probe(&mut view, 1);
+    watched(&mut view, 2, b"stale");
+    assert_eq!(seen(&fake), Seen::Opened);
+    let (id, _) = asked_of(&fake);
+    let (again, _) = asked_of(&fake);
+    assert_eq!(again, id, "a stale anchor is asked again at once");
+    fake.push
+        .send(pushed_block(8, &[b"b"], Vec::new()))
+        .unwrap();
+    assert_eq!(
+        one_drain(&view),
+        [change_at(1, 8, b"b")],
+        "the watch was neither ended nor told"
+    );
+    let (third, _) = asked_of(&fake);
+    assert_eq!(third, id, "still held: the next block asks it again");
+}
+
+#[test]
 fn a_node_without_the_watch_route_feeds_changes_and_ends_each_watch_unsupported() {
     let fake = watch_node(false);
     let mut view = view();
@@ -2471,7 +2500,7 @@ fn a_moved_answer_is_none_and_a_refused_rerun_leaves_the_watch_standing() {
 }
 
 #[test]
-fn a_reopened_socket_asks_again_and_its_answer_is_the_item() {
+fn a_reopened_socket_asks_again_and_an_unchanged_answer_tells_the_view_nothing() {
     let fake = watch_node(true);
     let mut view = view();
     on(&mut view, &fake);
@@ -2483,10 +2512,70 @@ fn a_reopened_socket_asks_again_and_its_answer_is_the_item() {
     assert_eq!(seen(&fake), Seen::Opened, "opened again");
     let (again, frame) = asked_of(&fake);
     assert_eq!((again, &frame.body.payload[..]), (id, &b"x"[..]));
+    let moved = noded::Outcome::Answered(b"x1".to_vec());
+    fake.push
+        .send(pushed_block(9, &[], vec![(id, moved)]))
+        .unwrap();
     assert_eq!(
         one_drain(&view),
-        [watch_item(1, Some(&first(b"x", id)))],
-        "the fresh answer, never a re-read"
+        [watch_item(1, Some(b"x1"))],
+        "the same answer again told nothing; the next one is the item"
+    );
+}
+
+#[test]
+fn a_replacement_carries_its_predecessors_questions_and_the_node_is_asked_nothing_again() {
+    let fake = watch_node(true);
+    let mut old = view();
+    on(&mut old, &fake);
+    watched(&mut old, 1, b"x");
+    assert_eq!(seen(&fake), Seen::Opened);
+    let (id, _) = asked_of(&fake);
+    let held = first(b"x", id);
+    assert_eq!(one_drain(&old), [watch_item(1, Some(&held))]);
+    let carried = super::carried(&old);
+    old.tasks.clear();
+    let mut fresh = view();
+    on(&mut fresh, &fake);
+    watched(&mut fresh, 1, b"x");
+    assert_eq!(
+        one_drain(&fresh),
+        [watch_item(1, Some(&held))],
+        "the held answer"
+    );
+    drop(carried);
+    watched(&mut fresh, 2, b"y");
+    let (other, frame) = asked_of(&fake);
+    assert_ne!(other, id);
+    assert_eq!(
+        frame.body.payload, b"y",
+        "the socket stayed open and x was neither dropped nor asked again"
+    );
+}
+
+#[test]
+fn a_view_away_keeps_its_answers_and_back_hears_only_what_moved() {
+    let fake = watch_node(true);
+    let mut view = view();
+    on(&mut view, &fake);
+    watched(&mut view, 1, b"x");
+    assert_eq!(seen(&fake), Seen::Opened);
+    let (id, _) = asked_of(&fake);
+    assert_eq!(one_drain(&view), [watch_item(1, Some(&first(b"x", id)))]);
+    view.presented.send_replace(false);
+    assert_eq!(seen(&fake), Seen::Closed, "away, the socket closes");
+    view.presented.send_replace(true);
+    assert_eq!(seen(&fake), Seen::Opened, "back");
+    let (again, _) = asked_of(&fake);
+    assert_eq!(again, id, "the question was held while away");
+    let moved = noded::Outcome::Answered(b"x1".to_vec());
+    fake.push
+        .send(pushed_block(9, &[], vec![(id, moved)]))
+        .unwrap();
+    assert_eq!(
+        one_drain(&view),
+        [watch_item(1, Some(b"x1"))],
+        "the unchanged answer on coming back told nothing"
     );
 }
 

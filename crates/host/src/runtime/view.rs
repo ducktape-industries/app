@@ -250,6 +250,7 @@ pub(super) struct View {
     /// watches: told on every block that wrote to that program.
     pub live_subscriptions: Vec<(u64, String)>,
     pub(in crate::runtime) joints: kernel::Joints,
+    pub(in crate::runtime) carried: kernel::Carried,
     /// The tracks this view publishes, where its `live.send`s go.
     pub tracks: kernel::live::Tracks,
     #[cfg(feature = "sockets")]

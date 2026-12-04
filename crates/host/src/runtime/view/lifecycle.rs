@@ -778,6 +778,7 @@ impl View {
             replies: _,
             live_subscriptions: _,
             joints: _,
+            carried: _,
             tracks: _,
             #[cfg(feature = "sockets")]
                 sockets: _,
@@ -1186,6 +1187,7 @@ impl View {
             replies: Arc::default(),
             live_subscriptions: Vec::new(),
             joints: Default::default(),
+            carried: Default::default(),
             tracks: Default::default(),
             #[cfg(feature = "sockets")]
             sockets: Default::default(),

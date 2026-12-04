@@ -1372,6 +1372,7 @@ fn swapped(slot: &mut Slot, mut fresh: Box<View>, alive: &Arc<()>) -> Result<Box
         ));
     }
     fresh.frame_rev = old.frame_rev + 1;
+    fresh.carried = crate::runtime::kernel::carried(old);
     let mut pictures = std::mem::take(&mut old.pictures);
     let own = std::mem::take(&mut fresh.pictures);
     let mut none = wire::Node::empty();

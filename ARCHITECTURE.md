@@ -457,15 +457,21 @@ its meaning; the host and the views name the const, never the string.
 6. **Subscriptions.** `program.changes <program>` and `program.watch` (`kernel/node/standing.rs`:
    one WebSocket `/v1/watch/<program>?keys` (the keys alone) per node and program, held while a
    follower's view is on screen (a desktop pane: presented, its window not hidden nor its pane
-   covered whole by the panes above it or one filling the desk, `Layout::covered`), a notifier's always, and the app in front; a follower back is told to
-   re-read first; a node with no such route answers 404, and the feed opens
+   covered whole by the panes above it or one filling the desk, `Layout::covered`), a notifier's always, and the app in front; a `program.changes` follower back is
+   told to re-read first; a node with no such route answers 404, and the feed opens
    `/v1/changes/<program>?keys` instead and ends every `program.watch` `unsupported`, deciding
    again at each reopen). A `program.watch` is a standing query (`Call{target, body}`): one per
-   node, target, body and signing key, asked (`Watch::Ask`, a signed query frame) by its first
-   follower, answered at once to a later one from the last answer, asked again on every reopened
-   socket (that answer is the item, never a re-read), and dropped (`Watch::Drop`) with its last
-   follower. Its items are `Some(answer)`, `None` (ask it yourself: the node could not run it)
-   and a refused re-run as a refusal with `done: false`; a refused ask ends it. A view hears
+   node, target, body and signing key, held from its first follower's request, asked
+   (`Watch::Ask`, a signed query frame) whenever a socket is open, answered at once to a later
+   follower from the last answer, held with its answer while its followers are away and across
+   a view's replacement (the new instance carries its predecessor's holds until its first redraw
+   asks its own), asked again on every reopened socket (an answer whose bytes match the last
+   tells no follower; one that moved is the item, never a re-read), and dropped (`Watch::Drop`)
+   with its last follower. Its items are `Some(answer)`, `None` (ask it yourself: the node could not run it)
+   and a refused re-run as a refusal with `done: false`. An ask the program refuses ends it; a
+   stale anchor (asked again at once, then at the program's next block), a locked session or a
+   node error at ask time keeps it held, told once as a refusal with `done: false`, and asks it
+   again at the program's next block or on a reopened socket. A view hears
    every request it has on one feed through one joint, so one block's change and answers land in
    one redraw. `chain.heads` (`heads`: one WebSocket
    `/v1/heads` per node, each follower holding the newest head, on the

@@ -193,6 +193,7 @@ impl View {
         for request in std::mem::take(&mut self.frame.requests) {
             self.answer(request, props);
         }
+        self.carried = Default::default();
         self.center().lock().flush();
         for id in std::mem::take(&mut self.frame.cancels) {
             self.replies.trace_cancel(id);

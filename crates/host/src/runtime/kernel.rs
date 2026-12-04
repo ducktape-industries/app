@@ -105,7 +105,9 @@ pub mod slot;
 
 #[cfg(test)]
 pub(super) use node::hold_for_test;
-pub(super) use node::{Joints, NodeTask, reconnected, spawn_host_subscription, spawn_reply};
+pub(super) use node::{
+    Carried, Joints, NodeTask, carried, reconnected, spawn_host_subscription, spawn_reply,
+};
 use node::{
     blob_get, blob_manifest, blob_section, block, blocks, changes, facts, heads, invite, link_read,
     link_write, network, query, spawn_asked, spawn_put, spawn_submit, status, tx, txs, watch,

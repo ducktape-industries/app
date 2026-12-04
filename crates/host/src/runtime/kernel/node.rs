@@ -27,6 +27,7 @@ pub(super) use processing::slow_blocks;
 pub(super) use storage::storage;
 pub(super) use traffic::traffic;
 mod standing;
+pub(in crate::runtime) use standing::{Carried, carried};
 
 pub type Answered = rt::Fut<'static, Answer>;
 /// One node-backed method: the node to ask and the request's payload in,
@@ -753,9 +754,8 @@ fn wanted(in_front: bool, on_screen: Option<bool>, presented: Option<bool>) -> b
     in_front && on_screen.unwrap_or(true) && presented.unwrap_or(true)
 }
 
-struct Feed<T, S> {
+struct Feed<T> {
     followers: Followers<T>,
-    shared: S,
     socket: rt::task::Task,
 }
 
@@ -839,7 +839,7 @@ fn newest(pending: Option<Answer>, item: Answer) -> Answer {
     }
 }
 
-impl<T, S> Drop for Feed<T, S> {
+impl<T> Drop for Feed<T> {
     fn drop(&mut self) {
         self.socket.abort();
     }
@@ -887,31 +887,23 @@ pub(crate) fn writes(client: &RpcClient, program: &str) -> Writes {
     Writes { heard, follower }
 }
 
-type Feeds<K, T, S> = HashMap<K, std::sync::Weak<Feed<T, S>>>;
+type Feeds<K, T> = HashMap<K, std::sync::Weak<Feed<T>>>;
 
 type Changes = (
-    std::sync::Arc<Feed<standing::Delivery, std::sync::Arc<standing::Standings>>>,
+    std::sync::Arc<Feed<standing::Delivery>>,
     std::sync::Arc<Slot<standing::Delivery>>,
 );
 
-type Heads = (
-    std::sync::Arc<Feed<Answer, ()>>,
-    std::sync::Arc<Slot<Answer>>,
-);
+type Heads = (std::sync::Arc<Feed<Answer>>, std::sync::Arc<Slot<Answer>>);
 
 fn changes_feed(client: &RpcClient, program: &str) -> Changes {
-    type Kept = Feeds<(String, String), standing::Delivery, std::sync::Arc<standing::Standings>>;
+    type Kept = Feeds<(String, String), standing::Delivery>;
     static FEEDS: OnceLock<Mutex<Kept>> = OnceLock::new();
     let key = (client.endpoint().to_owned(), program.to_owned());
     let open = |followers| {
-        let standings = std::sync::Arc::new(standing::Standings::default());
-        let socket = standing::socket(
-            client.clone(),
-            program.to_owned(),
-            followers,
-            standings.clone(),
-        );
-        (standings, rt::task::spawn(socket))
+        let standings = standings_of(client, program);
+        let socket = standing::socket(client.clone(), program.to_owned(), followers, standings);
+        rt::task::spawn(socket)
     };
     joined(
         FEEDS.get_or_init(Mutex::default),
@@ -921,9 +913,26 @@ fn changes_feed(client: &RpcClient, program: &str) -> Changes {
     )
 }
 
+fn standings_of(client: &RpcClient, program: &str) -> std::sync::Arc<standing::Standings> {
+    type Kept = HashMap<(String, String), std::sync::Weak<standing::Standings>>;
+    static KEPT: OnceLock<Mutex<Kept>> = OnceLock::new();
+    let mut kept = KEPT
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let key = (client.endpoint().to_owned(), program.to_owned());
+    if let Some(standings) = kept.get(&key).and_then(std::sync::Weak::upgrade) {
+        return standings;
+    }
+    kept.retain(|_, standings| standings.strong_count() > 0);
+    let standings = std::sync::Arc::new(standing::Standings::default());
+    kept.insert(key, std::sync::Arc::downgrade(&standings));
+    standings
+}
+
 fn heads_feed(client: &RpcClient) -> Heads {
-    static FEEDS: OnceLock<Mutex<Feeds<String, Answer, ()>>> = OnceLock::new();
-    let open = |followers| ((), rt::task::spawn(heads_socket(client.clone(), followers)));
+    static FEEDS: OnceLock<Mutex<Feeds<String, Answer>>> = OnceLock::new();
+    let open = |followers| rt::task::spawn(heads_socket(client.clone(), followers));
     joined(
         FEEDS.get_or_init(Mutex::default),
         client.endpoint().to_owned(),
@@ -932,12 +941,12 @@ fn heads_feed(client: &RpcClient) -> Heads {
     )
 }
 
-fn joined<K: std::hash::Hash + Eq, T: Clone, S>(
-    feeds: &Mutex<Feeds<K, T, S>>,
+fn joined<K: std::hash::Hash + Eq, T: Clone>(
+    feeds: &Mutex<Feeds<K, T>>,
     key: K,
     merge: Merge<T>,
-    open: impl FnOnce(Followers<T>) -> (S, rt::task::Task),
-) -> (std::sync::Arc<Feed<T, S>>, std::sync::Arc<Slot<T>>) {
+    open: impl FnOnce(Followers<T>) -> rt::task::Task,
+) -> (std::sync::Arc<Feed<T>>, std::sync::Arc<Slot<T>>) {
     let mut feeds = feeds
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -967,12 +976,8 @@ fn joined<K: std::hash::Hash + Eq, T: Clone, S>(
         newest: None,
         ended: false,
     }));
-    let (shared, socket) = open(followers.clone());
-    let feed = std::sync::Arc::new(Feed {
-        followers,
-        shared,
-        socket,
-    });
+    let socket = open(followers.clone());
+    let feed = std::sync::Arc::new(Feed { followers, socket });
     feeds.insert(key, std::sync::Arc::downgrade(&feed));
     (feed, slot)
 }

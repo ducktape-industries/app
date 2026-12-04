@@ -83,16 +83,23 @@ struct Standing {
 
 impl Table {
     fn told(&mut self, id: u32, watched: Watched) -> Option<(u64, Watched)> {
-        if !self.held.contains_key(&id) {
+        let standing = self.held.get_mut(&id)?;
+        standing.retried = false;
+        let same = match (&standing.last, &watched) {
+            (Some((_, Watched::Answered(before))), Watched::Answered(now)) => before == now,
+            (Some((_, Watched::Refused(before))), Watched::Refused(now)) => before == now,
+            _ => false,
+        };
+        if same {
             return None;
         }
         self.told += 1;
         let told = (self.told, watched);
-        if matches!(told.1, Watched::Ended(_)) {
-            self.held.remove(&id);
-        } else if let Some(standing) = self.held.get_mut(&id) {
-            standing.last = Some(told.clone());
-            standing.retried = false;
+        match told.1 {
+            Watched::Ended(_) => {
+                self.held.remove(&id);
+            }
+            _ => standing.last = Some(told.clone()),
         }
         Some(told)
     }
@@ -146,6 +153,37 @@ impl Standings {
 struct Held {
     standings: Arc<Standings>,
     id: u32,
+}
+
+impl Clone for Held {
+    fn clone(&self) -> Self {
+        if let Some(standing) = lock(&self.standings.table).held.get_mut(&self.id) {
+            standing.holders += 1;
+        }
+        Held {
+            standings: self.standings.clone(),
+            id: self.id,
+        }
+    }
+}
+
+#[derive(Default)]
+pub(in crate::runtime) struct Carried {
+    held: Vec<Held>,
+    joints: Vec<Arc<Joint>>,
+}
+
+pub(in crate::runtime) fn carried(view: &View) -> Carried {
+    let mut carried = Carried::default();
+    for joint in view.joints.values().filter_map(std::sync::Weak::upgrade) {
+        for member in lock(&joint.joined.members).iter() {
+            if let Kind::Watch { held, .. } = &member.kind {
+                carried.held.push(held.clone());
+            }
+        }
+        carried.joints.push(joint);
+    }
+    carried
 }
 
 impl Drop for Held {
@@ -261,9 +299,9 @@ impl Pushing<'_> {
         mut pushed: impl futures::Stream<Item = noded_client::Result<Pushed>> + Unpin,
     ) -> String {
         use futures::StreamExt as _;
-        let mut sent = BTreeSet::new();
+        let (mut sent, mut parked) = (BTreeSet::new(), BTreeSet::new());
         loop {
-            if !self.asked(watching, &mut sent).await {
+            if !self.asked(watching, &mut sent, &mut parked).await {
                 return "the socket closed".to_owned();
             }
             let pushed = tokio::select! {
@@ -271,20 +309,26 @@ impl Pushing<'_> {
                 () = self.standings.moved.notified() => continue,
             };
             match pushed {
-                Some(Ok(pushed)) => self.heard(pushed, &mut sent).await,
+                Some(Ok(pushed)) => self.heard(pushed, &mut sent, &mut parked).await,
                 Some(Err(error)) => return error.to_string(),
                 None => return "the socket closed".to_owned(),
             }
         }
     }
 
-    async fn asked(&self, watching: &noded_client::Watching, sent: &mut BTreeSet<u32>) -> bool {
+    async fn asked(
+        &self,
+        watching: &noded_client::Watching,
+        sent: &mut BTreeSet<u32>,
+        parked: &mut BTreeSet<u32>,
+    ) -> bool {
         let (asks, drops) = {
             let table = lock(&self.standings.table);
+            parked.retain(|id| table.held.contains_key(id));
             let asks: Vec<_> = table
                 .held
                 .iter()
-                .filter(|(id, _)| !sent.contains(*id))
+                .filter(|(id, _)| !sent.contains(*id) && !parked.contains(*id))
                 .map(|(id, standing)| {
                     let signer = standing.signer.clone();
                     (*id, standing.body.clone(), signer, standing.network.clone())
@@ -312,11 +356,13 @@ impl Pushing<'_> {
                 Ok(frame) => frame,
                 Err(noded_client::Asked::Unsigned(unsigned)) => {
                     let locked = wire::Error::new(refusal::SESSION_LOCKED, unsigned.0);
-                    self.deliver(None, [(id, Watched::Ended(locked))]);
+                    parked.insert(id);
+                    self.deliver(None, [(id, Watched::Refused(locked))]);
                     continue;
                 }
                 Err(noded_client::Asked::Node(error)) => {
-                    self.deliver(None, [(id, Watched::Ended(refused(error)))]);
+                    parked.insert(id);
+                    self.deliver(None, [(id, Watched::Refused(refused(error)))]);
                     continue;
                 }
             };
@@ -328,7 +374,7 @@ impl Pushing<'_> {
         true
     }
 
-    async fn heard(&self, pushed: Pushed, sent: &mut BTreeSet<u32>) {
+    async fn heard(&self, pushed: Pushed, sent: &mut BTreeSet<u32>, parked: &mut BTreeSet<u32>) {
         match pushed {
             Pushed::Answer {
                 id,
@@ -336,8 +382,10 @@ impl Pushing<'_> {
                 ..
             } => {
                 sent.remove(&id);
-                let ask_again = refusal.reason == abi::reason::ANCHOR && self.may_ask_again(id);
-                if ask_again {
+                if refusal.reason == abi::reason::ANCHOR {
+                    if !self.may_ask_again(id) {
+                        parked.insert(id);
+                    }
                     let _ = self.client.status().await;
                     return;
                 }
@@ -355,6 +403,7 @@ impl Pushing<'_> {
                 writes,
                 answers,
             } => {
+                parked.clear();
                 let change = (!writes.is_empty()).then(|| {
                     let keys = writes.into_iter().map(|(key, _)| key).collect();
                     Ok(methods::encode(&Some(methods::Change { height, keys })))
@@ -471,14 +520,8 @@ struct Member {
 }
 
 enum Kind {
-    Changes {
-        reread: bool,
-    },
-    Watch {
-        body: Vec<u8>,
-        held: Option<Held>,
-        told: u64,
-    },
+    Changes { reread: bool },
+    Watch { held: Held, told: u64 },
 }
 
 struct Membership {
@@ -509,12 +552,8 @@ pub(super) fn join(
             Follow::Changes(program.clone()),
         ),
         Some(call) => {
-            let kind = Kind::Watch {
-                body: call.body.clone(),
-                held: None,
-                told: 0,
-            };
-            (kind, Follow::Watch(call))
+            let held = standings_of(&node.client, &program).hold(&call.body, &node);
+            (Kind::Watch { held, told: 0 }, Follow::Watch(call))
         }
     };
     let member = Member {
@@ -607,7 +646,6 @@ impl Running {
             let delivery = match turn {
                 Turn::Away => {
                     feed = None;
-                    self.joined.away();
                     continue;
                 }
                 Turn::Back => {
@@ -620,22 +658,14 @@ impl Running {
                 Turn::Poked => Delivery::default(),
                 Turn::Item(delivery) => delivery,
             };
-            let Some((joining, _)) = &feed else {
+            if feed.is_none() {
                 continue;
-            };
+            }
             let ended = matches!(delivery.change, Some(Err(_)));
-            let standings = joining.shared.clone();
-            let told = self.joined.tell(
-                &self.replies,
-                &mut drained,
-                &self.node,
-                &standings,
-                delivery,
-            );
+            let told = self.joined.tell(&self.replies, &mut drained, delivery);
             if ended {
                 feed = None;
                 after_an_end = true;
-                self.joined.away();
                 continue;
             }
             if !told {
@@ -652,26 +682,16 @@ impl Running {
             };
             if away {
                 feed = None;
-                self.joined.away();
             }
         }
     }
 }
 
 impl Joined {
-    fn away(&self) {
-        for member in lock(&self.members).iter_mut() {
-            if let Kind::Watch { held, .. } = &mut member.kind {
-                *held = None;
-            }
-        }
-    }
-
     fn back(&self) {
         for member in lock(&self.members).iter_mut() {
-            match &mut member.kind {
-                Kind::Changes { reread } => *reread = true,
-                Kind::Watch { told, .. } => *told = 0,
+            if let Kind::Changes { reread } = &mut member.kind {
+                *reread = true;
             }
         }
     }
@@ -680,8 +700,6 @@ impl Joined {
         &self,
         replies: &Replies,
         drained: &mut tokio::sync::watch::Receiver<()>,
-        node: &Node,
-        standings: &Arc<Standings>,
         delivery: Delivery,
     ) -> bool {
         let mut members = lock(&self.members);
@@ -695,12 +713,10 @@ impl Joined {
                         (change, done)
                     }),
                 },
-                Kind::Watch { body, held, told } => {
-                    let held = held.get_or_insert_with(|| standings.hold(body, node));
+                Kind::Watch { held, told } => {
                     let heard = match delivery.answers.get(&held.id) {
                         Some(answer) => Some(answer.clone()),
-                        None if *told == 0 => standings.last(held.id),
-                        None => None,
+                        None => held.standings.last(held.id),
                     };
                     heard.filter(|(seq, _)| *seq > *told).map(|(seq, watched)| {
                         *told = seq;
