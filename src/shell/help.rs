@@ -152,8 +152,8 @@ pub(super) fn help_view(
         "Make a recovery key… writes down words that get you back in if you \
              lose every device. Keep them on paper, somewhere safe."
             .to_owned(),
-        "Lock puts this device's key away until you unlock it; Switch node… \
-             connects to another node."
+        "Lock puts this device's key away until you unlock it. The node menu's Use … \
+             moves to another node of this network; Manage networks… forgets one."
             .to_owned(),
     ];
     let keys = [

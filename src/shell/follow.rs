@@ -1,5 +1,5 @@
 //! The other listed networks' notices, while the app runs: one followed
-//! set per node the Recent list names, never the node in hand
+//! set per network the Recent list names, at its most recent node, never the network in hand
 //! (`runtime::follow`, which also refuses the chain in hand and a chain
 //! already followed), started one after another and none while a connect
 //! is out. A set stops as its node is forgotten or its chain is taken up
@@ -35,16 +35,15 @@ pub(crate) fn wanted(
     in_hand: &str,
     apart: &BTreeSet<String>,
 ) -> Vec<String> {
-    let mut wanted: Vec<String> = Vec::new();
-    for entry in recent {
-        let opened_apart =
-            crate::shell::apart::chain_of(entry).is_some_and(|chain| apart.contains(&chain));
-        let listed = entry.url != in_hand && !opened_apart && !wanted.contains(&entry.url);
-        if listed {
-            wanted.push(entry.url.clone());
-        }
-    }
-    wanted
+    ducktape_host::session::known_networks(recent)
+        .into_iter()
+        .filter(|network| {
+            let holds_the_node_in_hand = network.nodes.iter().any(|node| node.url == in_hand);
+            let opened_apart = network.chain().is_some_and(|chain| apart.contains(&chain));
+            !holds_the_node_in_hand && !opened_apart
+        })
+        .map(|network| network.node().to_owned())
+        .collect()
 }
 
 impl Follower {
@@ -202,7 +201,7 @@ mod tests {
     fn listed(url: &str) -> RecentEndpoint {
         RecentEndpoint {
             url: url.into(),
-            network: "testkit".into(),
+            network: url.chars().filter(char::is_ascii_alphanumeric).collect(),
             ..Default::default()
         }
     }
@@ -226,7 +225,8 @@ mod tests {
             genesis: Some([7; 32]),
             ..listed(THERE)
         };
-        let chain = crate::shell::apart::chain_of(&there).expect("its chain");
+        let chain = ducktape_host::session::chain_of_node(std::slice::from_ref(&there), THERE)
+            .expect("its chain");
         let state = SessionState {
             connected: true,
             connected_rpc: HERE.into(),
@@ -267,6 +267,21 @@ mod tests {
         let none = BTreeSet::new();
         assert_eq!(wanted(&recent, HERE, &none), ["a", "b"]);
         assert_eq!(wanted(&recent, "", &none), ["a", HERE, "b"]);
+        let another_node_of_a = RecentEndpoint {
+            url: "a2".into(),
+            ..listed("a")
+        };
+        let two_nodes = [listed("b"), another_node_of_a, listed("a")];
+        assert_eq!(
+            wanted(&two_nodes, HERE, &none),
+            ["b", "a2"],
+            "a network is followed at its most recent node alone"
+        );
+        assert_eq!(
+            wanted(&two_nodes, "a", &none),
+            ["b"],
+            "another node of the network in hand is not followed"
+        );
 
         let chain = "follow-skips#1";
         let state = SessionState {

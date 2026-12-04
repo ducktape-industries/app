@@ -320,10 +320,9 @@ impl Registrar {
             .account
             .as_ref()
             .and_then(|found| found.as_ref().map(|(number, _)| *number));
-        let mut listed: Vec<String> = session
-            .recent_endpoints
+        let mut listed: Vec<String> = ducktape_host::session::networks_of(&session)
             .iter()
-            .map(|node| node.url.clone())
+            .map(|network| network.node_in_use().url.clone())
             .collect();
         if !session.chain.is_empty() {
             if !listed.contains(&session.connected_rpc) {

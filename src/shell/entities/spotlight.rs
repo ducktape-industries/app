@@ -103,32 +103,18 @@ impl SpotlightState {
                 Spot::Link(item.link),
             )
         }));
-        rows.extend(
-            session
-                .recent_endpoints
-                .iter()
-                .filter(|entry| entry.url != session.connected_rpc)
-                .map(|entry| {
-                    row(
-                        NETWORK,
-                        entry.name(),
-                        entry.host().to_owned(),
-                        Spot::Switch(entry.url.clone()),
-                    )
-                }),
-        );
-        if cfg!(not(target_arch = "wasm32")) {
+        for network in ducktape_host::session::networks_of(session) {
+            let host = network.node_in_use().host().to_owned();
             rows.extend(
-                session
-                    .recent_endpoints
-                    .iter()
-                    .filter(|entry| crate::shell::apart::separable(entry, &session.chain).is_some())
-                    .map(|entry| {
+                network
+                    .offers(ducktape_host::session::Surface::Switcher, false)
+                    .into_iter()
+                    .map(|action| {
                         row(
                             NETWORK,
-                            format!("Open {} separately", entry.name()),
-                            entry.host().to_owned(),
-                            Spot::Apart(entry.url.clone()),
+                            network.label(),
+                            host.clone(),
+                            Spot::Network(action),
                         )
                     }),
             );
@@ -208,12 +194,18 @@ impl SpotlightState {
                 Spot::Appearance(mode),
             ));
         }
-        rows.push(row(
-            COMMAND,
-            "Add a network…".into(),
-            String::new(),
-            Spot::OtherNetwork,
-        ));
+        for action in ducktape_host::session::SWITCHER_TAIL {
+            let title = match action {
+                ducktape_host::session::NetworkAction::Manage => "Manage networks…",
+                _ => "Add a network…",
+            };
+            rows.push(row(
+                COMMAND,
+                title.into(),
+                String::new(),
+                Spot::Network(action),
+            ));
+        }
         rows
     }
 
@@ -414,12 +406,25 @@ mod tests {
     fn a_rows_key_is_fixed_in_code_and_never_its_title() {
         assert_eq!(Spot::Open("chat").key(), "program/chat");
         assert_eq!(Spot::Another("chat").key(), "program/chat");
-        assert_eq!(Spot::Switch("https://a".into()).key(), "network/https://a");
+        assert_eq!(
+            Spot::Network(ducktape_host::session::NetworkAction::Switch(
+                "https://a".into()
+            ))
+            .key(),
+            "network/https://a"
+        );
         assert_eq!(
             Spot::Appearance(crate::backend::Appearance::Dark).key(),
             "appearance/dark"
         );
         assert_eq!(link("page/7").key(), "duck://test/page/7");
-        assert_eq!(Spot::OtherNetwork.key(), "add-network");
+        assert_eq!(
+            Spot::Network(ducktape_host::session::NetworkAction::Add).key(),
+            "add-network"
+        );
+        assert_eq!(
+            Spot::Network(ducktape_host::session::NetworkAction::Manage).key(),
+            "manage-networks"
+        );
     }
 }

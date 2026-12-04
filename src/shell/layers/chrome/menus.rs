@@ -1,14 +1,13 @@
-//! The bar's drop-down menus: the node's status (height, epoch, hashes),
-//! the account (copy the number, add a device, a recovery key, Lock), and
-//! the networks this device has reached, switched to without a trip through
-//! Connect. Plus the number, hash and date formatters they read by.
+//! The bar's drop-down menus: the node's status (height, epoch, hashes, the network's other nodes),
+//! the account (copy the number, add a device, a recovery key, Lock), and the networks this device
+//! knows, one row each. Plus the number, hash and date formatters they read by.
 
 use super::Chrome;
 use crate::a11y::Control as _;
 use crate::shell::entities::{Account, Founding, Overlay, Popover, Session};
 use crate::shell::ink::{Ink, mono, sans, words};
 use crate::shell::status_bar::pulse;
-use ducktape_host::session::Link;
+use ducktape_host::session::{Link, NetworkAction, SWITCHER_TAIL, Surface, networks_of};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -141,14 +140,27 @@ impl Chrome {
                             ink,
                         )
                     })
-                    .child(self.menu_row(
-                        "node-switch",
-                        "Switch node…",
-                        self.overlaying(|overlays, cx| overlays.open(Overlay::Network, cx)),
-                        ink,
-                    )),
+                    .children(self.other_nodes(ink, cx)),
             );
         self.popover(Popover::Node, 340., body, ink, window, cx)
+    }
+
+    fn other_nodes(&self, ink: &Ink, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
+        let networks = networks_of(self.session.read(cx).get());
+        let Some(current) = networks.into_iter().find(|network| network.current()) else {
+            return Vec::new();
+        };
+        current
+            .other_nodes()
+            .map(|node| {
+                self.menu_row(
+                    format!("node-use/{}", node.url),
+                    format!("Use {}", node.host()),
+                    self.on_network(NetworkAction::Switch(node.url.clone())),
+                    ink,
+                )
+            })
+            .collect()
     }
 
     pub(super) fn account_menu(
@@ -266,21 +278,12 @@ impl Chrome {
                     .flex_col()
                     .child(rows)
                     .child(div().h(px(1.)).my(px(6.)).bg(ink.line))
-                    .child(
-                        div()
-                            .child(self.menu_row(
-                                "lock",
-                                "Lock",
-                                self.closing(menu, self.on_account(Account::lock)),
-                                ink,
-                            ))
-                            .child(self.menu_row(
-                                "disconnect",
-                                "Switch node…",
-                                self.overlaying(|overlays, cx| overlays.open(Overlay::Network, cx)),
-                                ink,
-                            )),
-                    ),
+                    .child(div().child(self.menu_row(
+                        "lock",
+                        "Lock",
+                        self.closing(menu, self.on_account(Account::lock)),
+                        ink,
+                    ))),
             );
         self.popover(Popover::Account, 300., body, ink, window, cx)
     }
@@ -314,55 +317,26 @@ impl Chrome {
                 ink.ink,
             )
         };
-        let rows: Vec<_> = session
-            .recent_endpoints
+        let networks = networks_of(session);
+        let rows: Vec<_> = networks
             .iter()
-            .map(|entry| {
-                let current = entry.url == session.connected_rpc;
+            .map(|network| {
+                let current = network.current();
+                let node = network.node_in_use();
                 let name = match current {
-                    true => format!("{} (current)", entry.label()),
-                    false => entry.label(),
+                    true => format!("{} (current)", network.label()),
+                    false => network.label(),
                 };
-                let network = entry.name();
-                let separately = cfg!(not(target_arch = "wasm32"))
-                    && crate::shell::apart::separable(entry, &session.chain).is_some();
-                let apart = separately.then(|| {
-                    let open = self.on_windows({
-                        let url = entry.url.clone();
-                        move |windows, cx| windows.open_apart(url.clone(), cx)
-                    });
-                    let overlays = overlays.clone();
-                    crate::a11y::keyboard(
-                        div()
-                            .id(SharedString::from(format!(
-                                "network-menu/apart/{}",
-                                entry.url
-                            )))
-                            .control(
-                                Role::Button,
-                                SharedString::from(format!("Open {network} separately")),
-                            )
-                            .cursor_pointer()
-                            .flex_shrink_0()
-                            .child(sans(500, 13.).text_color(ink.ink).child("Open separately"))
-                            .on_click(move |_, _, cx| {
-                                cx.stop_propagation();
-                                overlays.update(cx, |overlays, cx| {
-                                    overlays.close(Overlay::Network, cx)
-                                });
-                                open(cx);
-                            }),
-                        ink.ink,
-                    )
-                });
+                let picked = network.offers(Surface::Switcher, false).into_iter().next();
+                let run: Box<dyn Fn(&mut App)> = match picked {
+                    Some(action) => Box::new(self.on_network(action)),
+                    None => Box::new(|_: &mut App| {}),
+                };
                 item(
-                    SharedString::from(format!("network-menu/{}", entry.url)),
+                    SharedString::from(format!("network-menu/{}", node.url)),
                     Role::MenuItemRadio,
                     name,
-                    Box::new({
-                        let url = entry.url.clone();
-                        self.on_windows(move |windows, cx| windows.switch(url.clone(), cx))
-                    }),
+                    run,
                 )
                 .aria_toggled(current.into())
                 .flex()
@@ -379,8 +353,13 @@ impl Chrome {
                         .flex()
                         .flex_col()
                         .gap(px(2.))
-                        .child(sans(500, 15.).text_color(ink.ink).truncate().child(network))
-                        .when(entry.other_chain, |column| {
+                        .child(
+                            sans(500, 15.)
+                                .text_color(ink.ink)
+                                .truncate()
+                                .child(network.name.clone()),
+                        )
+                        .when(network.other_chain, |column| {
                             column.child(sans(400, 12.).text_color(ink.muted).child("Other chain"))
                         }),
                 )
@@ -390,34 +369,39 @@ impl Chrome {
                         .min_w_0()
                         .truncate()
                         .text_color(ink.muted)
-                        .child(entry.host().to_owned()),
+                        .child(node.host().to_owned()),
                 )
                 .child(mono(400, 12.).text_color(ink.muted).child(if current {
                     "Current"
                 } else {
                     ""
                 }))
-                .when_some(apart, |row, apart| row.child(apart))
             })
             .collect();
-        let add = item(
-            "network-menu/add".into(),
-            Role::MenuItem,
-            "Add a network".into(),
-            Box::new(self.on_windows(|windows, cx| windows.leave(cx))),
-        )
-        .child(
-            sans(500, 14.)
-                .h(px(36.))
-                .px(px(18.))
-                .flex()
-                .items_center()
-                .border(px(1.5))
-                .border_color(ink.ink)
-                .text_color(ink.ink)
-                .child("Add a network"),
-        );
-        let count = session.recent_endpoints.len();
+        let tail = SWITCHER_TAIL.map(|action| {
+            let (id, label) = match action {
+                NetworkAction::Manage => ("network-menu/manage", "Manage networks…"),
+                _ => ("network-menu/add", "Add a network…"),
+            };
+            item(
+                id.into(),
+                Role::MenuItem,
+                label.into(),
+                Box::new(self.on_network(action)),
+            )
+            .child(
+                sans(500, 14.)
+                    .h(px(36.))
+                    .px(px(18.))
+                    .flex()
+                    .items_center()
+                    .border(px(1.5))
+                    .border_color(ink.ink)
+                    .text_color(ink.ink)
+                    .child(label),
+            )
+        });
+        let count = networks.len();
         let body = div()
             .flex()
             .flex_col()
@@ -434,9 +418,10 @@ impl Chrome {
                     .flex()
                     .px(px(16.))
                     .py(px(12.))
+                    .gap(px(8.))
                     .border_t_1()
                     .border_color(ink.line)
-                    .child(add),
+                    .children(tail),
             );
         if self.alone(cx) {
             return self.alone_card("network-menu", Role::Menu, "Networks", body, ink);

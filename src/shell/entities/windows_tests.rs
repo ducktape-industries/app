@@ -3234,12 +3234,12 @@ fn a_chain_opened_apart_takes_its_switch_link_and_banner_and_the_console_stays(
         genesis: Some([3; 32]),
         ..listed_node(THERE, "apart-test")
     };
-    let chain = crate::shell::apart::chain_of(&node).expect("its chain");
+    let chain = chain_of(&node);
     let here = crate::backend::RecentEndpoint {
         genesis: Some([4; 32]),
         ..listed_node(HERE, "apart-here")
     };
-    let in_hand = crate::shell::apart::chain_of(&here).expect("the chain in hand");
+    let in_hand = chain_of(&here);
     app.session.update(cx, |session, cx| {
         let state = SessionState {
             connected: true,
@@ -3310,12 +3310,12 @@ fn a_banner_of_a_chain_opened_apart_goes_whole_to_its_copy_and_this_copy_stays_b
         genesis: Some([5; 32]),
         ..listed_node(THERE, "apart-banner")
     };
-    let chain = crate::shell::apart::chain_of(&node).expect("its chain");
+    let chain = chain_of(&node);
     let here = crate::backend::RecentEndpoint {
         genesis: Some([6; 32]),
         ..listed_node(HERE, "apart-banner-here")
     };
-    let in_hand = crate::shell::apart::chain_of(&here).expect("the chain in hand");
+    let in_hand = chain_of(&here);
     app.session.update(cx, |session, cx| {
         let state = SessionState {
             connected: true,
@@ -3480,6 +3480,10 @@ fn the_first_desk_fills_its_display(cx: &mut TestAppContext) {
     let (desk, work, full) = frame(handle, cx);
     assert_eq!(desk, work, "opened as the desk, it fills the work area");
     assert!(!full, "in place");
+}
+
+fn chain_of(node: &crate::backend::RecentEndpoint) -> String {
+    ducktape_host::session::chain_of_node(std::slice::from_ref(node), &node.url).expect("its chain")
 }
 
 #[gpui_kit::test]

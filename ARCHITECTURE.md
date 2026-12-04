@@ -106,7 +106,7 @@ the core free of every shell, OS and key crate.
 | `src/os.rs`, `src/backend/` (desktop) | the desktop's `OsServices` (`app_dirs`, the freedesktop / macOS banners, `invite`), `device_key`, `key_dir`, `passkey` through `auth_page` and `loopback`, `recovery`, `send` (`ducktape-app send`: one transaction from the terminal, signed with the device key) | same |
 | `a11y.rs` | role/name/keyboard/state helpers for shell and renderer, plus the class markers the AX door reads | window thread |
 | `ax.rs`, `ax/` | the windows' AccessKit trees, served by the AX test door: loopback HTTP over them and its CLI client, in every build but a browser's and open while Debug mode is on | `ax-door` accept thread; answers on the window thread |
-| `fonts.rs`, `tray.rs`, `tray/`, `clock.rs` | bundled faces and fallback chains; the status item (`Tray`, an entity observing the home network's `Session`, `Chain` (each block re-reads the ages, the pause and a ring's end), `Account` and `Notifications`, drawn by `tray/native.rs` as AppKit's own NSStatusItem and NSMenu, and on Linux by `tray/linux.rs` as a StatusNotifierItem (ksni, on its own thread, its picks sent back to the window thread), one line a row, clipped, the whole row on hover: you and your network, whose submenu switches networks and opens Other network…, Account…, Settings… and Lock; Needs you (a call still ringing, its row's `ring_until`, then the centre rows still `waiting`, longest first, three shown and the rest behind "N more…"; a row opens its place); Unread (the unread places newest first, a chat thread folded into its room, each named once with its count, four shown); All notifications, Open (in the Headless layout Open… for the launcher and Windows ▸, each open window, raised when picked), Do Not Disturb (`notify::pause`, told to the push server, which holds every device's notices while it lasts), Quit; a profile other than the default one names its network beside the icon); `tray/shortcut.rs`, the launcher's global shortcut (`Prefs::launcher_shortcut`, set in Settings › Appearance: ⌥Space on macOS and none on Linux until set, so Linux grabs no key and a key binder runs `ducktape-app` instead; a key grab on macOS and X11, the GlobalShortcuts portal on Wayland asked for it as its preferred trigger, bound on its own thread; held only in the Headless layout, sent through the tray's picks); wall-clock words | window thread |
+| `fonts.rs`, `tray.rs`, `tray/`, `clock.rs` | bundled faces and fallback chains; the status item (`Tray`, an entity observing the home network's `Session`, `Chain` (each block re-reads the ages, the pause and a ring's end), `Account` and `Notifications`, drawn by `tray/native.rs` as AppKit's own NSStatusItem and NSMenu, and on Linux by `tray/linux.rs` as a StatusNotifierItem (ksni, on its own thread, its picks sent back to the window thread), one line a row, clipped, the whole row on hover: you and your network, whose submenu switches networks (one row each) and opens Add a network…, Manage networks…, Account…, Settings… and Lock; Needs you (a call still ringing, its row's `ring_until`, then the centre rows still `waiting`, longest first, three shown and the rest behind "N more…"; a row opens its place); Unread (the unread places newest first, a chat thread folded into its room, each named once with its count, four shown); All notifications, Open (in the Headless layout Open… for the launcher and Windows ▸, each open window, raised when picked), Do Not Disturb (`notify::pause`, told to the push server, which holds every device's notices while it lasts), Quit; a profile other than the default one names its network beside the icon); `tray/shortcut.rs`, the launcher's global shortcut (`Prefs::launcher_shortcut`, set in Settings › Appearance: ⌥Space on macOS and none on Linux until set, so Linux grabs no key and a key binder runs `ducktape-app` instead; a key grab on macOS and X11, the GlobalShortcuts portal on Wayland asked for it as its preferred trigger, bound on its own thread; held only in the Headless layout, sent through the tray's picks); wall-clock words | window thread |
 
 Dependencies, top down (an arrow means "calls into"):
 
@@ -678,8 +678,8 @@ draws nothing.
   banner posts (`Windows::open_link`, `Windows::posted`), a later launch
   of this profile (`profile::Profile::serve`: `Windows::raise_console`,
   then `Windows::open_link` for each of its arguments), the networks
-  opened separately (`shell/apart.rs`: "Open separately" in the Networks
-  menu and Spotlight finds the copy of that chain's profile running, or
+  opened separately (`shell/apart.rs`: "Open separately" in Settings ›
+  Networks finds the copy of that chain's profile running, or
   starts this executable as `--profile <chain> --node <url>`, and watches
   it over that profile's socket, which answers `watching` and holds the
   connection until the copy quits; while it holds, `Follower` leaves the
@@ -714,15 +714,21 @@ draws nothing.
   alone, gone when its dialog closes; a dialog opened from one moves to
   its own, and one the OS closes refuses its ask), a banner or a later
   launch brings no console forward (a launch with no link opens the
-  launcher), each pop-out's header carries the bell, the node's status and
+  launcher), each pop-out's header carries the network button, the bell, the node's status and
   the account (`Chrome::header`, their menus hanging in that window), ⌘N
   opens another window of the program in front, ⌘` steps through the
   app's windows (`Windows::cycle`), the app outlives its last window
   (`QuitMode::Explicit` while headless), and
   `native::dock` keeps a Dock icon only while a window is open; adding a
-  network ("Add a network" in the Networks dialog or Settings › Networks,
-  "Other network…" in the tray or Spotlight, each `Windows::leave`) opens
-  the console on the launcher of the network it starts.
+  network ("Add a network…" in the Networks menu, Settings › Networks, the tray or
+  Spotlight, each `NetworkAction::Add` to `Windows::act`, which calls `Windows::leave`) opens
+  the console on the launcher of the network it starts. Every list of networks (the Networks
+  menu, Spotlight, the tray, Settings › Networks, Connect, the phone's drawer and Settings tab)
+  draws `ducktape_host::session::networks_of`, one row per network with its nodes, and hands
+  its pick to its shell's one handler (`Windows::act`, the phone's `Root::act`). The switchers
+  only switch, add and open the manager; the manager (Settings › Networks, the phone's Settings
+  tab) also opens a network separately, sets verification and uses or forgets each node, and
+  Connect forgets the node a row shows.
 - **Layers.** `layers::WindowRoot` (`layers/root.rs`, one thin uncached
   view per OS window) holds `Entities` (every app-wide entity and
   `Windows`) and lays the window's layers out as siblings. Before the desk

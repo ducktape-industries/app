@@ -240,6 +240,14 @@ impl Chrome {
         move |cx| windows.update(cx, |windows, cx| call(windows, cx))
     }
 
+    fn on_network(
+        &self,
+        action: ducktape_host::session::NetworkAction,
+    ) -> impl Fn(&mut App) + 'static {
+        let from = self.session.entity().clone();
+        self.on_windows(move |windows, cx| windows.act(action.clone(), &from, cx))
+    }
+
     fn closing(
         &self,
         menu: Overlay,
@@ -278,16 +286,17 @@ impl Chrome {
 
     fn menu_row(
         &self,
-        id: &'static str,
-        label: &'static str,
+        id: impl Into<SharedString>,
+        label: impl Into<SharedString>,
         run: impl Fn(&mut App) + 'static,
         ink: &Ink,
     ) -> Stateful<Div> {
         let surface = ink.surface;
+        let (id, label): (SharedString, SharedString) = (id.into(), label.into());
         crate::a11y::keyboard(
             sans(400, 14.)
                 .id(id)
-                .control(Role::MenuItem, label)
+                .control(Role::MenuItem, label.clone())
                 .h(px(36.))
                 .px(px(16.))
                 .flex()
@@ -966,6 +975,7 @@ impl Chrome {
             .flex_shrink_0()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .children(self.menu_backdrop(&bar, window, cx))
+            .child(Self::hung(self.network(&bar, true, ink, cx)))
             .child(Self::hung(self.bell(&bar, ink, window, cx)))
             .child(Self::hung(self.node(&bar, ink, window, cx)))
             .child(Self::hung(self.who(&bar, true, ink, window, cx)))

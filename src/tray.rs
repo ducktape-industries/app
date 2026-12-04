@@ -66,7 +66,8 @@ pub(crate) enum Pick {
     Open,
     Quit,
     Switch(String),
-    OtherNetwork,
+    AddNetwork,
+    ManageNetworks,
     Account,
     Settings,
     Lock,
@@ -84,7 +85,8 @@ impl Pick {
             Pick::Open => "open".into(),
             Pick::Quit => "quit".into(),
             Pick::Switch(url) => format!("switch/{url}"),
-            Pick::OtherNetwork => "other-network".into(),
+            Pick::AddNetwork => "add-network".into(),
+            Pick::ManageNetworks => "manage-networks".into(),
             Pick::Account => "account".into(),
             Pick::Settings => "settings".into(),
             Pick::Lock => "lock".into(),
@@ -101,7 +103,8 @@ impl Pick {
         match kind {
             "open" => Some(Pick::Open),
             "quit" => Some(Pick::Quit),
-            "other-network" => Some(Pick::OtherNetwork),
+            "add-network" => Some(Pick::AddNetwork),
+            "manage-networks" => Some(Pick::ManageNetworks),
             "account" => Some(Pick::Account),
             "settings" => Some(Pick::Settings),
             "lock" => Some(Pick::Lock),
@@ -235,22 +238,30 @@ impl Snapshot {
 }
 
 fn you(seen: &Seen, place: &str) -> Item {
+    use ducktape_host::session::{NetworkAction, Surface, networks_of};
     let session = seen.session;
     let label = match &seen.account.account {
         Some(Some((_, name))) => format!("{name} · {place}"),
         _ => place.to_owned(),
     };
     let mut items = vec![Item::Header("Networks".into())];
-    items.extend(session.recent_endpoints.iter().map(|entry| {
-        let here = entry.url == session.connected_rpc;
+    items.extend(networks_of(session).into_iter().map(|network| {
+        let pick = network
+            .offers(Surface::Switcher, false)
+            .into_iter()
+            .find_map(|action| match action {
+                NetworkAction::Switch(url) => Some(Pick::Switch(url)),
+                _ => None,
+            });
         Item::Row(Row {
-            label: entry.label(),
-            checked: here,
-            pick: (!here).then(|| Pick::Switch(entry.url.clone())),
+            label: network.label(),
+            checked: network.current(),
+            pick,
             ..Row::default()
         })
     }));
-    items.push(Item::Row(row("Other network…", Pick::OtherNetwork)));
+    items.push(Item::Row(row("Add a network…", Pick::AddNetwork)));
+    items.push(Item::Row(row("Manage networks…", Pick::ManageNetworks)));
     items.push(Item::Line);
     if matches!(seen.account.account, Some(Some(_))) {
         items.push(Item::Row(row("Account…", Pick::Account)));
@@ -419,12 +430,20 @@ fn do_not_disturb(paused_until: u64, now: u64) -> Item {
 }
 
 pub(crate) fn picked(pick: Pick, tray: &Entity<Tray>, windows: &Entity<Windows>, cx: &mut App) {
+    use ducktape_host::session::NetworkAction;
     let net = tray.read(cx).net.clone();
     match pick {
         Pick::Open => windows.update(cx, |windows, cx| windows.raise_console(cx)),
         Pick::Quit => windows.update(cx, |windows, cx| windows.quit(cx)),
-        Pick::Switch(url) => windows.update(cx, |windows, cx| windows.switch(url, cx)),
-        Pick::OtherNetwork => windows.update(cx, |windows, cx| windows.leave(cx)),
+        Pick::Switch(url) => windows.update(cx, |windows, cx| {
+            windows.act(NetworkAction::Switch(url), &net.session, cx)
+        }),
+        Pick::AddNetwork => windows.update(cx, |windows, cx| {
+            windows.act(NetworkAction::Add, &net.session, cx)
+        }),
+        Pick::ManageNetworks => windows.update(cx, |windows, cx| {
+            windows.act(NetworkAction::Manage, &net.session, cx)
+        }),
         Pick::Account => windows.update(cx, |windows, cx| windows.show_account(cx)),
         Pick::Settings => windows.update(cx, |windows, cx| windows.open_settings(None, cx)),
         Pick::Lock => net.account.update(cx, |account, cx| account.lock(cx)),

@@ -12,6 +12,7 @@ mod account;
 mod chain;
 mod founding;
 mod hand;
+mod networks;
 mod node;
 mod notifications;
 mod prefs;
@@ -29,6 +30,10 @@ pub use founding::{
     Progress, Step, model_name, newest,
 };
 pub use hand::Hand;
+pub use networks::{
+    KnownNetwork, NetworkAction, SWITCHER_TAIL, Surface, chain_of_node, known_networks,
+    networks_of, node_of_chain,
+};
 #[cfg(any(test, feature = "test-support"))]
 pub use node::{HeadsSource, StatusSource};
 pub use node::{Link, Session, SessionEvent, SessionState};

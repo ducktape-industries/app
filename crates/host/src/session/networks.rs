@@ -1,0 +1,338 @@
+//! The networks this device knows, one row each: the Recent list grouped by network, the node in
+//! hand marked, and what a switcher or the manager offers on each row. Every shell draws these rows
+//! and hands what is picked, as a `NetworkAction`, to its one handler.
+
+use super::SessionState;
+use crate::backend::RecentEndpoint;
+
+/// One network this device reached, with its nodes most recent first.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KnownNetwork {
+    /// The name its nodes report.
+    pub name: String,
+    /// Its founding time, which tells two chains with one name apart.
+    pub founded: u64,
+    /// Its genesis, once one of its nodes reported it.
+    pub genesis: Option<[u8; 32]>,
+    /// It shares its name with another chain this device met first.
+    pub other_chain: bool,
+    /// Its nodes, most recent first; never empty.
+    pub nodes: Vec<RecentEndpoint>,
+    /// The node of it in hand, when one is.
+    pub in_hand: Option<String>,
+    /// Whether the node in hand verifies everything, when it is this network's and answers.
+    pub verifying: Option<bool>,
+}
+
+/// What a row hands its shell's handler.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NetworkAction {
+    /// Reach this node; the network in hand is left once it answers.
+    Switch(String),
+    /// Leave for Connect, where a network is added.
+    Add,
+    /// Open the manager.
+    Manage,
+    /// Open this node's network in a copy of the app of its own.
+    Apart(String),
+    /// Take this node off the list.
+    Forget(String),
+    /// Verify everything on the node in hand, or stop.
+    Verify(bool),
+}
+
+/// Where rows are drawn: a switcher only switches, the manager does everything.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Surface {
+    /// The header menu, Spotlight, the tray, the phone's drawer.
+    Switcher,
+    /// Settings › Networks, the phone's settings.
+    Manager,
+}
+
+/// The networks `recent` names, in the order their newest node was reached. Nodes share a row
+/// when they report one name and founding time, unless both reported a genesis and the two differ.
+pub fn known_networks(recent: &[RecentEndpoint]) -> Vec<KnownNetwork> {
+    let mut networks: Vec<KnownNetwork> = Vec::new();
+    for node in recent {
+        match networks.iter_mut().find(|network| network.holds(node)) {
+            Some(network) => {
+                network.genesis = network.genesis.or(node.genesis);
+                network.other_chain |= node.other_chain;
+                network.nodes.push(node.clone());
+            }
+            None => networks.push(KnownNetwork {
+                name: node.network.clone(),
+                founded: node.founded,
+                genesis: node.genesis,
+                other_chain: node.other_chain,
+                nodes: vec![node.clone()],
+                in_hand: None,
+                verifying: None,
+            }),
+        }
+    }
+    networks
+}
+
+/// The session's networks, the node in hand and its verification marked on its row.
+pub fn networks_of(state: &SessionState) -> Vec<KnownNetwork> {
+    let mut networks = known_networks(&state.recent_endpoints);
+    for network in &mut networks {
+        let holds_the_node_in_hand = network
+            .nodes
+            .iter()
+            .any(|node| node.url == state.connected_rpc);
+        if holds_the_node_in_hand {
+            network.in_hand = Some(state.connected_rpc.clone());
+            network.verifying = state.connected.then_some(state.verify_everything);
+        }
+    }
+    networks
+}
+
+/// The node a path that wants one node of `chain` reaches: that network's most recent.
+pub fn node_of_chain(recent: &[RecentEndpoint], chain: &str) -> Option<String> {
+    known_networks(recent)
+        .into_iter()
+        .find(|network| network.chain().as_deref() == Some(chain))
+        .map(|network| network.node().to_owned())
+}
+
+/// The chain id of the network `url` is a node of, whichever of its nodes reported the genesis.
+pub fn chain_of_node(recent: &[RecentEndpoint], url: &str) -> Option<String> {
+    known_networks(recent)
+        .into_iter()
+        .find(|network| network.nodes.iter().any(|node| node.url == url))
+        .and_then(|network| network.chain())
+}
+
+impl KnownNetwork {
+    fn holds(&self, node: &RecentEndpoint) -> bool {
+        let same_name = self.name == node.network && self.founded == node.founded;
+        let genesis_differs = matches!(
+            (self.genesis, node.genesis),
+            (Some(ours), Some(theirs)) if ours != theirs
+        );
+        same_name && !genesis_differs
+    }
+
+    /// The node a path that wants one node of this network reaches: its most recent.
+    pub fn node(&self) -> &str {
+        &self.nodes[0].url
+    }
+
+    /// The node of it in hand, else its most recent.
+    pub fn node_in_use(&self) -> &RecentEndpoint {
+        self.in_hand
+            .as_ref()
+            .and_then(|url| self.nodes.iter().find(|node| &node.url == url))
+            .unwrap_or(&self.nodes[0])
+    }
+
+    /// The node in hand is one of its nodes.
+    pub fn current(&self) -> bool {
+        self.in_hand.is_some()
+    }
+
+    /// The chain id `duck://` links name it by, once its genesis is known.
+    pub fn chain(&self) -> Option<String> {
+        let genesis = self.genesis?;
+        ducklink::ChainId::of(&self.name, &genesis).map(|chain| chain.to_string())
+    }
+
+    /// How a list names it: its name, and which one it is when another chain shares the name.
+    pub fn label(&self) -> String {
+        match self.other_chain {
+            false => self.name.clone(),
+            true => format!("{} · different network", self.name),
+        }
+    }
+
+    /// What its row offers on `surface`. `separable` says the shell opens a network apart.
+    pub fn offers(&self, surface: Surface, separable: bool) -> Vec<NetworkAction> {
+        let switch = (!self.current()).then(|| NetworkAction::Switch(self.node().to_owned()));
+        let opens_apart = separable && !self.current() && self.chain().is_some();
+        match surface {
+            Surface::Switcher => switch.into_iter().collect(),
+            Surface::Manager => switch
+                .into_iter()
+                .chain(opens_apart.then(|| NetworkAction::Apart(self.node().to_owned())))
+                .chain(self.verifying.map(|on| NetworkAction::Verify(!on)))
+                .collect(),
+        }
+    }
+
+    /// What the manager offers on one of its nodes: reaching it unless it is in hand, forgetting it.
+    pub fn node_offers(&self, node: &RecentEndpoint) -> Vec<NetworkAction> {
+        let in_hand = self.in_hand.as_deref() == Some(node.url.as_str());
+        (!in_hand)
+            .then(|| NetworkAction::Switch(node.url.clone()))
+            .into_iter()
+            .chain(std::iter::once(NetworkAction::Forget(node.url.clone())))
+            .collect()
+    }
+
+    /// Its nodes other than the one in hand, which the node menu reaches.
+    pub fn other_nodes(&self) -> impl Iterator<Item = &RecentEndpoint> {
+        self.nodes
+            .iter()
+            .filter(|node| self.in_hand.as_deref() != Some(node.url.as_str()))
+    }
+}
+
+/// The actions every switcher ends its list with.
+pub const SWITCHER_TAIL: [NetworkAction; 2] = [NetworkAction::Add, NetworkAction::Manage];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn node(url: &str, network: &str, founded: u64, genesis: Option<u8>) -> RecentEndpoint {
+        RecentEndpoint {
+            url: url.into(),
+            network: network.into(),
+            founded,
+            genesis: genesis.map(|byte| [byte; 32]),
+            ..RecentEndpoint::default()
+        }
+    }
+
+    fn session(recent: Vec<RecentEndpoint>, in_hand: &str) -> SessionState {
+        SessionState {
+            connected: true,
+            connected_rpc: in_hand.into(),
+            recent_endpoints: recent,
+            ..SessionState::default()
+        }
+    }
+
+    #[test]
+    fn nodes_of_one_network_share_a_row_in_the_order_they_were_reached() {
+        let recent = [
+            node("http://b1", "beta", 2, Some(2)),
+            node("http://a1", "alpha", 1, None),
+            node("http://b2", "beta", 2, None),
+            node("http://a2", "alpha", 1, Some(1)),
+        ];
+        let networks = known_networks(&recent);
+        let rows: Vec<(&str, Vec<&str>)> = networks
+            .iter()
+            .map(|network| {
+                let urls = network.nodes.iter().map(|node| node.url.as_str()).collect();
+                (network.name.as_str(), urls)
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("beta", vec!["http://b1", "http://b2"]),
+                ("alpha", vec!["http://a1", "http://a2"]),
+            ]
+        );
+        assert_eq!(networks[1].genesis, Some([1; 32]));
+        assert_eq!(networks[0].node(), "http://b1");
+    }
+
+    #[test]
+    fn one_name_is_two_networks_when_founded_or_genesis_differ() {
+        let recent = [
+            node("http://x1", "testkit", 1, Some(1)),
+            node("http://x2", "testkit", 2, Some(1)),
+            node("http://x3", "testkit", 1, Some(3)),
+            node("http://x4", "testkit", 1, None),
+        ];
+        let networks = known_networks(&recent);
+        let nodes: Vec<usize> = networks.iter().map(|network| network.nodes.len()).collect();
+        assert_eq!(nodes, [2, 1, 1]);
+        assert_eq!(networks[0].nodes[1].url, "http://x4");
+    }
+
+    #[test]
+    fn a_switcher_switches_to_another_network_and_the_manager_offers_the_rest() {
+        let recent = vec![
+            node("http://here", "home", 1, Some(1)),
+            node("http://there", "away", 2, Some(2)),
+            node("http://here2", "home", 1, Some(1)),
+        ];
+        let networks = networks_of(&session(recent, "http://here"));
+        let (home, away) = (&networks[0], &networks[1]);
+        assert!(home.current());
+        assert_eq!(home.verifying, Some(false));
+        assert!(home.offers(Surface::Switcher, true).is_empty());
+        assert_eq!(
+            away.offers(Surface::Switcher, true),
+            [NetworkAction::Switch("http://there".into())]
+        );
+        assert_eq!(
+            away.offers(Surface::Manager, true),
+            [
+                NetworkAction::Switch("http://there".into()),
+                NetworkAction::Apart("http://there".into()),
+            ]
+        );
+        assert_eq!(
+            away.offers(Surface::Manager, false),
+            [NetworkAction::Switch("http://there".into())]
+        );
+        assert_eq!(
+            home.offers(Surface::Manager, true),
+            [NetworkAction::Verify(true)]
+        );
+        assert_eq!(
+            home.node_offers(&home.nodes[0]),
+            [NetworkAction::Forget("http://here".into())]
+        );
+        assert_eq!(
+            home.node_offers(&home.nodes[1]),
+            [
+                NetworkAction::Switch("http://here2".into()),
+                NetworkAction::Forget("http://here2".into()),
+            ]
+        );
+        let others: Vec<&str> = home.other_nodes().map(|node| node.url.as_str()).collect();
+        assert_eq!(others, ["http://here2"]);
+    }
+
+    #[test]
+    fn a_network_without_a_genesis_does_not_open_apart_and_a_node_not_answering_offers_no_verify() {
+        let recent = vec![
+            node("http://here", "home", 1, Some(1)),
+            node("http://there", "away", 2, None),
+        ];
+        let mut state = session(recent, "http://here");
+        state.connected = false;
+        let networks = networks_of(&state);
+        assert_eq!(networks[0].verifying, None);
+        assert!(networks[0].offers(Surface::Manager, true).is_empty());
+        assert_eq!(
+            networks[1].offers(Surface::Manager, true),
+            [NetworkAction::Switch("http://there".into())]
+        );
+    }
+
+    #[test]
+    fn a_chain_is_reached_at_its_networks_most_recent_node() {
+        let recent = [
+            node("http://a2", "alpha", 1, None),
+            node("http://a1", "alpha", 1, Some(1)),
+        ];
+        let chain = known_networks(&recent)[0].chain().unwrap();
+        assert_eq!(node_of_chain(&recent, &chain).as_deref(), Some("http://a2"));
+        assert_eq!(node_of_chain(&recent, "elsewhere"), None);
+    }
+
+    #[test]
+    fn a_node_without_a_genesis_has_the_chain_its_network_reported() {
+        let recent = [
+            node("http://a2", "alpha", 1, None),
+            node("http://a1", "alpha", 1, Some(1)),
+            node("http://b", "beta", 2, None),
+        ];
+        let chain = known_networks(&recent)[0].chain();
+        assert!(chain.is_some());
+        assert_eq!(chain_of_node(&recent, "http://a2"), chain);
+        assert_eq!(chain_of_node(&recent, "http://b"), None);
+        assert_eq!(chain_of_node(&recent, "http://elsewhere"), None);
+    }
+}

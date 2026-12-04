@@ -66,12 +66,14 @@ impl LauncherLayer {
             below,
             &ink,
         );
-        let rows = session.recent_endpoints.iter().map(|entry| {
+        let networks = ducktape_host::session::networks_of(session);
+        let rows = networks.iter().map(|network| {
+            let entry = network.node_in_use();
             let pick_session = self.session.entity().clone();
             let pick_target = entry.url.clone();
             let forget_session = self.session.entity().clone();
             let forget_target = entry.url.clone();
-            let name = entry.name();
+            let name = network.name.clone();
             let danger = ink.danger;
             let pick = div()
                 .id(SharedString::from(format!("recent/{}", entry.url)))
@@ -95,7 +97,7 @@ impl LauncherLayer {
                         .flex_col()
                         .gap(px(2.))
                         .child(sans(500, 15.).truncate().child(name))
-                        .when(entry.other_chain, |cell| {
+                        .when(network.other_chain, |cell| {
                             cell.child(sans(400, 12.).text_color(ink.muted).child("Other chain"))
                         }),
                 )

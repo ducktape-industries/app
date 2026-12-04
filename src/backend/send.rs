@@ -98,21 +98,14 @@ impl Bound {
 }
 
 pub(crate) fn bound(recent: &[RecentEndpoint]) -> Vec<Bound> {
-    let mut chains: Vec<Bound> = Vec::new();
-    for entry in recent {
-        let known = chains
-            .iter()
-            .any(|chain| chain.network == entry.network && chain.founded == entry.founded);
-        if known {
-            continue;
-        }
-        chains.push(Bound {
-            network: entry.network.clone(),
-            founded: entry.founded,
-            url: entry.url.clone(),
-        });
-    }
-    chains
+    ducktape_host::session::known_networks(recent)
+        .into_iter()
+        .map(|network| Bound {
+            url: network.node().to_owned(),
+            network: network.name,
+            founded: network.founded,
+        })
+        .collect()
 }
 
 #[derive(Debug, PartialEq, Eq)]

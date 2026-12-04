@@ -562,19 +562,73 @@ fn the_network_switcher_names_the_network_and_its_menu_marks_the_current_one(
             other_chain: true,
             ..Default::default()
         },
+        crate::backend::RecentEndpoint {
+            url: "http://127.0.0.1:3".into(),
+            network: "testkit".into(),
+            founded: 1,
+            other_chain: false,
+            ..Default::default()
+        },
     ];
     let (_view, mut native) = open((seed, Overlay::Network), cx);
     let nodes = native.update(draw);
     let switcher = find(&nodes, "Button", "Network: testkit");
     assert_eq!(switcher["id"], "shell:network-switcher");
     find(&nodes, "Menu", "Networks");
-    find(&nodes, "MenuItemRadio", "testkit · 127.0.0.1:1 (current)");
-    find(
-        &nodes,
-        "MenuItemRadio",
-        "testkit · 127.0.0.1:2 · different network",
+    find(&nodes, "MenuItemRadio", "testkit (current)");
+    find(&nodes, "MenuItemRadio", "testkit · different network");
+    let rows = nodes
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|node| node["role"] == "MenuItemRadio")
+        .count();
+    assert_eq!(rows, 2, "the network's second node got a row of its own");
+    find(&nodes, "MenuItem", "Add a network…");
+    find(&nodes, "MenuItem", "Manage networks…");
+}
+
+#[gpui_kit::test]
+fn settings_networks_offers_each_network_and_each_of_its_nodes(cx: &mut TestAppContext) {
+    let mut seed = Seed::boot();
+    seed.roster = Default::default();
+    seed.screen = Screen::Desk;
+    seed.session.connected = true;
+    seed.session.network = "testkit".into();
+    seed.session.connected_rpc = "http://127.0.0.1:1".into();
+    let node = |url: &str, network: &str, founded| crate::backend::RecentEndpoint {
+        url: url.into(),
+        network: network.into(),
+        founded,
+        ..Default::default()
+    };
+    seed.session.recent_endpoints = vec![
+        node("http://127.0.0.1:1", "testkit", 1),
+        node("http://127.0.0.1:2", "away", 2),
+        node("http://127.0.0.1:3", "testkit", 1),
+    ];
+    let (_view, mut native) = open((seed, Overlay::Settings(SettingsPage::Networks)), cx);
+    let nodes = native.update(draw);
+    find(&nodes, "Button", "Switch to away");
+    find(&nodes, "Button", "Use http://127.0.0.1:3");
+    for url in [
+        "http://127.0.0.1:1",
+        "http://127.0.0.1:2",
+        "http://127.0.0.1:3",
+    ] {
+        find(&nodes, "Button", &format!("Forget {url}"));
+    }
+    find(&nodes, "Button", "Add a network…");
+    let offered_again = ["Use http://127.0.0.1:1", "Switch to testkit"];
+    let in_hand_offered = nodes
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|node| offered_again.iter().any(|name| node["name"] == *name));
+    assert!(
+        !in_hand_offered,
+        "the network and node in hand are offered again"
     );
-    find(&nodes, "MenuItem", "Add a network");
 }
 
 #[gpui_kit::test]

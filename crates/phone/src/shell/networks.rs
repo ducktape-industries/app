@@ -1,12 +1,13 @@
 //! The network drawer: Home's swipe to the right pulls it in from the left
-//! edge over Home, a row for each network this phone has reached.
+//! edge over Home, a row for each network this phone has reached, then Add a
+//! network… and Manage networks…; and `Root::act`, which every network row hands its pick.
 
 use super::look::{self, Palette};
 use super::stack::Tab;
 use super::{PAGER, Page, Paging, Root, swipe};
 use ducktape_host::a11y::Control as _;
-use ducktape_host::backend::RecentEndpoint;
 use ducktape_host::motion::{self, Tween};
+use ducktape_host::session::{KnownNetwork, NetworkAction, SWITCHER_TAIL, Surface, networks_of};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, Div, Edges, FontWeight, InteractiveElement as _, IntoElement,
@@ -140,19 +141,43 @@ impl Root {
         layer.left(px(by)).right(px(-by))
     }
 
-    pub(super) fn add_network(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.shut_networks(cx);
-        self.show_switch(window, cx);
+    pub(super) fn act(
+        &mut self,
+        action: NetworkAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let session = self.shared.session.clone();
+        match action {
+            NetworkAction::Switch(node) => self.switch_network(node, cx),
+            NetworkAction::Add => self.show_switch(window, cx),
+            NetworkAction::Manage => self.go_to(Tab::Account, cx),
+            NetworkAction::Forget(node) => {
+                session.update(cx, |session, cx| session.forget(&node, cx))
+            }
+            NetworkAction::Verify(on) => {
+                session.update(cx, |session, cx| session.set_verification(on, cx))
+            }
+            NetworkAction::Apart(_) => {}
+        }
     }
 
-    fn pick_network(&mut self, url: String, current: bool, cx: &mut Context<Self>) {
-        self.shut_networks(cx);
-        if current {
-            return;
-        }
+    pub(super) fn switch_network(&mut self, node: String, cx: &mut Context<Self>) {
         self.shared
             .session
-            .update(cx, |session, cx| session.switch(url, cx));
+            .update(cx, |session, cx| session.switch(node, cx));
+    }
+
+    pub(super) fn pick_from_drawer(
+        &mut self,
+        action: Option<NetworkAction>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.shut_networks(cx);
+        if let Some(action) = action {
+            self.act(action, window, cx);
+        }
     }
 
     pub(super) fn networks(
@@ -163,17 +188,11 @@ impl Root {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let width = self.networks_width();
-        let (nodes, current) = {
-            let session = self.shared.session.read(cx).get();
-            (
-                session.recent_endpoints.clone(),
-                session.connected_rpc.clone(),
-            )
-        };
-        let rows: Vec<_> = nodes
+        let networks = networks_of(self.shared.session.read(cx).get());
+        let rows: Vec<_> = networks
             .iter()
             .enumerate()
-            .map(|(at, node)| network_row(at, node, node.url == current, palette, cx))
+            .map(|(at, network)| network_row(at, network, palette, cx))
             .collect();
         let head = div()
             .min_h(px(40.))
@@ -184,7 +203,10 @@ impl Root {
             .child(
                 look::text(look::CAPTION, FontWeight::MEDIUM, palette.muted()).child("Networks"),
             );
-        let add = add_row(palette, cx);
+        let tail: Vec<_> = SWITCHER_TAIL
+            .into_iter()
+            .map(|action| tail_row(action, palette, cx))
+            .collect();
         let panel = div()
             .id("networks")
             .control(Role::Dialog, "Networks")
@@ -212,7 +234,12 @@ impl Root {
                     .overflow_y_scroll()
                     .children(rows),
             )
-            .child(div().border_t_1().border_color(palette.border()).child(add));
+            .child(
+                div()
+                    .border_t_1()
+                    .border_color(palette.border())
+                    .children(tail),
+            );
         let scrim = div()
             .id("networks/scrim")
             .debug_selector(|| "networks/scrim".to_owned())
@@ -232,16 +259,17 @@ impl Root {
 
 fn network_row(
     at: usize,
-    node: &RecentEndpoint,
-    current: bool,
+    network: &KnownNetwork,
     palette: Palette,
     cx: &mut Context<Root>,
 ) -> AnyElement {
-    let name = match node.network.is_empty() {
+    let node = network.node_in_use();
+    let current = network.current();
+    let name = match network.name.is_empty() {
         true => node.host().to_owned(),
-        false => node.name(),
+        false => network.name.clone(),
     };
-    let caption = match node.other_chain {
+    let caption = match network.other_chain {
         true => format!("Other chain · {}", node.host()),
         false => node.host().to_owned(),
     };
@@ -249,7 +277,7 @@ fn network_row(
     let id = SharedString::from(format!("networks/{at}"));
     let selector = id.to_string();
     let (tile, label) = (format!("{selector}/mark"), format!("{selector}/label"));
-    let url = node.url.clone();
+    let picked = network.offers(Surface::Switcher, false).into_iter().next();
     let spoken = match current {
         true => format!("{name}, current"),
         false => name.clone(),
@@ -298,15 +326,23 @@ fn network_row(
                     .text_color(palette.foreground()),
             )
         })
-        .on_click(cx.listener(move |root, _, _, cx| root.pick_network(url.clone(), current, cx)))
+        .on_click(
+            cx.listener(move |root, _, window, cx| {
+                root.pick_from_drawer(picked.clone(), window, cx)
+            }),
+        )
         .into_any_element()
 }
 
-fn add_row(palette: Palette, cx: &mut Context<Root>) -> AnyElement {
+fn tail_row(action: NetworkAction, palette: Palette, cx: &mut Context<Root>) -> AnyElement {
+    let (id, label, icon) = match action {
+        NetworkAction::Manage => ("networks/manage", "Manage networks…", "icons/server.svg"),
+        _ => ("networks/add", "Add a network…", "icons/plus.svg"),
+    };
     div()
-        .id("networks/add")
-        .control(Role::Button, "Add a network")
-        .debug_selector(|| "networks/add".to_owned())
+        .id(id)
+        .control(Role::Button, label)
+        .debug_selector(move || id.to_owned())
         .h(px(look::SHEET_ROW))
         .flex()
         .items_center()
@@ -314,22 +350,24 @@ fn add_row(palette: Palette, cx: &mut Context<Root>) -> AnyElement {
         .px(px(look::GUTTER))
         .active(|style| style.opacity(look::PRESSED))
         .child(mark(
-            "networks/add/mark".to_owned(),
+            format!("{id}/mark"),
             svg()
-                .path("icons/plus.svg")
+                .path(icon)
                 .size(px(look::ICON_ROW))
                 .text_color(palette.foreground()),
             palette,
         ))
         .child(
             look::text(look::BODY, FontWeight::NORMAL, palette.foreground())
-                .debug_selector(|| "networks/add/label".to_owned())
+                .debug_selector(move || format!("{id}/label"))
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .child("Add a network"),
+                .child(label),
         )
-        .on_click(cx.listener(|root, _, window, cx| root.add_network(window, cx)))
+        .on_click(cx.listener(move |root, _, window, cx| {
+            root.pick_from_drawer(Some(action.clone()), window, cx)
+        }))
         .into_any_element()
 }
 

@@ -1673,9 +1673,7 @@ impl Root {
     fn open_link_as(&mut self, link: &str, new_seat: bool, cx: &mut Context<Self>) {
         let chain = self.shared.session.read(cx).get().chain.clone();
         if let Some((other, node)) = self.elsewhere(link, &chain, cx) {
-            self.shared
-                .session
-                .update(cx, |session, cx| session.switch(node.clone(), cx));
+            self.switch_network(node.clone(), cx);
             // no switch under way (that node is the one in hand: what the
             // registrar heard of it is stale): said as a link of a network
             // not listed is
@@ -2992,8 +2990,7 @@ mod tests {
             "account/phone",
             "account/key-storage",
             "account/share-log",
-            "account/network",
-            "account/switch",
+            "account/add-network",
             "appearance/system",
             "appearance/light",
             "appearance/dark",
@@ -3016,7 +3013,7 @@ mod tests {
         run_out(cx);
         for (row, sheet) in [
             ("account/add-device", Sheet::AddDevice),
-            ("account/switch", Sheet::Switch),
+            ("account/add-network", Sheet::Switch),
         ] {
             click(row, cx);
             assert_eq!(
@@ -5083,7 +5080,11 @@ mod tests {
         run_out(cx);
 
         open_it(cx);
-        cx.update(|window, cx| root.update(cx, |root, cx| root.add_network(window, cx)));
+        cx.update(|window, cx| {
+            root.update(cx, |root, cx| {
+                root.pick_from_drawer(Some(ducktape_host::session::NetworkAction::Add), window, cx)
+            })
+        });
         let sheet = root.read_with(cx, |root, _| root.sheet);
         assert_eq!((drawer(cx), sheet), ("shutting", Some(Sheet::Switch)));
         run_out(cx);
@@ -5171,17 +5172,17 @@ mod tests {
             run_out(cx);
         };
         pick(Tab::Account, cx);
-        let (row, bar) = (drawn("account/switch", cx), drawn("tab/account", cx));
+        let (row, bar) = (drawn("account/add-network", cx), drawn("tab/account", cx));
         let (row, bar) = (row.expect("Account drawn"), bar.expect("the bar drawn"));
         pick(Tab::Notifications, cx);
         assert_eq!(
-            drawn("account/switch", cx),
+            drawn("account/add-network", cx),
             None,
             "Account drawn under Notifications"
         );
 
         root.update(cx, |root, cx| root.drag(-width / 4., 0., cx));
-        let beside = drawn("account/switch", cx).expect("Account not drawn beside");
+        let beside = drawn("account/add-network", cx).expect("Account not drawn beside");
         let shift = f32::from(beside.left() - row.left());
         assert!(
             (shift - width * 0.75).abs() < 1.,
@@ -5222,7 +5223,9 @@ mod tests {
         // past Account, the bar's end: Account resists, and nothing comes in
         root.update(cx, |root, cx| root.drag(-width / 2., -width, cx));
         let resisted = swipe::resisted(-width / 2., width);
-        let drawn_at = drawn("account/switch", cx).expect("Account drawn").left();
+        let drawn_at = drawn("account/add-network", cx)
+            .expect("Account drawn")
+            .left();
         let moved = f32::from(drawn_at - row.left());
         assert!(
             (moved - resisted).abs() < 1.,

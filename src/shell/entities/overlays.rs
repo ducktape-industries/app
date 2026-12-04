@@ -78,13 +78,11 @@ pub(crate) struct Hosted {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Spot {
     Open(&'static str),
-    Switch(String),
-    Apart(String),
+    Network(ducktape_host::session::NetworkAction),
     Settings,
     CreateAccount,
     Lock,
     Appearance(crate::backend::Appearance),
-    OtherNetwork,
     Help,
     FillWindow,
     HoldWindow,
@@ -95,13 +93,24 @@ pub(crate) enum Spot {
     Link(String),
 }
 
+fn network_key(action: &ducktape_host::session::NetworkAction) -> String {
+    use ducktape_host::session::NetworkAction;
+    match action {
+        NetworkAction::Switch(url) => format!("network/{url}"),
+        NetworkAction::Add => "add-network".into(),
+        NetworkAction::Manage => "manage-networks".into(),
+        NetworkAction::Apart(url) => format!("apart/{url}"),
+        NetworkAction::Forget(url) => format!("forget/{url}"),
+        NetworkAction::Verify(on) => format!("verify/{on}"),
+    }
+}
+
 impl Spot {
     pub(crate) fn key(&self) -> String {
         use crate::backend::Appearance;
         match self {
             Spot::Open(program) | Spot::Another(program) => format!("program/{program}"),
-            Spot::Switch(url) => format!("network/{url}"),
-            Spot::Apart(url) => format!("apart/{url}"),
+            Spot::Network(action) => network_key(action),
             Spot::Link(link) => link.clone(),
             Spot::Settings => "settings".into(),
             Spot::CreateAccount => "create-account".into(),
@@ -109,7 +118,6 @@ impl Spot {
             Spot::Appearance(Appearance::Light) => "appearance/light".into(),
             Spot::Appearance(Appearance::Dark) => "appearance/dark".into(),
             Spot::Appearance(Appearance::System) => "appearance/system".into(),
-            Spot::OtherNetwork => "add-network".into(),
             Spot::Help => "help".into(),
             Spot::FillWindow => "fill-window".into(),
             Spot::HoldWindow => "move-window".into(),

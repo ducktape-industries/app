@@ -387,13 +387,11 @@ pub(super) fn run(
         Some(Spot::Settings) => app
             .windows
             .update(cx, |windows, cx| windows.open_settings(None, cx)),
-        Some(Spot::Switch(url)) => app
-            .windows
-            .update(cx, |windows, cx| windows.switch(url, cx)),
-        Some(Spot::Apart(url)) => app
-            .windows
-            .update(cx, |windows, cx| windows.open_apart(url, cx)),
-        Some(Spot::OtherNetwork) => app.windows.update(cx, |windows, cx| windows.leave(cx)),
+        Some(Spot::Network(action)) => {
+            let from = app.session.clone();
+            app.windows
+                .update(cx, |windows, cx| windows.act(action, &from, cx))
+        }
         Some(Spot::CreateAccount) => app
             .account
             .update(cx, |account, cx| account.create_account(cx)),

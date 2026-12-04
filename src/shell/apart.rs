@@ -3,7 +3,6 @@
 //! links, notices and switches go to that copy, and the copies it lists start again with this one.
 #![cfg_attr(target_arch = "wasm32", allow(dead_code))]
 
-use crate::backend::RecentEndpoint;
 use ducktape_host::kept::Keeper;
 use futures::StreamExt as _;
 use futures::channel::mpsc::UnboundedReceiver;
@@ -191,15 +190,6 @@ impl Apart {
     }
 }
 
-pub(crate) fn separable(entry: &RecentEndpoint, in_hand: &str) -> Option<String> {
-    chain_of(entry).filter(|chain| chain != in_hand)
-}
-
-pub(crate) fn chain_of(entry: &RecentEndpoint) -> Option<String> {
-    let genesis = entry.genesis?;
-    ducklink::ChainId::of(&entry.network, &genesis).map(|chain| chain.to_string())
-}
-
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn by_processes(cx: &mut gpui_kit::App) -> gpui_kit::Entity<Apart> {
     use gpui_kit::AppContext as _;
@@ -299,24 +289,6 @@ pub(crate) mod tests {
             again.read_with(cx, |apart, _| !apart.watches("one")),
             "a copy reached is not watched until it answers"
         );
-    }
-
-    #[test]
-    fn only_a_known_chain_other_than_the_one_in_hand_opens_separately() {
-        let entry = |url: &str, genesis| RecentEndpoint {
-            url: url.into(),
-            network: "net".into(),
-            genesis,
-            ..Default::default()
-        };
-        let in_hand = chain_of(&entry("http://a", Some([1; 32]))).expect("its chain");
-        assert_eq!(
-            separable(&entry("http://b", Some([1; 32])), &in_hand),
-            None,
-            "the chain in hand through another of its nodes"
-        );
-        assert!(separable(&entry("http://c", Some([2; 32])), &in_hand).is_some());
-        assert_eq!(separable(&entry("http://d", None), &in_hand), None);
     }
 
     #[gpui_kit::test]

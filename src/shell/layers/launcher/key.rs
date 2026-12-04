@@ -155,7 +155,7 @@ impl LauncherLayer {
                 footer: Footer {
                     back: Some((
                         "disconnect",
-                        "Other networks",
+                        "Networks",
                         Box::new(self.on_session(Session::disconnect)),
                     )),
                     links: vec![browse],

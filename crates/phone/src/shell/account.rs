@@ -5,11 +5,12 @@
 //! keys, My agents, Policies and invites (the programs role's view, opened at
 //! each route), every view of the group Settings, Add a device (while this
 //! phone holds an account); This phone (the device, its key, where the key is
-//! kept); Network (the one in hand, Switch network…, This node: the
+//! kept); Networks (every network this phone reached, one row each with its other
+//! nodes: switch, verify, use or forget a node; Add a network…; This node: the
 //! validators role's view at `here`);
 //! Appearance (System, Light or Dark, the look and its tune, where web links
 //! open, and debug mode's switch); Memory (View memory, the most one view
-//! may hold); the app's version at the foot. Add a device and Switch network
+//! may hold); the app's version at the foot. Add a device and Add a network…
 //! open as sheets over it (`Sheet::AddDevice`, `Sheet::Switch`). The Expo
 //! dev build's Relay section is not here: a phone build is never one.
 //!
@@ -24,7 +25,9 @@ use super::{Root, about, home, join};
 use ducktape_host::a11y::Control as _;
 use ducktape_host::backend::{Appearance, WebLinks};
 use ducktape_host::contract::{KeyLevel, KeyStorage};
-use ducktape_host::session::{Shared, view_bytes_typed, view_mib};
+use ducktape_host::session::{
+    NetworkAction, SessionState, Shared, Surface, networks_of, view_bytes_typed, view_mib,
+};
 use ducktape_host::text_input::TextInput;
 use gpui_kit::base::input::InputMode;
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -315,64 +318,20 @@ pub fn tab(
     .control(Role::Button, "Share the app's log")
     .active(|style| style.opacity(look::PRESSED))
     .on_click(cx.listener(|root, _, _, cx| root.share_log(cx)));
-    let network = match session.connected_rpc.is_empty() {
-        true => row(
-            "account/network",
-            "icons/server.svg",
-            "Not connected",
-            None,
-            palette,
-        ),
-        false => {
-            let host = join::host_of(&session.connected_rpc);
-            let founded = shared.chain.read(cx).node.as_ref().map(|node| node.time);
-            let said = match founded {
-                Some(founded) => format!("{host} · founded {}", day(founded)),
-                None => host.to_owned(),
-            };
-            row(
-                "account/network",
-                "icons/server.svg",
-                session.network.clone(),
-                Some(caption(said, palette).font_family(ducktape_host::fonts::FAMILY_MONO)),
-                palette,
-            )
-        }
-    };
-    let switch = row(
-        "account/switch",
-        "icons/refresh-cw.svg",
-        "Switch network…",
+    let founded = shared.chain.read(cx).node.as_ref().map(|node| node.time);
+    let networks = managed_networks(&session, founded, palette, cx);
+    let add_network = row(
+        "account/add-network",
+        "icons/plus.svg",
+        "Add a network…",
         Some(caption(
             "Keeps this phone's key; join the other network by code.",
             palette,
         )),
         palette,
     );
-    let switch = opens(switch, "Switch network…")
-        .on_click(cx.listener(|root, _, window, cx| root.show_switch(window, cx)));
-    let verified = session.verify_everything;
-    let verification = session.connected.then(|| {
-        row(
-            "account/verification",
-            "icons/server.svg",
-            "Verify everything",
-            Some(caption(
-                "On: download and check full programs. Off: trust this node and load views only.",
-                palette,
-            )),
-            palette,
-        )
-        .control(Role::Switch, "Verify everything")
-        .aria_toggled(verified.into())
-        .active(|style| style.opacity(look::PRESSED))
-        .child(toggle(verified, palette))
-        .on_click(cx.listener(move |root, _, _, cx| {
-            root.shared
-                .session
-                .update(cx, |session, cx| session.set_verification(!verified, cx));
-        }))
-    });
+    let add_network = opens(add_network, "Add a network…")
+        .on_click(cx.listener(|root, _, window, cx| root.act(NetworkAction::Add, window, cx)));
     let on = shared.prefs.read(cx).get().debug;
     let debug = row(
         "account/debug",
@@ -424,10 +383,9 @@ pub fn tab(
                 .child(phone)
                 .child(storage)
                 .child(share_log)
-                .child(about::section("Network", None, palette))
-                .child(network)
-                .children(verification)
-                .child(switch)
+                .child(about::section("Networks", None, palette))
+                .children(networks)
+                .child(add_network)
                 .children(this_node)
                 .child(about::section("Appearance", None, palette))
                 .child(appearance(shared, palette, cx))
@@ -769,6 +727,117 @@ pub(super) fn row(
             ),
         )
         .child(words)
+}
+
+fn managed_networks(
+    session: &SessionState,
+    founded: Option<u64>,
+    palette: Palette,
+    cx: &mut Context<Root>,
+) -> Vec<Stateful<Div>> {
+    let mut rows = Vec::new();
+    for (at, network) in networks_of(session).into_iter().enumerate() {
+        let node = network.node_in_use().clone();
+        let said = match (network.current(), founded) {
+            (true, Some(founded)) => format!("{} · founded {}", node.host(), day(founded)),
+            _ => node.host().to_owned(),
+        };
+        let id = ducktape_host::runtime::intern(&format!("account/network/{at}"));
+        let mut head = row(
+            id,
+            "icons/server.svg",
+            network.label(),
+            Some(caption(said, palette).font_family(ducktape_host::fonts::FAMILY_MONO)),
+            palette,
+        );
+        if network.current() {
+            head = head.child(badge("Current", palette));
+        }
+        let mut verification = None;
+        for action in network.offers(Surface::Manager, false) {
+            match action {
+                NetworkAction::Verify(to) => {
+                    verification = Some(verify_row(to, palette, cx));
+                }
+                action => {
+                    head = head
+                        .control(Role::Button, SharedString::from(network.label()))
+                        .active(|style| style.opacity(look::PRESSED))
+                        .on_click(cx.listener(move |root, _, window, cx| {
+                            root.act(action.clone(), window, cx)
+                        }));
+                }
+            }
+        }
+        rows.push(head);
+        rows.extend(verification);
+        for node in &network.nodes {
+            let id = ducktape_host::runtime::intern(&format!("account/node/{}", node.url));
+            let mut line = row(
+                id,
+                "icons/server.svg",
+                node.host().to_owned(),
+                None,
+                palette,
+            );
+            if network.in_hand.as_deref() == Some(node.url.as_str()) {
+                line = line.child(badge("In use", palette));
+            }
+            for action in network.node_offers(node) {
+                match action {
+                    NetworkAction::Forget(url) => line = line.child(forget(&url, palette, cx)),
+                    action => {
+                        line = line
+                            .control(
+                                Role::Button,
+                                SharedString::from(format!("Use {}", node.host())),
+                            )
+                            .active(|style| style.opacity(look::PRESSED))
+                            .on_click(cx.listener(move |root, _, window, cx| {
+                                root.act(action.clone(), window, cx)
+                            }));
+                    }
+                }
+            }
+            rows.push(line);
+        }
+    }
+    rows
+}
+
+fn verify_row(to: bool, palette: Palette, cx: &mut Context<Root>) -> Stateful<Div> {
+    row(
+        "account/verification",
+        "icons/server.svg",
+        "Verify everything",
+        Some(caption(
+            "On: download and check full programs. Off: trust this node and load views only.",
+            palette,
+        )),
+        palette,
+    )
+    .control(Role::Switch, "Verify everything")
+    .aria_toggled((!to).into())
+    .active(|style| style.opacity(look::PRESSED))
+    .child(toggle(!to, palette))
+    .on_click(
+        cx.listener(move |root, _, window, cx| root.act(NetworkAction::Verify(to), window, cx)),
+    )
+}
+
+fn forget(url: &str, palette: Palette, cx: &mut Context<Root>) -> Stateful<Div> {
+    let id = ducktape_host::runtime::intern(&format!("account/forget/{url}"));
+    let action = NetworkAction::Forget(url.to_owned());
+    look::text(look::CAPTION, FontWeight::MEDIUM, palette.muted())
+        .id(id)
+        .debug_selector(move || id.to_owned())
+        .control(Role::Button, SharedString::from(format!("Forget {url}")))
+        .flex_none()
+        .child("Forget")
+        .on_click(cx.listener(move |root, _, window, cx| {
+            cx.stop_propagation();
+            root.act(action.clone(), window, cx)
+        }))
 }
 
 fn caption(text: impl Into<SharedString>, palette: Palette) -> Div {

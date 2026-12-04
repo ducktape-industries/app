@@ -507,7 +507,9 @@ impl Join {
                     ),
             );
         }
-        for (at, node) in session.recent_endpoints.iter().enumerate() {
+        let networks = ducktape_host::session::networks_of(&session);
+        for (at, network) in networks.iter().enumerate() {
+            let node = network.node_in_use();
             body = body.child(self.recent(at, node, &session.connected_rpc, palette, cx));
         }
         div()

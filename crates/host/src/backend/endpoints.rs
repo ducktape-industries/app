@@ -1,6 +1,5 @@
-//! The eight node addresses this device connected to most recently, kept
-//! in prefs.json with the network each reported. What an address is:
-//! `noded_client::endpoint`.
+//! The node addresses this device connected to, most recent first, kept in prefs.json with the
+//! network each reported until one is forgotten. What an address is: `noded_client::endpoint`.
 
 use noded_client::endpoint::host_of;
 
@@ -85,7 +84,6 @@ fn note(recent: &mut Vec<RecentEndpoint>, mut entry: RecentEndpoint) {
     });
     recent.retain(|known| known.url != entry.url);
     recent.insert(0, entry);
-    recent.truncate(8);
 }
 
 pub fn note_signed_in(url: &str, signed_in: bool) {
@@ -174,6 +172,23 @@ mod tests {
             ["http://a", "http://b"]
         );
         assert_eq!(recent[0].network, "renamed");
+    }
+
+    #[test]
+    fn every_node_reached_stays_listed_until_forgotten() {
+        let mut recent = Vec::new();
+        for at in 0..12 {
+            note(
+                &mut recent,
+                RecentEndpoint {
+                    url: format!("http://node{at}"),
+                    network: "testkit".into(),
+                    ..RecentEndpoint::default()
+                },
+            );
+        }
+        assert_eq!(recent.len(), 12);
+        assert_eq!(recent[11].url, "http://node0");
     }
 
     #[test]

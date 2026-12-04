@@ -44,9 +44,13 @@ impl OverlayLayer {
                 _ => None,
             })
             .filter(|_| headless);
-        let switches = rows
-            .get(pick)
-            .is_some_and(|row| row.held || matches!(row.spot, Spot::Switch(_)));
+        let switches = rows.get(pick).is_some_and(|row| {
+            let switches_network = matches!(
+                row.spot,
+                Spot::Network(ducktape_host::session::NetworkAction::Switch(_))
+            );
+            row.held || switches_network
+        });
         let mut verbs = vec![(if switches { "Switch" } else { "Open" }, vec!["↵"])];
         if another.is_some() {
             verbs.push(("New window", vec![SECONDARY, "↵"]));
@@ -370,12 +374,12 @@ fn lead(spot: &Spot) -> IconName {
     use crate::backend::Appearance;
     match spot {
         Spot::Open(_) | Spot::Another(_) => IconName::WindowRestore,
-        Spot::Switch(_) => IconName::Globe,
-        Spot::Apart(_) => IconName::SquareArrowOutUpRight,
+        Spot::Network(ducktape_host::session::NetworkAction::Add) => IconName::Plus,
+        Spot::Network(ducktape_host::session::NetworkAction::Manage) => IconName::Settings,
+        Spot::Network(_) => IconName::Globe,
         Spot::Link(_) => IconName::FileText,
         Spot::Settings => IconName::Settings,
         Spot::Notifications => IconName::Bell,
-        Spot::OtherNetwork => IconName::Plus,
         Spot::FillWindow | Spot::HoldWindow | Spot::KeepOnTop => IconName::PanelLeft,
         Spot::Help => IconName::Info,
         Spot::Account | Spot::CreateAccount => IconName::User,

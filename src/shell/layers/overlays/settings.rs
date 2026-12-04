@@ -1320,6 +1320,7 @@ impl OverlayLayer {
 
     fn networks_page(&self, ink: &Ink, cx: &gpui_kit::App) -> Vec<gpui_kit::Div> {
         use crate::shell::entities::{Origin, Phase};
+        use ducktape_host::session::{NetworkAction, Surface, networks_of};
         use gpui_kit::*;
         let ink = *ink;
         let teardown = self.teardown.read(cx).get();
@@ -1331,24 +1332,72 @@ impl OverlayLayer {
         let can_end = ducktape_host::contract::os().computer().is_some();
         let (muted, danger) = (ink.muted, ink.danger);
         let session = self.session.read(cx).get();
-        let rows =
-            session.recent_endpoints.iter().map(|entry| {
-                let entity = self.session.entity().clone();
-                let url = entry.url.clone();
-                let current = entry.url == session.connected_rpc;
-                let name = entry.name();
-                let end = (current && can_end).then(|| {
+        let windows = self.app.windows.clone();
+        let from = self.session.entity().clone();
+        let act = move |action: NetworkAction| {
+            let (windows, from) = (windows.clone(), from.clone());
+            move |cx: &mut App| {
+                windows.update(cx, |windows, cx| windows.act(action.clone(), &from, cx))
+            }
+        };
+        let text_button = move |id: String,
+                                name: String,
+                                label: &'static str,
+                                hover: Hsla,
+                                run: Box<dyn Fn(&mut App)>| {
+            crate::a11y::keyboard(
+                sans(400, 14.)
+                    .id(SharedString::from(id))
+                    .control(Role::Button, SharedString::from(name))
+                    .underline()
+                    .cursor_pointer()
+                    .text_color(muted)
+                    .hover(move |style| style.text_color(hover))
+                    .on_click(move |_, _, cx| run(cx))
+                    .child(label),
+                ink.ink,
+            )
+        };
+        let separable = cfg!(not(target_arch = "wasm32"));
+        let networks = networks_of(session);
+        let blocks: Vec<Div> = networks
+            .iter()
+            .map(|network| {
+                let offers = network.offers(Surface::Manager, separable);
+                let mark = match (network.current(), network.other_chain) {
+                    (true, _) => "Current",
+                    (false, true) => "Other chain",
+                    (false, false) => "",
+                };
+                let buttons = offers.iter().filter_map(|action| match action {
+                    NetworkAction::Switch(url) => Some(text_button(
+                        format!("settings/switch/{url}"),
+                        format!("Switch to {}", network.name),
+                        "Switch",
+                        ink.ink,
+                        Box::new(act(action.clone())),
+                    )),
+                    NetworkAction::Apart(url) => Some(text_button(
+                        format!("settings/apart/{url}"),
+                        format!("Open {} separately", network.name),
+                        "Open separately",
+                        ink.ink,
+                        Box::new(act(action.clone())),
+                    )),
+                    _ => None,
+                });
+                let end = network.in_hand.clone().filter(|_| can_end).map(|url| {
                     let teardown = self.teardown.entity().clone();
                     let chain = ducktape_teardown::Chain {
-                        name: entry.network.clone(),
-                        founded: entry.founded,
+                        name: network.name.clone(),
+                        founded: network.founded,
                     };
                     crate::a11y::keyboard(
                         sans(400, 14.)
                             .id(SharedString::from(format!("settings/end/{url}")))
                             .control(
                                 Role::Button,
-                                SharedString::from(format!("End {}", entry.network)),
+                                SharedString::from(format!("End {}", network.name)),
                             )
                             .underline()
                             .cursor_pointer()
@@ -1363,74 +1412,93 @@ impl OverlayLayer {
                         ink.ink,
                     )
                 });
-                div()
+                let head = div()
                     .flex()
                     .items_baseline()
                     .gap(px(12.))
-                    .py(px(12.))
-                    .border_b_1()
-                    .border_color(ink.line)
-                    .child(sans(500, 15.).w(px(110.)).truncate().child(name))
                     .child(
-                        mono(400, 13.)
-                            .text_color(muted)
+                        sans(500, 15.)
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .child(entry.host().to_owned()),
+                            .child(network.name.clone()),
                     )
-                    .child(mono(400, 12.).text_color(muted).child(
-                        match (current, entry.other_chain) {
-                            (true, _) => "Current",
-                            (false, true) => "Other chain",
-                            (false, false) => "",
-                        },
-                    ))
-                    .children(end)
-                    .child(crate::a11y::keyboard(
-                        sans(400, 14.)
-                            .id(SharedString::from(format!("settings/forget/{url}")))
-                            .control(Role::Button, SharedString::from(format!("Forget {url}")))
-                            .underline()
-                            .cursor_pointer()
-                            .text_color(muted)
-                            .hover(move |style| style.text_color(danger))
-                            .on_click(move |_, _, cx| {
-                                entity.update(cx, |session, cx| session.forget(&url, cx))
-                            })
-                            .child("Forget"),
-                        ink.ink,
-                    ))
-            });
-        let verification = session.connected.then(|| {
-            let entity = self.session.entity().clone();
-            let on = session.verify_everything;
-            setting(
-                "Verify everything",
-                "For this network and node. On: download and check full programs. Off: trust this node and load views only.",
-                self.switch("settings/verification", "Verify everything", on, Rc::new(move |cx| {
-                    entity.update(cx, |session, cx| session.set_verification(!on, cx));
-                }), &ink),
-                &ink,
-            )
-        });
-        let windows = self.app.windows.clone();
+                    .child(mono(400, 12.).text_color(muted).child(mark))
+                    .children(buttons)
+                    .children(end);
+                let verification = offers
+                    .iter()
+                    .find_map(|action| match action {
+                        NetworkAction::Verify(to) => Some(*to),
+                        _ => None,
+                    })
+                    .map(|to| {
+                        setting(
+                            "Verify everything",
+                            "For this network and node. On: download and check full programs. Off: trust this node and load views only.",
+                            self.switch("settings/verification", "Verify everything", !to, Rc::new(act(NetworkAction::Verify(to))), &ink),
+                            &ink,
+                        )
+                    });
+                let nodes = network.nodes.iter().map(|node| {
+                    let in_hand = network.in_hand.as_deref() == Some(node.url.as_str());
+                    let actions = network.node_offers(node).into_iter().map(|action| {
+                        let (id, name, label, hover) = match &action {
+                            NetworkAction::Switch(url) => {
+                                (format!("settings/use/{url}"), format!("Use {url}"), "Use", ink.ink)
+                            }
+                            _ => (
+                                format!("settings/forget/{}", node.url),
+                                format!("Forget {}", node.url),
+                                "Forget",
+                                danger,
+                            ),
+                        };
+                        text_button(id, name, label, hover, Box::new(act(action)))
+                    });
+                    div()
+                        .flex()
+                        .items_baseline()
+                        .gap(px(12.))
+                        .pl(px(16.))
+                        .child(
+                            mono(400, 13.)
+                                .text_color(muted)
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .child(node.host().to_owned()),
+                        )
+                        .child(mono(400, 12.).text_color(muted).child(if in_hand { "In use" } else { "" }))
+                        .children(actions)
+                });
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .py(px(12.))
+                    .border_b_1()
+                    .border_color(ink.line)
+                    .child(head)
+                    .children(verification)
+                    .children(nodes)
+            })
+            .collect();
         let add = div().pt(px(16.)).child(ink::button(
             "settings/add-network",
-            "Add a network",
+            "Add a network…",
             ink::Kind::Secondary,
-            move |cx: &mut App| windows.update(cx, |windows, cx| windows.leave(cx)),
+            act(NetworkAction::Add),
             false,
             &ink,
         ));
         [
             heading("Networks", &ink),
-            ink::note("networks-intro", "Nodes this device reached. Forgetting one takes it off the list; its key stays on this device.", muted)
+            ink::note("networks-intro", "Networks this device reached, each with the nodes it reached them at. Forgetting a node takes it off the list; its key stays on this device.", muted)
                 .pb(px(12.)),
         ]
         .into_iter()
-        .chain(verification)
-        .chain(rows)
+        .chain(blocks)
         .chain(std::iter::once(add))
         .collect()
     }

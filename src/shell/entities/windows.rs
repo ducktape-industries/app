@@ -546,11 +546,8 @@ impl Windows {
         };
         let separable = {
             let state = self.home.session.read(cx).get();
-            state
-                .recent_endpoints
-                .iter()
-                .find(|entry| entry.url == node)
-                .and_then(|entry| crate::shell::apart::separable(entry, &state.chain))
+            ducktape_host::session::chain_of_node(&state.recent_endpoints, &node)
+                .filter(|chain| chain != &state.chain)
         };
         let Some(chain) = separable else {
             return self.notice(
@@ -568,14 +565,8 @@ impl Windows {
     }
 
     fn chain_of_node(&self, node: &str, cx: &App) -> Option<String> {
-        self.home
-            .session
-            .read(cx)
-            .get()
-            .recent_endpoints
-            .iter()
-            .find(|entry| entry.url == node)
-            .and_then(crate::shell::apart::chain_of)
+        let state = self.home.session.read(cx).get();
+        ducktape_host::session::chain_of_node(&state.recent_endpoints, node)
     }
 
     pub(crate) fn entities(&self, net: &Net, cx: &Context<Self>) -> Entities {
@@ -2186,13 +2177,11 @@ impl Windows {
     }
 
     fn visit_as_guest(&mut self, link: &str, there: &str, cx: &mut Context<Self>) -> bool {
-        let known = ducktape_host::backend::recent_endpoints()
-            .into_iter()
-            .find_map(|entry| {
-                let genesis = entry.genesis?;
-                let chain = ducklink::ChainId::of(&entry.network, &genesis)?;
-                (chain.to_string() == there).then_some((entry.url, genesis))
-            });
+        let known =
+            ducktape_host::session::known_networks(&ducktape_host::backend::recent_endpoints())
+                .into_iter()
+                .find(|network| network.chain().as_deref() == Some(there))
+                .and_then(|network| Some((network.node().to_owned(), network.genesis?)));
         let account = self.home.account.read(cx).get().account.clone().flatten();
         let home = self.home.network.reached_client();
         let seen = (known.is_some(), account.is_some(), home.is_some());
@@ -2683,6 +2672,25 @@ impl Windows {
         self.drop_unshown(cx);
         net.session
             .update(cx, |session, cx| connect(session, node, cx));
+    }
+
+    pub(crate) fn act(
+        &mut self,
+        action: ducktape_host::session::NetworkAction,
+        from: &Entity<Session>,
+        cx: &mut Context<Self>,
+    ) {
+        use ducktape_host::session::NetworkAction;
+        match action {
+            NetworkAction::Switch(node) => self.switch(node, cx),
+            NetworkAction::Add => self.leave(cx),
+            NetworkAction::Manage => self.open_settings(Some(SettingsPage::Networks), cx),
+            NetworkAction::Apart(node) => self.open_apart(node, cx),
+            NetworkAction::Forget(node) => from.update(cx, |session, cx| session.forget(&node, cx)),
+            NetworkAction::Verify(on) => {
+                from.update(cx, |session, cx| session.set_verification(on, cx))
+            }
+        }
     }
 
     pub(crate) fn leave(&mut self, cx: &mut Context<Self>) {

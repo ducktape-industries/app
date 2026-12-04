@@ -517,7 +517,7 @@ fn settings_networks_add_a_network_leaves_for_the_launcher(cx: &mut TestAppConte
         draw(window, cx);
         crate::shell::layers::tests::natives("shell", window, cx)
     });
-    let add = find(&nodes, "Button", "Add a network");
+    let add = find(&nodes, "Button", "Add a network…");
     let at = |n: usize| add["bounds"][n].as_f64().unwrap() as f32;
     native.simulate_click(
         gpui_kit::point(px((at(0) + at(2)) / 2.), px((at(1) + at(3)) / 2.)),

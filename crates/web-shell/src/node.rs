@@ -39,11 +39,7 @@ pub fn reached_before(links: &[String], recent: &[RecentEndpoint]) -> Option<Str
         return recent.first().map(|entry| entry.url.clone());
     };
     let chain = ducklink::Link::parse(link).ok()?.chain;
-    recent.iter().find_map(|entry| {
-        let genesis = entry.genesis?;
-        let reached = ducklink::ChainId::of(&entry.network, &genesis)?;
-        (reached == chain).then(|| entry.url.clone())
-    })
+    ducktape_host::session::node_of_chain(recent, &chain.to_string())
 }
 
 pub fn trust(config: Option<&serde_json::Value>) {
