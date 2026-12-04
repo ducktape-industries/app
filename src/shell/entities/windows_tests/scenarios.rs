@@ -287,9 +287,12 @@ impl Host<'_> {
                     .opened
                     .as_mut()
                     .expect("the slot subscribed to its openings");
-                let opened = opened.try_recv().unwrap_or_else(|_| {
-                    panic!("{name}: the slot heard no opening where the scenario says {item}")
-                });
+                let windows = &self.windows;
+                let opened = std::iter::from_fn(|| opened.try_recv().ok())
+                    .find(|opened| windows.iter().any(|(_, key)| number(*key) == opened.window))
+                    .unwrap_or_else(|| {
+                        panic!("{name}: the slot heard no opening where the scenario says {item}")
+                    });
                 methods::encode(&opened)
             }
             Feed::State => {

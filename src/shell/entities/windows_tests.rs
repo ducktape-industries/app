@@ -2967,6 +2967,7 @@ fn a_title_sent_before_its_showing_in_one_turn_names_the_new_item_not_the_old(
         });
         cx.run_until_parked();
         std::iter::from_fn(|| heard.try_recv().ok())
+            .filter(|opened| u64::from(opened.window) == key.0)
             .map(|opened| (opened.item, opened.title, opened.retitled))
             .collect::<Vec<_>>()
     };
