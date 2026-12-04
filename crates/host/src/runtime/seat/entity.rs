@@ -1063,10 +1063,7 @@ impl Seat {
             .detach();
             return;
         }
-        // a replacement the loader prepared runs on this thread once the
-        // view owes nothing (its handover would refuse): a task the seat
-        // does not own, so letting the seat go mid-swap stops nothing
-        let swap_now = swap.as_ref().is_some_and(|parked| parked.ready(view));
+        let swap_now = swap.is_some() && !view.heard_input_since_its_tick();
         if swap_now {
             drop(locked);
             cx.spawn(async move |_, cx| {
@@ -1148,17 +1145,12 @@ impl Seat {
         }
     }
 
-    /// After a turn: a swap parked while the view owed work runs once it
-    /// owes none (the turn that settled the view asks for one more, which
-    /// starts it); else a kept replay due a new snapshot takes it
-    /// (`keep_in`), in a task the seat does not own.
     fn after_turn(&self, cx: &mut Context<Self>) {
         let (swap, keep) = {
             let locked = lock(&self.mounted);
             match &locked.slot {
                 Slot::Ready(view) if !locked.owned => {
-                    let swap_ready =
-                        (locked.swap.as_ref()).is_some_and(|parked| parked.ready(view));
+                    let swap_ready = locked.swap.is_some() && !view.heard_input_since_its_tick();
                     (
                         swap_ready && !view.ticking(),
                         locked.swap.is_none() && view.keep_due(),

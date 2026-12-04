@@ -77,8 +77,8 @@ pub use seat::{Backgrounded, Framed, MOST_NESTED, Opener, Placed, Seat, serve_st
 pub(crate) use owners::owners as memory_owners;
 use roster::{Connection, code_digest, connection, networks, rail_moved};
 use seat::{
-    Handover, Load, LoadTiming, Loaded, Mounted, Registry, Slot, Unloaded, ViewCode, log_source,
-    registry, view_override,
+    Load, LoadTiming, Loaded, Mounted, Registry, Slot, Unloaded, ViewCode, log_source, registry,
+    view_override,
 };
 pub use view::{Holding, Touched};
 use view::{Redraw, View};
@@ -917,7 +917,7 @@ pub fn declare_for_test(program: &str, capabilities: &[Capability]) {
 pub fn outdated_for_test(program: &str, instance: u64, reason: &str) {
     let registry = registry().lock().unwrap();
     let mut locked = registry[&(program, instance)].lock().unwrap();
-    locked.outdated = Some(seat::Outdated::Failed(Failure::Refused(reason.into())));
+    locked.outdated = Some(Failure::Refused(reason.into()));
     locked.wake.send_replace(());
 }
 

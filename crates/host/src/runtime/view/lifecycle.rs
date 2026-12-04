@@ -353,7 +353,6 @@ impl View {
         alive: &Arc<()>,
         mounted: &Arc<Mutex<Mounted>>,
         shown: &str,
-        handover: Handover,
         timing: &mut LoadTiming,
     ) -> Result<Self, Failure> {
         let (asked, ambient, connection, instance) = {
@@ -361,18 +360,7 @@ impl View {
             let instance = locked.instance;
             let old = drawn(&mut locked, alive)?;
             let connection = old.connection.current();
-            let asked = match handover {
-                Handover::Dropped => {
-                    state_dropped(
-                        program,
-                        Some(&code.hash),
-                        "drain_bound",
-                        "the drawn view still had work when the next block's load landed",
-                    );
-                    None
-                }
-                Handover::Asked | Handover::Refused => old.handover(&code.hash)?,
-            };
+            let asked = old.handover(&code.hash);
             (asked, old.ambient(), connection, instance)
         };
         let state = match asked {
@@ -392,7 +380,7 @@ impl View {
                     old.parked = Some(landed);
                     return Err(refused);
                 }
-                old.handed_over(landed, instance, &code.hash, taken, timing)?
+                old.handed_over(landed, instance, &code.hash, taken, timing)
             }
         };
         let fresh = Self::seated_from(program, instance, code, shown, &connection, timing).await?;
@@ -504,7 +492,7 @@ impl View {
             && !self.ticking
             && !kept.batches.is_empty()
             && kept.asked != Some(self.ticks)
-            && self.settled()
+            && self.replay_may_start_here()
             && crate::contract::os()
                 .limits()
                 .snapshot_every
@@ -595,36 +583,20 @@ impl View {
         self.sync_keys();
     }
 
-    /// This drawn view asked for what it hands `to`, its replacement: the
-    /// channel its snapshot lands on, or `None` when it hands nothing. A
-    /// view that never ticked has no state. One that stopped never will: `to`
-    /// starts clean, with a warn saying why. One with work unfinished
-    /// refuses the replacement until its next turns finish it, and the seat
-    /// asks again: the host's own (an event, a widget command, an editor
-    /// transfer), or the view's, in its own words (busy, a request in flight).
-    fn handover(
-        &mut self,
-        to: &[u8; 32],
-    ) -> Result<Option<async_channel::Receiver<Landed>>, Failure> {
+    fn handover(&mut self, to: &[u8; 32]) -> Option<async_channel::Receiver<Landed>> {
         if self.ticks == 0 {
-            return Ok(None);
+            return None;
         }
         if let Some(fault) = self.fault.clone() {
             state_dropped(self.program, Some(to), "view_stopped", &fault);
-            return Ok(None);
-        }
-        if !self.settled() {
-            return Err(Failure::Waiting(
-                "the view has pending work; its replacement waits".into(),
-            ));
+            return None;
         }
         self.running.begin_snapshot();
-        Ok(Some(self.landing()))
+        Some(self.landing())
     }
 
     /// The handover [`Self::handover`] asked for, landed (`taken` when it
     /// was asked): the snapshot, or none when it traps (`to` starts clean).
-    /// A view that does not hand its state over yet refuses the replacement.
     /// A death is not one of these: [`Self::replacement`] parks it.
     fn handed_over(
         &mut self,
@@ -633,7 +605,7 @@ impl View {
         to: &[u8; 32],
         taken: Instant,
         timing: &mut LoadTiming,
-    ) -> Result<Option<Vec<u8>>, Failure> {
+    ) -> Option<Vec<u8>> {
         timing.snapshot = taken.elapsed();
         let key = crate::perf::Key::View {
             program: self.program,
@@ -645,14 +617,15 @@ impl View {
             Ok(Snapshot::Taken(snapshot)) => {
                 timing.snapshot_bytes = snapshot.len();
                 crate::perf::gauge(key, "snapshot_bytes", snapshot.len() as u64);
-                Ok(Some(snapshot))
+                Some(snapshot)
             }
-            Ok(Snapshot::Refused(refusal)) => Err(Failure::Waiting(format!(
-                "the view does not hand its state over yet ({refusal}); its replacement waits"
-            ))),
+            Ok(Snapshot::Refused(refusal)) => {
+                state_dropped(self.program, Some(to), "snapshot_refused", &refusal);
+                None
+            }
             Err(trap) => {
                 state_dropped(self.program, Some(to), "snapshot_trapped", &trap);
-                Ok(None)
+                None
             }
         }
     }
@@ -927,19 +900,18 @@ impl View {
         self.installed_generation.unwrap_or_default()
     }
 
-    /// Everything this instance was asked to do is done: nothing pending,
-    /// no request the host has yet to route, no trap. Busy (out of budget,
-    /// ticking again soon) is the view's to weigh: its snapshot says
-    /// whether it can hand its state over mid-work. A replacement not
-    /// yet redrawn is settled too: the only requests its first tree
-    /// carries are the subscriptions its restore rebuilt, which its own
-    /// replacement rebuilds again — a tab not shown between two
-    /// deployments is not stuck on the first.
-    pub fn settled(&self) -> bool {
+    fn replay_may_start_here(&self) -> bool {
         self.fault.is_none()
+            && !self.frame.busy
             && self.pending.is_empty()
             && self.widget_commands.is_empty()
             && (self.staged || self.frame.requests.is_empty())
+    }
+
+    pub fn heard_input_since_its_tick(&self) -> bool {
+        self.pending
+            .iter()
+            .any(|event| !matches!(event, wire::Event::Response { .. }))
     }
 
     /// The view's state, or why it does not hand it over now. A trap ends

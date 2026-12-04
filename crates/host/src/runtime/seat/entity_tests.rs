@@ -2654,8 +2654,6 @@ fn a_parked_start_lands_late_and_a_death_under_its_init_fails_it(cx: &mut TestAp
             generation,
             asked_of: connection().lock().unwrap().clone(),
             timing: LoadTiming::default(),
-            handover: Handover::Asked,
-            ticks: 0,
         }));
     }
     native.update(|_, cx| seat.update(cx, |seat, cx| seat.turn(cx)));
@@ -3409,7 +3407,7 @@ fn a_newer_view_that_failed_says_so_over_the_drawn_one_until_one_lands(cx: &mut 
     }
     native.run_until_parked();
     let notice = seat.read_with(&native, |seat, _| seat.notice().clone());
-    assert_eq!(notice.outdated, Some(Outdated::Failed(failure)));
+    assert_eq!(notice.outdated, Some(failure));
     assert!(
         seat.read_with(&native, |s, _| s.tree().is_some() && s.standin().is_none()),
         "the drawn view stays drawn"

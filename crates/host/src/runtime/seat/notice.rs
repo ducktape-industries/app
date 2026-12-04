@@ -1,12 +1,12 @@
 //! What a seat says over the view it draws: a newer version of it that
-//! waits or did not load, and a view drawn from the developer's override.
+//! did not load, and a view drawn from the developer's override.
 use super::*;
 
 /// What the pane says over its drawn view: why a newer version of it is
 /// not drawn, and the developer's file it was drawn from.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Notice {
-    pub(super) outdated: Option<Outdated>,
+    pub(super) outdated: Option<Failure>,
     pub(super) from_file: Option<PathBuf>,
 }
 
@@ -54,16 +54,8 @@ impl Notice {
         };
         let outdated = self.outdated.as_ref().map(|outdated| {
             const RETRY: &str = "view-update-retry";
-            let (said, verb) = match outdated {
-                Outdated::Waiting(reason) => (
-                    format!("A newer version of this view waits for this one to finish its work: {reason}"),
-                    "Load now",
-                ),
-                Outdated::Failed(failure) => (
-                    format!("A newer version of this view didn't load: {failure}"),
-                    "Retry",
-                ),
-            };
+            let said = format!("A newer version of this view didn't load: {outdated}");
+            let verb = "Retry";
             let button = Button::new(RETRY)
                 .accessibility_id(crate::render::in_view(program, RETRY.to_owned()))
                 .label(verb)
@@ -85,9 +77,10 @@ impl Notice {
                     .min_w_0()
                     .child(crate::a11y::words("view-update-reason", said).in_view(program)),
             )
-            .child(crate::a11y::inspected(div().id(RETRY).child(button), move || {
-                super::standin::pressed(verb)
-            }))
+            .child(crate::a11y::inspected(
+                div().id(RETRY).child(button),
+                move || super::standin::pressed(verb),
+            ))
         });
         let overridden = self.from_file.as_ref().map(|path| {
             let said = format!(

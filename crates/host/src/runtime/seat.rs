@@ -13,16 +13,7 @@ pub(super) struct Mounted {
     pub(super) owned: bool,
     pub(super) replacing: Option<(u64, Prep)>,
     pub(super) rekeyed_at: Option<u64>,
-    pub(super) outdated: Option<Outdated>,
-}
-
-/// Why the drawn view is not the newest code the roster lists.
-#[derive(Clone, Debug, PartialEq)]
-pub(super) enum Outdated {
-    /// The newest code waits for the drawn view to hand its state over.
-    Waiting(String),
-    /// The newest code did not load or swap in.
-    Failed(Failure),
+    pub(super) outdated: Option<Failure>,
 }
 
 pub(super) struct Parked {
@@ -31,33 +22,6 @@ pub(super) struct Parked {
     pub(super) generation: u64,
     pub(super) asked_of: Connection,
     pub(super) timing: LoadTiming,
-    pub(super) handover: Handover,
-    pub(super) ticks: u64,
-}
-
-/// What a parked swap carries over from the drawn view.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Handover {
-    /// Its state, once it hands it over.
-    Asked,
-    /// Its state, refused: asked again once the view has ticked since `Parked::ticks`.
-    Refused,
-    /// Nothing: the swap was still parked when the next block's load landed.
-    Dropped,
-}
-
-impl Parked {
-    pub(super) fn due(&self, ticks: u64) -> bool {
-        match self.handover {
-            Handover::Refused => ticks > self.ticks,
-            Handover::Asked | Handover::Dropped => true,
-        }
-    }
-
-    pub(super) fn ready(&self, view: &View) -> bool {
-        let dropped = self.handover == Handover::Dropped;
-        self.due(view.ticks) && (dropped || view.settled())
-    }
 }
 
 pub(super) struct Retry {
@@ -155,7 +119,7 @@ impl Mounted {
             .map(code_digest);
         let a_newer_code_failed = asked_for.is_some() && asked_for != drawn;
         if a_newer_code_failed {
-            self.outdated = Some(Outdated::Failed(failure));
+            self.outdated = Some(failure);
         }
     }
 
@@ -225,8 +189,6 @@ impl Mounted {
             generation: self.generation,
             asked_of,
             timing: LoadTiming::default(),
-            handover: Handover::Asked,
-            ticks: 0,
         }));
         true
     }
@@ -335,8 +297,6 @@ mod rekey_tests {
             generation: locked.generation,
             asked_of,
             timing: LoadTiming::default(),
-            handover: Handover::Asked,
-            ticks: 0,
         }));
         assert!(locked.rekey(&session("bb")));
         assert!(locked.swap.is_none());
@@ -466,8 +426,6 @@ pub enum Failure {
     /// Bytes this build does not run as a view, a load overtaken, or a
     /// loader that stopped.
     Refused(String),
-    /// The drawn view has not handed its state over to its replacement yet.
-    Waiting(String),
     /// A view built against another wire than this app's stopped: the
     /// reason says what failed, where, and both wires.
     Wire(Stopped),
@@ -492,7 +450,6 @@ impl Failure {
             Failure::NotListed(_) => "This network does not list this view",
             Failure::Trapped(_) => "This view stopped",
             Failure::Refused(_) => "This view could not be loaded",
-            Failure::Waiting(_) => "A newer version of this view is waiting",
             Failure::Wire(_) => "This view, built against another wire, stopped",
         }
     }
@@ -516,8 +473,7 @@ impl fmt::Display for Failure {
             Failure::Unreachable(reason)
             | Failure::HashMismatch(reason)
             | Failure::NotListed(reason)
-            | Failure::Refused(reason)
-            | Failure::Waiting(reason) => reason,
+            | Failure::Refused(reason) => reason,
             Failure::Trapped(stopped) | Failure::Wire(stopped) => &stopped.reason,
         };
         formatter.write_str(reason)
@@ -1157,30 +1113,15 @@ fn install(
                 generation,
                 asked_of: asked_of.clone(),
                 timing: std::mem::take(timing),
-                handover: Handover::Asked,
-                ticks: 0,
             }));
         }
         Loaded::Swap { code, shown } => {
-            let drawn_ticks = match slot {
-                Slot::Ready(view) => view.ticks,
-                _ => 0,
-            };
-            let parked_through_a_tick = swap
-                .as_ref()
-                .is_some_and(|parked| drawn_ticks > parked.ticks);
-            let handover = match parked_through_a_tick {
-                true => Handover::Dropped,
-                false => Handover::Asked,
-            };
             *swap = Some(Box::new(Parked {
                 code,
                 shown,
                 generation,
                 asked_of: asked_of.clone(),
                 timing: std::mem::take(timing),
-                handover,
-                ticks: drawn_ticks,
             }));
             *retry = Some(Retry { code: None });
         }
@@ -1200,7 +1141,10 @@ pub(super) async fn swap_in(mounted: Arc<Mutex<Mounted>>, program: &'static str)
         let Slot::Ready(old) = &locked.slot else {
             return;
         };
-        let not_now = old.ticking() || locked.owned || old.parked.is_some() || !pending.ready(old);
+        let not_now = old.ticking()
+            || locked.owned
+            || old.parked.is_some()
+            || old.heard_input_since_its_tick();
         if not_now {
             locked.swap = Some(pending);
             return;
@@ -1216,19 +1160,8 @@ pub(super) async fn swap_in(mounted: Arc<Mutex<Mounted>>, program: &'static str)
         generation,
         asked_of,
         mut timing,
-        handover,
-        ticks,
     } = *pending;
-    let prepared = View::replacement(
-        program,
-        &code,
-        &alive,
-        &mounted,
-        &shown,
-        handover,
-        &mut timing,
-    )
-    .await;
+    let prepared = View::replacement(program, &code, &alive, &mounted, &shown, &mut timing).await;
     let waited = Instant::now();
     let mut locked = lock(&mounted);
     timing.lock_wait = waited.elapsed();
@@ -1252,8 +1185,6 @@ pub(super) async fn swap_in(mounted: Arc<Mutex<Mounted>>, program: &'static str)
                     generation: current,
                     asked_of: asked_of.clone(),
                     timing: LoadTiming::default(),
-                    handover,
-                    ticks,
                 }));
             }
         }
@@ -1263,12 +1194,10 @@ pub(super) async fn swap_in(mounted: Arc<Mutex<Mounted>>, program: &'static str)
             slot,
             instance,
             retry,
-            swap,
             outdated,
             ..
         } = &mut *locked;
-        let swapped_in =
-            prepared.and_then(|fresh| swapped(slot, Box::new(fresh), &alive, handover));
+        let swapped_in = prepared.and_then(|fresh| swapped(slot, Box::new(fresh), &alive));
         match swapped_in {
             Ok(mut fresh) => {
                 fresh.instance = *instance;
@@ -1279,29 +1208,11 @@ pub(super) async fn swap_in(mounted: Arc<Mutex<Mounted>>, program: &'static str)
                 *retry = None;
                 *outdated = None;
             }
-            Err(Failure::Waiting(reason)) => {
-                log_source(program, Some(&code.hash), "Waiting", generation, &reason);
-                let ticks = match slot {
-                    Slot::Ready(old) => old.ticks,
-                    _ => 0,
-                };
-                *swap = Some(Box::new(Parked {
-                    code,
-                    shown,
-                    generation,
-                    asked_of,
-                    timing: LoadTiming::default(),
-                    handover: Handover::Refused,
-                    ticks,
-                }));
-                *retry = Some(Retry { code: None });
-                *outdated = Some(Outdated::Waiting(reason));
-            }
             Err(failure) => {
                 let reason = failure.to_string();
                 log_source(program, Some(&code.hash), "Failed", generation, &reason);
                 *retry = Some(Retry { code: None });
-                *outdated = Some(Outdated::Failed(failure));
+                *outdated = Some(failure);
             }
         }
     }
@@ -1449,12 +1360,7 @@ pub(super) async fn take_up(mounted: Arc<Mutex<Mounted>>) {
     locked.wake.send_replace(());
 }
 
-fn swapped(
-    slot: &mut Slot,
-    mut fresh: Box<View>,
-    alive: &Arc<()>,
-    handover: Handover,
-) -> Result<Box<View>, Failure> {
+fn swapped(slot: &mut Slot, mut fresh: Box<View>, alive: &Arc<()>) -> Result<Box<View>, Failure> {
     let Slot::Ready(old) = slot else {
         return Err(Failure::Refused(
             "the view left while its replacement was prepared".into(),
@@ -1463,12 +1369,6 @@ fn swapped(
     if !Arc::ptr_eq(&old.alive, alive) {
         return Err(Failure::Refused(
             "the view changed while its replacement was prepared".into(),
-        ));
-    }
-    let took_work_since_its_handover = handover != Handover::Dropped && !old.settled();
-    if took_work_since_its_handover {
-        return Err(Failure::Waiting(
-            "the view took work while its replacement was prepared".into(),
         ));
     }
     fresh.frame_rev = old.frame_rev + 1;

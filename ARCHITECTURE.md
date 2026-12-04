@@ -325,20 +325,20 @@ roster ─► blob ─► ducktape.view ─► compile ─► seat ─► tick �
 prepares the new code (`ViewRunner::prepare`) and parks it on the seat
 (`Mounted::swap`, `Loaded::Swap`); the seat's own thread runs the swap
 (`seat::swap_in`, wasm-mobile SPEC §4.6) once no tick is in flight and the
-drawn view is `settled()`: the old view's `snapshot` (only if it has ticked
+drawn view has taken the input it heard (answers owed to it hold nothing
+back): the old view's `snapshot` (only if it has ticked
 at all, else the fresh one is `init`ed), the fresh instance, its `restore`,
 its `first_frame`, each begun once the one before landed (at once on the
 wasmtime runner, so the whole sequence runs in one poll there; later on a
 runner that answers across a process boundary). The seat does not turn the
 drawn view meanwhile (`Mounted::owned`), so nothing can tick it between
-the snapshot and the install. A view whose snapshot refuses ("its
-replacement waits") keeps its seat; the swap stays parked and is asked
-again once the view has ticked (`Handover::Refused`); a parked swap
-asks the next block again, and one still parked when that load lands,
-the view having ticked since it was parked, starts fresh, without the
-old state (`Handover::Dropped`, logged `view_state_dropped` `drain_bound`).
-While a swap waits, and when newer code fails to load or swap, the pane
-says so in a bar over the drawn view (`seat::Notice`, with Retry), as it
+the snapshot and the install. The snapshot is taken mid-work: the old
+instance's requests end with it, and the fresh instance's `attach` asks
+again for what its state wants; input heard while the replacement is
+prepared ends with the old instance too. A view whose snapshot refuses
+(code built on a view SDK that refused while busy) or traps is replaced
+without its state (logged `view_state_dropped`). When newer code fails to
+load or swap, the pane says so in a bar over the drawn view (`seat::Notice`, with Retry), as it
 names the file of a view drawn from `DUCKTAPE_VIEWS_DIR`. One whose
 instance dies under the snapshot keeps its seat and the next block asks
 again (the death waits on the view,

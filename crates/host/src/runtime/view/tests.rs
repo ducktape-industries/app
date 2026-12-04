@@ -451,7 +451,6 @@ fn a_ticked_view_survives_a_swap_with_its_state() {
         &alive,
         &mounted,
         "probe",
-        Handover::Asked,
         &mut timing,
     ))
     .expect("the replacement carries the state");
@@ -716,7 +715,6 @@ fn swap(mut old: View, code: [u8; 32]) -> (Result<View, Failure>, Arc<Mutex<Moun
         &alive,
         &mounted,
         "wat",
-        Handover::Asked,
         &mut timing,
     ));
     (swapped, mounted)
@@ -814,12 +812,8 @@ fn a_stopped_view_is_replaced_by_the_next_deployment() {
     assert!(fresh.staged && init_ran(&fresh), "started clean");
 }
 
-/// The host leaves busy (out of budget, ticking again soon) to the view:
-/// a view whose snapshot answers mid-work swaps with its state, and one
-/// that says it cannot hand it over yet holds its replacement off, its
-/// state kept, in its own words.
 #[test]
-fn a_busy_view_swaps_when_its_snapshot_answers_and_waits_when_it_does_not() {
+fn a_busy_view_swaps_with_its_state_and_one_refusing_its_snapshot_starts_clean() {
     let frame = wire::encode(&wire::Frame {
         root: Some(wire::Node::empty()),
         ..Default::default()
@@ -834,15 +828,9 @@ fn a_busy_view_swaps_when_its_snapshot_answers_and_waits_when_it_does_not() {
 
     let mut old = wat_view(&refused, &ok(1), Some(&frame));
     old.frame.busy = true;
-    let (swapped, mounted) = swap(old, wat_code(&ok(1), &ok(1), Some(&frame)));
-    assert!(matches!(
-        swapped.err(),
-        Some(Failure::Waiting(why)) if why.contains("does not hand its state over yet")
-    ));
-    assert!(matches!(
-        &mounted.lock().unwrap().slot,
-        Slot::Ready(old) if old.fault.is_none()
-    ));
+    let (swapped, _) = swap(old, wat_code(&ok(1), &ok(1), Some(&frame)));
+    let fresh = swapped.expect("a view that refuses its snapshot is replaced");
+    assert!(fresh.staged && init_ran(&fresh), "started clean");
 }
 
 /// A view's code in WAT that counts its ticks in memory byte 16 and hands
@@ -1256,34 +1244,22 @@ fn list_commands_of_frames_merged_before_a_draw_reach_the_drawn_tree_once() {
 }
 
 #[test]
-fn a_swap_still_refused_when_the_next_block_loads_starts_the_new_code_without_the_state() {
-    use crate::runtime::seat::Parked;
-    let (code, alive, load) = counting_seat("drained-swap");
+fn a_parked_swap_lets_the_drawn_view_take_its_input_first_and_never_waits_on_answers() {
+    let (code, alive, load) = counting_seat("input-first-swap");
     let seat = load.seat.clone();
-    let parked = |load: Load| {
-        load.land(|load, _| {
-            Ok(Loaded::Swap {
-                code: counting_deployment(code),
-                shown: load.program.into(),
-            })
+    load.land(|load, _| {
+        Ok(Loaded::Swap {
+            code: counting_deployment(code),
+            shown: load.program.into(),
         })
-    };
-    parked(load);
+    });
     {
         let Slot::Ready(old) = &mut lock(&seat).slot else {
             panic!("no view drawn");
         };
         old.pending.push(wire::Event::Resync);
     }
-    swap_now(&seat, "drained-swap");
-    assert!(matches!(
-        lock(&seat).swap.as_deref(),
-        Some(Parked {
-            handover: Handover::Asked,
-            ..
-        })
-    ));
-    swap_now(&seat, "drained-swap");
+    swap_now(&seat, "input-first-swap");
     {
         let locked = lock(&seat);
         let Slot::Ready(old) = &locked.slot else {
@@ -1291,54 +1267,29 @@ fn a_swap_still_refused_when_the_next_block_loads_starts_the_new_code_without_th
         };
         assert!(
             Arc::ptr_eq(&old.alive, &alive),
-            "held while it still has work"
+            "the drawn view takes the input it heard first"
         );
-        let parked = locked.swap.as_deref().expect("still parked");
-        assert!(!parked.ready(old), "not ready for any caller");
+        assert!(locked.swap.is_some(), "the swap stays parked");
     }
-    let next_block = || {
-        let generation = lock(&seat).start();
-        let asked_of = connection().lock().unwrap().clone();
-        parked(Load {
-            program: "drained-swap",
-            seat: seat.clone(),
-            generation,
-            asked_of,
-            code: Some((::abi::BlobId::Sha256([7; 32]), false)),
-        });
-    };
-    next_block();
-    assert_eq!(
-        lock(&seat).swap.as_deref().map(|parked| parked.handover),
-        Some(Handover::Asked),
-        "a view that has not ticked since keeps its state"
-    );
     turn_drawn(&seat, Duration::ZERO);
     {
         let Slot::Ready(old) = &mut lock(&seat).slot else {
             panic!("no view drawn");
         };
-        old.pending.push(wire::Event::Resync);
+        old.pending.push(wire::Event::Response {
+            id: u64::MAX,
+            result: Ok(Vec::new()),
+            done: true,
+        });
     }
-    next_block();
-    {
-        let locked = lock(&seat);
-        let Slot::Ready(old) = &locked.slot else {
-            panic!("no view drawn");
-        };
-        assert!(!old.settled(), "the drawn view still has work");
-        let parked = locked.swap.as_deref().expect("parked again");
-        assert_eq!(parked.handover, Handover::Dropped);
-        assert!(parked.ready(old), "ready for every caller despite the work");
-    }
-    swap_now(&seat, "drained-swap");
+    swap_now(&seat, "input-first-swap");
     let locked = lock(&seat);
     let Slot::Ready(seated) = &locked.slot else {
         panic!("no view seated");
     };
     assert!(
         !Arc::ptr_eq(&seated.alive, &alive),
-        "the new code took the seat"
+        "an answer owed to the drawn view holds nothing back"
     );
     assert!(locked.swap.is_none() && locked.outdated.is_none() && !locked.owned);
 }
