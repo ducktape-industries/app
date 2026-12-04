@@ -21,6 +21,7 @@ channel = "ci"
 id = "gates"
 runs-on = ["pods"]
 image = "rust-1.96.1"
+cpu = "16"
 steps = [
     """
 hits=$(git grep -nI -e 'duckpond[.]ducktape[.]industries' -- '*tests/*' '*tests.rs' '*_test.rs' '*/e2e/*' '*test*.sh' '*test*.py' '*.test.*' '*.spec.*' || true)
@@ -35,6 +36,7 @@ if [ -n "$hits" ]; then printf '%s\\n' "$hits"; echo 'a test names the live node
 id = "unit"
 runs-on = ["pods"]
 image = "rust-1.96.1"
+cpu = "16"
 steps = [
     "cargo test --locked --workspace --lib",
     "cargo test --locked -p ducktape-app --lib every_view_wire_scenario -- --ignored",
@@ -44,6 +46,7 @@ steps = [
 id = "host-features"
 runs-on = ["pods"]
 image = "rust-1.96.1"
+cpu = "16"
 steps = [
     "cargo clippy --locked -p ducktape-host --lib --features web -- -D warnings",
     "cargo clippy --locked -p ducktape-host --no-default-features --lib -- -D warnings",
@@ -64,6 +67,7 @@ steps = [
 id = "wasm"
 runs-on = ["pods"]
 image = "rust-1.96.1"
+cpu = "16"
 steps = [
     "cargo clippy --locked --target wasm32-unknown-unknown -p ducktape-rt -p noded-client -p view-runner -p ducktape-host-web -- -D warnings",
     "cargo clippy --locked --target wasm32-unknown-unknown -p ducktape-host-web --tests -- -D warnings",
@@ -75,6 +79,7 @@ steps = [
 id = "setup-wire"
 runs-on = ["pods"]
 image = "rust-1.96.1"
+cpu = "16"
 steps = ["git config --global --add safe.directory '*'", "ops/setup-wire-check.sh"]
 
 [jobs.env]
