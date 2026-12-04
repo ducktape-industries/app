@@ -1811,6 +1811,7 @@ fn a_desktop_tick_lands_inside_its_turn(cx: &mut TestAppContext) {
 /// A seat of `program` placed by the session's `Seats` in a window of its
 /// own, its view answering `frames` in order on a [`DeferredRunner`]: the
 /// door's `settle` is then `Seats::settle`, as the shell's door has it.
+#[cfg(feature = "door")]
 fn placed_by_seats(
     cx: &mut TestAppContext,
     program: &'static str,
@@ -1861,6 +1862,7 @@ fn placed_by_seats(
 /// `Seats::settle` says not every tick landed) and go on once the frame
 /// lands, on the polls `/wait` parks on; a read whose client's deadline
 /// passed goes on with the tick still out.
+#[cfg(feature = "door")]
 #[gpui_kit::test]
 fn the_doors_settle_parks_a_read_until_the_frame_lands(cx: &mut TestAppContext) {
     const PROGRAM: &str = "deferred-door-settle";

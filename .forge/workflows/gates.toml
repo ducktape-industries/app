@@ -9,7 +9,8 @@ channel = "ci"
 
 # The one CI of this repository: no test file names the live node, the dependency-direction gate the
 # TestFlight archive runs (tools/dep-gate.sh), then format and lint, and the unit tests, in four
-# jobs that run at once, and ducktape-host and ducktape-av compiled for macOS, ducktape-app linted for macOS (CEF's CMake and Ninja
+# jobs that run at once, and ducktape-host and ducktape-av compiled for macOS, ducktape-host's lib tests compiled
+# for macOS on the host's own features (as the integration job builds them), ducktape-app linted for macOS (CEF's CMake and Ninja
 # from ops/cef-tools-macos.sh) and ducktape-phone for iOS on a Mac runner. The unit job runs every library's unit tests;
 # a test against an in-process fake on loopback is a unit test (orthory, dm-15-17/1105). A test the
 # pods sandbox cannot run (it allows no UDP and no unix socket) is #[ignore]d with that reason, and
@@ -54,6 +55,7 @@ id = "macos"
 runs-on = ["mac-cargo"]
 steps = [
     "cargo check --locked -p ducktape-host -p ducktape-av",
+    "cargo check --locked -p ducktape-host --lib --tests",
     "tools=$(ops/cef-tools-macos.sh \"${CARGO_TARGET_DIR:-target}/cef-tools\") && PATH=\"$(printf '%s\\n' \"$tools\" | tr '\\n' :)$PATH\" cargo clippy --locked -p ducktape-app --all-targets -- -D warnings",
     "IPHONEOS_DEPLOYMENT_TARGET=15.0 cargo check --locked -p ducktape-phone --lib --target aarch64-apple-ios",
 ]
