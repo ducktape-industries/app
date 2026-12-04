@@ -609,3 +609,62 @@ fn the_wheel_over_a_framed_list_in_a_scrolling_page_scrolls_the_list_and_not_the
         "the wheel over the page moves it"
     );
 }
+
+#[gpui_kit::test]
+fn typing_in_a_framed_field_redraws_the_field_and_neither_tree(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    let doc = area("doc", None, "", div().w_full().h(px(80.)).style().clone());
+    let drawn = wire::Frame {
+        root: Some(doc),
+        ..Default::default()
+    };
+    let unchanged = wire::Frame {
+        unchanged: true,
+        ..Default::default()
+    };
+    crate::runtime::seat_ticking_for_test("frames-floating", 0, &[drawn, unchanged]);
+    let window = cx.open_window(size(px(300.), px(400.)), |_, cx| {
+        let around = framing(div().w_full().h(px(120.)));
+        super::floating::Pane(cx.new(|_| ViewTree::new(around)))
+    });
+    let pane = window.root(cx).unwrap();
+    let tree = pane.read_with(cx, |pane, _| pane.0.clone());
+    let seat = cx.new(|cx| Seat::new("frames-floating", 1 << 47, cx));
+    cx.update_window(window.into(), |_, window, cx| {
+        let handle = window.window_handle();
+        seat.update(cx, |seat, cx| {
+            seat.place(handle, Some((300., 120.)), true, cx)
+        })
+    })
+    .unwrap();
+    cx.run_until_parked();
+    tree.update(cx, |tree, cx| {
+        tree.set_frames(HashMap::from([(path(), Framed::Seated(seat.clone()))]), cx)
+    });
+    let mut native = VisualTestContext::from_window(window.into(), cx);
+    native.update(crate::render::draw_frame);
+    let inner = native
+        .update(|_, cx| seat.read(cx).tree())
+        .expect("the framed tree");
+    composer(&inner, vec![named_id("doc")], &mut native);
+    key(&mut native, "right");
+    assert!(
+        inner.read_with(&native, |inner, _| inner.floating.is_some()),
+        "the focused field inside the frame floats"
+    );
+    let renders = |native: &mut VisualTestContext| {
+        (
+            tree.read_with(native, |tree, _| tree.renders),
+            inner.read_with(native, |inner, _| inner.renders),
+        )
+    };
+    let at_the_keyboard = renders(&mut native);
+    key(&mut native, "a");
+    key(&mut native, "b");
+    assert_eq!(typed_in(&inner, &mut native), "ab");
+    assert_eq!(
+        renders(&mut native),
+        at_the_keyboard,
+        "typing in a frame redraws its field alone: neither the frame's tree nor the page around it"
+    );
+}

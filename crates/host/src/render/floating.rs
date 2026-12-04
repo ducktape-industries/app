@@ -1,5 +1,5 @@
-//! A focused field's pixels drawn over its slot by its seat, outside the
-//! pane's cached tree: its keys and its caret redraw the field alone.
+//! A focused field's pixels, in its seat's tree or in a frame drawn inside it, drawn over its slot
+//! by the seat, outside the pane's cached tree: its keys and its caret redraw the field alone.
 use super::*;
 use gpui_kit::AvailableSpace;
 use std::cell::{Cell, RefCell};
@@ -173,11 +173,20 @@ pub fn seated(tree: Entity<ViewTree>, view: AnyElement) -> Seated {
     }
 }
 
+fn floating_tree(tree: &Entity<ViewTree>, cx: &App) -> Option<Entity<ViewTree>> {
+    let drawn = tree.read(cx);
+    if drawn.floating.is_some() {
+        return Some(tree.clone());
+    }
+    (drawn.drawn_frame_trees(cx).iter()).find_map(|inner| floating_tree(inner, cx))
+}
+
 fn float(
-    tree: &Entity<ViewTree>,
+    seated: &Entity<ViewTree>,
     window: &mut Window,
     cx: &mut App,
 ) -> Option<(AnyElement, Place)> {
+    let tree = &floating_tree(seated, cx)?;
     let (path, place, key) = {
         let drawn = tree.read(cx);
         let floating = drawn.floating.as_ref()?;

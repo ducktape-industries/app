@@ -20,6 +20,7 @@ pub(super) struct Frames {
     shown: HashMap<AuthoredPath, Framed>,
     told: HashMap<AuthoredPath, ((f32, f32), bool, f32)>,
     drawn: HashSet<AuthoredPath>,
+    drawn_faded: HashSet<AuthoredPath>,
     focus: HashMap<AuthoredPath, FocusHandle>,
     _seats: Vec<Subscription>,
 }
@@ -33,6 +34,7 @@ impl ViewTree {
             .retain(|path, _| was.get(path) == shown.get(path));
         frames.focus.retain(|path, _| shown.contains_key(path));
         frames.drawn.retain(|path| shown.contains_key(path));
+        frames.drawn_faded.retain(|path| shown.contains_key(path));
         frames._seats = (shown.values())
             .filter_map(|framed| match framed {
                 Framed::Seated(seat) => Some(cx.observe(seat, |_, _, cx| cx.notify())),
@@ -45,6 +47,7 @@ impl ViewTree {
 
     pub(super) fn frames_drawing(&mut self, cx: &mut Context<Self>) {
         self.frames.drawn.clear();
+        self.frames.drawn_faded.clear();
         if self.frames.told.is_empty() {
             return;
         }
@@ -68,6 +71,30 @@ impl ViewTree {
                 visible: false,
                 height,
             });
+        }
+    }
+
+    fn drawn_frames(&self, cx: &gpui_kit::App) -> Vec<(AuthoredPath, Entity<ViewTree>)> {
+        (self.frames.shown.iter())
+            .filter(|(path, _)| self.frames.drawn.contains(*path))
+            .filter_map(|(path, framed)| match framed {
+                Framed::Seated(seat) => Some((path.clone(), seat.read(cx).tree()?)),
+                Framed::Card(_) | Framed::Asleep(_) => None,
+            })
+            .collect()
+    }
+
+    pub(super) fn drawn_frame_trees(&self, cx: &gpui_kit::App) -> Vec<Entity<ViewTree>> {
+        (self.drawn_frames(cx).into_iter())
+            .map(|(_, tree)| tree)
+            .collect()
+    }
+
+    pub(super) fn frames_seated(&self, cx: &mut Context<Self>) {
+        let lets_fields_float = self.seated && !self.float_blocked;
+        for (path, tree) in self.drawn_frames(cx) {
+            let floats_inside = lets_fields_float && !self.frames.drawn_faded.contains(&path);
+            tree.update(cx, |tree, _| tree.seated = floats_inside);
         }
     }
 
@@ -107,6 +134,9 @@ impl ViewTree {
             }
         };
         self.frames.drawn.insert(path.clone());
+        if self.faded {
+            self.frames.drawn_faded.insert(path.clone());
+        }
         let tree = seat.read(cx).tree();
         let fills = seat.read(cx).fills_its_body();
         if fills {

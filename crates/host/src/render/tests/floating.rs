@@ -1,7 +1,7 @@
 use super::*;
 use gpui_kit::AnyView;
 
-struct Pane(Entity<ViewTree>);
+pub(super) struct Pane(pub(super) Entity<ViewTree>);
 
 impl Render for Pane {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {

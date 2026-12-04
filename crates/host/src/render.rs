@@ -922,6 +922,7 @@ impl Render for ViewTree {
         if covered {
             self.block_floating();
         }
+        self.frames_seated(cx);
         // Host-owned clip box around the view root (view style never
         // reaches it): the pane's mask, which the view's layer (its
         // tooltips and deferred draws) is fitted and clipped to.
