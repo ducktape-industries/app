@@ -33,15 +33,16 @@
 //!   monitor's sound falling onto the loudspeaker turns the monitor off.
 //!   Another OS is another module and one more line below; nothing that
 //!   calls this crate moves.
-//!   Each piece runs its device on a thread of its own that leaves
-//!   pictures, the level and its status in a feed; the latest picture
-//!   wins. A camera that stops delivering is told gone within
+//!   Each device kind has one owner (`owner`): a piece or a call leases
+//!   a device, and the owner's session for each leased device opens it, leaves
+//!   pictures, the level and its status in each lease's feed (the latest
+//!   picture wins), and closes it once its last lease goes. A shared screen stays its piece's own. A camera that stops delivering is told gone within
 //!   [`backend::QUIET`] and released.
 //! - the gpui side reads its feed on a 30 Hz timer while it lives and
 //!   redraws only on news: a new picture, a level that moved, a new state.
-//! - a piece's device is released when the piece is dropped, or at once
-//!   when its [`Release`] is: its thread sees the feed's stop and closes
-//!   the device (the camera's light off).
+//! - a piece's lease ends when the piece is dropped, or at once when its
+//!   [`Release`] is; the owner closes the device once no lease of it is
+//!   left (the camera's light off).
 //!
 //! - with feature `call`: [`codec`] turns a microphone's samples and a
 //!   camera's [`Picture`]s into packets and back; [`voice`] is the one
@@ -94,6 +95,8 @@ mod meter;
 pub mod mixer;
 #[cfg(not(target_family = "wasm"))]
 mod movie;
+#[cfg(not(target_family = "wasm"))]
+mod owner;
 #[cfg(target_os = "android")]
 mod projection;
 #[cfg(target_os = "linux")]
@@ -143,6 +146,8 @@ pub use camera::Camera;
 pub use projection::{Projector, projects_through, screen_stopped};
 
 pub const SCREEN_SOUND: bool = cfg!(any(target_os = "macos", target_family = "wasm"));
+#[cfg(all(feature = "test-support", not(target_family = "wasm")))]
+pub use backend::leased;
 pub use meter::Meter;
 #[cfg(feature = "call")]
 pub use meter::Speaking;

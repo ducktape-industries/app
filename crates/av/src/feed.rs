@@ -3,7 +3,7 @@
 //! one go. A backend (backend.rs, in a browser web.rs) fills them.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 
 use futures_channel::mpsc as wake;
 
@@ -266,6 +266,7 @@ pub struct MicFeed {
     /// What the piece asked last, not yet done.
     pub ask: Mutex<Option<Ask>>,
     pub stop: AtomicBool,
+    woken: Wake,
 }
 
 /// What a microphone piece asks of its thread.
@@ -312,6 +313,7 @@ impl MicFeed {
     #[cfg_attr(target_family = "wasm", allow(dead_code))]
     pub(crate) fn end(&self, why: Status) {
         self.ended.lock().expect("feed ended").get_or_insert(why);
+        self.woken.tell();
     }
 
     #[cfg(test)]
@@ -319,47 +321,79 @@ impl MicFeed {
         self.ended.lock().unwrap().clone()
     }
 
-    #[cfg(feature = "call")]
-    #[cfg_attr(target_family = "wasm", allow(dead_code))]
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn take_ended(&self) -> Option<Status> {
         self.ended.lock().expect("feed ended").take()
     }
-}
 
-pub(crate) trait Held: Send + Sync {
-    #[cfg_attr(target_family = "wasm", allow(dead_code))]
-    fn let_go(&self) -> bool;
-    fn stop(&self);
-}
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn has_ended(&self) -> bool {
+        self.ended.lock().expect("feed ended").is_some()
+    }
 
-impl Held for CameraFeed {
-    fn let_go(&self) -> bool {
-        self.stop.load(Ordering::Relaxed)
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn wake(&self) {
+        self.woken.tell();
     }
-    fn stop(&self) {
-        self.stop.store(true, Ordering::Relaxed);
-    }
-}
 
-impl Held for MicFeed {
-    fn let_go(&self) -> bool {
-        self.stop.load(Ordering::Relaxed)
-    }
-    fn stop(&self) {
-        self.stop.store(true, Ordering::Relaxed);
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn listen_as_owner(&self) -> wake::Receiver<()> {
+        self.woken.listen()
     }
 }
 
-/// A piece's device, let go the moment this drops: its thread closes the
-/// device, and a piece made in its place opens only after (the native backend's `Holders`).
-/// A piece's own drop comes later: gpui drops a released entity once its
-/// effects flush, by when the next piece may have started opening, and
-/// found nothing let go to wait for. Whoever drops a piece holds this.
-pub struct Release(pub(crate) Arc<dyn Held>);
+pub(crate) struct Lease(Mutex<Option<Box<dyn FnOnce() + Send>>>);
+
+impl Lease {
+    pub(crate) fn new(end: impl FnOnce() + Send + 'static) -> Arc<Self> {
+        Arc::new(Self(Mutex::new(Some(Box::new(end)))))
+    }
+
+    pub(crate) fn end(&self) {
+        let end = self.0.lock().unwrap_or_else(PoisonError::into_inner).take();
+        if let Some(end) = end {
+            end();
+        }
+    }
+
+    #[cfg(feature = "test-support")]
+    pub(crate) fn ended(&self) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_none()
+    }
+}
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        self.end();
+    }
+}
+
+impl CameraFeed {
+    pub(crate) fn stopping(self: &Arc<Self>) -> Arc<Lease> {
+        let feed = self.clone();
+        Lease::new(move || feed.stop.store(true, Ordering::Relaxed))
+    }
+}
+
+impl MicFeed {
+    #[cfg_attr(
+        all(not(feature = "call"), not(target_family = "wasm")),
+        allow(dead_code)
+    )]
+    pub(crate) fn stopping(self: &Arc<Self>) -> Arc<Lease> {
+        let feed = self.clone();
+        Lease::new(move || feed.stop.store(true, Ordering::Relaxed))
+    }
+}
+
+pub struct Release(pub(crate) Arc<Lease>);
 
 impl Drop for Release {
     fn drop(&mut self) {
-        self.0.stop();
+        self.0.end();
     }
 }
 

@@ -293,6 +293,15 @@ struct Meter {
     round: u64,
 }
 
+pub(crate) fn lease_microphone(
+    device: Option<String>,
+    feed: Arc<MicFeed>,
+) -> Arc<crate::feed::Lease> {
+    let lease = feed.stopping();
+    start_microphone(device, feed);
+    lease
+}
+
 pub(crate) fn start_microphone(device: Option<String>, feed: Arc<MicFeed>) {
     let meter = Rc::new(RefCell::new(Meter::default()));
     spawn_local(async move {
@@ -417,6 +426,15 @@ fn key(feed: &Arc<CameraFeed>) -> usize {
 #[cfg(feature = "call")]
 fn camera_of(feed: &Arc<CameraFeed>) -> Option<Cam> {
     CAMERAS.with_borrow(|cameras| cameras.get(&key(feed)).cloned())
+}
+
+pub(crate) fn lease_camera(
+    device: Option<String>,
+    feed: Arc<CameraFeed>,
+) -> Arc<crate::feed::Lease> {
+    let lease = feed.stopping();
+    start_camera(device, feed);
+    lease
 }
 
 pub(crate) fn start_camera(device: Option<String>, feed: Arc<CameraFeed>) {

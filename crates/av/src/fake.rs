@@ -12,10 +12,9 @@ use std::path::PathBuf;
 use std::sync::{OnceLock, Weak};
 use std::time::{Duration, Instant};
 
-use std::sync::atomic::Ordering;
-
-use crate::backend::{Got, Held as _, MicFeed, Picture, Source, Status};
+use crate::backend::{Got, Hears, Picture, Source, Status};
 use crate::codec::{FRAME, SAMPLE_RATE};
+use crate::owner::Owner;
 use crate::voice::{self, Io};
 
 /// Whether the fake devices stand in for the system's.
@@ -150,20 +149,29 @@ pub fn tone(n: u64) -> [f32; FRAME] {
     frame
 }
 
-/// The fake voice I/O: the tone to every capture, the mixer's frames to
-/// the tap, every 20 ms, until the last holder lets go.
-/// A preview microphone (no call): Live from the start, the tone's level,
-/// until its piece lets it go.
-pub(crate) fn run_microphone(feed: &MicFeed) {
-    *feed.status.lock().expect("feed status") = (Status::Live, "Fake microphone".into());
-    while !feed.let_go() && feed.take_ended().is_none() {
-        feed.level
-            .store(crate::mixer::level(&tone(0)).to_bits(), Ordering::Relaxed);
-        std::thread::sleep(Duration::from_millis(20));
+pub(crate) fn microphone(
+    owner: &'static Owner<dyn Hears>,
+    device: &Option<String>,
+) -> Option<Status> {
+    owner.set_device(device, "Fake microphone".into());
+    owner.set_status(device, Status::Live);
+    let started = Instant::now();
+    let mut n = 0u64;
+    while owner.wants(device) {
+        let frame = tone(n);
+        for sink in owner.sinks(device) {
+            sink.heard(&frame, SAMPLE_RATE);
+        }
+        n += 1;
+        if let Some(left) = voice::frame_due(started, n).checked_duration_since(Instant::now()) {
+            std::thread::sleep(left);
+        }
     }
-    feed.level.store(0f32.to_bits(), Ordering::Relaxed);
+    None
 }
 
+/// The fake voice I/O: the tone to every capture, the mixer's frames to
+/// the tap, every 20 ms, until the last holder lets go.
 pub(crate) fn run_voice(io: Weak<Io>) {
     let mut tap = tap_dir().and_then(|dir| std::fs::File::create(dir.join("audio.f32")).ok());
     let started = Instant::now();

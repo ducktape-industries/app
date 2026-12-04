@@ -917,6 +917,25 @@ mod tests {
 
     #[cfg(feature = "av")]
     #[gpui_kit::test]
+    fn a_released_view_leaves_no_device_leased(cx: &mut gpui_kit::TestAppContext) {
+        let (camera, microphone) = ("no-such-leased-camera", "no-such-leased-microphone");
+        let pieces = vec![
+            camera_on("camera", Some(camera), None),
+            microphone_on("mic", Some(microphone), None, false, 0, Vec::new()),
+        ];
+        let (tree, native, _) = drawn(pieces, cx);
+        assert_eq!(ducktape_av::leased(camera), 1);
+        assert_eq!(ducktape_av::leased(microphone), 1);
+        native
+            .cx
+            .update(|cx| tree.update(cx, |tree, _| tree.release_media()));
+        native.run_until_parked();
+        assert_eq!(ducktape_av::leased(camera), 0);
+        assert_eq!(ducktape_av::leased(microphone), 0);
+    }
+
+    #[cfg(feature = "av")]
+    #[gpui_kit::test]
     fn a_view_opens_a_device_once_and_a_few_of_a_kind(cx: &mut gpui_kit::TestAppContext) {
         let twice = vec![
             camera_on("one", Some("no-such"), Some(1)),

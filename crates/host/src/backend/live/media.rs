@@ -226,6 +226,32 @@ impl Received {
     }
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "browser", allow(dead_code))]
+pub(crate) struct Sent {
+    pub(crate) pictures: u64,
+    pub(crate) size_refused: u64,
+    pub(crate) skipped: u64,
+    pub(crate) unencodable: u64,
+    pub(crate) frames: u64,
+    pub(crate) keyframes: u64,
+    pub(crate) objects: u64,
+    pub(crate) groups_cut: u64,
+    pub(crate) dropped: u64,
+}
+
+#[cfg_attr(feature = "browser", allow(dead_code))]
+impl Sent {
+    pub(crate) fn pushed(&mut self, pushed: &Pushed) {
+        match pushed {
+            Pushed::Queued { .. } | Pushed::Replaced => self.objects += 1,
+            Pushed::Cut(_) => self.groups_cut += 1,
+            Pushed::Dropped => self.dropped += 1,
+            Pushed::Closed => {}
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct AudioNumbering {
     next: u64,
@@ -487,6 +513,24 @@ mod tests {
         });
         assert_eq!(received.groups, 2);
         assert_eq!(received.groups_cut, 1);
+    }
+
+    #[test]
+    fn a_sent_track_counts_what_its_queue_took_cut_and_dropped() {
+        let outbox = super::super::Outbox::new(super::super::Mode::Stream);
+        let object = |object: u32| Object {
+            group: 1,
+            object,
+            body: Vec::new(),
+            end: false,
+        };
+        let mut sent = Sent::default();
+        for at in 0..=OUTBOX as u32 + 1 {
+            sent.pushed(&outbox.push(object(at)));
+        }
+        assert_eq!(sent.objects, OUTBOX as u64);
+        assert_eq!(sent.groups_cut, 1);
+        assert_eq!(sent.dropped, 1);
     }
 
     fn voice_packet(object: u32) -> Object {

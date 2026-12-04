@@ -150,14 +150,14 @@ mod inner;
 #[cfg(all(feature = "call", not(feature = "browser")))]
 mod inner {
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::{Arc, Mutex, OnceLock};
+    use std::sync::{Arc, Mutex, Weak};
     use std::time::{Duration, Instant};
 
     use super::shared::*;
     use super::*;
     use crate::backend::live::media::{
         AudioNumbering, Chunker, FRESH, Frame, GOP, Ladder, Pace, PictureKind, Reassembler,
-        Received, Rung, VoiceRate,
+        Received, Rung, Sent, VoiceRate,
     };
     use crate::backend::live::{Data, Mode, Object, Pushed, Start};
     use crate::runtime::{HostLive, HostPublication, Subscribed, TrackHeard};
@@ -253,7 +253,7 @@ mod inner {
         }
     }
 
-    type Played = Arc<OnceLock<Option<(Arc<voice::Io>, Arc<voice::Voice>)>>>;
+    type Played = Option<(Arc<voice::Io>, Arc<voice::Voice>)>;
 
     enum Plays {
         Video(Entity<ducktape_av::Camera>),
@@ -289,8 +289,9 @@ mod inner {
             let (ending, ended) = oneshot::channel();
             publisher._ending = Some(ending);
             let standing = publisher.standing.clone();
+            let name = track.name.to_string();
             spawn("call-camera", move || {
-                publish_camera(feed, publication, standing, ended, kind);
+                publish_camera(feed, publication, standing, ended, kind, name);
             });
             self.publishers.insert(path.clone(), publisher);
             self.ensure_poll(cx);
@@ -514,7 +515,7 @@ mod inner {
                     state.status = wire::MediaStatus::Unsupported;
                 }
                 if let Plays::Audio(played) = &remote.plays
-                    && let Some(Some((io, voice))) = played.get()
+                    && let Some((io, voice)) = played
                 {
                     if let Some((status, detail)) = speaker_fault(io.speaker()) {
                         state.status = status;
@@ -592,19 +593,18 @@ mod inner {
             }
             wire::RemoteMedia::Audio { output } => {
                 voice::select_output(output.clone());
-                let played: Played = Arc::default();
-                let (word, heard) = (standing.clone(), played.clone());
+                let io = voice::hold();
+                let played: Played = match io.voice() {
+                    Ok(voice) => Some((io, Arc::new(voice))),
+                    Err(_) => {
+                        lock(&standing).unsupported = true;
+                        None
+                    }
+                };
+                let voice = played.as_ref().map(|(_, voice)| Arc::downgrade(voice));
+                let word = standing.clone();
                 spawn("call-audio", move || {
-                    let io = voice::hold();
-                    let voice = match io.voice() {
-                        Ok(voice) => Some((io, Arc::new(voice))),
-                        Err(_) => {
-                            lock(&word).unsupported = true;
-                            None
-                        }
-                    };
-                    let voice = heard.get_or_init(|| voice).clone();
-                    play_audio(&mut subscription, voice.map(|(_, voice)| voice), word);
+                    play_audio(&mut subscription, voice, word);
                 });
                 Plays::Audio(played)
             }
@@ -666,6 +666,7 @@ mod inner {
         standing: Arc<Mutex<Standing>>,
         mut ended: oneshot::Receiver<()>,
         kind: PictureKind,
+        track: String,
     ) {
         let started = Instant::now();
         let mut ladder = Ladder::new(started, kind);
@@ -688,6 +689,7 @@ mod inner {
         let mut pace = Pace::default();
         let mut last: Option<ducktape_av::Picture> = None;
         let mut shape = (0u32, 0u32);
+        let mut counted = Sent::default();
         loop {
             let woke = futures::executor::block_on(async {
                 let heard = futures::FutureExt::fuse(publication.next_heard());
@@ -721,6 +723,9 @@ mod inner {
                         up = true;
                     }
                     TrackHeard::Waiting | TrackHeard::Ended { .. } | TrackHeard::None => {
+                        if up {
+                            told_sent(&track, "call_video_sent", &counted);
+                        }
                         up = false;
                     }
                 }
@@ -736,6 +741,7 @@ mod inner {
             let taken = feed.take_tap();
             let fresh = taken.is_some();
             if let Some(mut picture) = taken {
+                counted.pictures += 1;
                 if feed.mirror.load(Ordering::Relaxed) {
                     picture.flip_horizontal();
                 }
@@ -757,6 +763,7 @@ mod inner {
             let (width, height) = kind.size(rung, picture.width, picture.height);
             if let Err(error) = encoder.set_size(width, height, rung.fps) {
                 tracing::warn!(target: "ducktape::call", %error, "a picture's size did not take");
+                counted.size_refused += 1;
                 continue;
             }
             if want_key || chunker.age(now).is_some_and(|age| age > GOP) {
@@ -765,12 +772,18 @@ mod inner {
             }
             let packet = match encoder.encode(picture, now - started) {
                 Ok(Some(packet)) => packet,
-                Ok(None) => continue,
+                Ok(None) => {
+                    counted.skipped += 1;
+                    continue;
+                }
                 Err(error) => {
                     tracing::warn!(target: "ducktape::call", %error, "a picture did not encode");
+                    counted.unencodable += 1;
                     continue;
                 }
             };
+            counted.frames += 1;
+            counted.keyframes += u64::from(packet.keyframe);
             let frame = Frame {
                 ts_ms: (now - started).as_millis() as u32,
                 keyframe: packet.keyframe,
@@ -790,7 +803,9 @@ mod inner {
                 ),
             );
             for object in objects {
-                match publication.push(object) {
+                let pushed = publication.push(object);
+                counted.pushed(&pushed);
+                match pushed {
                     Pushed::Queued { .. } | Pushed::Replaced | Pushed::Dropped => {}
                     Pushed::Cut(_) => {
                         tap(&mut sent, format_args!("cut"));
@@ -806,7 +821,26 @@ mod inner {
                 }
             }
         }
+        told_sent(&track, "call_video_sent_ended", &counted);
         feed.tapped.store(false, Ordering::Relaxed);
+    }
+
+    fn told_sent(track: &str, event: &'static str, sent: &Sent) {
+        tracing::info!(
+            target: "ducktape::call",
+            event,
+            track,
+            pictures = sent.pictures,
+            size_refused = sent.size_refused,
+            skipped = sent.skipped,
+            unencodable = sent.unencodable,
+            frames = sent.frames,
+            keyframes = sent.keyframes,
+            objects = sent.objects,
+            groups_cut = sent.groups_cut,
+            dropped = sent.dropped,
+            "a published picture's counts"
+        );
     }
 
     fn encoder_at(rung: Rung) -> Result<VideoEncoder, String> {
@@ -1052,7 +1086,7 @@ mod inner {
 
     fn play_audio(
         subscription: &mut crate::runtime::HostSubscription,
-        voice: Option<Arc<voice::Voice>>,
+        voice: Option<Weak<voice::Voice>>,
         standing: Arc<Mutex<Standing>>,
     ) {
         while let Some(item) = futures::executor::block_on(subscription.recv()) {
@@ -1069,7 +1103,7 @@ mod inner {
                     object,
                     body,
                 }) => {
-                    if let Some(voice) = &voice {
+                    if let Some(voice) = voice.as_ref().and_then(Weak::upgrade) {
                         voice.push(
                             group * u64::from(crate::backend::live::media::AUDIO_GROUP)
                                 + u64::from(object),

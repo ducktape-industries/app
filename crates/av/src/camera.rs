@@ -12,11 +12,13 @@ use std::sync::atomic::Ordering;
 use gpui_kit::*;
 
 use crate::backend::{self, CameraFeed};
+use crate::feed::Lease;
 
 /// One camera, open from [`Camera::new`] until dropped. Emits its
 /// [`crate::State`].
 pub struct Camera {
     feed: Arc<CameraFeed>,
+    lease: Arc<Lease>,
     shown: Option<Arc<RenderImage>>,
     fit: ObjectFit,
     asked: bool,
@@ -39,21 +41,27 @@ impl Camera {
         let feed = Arc::new(CameraFeed::default());
         feed.mirror.store(mirror, Ordering::Relaxed);
         feed.wanted.store(true, Ordering::Relaxed);
-        backend::start_camera(device, feed.clone());
-        Self::on(feed, fit, cx)
+        let lease = backend::lease_camera(device, feed.clone());
+        Self::on(feed, lease, fit, cx)
     }
 
     pub fn screen(fit: ObjectFit, sound: bool, cx: &mut Context<Self>) -> Self {
         let feed = Arc::new(CameraFeed::default());
         feed.wanted.store(true, Ordering::Relaxed);
         feed.sound.wanted.store(sound, Ordering::Relaxed);
+        let lease = feed.stopping();
         let capture = crate::screen::start(feed.clone(), cx);
-        let mut screen = Self::on(feed, fit, cx);
+        let mut screen = Self::on(feed, lease, fit, cx);
         screen._capture = capture;
         screen
     }
 
-    fn on(feed: Arc<CameraFeed>, fit: ObjectFit, cx: &mut Context<Self>) -> Self {
+    fn on(
+        feed: Arc<CameraFeed>,
+        lease: Arc<Lease>,
+        fit: ObjectFit,
+        cx: &mut Context<Self>,
+    ) -> Self {
         cx.on_release(|this: &mut Self, cx| {
             if let Some(shown) = this.shown.take() {
                 cx.drop_image(shown, None);
@@ -73,6 +81,7 @@ impl Camera {
         });
         Self {
             feed,
+            lease,
             shown: None,
             fit,
             asked: false,
@@ -89,7 +98,7 @@ impl Camera {
     pub fn remote(fit: ObjectFit, cx: &mut Context<Self>) -> (Self, Arc<CameraFeed>) {
         let feed = Arc::new(CameraFeed::default());
         feed.wanted.store(true, Ordering::Relaxed);
-        let camera = Self::on(feed.clone(), fit, cx);
+        let camera = Self::on(feed.clone(), feed.stopping(), fit, cx);
         (camera, feed)
     }
 
@@ -118,13 +127,13 @@ impl Camera {
 
     /// What lets this camera go at once when dropped ([`crate::Release`]).
     pub fn release(&self) -> crate::Release {
-        crate::Release(self.feed.clone())
+        crate::Release(self.lease.clone())
     }
 
     /// Whether this camera was let go: its device closes, or never opens.
     #[cfg(feature = "test-support")]
     pub fn let_go(&self) -> bool {
-        self.feed.stop.load(Ordering::Relaxed)
+        self.lease.ended()
     }
 
     fn heard(&mut self, cx: &mut Context<Self>) {
@@ -153,7 +162,7 @@ impl Camera {
 
 impl Drop for Camera {
     fn drop(&mut self) {
-        self.feed.stop.store(true, Ordering::Relaxed);
+        self.lease.end();
     }
 }
 

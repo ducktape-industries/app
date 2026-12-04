@@ -2,20 +2,21 @@
 //! gpui. Cameras through our own capture (V4L2 on Linux in `v4l2.rs`,
 //! AVFoundation on macOS and iOS in `apple.rs`, Camera2 on Android in
 //! `android.rs`) driven by one stream loop here,
-//! microphones and speakers through cpal, each piece on a thread of its
-//! own that leaves what it has in a feed ([`CameraFeed`], [`MicFeed`]) for
-//! the gpui side to read. Another backend replaces this file and those
+//! microphones and speakers through cpal; each device kind has one owner
+//! (`owner.rs`) whose session for each leased device leaves what it has in each lease's feed
+//! ([`CameraFeed`], [`MicFeed`]) for the gpui side to read. Another backend replaces this file and those
 //! two: the feeds, [`Device`], [`Status`] and the four functions are the
 //! whole surface (each OS lists its own microphones and speakers:
 //! `platform::audio_devices`).
 use std::collections::VecDeque;
-use std::sync::atomic::Ordering;
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait as _, StreamTrait as _};
 
 pub use crate::feed::*;
+use crate::owner::{Owner, Sink};
 use crate::platform;
 
 pub(crate) struct Moved {
@@ -39,64 +40,88 @@ pub(crate) fn moved(feed: &MicFeed, named: Option<&str>, moved: Moved) {
         (None, Some(heard)) => status.1 = heard.name,
         _ => {}
     }
+    drop(status);
+    feed.wake();
 }
 
 fn set(status: &Mutex<(Status, String)>, to: Status) {
     status.lock().expect("feed status").0 = to;
 }
 
-#[cfg(feature = "call")]
-pub(crate) fn hold_microphone(held: Arc<dyn Held>) -> Holding {
-    MICROPHONES.hold(held)
+static CAMERAS: Owner<CameraFeed> = Owner::new("av-camera", serve_camera);
+static MICROPHONES: Owner<dyn Hears> = Owner::new("av-microphone", serve_microphone);
+
+pub(crate) trait Hears: Sink {
+    fn heard(&self, mono: &[f32], rate: u32);
+    fn route(&self) -> Arc<MicFeed>;
 }
 
-struct Holders {
-    held: Mutex<Vec<Arc<dyn Held>>>,
-    closed: Condvar,
+impl Sink for CameraFeed {
+    fn told(&self, status: &Status, device: &str) {
+        self.set_device(device.into());
+        self.set_status(status.clone());
+    }
 }
 
-static CAMERAS: Holders = Holders::new();
-static MICROPHONES: Holders = Holders::new();
+struct Metered {
+    feed: Arc<MicFeed>,
+    recording: Recording,
+    heard: Queue,
+    rate: AtomicU32,
+}
 
-const DEVICE_RELEASE_WAIT: Duration = Duration::from_secs(2);
-
-impl Holders {
-    const fn new() -> Self {
+impl Metered {
+    fn new(feed: Arc<MicFeed>) -> Self {
         Self {
-            held: Mutex::new(Vec::new()),
-            closed: Condvar::new(),
-        }
-    }
-
-    fn hold(&'static self, feed: Arc<dyn Held>) -> Holding {
-        let deadline = Instant::now() + DEVICE_RELEASE_WAIT;
-        let mut held = self.held.lock().expect("holders");
-        while held.iter().any(|holder| holder.let_go()) {
-            let left = deadline.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                break;
-            }
-            held = self.closed.wait_timeout(held, left).expect("holders").0;
-        }
-        held.push(feed.clone());
-        Holding {
-            holders: self,
             feed,
+            recording: Recording::default(),
+            heard: Queue::default(),
+            rate: AtomicU32::new(0),
         }
     }
 }
 
-pub(crate) struct Holding {
-    holders: &'static Holders,
-    feed: Arc<dyn Held>,
+impl Sink for Metered {
+    fn told(&self, status: &Status, device: &str) {
+        if *status != Status::Live {
+            self.feed.level.store(0f32.to_bits(), Ordering::Relaxed);
+        }
+        *self.feed.status.lock().expect("feed status") = (status.clone(), device.into());
+    }
 }
 
-impl Drop for Holding {
-    fn drop(&mut self) {
-        let mut held = self.holders.held.lock().expect("holders");
-        held.retain(|holder| !Arc::ptr_eq(holder, &self.feed));
-        self.holders.closed.notify_all();
+impl Hears for Metered {
+    fn heard(&self, mono: &[f32], rate: u32) {
+        self.rate.store(rate, Ordering::Relaxed);
+        let power = mono.iter().map(|s| s * s).sum::<f32>() / mono.len().max(1) as f32;
+        let db = 10.0 * power.max(1e-10).log10();
+        let level = ((db + 60.0) / 60.0).clamp(0.0, 1.0);
+        self.feed.level.store(level.to_bits(), Ordering::Relaxed);
+        if let Some((samples, wanted)) = &mut *self.recording.lock().expect("recording") {
+            let room = wanted.saturating_sub(samples.len());
+            samples.extend(mono.iter().take(room));
+        }
+        if self.feed.monitoring() {
+            let mut heard = self.heard.lock().expect("heard");
+            heard.extend(mono);
+            let over = heard.len().saturating_sub(rate as usize / 5);
+            heard.drain(..over);
+        }
     }
+
+    fn route(&self) -> Arc<MicFeed> {
+        self.feed.clone()
+    }
+}
+
+#[cfg(feature = "call")]
+pub(crate) fn lease_microphone_to(device: Option<String>, sink: Arc<dyn Hears>) -> Arc<Lease> {
+    MICROPHONES.lease(device, sink)
+}
+
+#[cfg(feature = "test-support")]
+pub fn leased(device: &str) -> usize {
+    CAMERAS.leased(device) + MICROPHONES.leased(device)
 }
 
 const MAX_ID_BYTES: usize = 256;
@@ -114,46 +139,35 @@ pub fn cameras() -> Result<Vec<CameraDevice>, String> {
         .collect())
 }
 
-/// Opens `device` (the first camera when `None`) on a thread of its own
-/// and feeds its pictures until `feed.stop`.
-pub fn start_camera(device: Option<String>, feed: Arc<CameraFeed>) {
-    let spawned = std::thread::Builder::new()
-        .name("av-camera".into())
-        .spawn(move || run_camera(device, feed));
-    if let Err(error) = spawned {
-        tracing_error("camera thread", &error);
-    }
+pub(crate) fn lease_camera(device: Option<String>, feed: Arc<CameraFeed>) -> Arc<Lease> {
+    CAMERAS.lease(device, feed)
 }
 
-fn run_camera(device: Option<String>, feed: Arc<CameraFeed>) {
-    let _held = CAMERAS.hold(feed.clone());
-    if feed.let_go() {
-        return;
-    }
-    let feed = &*feed;
+fn serve_camera(owner: &'static Owner<CameraFeed>, device: &Option<String>) -> Option<Status> {
+    let to = Cameras(device);
     #[cfg(feature = "call")]
     if crate::fake::on() {
-        feed.set_device("Fake camera".into());
-        return stream(crate::fake::Bars::new(), feed);
+        owner.set_device(device, "Fake camera".into());
+        return stream(crate::fake::Bars::new(), &to);
     }
     let mut listed = cameras().unwrap_or_default().into_iter();
-    let found = match &device {
+    let found = match device {
         Some(id) => listed.find(|camera| &camera.device.id == id),
         None => listed.next(),
     };
     let Some(found) = found else {
-        return feed.set_status(Status::NoDevice);
+        return Some(Status::NoDevice);
     };
     if !platform::camera_allowed() {
-        return feed.set_status(Status::Denied);
+        return Some(Status::Denied);
     }
-    if feed.let_go() {
-        return;
+    if !owner.wants(device) {
+        return None;
     }
-    feed.set_device(found.device.name.clone());
+    owner.set_device(device, found.device.name.clone());
     match platform::open(&found.handle) {
-        Ok(camera) => stream(camera, feed),
-        Err(status) => feed.set_status(status),
+        Ok(camera) => stream(camera, &to),
+        Err(status) => Some(status),
     }
 }
 
@@ -202,10 +216,13 @@ pub(crate) fn start_screen(feed: Arc<CameraFeed>) {
     target_os = "android",
     target_os = "ios"
 ))]
-fn shared(opened: Result<impl Source, Status>, feed: &CameraFeed) {
-    match opened {
+fn shared(opened: Result<impl Source, Status>, feed: &Arc<CameraFeed>) {
+    let ended = match opened {
         Ok(screen) => stream(screen, feed),
-        Err(status) => feed.set_status(status),
+        Err(status) => Some(status),
+    };
+    if let Some(status) = ended {
+        feed.set_status(status);
     }
 }
 
@@ -213,19 +230,64 @@ pub(crate) const CAMERA_STOP_POLL_INTERVAL: Duration = Duration::from_millis(100
 pub(crate) const CAMERA_FRAME_SILENCE_TIMEOUT: Duration = Duration::from_millis(1500);
 pub(crate) const CAMERA_FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(5);
 
-pub(crate) fn stream(mut camera: impl Source, feed: &CameraFeed) {
+pub(crate) trait Pictures {
+    fn keep(&self) -> bool;
+    fn feeds(&self) -> Vec<Arc<CameraFeed>>;
+    fn live(&self);
+}
+
+impl Pictures for Arc<CameraFeed> {
+    fn keep(&self) -> bool {
+        !self.stop.load(Ordering::Relaxed)
+    }
+
+    fn feeds(&self) -> Vec<Arc<CameraFeed>> {
+        vec![self.clone()]
+    }
+
+    fn live(&self) {
+        self.set_status(Status::Live);
+    }
+}
+
+struct Cameras<'a>(&'a Option<String>);
+
+impl Pictures for Cameras<'_> {
+    fn keep(&self) -> bool {
+        CAMERAS.wants(self.0)
+    }
+
+    fn feeds(&self) -> Vec<Arc<CameraFeed>> {
+        CAMERAS.sinks(self.0)
+    }
+
+    fn live(&self) {
+        CAMERAS.set_status(self.0, Status::Live);
+    }
+}
+
+fn give(feed: &CameraFeed, picture: Picture) {
+    if feed.tapped.load(Ordering::Relaxed) {
+        feed.leave_tap(picture.clone());
+    }
+    feed.show(picture);
+}
+
+pub(crate) fn stream(mut camera: impl Source, to: &impl Pictures) -> Option<Status> {
     let opened = Instant::now();
     let mut last: Option<Instant> = None;
     let ended = loop {
-        if feed.stop.load(Ordering::Relaxed) {
+        if !to.keep() {
             break None;
         }
-        let wanted = feed.wanted.load(Ordering::Relaxed) || feed.tapped.load(Ordering::Relaxed);
-        let got = camera.next(
-            CAMERA_STOP_POLL_INTERVAL,
-            wanted,
-            feed.mirror.load(Ordering::Relaxed),
-        );
+        let feeds = to.feeds();
+        let wanted = feeds
+            .iter()
+            .any(|feed| feed.wanted.load(Ordering::Relaxed) || feed.tapped.load(Ordering::Relaxed));
+        let mirror = feeds
+            .first()
+            .is_some_and(|feed| feed.mirror.load(Ordering::Relaxed));
+        let got = camera.next(CAMERA_STOP_POLL_INTERVAL, wanted, mirror);
         match got {
             Err(status) => break Some(status),
             Ok(Got::Nothing) => match last {
@@ -239,35 +301,37 @@ pub(crate) fn stream(mut camera: impl Source, feed: &CameraFeed) {
             },
             Ok(got) => {
                 if last.is_none() {
-                    feed.set_status(Status::Live);
+                    to.live();
                 }
                 last = Some(Instant::now());
-                if let Got::Picture(picture) = got {
-                    if feed.tapped.load(Ordering::Relaxed) {
-                        feed.leave_tap(picture.clone());
+                if let Got::Picture(picture) = got
+                    && let Some((newest, others)) = feeds.split_first()
+                {
+                    for feed in others {
+                        give(feed, picture.clone());
                     }
-                    feed.show(picture);
+                    give(newest, picture);
                 }
             }
         }
     };
     drop(camera);
-    if let Some(status) = ended {
-        feed.set_status(status);
-    }
+    ended
 }
 
-/// Opens `device` (the default microphone when `None`) on a thread of its
-/// own: its level into `feed`, a recording asked through `feed.ask`
-/// played back on `feed.output`, and the monitor while `feed.monitor`,
-/// until `feed.stop`.
-pub fn start_microphone(device: Option<String>, feed: Arc<MicFeed>) {
+pub(crate) fn lease_microphone(device: Option<String>, feed: Arc<MicFeed>) -> Arc<Lease> {
+    let metered = Arc::new(Metered::new(feed.clone()));
+    let lease = MICROPHONES.lease(device, metered.clone());
     let spawned = std::thread::Builder::new()
-        .name("av-microphone".into())
-        .spawn(move || run_microphone(device, &feed));
+        .name("av-meter".into())
+        .spawn(move || meter(&metered));
     if let Err(error) = spawned {
-        tracing_error("microphone thread", &error);
+        tracing_error("meter thread", &error);
     }
+    Lease::new(move || {
+        lease.end();
+        feed.stop.store(true, Ordering::Relaxed);
+    })
 }
 
 type Recording = Arc<Mutex<Option<(Vec<f32>, usize)>>>;
@@ -312,86 +376,97 @@ pub(crate) fn stream_event(error: &cpal::Error, routed_in_place: bool) -> Stream
     }
 }
 
-fn run_microphone(device: Option<String>, feed: &Arc<MicFeed>) {
-    let _held = MICROPHONES.hold(feed.clone());
-    if feed.let_go() {
-        return;
-    }
+fn serve_microphone(owner: &'static Owner<dyn Hears>, device: &Option<String>) -> Option<Status> {
     #[cfg(feature = "call")]
     if crate::fake::on() {
-        return crate::fake::run_microphone(feed);
+        return crate::fake::microphone(owner, device);
     }
+    let route = owner.sinks(device).first()?.route();
     let host = cpal::default_host();
     let prepared = match platform::prepare(device.as_deref()) {
         Ok(prepared) => prepared,
-        Err(status) => return set(&feed.status, status),
+        Err(status) => return Some(status),
     };
     let named = prepared.device().or(device.as_deref());
     let Some(input) = platform::find(&host, named, true) else {
-        return set(&feed.status, Status::NoDevice);
+        return Some(Status::NoDevice);
     };
     if !platform::microphone_allowed() {
-        return set(&feed.status, Status::Denied);
+        return Some(Status::Denied);
     }
-    if feed.let_go() {
-        return;
+    if !owner.wants(device) {
+        return None;
     }
-    let _session = match platform::activate(Some((feed, device.as_deref()))) {
+    let session = match platform::activate(Some((&route, device.as_deref()))) {
         Ok(session) => session,
-        Err(status) => return set(&feed.status, status),
+        Err(status) => return Some(status),
     };
-    feed.status.lock().expect("feed status").1 = platform::input_name(&input);
+    let name = platform::input_name(&input);
     let config = match input.default_input_config() {
         Ok(config) => config,
-        Err(error) => return set(&feed.status, audio_fault(&error, false)),
+        Err(error) => return Some(audio_fault(&error, false)),
     };
-    let rate = config.sample_rate();
-    let recording = Recording::default();
-    let heard = Queue::default();
-    let stream = match capture(
-        &input,
-        device.as_deref(),
-        &config,
-        feed.clone(),
-        recording.clone(),
-        heard.clone(),
-    ) {
+    let stream = match capture(owner, &input, device.as_deref(), &config, route.clone()) {
         Ok(stream) => stream,
-        Err(error) => return set(&feed.status, audio_fault(&error, false)),
+        Err(error) => return Some(audio_fault(&error, false)),
     };
     if let Err(error) = stream.play() {
-        return set(&feed.status, audio_fault(&error, false));
+        return Some(audio_fault(&error, false));
     }
-    serve(stream, &host, rate, &recording, &heard, feed);
-    feed.level.store(0f32.to_bits(), Ordering::Relaxed);
+    held(owner, device, &route, (stream, session, prepared), name)
 }
 
-fn serve<S>(
-    input: S,
-    host: &cpal::Host,
-    rate: u32,
-    recording: &Recording,
-    heard: &Queue,
-    feed: &MicFeed,
-) {
-    let ended = || feed.ended.lock().expect("feed ended").is_some();
-    {
-        let mut status = feed.status.lock().expect("feed status");
-        if status.0 == Status::Starting && !ended() {
-            status.0 = Status::Live;
+fn held(
+    owner: &'static Owner<dyn Hears>,
+    device: &Option<String>,
+    route: &Arc<MicFeed>,
+    open: impl Sized,
+    mut named: String,
+) -> Option<Status> {
+    let mut woken = route.listen_as_owner();
+    let wake = route.clone();
+    owner.on_change(device, move || wake.wake());
+    route.status.lock().expect("feed status").1 = named.clone();
+    owner.set_device(device, named.clone());
+    owner.set_status(device, Status::Live);
+    while owner.wants(device) && !route.has_ended() {
+        if futures_lite::future::block_on(futures_lite::StreamExt::next(&mut woken)).is_none() {
+            break;
+        }
+        let now = route.status.lock().expect("feed status").1.clone();
+        if now != named {
+            named = now;
+            owner.set_device(device, named.clone());
         }
     }
-    let live = || feed.status.lock().expect("feed status").0 == Status::Live && !ended();
+    drop(open);
+    route.take_ended()
+}
+
+fn meter(metered: &Metered) {
+    let feed = &*metered.feed;
+    let (recording, heard) = (&metered.recording, &metered.heard);
+    let host = cpal::default_host();
+    let going = || {
+        matches!(
+            feed.status.lock().expect("feed status").0,
+            Status::Starting | Status::Live
+        )
+    };
     let mut playing: Option<(cpal::Stream, Queue)> = None;
     let mut monitoring: Option<(cpal::Stream, Option<String>)> = None;
     let output = || feed.output.lock().expect("feed output").clone();
     let playback = |to: Playback| *feed.playback.lock().expect("feed playback") = to;
-    let play = |on: Option<&str>, queue: Queue| {
-        let device = platform::find(host, on, false).ok_or(Status::Failed("no speaker".into()))?;
+    let play = |on: Option<&str>, queue: Queue, rate: u32| {
+        let device = platform::find(&host, on, false).ok_or(Status::Failed("no speaker".into()))?;
         speaker(&device, rate, queue)
     };
-    while !feed.stop.load(Ordering::Relaxed) && live() {
+    while !feed.stop.load(Ordering::Relaxed) && going() {
         std::thread::sleep(Duration::from_millis(10));
+        let rate = metered.rate.load(Ordering::Relaxed);
+        if rate == 0 {
+            continue;
+        }
         let asked = feed.ask.lock().expect("feed ask").take();
         if let Some(ask) = asked {
             playing = None;
@@ -415,7 +490,7 @@ fn serve<S>(
         };
         if let Some(samples) = recorded {
             let queue = Queue::new(Mutex::new(VecDeque::from(samples)));
-            match play(output().as_deref(), queue.clone()) {
+            match play(output().as_deref(), queue.clone(), rate) {
                 Ok(stream) => {
                     playing = Some((stream, queue));
                     playback(Playback::Playing);
@@ -442,7 +517,7 @@ fn serve<S>(
             && monitoring.is_none()
         {
             heard.lock().expect("heard").clear();
-            match play(on.as_deref(), heard.clone()) {
+            match play(on.as_deref(), heard.clone(), rate) {
                 Ok(stream) => monitoring = Some((stream, on)),
                 Err(status) => {
                     set(&feed.status, status);
@@ -451,11 +526,7 @@ fn serve<S>(
             }
         }
     }
-    drop((input, playing, monitoring));
-    let why = feed.ended.lock().expect("feed ended").take();
-    if let Some(why) = why {
-        set(&feed.status, why);
-    }
+    drop((playing, monitoring));
 }
 
 pub(crate) fn with_twenty_millisecond_buffer(
@@ -470,31 +541,19 @@ pub(crate) fn with_twenty_millisecond_buffer(
 }
 
 fn capture(
+    owner: &'static Owner<dyn Hears>,
     input: &cpal::Device,
     named: Option<&str>,
     config: &cpal::SupportedStreamConfig,
-    feed: Arc<MicFeed>,
-    recording: Recording,
-    heard: Queue,
+    errors: Arc<MicFeed>,
 ) -> Result<cpal::Stream, cpal::Error> {
     let channels = usize::from(config.channels()).max(1);
-    let rate = config.sample_rate() as usize;
-    let errors = feed.clone();
+    let rate = config.sample_rate();
+    let device = named.map(str::to_owned);
     let on_samples = move |mono: &mut dyn Iterator<Item = f32>| {
         let mono: Vec<f32> = mono.collect();
-        let power = mono.iter().map(|s| s * s).sum::<f32>() / mono.len().max(1) as f32;
-        let db = 10.0 * power.max(1e-10).log10();
-        let level = ((db + 60.0) / 60.0).clamp(0.0, 1.0);
-        feed.level.store(level.to_bits(), Ordering::Relaxed);
-        if let Some((samples, wanted)) = &mut *recording.lock().expect("recording") {
-            let room = wanted.saturating_sub(samples.len());
-            samples.extend(mono.iter().take(room));
-        }
-        if feed.monitoring() {
-            let mut heard = heard.lock().expect("heard");
-            heard.extend(&mono);
-            let over = heard.len().saturating_sub(rate / 5);
-            heard.drain(..over);
+        for sink in owner.sinks(&device) {
+            sink.heard(&mono, rate);
         }
     };
     let named = named.map(str::to_owned);
@@ -814,8 +873,9 @@ mod tests {
             assert!(platform::find(&host, Some(name), false).is_none(), "{name}");
             let feed = Arc::new(MicFeed::default());
             *feed.output.lock().unwrap() = Some(name.clone());
-            run_microphone(Some(name.clone()), &feed);
-            assert_eq!(feed.status.lock().unwrap().0, Status::NoDevice, "{name}");
+            let lease = lease_microphone(Some(name.clone()), feed.clone());
+            until(name, || feed.status.lock().unwrap().0 == Status::NoDevice);
+            drop(lease);
         }
         assert!(!written.exists(), "a plugin wrote {path}");
     }
@@ -859,35 +919,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_device_opens_only_once_the_one_let_go_has_closed() {
-        static HOLDERS: Holders = Holders::new();
-        let old = Arc::new(MicFeed::default());
-        let closing = HOLDERS.hold(old.clone());
-        old.stop.store(true, Ordering::Relaxed);
-        let (opened, heard) = std::sync::mpsc::channel();
-        let next = std::thread::spawn(move || {
-            let held = HOLDERS.hold(Arc::new(MicFeed::default()));
-            opened.send(Instant::now()).unwrap();
-            held
-        });
-        assert!(
-            heard.recv_timeout(Duration::from_millis(200)).is_err(),
-            "opened while the old one still held the device"
-        );
-        let closed = Instant::now();
-        drop(closing);
-        let at = heard.recv_timeout(Duration::from_secs(1)).expect("opens");
-        assert!(at >= closed);
-        let _live = next.join().unwrap();
-        let waited = Instant::now();
-        let _other = HOLDERS.hold(Arc::new(MicFeed::default()));
-        assert!(
-            waited.elapsed() < Duration::from_millis(100),
-            "a live holder held another up"
-        );
-    }
-
     struct Fake {
         frames: usize,
         run: Run,
@@ -903,7 +934,7 @@ mod tests {
 
     impl Source for Fake {
         fn next(&mut self, wait: Duration, wanted: bool, _: bool) -> Result<Got, Status> {
-            if self.run.feed.let_go() {
+            if self.run.feed.stop.load(Ordering::SeqCst) {
                 self.run.after_stop.fetch_add(1, Ordering::SeqCst);
             }
             if self.frames == 0 {
@@ -945,7 +976,11 @@ mod tests {
             run: run.clone(),
         };
         let feed = run.feed.clone();
-        std::thread::spawn(move || stream(camera, &feed));
+        std::thread::spawn(move || {
+            if let Some(status) = stream(camera, &feed) {
+                feed.set_status(status);
+            }
+        });
         run
     }
 
@@ -964,68 +999,33 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_microphone_no_longer_live_lets_its_device_go() {
-        struct Stream(Arc<AtomicBool>);
-        impl Drop for Stream {
-            fn drop(&mut self) {
-                self.0.store(true, Ordering::SeqCst);
-            }
-        }
-        let serving = |feed: Arc<MicFeed>, closed: Arc<AtomicBool>| {
-            std::thread::spawn(move || {
-                let host = cpal::default_host();
-                let (recording, heard) = (Recording::default(), Queue::default());
-                serve(Stream(closed), &host, 48_000, &recording, &heard, &feed)
-            })
-        };
-        let status = |feed: &MicFeed| feed.status.lock().unwrap().0.clone();
-        let feed = Arc::new(MicFeed::default());
-        let closed = Arc::new(AtomicBool::new(false));
-        let served = serving(feed.clone(), closed.clone());
-        until("live", || status(&feed) == Status::Live);
-        assert!(!closed.load(Ordering::SeqCst));
-        let took = Status::Gone("A call took the microphone.".into());
-        set(&feed.status, took.clone());
-        until("let go", || closed.load(Ordering::SeqCst));
-        served.join().unwrap();
-        assert_eq!(status(&feed), took);
-        assert!(!feed.let_go(), "its piece still holds it");
+    static ROUTED: Owner<dyn Hears> = Owner::new("test-microphone", routed);
+    static CLOSED: AtomicBool = AtomicBool::new(false);
 
-        let ended = Arc::new(MicFeed::default());
-        set(&ended.status, took.clone());
-        let closed = Arc::new(AtomicBool::new(false));
-        serving(ended.clone(), closed.clone()).join().unwrap();
-        assert!(closed.load(Ordering::SeqCst));
-        assert_eq!(status(&ended), took);
-    }
-
-    #[test]
-    fn a_microphone_ended_under_its_piece_is_told_once_let_go() {
-        struct Stream(Arc<AtomicBool>);
+    fn routed(owner: &'static Owner<dyn Hears>, device: &Option<String>) -> Option<Status> {
+        struct Stream;
         impl Drop for Stream {
             fn drop(&mut self) {
                 std::thread::sleep(Duration::from_millis(50));
-                self.0.store(true, Ordering::SeqCst);
+                CLOSED.store(true, Ordering::SeqCst);
             }
         }
+        let route = owner.sinks(device).first()?.route();
+        held(owner, device, &route, Stream, "Headset".into())
+    }
+
+    #[test]
+    fn a_microphone_ended_under_its_lease_is_told_once_closed() {
         let status = |feed: &MicFeed| feed.status.lock().unwrap().0.clone();
         let told = |end: &dyn Fn(&MicFeed)| {
+            CLOSED.store(false, Ordering::SeqCst);
             let feed = Arc::new(MicFeed::default());
-            let closed = Arc::new(AtomicBool::new(false));
-            let served = {
-                let (feed, closed) = (feed.clone(), closed.clone());
-                std::thread::spawn(move || {
-                    let host = cpal::default_host();
-                    let (recording, heard) = (Recording::default(), Queue::default());
-                    serve(Stream(closed), &host, 48_000, &recording, &heard, &feed)
-                })
-            };
+            let lease = ROUTED.lease(Some("headset".into()), Arc::new(Metered::new(feed.clone())));
             until("live", || status(&feed) == Status::Live);
             end(&feed);
             until("told", || status(&feed) != Status::Live);
-            assert!(closed.load(Ordering::SeqCst), "told before let go");
-            served.join().unwrap();
+            assert!(CLOSED.load(Ordering::SeqCst), "told before closed");
+            drop(lease);
             status(&feed)
         };
         let took = Status::Gone("A call took the microphone.".into());
@@ -1072,7 +1072,7 @@ mod tests {
         });
         assert_eq!(status(&run.feed), Status::Live);
         assert!(!run.feed.has_picture());
-        run.feed.stop();
+        run.feed.stop.store(true, Ordering::Relaxed);
         until("released", || run.released.load(Ordering::SeqCst));
         assert!(
             run.after_stop.load(Ordering::SeqCst) <= 1,

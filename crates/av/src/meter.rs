@@ -2,7 +2,6 @@
 //! the meter alone (its view never draws for it), and the recording and
 //! the monitor it runs.
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 use gpui_kit::*;
 
@@ -12,11 +11,13 @@ use std::time::Instant;
 use web_time::Instant;
 
 use crate::backend::{self, Ask, MicFeed};
+use crate::feed::Lease;
 
 /// One microphone, open from [`Meter::new`] until dropped. Emits its
 /// [`crate::State`].
 pub struct Meter {
     feed: Arc<MicFeed>,
+    lease: Arc<Lease>,
     color: Hsla,
     shown: f32,
     speaking: Speaking,
@@ -39,8 +40,8 @@ impl Meter {
     ) -> Self {
         let feed = Arc::new(MicFeed::default());
         *feed.output.lock().expect("feed output") = output;
-        backend::start_microphone(device, feed.clone());
-        Self::on(feed, color, cx)
+        let lease = backend::lease_microphone(device, feed.clone());
+        Self::on(feed, lease, color, cx)
     }
 
     /// A meter over a feed the caller fills (a call's voice I/O: its
@@ -49,7 +50,7 @@ impl Meter {
     #[cfg(feature = "call")]
     pub fn fed(color: Hsla, cx: &mut Context<Self>) -> (Self, Arc<MicFeed>) {
         let feed = Arc::new(MicFeed::default());
-        let meter = Self::on(feed.clone(), color, cx);
+        let meter = Self::on(feed.clone(), feed.stopping(), color, cx);
         (meter, feed)
     }
 
@@ -59,7 +60,7 @@ impl Meter {
         &self.feed
     }
 
-    fn on(feed: Arc<MicFeed>, color: Hsla, cx: &mut Context<Self>) -> Self {
+    fn on(feed: Arc<MicFeed>, lease: Arc<Lease>, color: Hsla, cx: &mut Context<Self>) -> Self {
         let _poll = cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(crate::POLL).await;
@@ -70,6 +71,7 @@ impl Meter {
         });
         Self {
             feed,
+            lease,
             color,
             shown: 0.,
             speaking: Speaking::default(),
@@ -126,14 +128,14 @@ impl Meter {
     /// What lets this microphone go at once when dropped
     /// ([`crate::Release`]).
     pub fn release(&self) -> crate::Release {
-        crate::Release(self.feed.clone())
+        crate::Release(self.lease.clone())
     }
 
     /// Whether this microphone was let go: its device closes, or never
     /// opens.
     #[cfg(feature = "test-support")]
     pub fn let_go(&self) -> bool {
-        self.feed.stop.load(Ordering::Relaxed)
+        self.lease.ended()
     }
 
     pub fn state(&self) -> &crate::State {
@@ -204,7 +206,7 @@ impl Speaking {
 
 impl Drop for Meter {
     fn drop(&mut self) {
-        self.feed.stop.store(true, Ordering::Relaxed);
+        self.lease.end();
     }
 }
 

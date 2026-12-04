@@ -1,14 +1,17 @@
 //! Shared call voice I/O: selected devices, echo cancellation and mixed playback.
-//! Capture and playback holders control stream lifetime; a changed selection closes the old stream.
+//! The microphone is leased from its owner while any capture lives, the speaker opens while any
+//! voice lives; a changed selection closes the old one.
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak, mpsc};
 use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait as _, StreamTrait as _};
 
-use crate::backend::{self, MicFeed, Status};
+use crate::backend::{self, Hears, MicFeed, Status};
 use crate::codec::{FRAME, SAMPLE_RATE};
+use crate::feed::Lease;
 use crate::mixer::{self, Mixer, Source};
+use crate::owner::Sink;
 use crate::platform;
 
 const BLOCK: usize = 480;
@@ -181,12 +184,88 @@ impl Drop for Io {
     }
 }
 
-impl backend::Held for Io {
-    fn let_go(&self) -> bool {
-        self.stop.load(Ordering::Relaxed) || self.capturing.load(Ordering::Relaxed) == 0
+struct Heard {
+    io: Weak<Io>,
+    taken: Mutex<Taken>,
+}
+
+struct Taken {
+    due: f64,
+    block: Vec<f32>,
+    processed: [f32; BLOCK],
+    frame: Vec<f32>,
+}
+
+impl Heard {
+    fn new(io: &Arc<Io>) -> Arc<Self> {
+        Arc::new(Self {
+            io: Arc::downgrade(io),
+            taken: Mutex::new(Taken {
+                due: 0.,
+                block: Vec::with_capacity(BLOCK),
+                processed: [0.; BLOCK],
+                frame: Vec::with_capacity(FRAME),
+            }),
+        })
     }
-    fn stop(&self) {
-        self.stop.store(true, Ordering::Relaxed);
+}
+
+impl Sink for Heard {
+    fn told(&self, status: &Status, device: &str) {
+        let Some(io) = self.io.upgrade() else { return };
+        io.set_status(status.clone(), device);
+        if !matches!(status, Status::Starting | Status::Live) {
+            io.feed.end(status.clone());
+        }
+    }
+}
+
+impl Hears for Heard {
+    fn heard(&self, mono: &[f32], rate: u32) {
+        let Some(io) = self.io.upgrade() else { return };
+        let step = f64::from(SAMPLE_RATE) / f64::from(rate.max(1));
+        let mut taken = lock(&self.taken);
+        let Taken {
+            due,
+            block,
+            processed,
+            frame,
+        } = &mut *taken;
+        for &sample in mono {
+            *due += step;
+            while *due >= 1. {
+                *due -= 1.;
+                block.push(sample);
+            }
+            if block.len() < BLOCK {
+                continue;
+            }
+            {
+                let mut apm = lock(&io.apm);
+                let _ = apm.set_stream_delay_ms(io.delay_ms);
+                if apm
+                    .process_capture_f32(&[&block[..BLOCK]], &mut [&mut processed[..]])
+                    .is_err()
+                {
+                    processed.copy_from_slice(&block[..BLOCK]);
+                }
+            }
+            block.clear();
+            frame.extend_from_slice(&processed[..]);
+            if frame.len() >= FRAME {
+                let mut whole = [0f32; FRAME];
+                whole.copy_from_slice(&frame[..FRAME]);
+                frame.clear();
+                io.heard(whole);
+            }
+        }
+    }
+
+    fn route(&self) -> Arc<MicFeed> {
+        self.io
+            .upgrade()
+            .map(|io| io.feed.clone())
+            .unwrap_or_default()
     }
 }
 
@@ -299,7 +378,7 @@ impl Voice {
 
 fn run(io: Weak<Io>) {
     let host = cpal::default_host();
-    let mut input: Option<Opened> = None;
+    let mut input: Option<Arc<Lease>> = None;
     let mut output: Option<(cpal::Stream, platform::Active)> = None;
     let (mut retry_in, mut retry_out) = (Retry::default(), Retry::default());
     let (mut input_device, mut output_device) = (None, None);
@@ -332,13 +411,10 @@ fn run(io: Weak<Io>) {
         }
         match (io.capturing(), input.is_some()) {
             (true, false) if retry_in.may(now) => {
-                match open_input(&host, &io, devices.input.as_deref()) {
-                    Ok(opened) => input = Some(opened),
-                    Err(status) => {
-                        retry_in.failed(now, &status);
-                        io.set_status(status, String::new());
-                    }
-                }
+                input = Some(backend::lease_microphone_to(
+                    devices.input.clone(),
+                    Heard::new(&io),
+                ));
             }
             (false, true) => {
                 input = None;
@@ -389,107 +465,6 @@ fn select_device<T>(
     selected.clone_from(requested);
     true
 }
-
-fn open_input(host: &cpal::Host, io: &Arc<Io>, selected: Option<&str>) -> Result<Opened, Status> {
-    let holding = backend::hold_microphone(io.clone());
-    let prepared = platform::prepare(selected)?;
-    let named = prepared.device().or(selected);
-    let device = platform::find(host, named, true).ok_or(Status::NoDevice)?;
-    if !platform::microphone_allowed() {
-        return Err(Status::Denied);
-    }
-    let session = platform::activate(Some((&io.feed, selected)))?;
-    let config = device
-        .default_input_config()
-        .map_err(|error| backend::audio_fault(&error, false))?;
-    let name = platform::input_name(&device);
-    let channels = usize::from(config.channels()).max(1);
-    let nearest_sample_rate_step = f64::from(SAMPLE_RATE) / f64::from(config.sample_rate());
-    let mut due = 0f64;
-    let mut block = Vec::with_capacity(BLOCK);
-    let mut processed = [0f32; BLOCK];
-    let mut frame = Vec::with_capacity(FRAME);
-    let delay_ms = io.delay_ms;
-    let weak = Arc::downgrade(io);
-    let mut on_mono = move |sample: f32| {
-        due += nearest_sample_rate_step;
-        while due >= 1. {
-            due -= 1.;
-            block.push(sample);
-        }
-        if block.len() < BLOCK {
-            return;
-        }
-        let Some(io) = weak.upgrade() else { return };
-        {
-            let mut apm = lock(&io.apm);
-            let _ = apm.set_stream_delay_ms(delay_ms);
-            if apm
-                .process_capture_f32(&[&block[..BLOCK]], &mut [&mut processed[..]])
-                .is_err()
-            {
-                processed.copy_from_slice(&block[..BLOCK]);
-            }
-        }
-        block.clear();
-        frame.extend_from_slice(&processed);
-        if frame.len() >= FRAME {
-            let mut whole = [0f32; FRAME];
-            whole.copy_from_slice(&frame[..FRAME]);
-            frame.clear();
-            io.heard(whole);
-        }
-    };
-    let errors = io.clone();
-    let on_error = move |error: cpal::Error| {
-        if let backend::StreamEvent::Ended(status) =
-            backend::stream_event(&error, platform::ROUTED_IN_PLACE)
-        {
-            errors.set_status(status, String::new());
-        }
-    };
-    macro_rules! typed {
-        ($t:ty) => {
-            device.build_input_stream::<$t, _, _>(
-                backend::with_twenty_millisecond_buffer(&config),
-                move |data: &[$t], _| {
-                    for chunk in data.chunks(channels) {
-                        let mono = chunk
-                            .iter()
-                            .map(|s| <f32 as cpal::FromSample<$t>>::from_sample_(*s))
-                            .sum::<f32>()
-                            / chunk.len() as f32;
-                        on_mono(mono);
-                    }
-                },
-                on_error,
-                None,
-            )
-        };
-    }
-    let stream = match config.sample_format() {
-        cpal::SampleFormat::F32 => typed!(f32),
-        cpal::SampleFormat::I16 => typed!(i16),
-        cpal::SampleFormat::I32 => typed!(i32),
-        cpal::SampleFormat::U16 => typed!(u16),
-        other => {
-            return Err(Status::Failed(format!("the microphone sends {other}")));
-        }
-    }
-    .map_err(|error| backend::audio_fault(&error, false))?;
-    stream
-        .play()
-        .map_err(|error| backend::audio_fault(&error, false))?;
-    io.set_status(Status::Live, name);
-    Ok((stream, holding, session, prepared))
-}
-
-type Opened = (
-    cpal::Stream,
-    backend::Holding,
-    platform::Active,
-    platform::Prepared,
-);
 
 fn open_output(
     host: &cpal::Host,
