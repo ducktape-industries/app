@@ -1,6 +1,10 @@
-//! Each program's NOTIFIER: the headless module its code blob carries as
-//! the `ducktape.notify` section (`backend::views::NOTIFY_SECTION`; the
-//! programs SDK's `view::Notifier`). The program decides there what becomes
+//! Each program's NOTIFIER: the headless half of its view, which the view's
+//! own module carries beside the view (its `ducktape.notify.manifest`
+//! section and `notify_init`/`notify_tick`), or, in code packed before that,
+//! a module of its own, the `ducktape.notify` section of the code blob
+//! (`backend::views::NOTIFY_SECTION`); which one, and so the entries it is
+//! seated by, is decided here alone ([`carried`]). The programs SDK's
+//! `view::Notifier`. The program decides there what becomes
 //! a notice, for whom, in what words, under what tag and link, and when it
 //! is taken down; the app runs it and carries what it asks, as it does a
 //! view's. No program is named here, and no notice is judged here.
@@ -8,16 +12,17 @@
 //! One runs per program the network in hand lists, whatever panes are
 //! open, on a thread of its own: never on the window thread, never on the
 //! kernel's runtime. It is a [`View`] with no tree (`View::notifier`),
-//! seated by the shell's runner as a view is (`contract::ViewInstance`: a
-//! module with no `snapshot`/`restore`, its tick answering a turn): a
+//! seated by the shell's runner as a view is, by the entries [`carried`]
+//! names (`contract::ViewInstance`: no `snapshot`/`restore`, its tick
+//! answering a turn): a
 //! view's manifest and memory budget, its requests routed as
 //! a view's (`View::answer`, the kernel contract), its props the session
 //! every view gets. Its manifest may not declare what needs the person in
 //! front of it ([`UNATTENDED`]): it is refused before it starts.
 //!
-//! - A roster read starts one for each listed program whose blob carries
-//!   the section, and replaces one whose program's code moved. A view-only
-//!   entry's blob is its view, which carries the section the same way.
+//! - A roster read starts one for each listed program whose code carries a
+//!   notifier, and replaces one whose program's code moved. A view-only
+//!   entry's blob is its view, which carries it the same way.
 //! - It stops when its program leaves the roster, on a connect (the read
 //!   after it starts each again, on the new node: what came meanwhile is
 //!   the notifier's to catch up on, from what it keeps in its store), when
@@ -44,7 +49,7 @@
 //! network in hand's: a followed set per chain ([`follow`]).
 use super::*;
 use crate::backend::views::Program;
-use crate::contract::Banners;
+use crate::contract::{Banners, Entries};
 use notify::{CenterHandle, Permission, Settings};
 
 mod follow;
@@ -274,15 +279,16 @@ impl Notifiers {
         let wanted = wanted(programs, &blocked);
         let mut running = lock(&self.running);
         running.retain(|program, run| {
-            run.rev == asked_of.rev && wanted.get(program) == Some(&run.code)
+            let listed = wanted.get(program).map(|(code, _)| code);
+            run.rev == asked_of.rev && listed == Some(&run.code)
         });
         let mut starting = Vec::new();
-        for (program, code) in wanted {
+        for (program, (code, bare)) in wanted {
             if !running.contains_key(program) {
                 let (stop, stopped) = tokio::sync::watch::channel(false);
                 let rev = asked_of.rev;
                 running.insert(program, Running { code, rev, stop });
-                starting.push((program, code, stopped));
+                starting.push((program, code, bare, stopped));
             }
         }
         if !starting.is_empty() {
@@ -309,13 +315,14 @@ impl Notifiers {
     }
 }
 
-/// The notifiers `programs` want run, by program, with the code each runs:
-/// every listed entry's, a view-only one's too, but those `blocked` names.
-fn wanted(programs: &[Program], blocked: &[String]) -> HashMap<&'static str, abi::BlobId> {
+/// The notifiers `programs` want run, by program, with the code each runs
+/// and whether that code is the view itself (a view-only entry's): every
+/// listed entry's, but those `blocked` names.
+fn wanted(programs: &[Program], blocked: &[String]) -> HashMap<&'static str, (abi::BlobId, bool)> {
     programs
         .iter()
         .filter(|program| !blocked.contains(&program.name))
-        .map(|program| (intern(&program.name), program.code))
+        .map(|program| (intern(&program.name), (program.code, program.bare)))
         .collect()
 }
 
@@ -376,6 +383,7 @@ fn start(
     programs: Vec<(
         &'static str,
         abi::BlobId,
+        bool,
         tokio::sync::watch::Receiver<bool>,
     )>,
     asked_of: Connection,
@@ -392,18 +400,18 @@ fn start(
         if let Some(components) = &asked_of.components {
             let codes = programs
                 .iter()
-                .filter(|(_, _, stopped)| !*stopped.borrow())
-                .map(|(_, code, _)| (*code, false))
+                .filter(|(_, _, _, stopped)| !*stopped.borrow())
+                .map(|(_, code, bare, _)| (*code, *bare))
                 .collect::<Vec<_>>();
             components
-                .prefetch(&codes, crate::backend::views::Component::Notifier)
+                .prefetch(&codes, crate::backend::views::Component::View)
                 .await;
         }
-        for (program, code, stopped) in programs {
+        for (program, code, bare, stopped) in programs {
             if *stopped.borrow() {
                 continue;
             }
-            let Some(mut notifier) = load(program, &code, &asked_of, runs).await else {
+            let Some(mut notifier) = load(program, &code, bare, &asked_of, runs).await else {
                 continue;
             };
             let session = match &recipient {
@@ -454,51 +462,122 @@ impl Drop for Loading {
     }
 }
 
-/// The notifier `code`'s blob carries, started (`init`): none when the
-/// blob carries none, or it does not load, which app.log says. One code
+/// The notifier `code` carries ([`carried`]), started (`init`): none when
+/// it carries none, or it does not load, which app.log says. One code
 /// loads at a time ([`loading`]): started for many recipients at once, it
 /// is fetched and compiled once, and the rest take it from the caches
-/// (`backend::views::notifier_of`, the runner's compiled code).
+/// (the section cache, the runner's compiled code, which a pane's view of
+/// the same module shares).
 async fn load(
     program: &'static str,
     code: &abi::BlobId,
+    bare: bool,
     asked_of: &Connection,
     runs: Runs,
 ) -> Option<View> {
-    let client = asked_of.client.as_ref()?;
+    asked_of.client.as_ref()?;
     let gate = loading(code);
     let _loading = gate.lock().await;
-    let blob = match &asked_of.components {
-        Some(components) => components
-            .one(
-                *code,
-                false,
-                crate::backend::views::Component::Notifier,
-                |_| {},
-            )
-            .await
-            .map(|read| read.map(|(blob, _)| blob)),
-        None => crate::backend::views::notifier_of(client, code).await,
-    };
     let refused = |reason: String| {
         tracing::warn!(target: "ducktape::app", program, reason = %reason, "notifier not started");
     };
-    let blob = match blob {
-        Ok(Some(blob)) => blob,
+    let (blob, entries) = match carried(code, bare, asked_of).await {
+        Ok(Some(found)) => found,
         Ok(None) => return None,
         Err(error) => {
             refused(error.to_string());
             return None;
         }
     };
-    if !runs.takes(&manifest_of(blob.code().bytes).capabilities) {
+    let shown = format!("{program} notifier");
+    let capabilities = match listing(blob.code().bytes, entries, &shown) {
+        Ok((listed, _)) => listed.capabilities,
+        Err(reason) => {
+            refused(reason);
+            return None;
+        }
+    };
+    if !runs.takes(&capabilities) {
         return None;
     }
-    let notifier = View::notifier(program, blob.code(), asked_of).await;
+    let notifier = View::notifier(program, blob.code(), entries, asked_of).await;
     if let Err(reason) = &notifier {
         refused(reason.clone());
     }
     notifier.ok()
+}
+
+/// Where `code` carries its notifier, with the entries it is seated by: in
+/// its view's own module when that holds the notifier's manifest
+/// (`Entries::Notifier`), else in the module of its own that code packed
+/// before carries as the `ducktape.notify` section (`Entries::View`); none
+/// when it carries neither. Code carrying both runs the view's.
+async fn carried(
+    code: &abi::BlobId,
+    bare: bool,
+    asked_of: &Connection,
+) -> Result<Option<(crate::backend::views::Blob, Entries)>, crate::backend::views::Fetch> {
+    use crate::backend::views::{Component, section};
+    let view = component(code, bare, Component::View, asked_of).await?;
+    let in_view = |view: &crate::backend::views::Blob| {
+        section(view, view_wire::manifest::NOTIFIER_MANIFEST_SECTION).is_some()
+    };
+    if let Some(view) = view.filter(in_view) {
+        return Ok(Some((view, Entries::Notifier)));
+    }
+    let apart = component(code, false, Component::Notifier, asked_of).await?;
+    Ok(apart.map(|module| (module, Entries::View)))
+}
+
+/// `kind` out of `code`, from the connection's section reader when it has
+/// one, else out of the whole blob.
+async fn component(
+    code: &abi::BlobId,
+    bare: bool,
+    kind: crate::backend::views::Component,
+    asked_of: &Connection,
+) -> Result<Option<crate::backend::views::Blob>, crate::backend::views::Fetch> {
+    use crate::backend::views::{Component, notifier_of, view_of};
+    if let Some(components) = &asked_of.components {
+        let read = components.one(*code, bare, kind, |_| {}).await?;
+        return Ok(read.map(|(blob, _)| blob));
+    }
+    let Some(client) = &asked_of.client else {
+        return Ok(None);
+    };
+    match kind {
+        Component::View => Ok(view_of(client, code, bare, || {})
+            .await?
+            .map(|(blob, _)| blob)),
+        Component::Notifier => notifier_of(client, code).await,
+    }
+}
+
+/// What a notifier's manifest says, and the capabilities it names that this
+/// app does not know: the notifier's own in a view's module
+/// (`ducktape.notify.manifest`), refused when it cannot be read, else its
+/// module's, which `prepare` reads and refuses.
+fn listing(bytes: &[u8], entries: Entries, shown: &str) -> Result<(Listing, Vec<String>), String> {
+    match entries {
+        Entries::View => Ok((manifest_of(bytes), Vec::new())),
+        Entries::Notifier => {
+            let (manifest, unknown) = crate::backend::views::section(
+                bytes,
+                view_wire::manifest::NOTIFIER_MANIFEST_SECTION,
+            )
+            .and_then(|text| std::str::from_utf8(text).ok())
+            .and_then(view_wire::manifest::Manifest::parse_noting)
+            .ok_or_else(|| format!("{shown}: the notifier's manifest cannot be read"))?;
+            let listing = Listing {
+                name: manifest.name,
+                capabilities: manifest.capabilities,
+                hosts: view_wire::manifest::read_notifier_hosts(bytes),
+                wire: manifest.wire_id,
+                ..Listing::default()
+            };
+            Ok((listing, unknown))
+        }
+    }
 }
 
 /// The load of `code`'s notifier, one at a time.
@@ -516,18 +595,23 @@ fn loading(code: &abi::BlobId) -> Arc<tokio::sync::Mutex<()>> {
 }
 
 impl View {
-    /// A notifier's module refused when it declares what needs a person in
+    /// A notifier refused when its manifest declares what needs a person in
     /// front of it ([`UNATTENDED`]), or a socket on a host with no one at it,
     /// else checked and prepared as a view's
     /// is (its manifest, its wire), seated by the shell's runner on
-    /// `connection` and `init`ed.
+    /// `connection` by `entries` and `init`ed.
     pub(super) async fn notifier(
         program: &'static str,
         code: Code<'_>,
+        entries: Entries,
         connection: &Connection,
     ) -> Result<Self, String> {
         let shown = format!("{program} notifier");
-        let listing = manifest_of(code.bytes);
+        let (listing, unknown) = listing(code.bytes, entries, &shown)?;
+        if !unknown.is_empty() {
+            tracing::warn!(target: "ducktape::app", reason = "capability_unknown",
+                "{shown}: the notifier declares {unknown:?}, which this app does not know");
+        }
         if let Some(capability) = listing
             .capabilities
             .iter()
@@ -556,7 +640,7 @@ impl View {
             code,
             &shown,
             connection.clone(),
-            true,
+            Some(entries),
         )
         .await?;
         // nothing snapshots a notifier: no replay is kept for it

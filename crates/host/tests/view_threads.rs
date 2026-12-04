@@ -2,7 +2,7 @@
 //! a view stuck in its tick holds up no other view, and every call still lands once.
 
 use ducktape_host::contract::{
-    Code, Fault, Landed, Landing, Prepared, RunnerConfig, SeatId, ViewInstance, ViewRunner,
+    Code, Entries, Fault, Landed, Landing, Prepared, RunnerConfig, SeatId, ViewInstance, ViewRunner,
 };
 use ducktape_host::runner::WasmtimeRunner;
 
@@ -48,7 +48,7 @@ fn seated(
     let held = runner
         .prepare(hash, Code::of(&code), 4 * PAGE)
         .expect("compiles");
-    runner.instantiate(hash, SeatId("view-threads", 0), land);
+    runner.instantiate(hash, SeatId("view-threads", 0), Entries::View, land);
     let Ok(Landed::Seated(instance)) = landing.recv_blocking() else {
         panic!("not seated");
     };

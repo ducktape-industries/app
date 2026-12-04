@@ -467,7 +467,7 @@ impl View {
         events.retain(|event| event.level() <= level);
         #[cfg(any(test, feature = "test-support"))]
         self.ticked_with.push(events.clone());
-        let bytes = match self.notifier {
+        let bytes = match self.notifier.is_some() {
             true => notifier::answers(events),
             false => wire::encode(&events),
         };
@@ -500,7 +500,7 @@ impl View {
         }
         tracing::debug!(target: "ducktape::perf", program = self.program,
             used = self.fuel_used());
-        let headless = self.notifier;
+        let headless = self.notifier.is_some();
         let outcome = answer.and_then(|frame| {
             perf::record(key, "frame_bytes", frame.bytes.len() as u64);
             let _decoded = perf::time(key, "tick.decode");

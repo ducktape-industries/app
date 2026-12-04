@@ -53,6 +53,8 @@ objc2-web-kit = { version = "0.3", default-features = false, features = [
 ] }
 
 [dev-dependencies]
+# the module every runner's tests seat as a view and as a notifier
+view-runner = { path = "../view-runner" }
 flate2 = "1"
 sha2.workspace = true
 async-channel = "2"

@@ -700,11 +700,11 @@ struct Wanted {
 
 impl Wanted {
     fn of(view: &View) -> Self {
-        let gated = crate::contract::os().facts().feeds_follow_screen && !view.notifier;
+        let gated = crate::contract::os().facts().feeds_follow_screen && view.notifier.is_none();
         Self {
             front: view.in_front.clone(),
             on_screen: gated.then(|| view.on_screen.subscribe()),
-            presented: (!view.notifier).then(|| view.presented.subscribe()),
+            presented: view.notifier.is_none().then(|| view.presented.subscribe()),
         }
     }
 

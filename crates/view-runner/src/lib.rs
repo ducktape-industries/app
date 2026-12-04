@@ -11,7 +11,7 @@ pub trait ViewRunner: Send + Sync + 'static {
         code: Code<'_>,
         view_bytes: usize,
     ) -> Result<Prepared, Failure>;
-    fn instantiate(&self, hash: [u8; 32], seat: SeatId, land: Landing);
+    fn instantiate(&self, hash: [u8; 32], seat: SeatId, entries: Entries, land: Landing);
     fn describe(
         &self,
         hash: [u8; 32],
@@ -98,6 +98,43 @@ pub trait ViewInstance: Send {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SeatId(pub &'static str, pub u64);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Entries {
+    View,
+    Notifier,
+}
+
+pub mod testing {
+    pub const VIEW_CARRYING_ITS_NOTIFIER: &str = r#"(module
+        (import "ducktape_view" "panicked" (func $panicked (param i32 i32)))
+        (memory (export "memory") 1)
+        (func (export "alloc") (param i32) (result i32) i32.const 64)
+        (func (export "init") (i32.store8 (i32.const 0) (i32.const 118)))
+        (func (export "tick") (param i32 i32) (result i64)
+            (i32.store8 (i32.const 1) (i32.const 118)) (i64.const 2))
+        (func (export "snapshot") (result i64) unreachable)
+        (func (export "restore") (param i32 i32) (result i64) unreachable)
+        (func (export "notify_init") (i32.store8 (i32.const 0) (i32.const 110)))
+        (func (export "notify_tick") (param i32 i32) (result i64)
+            (i32.store8 (i32.const 1) (i32.const 110)) (i64.const 2)))"#;
+}
+
+impl Entries {
+    pub fn init(self) -> &'static str {
+        match self {
+            Self::View => "init",
+            Self::Notifier => "notify_init",
+        }
+    }
+
+    pub fn tick(self) -> &'static str {
+        match self {
+            Self::View => "tick",
+            Self::Notifier => "notify_tick",
+        }
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct Landing {

@@ -314,7 +314,7 @@ impl View {
             view.hash,
             shown,
             connection.clone(),
-            false,
+            None,
         )
         .await
         .map_err(Failure::Refused)?;
@@ -435,7 +435,7 @@ impl View {
         let (running, landing) = loop {
             tries += 1;
             let (land, landing) = Landing::reading_frames();
-            runner.instantiate(hash, seat, land);
+            runner.instantiate(hash, seat, crate::contract::Entries::View, land);
             let running = match next(&landing).await {
                 Landed::Seated(running) => running,
                 // the new page died under the seating
@@ -539,7 +539,7 @@ impl View {
     }
 
     fn facts(&self) -> Vec<wire::Event> {
-        if self.notifier {
+        if self.notifier.is_some() {
             return Vec::new();
         }
         let Ambient {
@@ -1082,7 +1082,7 @@ impl View {
     ) -> Result<Self, String> {
         let connection = connection().lock().expect("views rpc").clone();
         now(Self::seated(
-            program, 0, runner, code, shown, connection, false,
+            program, 0, runner, code, shown, connection, None,
         ))
     }
 
@@ -1096,13 +1096,14 @@ impl View {
         code: [u8; 32],
         shown: &str,
         connection: Connection,
-        notifier: bool,
+        notifier: Option<crate::contract::Entries>,
     ) -> Result<Self, String> {
         let (land, landing) = match notifier {
-            true => Landing::channel(),
-            false => Landing::reading_frames(),
+            Some(_) => Landing::channel(),
+            None => Landing::reading_frames(),
         };
-        runner.instantiate(code, SeatId(program, instance), land);
+        let entries = notifier.unwrap_or(crate::contract::Entries::View);
+        runner.instantiate(code, SeatId(program, instance), entries, land);
         let running = match landing.recv().await {
             Ok(Landed::Seated(running)) => running,
             Ok(other) => return Err(format!("{shown}: {}", unexpected(other))),

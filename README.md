@@ -206,7 +206,8 @@ newest Linux archive of each channel.
   and the contract it speaks; the app refuses a contract it does not know.
 - **Roster → views.** The programs role supplies the roster and `Sections`
   metadata. By default the app trusts the selected node and requests only
-  `ducktape.view` and needed `ducktape.notify` body ranges in one streaming
+  `ducktape.view` (which carries a program's notifier beside its view) and,
+  for code packed before that, needed `ducktape.notify` body ranges in one streaming
   request, resuming a cut at its received offset. The raw section cache is
   isolated by chain and node. Successful section bytes remain usable and
   shared in memory when that cache cannot keep them. Compiled views are

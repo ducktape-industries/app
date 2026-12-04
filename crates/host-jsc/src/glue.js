@@ -107,14 +107,15 @@ const dt = (() => {
         return returned(e, bytes);
     }
 
-    async function seatView(id, name) {
+    async function seatView(id, name, entries) {
         let module;
         try {
             module = await compiled(name);
         } catch (error) {
             return `E the view's code did not load: ${error && error.message || error}`;
         }
-        const seat = { e: null, panic: null };
+        const [init, tick] = entries.split(",");
+        const seat = { e: null, panic: null, init, tick, holds: init === "init" };
         const imports = {};
         for (const wanted of WebAssembly.Module.imports(module)) {
             if (wanted.kind !== "function") continue;
@@ -142,7 +143,7 @@ const dt = (() => {
         if (!(e.memory instanceof WebAssembly.Memory)) return "F the view exports no memory";
         // snapshot and restore are optional (`ViewInstance`): a program's
         // notifier hands no state over, and a call into one it lacks traps
-        for (const name of ["alloc", "init", "tick"]) {
+        for (const name of ["alloc", init, tick]) {
             if (typeof e[name] !== "function") return `F the view exports no ${name}`;
         }
         if (!(e.gas_left instanceof WebAssembly.Global)) return "F the view is not metered";
@@ -172,7 +173,7 @@ const dt = (() => {
                     describeFuel = BigInt(arg);
                     return `R 0 0 ${btoa(typeof WebAssembly)}`;
                 case "seat":
-                    return await seatView(id, name);
+                    return await seatView(id, name, arg);
                 case "describe":
                     return await describe(name, fromBase64(arg));
                 case "forget":
@@ -218,15 +219,15 @@ const dt = (() => {
             }
             const seat = seats.get(id);
             if (!seat) return `E no view is seated as ${id}`;
-            if ((op === "snapshot" || op === "restore") && typeof seat.e[op] !== "function") {
+            if ((op === "snapshot" || op === "restore") && (!seat.holds || typeof seat.e[op] !== "function")) {
                 return `F the view exports no ${op}`;
             }
             switch (op) {
                 case "init":
-                    return enter(seat, e => (e.init(), new Uint8Array(0)));
+                    return enter(seat, e => (e[seat.init](), new Uint8Array(0)));
                 case "tick": {
                     const events = fromBase64(arg);
-                    return enter(seat, e => answer(e, e.tick(give(e, events), events.length)));
+                    return enter(seat, e => answer(e, e[seat.tick](give(e, events), events.length)));
                 }
                 case "snapshot":
                     return enter(seat, e => answer(e, e.snapshot()));

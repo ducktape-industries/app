@@ -2,7 +2,8 @@
 //!
 //! What becomes a notice, for whom, its words, its tag, its link and when it
 //! is taken down are decided by EACH PROGRAM in its own code: its notifier,
-//! the `ducktape.notify` section of its code blob. The SDK fixes the shape;
+//! which its view's module carries (or, in code packed before that, the
+//! `ducktape.notify` section of its code blob). The SDK fixes the shape;
 //! pushd, like the app, is a generic carrier. It names no program and judges
 //! no notice.
 //!

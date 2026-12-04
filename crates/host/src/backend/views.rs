@@ -7,9 +7,10 @@
 //! entries: a name and a blob that is the view itself, with no program
 //! behind it (Explorer); they follow the programs.
 //!
-//! A program may also carry its NOTIFIER, the headless module that decides
-//! its notices, as the custom section [`NOTIFY_SECTION`] of the same blob
-//! (`runtime::notifier` runs it).
+//! A program's NOTIFIER, the headless half that decides its notices, rides
+//! in its view's module (the view's `ducktape.notify.manifest` section), or,
+//! in code packed before that, in a module of its own, the custom section
+//! [`NOTIFY_SECTION`] of the same blob (`runtime::notifier` reads both).
 //!
 //! Nothing here knows a program by name: the roster's order (programs by
 //! name, then view-only entries by name, as the programs role answers them) is the

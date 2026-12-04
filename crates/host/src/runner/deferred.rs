@@ -8,7 +8,7 @@
 //! on lands the runner's fault, as the contract's dead-page rules say.
 
 use super::WasmtimeRunner;
-use crate::contract::{Fault, Landed, Landing, SeatId, ViewInstance, ViewRunner};
+use crate::contract::{Entries, Fault, Landed, Landing, SeatId, ViewInstance, ViewRunner};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -176,9 +176,9 @@ impl ViewRunner for DeferredRunner {
         self.inner.held(hash, view_bytes)
     }
 
-    fn instantiate(&self, hash: [u8; 32], seat: SeatId, land: Landing) {
+    fn instantiate(&self, hash: [u8; 32], seat: SeatId, entries: Entries, land: Landing) {
         let (inner_land, inner) = Landing::channel();
-        self.inner.instantiate(hash, seat, inner_land);
+        self.inner.instantiate(hash, seat, entries, inner_land);
         let landed = match inner.try_recv() {
             Ok(Landed::Seated(instance)) => Landed::Seated(Box::new(DeferredInstance {
                 inner: instance,

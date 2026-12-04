@@ -22,8 +22,16 @@ const TICKS: &str = r#"(func (export "init"))
         (i64.or (i64.shl (i64.extend_i32_u (local.get 0)) (i64.const 32)) (i64.extend_i32_u (local.get 1))))"#;
 
 async fn seat(runner: &WebRunner, hash: [u8; 32]) -> (Landed, async_channel::Receiver<Landed>) {
+    seat_as(runner, hash, Entries::View).await
+}
+
+async fn seat_as(
+    runner: &WebRunner,
+    hash: [u8; 32],
+    entries: Entries,
+) -> (Landed, async_channel::Receiver<Landed>) {
     let (land, landing) = Landing::channel();
-    runner.instantiate(hash, SeatId("web-test", 0), land);
+    runner.instantiate(hash, SeatId("web-test", 0), entries, land);
     let landed = landing.recv().await.expect("lands");
     (landed, landing)
 }
@@ -68,6 +76,29 @@ async fn a_tick_hands_its_events_over_and_lands_the_frame() {
     );
     assert!(instance.fuel_used() > 0);
     assert_eq!(instance.memory_bytes(), PAGE);
+}
+
+#[wasm_bindgen_test]
+async fn a_module_carrying_its_notifier_runs_the_entries_its_seat_names() {
+    let runner = WebRunner::new();
+    let hash = [9; 32];
+    let code = wat::parse_str(view_runner::testing::VIEW_CARRYING_ITS_NOTIFIER).expect("parses");
+    let _held = runner
+        .prepare(hash, Code::of(&code), 4 * PAGE)
+        .expect("prepares");
+    for (entries, ran) in [(Entries::View, b"vv"), (Entries::Notifier, b"nn")] {
+        let (Landed::Seated(mut instance), landing) = seat_as(&runner, hash, entries).await else {
+            panic!("not seated as {entries:?}");
+        };
+        instance.begin_init();
+        assert!(matches!(now(&landing), Landed::Inited), "{entries:?}");
+        instance.begin_tick(Vec::new());
+        let frame = now(&landing);
+        assert!(
+            matches!(&frame, Landed::Frame(landed) if landed.bytes == ran),
+            "{entries:?}: {frame:?}"
+        );
+    }
 }
 
 #[wasm_bindgen_test]

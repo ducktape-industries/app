@@ -1,6 +1,6 @@
 # pushd: the app's host without a window. For each account it carries
-# notices for, it runs every program's notifier (the `ducktape.notify`
-# section of its code blob) as the desktop app runs it for the person at
+# notices for, it runs every program's notifier (in its view's module, or
+# the older `ducktape.notify` section) as the desktop app runs it for the person at
 # the screen, and sends what the notifier posts to that account's devices.
 # It follows one node per network and trusts it, as the app does.
 #

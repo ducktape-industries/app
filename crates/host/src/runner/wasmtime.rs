@@ -15,12 +15,12 @@
 //! (a hardened runtime), the file is read into memory instead.
 //!
 //! The wasm side of a view is here and nowhere else in the host: its store,
-//! the panic hook it imports (`ducktape_view.panicked`) and the five
-//! exports the bytes cross through (`wire::abi`).
+//! the panic hook it imports (`ducktape_view.panicked`) and the exports
+//! the bytes cross through (`wire::abi`), entered by the seat's [`Entries`].
 
 use crate::contract::{
-    Code, CodeSource, Failure, Fault, FrameBytes, Landed, Landing, Prepared, RunnerConfig, SeatId,
-    ViewInstance, ViewRunner,
+    Code, CodeSource, Entries, Failure, Fault, FrameBytes, Landed, Landing, Prepared, RunnerConfig,
+    SeatId, ViewInstance, ViewRunner,
 };
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -325,6 +325,7 @@ impl WasmtimeRunner {
         &self,
         hash: [u8; 32],
         seat: SeatId,
+        entries: Entries,
         land: &Landing,
     ) -> Result<WasmtimeInstance, Fault> {
         let held = lock(&self.code)
@@ -374,8 +375,8 @@ impl WasmtimeRunner {
         let instance = linker
             .instantiate(&mut store, &module)
             .map_err(|error| Fault::Trap(first_line(&error)))?;
-        let exports =
-            Exports::bind(&mut store, &instance).map_err(|error| Fault::Trap(error.to_string()))?;
+        let exports = Exports::bind(&mut store, &instance, entries)
+            .map_err(|error| Fault::Trap(error.to_string()))?;
         let running = Running {
             store,
             exports,
@@ -459,8 +460,8 @@ impl ViewRunner for WasmtimeRunner {
         Some(module)
     }
 
-    fn instantiate(&self, hash: [u8; 32], seat: SeatId, land: Landing) {
-        let landed = match self.instance(hash, seat, &land) {
+    fn instantiate(&self, hash: [u8; 32], seat: SeatId, entries: Entries, land: Landing) {
+        let landed = match self.instance(hash, seat, entries, &land) {
             Ok(instance) => Landed::Seated(Box::new(instance)),
             Err(fault) => Landed::Fault(fault),
         };
@@ -953,7 +954,8 @@ impl wasmtime::ResourceLimiter for ViewLimits {
 
 /// The view's exports and the memory their bytes cross in (`wire::abi`).
 /// `snapshot` and `restore` are optional (`ViewInstance`): a program's
-/// notifier hands no state over.
+/// notifier hands no state over, and one entered by `Entries::Notifier`
+/// binds neither.
 struct Exports {
     memory: Memory,
     alloc: TypedFunc<u32, u32>,
@@ -964,16 +966,27 @@ struct Exports {
 }
 
 impl Exports {
-    fn bind(store: &mut Store<HostState>, instance: &wasmtime::Instance) -> wasmtime::Result<Self> {
+    fn bind(
+        store: &mut Store<HostState>,
+        instance: &wasmtime::Instance,
+        entries: Entries,
+    ) -> wasmtime::Result<Self> {
+        let hands_state_over = entries == Entries::View;
         Ok(Self {
             memory: instance
                 .get_memory(&mut *store, "memory")
                 .ok_or_else(|| wasmtime::Error::msg("the view exports no memory"))?,
             alloc: instance.get_typed_func(&mut *store, "alloc")?,
-            init: instance.get_typed_func(&mut *store, "init")?,
-            tick: instance.get_typed_func(&mut *store, "tick")?,
-            snapshot: optional(store, instance, "snapshot")?,
-            restore: optional(store, instance, "restore")?,
+            init: instance.get_typed_func(&mut *store, entries.init())?,
+            tick: instance.get_typed_func(&mut *store, entries.tick())?,
+            snapshot: match hands_state_over {
+                true => optional(store, instance, "snapshot")?,
+                false => None,
+            },
+            restore: match hands_state_over {
+                true => optional(store, instance, "restore")?,
+                false => None,
+            },
         })
     }
 
@@ -1479,7 +1492,7 @@ mod tests {
             )
             .expect("compiles");
         let (land, landing) = Landing::channel();
-        runner.instantiate(hash, SeatId("grow-past-maximum", 0), land);
+        runner.instantiate(hash, SeatId("grow-past-maximum", 0), Entries::View, land);
         let Ok(Landed::Seated(mut instance)) = landing.try_recv() else {
             panic!("not seated");
         };
@@ -1651,7 +1664,7 @@ mod tests {
         };
         let seat = || {
             let (land, landing) = Landing::channel();
-            runner.instantiate(hash, SeatId("code-freed", 0), land);
+            runner.instantiate(hash, SeatId("code-freed", 0), Entries::View, land);
             landing.try_recv().expect("lands at once")
         };
         let held = prepare();
@@ -1697,7 +1710,7 @@ mod tests {
             .prepare(hash, Code::of(&code), 4 * PAGE)
             .expect("compiles");
         let (land, landing) = Landing::channel();
-        runner.instantiate(hash, SeatId("headless", 0), land);
+        runner.instantiate(hash, SeatId("headless", 0), Entries::View, land);
         let Ok(Landed::Seated(mut instance)) = landing.try_recv() else {
             panic!("not seated");
         };
@@ -1707,5 +1720,47 @@ mod tests {
         assert!(
             matches!(landing.try_recv(), Ok(Landed::Fault(Fault::Trap(words))) if words == "the view exports no snapshot")
         );
+    }
+
+    /// A view's module carrying its notifier, seated as either: each seat
+    /// runs the entries it was seated by, and a notifier's never the view's
+    /// `init` or `tick` (each entry marks what it ran into the frame).
+    #[test]
+    fn a_module_carrying_its_notifier_runs_the_entries_its_seat_names() {
+        let runner = WasmtimeRunner::new(RunnerConfig {
+            signals_based_traps: true,
+            cache_dir: None,
+            compile_apart: None,
+        });
+        let code =
+            wat::parse_str(view_runner::testing::VIEW_CARRYING_ITS_NOTIFIER).expect("parses");
+        let hash = [10; 32];
+        let _held = runner
+            .prepare(hash, Code::of(&code), 4 * PAGE)
+            .expect("compiles");
+        for (entries, ran) in [(Entries::View, b"vv"), (Entries::Notifier, b"nn")] {
+            let (land, landing) = Landing::channel();
+            runner.instantiate(hash, SeatId("carrying", 0), entries, land);
+            let Ok(Landed::Seated(mut instance)) = landing.try_recv() else {
+                panic!("not seated as {entries:?}");
+            };
+            instance.begin_init();
+            assert!(matches!(landing.try_recv(), Ok(Landed::Inited)));
+            instance.begin_tick(Vec::new());
+            let Ok(Landed::Frame(frame)) = landing.try_recv() else {
+                panic!("no frame as {entries:?}");
+            };
+            assert_eq!(frame.bytes, ran, "{entries:?}");
+        }
+        let (land, landing) = Landing::channel();
+        runner.instantiate(hash, SeatId("carrying", 1), Entries::Notifier, land);
+        let Ok(Landed::Seated(mut notifier)) = landing.try_recv() else {
+            panic!("not seated");
+        };
+        notifier.begin_snapshot();
+        assert!(matches!(
+            landing.try_recv(),
+            Ok(Landed::Fault(Fault::Trap(_)))
+        ));
     }
 }

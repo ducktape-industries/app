@@ -1218,11 +1218,14 @@ House words, and where one word means several things.
   what a view or a notifier posts (`notify.post`); the OS banner the host
   may raise; the per-chain log (`notify::Center`); a view-chosen fold key;
   the person's Allow/Silent/Block choice; the view in the active window, which gets no banner.
-- **notifier** — a program's headless module (`ducktape.notify` in its
+- **notifier** — a program's headless half, in its view's own module
+  (`notify_init`/`notify_tick` and a `ducktape.notify.manifest` section), or
+  in code packed before that a module of its own (`ducktape.notify` in its
   code blob): what becomes a notice is decided there, by the program. The
   app runs one per listed program on the network in hand, off the window
-  thread, as a `View` with no tree seated by the shell's runner (a module
-  with no `snapshot`/`restore`; `runtime/notifier.rs`); a roster read
+  thread, as a `View` with no tree seated by the shell's runner by the
+  entries `runtime/notifier.rs` names (`Entries::Notifier` in a view's
+  module, `Entries::View` for a module of its own); a roster read
   starts, keeps or replaces it, a connect or leaving the network stops it,
   and a program the person blocked runs none.
 - **opens on device / store turn** — a notice marked `opens_on_device` is

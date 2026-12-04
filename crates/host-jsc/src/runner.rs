@@ -19,8 +19,8 @@ use crate::ffi::Web;
 use crate::lock;
 use base64::Engine as _;
 use ducktape_host::contract::{
-    Failure, Fault, KeptModule, Landed, Landing, Prepared, RunnerConfig, SeatId, ViewInstance,
-    ViewRunner,
+    Entries, Failure, Fault, KeptModule, Landed, Landing, Prepared, RunnerConfig, SeatId,
+    ViewInstance, ViewRunner,
 };
 use objc2::MainThreadMarker;
 use std::cell::RefCell;
@@ -374,7 +374,7 @@ impl ViewRunner for JscRunner {
         Ok(Prepared { source, hold })
     }
 
-    fn instantiate(&self, hash: [u8; 32], seat: SeatId, land: Landing) {
+    fn instantiate(&self, hash: [u8; 32], seat: SeatId, entries: Entries, land: Landing) {
         let Some(code) = self.shared.code.held(&hash) else {
             land.send(Landed::Fault(Fault::Runner(
                 "the view's code is not prepared, or nothing holds it any more".into(),
@@ -382,6 +382,7 @@ impl ViewRunner for JscRunner {
             return;
         };
         let cache = self.shared.cache.clone();
+        let bound = format!("{},{}", entries.init(), entries.tick());
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         run_or_post_on_main_thread(move |mtm| {
@@ -397,7 +398,7 @@ impl ViewRunner for JscRunner {
                     "seat",
                     id,
                     &name,
-                    "",
+                    &bound,
                     Box::new(move |answered| {
                         let answer = match answered {
                             Ok(text) => answer::read(&text),

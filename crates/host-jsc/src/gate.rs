@@ -11,7 +11,9 @@
 //! The driver blocks its thread on each landing: it runs on a thread of its
 //! own, never the main thread (where JSC's answers land).
 
-use ducktape_host::contract::{Code, Fault, Landed, Landing, SeatId, ViewInstance, ViewRunner};
+use ducktape_host::contract::{
+    Code, Entries, Fault, Landed, Landing, SeatId, ViewInstance, ViewRunner,
+};
 use sha2::Digest as _;
 use std::io::Read as _;
 use std::time::{Duration, Instant};
@@ -125,8 +127,17 @@ fn next(landing: &async_channel::Receiver<Landed>) -> Landed {
 }
 
 fn seat(runner: &dyn ViewRunner, hash: [u8; 32], instance: u64) -> Result<Seat, String> {
+    seat_as(runner, hash, instance, Entries::View)
+}
+
+fn seat_as(
+    runner: &dyn ViewRunner,
+    hash: [u8; 32],
+    instance: u64,
+    entries: Entries,
+) -> Result<Seat, String> {
     let (land, landing) = Landing::channel();
-    runner.instantiate(hash, SeatId("gate", instance), land);
+    runner.instantiate(hash, SeatId("gate", instance), entries, land);
     match next(&landing) {
         Landed::Seated(instance) => Ok(Seat { instance, landing }),
         other => Err(format!("seat: {other:?}")),
@@ -319,6 +330,25 @@ pub fn revive(
     })
 }
 
+/// `code` (`view_runner::testing::VIEW_CARRYING_ITS_NOTIFIER`, built) on
+/// `runner`, seated as a view and as a notifier: each seat's first frame
+/// names the entries it ran, `vv` and `nn`.
+pub fn entries(runner: &dyn ViewRunner, code: &[u8]) -> Result<(), String> {
+    let hash = hash_of(code);
+    let _held = runner
+        .prepare(hash, Code::of(code), VIEW_BYTES)
+        .map_err(|failure| format!("prepare: {failure}"))?;
+    for (instance, entries, ran) in [(1, Entries::View, b"vv"), (2, Entries::Notifier, b"nn")] {
+        let mut seat = seat_as(runner, hash, instance, entries)?;
+        seat.init()?;
+        let frame = seat.frame(&[])?;
+        if frame != ran {
+            return Err(format!("{entries:?} ran {frame:?}"));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(all(test, not(target_os = "ios")))]
 mod tests {
     use super::*;
@@ -331,6 +361,12 @@ mod tests {
             cache_dir: None,
             compile_apart: None,
         })
+    }
+
+    #[test]
+    fn a_module_carrying_its_notifier_runs_the_entries_its_seat_names_on_wasmtime() {
+        let code = wat::parse_str(view_runner::testing::VIEW_CARRYING_ITS_NOTIFIER).unwrap();
+        entries(&wasmtime(), &code).unwrap();
     }
 
     #[test]

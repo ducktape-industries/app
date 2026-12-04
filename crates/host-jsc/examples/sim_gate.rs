@@ -136,6 +136,14 @@ mod app {
                 Err(why) => failures.push(format!("{}: {why}", session.view)),
             }
         }
+        let carrying = wat::parse_str(view_runner::testing::VIEW_CARRYING_ITS_NOTIFIER);
+        match carrying
+            .map_err(|error| error.to_string())
+            .and_then(|code| gate::entries(runner, &code))
+        {
+            Ok(()) => line("entries: a view's module seats as its view and as its notifier".into()),
+            Err(why) => failures.push(format!("entries: {why}")),
+        }
         let chat = &sessions[0];
         let kill = |instance: &mut dyn ViewInstance, events: Vec<u8>| -> Result<(), String> {
             let pid = runner.content_process().ok_or("no content process")?;

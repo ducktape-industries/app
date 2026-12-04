@@ -10,8 +10,8 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use view_runner::{
-    Code, CodeSource, Failure, Fault, FrameBytes, KeptModule, Landed, Landing, Prepared, SeatId,
-    ViewInstance, ViewRunner,
+    Code, CodeSource, Entries, Failure, Fault, FrameBytes, KeptModule, Landed, Landing, Prepared,
+    SeatId, ViewInstance, ViewRunner,
 };
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
@@ -123,12 +123,12 @@ impl ViewRunner for WebRunner {
         })
     }
 
-    fn instantiate(&self, hash: [u8; 32], _: SeatId, land: Landing) {
+    fn instantiate(&self, hash: [u8; 32], _: SeatId, entries: Entries, land: Landing) {
         let Some(code) = self.held(&hash, None) else {
             return land.send(Landed::Fault(Fault::Runner(NOT_HELD.into())));
         };
         drop(rt::task::spawn(async move {
-            let landed = match seated(&code).await {
+            let landed = match seated(&code, entries).await {
                 Ok(seat) => {
                     let id = NEXT.fetch_add(1, Ordering::Relaxed);
                     let memory = seat.memory();
@@ -349,7 +349,7 @@ impl Seat {
     }
 }
 
-async fn seated(code: &Prepare) -> Result<Seat, Fault> {
+async fn seated(code: &Prepare, entries: Entries) -> Result<Seat, Fault> {
     let Some(promise) = compiling(code.id) else {
         return Err(Fault::Runner(NOT_HELD.into()));
     };
@@ -432,10 +432,16 @@ async fn seated(code: &Prepare) -> Result<Seat, Fault> {
         memory: export(&exports, "memory")
             .ok_or_else(|| Fault::Trap("the view exports no memory".into()))?,
         alloc: needed("alloc")?,
-        init: needed("init")?,
-        tick: needed("tick")?,
-        snapshot: export(&exports, "snapshot"),
-        restore: export(&exports, "restore"),
+        init: needed(entries.init())?,
+        tick: needed(entries.tick())?,
+        snapshot: match entries {
+            Entries::View => export(&exports, "snapshot"),
+            Entries::Notifier => None,
+        },
+        restore: match entries {
+            Entries::View => export(&exports, "restore"),
+            Entries::Notifier => None,
+        },
         gas: export(&exports, view_meter::GAS)
             .ok_or_else(|| Fault::Trap("the view is not metered".into()))?,
     };
