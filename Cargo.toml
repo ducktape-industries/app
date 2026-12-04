@@ -227,6 +227,7 @@ programs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "ac620cac9d7
 [patch.crates-io]
 # each with what it changes in its README.ducktape.md
 gpui-pre-wgpu = { path = "vendor/gpui-wgpu" }
+wgpu-hal = { path = "vendor/wgpu-hal" }
 gpui-kit = { path = "vendor/gpui-kit" }
 gpui-base = { path = "vendor/gpui-base" }
 gpui-pre-web = { path = "vendor/gpui-web" }

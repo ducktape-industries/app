@@ -4,6 +4,8 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::CStr;
+use std::fmt;
+use std::io::{Seek as _, SeekFrom};
 use std::os::fd::{AsRawFd as _, BorrowedFd, IntoRawFd as _};
 use std::os::unix::fs::MetadataExt as _;
 use std::rc::{Rc, Weak};
@@ -65,6 +67,55 @@ pub struct DmabufRect {
     pub width: u32,
     pub height: u32,
 }
+
+/// Why the device does not take a frame's dmabuf, by its own answer for the frame's layout.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DmabufRefusal {
+    /// The device offers no such modifier for the frame's format.
+    ModifierNotOffered { modifier: u64 },
+    /// The modifier lays its image out in other planes than the frame has.
+    PlaneCount {
+        modifier: u64,
+        offered: u32,
+        given: usize,
+    },
+    /// The modifier's images can't be copied from.
+    NotCopiedFrom { modifier: u64 },
+    /// The device can't import a dmabuf image of this format, modifier and size.
+    NotImportable { modifier: u64 },
+    /// The image needs more memory than its dmabuf holds.
+    BufferTooSmall { needed: u64, held: u64 },
+}
+
+impl fmt::Display for DmabufRefusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ModifierNotOffered { modifier } => {
+                write!(f, "the device offers no modifier {modifier:#018x} for the format")
+            }
+            Self::PlaneCount {
+                modifier,
+                offered,
+                given,
+            } => write!(
+                f,
+                "modifier {modifier:#018x} lays out {offered} planes, the frame gives {given}"
+            ),
+            Self::NotCopiedFrom { modifier } => {
+                write!(f, "modifier {modifier:#018x}'s images can't be copied from")
+            }
+            Self::NotImportable { modifier } => write!(
+                f,
+                "the device can't import a dmabuf image of modifier {modifier:#018x} at this size"
+            ),
+            Self::BufferTooSmall { needed, held } => {
+                write!(f, "the image needs {needed} bytes and its dmabuf holds {held}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for DmabufRefusal {}
 
 /// A texture of this renderer's that `image` draws from wherever it is painted.
 pub struct DmabufImage {
@@ -135,10 +186,18 @@ pub fn copy_dmabuf(
     placeholder: impl FnOnce() -> Arc<RenderImage>,
 ) -> Result<()> {
     let context = context().context("no GPU context yet")?;
+    if context.device_lost() {
+        bail!("the renderer's GPU device is lost");
+    }
+    if into.is_none() {
+        let adapter = context.adapter.get_info();
+        log::info!("a page's first web frame: {}", described(frame, &adapter));
+    }
     let format = match frame.format {
         DmabufFormat::Bgra8 => wgpu::TextureFormat::Bgra8Unorm,
         DmabufFormat::Rgba8 => wgpu::TextureFormat::Rgba8Unorm,
     };
+    let (source, image) = import(&context.device, frame, format)?;
     let visible = wgpu::Extent3d {
         width: frame.visible.width,
         height: frame.visible.height,
@@ -171,7 +230,6 @@ pub fn copy_dmabuf(
         .as_ref()
         .map(|image| &image.texture)
         .context("no target")?;
-    let (source, image) = import(&context.device, frame, format)?;
     let acquire = ownership(&context.device, image, Ownership::Acquire)?;
     let mut encoder = context
         .device
@@ -268,7 +326,7 @@ fn ownership(
             Some(())
         })
     };
-    recorded.context("the frame copy's encoder is not on Vulkan")?;
+    recorded.context("the frame copy's encoder is invalid")?;
     Ok(encoder.finish())
 }
 
@@ -356,6 +414,7 @@ fn image_from(
     format: vk::Format,
 ) -> Result<(vk::Image, vk::DeviceMemory)> {
     let first = frame.planes.first().context("a dmabuf without planes")?;
+    device_takes(device, frame, format)?;
     let buffers = frame
         .planes
         .iter()
@@ -417,6 +476,164 @@ fn buffer_of(fd: BorrowedFd) -> Result<(u64, u64)> {
     Ok((metadata.dev(), metadata.ino()))
 }
 
+fn buffer_len(fd: BorrowedFd) -> Result<u64> {
+    let mut file = std::fs::File::from(fd.try_clone_to_owned()?);
+    Ok(file.seek(SeekFrom::End(0))?)
+}
+
+fn device_takes(device: &hal::vulkan::Device, frame: &Dmabuf, format: vk::Format) -> Result<()> {
+    let instance = device.shared_instance().raw_instance();
+    let physical = device.raw_physical_device();
+    let modifiers = offered_modifiers(instance, physical, format);
+    modifier_offered(frame.modifier, frame.planes.len(), &modifiers)?;
+    let extent = vk::Extent3D {
+        width: frame.width,
+        height: frame.height,
+        depth: 1,
+    };
+    let answer = image_format(instance, physical, frame.modifier, format);
+    image_importable(frame.modifier, extent, answer)?;
+    Ok(())
+}
+
+fn offered_modifiers(
+    instance: &ash::Instance,
+    physical: vk::PhysicalDevice,
+    format: vk::Format,
+) -> Vec<vk::DrmFormatModifierPropertiesEXT> {
+    let mut counted = vk::DrmFormatModifierPropertiesListEXT::default();
+    let mut properties = vk::FormatProperties2::default().push_next(&mut counted);
+    // SAFETY: `properties` and the list it chains outlive the call
+    unsafe { instance.get_physical_device_format_properties2(physical, format, &mut properties) };
+    let count = counted.drm_format_modifier_count as usize;
+    let mut offered = vec![vk::DrmFormatModifierPropertiesEXT::default(); count];
+    let mut listed =
+        vk::DrmFormatModifierPropertiesListEXT::default().drm_format_modifier_properties(&mut offered);
+    let mut properties = vk::FormatProperties2::default().push_next(&mut listed);
+    // SAFETY: `properties` and the list it chains, with room for `count` modifiers, outlive the call
+    unsafe { instance.get_physical_device_format_properties2(physical, format, &mut properties) };
+    let written = listed.drm_format_modifier_count as usize;
+    offered.truncate(written);
+    offered
+}
+
+fn image_format(
+    instance: &ash::Instance,
+    physical: vk::PhysicalDevice,
+    modifier: u64,
+    format: vk::Format,
+) -> Option<(vk::ImageFormatProperties, vk::ExternalMemoryProperties)> {
+    let mut external = vk::PhysicalDeviceExternalImageFormatInfo::default()
+        .handle_type(vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT);
+    let mut layout = vk::PhysicalDeviceImageDrmFormatModifierInfoEXT::default()
+        .drm_format_modifier(modifier)
+        .sharing_mode(vk::SharingMode::EXCLUSIVE);
+    let info = vk::PhysicalDeviceImageFormatInfo2::default()
+        .format(format)
+        .ty(vk::ImageType::TYPE_2D)
+        .tiling(vk::ImageTiling::DRM_FORMAT_MODIFIER_EXT)
+        .usage(vk::ImageUsageFlags::TRANSFER_SRC)
+        .push_next(&mut external)
+        .push_next(&mut layout);
+    let mut memory = vk::ExternalImageFormatProperties::default();
+    let mut properties = vk::ImageFormatProperties2::default().push_next(&mut memory);
+    // SAFETY: `info`, `properties` and what they chain outlive the call
+    let answered = unsafe {
+        instance.get_physical_device_image_format_properties2(physical, &info, &mut properties)
+    };
+    answered.ok()?;
+    let image = properties.image_format_properties;
+    Some((image, memory.external_memory_properties))
+}
+
+fn modifier_offered(
+    modifier: u64,
+    planes: usize,
+    offered: &[vk::DrmFormatModifierPropertiesEXT],
+) -> std::result::Result<(), DmabufRefusal> {
+    let Some(properties) = offered
+        .iter()
+        .find(|offered| offered.drm_format_modifier == modifier)
+    else {
+        return Err(DmabufRefusal::ModifierNotOffered { modifier });
+    };
+    let offered_planes = properties.drm_format_modifier_plane_count;
+    let same_planes = usize::try_from(offered_planes).is_ok_and(|offered| offered == planes);
+    if !same_planes {
+        return Err(DmabufRefusal::PlaneCount {
+            modifier,
+            offered: offered_planes,
+            given: planes,
+        });
+    }
+    let copied_from = properties
+        .drm_format_modifier_tiling_features
+        .contains(vk::FormatFeatureFlags::TRANSFER_SRC);
+    if !copied_from {
+        return Err(DmabufRefusal::NotCopiedFrom { modifier });
+    }
+    Ok(())
+}
+
+fn image_importable(
+    modifier: u64,
+    extent: vk::Extent3D,
+    answer: Option<(vk::ImageFormatProperties, vk::ExternalMemoryProperties)>,
+) -> std::result::Result<(), DmabufRefusal> {
+    let refused = DmabufRefusal::NotImportable { modifier };
+    let Some((image, memory)) = answer else {
+        return Err(refused);
+    };
+    let imports = memory
+        .external_memory_features
+        .contains(vk::ExternalMemoryFeatureFlags::IMPORTABLE);
+    let wide_enough = extent.width <= image.max_extent.width;
+    let tall_enough = extent.height <= image.max_extent.height;
+    let takes_the_image = imports & wide_enough & tall_enough;
+    if !takes_the_image {
+        return Err(refused);
+    }
+    Ok(())
+}
+
+fn memory_covered(needed: u64, held: u64) -> std::result::Result<(), DmabufRefusal> {
+    if needed > held {
+        return Err(DmabufRefusal::BufferTooSmall { needed, held });
+    }
+    Ok(())
+}
+
+fn described(frame: &Dmabuf, adapter: &wgpu::AdapterInfo) -> String {
+    let planes = frame
+        .planes
+        .iter()
+        .map(|plane| format!("offset {} stride {}", plane.offset, plane.stride))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let held = match frame.planes.first().map(|plane| buffer_len(plane.fd)) {
+        Some(Ok(bytes)) => bytes.to_string(),
+        _ => "an unknown number of".to_owned(),
+    };
+    let visible = frame.visible;
+    format!(
+        "{}x{} (visible {}x{} at {},{}), {:?}, modifier {:#018x}, {} planes [{}] in a dmabuf of {} bytes, on {} ({}, {})",
+        frame.width,
+        frame.height,
+        visible.width,
+        visible.height,
+        visible.x,
+        visible.y,
+        frame.format,
+        frame.modifier,
+        frame.planes.len(),
+        planes,
+        held,
+        adapter.name,
+        adapter.driver,
+        adapter.driver_info,
+    )
+}
+
 fn memory_for(
     device: &hal::vulkan::Device,
     image: vk::Image,
@@ -425,6 +642,7 @@ fn memory_for(
     let raw = device.raw_device();
     let instance = device.shared_instance().raw_instance();
     let fds = khr::external_memory_fd::Device::new(instance, raw);
+    let held = buffer_len(fd)?;
     let fd = fd.try_clone_to_owned()?;
     let mut properties = vk::MemoryFdPropertiesKHR::default();
     // SAFETY: `fd` is an open dmabuf for the whole call
@@ -437,6 +655,7 @@ fn memory_for(
     }?;
     // SAFETY: `image` is a live image of this device
     let requirements = unsafe { raw.get_image_memory_requirements(image) };
+    memory_covered(requirements.size, held)?;
     let types = requirements.memory_type_bits & properties.memory_type_bits;
     if types == 0 {
         bail!("no memory type takes this dmabuf");
@@ -524,3 +743,6 @@ pub(crate) fn open_device(
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
