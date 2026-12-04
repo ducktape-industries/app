@@ -19,6 +19,7 @@ mod rail;
 mod screen;
 mod seats;
 mod slice;
+mod teardown;
 mod toast;
 
 pub use account::{Account, AccountEvent, AccountState, Secret, Visit};
@@ -39,6 +40,9 @@ pub use rail::{Opening, Rail};
 pub use screen::{AccountStep, Screen};
 pub use seats::{Place, Seats, SeatsEvent};
 pub use slice::{Observed, Slice, on_runtime, spawn_on_runtime};
+pub use teardown::{
+    After, Origin, Phase, Row as TeardownRow, Step as TeardownStep, Teardown, TeardownState,
+};
 pub use toast::Toast;
 #[cfg(test)]
 mod node_tests;
@@ -92,6 +96,7 @@ pub struct Net {
     pub notifications: Entity<Notifications>,
     pub seats: Entity<Seats>,
     pub founding: Entity<Founding>,
+    pub teardown: Entity<Teardown>,
 }
 
 impl PartialEq for Net {
@@ -130,6 +135,11 @@ impl Net {
             let (screen, session, account) = (screen.clone(), session.clone(), account.clone());
             cx.new(|cx| Founding::new(screen, session, account, cx))
         };
+        let teardown = {
+            let (chain, account) = (chain.clone(), account.clone());
+            cx.new(|cx| Teardown::new(chain, account, cx))
+        };
+        founding.update(cx, |founding, _| founding.hand_teardown(teardown.clone()));
         let wake = common.hand.update(cx, |hand, _| hand.wake());
         let rail = cx.new(|cx| Rail::new(network.clone(), roster, wake, &session, cx));
         let notifications = cx.new(|_| Notifications::new(common.center.clone()));
@@ -166,6 +176,7 @@ impl Net {
             notifications,
             seats,
             founding,
+            teardown,
         }
     }
 }

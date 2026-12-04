@@ -2950,6 +2950,7 @@ dependencies = [
  "ducktape-host",
  "ducktape-host-web",
  "ducktape-rt",
+ "ducktape-teardown",
  "ducktape-updater",
  "flate2",
  "futures",
@@ -3179,6 +3180,7 @@ dependencies = [
  "ducktape-av",
  "ducktape-founding",
  "ducktape-rt",
+ "ducktape-teardown",
  "ducktape-voice-call",
  "ducktape-web",
  "ed25519-dalek",
@@ -3337,6 +3339,21 @@ dependencies = [
  "wasm-bindgen-test",
  "web-sys",
  "web-time",
+]
+
+[[package]]
+name = "ducktape-teardown"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "blob",
+ "chat",
+ "conversations",
+ "ducktape-founding",
+ "ducktape-rt",
+ "futures",
+ "noded-client",
+ "serde_json",
 ]
 
 [[package]]

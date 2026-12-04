@@ -28,6 +28,8 @@ pub(crate) mod openh264;
 pub(crate) mod secrets;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod send;
+#[cfg(unix)]
+pub(crate) mod teardown;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use app_dirs::{

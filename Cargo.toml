@@ -106,6 +106,7 @@ call = ["av", "ducktape-host/call", "dep:ducktape-av", "dep:bzip2", "ducktape-av
 default = ["av", "call", "web"]
 
 [dependencies]
+ducktape-teardown = { path = "crates/teardown" }
 # the blind host core, shared with the phone
 rt = { package = "ducktape-rt", path = "crates/rt" }
 # feature `call`: where Cisco's OpenH264 binary is (`codec::cisco`)

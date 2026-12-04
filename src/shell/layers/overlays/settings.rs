@@ -1319,8 +1319,16 @@ impl OverlayLayer {
     }
 
     fn networks_page(&self, ink: &Ink, cx: &gpui_kit::App) -> Vec<gpui_kit::Div> {
+        use crate::shell::entities::{Origin, Phase};
         use gpui_kit::*;
         let ink = *ink;
+        let teardown = self.teardown.read(cx).get();
+        let ending_here = teardown.from == Origin::Settings && teardown.phase != Phase::Closed;
+        if ending_here {
+            let sheet = super::super::teardown::sheet(teardown, self.teardown.entity(), &ink);
+            return vec![div().child(sheet)];
+        }
+        let can_end = ducktape_host::contract::os().computer().is_some();
         let (muted, danger) = (ink.muted, ink.danger);
         let session = self.session.read(cx).get();
         let rows =
@@ -1329,6 +1337,32 @@ impl OverlayLayer {
                 let url = entry.url.clone();
                 let current = entry.url == session.connected_rpc;
                 let name = entry.name();
+                let end = (current && can_end).then(|| {
+                    let teardown = self.teardown.entity().clone();
+                    let chain = ducktape_teardown::Chain {
+                        name: entry.network.clone(),
+                        founded: entry.founded,
+                    };
+                    crate::a11y::keyboard(
+                        sans(400, 14.)
+                            .id(SharedString::from(format!("settings/end/{url}")))
+                            .control(
+                                Role::Button,
+                                SharedString::from(format!("End {}", entry.network)),
+                            )
+                            .underline()
+                            .cursor_pointer()
+                            .text_color(danger)
+                            .on_click(move |_, _, cx| {
+                                let chain = Some(chain.clone());
+                                teardown.update(cx, |teardown, cx| {
+                                    teardown.open(Origin::Settings, chain, cx)
+                                })
+                            })
+                            .child("End…"),
+                        ink.ink,
+                    )
+                });
                 div()
                     .flex()
                     .items_baseline()
@@ -1352,6 +1386,7 @@ impl OverlayLayer {
                             (false, false) => "",
                         },
                     ))
+                    .children(end)
                     .child(crate::a11y::keyboard(
                         sans(400, 14.)
                             .id(SharedString::from(format!("settings/forget/{url}")))

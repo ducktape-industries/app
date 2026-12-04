@@ -104,11 +104,40 @@ pub(crate) fn install_data_dir() -> Result<PathBuf, String> {
 }
 
 pub(crate) fn state_dir() -> Result<PathBuf, String> {
-    platform_dir("XDG_STATE_HOME", ".local/state", "Library/Logs").map(under_profile)
+    install_state_dir().map(under_profile)
+}
+
+fn install_state_dir() -> Result<PathBuf, String> {
+    platform_dir("XDG_STATE_HOME", ".local/state", "Library/Logs")
 }
 
 pub(crate) fn cache_dir() -> Result<PathBuf, String> {
-    platform_dir("XDG_CACHE_HOME", ".cache", "Library/Caches").map(under_profile)
+    install_cache_dir().map(under_profile)
+}
+
+fn install_cache_dir() -> Result<PathBuf, String> {
+    platform_dir("XDG_CACHE_HOME", ".cache", "Library/Caches")
+}
+
+pub(crate) fn profile_dirs(profile: &str) -> Result<Vec<PathBuf>, String> {
+    a_profile(profile)?;
+    let installs = [
+        install_config_dir()?,
+        install_data_dir()?,
+        install_state_dir()?,
+        install_cache_dir()?,
+    ];
+    Ok(profiles_of(installs, profile))
+}
+
+fn profiles_of(installs: [PathBuf; 4], profile: &str) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    for dir in installs.map(|dir| profiled(dir, Some(profile))) {
+        if !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    }
+    dirs
 }
 
 pub fn app_log_files() -> Result<Launches, String> {
@@ -187,6 +216,24 @@ mod tests {
             PathBuf::from("/home/op/.config/ducktape/profiles/duckpond-725bcad1")
         );
         assert_eq!(profiled(base.clone(), None), base);
+    }
+
+    #[test]
+    fn a_profiles_folders_are_each_install_folders_once() {
+        let support = PathBuf::from("/Users/p/Library/Application Support/ducktape");
+        let logs = PathBuf::from("/Users/p/Library/Logs/ducktape");
+        let caches = PathBuf::from("/Users/p/Library/Caches/ducktape");
+        let installs = [
+            support.clone(),
+            support.clone(),
+            logs.clone(),
+            caches.clone(),
+        ];
+        let profile = |dir: &PathBuf| dir.join("profiles").join("home-net-3f2a");
+        assert_eq!(
+            profiles_of(installs, "home-net-3f2a"),
+            vec![profile(&support), profile(&logs), profile(&caches)]
+        );
     }
 
     #[test]

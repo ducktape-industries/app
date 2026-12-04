@@ -138,7 +138,6 @@ pub struct Session {
     connect: Option<Task<()>>,
     follow: Option<Task<()>>,
     asking: Option<Task<()>>,
-    forgetting: Option<Task<()>>,
     watched: bool,
     heard: Vec<Task<()>>,
     client: Option<backend::RpcClient>,
@@ -152,11 +151,6 @@ pub struct Session {
 }
 
 impl EventEmitter<SessionEvent> for Session {}
-
-fn same_origin(node: Option<&str>, url: &str) -> bool {
-    let node = node.and_then(noded_client::endpoint::endpoint_origin);
-    node.is_some() && node == noded_client::endpoint::endpoint_origin(url)
-}
 
 fn timed() -> Option<crate::perf::Timer> {
     crate::perf::time(crate::perf::Key::Shell, "reducer.connect")
@@ -184,7 +178,6 @@ impl Session {
             connect: None,
             follow: None,
             asking: None,
-            forgetting: None,
             watched: false,
             heard: Vec::new(),
             client: None,
@@ -1105,53 +1098,7 @@ impl Session {
     /// A node taken off the Recent list.
     pub fn forget(&mut self, url: &str, cx: &mut Context<Self>) {
         let _timed = timed();
-        let one_already_forgetting = self.forgetting.is_some();
-        if one_already_forgetting {
-            return;
-        }
-        let Some(local) = crate::contract::os().local_node() else {
-            return self.forgotten(url.to_owned(), Ok(()), cx);
-        };
-        let url = url.to_owned();
-        self.forgetting = Some(spawn_on_runtime(
-            cx,
-            local.address(),
-            move |this, served, cx| this.addressed(local, url, served, cx),
-        ));
-    }
-
-    fn addressed(
-        &mut self,
-        local: &'static dyn crate::contract::LocalNode,
-        url: String,
-        served: Result<Option<String>, String>,
-        cx: &mut Context<Self>,
-    ) {
-        let served = match served {
-            Ok(served) => served,
-            Err(error) => return self.forgotten(url, Err(error), cx),
-        };
-        if !same_origin(served.as_deref(), &url) {
-            return self.forgotten(url, Ok(()), cx);
-        }
-        let connected = same_origin(Some(self.state.connected_rpc.as_str()), &url);
-        let reaching = same_origin(Some(self.state.reaching.as_str()), &url);
-        let in_hand = connected || reaching;
-        if in_hand {
-            self.disconnect(cx);
-        }
-        let leaving = async move { local.set_aside().await.map(drop) };
-        self.forgetting = Some(spawn_on_runtime(cx, leaving, move |this, left, cx| {
-            this.forgotten(url, left, cx)
-        }));
-    }
-
-    fn forgotten(&mut self, url: String, left: Result<(), String>, cx: &mut Context<Self>) {
-        self.forgetting = None;
-        if let Err(error) = left {
-            return self.note_error(error, cx);
-        }
-        backend::forget_endpoint(&url);
+        backend::forget_endpoint(url);
         self.edit(
             |state| state.recent_endpoints = backend::recent_endpoints(),
             cx,
@@ -1273,21 +1220,5 @@ mod verification_tests {
             assert!(!backend::load_verification(chain, origin));
             assert!(!session.get().verify_everything);
         });
-    }
-}
-
-#[cfg(test)]
-mod forget_tests {
-    use super::same_origin;
-
-    #[test]
-    fn a_row_is_a_node_only_at_the_origin_that_node_answers_at() {
-        let local = Some("http://127.0.0.1:8545");
-        assert!(same_origin(local, "http://127.0.0.1:8545"));
-        assert!(!same_origin(local, "http://127.0.0.1:9000"));
-        assert!(!same_origin(local, "https://duckpond.ducktape.industries"));
-        assert!(!same_origin(None, "http://127.0.0.1:8545"));
-        assert!(!same_origin(Some(""), "http://127.0.0.1:8545"));
-        assert!(!same_origin(Some("not an address"), "not an address"));
     }
 }

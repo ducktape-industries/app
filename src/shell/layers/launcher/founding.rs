@@ -699,10 +699,10 @@ impl LauncherLayer {
         let founded_here = state.founded_here;
         let again = failed.then(|| match founded_here {
             true => ink::button(
-                "installing-set-aside",
-                "Set it aside and start over",
+                "installing-start-over",
+                "Start over",
                 Kind::Primary,
-                self.on_founding(Founding::set_aside),
+                self.on_founding(Founding::start_over),
                 false,
                 &ink,
             ),

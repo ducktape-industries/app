@@ -31,18 +31,7 @@ pub fn bind(
     network: &str,
     founded: u64,
 ) -> Result<Keyring, String> {
-    let name: String = network
-        .chars()
-        .map(
-            |c| match c.is_ascii_alphanumeric() || c == '-' || c == '.' {
-                true => c,
-                false => '_',
-            },
-        )
-        .collect();
-    if name.is_empty() || name.chars().all(|c| c == '.') {
-        return Err("the node named no network".into());
-    }
+    let name = dir_name(network)?;
     let mark = remotes.join(&name).join(CHAIN_FOUNDING_TIME_FILE);
     let damaged = |error: &dyn std::fmt::Display| {
         format!(
@@ -82,6 +71,42 @@ pub fn bind(
     }
 }
 
+pub fn bound(
+    disk: &dyn crate::fs::Disk,
+    remotes: &Path,
+    network: &str,
+    founded: u64,
+) -> Result<Option<String>, String> {
+    let name = dir_name(network)?;
+    let mark = remotes.join(&name).join(CHAIN_FOUNDING_TIME_FILE);
+    let unread = |error: &dyn std::fmt::Display| format!("{}: {error}", mark.display());
+    let Some(bytes) = disk.read(&mark).map_err(|error| unread(&error))? else {
+        return Ok(None);
+    };
+    let first = std::str::from_utf8(&bytes).map_err(|error| unread(&error))?;
+    match first.trim() == founded.to_string() {
+        true => Ok(Some(name)),
+        false => Ok(Some(format!("{name}+{founded}"))),
+    }
+}
+
+fn dir_name(network: &str) -> Result<String, String> {
+    let name: String = network
+        .chars()
+        .map(
+            |c| match c.is_ascii_alphanumeric() || c == '-' || c == '.' {
+                true => c,
+                false => '_',
+            },
+        )
+        .collect();
+    let unnamed = name.is_empty() || name.chars().all(|c| c == '.');
+    if unnamed {
+        return Err("the node named no network".into());
+    }
+    Ok(name)
+}
+
 /// The chain the keyring directory `dir` ([`bind`]'s answer) holds keys for, as `<name>+<founded>`.
 pub fn chain(disk: &dyn crate::fs::Disk, remotes: &Path, dir: &str) -> Result<String, String> {
     if dir.contains('+') {
@@ -104,6 +129,17 @@ pub fn chain(disk: &dyn crate::fs::Disk, remotes: &Path, dir: &str) -> Result<St
 #[cfg(all(test, not(target_family = "wasm")))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chains_directory_reads_as_bound_without_binding_one() {
+        let remotes = tempfile::tempdir().unwrap();
+        let read = |founded| bound(&crate::fs::Native, remotes.path(), "testkit", founded).unwrap();
+        assert_eq!(read(100), None);
+        assert!(!remotes.path().join("testkit").exists());
+        bind(&crate::fs::Native, remotes.path(), "testkit", 100).unwrap();
+        assert_eq!(read(100), Some("testkit".to_owned()));
+        assert_eq!(read(200), Some("testkit+200".to_owned()));
+    }
 
     #[test]
     fn a_name_binds_to_the_chain_first_seen_under_it() {

@@ -1,6 +1,6 @@
-//! The node this computer runs for a person founding a network here: the ducktape release this build names,
-//! checked against release.json's sha256 and installed as a service in the app's own workspace,
-//! `local` under the ducktape home, where the node runs the founder's halo; set aside whole to start over.
+//! The node this computer runs for a person founding a network here: the ducktape release this
+//! build names, checked and installed as a service in the app's own workspace, `local` under the
+//! ducktape home, running the founder's halo; taken off the service manager when its network ends.
 use std::path::{Path, PathBuf};
 
 use ducktape_host::contract::{Installed, LocalNode};
@@ -11,7 +11,6 @@ const NODES: &str = "binaries";
 const SETTINGS: &str = "node.toml";
 const LOCAL: &str = "local";
 const HALO_WORKSPACE: &str = "halo";
-const SET_ASIDE: &str = "local-set-aside-";
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 const PLATFORM: Option<&str> = Some("macos-aarch64");
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
@@ -50,10 +49,6 @@ impl LocalNode for Released {
 
     fn install(&self, binary: PathBuf) -> rt::Fut<'static, Result<Installed, String>> {
         Box::pin(async move { installed(&binary, &workspace()?, &home()?).await })
-    }
-
-    fn set_aside(&self) -> rt::Fut<'static, Result<PathBuf, String>> {
-        Box::pin(async move { set_aside(&home()?, &workspace()?).await })
     }
 
     fn address(&self) -> rt::Fut<'static, Result<Option<String>, String>> {
@@ -165,20 +160,24 @@ async fn installed(binary: &Path, workspace: &Path, home: &Path) -> Result<Insta
     }
 }
 
-async fn set_aside(home: &Path, workspace: &Path) -> Result<PathBuf, String> {
+pub(super) async fn taken_off() -> Result<(), String> {
+    taken_off_at(&home()?, &workspace()?).await
+}
+
+async fn taken_off_at(home: &Path, workspace: &Path) -> Result<(), String> {
     retired_halo(home, workspace).await?;
-    uninstalled(&installed_at(home), workspace, home).await?;
-    let since_epoch = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_err(|error| error.to_string())?;
-    let aside = workspace.with_file_name(format!("{SET_ASIDE}{}", since_epoch.as_millis()));
-    let (from, to) = (workspace.to_path_buf(), aside.clone());
-    rt::task::blocking(move || {
-        std::fs::rename(&from, &to).map_err(|error| format!("{}: {error}", to.display()))
-    })
-    .await
-    .map_err(|_| format!("setting {} aside did not finish", workspace.display()))??;
-    Ok(aside)
+    uninstalled(&installed_at(home), workspace, home).await
+}
+
+pub(super) async fn left() -> Result<(), String> {
+    let (home, workspace) = (home()?, workspace()?);
+    let workspace = workspace.display().to_string();
+    let leave = ["--workspace", workspace.as_str(), "leave"];
+    let output = ran(&installed_at(&home), &leave, &home).await?;
+    match output.status.success() {
+        true => Ok(()),
+        false => Err(said(&output)),
+    }
 }
 
 async fn uninstalled(binary: &Path, workspace: &Path, home: &Path) -> Result<(), String> {
@@ -248,7 +247,7 @@ fn home() -> Result<PathBuf, String> {
         .ok_or_else(|| "ducktape goes under $HOME, which is not set".to_owned())
 }
 
-fn workspace() -> Result<PathBuf, String> {
+pub(super) fn workspace() -> Result<PathBuf, String> {
     Ok(local_workspace(&ducktape_home::root()?))
 }
 
@@ -412,18 +411,22 @@ mod tests {
 
     async fn started_over(home: PathBuf) -> Result<(), String> {
         let workspace = local_workspace(&home.join(".ducktape"));
-        let aside = set_aside(&home, &workspace).await?;
-        let founded_network_moved = aside.join("network").exists();
+        taken_off_at(&home, &workspace).await?;
+        let founded_network_was_there = workspace.join("network").exists();
+        std::fs::remove_dir_all(&workspace).map_err(|error| error.to_string())?;
         let installed_again = installed(&installed_at(&home), &workspace, &home).await;
-        let cleared = set_aside(&home, &workspace).await;
-        if !founded_network_moved {
-            return Err(format!("{} holds no founded network", aside.display()));
+        let cleared = taken_off_at(&home, &workspace).await;
+        if !founded_network_was_there {
+            return Err(format!("{} held no founded network", workspace.display()));
         }
         let waits_to_be_set_up = installed_again?.setup_code.is_some();
         if !waits_to_be_set_up {
-            return Err("the node installed after setting aside has a network already".to_owned());
+            return Err(
+                "the node installed after its workspace was deleted has a network already"
+                    .to_owned(),
+            );
         }
-        cleared.map(drop)
+        cleared
     }
 
     async fn rehearsed(platform: &'static str, home: PathBuf) -> Result<(), String> {

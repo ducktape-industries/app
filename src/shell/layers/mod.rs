@@ -16,6 +16,7 @@ mod panes;
 mod root;
 #[cfg(test)]
 mod root_tests;
+mod teardown;
 #[cfg(test)]
 pub(super) mod tests;
 mod toast;

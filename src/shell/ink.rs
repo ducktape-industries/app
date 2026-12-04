@@ -208,6 +208,8 @@ pub(super) enum Kind {
     Secondary,
     /// the outline at `height: 34px; padding: 0 12px; font-size: 14px`
     Small,
+    /// a filled danger block: an act that deletes
+    Danger,
 }
 
 /// `<button>`: `height 44px; padding 0 18px; border 1.5px solid ink;
@@ -235,11 +237,12 @@ pub(super) fn button_on(
     let press = press.into();
     let disabled = press != Press::Ready;
     let text = text.into();
-    let (bg, fg) = match kind {
-        Kind::Primary => (ink.ink, ink.bg),
-        Kind::Secondary | Kind::Small => (gpui_kit::transparent_black(), ink.ink),
+    let (bg, fg, edge) = match kind {
+        Kind::Primary => (ink.ink, ink.bg, ink.ink),
+        Kind::Danger => (ink.danger, ink.bg, ink.danger),
+        Kind::Secondary | Kind::Small => (gpui_kit::transparent_black(), ink.ink, ink.ink),
     };
-    let filled = matches!(kind, Kind::Primary);
+    let filled = matches!(kind, Kind::Primary | Kind::Danger);
     let (height, pad, size) = match kind {
         Kind::Small => (34., 12., 14.),
         _ => (44., 18., 15.),
@@ -253,7 +256,7 @@ pub(super) fn button_on(
         .flex_shrink_0()
         .items_center()
         .border(px(1.5))
-        .border_color(ink.ink)
+        .border_color(edge)
         .bg(bg)
         .text_color(fg)
         .when(disabled, |button| button.opacity(0.3))

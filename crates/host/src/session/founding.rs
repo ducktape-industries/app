@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use std::future::Future;
 use std::sync::Arc;
 
+use super::teardown::{Origin, Phase, Teardown};
 use super::{Account, AccountStep, Link, Screen, Session, SessionState, Slice, spawn_on_runtime};
 use crate::backend::founding::{Seat, founder_key};
 use crate::backend::rpc_client;
@@ -292,6 +293,8 @@ pub struct Founding {
     catching: Option<Task<()>>,
     listing: Option<Task<()>>,
     naming: Option<(String, String)>,
+    teardown: Option<Entity<Teardown>>,
+    restarting: Option<Subscription>,
     _account: Subscription,
     _screen: Subscription,
     _session: Subscription,
@@ -327,6 +330,8 @@ impl Founding {
             catching: None,
             listing: None,
             naming: None,
+            teardown: None,
+            restarting: None,
             _account: observing,
             _screen: showing,
             _session: hearing,
@@ -472,32 +477,28 @@ impl Founding {
         self.call = Some(spawn_on_runtime(cx, local.install(binary), Self::installed));
     }
 
-    pub fn set_aside(&mut self, cx: &mut Context<Self>) {
-        let Some(local) = crate::contract::os().local_node() else {
-            return;
-        };
-        if self.state.busy {
-            return;
-        }
-        self.begin(cx);
-        self.call = Some(spawn_on_runtime(
-            cx,
-            local.set_aside(),
-            Self::set_aside_done,
-        ));
+    pub fn hand_teardown(&mut self, teardown: Entity<Teardown>) {
+        self.teardown = Some(teardown);
     }
 
-    fn set_aside_done(
-        &mut self,
-        set_aside: Result<std::path::PathBuf, String>,
-        cx: &mut Context<Self>,
-    ) {
-        self.call = None;
-        if let Err(error) = set_aside {
-            return self.fail(error, cx);
-        }
-        self.edit(|state| state.busy = false, cx);
-        self.install(cx);
+    pub fn start_over(&mut self, cx: &mut Context<Self>) {
+        let Some(teardown) = self.teardown.clone() else {
+            return;
+        };
+        let restarts = cx.observe(&teardown, |this, teardown, cx| {
+            let state = teardown.read(cx).get();
+            let ended = state.all_gone();
+            let closed = state.phase == Phase::Closed;
+            if ended {
+                this.restarting = None;
+                teardown.update(cx, |teardown, cx| teardown.close(cx));
+                this.open(cx);
+            } else if closed {
+                this.restarting = None;
+            }
+        });
+        self.restarting = Some(restarts);
+        teardown.update(cx, |teardown, cx| teardown.open(Origin::Founding, None, cx));
     }
 
     fn installed(&mut self, installed: Result<Installed, String>, cx: &mut Context<Self>) {
@@ -508,7 +509,7 @@ impl Founding {
         };
         let Some(code) = installed.setup_code else {
             self.edit(|state| state.founded_here = true, cx);
-            let founded = "The node on this computer has a network already. Set it aside to start a new one, or connect to it instead.";
+            let founded = "The node on this computer has a network already. Start over to end it here and found a new one, or connect to it instead.";
             return self.fail(founded, cx);
         };
         self.edit(

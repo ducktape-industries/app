@@ -79,6 +79,7 @@ trait Keychain {
     fn copy(&self) -> Result<Zeroizing<Vec<u8>>, i32>;
     fn find(&self) -> Result<(), i32>;
     fn add(&self, seed: &[u8]) -> Result<(), i32>;
+    fn delete(&self) -> Result<(), i32>;
 }
 
 type Stores = Option<(Option<Box<dyn Keychain>>, keyring::Entry)>;
@@ -143,6 +144,29 @@ fn split(stores: &Stores) -> (Option<&dyn Keychain>, Option<&keyring::Entry>) {
     stores.as_ref().map_or((None, None), |(keychain, entry)| {
         (keychain.as_deref(), Some(entry))
     })
+}
+
+pub(crate) fn forget(keyring: &str) -> Result<bool, String> {
+    let stores = stores(keyring, &Prompt::new())?;
+    let (keychain, entry) = split(&stores);
+    forget_in(keychain, entry)
+}
+
+fn forget_in(
+    keychain: Option<&dyn Keychain>,
+    entry: Option<&keyring::Entry>,
+) -> Result<bool, String> {
+    let in_keychain = match keychain.map(|keychain| keychain.delete()) {
+        Some(Ok(())) => true,
+        None | Some(Err(NOT_FOUND)) => false,
+        Some(Err(status)) => return Err(keychain_refused(status)),
+    };
+    let in_keyring = match entry.map(keyring::Entry::delete_credential) {
+        Some(Ok(())) => true,
+        None | Some(Err(keyring::Error::NoEntry)) => false,
+        Some(Err(error)) => return Err(refused(error)),
+    };
+    Ok(in_keychain || in_keyring)
 }
 
 fn kept(entry: &keyring::Entry) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
@@ -400,7 +424,7 @@ mod keychain {
         kSecReturnData, kSecUseAuthenticationContext, kSecUseAuthenticationUI,
         kSecUseDataProtectionKeychain, kSecValueData,
     };
-    use security_framework_sys::keychain_item::{SecItemAdd, SecItemCopyMatching};
+    use security_framework_sys::keychain_item::{SecItemAdd, SecItemCopyMatching, SecItemDelete};
     use std::sync::Arc;
     use zeroize::Zeroizing;
 
@@ -607,6 +631,12 @@ mod keychain {
             };
             // SAFETY: a well-formed item; no result asked for
             status(unsafe { SecItemAdd(query.as_concrete_TypeRef(), std::ptr::null_mut()) })
+        }
+
+        fn delete(&self) -> Result<(), i32> {
+            let query = self.query([]);
+            // SAFETY: a well-formed query naming this one item
+            status(unsafe { SecItemDelete(query.as_concrete_TypeRef()) })
         }
     }
 
@@ -836,6 +866,24 @@ mod tests {
                 }
             }
         }
+
+        fn delete(&self) -> Result<(), i32> {
+            match self.held.replace(None) {
+                Some(_) => Ok(()),
+                None => Err(NOT_FOUND),
+            }
+        }
+    }
+
+    #[test]
+    fn forgetting_a_key_deletes_it_from_both_stores_and_again_finds_none() {
+        let key = decode(&[4u8; 32]).unwrap();
+        let keychain = Fake::holding(&key);
+        let entry = store(Some(&key), None);
+        assert_eq!(forget_in(Some(&keychain), Some(&entry)), Ok(true));
+        assert_eq!(keychain.held(), None);
+        assert_eq!(held(&entry), None);
+        assert_eq!(forget_in(Some(&keychain), Some(&entry)), Ok(false));
     }
 
     #[test]

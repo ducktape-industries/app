@@ -221,6 +221,13 @@ impl OsServices for DesktopOs {
         crate::backend::local_node::on_this_computer()
     }
 
+    #[cfg(unix)]
+    fn computer(&self) -> Option<&dyn ducktape_teardown::Computer> {
+        let teardown = &crate::backend::teardown::THIS_COMPUTER;
+        crate::backend::local_node::on_this_computer()
+            .map(|_| teardown as &dyn ducktape_teardown::Computer)
+    }
+
     fn reader(&self) -> Arc<dyn noded_client::Signer> {
         self.reader.clone()
     }

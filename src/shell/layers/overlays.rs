@@ -17,7 +17,7 @@
 
 use super::super::entities::{
     Account, Entities, Net, Notifications, Observed, Overlay, Overlays, Prefs, Rail, Screen,
-    Session, Slice, Spot, Spotlight, WindowEntities,
+    Session, Slice, Spot, Spotlight, Teardown, WindowEntities,
 };
 use super::super::{WindowKey, theme};
 use super::fields::NativeInput;
@@ -50,6 +50,7 @@ pub(in crate::shell) struct OverlayLayer {
     account: Observed<Account>,
     prefs: Observed<Slice<Prefs>>,
     screen: Observed<Slice<Screen>>,
+    teardown: Observed<Teardown>,
     framed: bool,
     field: Entity<InputState>,
     approve_code: NativeInput,
@@ -179,6 +180,7 @@ impl OverlayLayer {
             account: Observed::new(&account, cx),
             prefs: Observed::new(&prefs, cx),
             screen: Observed::new(&app.screen, cx),
+            teardown: Observed::new(&own.net.teardown, cx),
             framed: framed(own.desk.read(cx).get()),
             app,
             key,

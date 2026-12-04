@@ -142,6 +142,11 @@ pub trait OsServices: Send + Sync + 'static {
     fn local_node(&self) -> Option<&dyn LocalNode> {
         None
     }
+    /// This computer's side of ending a network here: its node, the network's keys and the app's
+    /// folders for it; `None`, the default, where it keeps no node (a phone, a browser).
+    fn computer(&self) -> Option<&dyn ducktape_teardown::Computer> {
+        None
+    }
     /// The shell's passkey touch; `None`, the default, where it runs none.
     fn passkeys(&self) -> Option<&dyn Passkeys> {
         None
@@ -197,9 +202,6 @@ pub trait LocalNode: Send + Sync {
     fn fetch(&self) -> rt::Fut<'static, Result<PathBuf, String>>;
     /// `ducktape service install` run once by the binary at `binary`: what it printed.
     fn install(&self, binary: PathBuf) -> rt::Fut<'static, Result<Installed, String>>;
-    /// This node taken off the service manager, and the workspace the app keeps it in moved
-    /// aside whole, nothing deleted: answers where it went.
-    fn set_aside(&self) -> rt::Fut<'static, Result<PathBuf, String>>;
     /// The URL the node in the app's workspace answers at, as its node.toml names it; `None`
     /// where no node is set up there.
     fn address(&self) -> rt::Fut<'static, Result<Option<String>, String>>;
@@ -991,7 +993,85 @@ pub mod testing {
         EDIT_MENU.take()
     }
 
+    thread_local! {
+        static TEST_COMPUTER: std::cell::Cell<Option<&'static TestComputer>> = const { std::cell::Cell::new(None) };
+    }
+
+    /// A computer with no node workspace that holds the places a test names and deletes each.
+    pub struct TestComputer {
+        places: Vec<ducktape_teardown::What>,
+        removed: std::sync::Mutex<Vec<ducktape_teardown::What>>,
+    }
+
+    /// This test thread's services answer `computer()` with one holding `places` from now on.
+    pub fn computer_for_test(places: Vec<ducktape_teardown::What>) -> &'static TestComputer {
+        let computer: &'static TestComputer = Box::leak(Box::new(TestComputer {
+            places,
+            removed: std::sync::Mutex::new(Vec::new()),
+        }));
+        TEST_COMPUTER.set(Some(computer));
+        computer
+    }
+
+    impl TestComputer {
+        /// The places deleted so far, in the order they were.
+        pub fn removed(&self) -> Vec<ducktape_teardown::What> {
+            self.removed.lock().expect("the removed list").clone()
+        }
+    }
+
+    impl ducktape_teardown::Computer for TestComputer {
+        fn workspace(
+            &self,
+        ) -> rt::Fut<'static, Result<Option<ducktape_teardown::Workspace>, String>> {
+            Box::pin(std::future::ready(Ok(None)))
+        }
+
+        fn profile(&self) -> Option<String> {
+            None
+        }
+
+        fn places(
+            &self,
+            _: &ducktape_teardown::Chain,
+            _: Option<&str>,
+        ) -> rt::Fut<'static, Result<Vec<ducktape_teardown::Place>, String>> {
+            let places = self
+                .places
+                .iter()
+                .cloned()
+                .map(|what| ducktape_teardown::Place {
+                    what,
+                    present: true,
+                    bytes: 0,
+                });
+            Box::pin(std::future::ready(Ok(places.collect())))
+        }
+
+        fn leave(&self) -> rt::Fut<'static, Result<(), String>> {
+            Box::pin(std::future::ready(Ok(())))
+        }
+
+        fn stop_node(&self) -> rt::Fut<'static, Result<(), String>> {
+            Box::pin(std::future::ready(Ok(())))
+        }
+
+        fn remove(
+            &self,
+            what: ducktape_teardown::What,
+        ) -> rt::Fut<'static, Result<ducktape_teardown::Ended, String>> {
+            self.removed.lock().expect("the removed list").push(what);
+            Box::pin(std::future::ready(Ok(ducktape_teardown::Ended::Done)))
+        }
+    }
+
     impl OsServices for TestOs {
+        fn computer(&self) -> Option<&dyn ducktape_teardown::Computer> {
+            let computer: &dyn ducktape_teardown::Computer =
+                TEST_COMPUTER.with(std::cell::Cell::get)?;
+            Some(computer)
+        }
+
         fn dirs(&self) -> &Dirs {
             thread_local! {
                 static DIRS: &'static Dirs = {

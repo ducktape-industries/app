@@ -20,8 +20,8 @@
 //! (`on_session`, `on_account`), a typed secret going in the call.
 
 use super::super::entities::{
-    Account, Entities, Founding, ModelsNext, Observed, Prefs, Progress, Screen, Secret, Session,
-    Slice, Windows,
+    Account, Entities, Founding, ModelsNext, Observed, Origin, Phase, Prefs, Progress, Screen,
+    Secret, Session, Slice, Teardown, Windows,
 };
 use super::super::figure::Figure;
 use super::super::ink::{self, *};
@@ -306,6 +306,7 @@ pub(in crate::shell) struct LauncherLayer {
     session: Observed<Session>,
     account: Observed<Account>,
     founding: Observed<Founding>,
+    teardown: Observed<Teardown>,
     windows: Entity<Windows>,
     prefs: Observed<Slice<Prefs>>,
     pub(in crate::shell) spin: Entity<Spin>,
@@ -333,6 +334,7 @@ impl LauncherLayer {
             entities.prefs.clone(),
         );
         let founding = entities.net.founding.clone();
+        let teardown = entities.net.teardown.clone();
         let shown = *screen.read(cx).get();
         let spin = {
             let prefs = prefs.read(cx).get();
@@ -474,6 +476,7 @@ impl LauncherLayer {
             session: Observed::new(&session, cx),
             account: Observed::new(&account, cx),
             founding: Observed::new(&founding, cx),
+            teardown: Observed::new(&teardown, cx),
             windows: entities.windows.clone(),
             prefs: Observed::new(&prefs, cx),
             key,
@@ -720,6 +723,21 @@ impl Render for LauncherLayer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::perf::count(crate::perf::Key::Window(self.key), "renders.launcher", 1);
         let shown = *self.screen.read(cx).get();
+        let teardown = self.teardown.read(cx).get();
+        let ending = teardown.from == Origin::Founding && teardown.phase != Phase::Closed;
+        if ending {
+            let ink = Ink::of(
+                ducktape_host::theme::chosen(cx),
+                self.prefs.read(cx).get().dark(),
+            );
+            let sheet = super::teardown::sheet(teardown, self.teardown.entity(), &ink);
+            return div()
+                .size_full()
+                .flex()
+                .justify_center()
+                .p(px(24.))
+                .child(sheet);
+        }
         let screen = match shown {
             Screen::Connect => self.connect(window, cx),
             Screen::Unlock { .. } => self.unlock(window, cx),
