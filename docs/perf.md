@@ -340,8 +340,8 @@ only when on and only when the tree changed.
   since `ax::actions::current` has no window key.
 - `misses` and `hits` are derived by the reader: `renders` and `draws`
   per view.
-- Off: `{"error": "perf is off: launch with DUCKTAPE_PERF=1"}` with status
-  409, so a gate fails loudly instead of passing on empty data.
+- Off: `{"error": "perf is off: turn on Debug mode (Settings › About)"}`
+  with status 409, so a gate fails loudly instead of passing on empty data.
 - Phones: the iOS simulator passes it as `SIMCTL_CHILD_DUCKTAPE_PERF=1 xcrun
   simctl launch ...`; Android as an extra, `am start -e DUCKTAPE_PERF 1 ...`
   (`MainActivity` sets it in the process environment before Rust starts;
