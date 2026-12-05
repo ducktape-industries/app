@@ -33,32 +33,27 @@ pub(super) enum Restored {
     Died(String),
 }
 
-/// What a death replay starts from (SPEC §6.5): the last accepted snapshot
-/// (`None`: the view's `init`), when it was taken, and every tick's events
-/// since, in order. An instance that dies is restored from it and replayed
-/// to where it was (`revive`). `asked`: the view's tick count when a new
-/// snapshot was last asked for, so one is asked at most once per tick,
-/// whatever it answered (taken, refused, or the page died).
+/// What a view whose page died is revived from, as a swap carries a view (SPEC §6.5):
+/// the last snapshot it handed over (`None`: its `init`), when and at which tick it
+/// was taken, and the tick a snapshot was last asked at, so one is asked once a tick.
 #[derive(Clone)]
 pub(super) struct Kept {
     pub(super) snapshot: Option<Vec<u8>>,
     pub(super) at: Instant,
-    pub(super) batches: Vec<Vec<u8>>,
+    pub(super) taken_at_tick: u64,
     pub(super) asked: Option<u64>,
 }
 
 impl Kept {
-    /// A fresh start's: replayed from `init`.
     fn new() -> Self {
         Self {
             snapshot: None,
             at: Instant::now(),
-            batches: Vec::new(),
+            taken_at_tick: 0,
             asked: None,
         }
     }
 
-    /// Whether the host keeps a replay for this view: a new instance's.
     pub(super) fn if_kept() -> Option<Self> {
         crate::contract::os()
             .limits()
@@ -155,16 +150,7 @@ pub(super) struct View {
     /// A tick begun, its frame not landed: whichever seat turns next waits
     /// for it before it begins another.
     ticking: bool,
-    /// What a death replay starts from, where the host keeps one
-    /// (`Limits::snapshot_every`; none on the desktop).
     pub(super) kept: Option<Kept>,
-    /// A page's death, taken off its landing where it could not be taken up
-    /// again at once (`View::revive` begins calls). The tick in flight's,
-    /// in the background or in `Seat::hide`'s last update: the tick stays
-    /// in flight, and the turn that next takes the view up (in front again)
-    /// starts its wait from this. One outside a tick, under a kept
-    /// snapshot or a swap's handover: the seat's next turn in front takes
-    /// it up before anything else begins a call (`seat::take_up`).
     pub(super) parked: Option<Landed>,
     /// The view's events for its next tick.
     pub pending: Vec<wire::Event>,

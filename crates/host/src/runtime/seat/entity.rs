@@ -41,6 +41,27 @@ pub struct Backgrounded(pub bool);
 impl gpui_kit::Global for Backgrounded {}
 
 /// Whether the app is in the background (`Backgrounded`).
+fn parked_where_it_revives(
+    mounted: &Arc<Mutex<Mounted>>,
+    alive: &Arc<()>,
+    landed: Landed,
+) -> Option<Landed> {
+    if !matches!(landed, Landed::Fault(Fault::Runner(_))) {
+        return Some(landed);
+    }
+    let mut locked = lock(mounted);
+    let Slot::Ready(view) = &mut locked.slot else {
+        return Some(landed);
+    };
+    let still_the_same_instance = Arc::ptr_eq(&view.alive, alive);
+    let revives = still_the_same_instance && view.kept.is_some();
+    if !revives {
+        return Some(landed);
+    }
+    view.died_in_its_tick(landed);
+    None
+}
+
 fn backgrounded(cx: &App) -> bool {
     cx.try_global::<Backgrounded>().is_some_and(|phase| phase.0)
 }
@@ -912,9 +933,6 @@ impl Seat {
                     view.finish_redraw(props);
                 }
                 Redraw::Ticking => match view.landed_now() {
-                    // a death where a replay is kept is no fault of the
-                    // view's (SPEC §6.5), and this update begins no call
-                    // to take it up again: it stays on the view
                     Some(landed @ Landed::Fault(Fault::Runner(_))) if view.kept.is_some() => {
                         view.parked = Some(landed);
                     }
@@ -1185,39 +1203,16 @@ impl Seat {
         first: Option<Landed>,
         cx: &mut Context<Self>,
     ) {
-        let mut landing = view.landing();
+        let landing = view.landing();
         let alive = view.alive.clone();
         let mounted = self.mounted.clone();
         self.in_flight = Some((ticks, shown));
         self._landing = Some(cx.spawn(async move |this, cx| {
-            let mut first = first;
-            let landed = loop {
-                let landed = match first.take() {
-                    Some(landed) => landed,
-                    None => super::super::view::next(&landing).await,
-                };
-                // the instance died with the tick in flight: where a replay
-                // is kept it is taken up again on a new one, whose frame
-                // this waits for instead (SPEC §6.5). In the background,
-                // where no call is begun, the death waits on the view for
-                // the turn in front again
-                if matches!(landed, Landed::Fault(Fault::Runner(_))) {
-                    if cx.update(|cx| backgrounded(cx)) {
-                        let mut locked = lock(&mounted);
-                        if let Slot::Ready(view) = &mut locked.slot
-                            && Arc::ptr_eq(&view.alive, &alive)
-                            && view.kept.is_some()
-                        {
-                            view.parked = Some(landed);
-                            break None;
-                        }
-                    } else if let Ok(revived) = View::revive(&mounted, &alive, true).await {
-                        landing = revived;
-                        continue;
-                    }
-                }
-                break Some(landed);
+            let landed = match first {
+                Some(landed) => landed,
+                None => super::super::view::next(&landing).await,
             };
+            let landed = parked_where_it_revives(&mounted, &alive, landed);
             let _ = this.update(cx, |this, cx| {
                 this.landed(&alive, landed, cx);
                 this.tell_landed();
@@ -1229,8 +1224,8 @@ impl Seat {
     /// was asked of, and the turn finished. After `hide` it is kept on the
     /// view, its requests answered, and nothing is drawn. A turn owed
     /// meanwhile runs now, unless the tree holds for its draw. `None`: a
-    /// death parked on the view in the background, which the turn in front
-    /// again takes up (`View::parked`).
+    /// death parked on the view, which the next turn in front takes up
+    /// (`View::parked`).
     fn landed(&mut self, alive: &Arc<()>, landed: Option<Landed>, cx: &mut Context<Self>) {
         let Some((ticks, shown)) = self.in_flight.take() else {
             return;
@@ -1238,6 +1233,9 @@ impl Seat {
         self._landing = None;
         let Some(landed) = landed else {
             self.owed = true;
+            if !self.holding {
+                self.turn(cx);
+            }
             return;
         };
         let mounted = self.mounted.clone();

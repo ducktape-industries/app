@@ -344,13 +344,25 @@ names the file of a view drawn from `DUCKTAPE_VIEWS_DIR`. One whose
 instance dies under the snapshot keeps its seat and the next block asks
 again (the death waits on the view,
 `View::parked`, and the seat's next turn in front takes it up before
-anything else begins a call: the drawn view revives on a new page, its
-kept batches replayed, SPEC §6.5), and one whose fresh instance dies
+anything else begins a call: the drawn view revives on a new page, SPEC
+§6.5), and one whose fresh instance dies
 under its restore (the drawn view untouched). The swap
 installs only if the seat's `generation` is still the one it was asked for
 and the app is still on the node it was asked of (`Connection.rev`). The
 new view is `staged`: its first tree is already in `frame`, so the next
 redraw routes its requests without a tick.
+
+On the phone a view's page can die while the app lives (`Fault::Runner`).
+The host keeps the view's last snapshot (`View::kept`, asked at the first
+turn after a tick once the last is older than `Limits::snapshot_every`,
+busy or not), and a death revives the view the way a swap carries it
+(`View::revived`, `seat::take_up`): a new instance of the same code on a
+new page, restored from that snapshot (or `init`ed where none is kept yet),
+its first tree drawn and installed by `swapped`, and its `attach` asks
+again for what its state wants. Input heard since the snapshot, and a tick
+in flight at the death, end with the dead page. A death under the revive
+stops the view with its reason. The desktop runs views in this process and
+keeps no snapshot.
 Pictures move over. A new instance means a new `generation` on
 `Seat`: handler ids are fresh, and only `NativePresentation`
 (field text, selection, focus, scroll offsets, decoded pictures) carries

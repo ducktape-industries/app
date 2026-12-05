@@ -1336,7 +1336,7 @@ pub(super) async fn keep_in(mounted: Arc<Mutex<Mounted>>) {
 }
 
 pub(super) async fn take_up(mounted: Arc<Mutex<Mounted>>) {
-    let (alive, death) = {
+    let (alive, death, generation) = {
         let mut locked = lock(&mounted);
         if locked.owned {
             return;
@@ -1351,12 +1351,27 @@ pub(super) async fn take_up(mounted: Arc<Mutex<Mounted>>) {
             return;
         };
         let alive = view.alive.clone();
+        let generation = view.installed_generation;
         locked.owned = true;
-        (alive, death)
+        (alive, death, generation)
     };
-    View::died(&mounted, &alive, &death).await;
+    let revived = View::revived(&mounted, &alive).await;
     let mut locked = lock(&mounted);
     locked.owned = false;
+    let Mounted { slot, instance, .. } = &mut *locked;
+    match revived.and_then(|fresh| swapped(slot, Box::new(fresh), &alive)) {
+        Ok(mut fresh) => {
+            fresh.instance = *instance;
+            fresh.installed_generation = generation;
+            *slot = Slot::Ready(fresh);
+        }
+        Err(failure) => match slot {
+            Slot::Ready(dead) if Arc::ptr_eq(&dead.alive, &alive) => {
+                dead.fault = Some(format!("{death} (not taken up again: {failure})"));
+            }
+            _ => {}
+        },
+    }
     locked.wake.send_replace(());
 }
 

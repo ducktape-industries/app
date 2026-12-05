@@ -526,12 +526,11 @@ pub struct Limits {
     /// What a roster read does for a program nobody opened (SPEC §4.7).
     /// Read by `View::load`.
     pub preload: Preload,
-    /// How often a seated view's state is kept for a death replay (SPEC
-    /// §6.5): a snapshot after a settled tick once the last kept one is
-    /// older than this, and every tick's events since, so an instance that
-    /// dies is restored and replayed to where it was. `None` where an
-    /// instance cannot die without the app (the desktop: wasmtime runs in
-    /// this process); the phone's JSC page: 1 s.
+    /// How often a seated view's state is kept to revive it from (SPEC
+    /// §6.5): a snapshot at the first turn after a tick once the last kept
+    /// one is older than this, so an instance whose page dies is revived from
+    /// it as a swap is. `None` where an instance cannot die without the app
+    /// (the desktop: wasmtime runs in this process); the phone's JSC page: 1 s.
     pub snapshot_every: Option<std::time::Duration>,
     /// Whether settled snapshots are written under `Dirs::data` so a cold
     /// start reopens where the person was. Phone true; desktop false.

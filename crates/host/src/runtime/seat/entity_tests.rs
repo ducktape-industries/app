@@ -2196,8 +2196,8 @@ fn a_death_under_the_swaps_snapshot_fails_only_the_swap(cx: &mut TestAppContext)
         panic!("not seated");
     };
     assert!(
-        Arc::ptr_eq(&view.alive, &alive),
-        "the drawn view kept its seat"
+        !Arc::ptr_eq(&view.alive, &alive),
+        "the dead view was revived on a new instance"
     );
     assert_eq!(view.fault, None, "the death is no fault of the view's");
     assert!(locked.retry.is_some(), "the swap is asked again");
@@ -2389,9 +2389,9 @@ fn a_refused_kept_snapshot_is_asked_again_after_a_tick(cx: &mut TestAppContext) 
 }
 
 /// The page dies under a kept snapshot (SPEC §6.5): the death is taken up
-/// where it lands, a new instance replaying every kept batch with nothing
-/// left in flight, and the dead page is not asked again; the next tick
-/// goes to the new page and lands the frame an uninterrupted run lands.
+/// where it lands as a swap is, a new instance of the same code (inited, no
+/// snapshot having been kept yet) drawing its first tree, and the dead page
+/// is not asked again; the next tick goes to the new page.
 #[gpui_kit::test]
 fn a_death_under_a_kept_snapshot_is_taken_up_where_it_lands(cx: &mut TestAppContext) {
     use super::first_frame_tests::frames_wat;
@@ -2410,7 +2410,6 @@ fn a_death_under_a_kept_snapshot_is_taken_up_where_it_lands(cx: &mut TestAppCont
         draw_now(&mut native);
     }
     let mounted = mounted_of(&seat, &native);
-    let ticks = ticks_of(&seat, &native);
     pump.hold();
     crate::contract::testing::snapshot_every_for_test(Some(Duration::ZERO));
     native.update(|_, cx| seat.update(cx, |seat, cx| seat.turn(cx)));
@@ -2429,18 +2428,8 @@ fn a_death_under_a_kept_snapshot_is_taken_up_where_it_lands(cx: &mut TestAppCont
             panic!("not seated");
         };
         assert!(view.fault.is_none() && !view.ticking() && !locked.owned);
-        assert_eq!(
-            view.ticks,
-            ticks + 1,
-            "the revived page was not asked for its tree whole at once"
-        );
+        assert_eq!(view.ticks, 1, "the revived page drew its first tree");
     }
-    let resynced: Vec<wire::Event> = wire::decode(pump.ticked().last().expect("a tick")).unwrap();
-    assert_eq!(
-        resynced.first(),
-        Some(&wire::Event::Resync),
-        "the revived page's next tick patches the dead page's tree"
-    );
     pump.at_once();
     assert_eq!(
         next_tick_kinds(&seat, &mounted, &pump, &mut native),
@@ -2453,11 +2442,11 @@ fn a_death_under_a_kept_snapshot_is_taken_up_where_it_lands(cx: &mut TestAppCont
     };
     crate::contract::testing::snapshot_every_for_test(None);
     assert_eq!(view.fault, None);
-    assert_eq!(view.ticks, ticks + 2);
+    assert_eq!(view.ticks, 2);
     assert_eq!(
         wire::encode(&view.frame.root),
-        wire::encode(&keyed("five").root),
-        "the replay left the view where it was: tick 5 draws the fifth tree"
+        wire::encode(&keyed("two").root),
+        "the revived view started from init: its second tick draws the second tree"
     );
 }
 
@@ -2483,7 +2472,6 @@ fn a_death_in_the_background_under_a_kept_snapshot_is_taken_up_in_front(cx: &mut
         draw_now(&mut native);
     }
     let mounted = mounted_of(&seat, &native);
-    let ticks = ticks_of(&seat, &native);
     pump.hold();
     crate::contract::testing::snapshot_every_for_test(Some(Duration::ZERO));
     native.update(|_, cx| seat.update(cx, |seat, cx| seat.turn(cx)));
@@ -2522,18 +2510,8 @@ fn a_death_in_the_background_under_a_kept_snapshot_is_taken_up_in_front(cx: &mut
             panic!("not seated");
         };
         assert!(view.fault.is_none() && view.parked.is_none() && !locked.owned);
-        assert_eq!(
-            view.ticks,
-            ticks + 1,
-            "the revived page was not asked for its tree whole at once"
-        );
+        assert_eq!(view.ticks, 1, "the revived page drew its first tree");
     }
-    let resynced: Vec<wire::Event> = wire::decode(pump.ticked().last().expect("a tick")).unwrap();
-    assert_eq!(
-        resynced.first(),
-        Some(&wire::Event::Resync),
-        "the revived page's next tick patches the dead page's tree"
-    );
     assert_eq!(
         next_tick_kinds(&seat, &mounted, &pump, &mut native),
         ["Frame"],
@@ -2544,85 +2522,11 @@ fn a_death_in_the_background_under_a_kept_snapshot_is_taken_up_in_front(cx: &mut
     let Slot::Ready(view) = &locked.slot else {
         panic!("not seated");
     };
-    assert_eq!(view.ticks, ticks + 2);
+    assert_eq!(view.ticks, 2);
     assert_eq!(
         wire::encode(&view.frame.root),
-        wire::encode(&keyed("five").root),
-        "the replay left the view where it was: tick 5 draws the fifth tree"
-    );
-}
-
-/// A death on the page a revive seats is no fault of the view's either
-/// (SPEC §6.5): the revive starts over on another page, and the tick that
-/// died lands its frame there.
-#[gpui_kit::test]
-fn a_death_during_a_revive_starts_it_over(cx: &mut TestAppContext) {
-    const PROGRAM: &str = "deferred-revive-death";
-    crate::contract::testing::snapshot_every_for_test(Some(Duration::from_secs(3600)));
-    let (seat, _, mut native, pump) = deferred(cx, PROGRAM, &five_trees());
-    draw_now(&mut native);
-    subscribe_props(&seat, &native);
-    let ticks = ticks_of(&seat, &native);
-    pump.hold();
-    nudge(&seat, b"moved", &mut native);
-    assert!(in_flight(&seat, &native));
-    assert_eq!(pump.die(), 1);
-    pump.hold();
-    native.run_until_parked();
-    assert_eq!(pump.held_kinds(), ["Seated"], "the revive seats a new page");
-    assert!(pump.release_next());
-    native.run_until_parked();
-    assert_eq!(pump.held_kinds(), ["Inited"]);
-    // that page dies too
-    assert_eq!(pump.die(), 1);
-    native.run_until_parked();
-    draw_now(&mut native);
-    crate::contract::testing::snapshot_every_for_test(None);
-    assert!(!in_flight(&seat, &native));
-    assert_eq!(
-        ticks_of(&seat, &native),
-        ticks + 1,
-        "the tick that died landed"
-    );
-    assert!(
-        matches!(&mounted_of(&seat, &native).lock().unwrap().slot, Slot::Ready(view) if view.fault.is_none()),
-        "a second death faulted the view"
-    );
-}
-
-/// A death under the revive's seating (a cold page fetching and compiling
-/// the code, a real window on JSC) is no fault of the view's either: the
-/// revive seats it on another page, and the tick that died lands its frame
-/// there.
-#[gpui_kit::test]
-fn a_death_under_a_revives_seating_starts_it_over(cx: &mut TestAppContext) {
-    const PROGRAM: &str = "deferred-revive-seat-death";
-    crate::contract::testing::snapshot_every_for_test(Some(Duration::from_secs(3600)));
-    let (seat, _, mut native, pump) = deferred(cx, PROGRAM, &five_trees());
-    draw_now(&mut native);
-    subscribe_props(&seat, &native);
-    let ticks = ticks_of(&seat, &native);
-    pump.hold();
-    nudge(&seat, b"moved", &mut native);
-    assert!(in_flight(&seat, &native));
-    assert_eq!(pump.die(), 1);
-    pump.hold();
-    native.run_until_parked();
-    assert_eq!(pump.held_kinds(), ["Seated"], "the revive seats a new page");
-    // that page dies before the seating lands
-    assert_eq!(pump.die(), 1);
-    native.run_until_parked();
-    draw_now(&mut native);
-    crate::contract::testing::snapshot_every_for_test(None);
-    assert!(!in_flight(&seat, &native));
-    assert_eq!(
-        ticks_of(&seat, &native),
-        ticks + 1,
-        "the tick that died landed"
-    );
-    assert!(
-        matches!(&mounted_of(&seat, &native).lock().unwrap().slot, Slot::Ready(view) if view.fault.is_none()),
-        "a death under the seating faulted the view"
+        wire::encode(&keyed("two").root),
+        "the revived view started from init: its second tick draws the second tree"
     );
 }
 
@@ -2696,177 +2600,6 @@ fn hide_in_the_background_begins_no_tick(cx: &mut TestAppContext) {
     assert_eq!(ticks_of(&seat, &native), ticks);
 }
 
-/// A death replay (SPEC §6.5): the instance dies with a tick in flight,
-/// and where the host keeps a replay the seat takes the view up again on a
-/// new instance, from its kept start (here `init`), replays every tick's
-/// events since with their frames discarded, and begins the tick that died
-/// again. The frame that tick lands is the one an uninterrupted run lands
-/// at the same tick, byte for byte, and nothing else draws or turns twice:
-/// the replayed frames are thrown away, never taken in again (the tree's
-/// revision moves once, for the tick that died).
-#[gpui_kit::test]
-fn a_death_replay_reproduces_the_frame_of_tick_n(cx: &mut TestAppContext) {
-    use sha2::Digest as _;
-    // a replay kept from `init`, never snapshotted again in this test
-    crate::contract::testing::snapshot_every_for_test(Some(Duration::from_secs(3600)));
-    let frame_hash = |seat: &Entity<Seat>, cx: &TestAppContext| -> [u8; 32] {
-        match &mounted_of(seat, cx).lock().unwrap().slot {
-            Slot::Ready(view) => sha2::Sha256::digest(wire::encode(&view.frame.root)).into(),
-            _ => panic!("not seated"),
-        }
-    };
-    let script = |seat: &Entity<Seat>, native: &mut VisualTestContext, pump: &Pump, die: bool| {
-        draw_now(native);
-        subscribe_props(seat, native);
-        for props in [b"a".as_slice(), b"b".as_slice()] {
-            nudge(seat, props, native);
-            draw_now(native);
-        }
-        // tick 4: in flight when the page dies
-        pump.hold();
-        nudge(seat, b"c", native);
-        assert!(in_flight(seat, native));
-        match die {
-            true => assert_eq!(pump.die(), 1),
-            false => {
-                pump.at_once();
-                assert_eq!(pump.release_all(), 1);
-            }
-        }
-        native.run_until_parked();
-        draw_now(native);
-        (
-            ticks_of(seat, native),
-            turns_of(seat, native),
-            frame_rev_of(seat, native),
-            frame_hash(seat, native),
-        )
-    };
-    let (seat, _, mut native, pump) = deferred(cx, "replay-steady", &five_trees());
-    let steady = script(&seat, &mut native, &pump, false);
-    let runner = DeferredRunner::default();
-    let dying = runner.pump.clone();
-    let runner: Arc<dyn ViewRunner> = Arc::new(runner);
-    crate::runtime::seat_ticking_on_for_test(&runner, "replay-dying", 320, &five_trees());
-    let (seat, _, mut native) = another(cx, "replay-dying", false);
-    let revived = script(&seat, &mut native, &dying, true);
-    crate::contract::testing::snapshot_every_for_test(None);
-    assert_eq!(steady.0, 4, "four ticks: the first frame, a, b, c");
-    assert_eq!(
-        revived, steady,
-        "(ticks, turns, tree revision, frame hash at tick 4) after the death"
-    );
-    assert!(
-        matches!(&mounted_of(&seat, &native).lock().unwrap().slot, Slot::Ready(view) if view.fault.is_none()),
-        "the death is no fault of the view's"
-    );
-    assert_eq!(dying.held(), 0);
-}
-
-/// A kept replay starts again from each new snapshot (SPEC §6.5): the
-/// batches before it go, so a death replays nothing from that snapshot but
-/// the tick that died, whose frame is the one an uninterrupted run lands.
-/// A batch kept past its snapshot would be replayed on top of the state
-/// that snapshot restores. A turn takes the snapshot once one is due
-/// (`keep_in`), and only after a tick: a replay of none has nothing to
-/// shorten.
-#[gpui_kit::test]
-fn a_kept_snapshot_starts_the_replay_again(cx: &mut TestAppContext) {
-    use super::first_frame_tests::frames_wat;
-    use sha2::Digest as _;
-    const NOT_DUE: Duration = Duration::from_secs(3600);
-    fn kept_of(mounted: &Arc<Mutex<Mounted>>) -> (Option<Vec<u8>>, usize) {
-        match &mounted.lock().unwrap().slot {
-            Slot::Ready(view) => {
-                let kept = view.kept.as_ref().expect("a replay is kept");
-                (kept.snapshot.clone(), kept.batches.len())
-            }
-            _ => panic!("not seated"),
-        }
-    }
-    #[allow(clippy::type_complexity)]
-    fn run(
-        cx: &mut TestAppContext,
-        program: &'static str,
-        die: bool,
-    ) -> (
-        (u64, u64, u64, [u8; 32]),
-        Arc<Mutex<Mounted>>,
-        Entity<Seat>,
-        VisualTestContext,
-    ) {
-        let runner = DeferredRunner::default();
-        let pump = runner.pump.clone();
-        let runner: Arc<dyn ViewRunner> = Arc::new(runner);
-        let code = crate::runtime::view::prepared_on_for_test(&runner, frames_wat(&five_trees()));
-        crate::runtime::seat_code_on_for_test(&runner, program, 320, code);
-        let (seat, _, mut native) = open(cx, program, false);
-        draw_now(&mut native);
-        subscribe_props(&seat, &native);
-        for props in [b"a".as_slice(), b"b".as_slice()] {
-            nudge(&seat, props, &mut native);
-            draw_now(&mut native);
-        }
-        let mounted = mounted_of(&seat, &native);
-        // a snapshot due after tick 3, as a turn finds one due
-        crate::contract::testing::snapshot_every_for_test(Some(Duration::ZERO));
-        futures::executor::block_on(keep_in(mounted.clone()));
-        crate::contract::testing::snapshot_every_for_test(Some(NOT_DUE));
-        native.run_until_parked();
-        assert_eq!(
-            kept_of(&mounted),
-            (Some(vec![3]), 0),
-            "kept at tick 3, its batches gone"
-        );
-        // tick 4: in flight when the page dies, the only batch kept
-        pump.hold();
-        nudge(&seat, b"c", &mut native);
-        assert!(in_flight(&seat, &native));
-        assert_eq!(kept_of(&mounted).1, 1);
-        match die {
-            true => assert_eq!(pump.die(), 1),
-            false => {
-                pump.at_once();
-                assert_eq!(pump.release_all(), 1);
-            }
-        }
-        native.run_until_parked();
-        draw_now(&mut native);
-        let at_four = match &mounted.lock().unwrap().slot {
-            Slot::Ready(view) => {
-                assert_eq!(view.fault, None);
-                (
-                    view.ticks,
-                    turns_of(&seat, &native),
-                    view.frame_rev,
-                    sha2::Sha256::digest(wire::encode(&view.frame.root)).into(),
-                )
-            }
-            _ => panic!("not seated"),
-        };
-        (at_four, mounted, seat, native)
-    }
-    crate::contract::testing::snapshot_every_for_test(Some(NOT_DUE));
-    let (steady, ..) = run(cx, "kept-steady", false);
-    let (revived, mounted, seat, mut native) = run(cx, "kept-dying", true);
-    assert_eq!(steady.0, 4, "four ticks: the first frame, a, b, c");
-    assert_eq!(
-        revived, steady,
-        "(ticks, turns, tree revision, frame hash at tick 4) after the death"
-    );
-    // due after every turn: the turn after tick 5 takes it, and the one
-    // after that, with no tick between, takes none
-    crate::contract::testing::snapshot_every_for_test(Some(Duration::ZERO));
-    nudge(&seat, b"d", &mut native);
-    draw_now(&mut native);
-    crate::contract::testing::snapshot_every_for_test(None);
-    assert_eq!(
-        kept_of(&mounted),
-        (Some(vec![5]), 0),
-        "kept by the turn at tick 5"
-    );
-}
-
 /// A death in the background is not taken up there (SPEC §4.3: no call
 /// into a view is begun): it waits on the view, and the turn in front again
 /// takes it up, seating the new instance then.
@@ -2893,7 +2626,7 @@ fn a_death_in_the_background_is_taken_up_in_front(cx: &mut TestAppContext) {
         let Slot::Ready(view) = &locked.slot else {
             panic!("not seated");
         };
-        assert!(view.fault.is_none() && view.ticking() && view.parked.is_some());
+        assert!(view.fault.is_none() && !view.ticking() && view.parked.is_some());
     }
     pump.at_once();
     native.update(|_, cx| cx.set_global(Backgrounded(false)));
@@ -2901,7 +2634,11 @@ fn a_death_in_the_background_is_taken_up_in_front(cx: &mut TestAppContext) {
     draw_now(&mut native);
     crate::contract::testing::snapshot_every_for_test(None);
     assert!(!in_flight(&seat, &native));
-    assert_eq!(ticks_of(&seat, &native), 2, "the tick that died, landed");
+    assert_eq!(
+        ticks_of(&seat, &native),
+        1,
+        "the revived page drew its first tree; the tick that died went with its page"
+    );
     assert!(
         matches!(&mounted_of(&seat, &native).lock().unwrap().slot, Slot::Ready(view) if view.fault.is_none() && view.parked.is_none()),
         "taken up again in front"
@@ -2988,7 +2725,7 @@ fn a_frame_landing_in_the_background_begins_no_snapshot(cx: &mut TestAppContext)
     crate::contract::testing::snapshot_every_for_test(None);
 }
 
-/// A death `hide`'s last update lands at once, where a replay is kept, is
+/// A death `hide`'s last update lands at once, where a snapshot is kept, is
 /// no fault of the view's (SPEC §6.5): the update begins no call to take it
 /// up again, and it stays on the view, which goes with the seat.
 #[gpui_kit::test]
@@ -3287,10 +3024,34 @@ fn the_first_unlock_and_the_same_key_restart_nothing(cx: &mut TestAppContext) {
     );
 }
 
+/// A view is kept to revive from whether or not it is busy (SPEC §6.5): one
+/// that always has work in hand or input unticked is still kept each period.
+#[gpui_kit::test]
+fn a_busy_view_is_still_kept_to_revive_from(cx: &mut TestAppContext) {
+    const PROGRAM: &str = "keep-busy";
+    crate::contract::testing::snapshot_every_for_test(Some(Duration::from_secs(3600)));
+    let (seat, _, mut native, _pump) = deferred(cx, PROGRAM, &five_trees());
+    draw_now(&mut native);
+    subscribe_props(&seat, &native);
+    nudge(&seat, b"a", &mut native);
+    draw_now(&mut native);
+    let mounted = mounted_of(&seat, &native);
+    let mut locked = mounted.lock().unwrap();
+    let Slot::Ready(view) = &mut locked.slot else {
+        panic!("not seated");
+    };
+    view.frame.busy = true;
+    view.pending.push(wire::Event::Resync);
+    crate::contract::testing::snapshot_every_for_test(Some(Duration::ZERO));
+    let due = view.keep_due();
+    crate::contract::testing::snapshot_every_for_test(None);
+    assert!(due, "a busy view with input unticked was not kept");
+}
+
 /// A phone's page dies under a tick after a snapshot was kept: the new
 /// page is restored from the snapshot, which holds none of the host's
-/// facts, so the first tick replayed on it tells them, and its frames
-/// draw for a finger, as the dead page's did.
+/// facts, so its first tick tells them as a swap's replacement hears them,
+/// and its frames draw for a finger, as the dead page's did.
 #[gpui_kit::test]
 fn a_page_revived_from_a_kept_snapshot_hears_the_hosts_facts_first(cx: &mut TestAppContext) {
     use super::first_frame_tests::frames_wat;
@@ -3323,7 +3084,11 @@ fn a_page_revived_from_a_kept_snapshot_hears_the_hosts_facts_first(cx: &mut Test
     crate::contract::testing::touch_first_for_test(false);
     crate::contract::testing::snapshot_every_for_test(None);
     let ticked = pump.ticked();
-    assert_eq!(ticked.len(), 2, "the kept tick and the one in flight");
+    assert_eq!(
+        ticked.len(),
+        1,
+        "the revived page's first tick; the one in flight went with its page"
+    );
     let facts: Vec<wire::Event> = wire::decode(&ticked[0]).unwrap();
     assert!(
         facts.contains(&wire::Event::Pointer { touch: true }),
@@ -3338,50 +3103,6 @@ fn a_page_revived_from_a_kept_snapshot_hears_the_hosts_facts_first(cx: &mut Test
         facts
             .iter()
             .any(|event| matches!(event, wire::Event::Viewport { .. }))
-    );
-}
-
-#[gpui_kit::test]
-fn a_page_revived_with_a_tick_in_flight_sends_that_tick_whole(cx: &mut TestAppContext) {
-    use super::first_frame_tests::frames_wat;
-    const PROGRAM: &str = "deferred-keep-resync";
-    crate::contract::testing::snapshot_every_for_test(Some(Duration::from_secs(3600)));
-    let runner = DeferredRunner::default();
-    let pump = runner.pump.clone();
-    let runner: Arc<dyn ViewRunner> = Arc::new(runner);
-    let code = crate::runtime::view::prepared_on_for_test(&runner, frames_wat(&five_trees()));
-    crate::runtime::seat_code_on_for_test(&runner, PROGRAM, 320, code);
-    let (seat, _, mut native) = open(cx, PROGRAM, false);
-    draw_now(&mut native);
-    subscribe_props(&seat, &native);
-    nudge(&seat, b"a", &mut native);
-    draw_now(&mut native);
-    crate::contract::testing::snapshot_every_for_test(Some(Duration::ZERO));
-    native.update(|_, cx| seat.update(cx, |seat, cx| seat.turn(cx)));
-    native.run_until_parked();
-    crate::contract::testing::snapshot_every_for_test(Some(Duration::from_secs(3600)));
-    nudge(&seat, b"b", &mut native);
-    draw_now(&mut native);
-    pump.ticked();
-    pump.hold();
-    nudge(&seat, b"c", &mut native);
-    assert_eq!(pump.held_kinds(), ["Frame"]);
-    assert_eq!(pump.ticked().len(), 1);
-    assert_eq!(pump.die(), 1);
-    native.run_until_parked();
-    crate::contract::testing::snapshot_every_for_test(None);
-    let ticked = pump.ticked();
-    assert_eq!(ticked.len(), 2, "the kept tick and the one in flight");
-    let replayed: Vec<wire::Event> = wire::decode(&ticked[0]).unwrap();
-    assert!(
-        !replayed.contains(&wire::Event::Resync),
-        "a replayed tick's frame is discarded: it needs no whole tree"
-    );
-    let begun: Vec<wire::Event> = wire::decode(&ticked[1]).unwrap();
-    assert_eq!(
-        begun.first(),
-        Some(&wire::Event::Resync),
-        "the tick begun again on the revived page patches the dead page's tree"
     );
 }
 

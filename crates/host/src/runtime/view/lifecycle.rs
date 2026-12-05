@@ -1,11 +1,5 @@
 use super::*;
 
-/// The pages a revive ([`View::revive`]) seats the view on before a death
-/// stands: a page that dies under the revive is no fault of the view's,
-/// but a view whose replay takes every new page down with it stops, where
-/// it would otherwise kill page after page.
-const REVIVE_TRIES: u32 = 3;
-
 /// The host's facts a drawn view holds for its replacement (`View::ambient`).
 pub struct Ambient {
     pub theme: Option<(bool, design::Look)>,
@@ -387,120 +381,42 @@ impl View {
         Self::prepared(fresh, (state, ambient), shown, timing).await
     }
 
-    /// The drawn view's instance died (`Fault::Runner`: the page it ran in
-    /// is gone, SPEC §6.5), taken up again where the host keeps a replay
-    /// (`View::kept`): a new instance of the same code is seated and
-    /// restored from the kept snapshot (or inited), and the kept batches
-    /// replayed on it with their frames discarded (those frames' requests,
-    /// intents and trees were taken in the first time). `in_flight`: the
-    /// death landed on a tick, the last kept batch, which is begun again on
-    /// the new instance rather than replayed; else nothing is left in
-    /// flight. A death on the new page, under its seating or its replay, is
-    /// no fault of the view's either: it starts over on another, up to
-    /// `REVIVE_TRIES` pages. The channel the new instance answers on, or
-    /// why there is none: the death then stands.
-    pub async fn revive(
-        mounted: &Arc<Mutex<Mounted>>,
-        alive: &Arc<()>,
-        in_flight: bool,
-    ) -> Result<async_channel::Receiver<Landed>, String> {
-        let (seat, runner, hash, kept, facts) = {
+    pub async fn revived(mounted: &Arc<Mutex<Mounted>>, alive: &Arc<()>) -> Result<Self, Failure> {
+        let shown;
+        let (sibling, state, ambient) = {
             let mut locked = lock(mounted);
-            let view = drawn(&mut locked, alive).map_err(|failure| failure.to_string())?;
-            let kept = view.kept.clone().ok_or("no replay is kept")?;
-            (
-                SeatId(view.program, view.instance),
-                view.runner.clone(),
-                view.running.code_hash(),
-                kept,
-                view.facts(),
-            )
+            let dead = drawn(&mut locked, alive)?;
+            shown = shown_as(dead.program, &dead.running.code_hash());
+            let state = dead.kept.as_ref().and_then(|kept| kept.snapshot.clone());
+            (dead.sibling(&shown), state, dead.ambient())
         };
-        let mut batches = kept.batches.clone();
-        let mut untold = Vec::new();
-        if kept.snapshot.is_some() {
-            match batches.first_mut() {
-                Some(first) => *first = told_first(facts, first)?,
-                None => untold = facts,
-            }
-        }
-        let (replayed, last) = match in_flight {
-            true => {
-                let (last, replayed) = batches.split_last().ok_or("no tick to replay")?;
-                (replayed, Some(told_first(vec![wire::Event::Resync], last)?))
-            }
-            false => (&batches[..], None),
-        };
-        let mut tries = 0;
-        let (running, landing) = loop {
-            tries += 1;
-            let (land, landing) = Landing::reading_frames();
-            runner.instantiate(hash, seat, crate::contract::Entries::View, land);
-            let running = match next(&landing).await {
-                Landed::Seated(running) => running,
-                // the new page died under the seating
-                Landed::Fault(Fault::Runner(_)) if tries < REVIVE_TRIES => continue,
-                other => return Err(unexpected(other)),
-            };
-            match replayed_on(running, &landing, &kept, replayed).await {
-                Ok(running) => break (running, landing),
-                // the new page died under the replay
-                Err(Landed::Fault(Fault::Runner(_))) if tries < REVIVE_TRIES => continue,
-                Err(other) => return Err(unexpected(other)),
-            }
-        };
-        let mut locked = lock(mounted);
-        let view = drawn(&mut locked, alive).map_err(|failure| failure.to_string())?;
-        std::mem::replace(&mut view.running, running).stop();
-        view.landing = landing.clone();
-        if last.is_none() {
-            untold.insert(0, wire::Event::Resync);
-        }
-        untold.append(&mut view.pending);
-        view.pending = untold;
-        if let Some(last) = last {
-            view.running.begin_tick(last);
-        }
-        Ok(landing)
+        let fresh = sibling.await.map_err(Failure::Refused)?;
+        Self::prepared(fresh, (state, ambient), &shown, &mut LoadTiming::default()).await
     }
 
-    /// A death that landed outside a tick (on a snapshot the host asked the
-    /// drawn view `alive` names for), taken up again (`seat::take_up`, in
-    /// front): the view revived with nothing left in flight
-    /// ([`Self::revive`]), or, where it cannot be (no replay kept), stopped
-    /// on it.
-    pub async fn died(mounted: &Arc<Mutex<Mounted>>, alive: &Arc<()>, death: &str) {
-        if let Err(why) = Self::revive(mounted, alive, false).await {
-            let mut locked = lock(mounted);
-            if let Ok(view) = drawn(&mut locked, alive) {
-                view.fault = Some(format!("{death} (not taken up again: {why})"));
-            }
-        }
+    pub fn died_in_its_tick(&mut self, death: Landed) {
+        drop(self.tick_call.take());
+        self.ticking = false;
+        self.parked = Some(death);
     }
 
-    /// Whether the replay this view keeps is due a new snapshot: settled,
-    /// nothing in flight, a tick kept since the last one (a replay of none
-    /// has nothing to shorten), none asked since the last tick (a refusal or
-    /// a death is asked again after the next), and the last one older than
-    /// the host's `Limits::snapshot_every` (SPEC §6.5).
     pub fn keep_due(&self) -> bool {
-        // no replay kept (the desktop): nothing read, every turn
         let Some(kept) = &self.kept else {
             return false;
         };
-        self.ticks > 0
+        let ticked_since_it_was_taken = self.ticks > kept.taken_at_tick;
+        let asked_this_tick = kept.asked == Some(self.ticks);
+        let older_than_its_period = crate::contract::os()
+            .limits()
+            .snapshot_every
+            .is_some_and(|every| kept.at.elapsed() >= every);
+        ticked_since_it_was_taken
             && !self.ticking
-            && !kept.batches.is_empty()
-            && kept.asked != Some(self.ticks)
-            && self.replay_may_start_here()
-            && crate::contract::os()
-                .limits()
-                .snapshot_every
-                .is_some_and(|every| kept.at.elapsed() >= every)
+            && !asked_this_tick
+            && self.fault.is_none()
+            && older_than_its_period
     }
 
-    /// Asks for the snapshot a kept replay starts from from now on: the
-    /// channel it lands on.
     pub fn begin_keep(&mut self) -> async_channel::Receiver<Landed> {
         if let Some(kept) = &mut self.kept {
             kept.asked = Some(self.ticks);
@@ -509,18 +425,14 @@ impl View {
         self.landing()
     }
 
-    /// The snapshot [`Self::begin_keep`] asked for, landed: taken, it is
-    /// the replay's start and the batches before it go; refused, the one
-    /// kept stays (the view has work in hand); a trap ends the view, as in
-    /// a tick. A death is not one of these: `seat::keep_in` parks it on the
-    /// view for the seat's turn to take up ([`Self::died`]).
     pub fn kept_landed(&mut self, landed: Landed) {
+        let ticks = self.ticks;
         if let Ok(Snapshot::Taken(state)) = self.snapshot_landed(landed)
             && let Some(kept) = &mut self.kept
         {
             kept.snapshot = Some(state);
             kept.at = Instant::now();
-            kept.batches.clear();
+            kept.taken_at_tick = ticks;
         }
     }
 
@@ -536,34 +448,6 @@ impl View {
                 .zip(self.rem_sent)
                 .map(|((width, height), rem)| (width, height, rem)),
         }
-    }
-
-    fn facts(&self) -> Vec<wire::Event> {
-        if self.notifier.is_some() {
-            return Vec::new();
-        }
-        let Ambient {
-            theme,
-            touch,
-            viewport,
-        } = self.ambient();
-        let level = super::level(&self.wire);
-        theme
-            .map(|(dark, look)| super::requests::theme_event(dark, look, level))
-            .into_iter()
-            .chain(touch.map(|touch| wire::Event::Pointer { touch }))
-            .chain(viewport.map(|(width, height, rem)| wire::Event::Viewport {
-                width,
-                height,
-                rem,
-            }))
-            .chain(
-                self.offset_sent
-                    .map(|minutes| wire::Event::Offset { minutes }),
-            )
-            .chain(self.keys_sent.map(|command| wire::Event::Keys { command }))
-            .filter(|event| event.level() <= level)
-            .collect()
     }
 
     /// A replacement hears the host's facts before its first frame, so the
@@ -653,7 +537,6 @@ impl View {
                 crate::perf::record(key, "fuel.restore", fresh.fuel_used());
                 match answered {
                     Ok(Restored::Carried) => {
-                        // a replay starts from the state it was restored from
                         if let Some(kept) = &mut fresh.kept {
                             kept.snapshot = Some(state);
                         }
@@ -899,14 +782,6 @@ impl View {
     /// of the seated view.
     pub fn seated_generation(&self) -> u64 {
         self.installed_generation.unwrap_or_default()
-    }
-
-    fn replay_may_start_here(&self) -> bool {
-        self.fault.is_none()
-            && !self.frame.busy
-            && self.pending.is_empty()
-            && self.widget_commands.is_empty()
-            && (self.staged || self.frame.requests.is_empty())
     }
 
     pub fn heard_input_since_its_tick(&self) -> bool {
@@ -1419,41 +1294,6 @@ fn now<T>(call: impl std::future::Future<Output = Result<T, String>>) -> Result<
 /// desktop's `Preload::Compile`) rather than being seated and inited.
 fn preload_compiles() -> bool {
     crate::contract::os().limits().preload == crate::contract::Preload::Compile
-}
-
-/// `batch` with the host's `facts` ahead of its own events: a snapshot
-/// holds none of them, so the first tick replayed after it tells them.
-fn told_first(mut facts: Vec<wire::Event>, batch: &[u8]) -> Result<Vec<u8>, String> {
-    facts.extend(wire::decode::<Vec<wire::Event>>(batch)?);
-    Ok(wire::encode(&facts))
-}
-
-/// `running`, a new instance, started from `kept`'s snapshot (or inited)
-/// and `batches` replayed on it, their frames discarded, each call begun
-/// once the one before landed on `landing`: the instance, or the first
-/// answer that was not the one asked for.
-async fn replayed_on(
-    mut running: Box<dyn ViewInstance>,
-    landing: &async_channel::Receiver<Landed>,
-    kept: &Kept,
-    batches: &[Vec<u8>],
-) -> Result<Box<dyn ViewInstance>, Landed> {
-    match &kept.snapshot {
-        Some(state) => running.begin_restore(state.clone()),
-        None => running.begin_init(),
-    }
-    match next(landing).await {
-        Landed::Restored | Landed::Inited => {}
-        other => return Err(other),
-    }
-    for batch in batches {
-        running.begin_tick(batch.clone());
-        match next(landing).await {
-            Landed::Frame(_) => {}
-            other => return Err(other),
-        }
-    }
-    Ok(running)
 }
 
 /// What a call answered that is not its answer, as the sentence it fails
