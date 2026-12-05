@@ -10,8 +10,11 @@ and a browser page do not.
 On a desktop each window's object in `/perf` carries `"gpui": {"us": …}`
 (`ax::gpui_perf`, `crates/host/src/ax.rs`): `dirty_to_present`, `draw` and
 `present_interval` from `Window::frame_duration_snapshot`, and
-`input_latency` from `Window::input_latency_snapshot`. They are in µs, from nanosecond histograms kept since the window opened. A
-`POST /perf/reset` does not clear them.
+`input_latency` from `Window::input_latency_snapshot`. They are in µs. gpui keeps
+its nanosecond histograms over the window's whole life and has no reset, so
+the door reports each one less what it held at the last `POST /perf/reset`
+(`ax::measure`); before any reset, and for a window shown since, it reports
+the whole histogram.
 
 ## First present
 
@@ -23,13 +26,15 @@ mark. Only that latch is read; the detector's hang rules report nothing.
 ## Per-frame times: `GET /perf/frames`
 
 A histogram hides a stutter: one long frame, or a long gap between
-presents. `GET /perf/frames` (`ax perf frames`, `ax::perf_frames`) answers
-every frame event since the read before. The first read turns gpui's frame
-trace on and starts the collector, and the trace stays on until the app
-quits. The answer:
+presents. `POST /perf/reset` turns gpui's frame trace on and starts the
+collector, so the first `GET /perf/frames` (`ax perf frames`,
+`ax::perf_frames`) after a reset answers every frame event since it, and
+each later read the events since the read before. Until a reset has opened a
+window, a read answers 409, `no measurement is open`. The trace stays on
+until the app quits. The answer:
 
 - `frames`, one per window draw: `window` (the door's name for it), `at_ms`
-  (since the first read), `draw_ms`, `layout_ms`, `prepaint_ms`,
+  (since the reset), `draw_ms`, `layout_ms`, `prepaint_ms`,
   `paint_ms`, `dirty_ms` (from the first invalidation to the draw) and
   `invalidations`.
 - `presents`, one per frame handed to the platform: `window`, `at_ms` and

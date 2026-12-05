@@ -21,6 +21,8 @@ mod actions;
 pub mod audit;
 mod http;
 pub mod inspect;
+#[cfg(feature = "frame-timing")]
+mod measure;
 pub mod natives;
 pub mod shown;
 mod tree;
@@ -29,6 +31,14 @@ use actions::{current, drag_by_id, perform, press_keys, read, shortcuts, type_te
 pub use http::{Calls, Opened, cli, follow, open};
 pub use tree::{AxNode, modal_active, snapshot};
 use tree::{compact, delta, nearest, offers};
+
+#[cfg(feature = "frame-timing")]
+use measure::{Histograms, Measurement};
+
+/// What a shell that times no frames measures: the counters alone, which a reset clears.
+#[cfg(not(feature = "frame-timing"))]
+#[derive(Default)]
+struct Measurement {}
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Filter {
@@ -191,8 +201,9 @@ pub enum Request {
     Perf {
         by_instance: bool,
     },
-    /// `POST /perf/reset`: the registry's counters back to zero.
+    /// `POST /perf/reset`: opens a new measurement window (`measure::Measurement`).
     PerfReset,
+    /// `GET /perf/frames`: the open measurement window's frames since the read before.
     PerfFrames,
     /// `POST /motion {"reduce": bool}`: the system's ask for less motion,
     /// set as the OS sets it (`App::set_reduce_motion`), so a walk can hold
@@ -354,13 +365,20 @@ pub async fn serve(
     cx: &mut AsyncApp,
 ) {
     let mut seen = Seen::default();
+    let mut measurement = Measurement::default();
     while let Some((request, reply)) = calls.next().await {
-        let answer = answer(request, &door, &mut seen, cx).await;
+        let answer = answer(request, &door, &mut seen, &mut measurement, cx).await;
         let _ = reply.send(answer.revised(seen.revision));
     }
 }
 
-async fn answer(request: Request, door: &Door<'_>, seen: &mut Seen, cx: &mut AsyncApp) -> Reply {
+async fn answer(
+    request: Request,
+    door: &Door<'_>,
+    seen: &mut Seen,
+    measurement: &mut Measurement,
+    cx: &mut AsyncApp,
+) -> Reply {
     let all = Filter::default();
     match request {
         Request::Tree {
@@ -573,8 +591,9 @@ async fn answer(request: Request, door: &Door<'_>, seen: &mut Seen, cx: &mut Asy
             let served = cx.update(|cx| (door.windows)(cx));
             let mut windows = Vec::with_capacity(served.len());
             for (name, key, handle) in served {
+                let id = handle.window_id();
                 let read = handle.update(cx, |_, window, _| {
-                    (window.is_a11y_active(), gpui_perf(window))
+                    (window.is_a11y_active(), gpui_perf(window, id, measurement))
                 });
                 let Ok((a11y, gpui)) = read else {
                     continue;
@@ -588,14 +607,14 @@ async fn answer(request: Request, door: &Door<'_>, seen: &mut Seen, cx: &mut Asy
             }
             perf_reply(by_instance, &windows)
         }
-        Request::PerfReset => perf_reset_reply(),
+        Request::PerfReset => perf_reset(door, measurement, cx),
         Request::PerfFrames => {
             let names: Vec<(WindowId, String)> = cx
                 .update(|cx| (door.windows)(cx))
                 .into_iter()
                 .map(|(name, _, handle)| (handle.window_id(), name))
                 .collect();
-            perf_frames(&names)
+            perf_frames(&names, measurement)
         }
         Request::Inspect(ask) => inspect::answer(ask, door, cx).await,
         Request::Motion(Motion { reduce }) => {
@@ -619,7 +638,25 @@ fn perf_off() -> Reply {
     )
 }
 
-fn perf_reset_reply() -> Reply {
+#[cfg(feature = "frame-timing")]
+fn perf_reset(door: &Door<'_>, measurement: &mut Measurement, cx: &mut AsyncApp) -> Reply {
+    if !crate::perf::on() {
+        return perf_off();
+    }
+    let served = cx.update(|cx| (door.windows)(cx));
+    let mut held_at_open = Vec::with_capacity(served.len());
+    for (_, _, handle) in served {
+        let id = handle.window_id();
+        if let Ok(histograms) = handle.update(cx, |_, window, _| Histograms::of(window)) {
+            held_at_open.push((id, histograms));
+        }
+    }
+    measurement.open(held_at_open);
+    Reply::ok(json!({ "reset": true }))
+}
+
+#[cfg(not(feature = "frame-timing"))]
+fn perf_reset(_: &Door<'_>, _: &mut Measurement, _: &mut AsyncApp) -> Reply {
     if !crate::perf::on() {
         return perf_off();
     }
@@ -647,86 +684,28 @@ fn perf_reply(by_instance: bool, windows: &[ServedPerf]) -> Reply {
 }
 
 #[cfg(feature = "frame-timing")]
-fn gpui_perf(window: &Window) -> serde_json::Value {
-    macro_rules! us {
-        ($histogram:expr) => {
-            json!({
-                "n": $histogram.len(),
-                "p50": $histogram.value_at_quantile(0.5) / 1000,
-                "p95": $histogram.value_at_quantile(0.95) / 1000,
-                "max": $histogram.max() / 1000,
-            })
-        };
-    }
-    let frames = window.frame_duration_snapshot();
-    let input = window.input_latency_snapshot();
-    json!({
-        "us": {
-            "dirty_to_present": us!(frames.dirty_to_present_histogram),
-            "draw": us!(frames.draw_duration_histogram),
-            "present_interval": us!(frames.present_interval_histogram),
-            "input_latency": us!(input.latency_histogram),
-        },
-    })
+fn gpui_perf(window: &Window, id: WindowId, measurement: &Measurement) -> serde_json::Value {
+    measurement.histograms(id, Histograms::of(window))
 }
 
 #[cfg(not(feature = "frame-timing"))]
-fn gpui_perf(_: &Window) -> serde_json::Value {
+fn gpui_perf(_: &Window, _: WindowId, _: &Measurement) -> serde_json::Value {
     serde_json::Value::Null
 }
 
 #[cfg(feature = "frame-timing")]
-fn perf_frames(names: &[(WindowId, String)]) -> Reply {
-    use gpui_kit::profiler::{FrameEvent, FrameTimingCollector, set_trace_enabled};
-    use std::cell::RefCell;
-    thread_local! {
-        static FRAMES: RefCell<Option<(FrameTimingCollector, Instant)>> = const { RefCell::new(None) };
+fn perf_frames(names: &[(WindowId, String)], measurement: &mut Measurement) -> Reply {
+    match measurement.frames(names) {
+        Some(frames) => Reply::ok(frames),
+        None => Reply::new(
+            409,
+            json!({ "error": "no measurement is open: `ax perf --reset` opens one" }),
+        ),
     }
-    set_trace_enabled(true);
-    let name = |id: WindowId| {
-        names
-            .iter()
-            .find_map(|(window, name)| (*window == id).then_some(name.as_str()))
-            .unwrap_or_default()
-    };
-    let ms = |duration: Duration| duration.as_secs_f64() * 1000.0;
-    FRAMES.with_borrow_mut(|kept| {
-        let (collector, anchor) =
-            kept.get_or_insert_with(|| (FrameTimingCollector::new(), Instant::now()));
-        let anchor = *anchor;
-        let at = |instant: Instant| ms(instant.saturating_duration_since(anchor));
-        let (mut frames, mut presents) = (Vec::new(), Vec::new());
-        for event in collector.collect_unseen() {
-            match event {
-                FrameEvent::Draw(timing) => frames.push(json!({
-                    "window": name(timing.window_id),
-                    "at_ms": at(timing.draw_start),
-                    "draw_ms": ms(timing.draw_end.saturating_duration_since(timing.draw_start)),
-                    "layout_ms": ms(timing.phases.request_layout),
-                    "prepaint_ms": ms(timing.phases.prepaint),
-                    "paint_ms": ms(timing.phases.paint),
-                    "dirty_ms": timing
-                        .dirty_at
-                        .map(|dirty| ms(timing.draw_start.saturating_duration_since(dirty))),
-                    "invalidations": timing.invalidations,
-                })),
-                FrameEvent::Present(timing) => presents.push(json!({
-                    "window": name(timing.window_id),
-                    "at_ms": at(timing.present_end),
-                    "present_ms": ms(timing.present_duration()),
-                })),
-            }
-        }
-        Reply::ok(json!({
-            "now_ms": at(Instant::now()),
-            "frames": frames,
-            "presents": presents,
-        }))
-    })
 }
 
 #[cfg(not(feature = "frame-timing"))]
-fn perf_frames(_: &[(WindowId, String)]) -> Reply {
+fn perf_frames(_: &[(WindowId, String)], _: &mut Measurement) -> Reply {
     Reply::new(
         409,
         json!({ "error": "this shell times no frames (a phone)" }),

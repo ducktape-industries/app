@@ -55,7 +55,7 @@ sockets = ["dep:tokio-tungstenite"]
 door = ["ui", "dep:ducktape-a11y-platform"]
 # gpui's own frame and input histograms in the door's `GET /perf` (docs/perf/gpui-frames.md): the
 # desktop turns it on
-frame-timing = ["door", "gpui-kit/profiler"]
+frame-timing = ["door", "gpui-kit/profiler", "dep:hdrhistogram"]
 # the web piece draws pages (`render/web.rs`, `crates/web`): through CEF on a desktop, through
 # the phone's own web view on a phone
 web = ["ui", "dep:ducktape-web"]
@@ -91,6 +91,8 @@ test-support = ["ui", "door", "gpui-kit/test-support", "wasmtime", "dep:wat", "d
 # without gpui-kit's `multithreaded`, which a browser build cannot take on stable; the app and
 # the phone name gpui-kit with it
 gpui-kit = { version = "=0.8.1", optional = true, default-features = false }
+# gpui's histograms, set aside when the door's measurement window opens (`ax::measure`)
+hdrhistogram = { version = "7.6.0", optional = true, default-features = false }
 gpui-base = { version = "=0.8.1", optional = true }
 ducktape-a11y-platform = { path = "../a11y-platform", optional = true }
 unicode-segmentation = "1"

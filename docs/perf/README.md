@@ -85,8 +85,11 @@ the door file, as every door call does:
   the registry. It never draws a window and never reads a tree: its one
   window access reads whether a11y is active and, on a desktop, gpui's
   histograms.
-- `POST /perf/reset` (`ax perf --reset`) clears the counters and samples.
-  The startup marks and gpui's histograms stay.
+- `POST /perf/reset` (`ax perf --reset`) opens the door's measurement
+  window (`ax::measure::Measurement`, held by `ax::serve`): it clears the
+  counters and samples (the startup marks stay), starts the frame record and
+  sets aside what gpui's histograms hold, so every read after it covers that
+  window alone ([gpui-frames.md](gpui-frames.md)).
 - `GET /perf/frames` (`ax perf frames`) answers gpui's per-frame times
   ([gpui-frames.md](gpui-frames.md)).
 

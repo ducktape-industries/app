@@ -3196,6 +3196,7 @@ dependencies = [
  "halo-contract",
  "halo-extension-model-contract",
  "harness",
+ "hdrhistogram",
  "identity",
  "image",
  "keyscheme",
