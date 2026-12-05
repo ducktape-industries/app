@@ -1261,3 +1261,161 @@ fn a_notice_about_an_item_keeps_the_item_and_its_title_on_its_row() {
         "a plain post names no item"
     );
 }
+
+#[test]
+fn a_shown_place_reads_its_conversations_rows_up_to_it_and_never_goes_back() {
+    let mut center = Center::default();
+    let silent = settings(Some(Permission::Silent));
+    let about = |room: &str, seq: u64| Notification {
+        link: format!(
+            "duck://duckpond-725bcad1/@ducktape-industries/conversations/chat/room/{room}/{seq}"
+        ),
+        ..post("m", &format!("message/{room}-{seq}"))
+    };
+    for (room, seq) in [("r1", 3), ("r1", 7), ("r2", 4)] {
+        center.post(&silent, "chat", "Chat", about(room, seq), 0);
+    }
+    let shown = |read_to: u64, threads: Vec<(u64, u64)>, since: u64| methods::ReadPlace {
+        conversation: "chat/room/r1".into(),
+        read_to,
+        threads,
+        since,
+    };
+    assert_eq!(center.unread(), 3);
+    assert!(center.shown(&shown(5, Vec::new(), 0)));
+    assert_eq!(center.unread(), 2, "only r1's row at or below 5 is read");
+    assert!(
+        !center.shown(&shown(4, Vec::new(), 0)),
+        "a place never goes back"
+    );
+    assert!(center.shown(&shown(5, vec![(2, 9), (6, 12)], 7)));
+    assert_eq!(
+        center.unread(),
+        1,
+        "since reads r1's row at 7; r2's stays unread"
+    );
+    assert_eq!(
+        center.places("chat", None).0,
+        [shown(7, vec![(2, 9), (6, 12)], 7)],
+        "thread cursors above since stay"
+    );
+    assert!(center.shown(&shown(7, Vec::new(), 10)));
+    assert_eq!(
+        center.places("chat", None).0,
+        [shown(10, vec![(6, 12)], 10)]
+    );
+}
+
+#[test]
+fn a_reply_is_read_by_its_thread_and_a_notice_already_read_lands_read() {
+    let mut center = Center::default();
+    let allow = settings(Some(Permission::Allow));
+    let reply = |seq: u64| Notification {
+        link: format!(
+            "duck://duckpond-725bcad1/@ducktape-industries/conversations/chat/room/r1/{seq}"
+        ),
+        ..post("m", &format!("message/m{seq}"))
+    };
+    let in_thread = super::center::About {
+        thread: Some(2),
+        attributed: true,
+        ..super::center::About::default()
+    };
+    let place = |read_to: u64, threads: Vec<(u64, u64)>| methods::ReadPlace {
+        conversation: "chat/room/r1".into(),
+        read_to,
+        threads,
+        since: 0,
+    };
+    center.post_about(&allow, "chat", "Sidebar", reply(8), in_thread.clone(), 0);
+    center.shown(&place(9, Vec::new()));
+    assert_eq!(
+        center.unread(),
+        1,
+        "the timeline past it leaves the reply unread"
+    );
+    center.shown(&place(9, vec![(2, 8)]));
+    assert_eq!(center.unread(), 0, "its thread read to it reads it");
+
+    let (delivery, banner) = center.post_about(&allow, "chat", "Sidebar", reply(6), in_thread, 0);
+    assert_eq!(
+        (delivery, banner.is_none()),
+        (methods::Delivery::Logged, true)
+    );
+    assert_eq!(
+        center.unread(),
+        0,
+        "a reply its thread already passed lands read"
+    );
+
+    let heard = super::center::About {
+        attributed: true,
+        read: true,
+        ..super::center::About::default()
+    };
+    let task = post("t", "task/1169");
+    let (delivery, banner) = center.post_about(&allow, "task", "Sidebar", task, heard, 0);
+    assert_eq!(
+        (delivery, banner.is_none()),
+        (methods::Delivery::Logged, true)
+    );
+    assert_eq!(
+        center.unread(),
+        0,
+        "a change the person heard of lands read"
+    );
+}
+
+#[test]
+fn rows_filed_from_changes_are_no_views_and_a_withdrawal_reads_them_anywhere() {
+    let mut center = Center::default();
+    let silent = settings(Some(Permission::Silent));
+    let filed = super::center::About {
+        attributed: true,
+        ..super::center::About::default()
+    };
+    let mention = post("m", "message/m5");
+    center.post_about(&silent, "chat", "Sidebar", mention, filed.clone(), 0);
+    let task = post("t", "task/1169");
+    center.post_about(&silent, "task", "Sidebar", task, filed, 0);
+    center.post(&silent, "chat", "Chat", post("g", "#general"), 0);
+    assert_eq!(center.unread(), 3);
+    assert!(
+        !center.read_tag("chat", "message/m5"),
+        "a view's seen never reads a row filed from a change"
+    );
+    assert_eq!(
+        center.read_change("message/m5"),
+        (vec!["chat".to_owned()], true)
+    );
+    assert_eq!(center.unread(), 2);
+    assert_eq!(center.read_posted("chat"), ["#general"]);
+    assert_eq!(center.unread(), 1, "the task row filed from a change stays");
+}
+
+#[test]
+fn read_places_answer_one_programs_conversations_then_only_what_moved() {
+    let mut center = Center::default();
+    let place = |conversation: &str, read_to: u64| methods::ReadPlace {
+        conversation: conversation.into(),
+        read_to,
+        threads: Vec::new(),
+        since: 0,
+    };
+    center.shown(&place("chat/room/r1", 3));
+    center.shown(&place("chat/room/r2", 4));
+    center.shown(&place("@ducktape-industries/pages/page/p1", 5));
+    let (every, moves) = center.places("chat", None);
+    assert_eq!(every, [place("chat/room/r1", 3), place("chat/room/r2", 4)]);
+    assert!(center.places("chat", Some(moves)).0.is_empty());
+    center.shown(&place("chat/room/r2", 6));
+    center.shown(&place("@ducktape-industries/pages/page/p1", 7));
+    assert_eq!(
+        center.places("chat", Some(moves)).0,
+        [place("chat/room/r2", 6)]
+    );
+    assert_eq!(
+        center.places("ducktape-industries/pages", None).0,
+        [place("@ducktape-industries/pages/page/p1", 7)]
+    );
+}

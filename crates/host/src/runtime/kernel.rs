@@ -94,11 +94,13 @@ mod voice_room;
 #[cfg(feature = "call")]
 mod voice_seal;
 pub use node::{Answered, artifact, hold_codes, put_bytes};
+pub(super) use node::{Reads, spawn_reads};
 #[cfg(feature = "ui")]
 pub(crate) use node::{Writes, writes};
 mod framing;
 mod items;
 mod lists;
+mod reads;
 mod replies;
 pub(super) mod screen;
 pub mod slot;
@@ -615,6 +617,8 @@ pub(super) fn answer(
         (Capability::Host, "frame_ask") => framing::ask(view, id, payload),
         (Capability::Host, "frame_tell") => framing::tell(view, id, payload),
         (Capability::Host, "frame_answer") => framing::answered(view, id, payload),
+        (Capability::Host, "read_places") => reads::follow(view, id, payload),
+        (Capability::Host, "shown") => reads::told(view, id, payload),
         (Capability::Slot, _) if !slot::seated(view) => return false,
         (Capability::Slot, "windows") => slot::follow_windows(view, id),
         (Capability::Slot, "rail") => slot::follow_rail(view, id),

@@ -1144,6 +1144,31 @@ pub(super) fn query(node: Node, ask: Vec<u8>) -> Answered {
     })
 }
 
+/// What a host call reads the chain through: each read a query of a program, signed as the
+/// view's own queries are.
+pub(in crate::runtime) struct Reads(Node);
+
+impl Reads {
+    pub(in crate::runtime) async fn read(&self, target: &str, body: Vec<u8>) -> Answer {
+        let ask = methods::encode(&methods::Call {
+            target: target.to_owned(),
+            body,
+        });
+        query(self.0.clone(), ask).await
+    }
+}
+
+/// A host call that reads the chain, as many reads as it needs, then answers the view.
+pub(in crate::runtime) fn spawn_reads(
+    view: &mut View,
+    id: u64,
+    stage: &'static str,
+    then: impl FnOnce(Reads) -> Answered + rt::MaybeSend + 'static,
+) {
+    let read = move |node: Node, _: Vec<u8>, _: Claim| -> Answered { then(Reads(node)) };
+    spawn_method(view, id, &[], read, stage, None);
+}
+
 /// `op.submit`; `claim` is its request's, which it leaves in doubt once
 /// the frame goes out ([`submitted`]).
 pub(super) fn submit(node: Node, ask: Vec<u8>, claim: Claim) -> Answered {

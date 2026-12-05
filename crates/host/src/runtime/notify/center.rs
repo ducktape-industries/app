@@ -6,13 +6,14 @@
 //! becomes. The app keeps one, reached through [`center`]; a test builds
 //! its own.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use super::settings::{Permission, Settings};
 use crate::runtime::WindowKey;
-use view_wire::methods::{Delivery, Notification};
+use conversations::ReadPosition;
+use view_wire::methods::{Delivery, Notification, ReadPlace};
 pub use view_wire::methods::{NoticeAnswer, NoticeKind};
 
 /// One banner as the host words it; a later one under the same non-empty
@@ -87,15 +88,26 @@ pub struct Entry {
     pub item: String,
     #[serde(default)]
     pub item_title: String,
+    /// The thread a reply of a conversation sits in: its root's seq.
+    #[serde(default)]
+    pub thread: Option<u64>,
+    /// Filed from an attribution change (`notify.change`), not posted by its program's view.
+    #[serde(default)]
+    pub attributed: bool,
 }
 
 /// The item a notice is about and that item's title (`notify.about`), and whether its words open
-/// on the device (`notify.sealed`); empty for a `notify.post`.
+/// on the device (`notify.sealed`); empty for a `notify.post`. A notice filed from an attribution
+/// change (`notify.change`) is `attributed`, names a reply's `thread`, and is `read` when the
+/// person already heard of the change.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct About {
     pub item: String,
     pub title: String,
     pub opens_on_device: bool,
+    pub thread: Option<u64>,
+    pub attributed: bool,
+    pub read: bool,
 }
 
 fn ringing_until(post: &Notification) -> u64 {
@@ -165,6 +177,10 @@ pub struct Center {
     calls: HashMap<String, String>,
     carried: Vec<Entry>,
     carried_moved: bool,
+    places: BTreeMap<String, ReadPosition>,
+    places_moved: bool,
+    moves: u64,
+    place_moves: BTreeMap<String, u64>,
     rev: u64,
     saved: u64,
     #[cfg(test)]
@@ -242,6 +258,8 @@ impl Center {
             false => NoticeKind::Notice,
         };
         let seconds = u64::try_from(wall).unwrap_or(0);
+        let read = about.read || read_at(&self.places, &post.link, about.thread);
+        let about = About { read, ..about };
         let permission = settings.views.get(program).copied().or(settings.unasked);
         if permission == Some(Permission::Block) {
             return (Delivery::Blocked, None);
@@ -264,7 +282,7 @@ impl Center {
             chain: self.network.clone(),
         };
         let shown = self.log(program, view, post, about, wall);
-        if shown || (until != 0 && until <= seconds) {
+        if shown || read || (until != 0 && until <= seconds) {
             return (Delivery::Logged, None);
         }
         let call = kind == NoticeKind::Call;
@@ -367,16 +385,19 @@ impl Center {
         }
         let folded = (!post.tag.is_empty())
             .then(|| {
-                self.entries
-                    .iter()
-                    .position(|entry| entry.program == program && entry.tag == post.tag)
+                self.entries.iter().position(|entry| {
+                    entry.program == program
+                        && entry.tag == post.tag
+                        && entry.attributed == about.attributed
+                })
             })
             .flatten();
         let entry = match folded {
             Some(index) => {
                 let mut entry = self.entries.remove(index);
                 entry.count += 1;
-                entry.read = false;
+                entry.read = about.read;
+                entry.thread = about.thread;
                 entry.title = post.title;
                 entry.body = post.body;
                 entry.link = post.link;
@@ -402,7 +423,9 @@ impl Center {
                     link: post.link,
                     at: wall,
                     count: 1,
-                    read: false,
+                    read: about.read,
+                    thread: about.thread,
+                    attributed: about.attributed,
                     attention: post.attention,
                     answers: post.answers,
                     waiting: post.attention,
@@ -615,13 +638,15 @@ impl Center {
     }
 
     /// `program` says the reader has seen what it posted under `tag`: its
-    /// rows under it are read, and no other view's. Whether any changed.
-    /// Written at the end of the view's redraw ([`Center::flush`]).
+    /// rows under it are read, and no other view's, nor a row filed from an
+    /// attribution change. Whether any changed. Written at the end of the
+    /// view's redraw ([`Center::flush`]).
     pub fn read_tag(&mut self, program: &str, tag: &str) -> bool {
         self.until.remove(&format!("{program}/{tag}"));
         let mut changed = false;
         for entry in &mut self.entries {
-            if !tag.is_empty() && entry.program == program && entry.tag == tag {
+            let posted = entry.program == program && !entry.attributed;
+            if !tag.is_empty() && posted && entry.tag == tag {
                 changed |= !entry.read || entry.waiting;
                 entry.read = true;
                 entry.waiting = false;
@@ -631,6 +656,105 @@ impl Center {
             self.rev += 1;
         }
         changed
+    }
+
+    /// An attribution change under `tag` was withdrawn: every row filed from it, under whichever
+    /// program, is read. The programs those rows are under, and whether any changed.
+    pub fn read_change(&mut self, tag: &str) -> (Vec<String>, bool) {
+        let mut programs = BTreeSet::new();
+        let mut changed = false;
+        for entry in &mut self.entries {
+            if entry.attributed && entry.tag == tag {
+                changed |= !entry.read || entry.waiting;
+                entry.read = true;
+                entry.waiting = false;
+                programs.insert(entry.program.clone());
+            }
+        }
+        for program in &programs {
+            self.until.remove(&format!("{program}/{tag}"));
+        }
+        if changed {
+            self.rev += 1;
+        }
+        (programs.into_iter().collect(), changed)
+    }
+
+    /// `program`'s view says the reader has seen everything it posted itself: those rows are read,
+    /// and no row filed from an attribution change. The tags it read.
+    pub fn read_posted(&mut self, program: &str) -> Vec<String> {
+        let mut tags = Vec::new();
+        for entry in &mut self.entries {
+            let unseen = !entry.read || entry.waiting;
+            if entry.program == program && !entry.attributed && unseen {
+                entry.read = true;
+                entry.waiting = false;
+                tags.push(entry.tag.clone());
+            }
+        }
+        for tag in &tags {
+            self.until.remove(&format!("{program}/{tag}"));
+        }
+        if !tags.is_empty() {
+            self.rev += 1;
+        }
+        tags
+    }
+
+    pub fn shown(&mut self, shown: &ReadPlace) -> bool {
+        let told = ReadPosition {
+            since: shown.since,
+            timeline: shown.read_to,
+            threads: shown.threads.iter().copied().collect(),
+        };
+        let conversation = shown.conversation.as_str();
+        let place = self.places.entry(conversation.to_owned()).or_default();
+        let before = place.clone();
+        place.join(&told);
+        let moved = *place != before;
+        let place = place.clone();
+        if moved {
+            self.moves += 1;
+            (self.place_moves).insert(conversation.to_owned(), self.moves);
+        }
+        let mut read = false;
+        for entry in &mut self.entries {
+            let passed = message_of(&entry.link)
+                .is_some_and(|(at, seq)| at == conversation && seq <= place.cursor(entry.thread));
+            if passed && !entry.read {
+                entry.read = true;
+                read = true;
+            }
+        }
+        self.places_moved |= moved;
+        if moved || read {
+            self.rev += 1;
+        }
+        moved || read
+    }
+
+    /// Where the reader has read `program`'s conversations to: every place with no `after`, else
+    /// only those that moved after it; and the count of moves so far, the next call's `after`.
+    pub fn places(&self, program: &str, after: Option<u64>) -> (Vec<ReadPlace>, u64) {
+        let moved = |conversation: &String| match after {
+            None => true,
+            Some(after) => (self.place_moves.get(conversation)).is_some_and(|at| *at > after),
+        };
+        let places = (self.places.iter())
+            .filter(|(conversation, _)| program_of(conversation).as_deref() == Some(program))
+            .filter(|(conversation, _)| moved(conversation))
+            .map(|(conversation, place)| ReadPlace {
+                conversation: conversation.clone(),
+                read_to: place.timeline,
+                threads: place
+                    .threads
+                    .iter()
+                    .map(|(root, to)| (*root, *to))
+                    .collect(),
+                since: place.since,
+            })
+            .collect();
+        (places, self.moves)
     }
 
     pub fn mark_all_read(&mut self) {
@@ -751,6 +875,7 @@ impl Center {
             entries: std::mem::take(&mut self.entries),
             next: std::mem::take(&mut self.next),
             carried: std::mem::take(&mut self.carried),
+            places: std::mem::take(&mut self.places),
             until: std::mem::take(&mut self.until),
             calls: std::mem::take(&mut self.calls),
         };
@@ -761,12 +886,18 @@ impl Center {
 
     pub(crate) fn put_log(&mut self, log: Log) -> Log {
         let left = self.take_log();
+        let moves = self.moves + 1;
+        let place_moves = (log.places.keys()).map(|conversation| (conversation.clone(), moves));
+        let place_moves = place_moves.collect();
         *self = Center {
+            moves,
+            place_moves,
             network: log.network,
             log: log.log,
             entries: log.entries,
             next: log.next,
             carried: log.carried,
+            places: log.places,
             until: log.until,
             calls: log.calls,
             front: self.front,
@@ -817,10 +948,13 @@ impl Center {
             if std::mem::take(&mut self.carried_moved) {
                 self.save(pending_carried_copies_path(path), self.carried.clone());
             }
+            if std::mem::take(&mut self.places_moved) {
+                self.save(read_places_path(path), self.places.clone());
+            }
         }
     }
 
-    fn save(&self, path: PathBuf, entries: Vec<Entry>) {
+    fn save<T: serde::Serialize + Send + 'static>(&self, path: PathBuf, entries: T) {
         let name = path.to_string_lossy().into_owned();
         #[cfg(test)]
         let saves = self.saves.clone();
@@ -842,6 +976,7 @@ pub(crate) struct Log {
     entries: Vec<Entry>,
     next: u64,
     carried: Vec<Entry>,
+    places: BTreeMap<String, ReadPosition>,
     until: HashMap<String, u64>,
     calls: HashMap<String, String>,
 }
@@ -858,6 +993,7 @@ impl Log {
         };
         if let Some((entries, path)) = path.and_then(|path| Some((opened(&path)?, path))) {
             log.carried = opened(&pending_carried_copies_path(&path)).unwrap_or_default();
+            log.places = read_places(&read_places_path(&path));
             (log.entries, log.log) = (entries, Some(path));
         }
         log.next = log.entries.iter().map(|entry| entry.id).max().unwrap_or(0);
@@ -901,6 +1037,39 @@ pub(crate) fn log_path(network: &str) -> Option<PathBuf> {
 fn pending_carried_copies_path(log: &Path) -> PathBuf {
     let chain = log.file_stem().unwrap_or_default().to_string_lossy();
     log.with_file_name(format!("{chain}@carried.json"))
+}
+
+fn message_of(link: &str) -> Option<(String, u64)> {
+    let link = ducklink::Link::parse(link).ok()?;
+    if link.program != conversations::PROGRAM {
+        return None;
+    }
+    let tail: Vec<&str> = link.tail.iter().map(String::as_str).collect();
+    let (at, seq) = conversations::link::of(&tail)?;
+    Some((conversations::link::path(&at, None).join("/"), seq?))
+}
+
+fn read_at(places: &BTreeMap<String, ReadPosition>, link: &str, thread: Option<u64>) -> bool {
+    message_of(link)
+        .is_some_and(|(at, seq)| (places.get(&at)).is_some_and(|place| seq <= place.cursor(thread)))
+}
+
+fn program_of(conversation: &str) -> Option<String> {
+    let path: Vec<&str> = conversation.split('/').collect();
+    let (at, _) = conversations::link::of(&path)?;
+    Some(at.resource.program)
+}
+
+fn read_places_path(log: &Path) -> PathBuf {
+    let chain = log.file_stem().unwrap_or_default().to_string_lossy();
+    log.with_file_name(format!("{chain}@read.json"))
+}
+
+fn read_places(path: &Path) -> BTreeMap<String, ReadPosition> {
+    crate::backend::read_or_set_aside(path, |bytes| serde_json::from_slice(bytes))
+        .ok()
+        .flatten()
+        .unwrap_or_default()
 }
 
 fn notifications_dir() -> PathBuf {

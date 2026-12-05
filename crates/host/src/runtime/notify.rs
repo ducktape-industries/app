@@ -19,6 +19,14 @@
 //! (`notify.seen`): its own rows under the tag read, its standing banner
 //! under it taken down. Another view's rows are never touched.
 //!
+//! A notice about a change to the reader's relations (`notify.change`) is taken only once
+//! attribution answers that change as the reader's. An added one is filed under what the change
+//! names, as conversations labels it (its program, or a message's conversation's program; its tag,
+//! link and a reply's thread), with only its words from the view, and read already when the person
+//! heard of it or read its message; a withdrawn one reads away the rows filed from it under
+//! whichever program. Those rows are no view's: `notify.seen` never reads them, and a view's
+//! `notify.seen_all` reads only what that view posted itself.
+//!
 //! A notice the push server carried here marked to open on this device is
 //! worded by its program's notifier here before it is raised
 //! (`notify.opening`, `notify.opened`); with none here, it is raised as it
@@ -51,8 +59,9 @@
 
 use std::sync::{Arc, OnceLock};
 
-use super::kernel::{in_order, spawn_reply};
+use super::kernel::{Reads, in_order, spawn_reads, spawn_reply};
 use super::notifier::Recipient;
+use super::wire::Error;
 use super::wire::methods::{self, Capability, Delivery, Notification, refusal};
 use super::{Intent, View};
 
@@ -127,6 +136,8 @@ pub(super) fn answer(
             post(view, &center, id, payload, Posted::Sealed)
         }
         (Capability::Notify, "seen") => seen(view, id, payload),
+        (Capability::Notify, "change") => change(view, id, payload),
+        (Capability::Notify, "seen_all") => seen_all(view, id, payload),
         #[cfg(all(feature = "sockets", not(feature = "browser")))]
         (Capability::Notify, "opening") => opening::opening(view, id),
         #[cfg(all(feature = "sockets", not(feature = "browser")))]
@@ -142,12 +153,31 @@ pub(super) fn answer(
 /// the person's, one of another chain than the centre holds (the chain
 /// just left, between the centre taking the next one up and the connect
 /// that stops its notifiers).
-fn stale(view: &View, center: &center::Center) -> bool {
-    view.connection.stale()
-        || (view.recipient.is_none() && center.network() != view.connection.chain)
+pub(super) fn stale(view: &View, center: &center::Center) -> bool {
+    Posting::of(view).too_late(center)
 }
 
-const STALE: &str = "view belongs to another network connection than its centre's";
+struct Posting {
+    stale: bool,
+    recipient: Option<Arc<Recipient>>,
+    chain: String,
+}
+
+impl Posting {
+    fn of(view: &View) -> Self {
+        Self {
+            stale: view.connection.stale(),
+            recipient: view.recipient.clone(),
+            chain: view.connection.chain.clone(),
+        }
+    }
+
+    fn too_late(&self, center: &center::Center) -> bool {
+        self.stale || (self.recipient.is_none() && center.network() != self.chain)
+    }
+}
+
+pub(super) const STALE: &str = "view belongs to another network connection than its centre's";
 
 /// Which kind posted a notice: `notify.post`, or `notify.about` naming its item.
 #[derive(Clone, Copy)]
@@ -176,6 +206,7 @@ fn post(view: &mut View, center: &CenterHandle, id: u64, payload: &[u8], posted:
                     item: about.item,
                     title: about.title,
                     opens_on_device: matches!(posted, Posted::Sealed),
+                    ..center::About::default()
                 };
                 (about.notice, item)
             })
@@ -193,43 +224,54 @@ fn post(view: &mut View, center: &CenterHandle, id: u64, payload: &[u8], posted:
             return;
         }
     };
-    let settings = view
-        .recipient
-        .as_ref()
-        .and_then(|recipient| recipient.settings.clone())
-        .unwrap_or_else(Settings::kept);
+    let posting = Posting::of(view);
+    let settings = settings_of(view);
+    let parts = (view.program, view.name.as_str());
+    let Some((posted, raised)) = deliver(&posting, center, &settings, parts, post, about) else {
+        return view.refuse(id, refusal::STALE_CONNECTION, STALE);
+    };
+    view.intents.push(Intent::Notified);
+    spawn_reply(view, id, async move {
+        Ok(methods::encode(&delivered(posted, raised).await))
+    });
+}
+
+type Raised = Option<tokio::sync::oneshot::Receiver<bool>>;
+
+fn deliver(
+    posting: &Posting,
+    center: &CenterHandle,
+    settings: &Settings,
+    (program, view): (&str, &str),
+    post: Notification,
+    about: center::About,
+) -> Option<(Delivery, Raised)> {
     let (posted, banner, entry) = {
         let mut center = center.lock();
-        if stale(view, &center) {
-            drop(center);
-            return view.refuse(id, refusal::STALE_CONNECTION, STALE);
+        if posting.too_late(&center) {
+            return None;
         }
-        let (posted, banner) =
-            center.post_about(&settings, view.program, &view.name, post, about, wall());
-        // a click on its banner opens the row just logged
+        let (posted, banner) = center.post_about(settings, program, view, post, about, wall());
         let entry = (posted == Delivery::Banner)
             .then(|| center.logged())
             .flatten();
         (posted, banner, entry)
     };
-    // the bell and the bar redraw
-    view.intents.push(Intent::Notified);
     let routed_by_the_push_server =
-        view.recipient.is_none() && carried_by_the_push_server(&view.connection.chain);
-    // queued now, in the order the view posted, not when the task runs
+        posting.recipient.is_none() && carried_by_the_push_server(&posting.chain);
     let raised = banner.filter(|_| !routed_by_the_push_server).map(|notice| {
         if notice.until != 0 {
             withdraw_at(
                 center.clone(),
-                view.recipient.clone(),
-                view.program,
+                posting.recipient.clone(),
+                program.to_owned(),
                 (notice.chain.clone(), notice.tag.clone()),
                 notice.until,
             );
         }
         let (tell, told) = tokio::sync::oneshot::channel();
-        let recipient = view.recipient.clone();
-        in_order(&queue_of(view.program, recipient.as_deref()), move || {
+        let recipient = posting.recipient.clone();
+        in_order(&queue_of(program, recipient.as_deref()), move || {
             let banners = banners_of(recipient.as_deref());
             let click = entry.map(|row| Click::Row {
                 chain: notice.chain.clone(),
@@ -239,17 +281,25 @@ fn post(view: &mut View, center: &CenterHandle, id: u64, payload: &[u8], posted:
         });
         told
     });
-    spawn_reply(view, id, async move {
-        let raised = match raised {
-            None => false,
-            Some(told) => told.await.unwrap_or(false),
-        };
-        let posted = match posted {
-            Delivery::Banner if !raised => Delivery::Logged,
-            posted => posted,
-        };
-        Ok(methods::encode(&posted))
-    });
+    Some((posted, raised))
+}
+
+async fn delivered(posted: Delivery, raised: Raised) -> Delivery {
+    let raised = match raised {
+        None => false,
+        Some(told) => told.await.unwrap_or(false),
+    };
+    match posted {
+        Delivery::Banner if !raised => Delivery::Logged,
+        posted => posted,
+    }
+}
+
+fn settings_of(view: &View) -> Settings {
+    view.recipient
+        .as_ref()
+        .and_then(|recipient| recipient.settings.clone())
+        .unwrap_or_else(Settings::kept)
 }
 
 /// `notify.seen`: the view's rows under the tag read, and its standing
@@ -263,30 +313,231 @@ fn seen(view: &mut View, id: u64, payload: &[u8]) {
             return;
         }
     };
-    let read = {
-        let mut center = view.center().lock();
-        (!stale(view, &center)).then(|| center.read_tag(view.program, &tag))
-    };
-    let Some(read) = read else {
+    let center = view.center().clone();
+    let Some(read) = taken_down(&Posting::of(view), &center, view.program, &tag) else {
         return view.refuse(id, refusal::STALE_CONNECTION, STALE);
     };
     if read {
-        // the bell and the centre redraw
         view.intents.push(Intent::Notified);
     }
-    if !tag.is_empty() {
-        let tag = format!("{}/{tag}", view.program);
-        let chain = view.connection.chain.clone();
-        let recipient = view.recipient.clone();
-        let unread_here_went_read = recipient.is_none() && read;
-        if unread_here_went_read {
-            told_seen(&chain, &tag);
-        }
-        in_order(&queue_of(view.program, recipient.as_deref()), move || {
-            banners_of(recipient.as_deref()).withdraw(&chain, &tag)
-        });
+    view.reply(id, Ok(methods::encode(&())));
+}
+
+fn taken_down(posting: &Posting, center: &CenterHandle, program: &str, tag: &str) -> Option<bool> {
+    let read = {
+        let mut center = center.lock();
+        (!posting.too_late(&center)).then(|| center.read_tag(program, tag))?
+    };
+    take_down(posting, program, tag, read);
+    Some(read)
+}
+
+fn take_down(posting: &Posting, program: &str, tag: &str, read: bool) {
+    if tag.is_empty() {
+        return;
+    }
+    let tag = format!("{program}/{tag}");
+    let chain = posting.chain.clone();
+    let recipient = posting.recipient.clone();
+    if recipient.is_none() && read {
+        told_seen(&chain, &tag);
+    }
+    in_order(&queue_of(program, recipient.as_deref()), move || {
+        banners_of(recipient.as_deref()).withdraw(&chain, &tag)
+    });
+}
+
+/// `notify.seen_all`: every row the view's program posted itself read, and their banners down.
+fn seen_all(view: &mut View, id: u64, payload: &[u8]) {
+    if let Err(error) = methods::decode::<()>(payload) {
+        return view.refuse(id, refusal::MALFORMED_REQUEST, error);
+    }
+    let posting = Posting::of(view);
+    let center = view.center().clone();
+    let tags = {
+        let mut center = center.lock();
+        (!posting.too_late(&center)).then(|| center.read_posted(view.program))
+    };
+    let Some(tags) = tags else {
+        return view.refuse(id, refusal::STALE_CONNECTION, STALE);
+    };
+    for tag in &tags {
+        take_down(&posting, view.program, tag, true);
+    }
+    if !tags.is_empty() {
+        view.intents.push(Intent::Notified);
     }
     view.reply(id, Ok(methods::encode(&())));
+}
+
+fn withdrawn(posting: &Posting, center: &CenterHandle, tag: &str) -> Option<bool> {
+    let (programs, read) = {
+        let mut center = center.lock();
+        (!posting.too_late(&center)).then(|| center.read_change(tag))?
+    };
+    for program in &programs {
+        take_down(posting, program, tag, read);
+    }
+    Some(read)
+}
+
+const NO_READER: &str = "the session names no account the change could be to";
+
+const NOT_THE_READERS: &str = "the change is not one to the reader";
+
+const NO_CHANGE: &str = "attribution did not answer its Change query with a change";
+
+const NAMED_BY_THE_HOST: &str = "a change's notice leaves its tag and link to the host";
+
+const NOT_NAMED: &str = "conversations names nothing the change is about";
+
+const UNREAD: &str = "conversations answered what its reply does not read as";
+
+fn change(view: &mut View, id: u64, payload: &[u8]) {
+    let change = match methods::decode::<methods::NoticeOfChange>(payload) {
+        Ok(change) => change,
+        Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
+    };
+    let methods::NoticeOfChange {
+        seq,
+        fresh,
+        notice,
+        item,
+        title,
+    } = change;
+    if !notice.tag.is_empty() || !notice.link.is_empty() {
+        return view.refuse(id, refusal::MALFORMED_REQUEST, NAMED_BY_THE_HOST);
+    }
+    let Some((reader, chain)) = reader_of(view) else {
+        return view.refuse(id, refusal::NO_SESSION, NO_READER);
+    };
+    let posting = Posting::of(view);
+    let center = view.center().clone();
+    let settings = settings_of(view);
+    let name = view.name.clone();
+    let redraw = redraw_of(view);
+    let stage = "host_call.notify.change";
+    spawn_reads(view, id, stage, move |reads| {
+        Box::pin(async move {
+            let change = reader_change(&reads, seq, reader).await?;
+            let object = &change.source.object;
+            let tag = format!("{}/{}", object.kind, object.id);
+            let stale = || Error::new(refusal::STALE_CONNECTION, STALE);
+            let posted = match change.kind {
+                attribution::Kind::Added | attribution::Kind::TransferredIn { .. } => {
+                    let named = named(&reads, &chain, &change.source).await?;
+                    let notice = Notification {
+                        tag,
+                        link: named.link,
+                        ..notice
+                    };
+                    let notice = checked(notice)
+                        .map_err(|error| Error::new(refusal::MALFORMED_REQUEST, error))?;
+                    let about = center::About {
+                        item,
+                        title,
+                        thread: named.thread,
+                        attributed: true,
+                        read: !fresh,
+                        ..center::About::default()
+                    };
+                    let parts = (named.program.as_str(), name.as_str());
+                    let delivering = deliver(&posting, &center, &settings, parts, notice, about);
+                    let (posted, raised) = delivering.ok_or_else(stale)?;
+                    redraw();
+                    delivered(posted, raised).await
+                }
+                attribution::Kind::Withdrawn | attribution::Kind::TransferredOut { .. } => {
+                    if withdrawn(&posting, &center, &tag).ok_or_else(stale)? {
+                        redraw();
+                    }
+                    Delivery::Logged
+                }
+            };
+            center.lock().flush();
+            Ok(methods::encode(&posted))
+        })
+    });
+}
+
+async fn reader_change(reads: &Reads, seq: u64, reader: u64) -> Result<attribution::Change, Error> {
+    let asked = abi::encode(&attribution::Query::Change { seq });
+    let answered = reads.read(attribution::PROGRAM, asked).await?;
+    match abi::decode::<attribution::Reply>(&answered) {
+        Ok(attribution::Reply::Change(Some(change))) if change.recipient == reader => Ok(change),
+        Ok(attribution::Reply::Change(_)) => {
+            Err(Error::new(refusal::MALFORMED_REQUEST, NOT_THE_READERS))
+        }
+        _ => Err(Error::new(refusal::NODE_FAILED, NO_CHANGE)),
+    }
+}
+
+/// What a change is filed under, as conversations labels its source: the program (a message's
+/// conversation's), the link, and a reply's thread.
+struct Named {
+    program: String,
+    link: String,
+    thread: Option<u64>,
+}
+
+async fn named(reads: &Reads, chain: &str, source: &attribution::Source) -> Result<Named, Error> {
+    let not_named = || Error::new(refusal::MALFORMED_REQUEST, NOT_NAMED);
+    let unread = || Error::new(refusal::NODE_FAILED, UNREAD);
+    let program = source.program.to_string();
+    let object = &source.object;
+    let resource = conversations::Resource::new(&program, &object.kind, &object.id);
+    let asked = abi::encode(&conversations::Query::Label { resource });
+    let answered = reads.read(conversations::PROGRAM, asked).await?;
+    let label = match abi::decode::<conversations::Reply>(&answered) {
+        Ok(conversations::Reply::Label(Some(label))) => label,
+        Ok(_) => return Err(not_named()),
+        Err(_) => return Err(unread()),
+    };
+    let path: Vec<&str> = label.path.iter().map(String::as_str).collect();
+    let link = ducklink::mint(chain, &program, &path).ok_or_else(not_named)?;
+    let a_message =
+        program == conversations::PROGRAM && object.kind == conversations::attributed::MESSAGE;
+    if !a_message {
+        let thread = None;
+        return Ok(Named {
+            program,
+            link,
+            thread,
+        });
+    }
+    let (at, _) = conversations::link::of(&path).ok_or_else(not_named)?;
+    let message_id = object.id.clone();
+    let asked = abi::encode(&conversations::Query::MessageById { message_id });
+    let answered = reads.read(conversations::PROGRAM, asked).await?;
+    let thread = match abi::decode::<conversations::Reply>(&answered) {
+        Ok(conversations::Reply::Message(row)) => row.and_then(|row| row.thread),
+        _ => return Err(unread()),
+    };
+    Ok(Named {
+        program: at.resource.program,
+        link,
+        thread,
+    })
+}
+
+fn reader_of(view: &View) -> Option<(u64, String)> {
+    let session = match &view.recipient {
+        Some(recipient) => recipient.session.borrow().clone(),
+        None => super::notifier::props().borrow().clone(),
+    }?;
+    let session = methods::decode::<methods::Session>(&session).ok()?;
+    Some((session.account?, session.chain_id))
+}
+
+fn redraw_of(view: &View) -> impl Fn() + rt::MaybeSend + 'static {
+    let program = view.program;
+    let said = (view.recipient.as_ref()).map(|recipient| recipient.said.clone());
+    move || match &said {
+        Some(said) => {
+            let _ = said.unbounded_send((program, Intent::Notified));
+        }
+        None => super::notifier::said(program, Intent::Notified),
+    }
 }
 
 /// The person declined the call raised under `tag` on `chain`'s banner:
@@ -312,10 +563,11 @@ pub fn declined(chain: &str, tag: &str) {
 pub(super) fn withdraw_at(
     center: CenterHandle,
     recipient: Option<Arc<Recipient>>,
-    program: &'static str,
+    program: impl Into<String>,
     (chain, tag): (String, String),
     until: u64,
 ) -> rt::task::Task {
+    let program: String = program.into();
     rt::task::spawn(async move {
         // an `until` past any time the clock can name: no timer (adding it
         // would panic, and a phone's panic aborts the app)
@@ -334,7 +586,7 @@ pub(super) fn withdraw_at(
                 .is_none_or(|held| held.lock().ring_over(&tag, until)),
         };
         if !tag.is_empty() && over() {
-            in_order(&queue_of(program, recipient.as_deref()), move || {
+            in_order(&queue_of(&program, recipient.as_deref()), move || {
                 banners_of(recipient.as_deref()).withdraw(&chain, &tag)
             });
         }
