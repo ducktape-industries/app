@@ -1,0 +1,40 @@
+# gpui's frame profiler
+
+gpui's own frame profiler measures what the app's hooks cannot: a frame's
+whole draw, its present and the latency of input. Every desktop build turns
+it on with the host's `frame-timing` feature (`gpui-kit/profiler`); a phone
+and a browser page do not.
+
+## Histograms in `GET /perf`
+
+On a desktop each window's object in `/perf` carries `"gpui": {"us": …}`
+(`ax::gpui_perf`, `crates/host/src/ax.rs`): `dirty_to_present`, `draw` and
+`present_interval` from `Window::frame_duration_snapshot`, and
+`input_latency` from `Window::input_latency_snapshot`. They are in µs, from nanosecond histograms kept since the window opened. A
+`POST /perf/reset` does not clear them.
+
+## First present
+
+With the counters on, `first_present` (`src/shell/launch.rs`) polls a
+`HangDetector` over the app's foreground journal once a second until it
+latches gpui's first present, and keeps it as the `first_present` startup
+mark. Only that latch is read; the detector's hang rules report nothing.
+
+## Per-frame times: `GET /perf/frames`
+
+A histogram hides a stutter: one long frame, or a long gap between
+presents. `GET /perf/frames` (`ax perf frames`, `ax::perf_frames`) answers
+every frame event since the read before. The first read turns gpui's frame
+trace on and starts the collector, and the trace stays on until the app
+quits. The answer:
+
+- `frames`, one per window draw: `window` (the door's name for it), `at_ms`
+  (since the first read), `draw_ms`, `layout_ms`, `prepaint_ms`,
+  `paint_ms`, `dirty_ms` (from the first invalidation to the draw) and
+  `invalidations`.
+- `presents`, one per frame handed to the platform: `window`, `at_ms` and
+  `present_ms`.
+- `now_ms`, the time of this read.
+
+A shell built without `frame-timing` answers 409, `this shell times no
+frames (a phone)`.

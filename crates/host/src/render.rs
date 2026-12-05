@@ -451,7 +451,7 @@ pub struct ViewTree {
     keys_grant: bool,
     /// The seat this tree draws for, once a widget owns it: its renders,
     /// their time and gpui's passes over what they build (`deferred::Layer`)
-    /// are counted there (docs/perf.md).
+    /// are counted there (docs/perf/view-draw.md).
     perf_key: Option<crate::perf::Key>,
     send_trace: bool,
     trace_revision: u64,

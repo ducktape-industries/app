@@ -1,6 +1,6 @@
 //! The window's layers, counted: each draws for what it observes and for
 //! nothing else (P1, P6 in the app), and the root lays them out as the
-//! window's kind and screen say (docs/perf.md).
+//! window's kind and screen say (docs/perf/shell.md).
 use super::BAR;
 use super::tests::{
     Seed, frame, line, open_console, pane, polled, pop_out, reconnecting, set_motion, set_screen,

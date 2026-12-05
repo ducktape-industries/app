@@ -36,7 +36,7 @@
 //! A [`Tween`] is one motion under way. It reads the executor's clock (a
 //! test moves it with `advance_clock`) and asks for the next frame from the
 //! render that draws it while it moves, never after its end
-//! ([`Tween::frame`]): a still window draws nothing (docs/perf.md).
+//! ([`Tween::frame`]): a still window draws nothing (docs/perf/shell.md).
 //! [`follow`] runs what comes and goes over the screen (a sheet, an alert,
 //! a toast) from the state that says whether it is up.
 

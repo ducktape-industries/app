@@ -209,7 +209,7 @@ The deleted whole-tree gate (`git show f54ac106^:app/src/tests/ax_contract.rs`):
 
 ### 3.7 What qa walks
 
-- Four scenarios: `smoke.json`, the census `a11y-census.json` (phase 3 below), `perf-drive.json` and `perf-switch.json` (docs/perf.md §4.3–§4.4). The acceptance suite, the missions, the Rust farm and the model judge were removed in 2026-10 (their features were gone or covered by the app's and the programs' own tests); every step now names its node or keys.
+- Four scenarios: `smoke.json`, the census `a11y-census.json` (phase 3 below), `perf-drive.json` and `perf-switch.json` (docs/perf/README.md, the qa gate). The acceptance suite, the missions, the Rust farm and the model judge were removed in 2026-10 (their features were gone or covered by the app's and the programs' own tests); every step now names its node or keys.
 - qa runs no AX oracle of its own: the census's checks are the door's `/audit` (§1–2) and its `focus_order` Tab walk.
 
 ---

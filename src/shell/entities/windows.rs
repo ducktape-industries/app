@@ -48,7 +48,7 @@ use gpui_kit::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, OnceLock};
 
-/// Timed as `reducer.desk`, the name qa's hang rule reads (docs/perf.md).
+/// Timed as `reducer.desk`, the name qa's hang rule reads (docs/perf/shell.md).
 fn timed() -> Option<crate::perf::Timer> {
     crate::perf::time(crate::perf::Key::Shell, "reducer.desk")
 }

@@ -1,0 +1,156 @@
+# The shell
+
+The shell measures its own work under `Key::Shell`, and each OS window's
+under `Key::Window(WindowKey)`. The entities' methods and timers, every
+render, the views' tick turns and the door's answers run on gpui's
+foreground thread; I/O runs on the kernel's runtime and the blocking pool.
+Times are µs.
+
+## Startup
+
+The marks are ms since `perf::start` at the top of `main`, each kept the
+first time it is reached, and `/perf` serves them under `startup`:
+
+- `log`: the log installed (`src/lib.rs`).
+- `gpui`, `fonts`: gpui's run closure entered, and rendering initialised
+  (`src/shell/launch.rs`).
+- `boot`: `crates/host/src/start.rs`.
+- `window`: the first window open, and `desk`: a window crossing from the
+  launcher to the desk (`src/shell/entities/windows.rs`).
+- `connected`: the node's first answer (`crates/host/src/session/node.rs`).
+- `first_seated.<program>`: [view-load.md](view-load.md).
+- `first_present`: [gpui-frames.md](gpui-frames.md).
+
+## Windows and their layers
+
+`WindowRoot::render` (`src/shell/layers/root.rs`) counts `renders` and
+times `frame.render` for its window. Each layer counts its own renders
+beside it, under the same window:
+
+| Counter | Layer |
+|---|---|
+| `renders.chrome` | `Chrome`: the bar or the sidebar (the console only) |
+| `renders.launcher` | `LauncherLayer`: the launcher screen before the desk |
+| `renders.panes` | `PaneLayer` |
+| `renders.pane.<n>` | the `PaneView` of pane `n` |
+| `renders.strip.<n>` | the `Strip` of pane `n`: its title bar and permission bar |
+| `renders.overlays` | `OverlayLayer`: the dialog open over the panes |
+| `renders.toast` | `ToastView`: the footer |
+| `renders.dot` | `StatusDot`: the node's breath over the bar's well |
+| `renders.empty` | `EmptyPane`: an empty window's finder |
+| `renders.help` | `HelpPane` |
+| `renders.memory` | the Memory pane |
+| `renders.artifact` | the artifact pane |
+
+### The cache rule
+
+A gpui view skips its render only when it is cached itself, clean, and no
+cached view around it is rendering again; a cached view that renders again
+renders every cached view inside it again (gpui `src/view.rs`). So the
+window's root is thin and uncached, and the caches are its layers': an
+uncached parent lets the cached views inside it hit. A pulse of the dot
+draws the dot, the root and the uncached pane layer and pane views, and no
+cached layer. A pane's strip and its body are cached views of their own,
+so a seat's tree draws again only when its seat moves, and a strip only
+when what it shows does. A view's own cache is in
+[view-draw.md](view-draw.md).
+
+`a_pulse_re_renders_the_dot_and_not_the_chrome`,
+`a_pane_wake_leaves_the_chrome_alone` and `a_toast_re_renders_its_layer_only`
+(`src/shell/layers/root_tests.rs`) and
+`a_pane_wake_re_renders_its_tree_and_not_the_siblings`
+(`src/shell/panes_tests.rs`) hold the rule on the counters.
+
+### A still window draws nothing
+
+No clock beats for the whole app. Each timer belongs to the entity whose
+value it moves, and a layer draws only for the entities it observes:
+
+- The node's status poll is `Session`'s own
+  (`crates/host/src/session/node.rs`). Its answer writes `Chain` only when
+  it changed, so a still chain draws nothing, a moved height draws only the
+  layers reading `Chain`, and `heard` restamps without a notify.
+- A toast takes itself down on its own timer (`Toast::show`,
+  `crates/host/src/session/toast.rs`).
+- An open node or bell menu ages its rows on its own timer, alive only
+  while the menu is open (`Chrome`).
+- A roster read or a load that moved the rail's rows wakes `Rail` on
+  `runtime::changes_channel`, and a seat wakes on its own `wake`.
+
+Animations wake on the host's frame clock (`ducktape_host::frames`), kept
+only while an animation asks for it, so animations at one rate share their
+frames. They are the status dot's pulse while the node reconnects or is
+away (`status_bar::pulse`, `src/shell/status_bar.rs`), and the Spin figure on an empty
+pane (`Spin::run`, `src/shell/spin.rs`, at `figure::FPS`). With motion
+reduced, by the system or the Motion switch, neither the pulse nor the
+figure draws. On a phone, `motion::Tween::frame`
+(`crates/host/src/motion.rs`) asks for the next frame from the render that
+draws a motion while it runs and never after; a pointer window never
+moves.
+
+These tests hold it, all on counters: `an_idle_window_takes_no_frames`,
+`a_window_in_front_takes_no_frames_while_its_node_answers` and
+`a_still_chain_draws_no_frame` (`src/shell/layers/root_tests.rs`);
+`a_moved_height_notifies_the_chain_and_not_the_session` and
+`heard_moves_without_a_notify` (`crates/host/src/session/node_tests.rs`);
+`a_still_desk_draws_no_frame` and `the_breath_and_the_figure_share_frames`
+(`src/shell/panes_tests.rs`); `a_still_figure_asks_for_no_frames`
+(`src/shell/spin.rs`); `the_stack_moves_while_it_changes_and_never_after`
+and `the_overlays_come_and_go_and_then_stay_still`
+(`crates/phone/src/shell.rs`);
+`under_touch_a_sheet_slides_up_and_down_and_then_stays_still`
+(`crates/host/src/render/tests/sheet.rs`). No test times a frame.
+
+## Switches
+
+`switch` (per window) times a pane or window switch. `WindowRoot::start_switch`
+starts it where the switch is asked for: `WindowRoot::pane_message` and
+`open_view` (`src/shell/panes.rs`), `Windows::raise`
+(`src/shell/entities/windows.rs`) and the root's activation observer. A
+`window.on_next_frame` scheduled from the render that shows the switch ends
+it. Next-frame callbacks run at the start of the frame after the switched
+one was presented, so a reading is high by up to one frame interval.
+
+## Animation frames
+
+`figure.frame` times `Figure::frame` in `Spin::render`, and
+`figure.interval` the time between two renders (`src/shell/spin.rs`).
+`Spin::run` asks the host's frame clock for its frames, never
+`request_animation_frame`, so gpui's present-interval histogram does not
+see them.
+
+## Entity methods
+
+`reducer.<domain>` times each call of an entity's method, under the domain
+name the old reducer had, which qa's hang rule reads: `Desk` as
+`reducer.pane`; `Windows`, `Toast` and `Prefs` as `reducer.desk`;
+`Notifications` as `reducer.notify`; `Overlays` and Spotlight as
+`reducer.overlay`; `Session` as `reducer.connect`; `Account` as
+`reducer.sign_in`. A method is never keyed by its argument: methods take
+passwords, codes and phrases.
+
+## The rail and the roster
+
+- `roster` times one roster read (`crates/host/src/runtime/roster.rs`).
+- `rail` and `rail.calls` time and count `Roster::rail`, which locks the
+  roster, the registry and every seat. The `Rail` entity calls it once per
+  burst on `runtime::changes_channel`, so an idle app calls it no times.
+
+## I/O
+
+- `io.read_prefs`, `io.write_prefs`: `crates/host/src/backend/prefs.rs`.
+- `io.store.get`, `io.store.set`, `io.store.list`: one view store request
+  each (`crates/host/src/runtime/store.rs`).
+- `io.notify_save`: the notification centre saving
+  (`crates/host/src/runtime/notify/center.rs`).
+- `io.rpc_client`: building a node client (`crates/host/src/backend/mod.rs`).
+
+## Memory
+
+`rss.peak` and `rss.current` are gauges in bytes (`perf::sample_rss`): the
+peak from `getrusage`, the current figure from `/proc/self/statm` where
+there is one (Linux, Android). The `perf` thread samples them every second
+under `DUCKTAPE_PERF=1`; a shell that switches the counters on reads them
+when it shows them. A phone adds `footprint` and `footprint.peak`
+(`crates/phone/src/shell/debug.rs`). What Debug mode shows of memory is in
+[debug-mode.md](debug-mode.md).

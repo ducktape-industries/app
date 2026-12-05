@@ -108,7 +108,7 @@ impl Wait {
 /// GPUI parses them (`tab`, `shift-tab`, `enter`, `ctrl-k`, space-separated),
 /// then `text`, one key per character, to whatever holds focus.
 ///
-/// With `"delta": false` the press reads nothing (docs/perf.md §4.3): no
+/// With `"delta": false` the press reads nothing (docs/perf/README.md): no
 /// window's tree before or after, so it neither switches a11y on nor draws,
 /// and the answer is `{}` instead of the delta (`deadline_ms`, which bounds
 /// the settle, goes unused). `window` then resolves from the door's window
@@ -186,7 +186,7 @@ pub enum Request {
         walk: bool,
         launcher: bool,
     },
-    /// `GET /perf[?by=instance]`: the perf registry (docs/perf.md), by
+    /// `GET /perf[?by=instance]`: the perf registry (docs/perf/README.md), by
     /// program unless asked by instance. Answered without a window read.
     Perf {
         by_instance: bool,

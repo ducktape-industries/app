@@ -7,7 +7,8 @@ the code and this file disagree, fix one of them.
 
 Companion documents: [README.md](README.md) (what the app is, how to run
 it, the layout table), [docs/ax.md](docs/ax.md) (the accessibility plan),
-[docs/perf.md](docs/perf.md) (the performance plan).
+[docs/perf/](docs/perf/README.md) (performance tracking, one document per
+measured component).
 
 ## 1. The app in one screen
 
@@ -963,7 +964,7 @@ and `shell/layers/launcher/` (screens), `shell/layers/overlays/approve.rs`;
   every other view and the app go on.
   `program.describe` keeps its own fuel budget (`describe::host::FUEL`).
   `RUST_LOG=ducktape::perf=debug` logs fuel used per tick, and
-  `DUCKTAPE_PERF=1` keeps the counters `GET /perf` reads (docs/perf.md).
+  `DUCKTAPE_PERF=1` keeps the counters `GET /perf` reads (docs/perf/README.md).
 - **Memory settings** (`backend/prefs.rs`): three byte counts under
   `memory` in `prefs.json`. `view_bytes` is what one view's linear memory
   and tables may grow to (`ViewLimits`, `runtime/view/abi.rs`; the meter's
@@ -1033,7 +1034,7 @@ and `shell/layers/launcher/` (screens), `shell/layers/overlays/approve.rs`;
   With `DUCKTAPE_PERF=1`, `crates/host/src/perf.rs` also times and counts the shell,
   each window and each view's load, tick and render stages, served at
   `GET /perf` and logged as a `perf_summary` line every 10 minutes and at
-  quit ([docs/perf.md](docs/perf.md)).
+  quit ([docs/perf/README.md](docs/perf/README.md)).
 
 ## 9. Glossary
 
@@ -1203,7 +1204,7 @@ House words, and where one word means several things.
   `shell/layers/root.rs`, thin and uncached) lays out: `LauncherLayer`,
   `Chrome`, `PaneLayer` with a `PaneView` per pane, `OverlayLayer`,
   `StatusDot`, `ToastView`. Each counts its renders (`renders.<layer>`,
-  docs/perf.md) and draws only for what it observes; the cached ones skip
+  docs/perf/shell.md) and draws only for what it observes; the cached ones skip
   their render when nothing they read moved.
 - **ink / Ink** — the design palette per appearance and the widget kit the
   shell screens are built from (`shell/ink.rs`); `ink.ink` is the text

@@ -60,7 +60,7 @@ pub(in crate::shell) struct WindowRoot {
     /// (`Chrome`'s; the console only).
     menu: Option<FocusHandle>,
     /// A pane or window switch under way: started where it was asked for,
-    /// ended on the frame after the one that shows it (docs/perf.md).
+    /// ended on the frame after the one that shows it (docs/perf/shell.md).
     switching: Option<crate::perf::Timer>,
     pub(in crate::shell) focus: FocusHandle,
     held: crate::a11y::HeldKeys,

@@ -53,7 +53,7 @@ sockets = ["dep:tokio-tungstenite"]
 # is on. Every shell that can listen on a port turns it on, the desktop and the phone; a browser
 # page cannot
 door = ["ui", "dep:ducktape-a11y-platform"]
-# gpui's own frame and input histograms in the door's `GET /perf` (docs/perf.md §3.5): the
+# gpui's own frame and input histograms in the door's `GET /perf` (docs/perf/gpui-frames.md): the
 # desktop turns it on
 frame-timing = ["door", "gpui-kit/profiler"]
 # the web piece draws pages (`render/web.rs`, `crates/web`): through CEF on a desktop, through

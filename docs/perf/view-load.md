@@ -1,0 +1,33 @@
+# Loading a view
+
+A view's load runs on a loader thread, from fetching its bytes to its
+first tree on screen. Every stage lands under the seat's key
+(`Key::View { program, instance }`), so a swap's stages and the new view's
+ticks sit in one row. Times are µs; `fuel.*` are fuel units.
+
+| Stage | Kind | Where | What it measures |
+|---|---|---|---|
+| `fetch` | samples | `View::load` (`crates/host/src/runtime/view/lifecycle.rs`) | reading the view's bytes |
+| `fetch.bundle`, `fetch.disk`, `fetch.node` | counter | same | where they came from: the views bundled with the app, the disk cache or the node |
+| `view_bytes` | gauge | same | the bytes' size |
+| `compile` | samples | same, around `View::prepare` | preparing the code |
+| `compile.memory`, `compile.disk`, `compile.cold` | counter | same, from the prepared code's `CodeSource` | an in-process cache hit, a disk-cache hit or a cold compile |
+| `instantiate`, `fuel.instantiate` | samples | `lifecycle.rs` | instantiating the module, and its start function's fuel |
+| `snapshot`, `fuel.snapshot` | samples | `lifecycle.rs`, a swap only | the old view's snapshot |
+| `snapshot_bytes` | gauge | same | the snapshot's size |
+| `restore`, `fuel.restore` | samples | `lifecycle.rs`, a swap only | the new view reading that snapshot |
+| `init`, `fuel.init` | samples | `lifecycle.rs` | the view's `init` |
+| `first_frame` | samples | `View::first_frame` (`lifecycle.rs`) | a swapped-in view's first frame |
+| `install.lock_wait`, `install` | samples | `seat::Load::land` (`crates/host/src/runtime/seat.rs`) | waiting for the seat's lock, then installing the view under it; a swap drops the old view there too |
+| `first_tree` | samples | `crates/host/src/runtime/seat/entity.rs` | a fresh view's first tree: from the start of the turn that first finds it seated to its tree mounted |
+| `first_seated.<program>` | startup mark | `crates/host/src/runtime/seat/entity.rs` | ms since launch when the program's first seat was mounted |
+
+## The `view_load` line
+
+`LoadTiming::log` (`crates/host/src/runtime/seat.rs`) writes one
+`view_load` line per load at info on the `ducktape::perf` target, whether
+the counters are on or not, after the view is installed. Its fields are
+`program`, `hash`, `path`, `outcome`, `blob`, `code`, `fetch_ms`,
+`compile_ms`, `instantiate_ms`, `snapshot_ms`, `snapshot_bytes`,
+`restore_ms`, `init_ms`, `first_frame_ms`, `lock_wait_ms`, `install_ms` and
+`total_ms`.

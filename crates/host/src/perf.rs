@@ -1,5 +1,5 @@
 //! Performance counters, on with `DUCKTAPE_PERF=1` (or the phone's debug
-//! mode, [`switch`]), read at `GET /perf` (docs/perf.md). One registry for the shell, its windows and every view
+//! mode, [`switch`]), read at `GET /perf` (docs/perf/README.md). One registry for the shell, its windows and every view
 //! instance, keyed by `(Key, stage)`. Off, every hook is one relaxed atomic
 //! load: [`time`] returns `None` before it reads the clock and the writers
 //! return before the lock. On, a sample costs a lock, a map lookup and one

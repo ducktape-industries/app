@@ -459,12 +459,12 @@ fn call(door: &DoorFile, method: &str, target: &str, body: &str) -> std::io::Res
 const USAGE: &str = "usage: ducktape-app ax tree [--window W] [--view V] [--compact] [--bounds]
        ducktape-app ax actions [--window W] [--view V]
        ducktape-app ax act <id> <press|focus|set_value|type|increment|decrement|expand|collapse|context_menu|scroll_into_view> [value]
-       ducktape-app ax key <keys> [--text T] [--window W] [--no-read]   (keys: tab, shift-tab, enter, ctrl-k …; --no-read: press without reading any tree, answers {}, docs/perf.md §4.3)
+       ducktape-app ax key <keys> [--text T] [--window W] [--no-read]   (keys: tab, shift-tab, enter, ctrl-k …; --no-read: press without reading any tree, answers {}, docs/perf/README.md)
        ducktape-app ax keys [--window W]
        ducktape-app ax drag <x1,y1> <x2,y2> [--id ID] [--steps N] [--window W]   (px; local to ID's bounds when given)
        ducktape-app ax audit [--window W] [--view V] [--walk] [--launcher]   (docs/ax.md phase 1; --launcher: the shell screen is not the desk)
        ducktape-app ax wait [--role R] [--name N] [--state S] [--in W[/V]] [--gone] [--deadline-ms MS]
-       ducktape-app ax perf [--by instance | --reset]   (docs/perf.md; Debug mode on; --reset zeroes the counters)
+       ducktape-app ax perf [--by instance | --reset]   (docs/perf/README.md; Debug mode on; --reset zeroes the counters)
        ducktape-app ax inspect tree [--in W[:V]]   (the views' own trees by authored path, and the shell's own controls by id; no accessibility tree)
        ducktape-app ax inspect find [--id ID] [--role R] [--label L] [--text T] [--in W[:V]]
        ducktape-app ax inspect press <id> [click|aux_click|submit|dismiss]   (scrolled into view first; a view's node: its own handler event; a native control: a pointer's click, refused when covered)

@@ -185,7 +185,7 @@ fn a_view_is_laid_out_from_its_own_minimum(cx: &mut TestAppContext) {
     assert_eq!(seat.read_with(cx, |seat, _| seat.min_width()), 560.);
 }
 
-/// The idle rule of docs/perf.md, on the counters `GET /perf` serves: a
+/// The idle rule of docs/perf/view-draw.md, on the counters `GET /perf` serves: a
 /// seated view at rest is drawn by the window every frame, but its tree
 /// renders again only for a tick that changed it, so `renders ≤ ticks + 2`.
 /// The view draws #347's tree — a paragraph in id-less boxes in a named

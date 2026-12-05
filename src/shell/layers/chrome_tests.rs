@@ -2,7 +2,7 @@
 //! for what it observes (a height, the rail, a menu's clock) and stays
 //! cached under everything else (a keystroke in Spotlight, root_tests.rs;
 //! a drag), and its
-//! dot slot is committed from the frame's callback (docs/perf.md).
+//! dot slot is committed from the frame's callback (docs/perf/shell.md).
 use crate::shell::PaneMessage;
 use crate::shell::entities::tests::status;
 use crate::shell::layers::tests::{frame, line, pane, polled, set_motion, tree_renders};

@@ -33,7 +33,7 @@ schedule diagnostic redraws. Tree arrivals, changed data, host renders and input
 activations are distinct observations, not proof that an input caused a render
 or that a render was unnecessary. Counters accumulate while performance recording
 is enabled, and survive toggling it off and on. Memory figures retain their own
-ownership and units. Details are in [docs/perf.md](docs/perf.md).
+ownership and units. Details are in [docs/perf/debug-mode.md](docs/perf/debug-mode.md).
 
 ## Capture view send timing
 
@@ -309,7 +309,7 @@ command also lists the networks it can send to.
 New to the code? Start with [ARCHITECTURE.md](ARCHITECTURE.md): the map of
 `src/`, the life of a view and of a request, the threads, and the glossary
 of the app's house words. The plans for accessibility and performance
-tracking are [docs/ax.md](docs/ax.md) and [docs/perf.md](docs/perf.md).
+tracking are [docs/ax.md](docs/ax.md) and [docs/perf/](docs/perf/README.md).
 
 
 | Path | What |
