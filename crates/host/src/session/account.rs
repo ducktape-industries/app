@@ -49,6 +49,16 @@ pub struct AccountState {
     pub welcome: bool,
     pub presumed_signed_in: bool,
     pub guest_signs_with_home_key: bool,
+    pub answering_agents: Option<AnsweringAgents>,
+}
+
+/// The agents that answer `reader` on `network`, as Settings offers them for quickchat, or why
+/// they could not be read: read each time the account resolves.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AnsweringAgents {
+    pub network: String,
+    pub reader: u64,
+    pub read: Result<Vec<backend::AnsweringAgent>, String>,
 }
 
 impl AccountState {
@@ -584,7 +594,27 @@ impl Account {
                 cx,
             );
         }
+        let reader = account.as_ref().map(|(number, _)| *number);
         self.edit(|state| state.account = Some(account), cx);
+        if let Some(reader) = reader {
+            self.read_answering_agents(reader, cx);
+        }
+    }
+
+    fn read_answering_agents(&mut self, reader: u64, cx: &mut Context<Self>) {
+        let (client, network) = (self.client(), self.network.clone());
+        let asked = network.clone();
+        let work =
+            async move { backend::identity::answering_agents(&client, &asked, reader).await };
+        spawn_on_runtime(cx, work, move |this, read, cx| {
+            let answering = AnsweringAgents {
+                network,
+                reader,
+                read,
+            };
+            this.edit(|state| state.answering_agents = Some(answering), cx);
+        })
+        .detach();
     }
 
     /// "Make a recovery key…": its words, to write down.

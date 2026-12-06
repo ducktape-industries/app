@@ -6,8 +6,8 @@
 //! each route), every view of the group Settings, Add a device (while this
 //! phone holds an account); This phone (the device, its key, where the key is
 //! kept); Networks (every network this phone reached, one row each with its other
-//! nodes: switch, verify, use or forget a node; Add a network…; This node: the
-//! validators role's view at `here`);
+//! nodes: switch, verify, use or forget a node; on the network in hand, the quickchat agent;
+//! Add a network…; This node: the validators role's view at `here`);
 //! Appearance (System, Light or Dark, the look and its tune, where web links
 //! open, and debug mode's switch); Memory (View memory, the most one view
 //! may hold); the app's version at the foot. Add a device and Add a network…
@@ -16,9 +16,9 @@
 //!
 //! It reads the session (the node, the network), the chain (the network's
 //! founding time), the account (its name, this phone's key), the prefs and
-//! what the key store said for the keyring in hand; it writes five prefs,
-//! the appearance, the look, where web links open, debug mode and view
-//! memory (the Expo build had none: it followed the system).
+//! what the key store said for the keyring in hand; it writes six prefs,
+//! the appearance, the look, where web links open, debug mode, view
+//! memory and the network's quickchat agent (the Expo build had none: it followed the system).
 
 use super::look::{self, Palette};
 use super::{Root, about, home, join};
@@ -319,7 +319,8 @@ pub fn tab(
     .active(|style| style.opacity(look::PRESSED))
     .on_click(cx.listener(|root, _, _, cx| root.share_log(cx)));
     let founded = shared.chain.read(cx).node.as_ref().map(|node| node.time);
-    let networks = managed_networks(&session, founded, palette, cx);
+    let quickchat_agent = quickchat_agent_rows(shared, palette, cx);
+    let networks = managed_networks(&session, founded, quickchat_agent, palette, cx);
     let add_network = row(
         "account/add-network",
         "icons/plus.svg",
@@ -729,9 +730,66 @@ pub(super) fn row(
         .child(words)
 }
 
+fn quickchat_agent_rows(
+    shared: &Shared,
+    palette: Palette,
+    cx: &mut Context<Root>,
+) -> Vec<Stateful<Div>> {
+    let chain = shared.session.read(cx).get().chain.clone();
+    let chosen = shared.prefs.read(cx).get().quickchat_agents.of(&chain);
+    let account = shared.account.read(cx);
+    let answering = (account.get().answering_agents.clone())
+        .filter(|answering| answering.network == account.network())
+        .map(|answering| answering.read);
+    let said = match &answering {
+        None => "Reading the agents that answer you…".to_owned(),
+        Some(Err(why)) => format!("The agents that answer you could not be read: {why}"),
+        Some(Ok(agents)) if agents.is_empty() => {
+            "No agent on this network answers you yet.".to_owned()
+        }
+        Some(Ok(_)) => "New quickchats on this network open with this agent.".to_owned(),
+    };
+    let head = row(
+        "account/quickchat-agent",
+        "icons/circle-user.svg",
+        "Quickchat agent",
+        Some(caption(said, palette)),
+        palette,
+    );
+    let agents = answering.and_then(Result::ok).unwrap_or_default();
+    let mut rows = vec![head];
+    for agent in agents {
+        let on = Some(agent.number) == chosen;
+        let id =
+            ducktape_host::runtime::intern(&format!("account/quickchat-agent/{}", agent.number));
+        let (chain, number) = (chain.clone(), agent.number);
+        let mut choice = row(
+            id,
+            "icons/circle-user.svg",
+            agent.name.clone(),
+            None,
+            palette,
+        )
+        .control(Role::RadioButton, SharedString::from(agent.name))
+        .aria_toggled(on.into())
+        .active(|style| style.opacity(look::PRESSED))
+        .on_click(cx.listener(move |root, _, _, cx| {
+            root.shared.prefs.update(cx, |prefs, cx| {
+                prefs.set_quickchat_agent(&chain, number, cx)
+            });
+        }));
+        if on {
+            choice = choice.child(badge("Chosen", palette));
+        }
+        rows.push(choice);
+    }
+    rows
+}
+
 fn managed_networks(
     session: &SessionState,
     founded: Option<u64>,
+    mut quickchat_agent: Vec<Stateful<Div>>,
     palette: Palette,
     cx: &mut Context<Root>,
 ) -> Vec<Stateful<Div>> {
@@ -771,6 +829,9 @@ fn managed_networks(
         }
         rows.push(head);
         rows.extend(verification);
+        if network.current() {
+            rows.append(&mut quickchat_agent);
+        }
         for node in &network.nodes {
             let id = ducktape_host::runtime::intern(&format!("account/node/{}", node.url));
             let mut line = row(

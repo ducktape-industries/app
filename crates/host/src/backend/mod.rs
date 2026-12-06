@@ -22,6 +22,7 @@ pub mod light;
 pub mod live;
 pub mod passkey;
 mod prefs;
+mod quickchat_agent;
 #[cfg(feature = "recovery")]
 pub mod recovery;
 mod session;
@@ -47,6 +48,10 @@ pub use prefs::{
     save_launcher_shortcut, save_layout, save_look, save_motion, save_open_groups,
     save_sidebar_width, save_text_size, save_verification, save_view_bytes, save_web_links,
     seat_views_in, view_bytes,
+};
+pub use quickchat_agent::{
+    AnsweringAgent, ChosenAgent, QuickchatAgents, answering, load_quickchat_agents,
+    save_quickchat_agents,
 };
 pub use session::{
     KeySeat, Opened, Seated, anchor, hold_seat, key_seat, lock_signer, open_key, open_with,

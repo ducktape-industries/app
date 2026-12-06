@@ -1318,7 +1318,110 @@ impl OverlayLayer {
         rows
     }
 
-    fn networks_page(&self, ink: &Ink, cx: &gpui_kit::App) -> Vec<gpui_kit::Div> {
+    fn quickchat_agent_field(&mut self, ink: &Ink, cx: &gpui_kit::App) -> gpui_kit::Div {
+        use gpui_kit::*;
+        let chain = self.session.read(cx).get().chain.clone();
+        let chosen = self.prefs.read(cx).get().quickchat_agents.of(&chain);
+        let account = self.account.read(cx);
+        let answering = (account.get().answering_agents.clone())
+            .filter(|answering| answering.network == account.network())
+            .map(|answering| answering.read);
+        let control = match answering {
+            None => ink::note(
+                "settings/quickchat-agent/reading",
+                "Reading the agents that answer you…",
+                ink.muted,
+            )
+            .into_any_element(),
+            Some(Err(why)) => ink::note(
+                "settings/quickchat-agent/unread",
+                format!("The agents that answer you could not be read: {why}"),
+                ink.danger,
+            )
+            .into_any_element(),
+            Some(Ok(agents)) if agents.is_empty() => ink::note(
+                "settings/quickchat-agent/none",
+                "No agent on this network answers you yet.",
+                ink.muted,
+            )
+            .into_any_element(),
+            Some(Ok(agents)) => self
+                .agent_choices(&chain, agents, chosen, ink, cx)
+                .into_any_element(),
+        };
+        setting_below(
+            "Quickchat agent",
+            "New quickchats on this network open with this agent. Only agents that answer you are listed.",
+            control,
+            ink,
+        )
+    }
+
+    fn agent_choices(
+        &mut self,
+        chain: &str,
+        agents: Vec<ducktape_host::backend::AnsweringAgent>,
+        chosen: Option<u64>,
+        ink: &Ink,
+        cx: &gpui_kit::App,
+    ) -> gpui_kit::Stateful<gpui_kit::Div> {
+        use gpui_kit::*;
+        let id = "settings/quickchat-agent";
+        let ink = *ink;
+        let stop = self.stop(id, cx);
+        let at = (agents.iter())
+            .position(|agent| Some(agent.number) == chosen)
+            .unwrap_or_default();
+        let picks: Rc<Vec<Pick>> = Rc::new(
+            (agents.iter())
+                .map(|agent| {
+                    let (chain, number) = (chain.to_owned(), agent.number);
+                    self.on_prefs(move |prefs, cx| prefs.set_quickchat_agent(&chain, number, cx))
+                })
+                .collect(),
+        );
+        let arrows = picks.clone();
+        let count = agents.len();
+        crate::a11y::roving(
+            div().id(id).control(Role::RadioGroup, "Quickchat agent"),
+            &stop,
+            accesskit::Orientation::Vertical,
+            [at, count],
+            move |to, _, cx| arrows[to](cx),
+        )
+        .flex()
+        .flex_col()
+        .border_1()
+        .border_color(ink.strong)
+        .children(agents.into_iter().enumerate().map(|(nth, agent)| {
+            let on = Some(agent.number) == chosen;
+            let picks = picks.clone();
+            crate::a11y::roving_item(
+                sans(if on { 500 } else { 400 }, 13.)
+                    .id(SharedString::from(format!("{id}/{}", agent.number)))
+                    .control(Role::RadioButton, SharedString::from(agent.name.clone()))
+                    .aria_toggled(on.into())
+                    .h(px(ink::tall(26.)))
+                    .px(px(10.))
+                    .flex()
+                    .items_center()
+                    .cursor_pointer()
+                    .text_color(match on {
+                        true => ink.ink,
+                        false => ink.muted,
+                    })
+                    .when(nth > 0, |cell| cell.border_t_1().border_color(ink.strong))
+                    .when(on, |cell| cell.bg(ink.surface))
+                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                    .on_click(move |_, _, cx| picks[nth](cx))
+                    .child(agent.name),
+                (nth == at).then_some(&stop),
+                ink.ink,
+            )
+        }))
+    }
+
+    fn networks_page(&mut self, ink: &Ink, cx: &gpui_kit::App) -> Vec<gpui_kit::Div> {
         use crate::shell::entities::{Origin, Phase};
         use ducktape_host::session::{NetworkAction, Surface, networks_of};
         use gpui_kit::*;
@@ -1329,6 +1432,7 @@ impl OverlayLayer {
             let sheet = super::super::teardown::sheet(teardown, self.teardown.entity(), &ink);
             return vec![div().child(sheet)];
         }
+        let mut quickchat_agent = Some(self.quickchat_agent_field(&ink, cx));
         let can_end = ducktape_host::contract::os().computer().is_some();
         let (muted, danger) = (ink.muted, ink.danger);
         let session = self.session.read(cx).get();
@@ -1481,6 +1585,7 @@ impl OverlayLayer {
                     .border_color(ink.line)
                     .child(head)
                     .children(verification)
+                    .children(network.current().then(|| quickchat_agent.take()).flatten())
                     .children(nodes)
             })
             .collect();

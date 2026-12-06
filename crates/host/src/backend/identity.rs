@@ -57,6 +57,51 @@ pub async fn foreign(
     }
 }
 
+pub async fn answering_agents(
+    client: &RpcClient,
+    network: &str,
+    reader: u64,
+) -> Result<Vec<super::AnsweringAgent>, String> {
+    let signer = query_signer(network);
+    let mut accounts = Vec::new();
+    let mut after = None;
+    loop {
+        let page = identity::PageRequest { after, limit: None };
+        let asked = identity::Query::List { page };
+        let identity::Reply::Accounts(read) =
+            noded_client::identity::ask(client, network, asked, &*signer).await?
+        else {
+            return Err(format!(
+                "identity on {network} answered List with another reply"
+            ));
+        };
+        accounts.extend(read.items);
+        let Some(next) = read.next else {
+            break;
+        };
+        after = Some(next);
+    }
+    let mut narrowed = Vec::new();
+    let mut after = None;
+    loop {
+        let page = identity::PageRequest { after, limit: None };
+        let asked = identity::Query::Narrowed { page };
+        let identity::Reply::Narrowed(read) =
+            noded_client::identity::ask(client, network, asked, &*signer).await?
+        else {
+            return Err(format!(
+                "identity on {network} answered Narrowed with another reply"
+            ));
+        };
+        narrowed.extend(read.items);
+        let Some(next) = read.next else {
+            break;
+        };
+        after = Some(next);
+    }
+    Ok(super::answering(&accounts, &narrowed, reader))
+}
+
 pub async fn submit_seated(client: &RpcClient, network: &str, op: &Op) -> Result<Vec<u8>, String> {
     let frame = seated_role_frame(client, network, abi::role::IDENTITY, abi::encode(op))
         .await

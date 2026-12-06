@@ -33,6 +33,7 @@ pub struct Prefs {
     pub web_links: WebLinks,
     pub view_bytes: Option<u64>,
     pub spotlight_recent: backend::SpotlightRecent,
+    pub quickchat_agents: backend::QuickchatAgents,
 }
 
 const MIB: u64 = 1 << 20;
@@ -131,6 +132,7 @@ impl Prefs {
             web_links: backend::load_web_links(),
             view_bytes: backend::load_view_bytes(),
             spotlight_recent: backend::load_spotlight_recent(),
+            quickchat_agents: backend::load_quickchat_agents(),
         }
     }
 
@@ -215,6 +217,13 @@ impl Slice<Prefs> {
         self.edit(|prefs| prefs.spotlight_recent = recent, cx);
     }
 
+    pub fn set_quickchat_agent(&mut self, chain: &str, agent: u64, cx: &mut Context<Self>) {
+        let _timed = timed();
+        let agents = self.get().quickchat_agents.chosen(chain, agent);
+        backend::save_quickchat_agents(&agents);
+        self.edit(|prefs| prefs.quickchat_agents = agents, cx);
+    }
+
     pub fn set_launcher_shortcut(&mut self, chord: Option<String>, cx: &mut Context<Self>) {
         let _timed = timed();
         backend::save_launcher_shortcut(chord.as_deref());
@@ -291,6 +300,7 @@ impl Slice<Prefs> {
                 prefs.web_links = loaded.web_links;
                 prefs.view_bytes = loaded.view_bytes;
                 prefs.spotlight_recent = loaded.spotlight_recent;
+                prefs.quickchat_agents = loaded.quickchat_agents;
             },
             cx,
         );
