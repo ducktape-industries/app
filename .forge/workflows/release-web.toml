@@ -13,7 +13,6 @@ channel = "ci"
 [[jobs]]
 id = "build"
 runs-on = ["pods", "trusted"]
-runners = [38]
 image = "rust-1.96.1"
 steps = ["git config --global --add safe.directory '*'", "ops/web/build.sh", "mkdir -p \"$OUT/held\"", "tar -czf \"$OUT/held/web-page.tar.gz\" -C target/web page page.sha256", "python3 ops/contract-gate.py --ours > \"$OUT/contract.txt\""]
 

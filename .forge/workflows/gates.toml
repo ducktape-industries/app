@@ -53,6 +53,7 @@ steps = [
 [[jobs]]
 id = "macos"
 runs-on = ["mac-cargo"]
+runners = [130]
 steps = [
     "cargo check --locked -p ducktape-host -p ducktape-av",
     "cargo check --locked -p ducktape-host --lib --tests",

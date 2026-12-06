@@ -13,6 +13,7 @@ channel = "ci"
 [[jobs]]
 id = "integration"
 runs-on = ["mac-cargo"]
+runners = [130]
 steps = [
     "tools=$(ops/cef-tools-macos.sh \"${CARGO_TARGET_DIR:-target}/cef-tools\") && PATH=\"$(printf '%s\\n' \"$tools\" | tr '\\n' :)$PATH\" cargo test --locked -p ducktape-host --lib backend::live::client -- --ignored",
     "tools=$(ops/cef-tools-macos.sh \"${CARGO_TARGET_DIR:-target}/cef-tools\") && PATH=\"$(printf '%s\\n' \"$tools\" | tr '\\n' :)$PATH\" cargo test --locked -p ducktape-voice-call --lib -- --ignored",

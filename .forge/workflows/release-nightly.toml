@@ -15,7 +15,6 @@ channel = "ci"
 id = "contract"
 runs-on = ["pods"]
 needs = ["linux", "macos-sign"]
-runners = [38]
 image = "rust-1.96.1"
 steps = ["git config --global --add safe.directory '*'", "python3 ops/contract-gate.py \"$NODE\" > \"$OUT/contract.txt\"", "cat \"$OUT/contract.txt\""]
 
@@ -25,7 +24,6 @@ NODE = "https://duckpond.ducktape.industries"
 [[jobs]]
 id = "linux"
 runs-on = ["pods"]
-runners = [38]
 image = "rust-1.96.1"
 steps = ["git config --global --add safe.directory '*'", "ops/release-linux.sh \"$OUT\""]
 
@@ -51,7 +49,6 @@ steps = ["developer-id"]
 [[jobs]]
 id = "setup-wire"
 runs-on = ["pods"]
-runners = [38]
 image = "rust-1.96.1"
 steps = ["git config --global --add safe.directory '*'", "ops/setup-wire-check.sh > \"$OUT/setup-wire.txt\"", "cat \"$OUT/setup-wire.txt\""]
 
