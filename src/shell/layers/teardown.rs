@@ -187,11 +187,6 @@ fn described(step: &TeardownStep) -> (String, String, String) {
             "Delete the device key".to_owned(),
             format!("keychain · {name}"),
         ),
-        TeardownStep::Place(What::Profile(path)) => (
-            format!("profile-{}", shown(path)),
-            "Delete the app's folder for it".to_owned(),
-            shown(path),
-        ),
     }
 }
 
@@ -459,11 +454,7 @@ mod tests {
         cx: &mut TestAppContext,
     ) {
         let keys = What::Keys(PathBuf::from("/remotes/home-net"));
-        let profile = What::Profile(PathBuf::from("/profiles/home-net"));
-        let computer = ducktape_host::contract::testing::computer_for_test(vec![
-            profile.clone(),
-            keys.clone(),
-        ]);
+        let computer = ducktape_host::contract::testing::computer_for_test(vec![keys.clone()]);
         let (app, _, _, mut native) = open_console(Seed::boot(), cx);
         app.windows.update(&mut native, |windows, cx| {
             windows.open_settings(Some(SettingsPage::Networks), cx)
@@ -482,15 +473,11 @@ mod tests {
             "{confirming:?}"
         );
         assert!(
-            named(&confirming, "Delete the app's folder for it"),
-            "{confirming:?}"
-        );
-        assert!(
             computer.removed().is_empty(),
             "something was deleted before the confirm"
         );
         press("End network", &mut native);
-        assert_eq!(computer.removed(), vec![keys, profile]);
+        assert_eq!(computer.removed(), vec![keys]);
         let closed = (app.net.teardown)
             .read_with(&native, |teardown, _| teardown.get().phase == Phase::Closed);
         assert!(closed, "a teardown that ended every place closes its sheet");

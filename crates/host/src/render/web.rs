@@ -52,12 +52,19 @@ pub(super) struct Pages {
     hidden: bool,
     #[cfg(feature = "web")]
     covered: bool,
+    #[cfg(feature = "web")]
+    profile: Option<std::path::PathBuf>,
 }
 
 #[cfg(feature = "web")]
 impl Pages {
     fn out_of_sight(&self) -> bool {
         self.hidden || self.covered
+    }
+
+    fn profile(&self) -> std::path::PathBuf {
+        let unknown = || crate::backend::dirs().cache.join("web").join("unknown");
+        self.profile.clone().unwrap_or_else(unknown)
     }
 }
 
@@ -256,7 +263,8 @@ impl ViewTree {
         let key = key(&self.authored_path, node).expect("a web piece");
         if !self.webs.pages.contains_key(&key) {
             let path = self.authored_path.clone();
-            let piece = open(address, on_state, follows, self.perf_key, path, window, cx);
+            let profile = self.webs.profile();
+            let piece = open(address, on_state, follows, profile, path, window, cx);
             let hidden = self.webs.out_of_sight();
             piece
                 .page
@@ -328,7 +336,7 @@ fn open(
     address: &str,
     on_state: Option<u32>,
     follows: bool,
-    key: Option<crate::perf::Key>,
+    profile: std::path::PathBuf,
     path: AuthoredPath,
     window: &mut Window,
     cx: &mut Context<ViewTree>,
@@ -336,7 +344,7 @@ fn open(
     serve_the_network();
     let held =
         std::cell::RefCell::new((address.to_owned(), crate::runtime::artifact::hold(address)));
-    let page = cx.new(|cx| ducktape_web::Page::new(address, profile(key), window, cx));
+    let page = cx.new(|cx| ducktape_web::Page::new(address, profile, window, cx));
     let route = std::rc::Rc::new(std::cell::Cell::new(on_state));
     let height = std::rc::Rc::new(std::cell::Cell::new(None));
     let answered = std::cell::Cell::new(false);
@@ -537,20 +545,27 @@ fn told(state: &ducktape_web::PageState) -> wire::WebState {
     }
 }
 
-/// A program's own cookies and cache: `<cache>/web/<program>`, the program
-/// of the seat this tree draws for.
+/// A program's own cookies and cache, `<cache>/web/<program>`: the program
+/// of the seat this tree draws for, as its own network names it.
 #[cfg(feature = "web")]
-fn profile(key: Option<crate::perf::Key>) -> std::path::PathBuf {
-    let program = match key {
-        Some(crate::perf::Key::View { program, .. }) => program,
-        _ => "unknown",
-    };
-    profile_of(program)
+impl ViewTree {
+    pub fn with_web_profile(mut self, network: &crate::runtime::Network, program: &str) -> Self {
+        self.webs.profile = Some(profile_of(network, program));
+        self
+    }
 }
 
 #[cfg(feature = "web")]
-fn profile_of(program: &str) -> std::path::PathBuf {
-    crate::runtime::carried(&crate::backend::dirs().cache.join("web"), program)
+fn profile_of(network: &crate::runtime::Network, program: &str) -> std::path::PathBuf {
+    let root = crate::backend::dirs().cache.join("web");
+    crate::runtime::carried(network, &root, program)
+}
+
+#[cfg(not(feature = "web"))]
+impl ViewTree {
+    pub fn with_web_profile(self, _: &crate::runtime::Network, _: &str) -> Self {
+        self
+    }
 }
 
 #[cfg(test)]

@@ -112,6 +112,10 @@ pub enum SessionEvent {
     Toast(String),
     /// A node answered: the console comes forward.
     Connected,
+    /// The node at `origin` answered for `chain`, another chain than this
+    /// session's network is bound to: nothing moved here, and the shell
+    /// takes it to that chain's network.
+    OtherChain { origin: String, chain: String },
 }
 
 /// Where a status comes from: the node's `/v1/status`, or a test's answer.
@@ -130,7 +134,6 @@ pub struct Session {
     chain: Entity<Chain>,
     account: Entity<Account>,
     screen: Entity<Slice<Screen>>,
-    center: notify::CenterHandle,
     network: std::sync::Arc<crate::runtime::Network>,
     roster: Roster,
     source: Option<StatusSource>,
@@ -145,7 +148,6 @@ pub struct Session {
     watch: fn(&backend::RpcClient, &str) -> crate::runtime::Writes,
     confirming: bool,
     hands_runtime: bool,
-    hands_notifiers: bool,
     join_choice: Option<(String, bool)>,
     attempt_choice: Option<bool>,
 }
@@ -161,7 +163,6 @@ impl Session {
         chain: Entity<Chain>,
         account: Entity<Account>,
         screen: Entity<Slice<Screen>>,
-        center: notify::CenterHandle,
         network: std::sync::Arc<crate::runtime::Network>,
         roster: Roster,
     ) -> Self {
@@ -170,7 +171,6 @@ impl Session {
             chain,
             account,
             screen,
-            center,
             network,
             roster,
             source: None,
@@ -185,7 +185,6 @@ impl Session {
             watch: crate::runtime::writes,
             confirming: false,
             hands_runtime: true,
-            hands_notifiers: true,
             join_choice: None,
             attempt_choice: None,
         }
@@ -206,13 +205,9 @@ impl Session {
         self.hands_runtime = false;
     }
 
-    pub fn hand_notifiers(&mut self, on: bool) {
-        let taken = on && !self.hands_notifiers && self.hands_runtime;
-        self.hands_notifiers = on;
-        if taken {
-            crate::runtime::take_up(&self.center, &self.state.chain);
-            self.network.hand_notifiers();
-        }
+    /// The network this session connects, bound to one chain.
+    pub fn network(&self) -> &std::sync::Arc<crate::runtime::Network> {
+        &self.network
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -228,10 +223,12 @@ impl Session {
         cx: &mut Context<Self>,
     ) {
         if self.hands_runtime {
-            if self.hands_notifiers {
-                crate::runtime::take_up(&self.center, chain);
+            if let Err(other) = self.network.connected(client, network, chain) {
+                let origin = client.endpoint().to_owned();
+                let chain = other.reached;
+                cx.emit(SessionEvent::OtherChain { origin, chain });
+                return;
             }
-            self.network.connected(client, network, chain);
             self.client = Some(client.clone());
             self.armed = None;
             self.heard.clear();
@@ -705,6 +702,11 @@ impl Session {
         };
         let other_chain = keyring.other_chain;
         let chain = crate::runtime::chain_of(&status);
+        let elsewhere = self.network.chain().is_some_and(|bound| bound != chain);
+        if elsewhere {
+            cx.emit(SessionEvent::OtherChain { origin, chain });
+            return;
+        }
         let network = status.network.clone();
         let client = backend::rpc_client(origin.clone());
         if !self.prepare_verification(&chain, client.endpoint(), cx) {
@@ -1064,19 +1066,12 @@ impl Session {
         });
         self.screen
             .update(cx, |screen, cx| screen.set(Screen::Connect, cx));
-        let notifies = self.hands_runtime && self.hands_notifiers;
-        if notifies {
-            crate::runtime::take_up(&self.center, "");
-        }
         self.left_network(cx);
     }
 
     fn left_network(&mut self, cx: &mut Context<Self>) {
         if self.hands_runtime {
             self.network.disconnected();
-            if self.hands_notifiers {
-                crate::runtime::notifier::disconnected();
-            }
         }
         self.heard.clear();
         self.client = None;
@@ -1133,7 +1128,6 @@ impl Session {
         chain: String,
         cx: &mut Context<Self>,
     ) {
-        crate::runtime::take_up(&self.center, &chain);
         let verified = backend::load_verification(&chain, &origin);
         self.edit(
             |state| {

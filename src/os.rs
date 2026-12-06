@@ -70,7 +70,7 @@ impl DesktopOs {
         // (never the state directory, `~/Library/Logs` on macOS, where
         // support bundles collect)
         let runtime = match std::env::var_os("XDG_RUNTIME_DIR").filter(|dir| !dir.is_empty()) {
-            Some(dir) => crate::backend::under_profile(PathBuf::from(dir).join("ducktape")),
+            Some(dir) => PathBuf::from(dir).join("ducktape"),
             None => cache.join("runtime"),
         };
         // the door file's token is written there plainly: the directory is
@@ -121,11 +121,6 @@ pub(crate) fn post_host(notice: &Notice) -> bool {
 /// OS call, as [`post_host`] does.
 pub(crate) fn withdraw_host() {
     platform::withdraw_host()
-}
-
-pub(crate) fn yield_activation_to_copies() {
-    #[cfg(target_os = "macos")]
-    macos::yield_activation_to_copies();
 }
 
 /// A key of this process's own, never kept: what signs a query while no

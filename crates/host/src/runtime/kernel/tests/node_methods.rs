@@ -17,7 +17,7 @@ pub(super) fn node_server(
     let node = node::Node {
         client: RpcClient::new(format!("http://{}", listener.local_addr().unwrap())),
         network: "test-network".into(),
-        on: Default::default(),
+        on: crate::runtime::roster::On::none(),
     };
     node.client
         .heard_capabilities(noded_client::capabilities::Capabilities::named(vec![
@@ -101,7 +101,7 @@ async fn read_at_the_layer_its_node_names(named: (&'static str, Vec<u8>)) -> Vec
     let node = node::Node {
         client: RpcClient::new(format!("http://{}", listener.local_addr().unwrap())),
         network: "test-network".into(),
-        on: Default::default(),
+        on: crate::runtime::roster::On::none(),
     };
     node.client.heard(noded_client::wire::Tip {
         height: 1,
@@ -785,7 +785,7 @@ async fn blob_manifest_keeps_only_code_the_network_runs() {
     }
     assert_eq!(held.accepted.load(SeqCst), 2, "each ask read the node");
 
-    let network = crate::runtime::roster::Network::new(true);
+    let network = crate::runtime::roster::Network::new();
     network.roster.lock().push(crate::backend::views::Program {
         name: "listed".into(),
         code: id,

@@ -129,7 +129,6 @@ pub(in crate::runtime) fn quit() -> impl Future<Output = ()> {
 fn close(networks: &[Arc<crate::runtime::Network>]) -> impl Future<Output = ()> + use<> {
     let held: Vec<_> = networks
         .iter()
-        .filter(|network| !network.followed)
         .filter_map(|network| network.connection.lock().expect("views rpc").live.take())
         .collect();
     let closed = rt::task::spawn(async move {
@@ -703,7 +702,7 @@ impl HostLive {
     pub(crate) fn on(session: Arc<dyn Session>, chain: &str, program: &'static str) -> Self {
         Self {
             program,
-            on: Default::default(),
+            on: super::super::roster::On::none(),
             fixed: Some((session, chain.to_owned())),
         }
     }

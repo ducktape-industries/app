@@ -53,13 +53,15 @@ impl Render for Root {
 }
 
 fn open(
+    network: &std::sync::Arc<crate::runtime::Network>,
     cx: &mut TestAppContext,
     program: &'static str,
 ) -> (Entity<Seat>, DrawnLog, Arc<Mutex<Mounted>>, Opened) {
-    open_in(cx, program, Some(WINDOW))
+    open_in(network, cx, program, Some(WINDOW))
 }
 
 fn open_in(
+    network: &std::sync::Arc<crate::runtime::Network>,
     cx: &mut TestAppContext,
     program: &'static str,
     body: Option<(f32, f32)>,
@@ -68,9 +70,9 @@ fn open_in(
     let drawn: DrawnLog = Default::default();
     let log = drawn.clone();
     let window = cx.open_window(size(px(WINDOW.0), px(WINDOW.1)), |window, cx| {
-        let seat = cx.new(|cx| Seat::new(program, instance(), cx));
+        let seat = cx.new(|cx| Seat::on(network.clone(), program, instance(), cx));
         let key = seat.read(cx);
-        let mounted = registry().lock().unwrap()[&(key.program(), key.instance())].clone();
+        let mounted = network.seats.lock().unwrap()[&(key.program(), key.instance())].clone();
         seat.update(cx, |seat, cx| {
             seat.place(window.window_handle(), body, true, cx)
         });
@@ -124,9 +126,14 @@ fn facts(events: &[wire::Event]) -> Facts {
     facts
 }
 
-fn frames_in_order(program: &'static str, min_width: u32, frames: &[wire::Frame]) {
+fn frames_in_order(
+    network: &std::sync::Arc<crate::runtime::Network>,
+    program: &'static str,
+    min_width: u32,
+    frames: &[wire::Frame],
+) {
     let code = crate::runtime::view::prepared_for_test(frames_wat(frames));
-    crate::runtime::seat_code_for_test(program, min_width, code);
+    crate::runtime::seat_code_for_test(network, program, min_width, code);
 }
 
 fn full(root: wire::Node) -> wire::Frame {
@@ -147,9 +154,10 @@ fn boxed(key: &str) -> wire::Node {
 
 #[gpui_kit::test]
 fn a_views_first_tick_carries_the_hosts_facts(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     const PROGRAM: &str = "first-frame-facts-test";
-    frames_in_order(PROGRAM, 320, &[full(boxed("card"))]);
-    let (seat, drawn, mounted, opened) = open(cx, PROGRAM);
+    frames_in_order(&network, PROGRAM, 320, &[full(boxed("card"))]);
+    let (seat, drawn, mounted, opened) = open(&network, cx, PROGRAM);
     let Opened { mut native, handle } = opened;
     native.run_until_parked();
     assert_eq!(*drawn.borrow(), vec![(1, 1)]);
@@ -180,10 +188,11 @@ fn a_views_first_tick_carries_the_hosts_facts(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn under_touch_a_view_is_laid_out_at_its_body_under_its_minimum(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     const PROGRAM: &str = "first-frame-touch-minimum-test";
     crate::contract::testing::touch_first_for_test(true);
-    frames_in_order(PROGRAM, 640, &[full(boxed("card"))]);
-    let (_seat, _drawn, mounted, opened) = open(cx, PROGRAM);
+    frames_in_order(&network, PROGRAM, 640, &[full(boxed("card"))]);
+    let (_seat, _drawn, mounted, opened) = open(&network, cx, PROGRAM);
     opened.native.run_until_parked();
     crate::contract::testing::touch_first_for_test(false);
     let (_, viewport, _, touch) = facts(&ticked_with(&mounted)[0]);
@@ -193,9 +202,10 @@ fn under_touch_a_view_is_laid_out_at_its_body_under_its_minimum(cx: &mut TestApp
 
 #[gpui_kit::test]
 fn a_view_is_not_ticked_before_its_pane_has_a_body(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     const PROGRAM: &str = "first-frame-no-body-test";
-    frames_in_order(PROGRAM, 320, &[full(boxed("card"))]);
-    let (seat, drawn, mounted, opened) = open_in(cx, PROGRAM, None);
+    frames_in_order(&network, PROGRAM, 320, &[full(boxed("card"))]);
+    let (seat, drawn, mounted, opened) = open_in(&network, cx, PROGRAM, None);
     let Opened { mut native, handle } = opened;
     native.run_until_parked();
     assert_eq!(
@@ -217,9 +227,10 @@ fn a_view_is_not_ticked_before_its_pane_has_a_body(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_views_viewport_is_never_narrower_than_its_minimum(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     const PROGRAM: &str = "first-frame-min-width-test";
-    frames_in_order(PROGRAM, 640, &[full(boxed("card"))]);
-    let (_seat, _drawn, mounted, opened) = open(cx, PROGRAM);
+    frames_in_order(&network, PROGRAM, 640, &[full(boxed("card"))]);
+    let (_seat, _drawn, mounted, opened) = open(&network, cx, PROGRAM);
     opened.native.run_until_parked();
     let ticks = ticked_with(&mounted);
     assert_eq!(facts(&ticks[0]).1, Some((640., WINDOW.1)), "{:?}", ticks[0]);
@@ -227,10 +238,11 @@ fn a_views_viewport_is_never_narrower_than_its_minimum(cx: &mut TestAppContext) 
 
 #[gpui_kit::test]
 fn a_swaps_first_tree_is_drawn_themed_laid_out_and_in_local_time(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     const PROGRAM: &str = "first-frame-swap-test";
     let _on = crate::perf::on_for_test();
-    frames_in_order(PROGRAM, 320, &[full(boxed("card"))]);
-    let (_seat, drawn, mounted, opened) = open(cx, PROGRAM);
+    frames_in_order(&network, PROGRAM, 320, &[full(boxed("card"))]);
+    let (_seat, drawn, mounted, opened) = open(&network, cx, PROGRAM);
     let native = opened.native;
     native.run_until_parked();
     assert_eq!(*drawn.borrow(), vec![(1, 1)], "the old view is up");
@@ -248,7 +260,7 @@ fn a_swaps_first_tree_is_drawn_themed_laid_out_and_in_local_time(cx: &mut TestAp
         program: PROGRAM,
         seat: mounted.clone(),
         generation,
-        asked_of: connection().lock().unwrap().clone(),
+        asked_of: network.connection.lock().unwrap().clone(),
         code: Some((::abi::BlobId::Sha256([7; 32]), false)),
     };
     load.land(|load, _| {
@@ -350,6 +362,7 @@ pub(super) fn frames_wat(frames: &[wire::Frame]) -> String {
 
 #[gpui_kit::test]
 fn back_goes_to_the_roots_on_back_and_otherwise_leaves(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     const PROGRAM: &str = "first-frame-back-test";
     let paged = wire::Node::Container(view_wire::ContainerNode {
         id: Some(wire::ElementIdWire::Name("pages".into())),
@@ -360,8 +373,8 @@ fn back_goes_to_the_roots_on_back_and_otherwise_leaves(cx: &mut TestAppContext) 
         })),
         children: Vec::new(),
     });
-    frames_in_order(PROGRAM, 320, &[full(paged), full(boxed("root"))]);
-    let (seat, _drawn, mounted, opened) = open(cx, PROGRAM);
+    frames_in_order(&network, PROGRAM, 320, &[full(paged), full(boxed("root"))]);
+    let (seat, _drawn, mounted, opened) = open(&network, cx, PROGRAM);
     let Opened { mut native, .. } = opened;
     native.run_until_parked();
     let back = seat.update(&mut native, |seat, cx| seat.back(cx));

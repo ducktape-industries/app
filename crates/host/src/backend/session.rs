@@ -256,7 +256,9 @@ pub fn unseat(network: &str, holder: u64) -> bool {
     let Some(seat) = seats.get_mut(network) else {
         return false;
     };
-    seat.holders.remove(&holder);
+    if !seat.holders.remove(&holder) {
+        return false;
+    }
     let held_by_another = !seat.holders.is_empty();
     if held_by_another {
         return false;
@@ -423,6 +425,17 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_session_that_never_held_a_seat_leaves_it_seated() {
+        let _serial = seat_serial();
+        seat_key("kept", Arc::new(ed25519::PrivateKey::from_seed(9))).await;
+        assert!(
+            !unseat("kept", 3),
+            "a session that never held the seat let it go"
+        );
+        assert!(seated("kept"));
+    }
+
+    #[tokio::test]
     async fn a_seat_two_sessions_hold_stays_until_the_last_one_leaves() {
         let _serial = seat_serial();
         seat_key("shared", Arc::new(ed25519::PrivateKey::from_seed(8))).await;
@@ -495,6 +508,7 @@ mod tests {
         let queries = |network| noded_client::Signer::public_key(&*query_signer(network)).to_vec();
         assert_eq!((queries("b"), queries("c")), (public(6), reader));
         assert!(seated_sign(&public(5), b"ns", b"message").await.is_ok());
+        hold_seat("a", 1);
         assert!(unseat("a", 1));
         assert!(!seated("a") && seated("b"), "leaving a keeps b's key");
         assert!(seated_sign(&public(5), b"ns", b"message").await.is_err());

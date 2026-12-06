@@ -21,41 +21,51 @@ pub(in crate::shell) const POPOUT_MIN: f32 = 480.;
 
 /// The narrowest a pop-out holding `program`'s view goes: the view's own
 /// minimum once it is drawn, never under [`POPOUT_MIN`].
-pub(in crate::shell) fn popout_min(program: &str, instance: Option<u64>) -> f32 {
-    crate::runtime::min_width(program, instance)
+pub(in crate::shell) fn popout_min(network: &crate::runtime::Network, program: &str) -> f32 {
+    network
+        .min_width(program)
         .map_or(POPOUT_MIN, |min_width| min_width.max(POPOUT_MIN))
 }
 
 pub(in crate::shell) fn popout_extent(
+    network: &crate::runtime::Network,
     program: Option<&str>,
-    instance: Option<u64>,
 ) -> Size<Pixels> {
     let Some(program) = program else {
         return size(px(WINDOW_SIZE.0), px(WINDOW_SIZE.1));
     };
-    let width = crate::runtime::width(program, instance).unwrap_or(WINDOW_SIZE.0);
-    let height = crate::runtime::height(program, instance)
+    let width = network.width(program).unwrap_or(WINDOW_SIZE.0);
+    let height = network
+        .height(program)
         .map_or(WINDOW_SIZE.1, |height| height + layout::TITLE);
     size(
-        px(width.max(popout_min(program, instance))),
+        px(width.max(popout_min(network, program))),
         px(height.max(POPOUT_MIN)),
     )
 }
 
-pub(in crate::shell) fn popout_size(program: &str, instance: u64) -> Size<Pixels> {
-    size(px(popout_min(program, Some(instance))), px(POPOUT_MIN))
+pub(in crate::shell) fn popout_size(
+    network: &crate::runtime::Network,
+    program: &str,
+) -> Size<Pixels> {
+    size(px(popout_min(network, program)), px(POPOUT_MIN))
 }
 
 pub(in crate::shell) const SPOTLIGHT_SIZE: (f32, f32) = (624., 514.);
 
-pub(in crate::shell) fn min_size(kind: super::WindowKind) -> Size<Pixels> {
+pub(in crate::shell) fn min_size(
+    network: &crate::runtime::Network,
+    kind: super::WindowKind,
+) -> Size<Pixels> {
     match kind {
         super::WindowKind::Console => size(px(720.), px(480.)),
         super::WindowKind::Dialog(overlay) => {
             let (wide, tall) = super::layers::dialog_size(overlay);
             size(px(wide), px(tall))
         }
-        super::WindowKind::View { program } => size(px(popout_min(program, None)), px(POPOUT_MIN)),
+        super::WindowKind::View { program } => {
+            size(px(popout_min(network, program)), px(POPOUT_MIN))
+        }
     }
 }
 
@@ -918,7 +928,7 @@ mod tests {
             Some(seat),
             Some(display),
             POPOUT_MIN,
-            popout_extent(None, None),
+            popout_extent(&crate::runtime::Network::new(), None),
         );
         assert_eq!(at, frame(300., 100. + bar.top + 50., 900., 600.));
         assert!(
@@ -933,7 +943,7 @@ mod tests {
             Some(seat),
             Some(display),
             POPOUT_MIN,
-            popout_extent(None, None),
+            popout_extent(&crate::runtime::Network::new(), None),
         );
         assert_eq!(at, frame(200. + side.left + 100., 150., 900., 600.));
         // no narrower than its view: a 500 px frame of a view laid out from 680
@@ -944,22 +954,23 @@ mod tests {
             Some(narrow),
             Some(display),
             680.,
-            popout_extent(None, None),
+            popout_extent(&crate::runtime::Network::new(), None),
         );
         assert_eq!(at.size.width, px(680.));
     }
 
     #[test]
     fn a_popout_is_never_narrower_than_its_view_nor_480() {
+        let network = crate::runtime::Network::new();
         assert_eq!(
-            popout_min("popout-unseated-view", None),
+            popout_min(&network, "popout-unseated-view"),
             POPOUT_MIN,
             "not drawn yet"
         );
-        crate::runtime::seat_for_test("popout-wide-view", 640);
-        assert_eq!(popout_min("popout-wide-view", None), 640.);
-        crate::runtime::seat_for_test("popout-narrow-view", 320);
-        assert_eq!(popout_min("popout-narrow-view", None), POPOUT_MIN);
+        crate::runtime::seat_for_test(&network, "popout-wide-view", 640);
+        assert_eq!(popout_min(&network, "popout-wide-view"), 640.);
+        crate::runtime::seat_for_test(&network, "popout-narrow-view", 320);
+        assert_eq!(popout_min(&network, "popout-narrow-view"), POPOUT_MIN);
     }
 
     /// A pop-out steps 32 px off its source window, unless that would
@@ -974,7 +985,12 @@ mod tests {
             (frame(0., 0., 1024., 700.), small, (0., 0.)),
         ] {
             assert_eq!(
-                cascade(source, Some(on), popout_extent(None, None)).origin,
+                cascade(
+                    source,
+                    Some(on),
+                    popout_extent(&crate::runtime::Network::new(), None)
+                )
+                .origin,
                 point(px(at.0), px(at.1)),
                 "{source:?} on {on:?}"
             );
@@ -984,13 +1000,14 @@ mod tests {
     #[test]
     fn a_popout_opens_at_its_views_size_clipped_to_the_display() {
         let share = size(px(WINDOW_SIZE.0), px(WINDOW_SIZE.1));
-        assert_eq!(popout_extent(None, None), share);
-        assert_eq!(popout_extent(Some("popout-unsized-view"), None), share);
-        crate::runtime::seat_sized_for_test("popout-phone-view", Some(420), Some(780));
-        let phone = popout_extent(Some("popout-phone-view"), None);
+        let network = crate::runtime::Network::new();
+        assert_eq!(popout_extent(&network, None), share);
+        assert_eq!(popout_extent(&network, Some("popout-unsized-view")), share);
+        crate::runtime::seat_sized_for_test(&network, "popout-phone-view", Some(420), Some(780));
+        let phone = popout_extent(&network, Some("popout-phone-view"));
         assert_eq!(phone, size(px(POPOUT_MIN), px(780. + layout::TITLE)));
-        crate::runtime::seat_sized_for_test("popout-tall-view", None, Some(900));
-        let tall = popout_extent(Some("popout-tall-view"), None);
+        crate::runtime::seat_sized_for_test(&network, "popout-tall-view", None, Some(900));
+        let tall = popout_extent(&network, Some("popout-tall-view"));
         assert_eq!(tall, size(px(WINDOW_SIZE.0), px(900. + layout::TITLE)));
         let small = frame(0., 0., 1024., 700.);
         let at = cascade(small, Some(small), phone);

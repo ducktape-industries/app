@@ -1,5 +1,6 @@
 //! The arrangement kept across launches: the windows an app had as it quit, or restarted to update,
 //! are the ones the next launch on that network opens, each at its bounds with its panes and routes.
+//! A network stays open across a quit and closes with its last window; an old copy keeps its own.
 use super::arrangement::{Arrangement, Open, on_a_display};
 use super::tests::{desk_of, entities};
 use super::{Entities, Screen, SessionState, Windows};
@@ -100,9 +101,7 @@ fn routed(app: &Entities, key: WindowKey, cx: &TestAppContext) -> Vec<Option<Str
     desk_of(app, key, cx).read_with(cx, |desk, _| {
         let panes = desk.get().panes.iter();
         panes
-            .map(|pane| {
-                crate::runtime::take_route(crate::runtime::in_hand(), pane.program, pane.instance)
-            })
+            .map(|pane| crate::runtime::take_route(&app.net.network, pane.program, pane.instance))
             .collect()
     })
 }
@@ -358,4 +357,168 @@ fn full_size_and_a_float_read_back_as_they_were_kept() {
     assert!(on_a_display(frame, &[display]));
     assert!(!on_a_display(at(4000., 0., 800., 600.), &[display]));
     assert!(on_a_display(frame, &[]), "no display known: kept as it was");
+}
+
+const OPEN: &str = "open-flag#0c0c0c0c";
+
+fn kept_open(app: &Entities, chain: &str, cx: &TestAppContext) -> Option<bool> {
+    app.windows
+        .read_with(cx, |windows, _| windows.kept_open(chain))
+}
+
+fn seeded(app: &Entities, key: WindowKey, cx: &mut TestAppContext) {
+    desk_of(app, key, cx).update(cx, |desk, cx| {
+        desk.resize(DESK, cx);
+        desk.seed("chat", cx);
+    });
+    place(app, key, at(0., 0., 1200., 780.).size, cx);
+}
+
+#[gpui_kit::test]
+fn a_quit_keeps_a_network_open_and_closing_its_last_window_closes_it(
+    cx_a: &mut TestAppContext,
+    cx_b: &mut TestAppContext,
+) {
+    let (before, console) = launched(OPEN, cx_a);
+    seeded(&before, console, cx_a);
+    before.windows.update(cx_a, |windows, cx| windows.quit(cx));
+    close(&before, console, cx_a);
+    assert_eq!(
+        kept_open(&before, OPEN, cx_a),
+        Some(true),
+        "a quit closed the network"
+    );
+
+    let (after, console) = launched(OPEN, cx_b);
+    seeded(&after, console, cx_b);
+    close(&after, console, cx_b);
+    assert_eq!(
+        kept_open(&after, OPEN, cx_b),
+        Some(false),
+        "its last window closed and it stayed open"
+    );
+}
+
+#[gpui_kit::test]
+fn a_network_an_old_copy_holds_is_handed_to_it_and_one_freed_opens_here(cx: &mut TestAppContext) {
+    use crate::migrate::{Moved, Open};
+    use crate::runtime::notify::Opened;
+    cx.executor().allow_parking();
+    let (app, _) = launched(HOME, cx);
+    let chain = ducklink::ChainId::of("moved", &[0; 32])
+        .unwrap()
+        .to_string();
+    let profile = crate::profile::of_chain(&chain).unwrap();
+    app.windows.update(cx, |windows, cx| {
+        let held = Moved::Held {
+            profile: profile.clone(),
+            socket: None,
+        };
+        windows.moved(held, cx)
+    });
+    let link = ducklink::mint(&chain, "chat", &[]).unwrap();
+    let banner = super::windows::Posted::Banner(
+        Opened::Link {
+            chain: Some(chain.clone()),
+            link,
+        },
+        None,
+    );
+    app.windows
+        .update(cx, |windows, cx| windows.posted(banner, cx));
+    cx.run_until_parked();
+    let toast = app.toast.read_with(cx, |toast, _| toast.get().clone());
+    assert!(toast.contains("held by an old window"), "{toast:?}");
+
+    let open = Open {
+        chain: chain.clone(),
+        node: Some("http://127.0.0.1:9".into()),
+        windows: None,
+    };
+    app.windows.update(cx, |windows, cx| {
+        let freed = Moved::Freed {
+            profile,
+            open: Some(open),
+        };
+        windows.moved(freed, cx)
+    });
+    assert_eq!(
+        kept_open(&app, &chain, cx),
+        Some(true),
+        "the network freed does not open again"
+    );
+}
+
+const NODE: &str = "http://127.0.0.1:9";
+
+fn unconnected(cx: &mut TestAppContext) -> Entities {
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        let app = entities(cx);
+        Windows::forget_closed(&app.windows, cx);
+        app
+    })
+}
+
+#[gpui_kit::test]
+fn a_launch_connects_home_before_any_recent_network(cx: &mut TestAppContext) {
+    use crate::migrate::{Moved, Open};
+    let app = unconnected(cx);
+    app.windows.update(cx, |windows, cx| {
+        let open = Open {
+            chain: HOME.into(),
+            node: Some(NODE.into()),
+            windows: None,
+        };
+        windows.take_move(Moved::Open(open), cx);
+        assert_eq!(
+            windows.recent_held(),
+            0,
+            "a move taken before the launch connected"
+        );
+        windows.started(Some(NODE.into()), crate::profile::Launch::default(), cx);
+        assert_eq!(
+            windows.recent_held(),
+            0,
+            "the network home connects got a second Net"
+        );
+    });
+    let reaching = app
+        .session
+        .read_with(cx, |session, _| session.get().reaching.clone());
+    assert_eq!(reaching, NODE);
+}
+
+#[gpui_kit::test]
+fn a_launch_leaves_the_network_an_old_copy_holds_to_it(cx: &mut TestAppContext) {
+    use crate::migrate::{Moved, Open};
+    let app = unconnected(cx);
+    let chain = ducklink::ChainId::of("moved", &[0; 32])
+        .unwrap()
+        .to_string();
+    let profile = crate::profile::of_chain(&chain).unwrap();
+    app.windows.update(cx, |windows, cx| {
+        let held = Moved::Held {
+            profile,
+            socket: None,
+        };
+        windows.take_move(held, cx);
+        let open = Open {
+            chain: chain.clone(),
+            node: Some(NODE.into()),
+            windows: None,
+        };
+        windows.take_move(Moved::Open(open), cx);
+        windows.started(Some(NODE.into()), crate::profile::Launch::default(), cx);
+        assert_eq!(
+            windows.recent_held(),
+            0,
+            "a Recent Net was made for the copy's network"
+        );
+    });
+    let connecting = app
+        .session
+        .read_with(cx, |session, _| session.get().connecting);
+    assert!(!connecting, "home connected the copy's network");
 }

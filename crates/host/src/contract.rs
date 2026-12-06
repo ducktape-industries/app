@@ -1032,14 +1032,9 @@ pub mod testing {
             Box::pin(std::future::ready(Ok(None)))
         }
 
-        fn profile(&self) -> Option<String> {
-            None
-        }
-
         fn places(
             &self,
             _: &ducktape_teardown::Chain,
-            _: Option<&str>,
         ) -> rt::Fut<'static, Result<Vec<ducktape_teardown::Place>, String>> {
             let places = self
                 .places

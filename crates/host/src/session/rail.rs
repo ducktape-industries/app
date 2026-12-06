@@ -394,7 +394,7 @@ mod tests {
         let session = cx.update(crate::session::tests::session);
         let rail = cx.new(|cx| {
             Rail::new(
-                crate::runtime::in_hand().clone(),
+                crate::runtime::Network::new(),
                 Roster::listing(&[PROGRAM]),
                 changes,
                 &session,
@@ -422,27 +422,20 @@ mod tests {
     ) {
         const PROGRAM: &str = "rail-drain-view";
         let roster = Roster::listing(&[PROGRAM]);
+        let network = crate::runtime::Network::new();
         let (send, changes) = futures::channel::mpsc::unbounded();
         let session = cx.update(crate::session::tests::session);
-        let rail = cx.new(|cx| {
-            Rail::new(
-                crate::runtime::in_hand().clone(),
-                roster.clone(),
-                changes,
-                &session,
-                cx,
-            )
-        });
+        let rail = cx.new(|cx| Rail::new(network.clone(), roster.clone(), changes, &session, cx));
         let (seen, _observing) = crate::session::tests::notifies(&rail, cx);
         let note = |cx: &mut TestAppContext| rail.read_with(cx, |rail, _| rail.rows()[0].note);
         assert_eq!(note(cx), Some("Loading"));
 
-        crate::runtime::seat_for_test(PROGRAM, 400);
+        crate::runtime::seat_for_test(&network, PROGRAM, 400);
         send.unbounded_send(()).unwrap();
         cx.run_until_parked();
         assert_eq!(seen.get(), 1, "the rail moved and said nothing");
         assert_eq!(note(cx), None, "the rail still says the view loads");
-        assert!(rail.read_with(cx, |rail, _| rail.rows() == roster.rail()));
+        assert!(rail.read_with(cx, |rail, _| rail.rows() == network.rail(&roster)));
 
         send.unbounded_send(()).unwrap();
         send.unbounded_send(()).unwrap();

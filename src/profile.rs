@@ -1,6 +1,6 @@
-//! One running copy per profile, the config directory every file of the person's lives under:
-//! the copy holding `<config>/lock`. A later launch hands its arguments to it over a socket named
-//! for the profile in a short private directory; a watch there is held open until the copy quits.
+//! The one running app: the copy holding `<config>/lock`. A later launch hands its arguments
+//! to it over a socket named for the config folder in a short private directory, and a copy an
+//! earlier release opened separately is reached the same way under its profile.
 
 use std::fs::{File, TryLockError};
 use std::io::{Read as _, Write as _};
@@ -8,7 +8,7 @@ use std::net::Shutdown;
 use std::os::fd::FromRawFd as _;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Mutex, PoisonError};
 
 use tracing::{info, warn};
 
@@ -16,17 +16,12 @@ const TARGET: &str = "ducktape::app";
 const LOCK: &str = "lock";
 const TAKEN: &[u8] = b"taken";
 const TAKEN_WHOLE: &[u8] = b"taken whole";
-const WATCH: &str = "watch";
-const WATCHING: &[u8] = b"watching";
 pub(crate) const READY: &[u8] = b"ready";
 pub(crate) const READY_FD: &str = "DUCKTAPE_READY_FD";
 pub(crate) const PROFILE_FLAG: &str = "--profile";
-pub(crate) const NODE_FLAG: &str = "--node";
 
 static HELD: Mutex<Vec<File>> = Mutex::new(Vec::new());
 static READY_PIPE: Mutex<Option<File>> = Mutex::new(None);
-
-type Watchers = Arc<Mutex<Vec<UnixStream>>>;
 
 pub(crate) enum Claim {
     Held(Profile),
@@ -35,7 +30,7 @@ pub(crate) enum Claim {
 }
 
 pub(crate) enum Start {
-    Now(Option<Profile>, Launch),
+    Now(Profile, Launch),
     WhenFree(Busy, Launch),
 }
 
@@ -65,40 +60,11 @@ impl Busy {
 pub(crate) struct Profile {
     lock: File,
     listener: Result<UnixListener, String>,
-    watchers: Watchers,
-}
-
-/// What a launch's own flags chose: the profile it runs under and the node it starts on.
-#[derive(Debug, Default, PartialEq, Eq)]
-pub(crate) struct Chosen {
-    pub(crate) profile: Option<String>,
-    pub(crate) node: Option<String>,
-}
-
-/// A copy of a profile as a watch finds it.
-pub(crate) enum Watch {
-    /// Nothing listens on its socket.
-    Absent,
-    /// It answered the watch and holds this connection until it quits.
-    Watching(UnixStream),
-    /// It closed the watch without a word: a release that can't be watched.
-    Unwatchable,
 }
 
 pub(crate) use crate::shell::Launch;
 
 pub(crate) const ACTIVATION: [&str; 2] = ["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"];
-
-pub(crate) fn chosen() -> Chosen {
-    split(own_args()).0
-}
-
-pub(crate) fn named_flags(profile: Option<&str>) -> Vec<String> {
-    profile
-        .into_iter()
-        .flat_map(|name| [PROFILE_FLAG.to_owned(), name.to_owned()])
-        .collect()
-}
 
 fn own_args() -> Vec<String> {
     std::env::args_os()
@@ -107,23 +73,21 @@ fn own_args() -> Vec<String> {
         .collect()
 }
 
-fn split(args: Vec<String>) -> (Chosen, Vec<String>) {
-    let mut chosen = Chosen::default();
+fn launch_args(args: Vec<String>) -> Vec<String> {
     let mut rest = Vec::new();
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            PROFILE_FLAG => chosen.profile = args.next(),
-            NODE_FLAG => chosen.node = args.next(),
+            PROFILE_FLAG => _ = args.next(),
             _ => rest.push(arg),
         }
     }
-    (chosen, rest)
+    rest
 }
 
 pub(crate) fn launch() -> Launch {
     Launch {
-        args: split(own_args()).1,
+        args: launch_args(own_args()),
         activation: ACTIVATION
             .into_iter()
             .find_map(|name| std::env::var(name).ok().filter(|token| !token.is_empty())),
@@ -144,36 +108,8 @@ pub(crate) fn of_chain(chain: &str) -> Result<String, String> {
         .map_err(|refused| format!("{chain:?} is no chain: {refused}"))
 }
 
-pub(crate) fn socket_of_profile(name: &str) -> Result<PathBuf, String> {
-    Ok(socket_of(
-        &crate::backend::config_dir_of(name)?,
-        &sockets_dir()?,
-    ))
-}
-
-pub(crate) fn watch(socket: &Path) -> Watch {
-    let Ok(mut stream) = UnixStream::connect(socket) else {
-        return Watch::Absent;
-    };
-    let mut said = Vec::new();
-    let heard = serde_json::to_vec(WATCH)
-        .map_err(std::io::Error::other)
-        .and_then(|asked| stream.write_all(&asked))
-        .and_then(|()| stream.shutdown(Shutdown::Write))
-        .and_then(|()| {
-            (&mut stream)
-                .take(WATCHING.len() as u64)
-                .read_to_end(&mut said)
-        });
-    let watching = heard.is_ok() && said == WATCHING;
-    match watching {
-        true => Watch::Watching(stream),
-        false => Watch::Unwatchable,
-    }
-}
-
-pub(crate) fn until_closed(mut watch: UnixStream) {
-    let _ = std::io::copy(&mut watch, &mut std::io::sink());
+pub(crate) fn socket_of_profile(config: &Path) -> Option<PathBuf> {
+    Some(socket_of(config, &sockets_dir().ok()?))
 }
 
 pub(crate) fn take_ready_pipe() {
@@ -195,40 +131,10 @@ pub(crate) fn take_ready_pipe() {
     *READY_PIPE.lock().unwrap_or_else(PoisonError::into_inner) = Some(pipe);
 }
 
-pub(crate) fn let_ready_go() {
-    READY_PIPE
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .take();
-}
-
 fn tell(pipe: Option<File>, bound: bool) {
     if let Some(mut pipe) = pipe.filter(|_| bound) {
         let _ = pipe.write_all(READY);
     }
-}
-
-pub(crate) fn seed(fresh: bool, node: Option<&str>) {
-    let original = fresh.then(crate::backend::original_prefs).flatten();
-    if let Some(prefs) = original {
-        crate::backend::edit_prefs(|kept| *kept = prefs);
-    }
-    if let Some(node) = node {
-        crate::backend::note_endpoint(started_on(crate::backend::recent_endpoints(), node));
-    }
-}
-
-fn started_on(
-    recent: Vec<crate::backend::RecentEndpoint>,
-    node: &str,
-) -> crate::backend::RecentEndpoint {
-    recent
-        .into_iter()
-        .find(|known| known.url == node)
-        .unwrap_or_else(|| crate::backend::RecentEndpoint {
-            url: node.to_owned(),
-            ..Default::default()
-        })
 }
 
 fn sockets_dir() -> Result<PathBuf, String> {
@@ -318,17 +224,6 @@ fn ask(socket: &Path, asked: &impl serde::Serialize) -> Result<Vec<u8>, String> 
     Ok(said)
 }
 
-fn a_watch(asked: &[u8]) -> bool {
-    serde_json::from_slice::<String>(asked).is_ok_and(|word| word == WATCH)
-}
-
-fn hold(watchers: &Watchers, stream: UnixStream) {
-    watchers
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .push(stream);
-}
-
 fn read_launch(asked: &[u8]) -> Option<(Launch, &'static [u8])> {
     if let Ok(launch) = serde_json::from_slice::<Launch>(asked) {
         return Some((launch, TAKEN_WHOLE));
@@ -365,11 +260,7 @@ impl Profile {
         if let Err(error) = &listener {
             warn!(target: TARGET, event = "profile_unbound", %error, "a later launch of this profile can't hand over to this copy");
         }
-        Self {
-            lock,
-            listener,
-            watchers: Watchers::default(),
-        }
+        Self { lock, listener }
     }
 
     pub(crate) fn unbound(&self) -> Option<&str> {
@@ -377,11 +268,7 @@ impl Profile {
     }
 
     pub(crate) fn serve(self, deliver: impl Fn(Launch) -> bool + Send + 'static) {
-        let Self {
-            lock,
-            listener,
-            watchers,
-        } = self;
+        let Self { lock, listener } = self;
         HELD.lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(lock);
@@ -390,14 +277,14 @@ impl Profile {
         };
         let served = std::thread::Builder::new()
             .name("profile".into())
-            .spawn(move || serve_on(&listener, &watchers, &deliver));
+            .spawn(move || serve_on(&listener, &deliver));
         if let Err(error) = served {
             warn!(target: TARGET, event = "profile_unserved", %error, "a later launch of this profile can't hand over to this copy");
         }
     }
 }
 
-fn serve_on(listener: &UnixListener, watchers: &Watchers, deliver: &dyn Fn(Launch) -> bool) {
+fn serve_on(listener: &UnixListener, deliver: &dyn Fn(Launch) -> bool) {
     for stream in listener.incoming() {
         let mut stream = match stream {
             Ok(stream) => stream,
@@ -408,12 +295,6 @@ fn serve_on(listener: &UnixListener, watchers: &Watchers, deliver: &dyn Fn(Launc
         };
         let mut asked = Vec::new();
         if stream.read_to_end(&mut asked).is_err() {
-            continue;
-        }
-        if a_watch(&asked) {
-            if stream.write_all(WATCHING).is_ok() {
-                hold(watchers, stream);
-            }
             continue;
         }
         let Some((launch, answer)) = read_launch(&asked) else {
@@ -441,26 +322,7 @@ mod tests {
 
     fn serving(profile: &Profile, deliver: impl Fn(Launch) -> bool + Send + 'static) {
         let listener = profile.listener.as_ref().unwrap().try_clone().unwrap();
-        let watchers = profile.watchers.clone();
-        std::thread::spawn(move || serve_on(&listener, &watchers, &deliver));
-    }
-
-    #[test]
-    fn a_launchs_own_flags_choose_its_profile_and_node_and_are_not_handed_on() {
-        let args = [
-            "--profile",
-            "duckpond-725bcad1",
-            "--node",
-            "https://node.test",
-            "duck://duckpond-725bcad1/chat",
-        ];
-        let (chosen, rest) = split(args.map(String::from).into());
-        let named = Chosen {
-            profile: Some("duckpond-725bcad1".into()),
-            node: Some("https://node.test".into()),
-        };
-        assert_eq!(chosen, named);
-        assert_eq!(rest, ["duck://duckpond-725bcad1/chat"]);
+        std::thread::spawn(move || serve_on(&listener, &deliver));
     }
 
     #[test]
@@ -478,15 +340,6 @@ mod tests {
     }
 
     #[test]
-    fn a_named_profile_is_passed_on_as_its_flag_and_none_as_nothing() {
-        assert_eq!(
-            named_flags(Some("duckpond-725bcad1")),
-            ["--profile", "duckpond-725bcad1"]
-        );
-        assert!(named_flags(None).is_empty());
-    }
-
-    #[test]
     fn the_copy_started_says_ready_once_it_listens_and_nothing_when_it_does_not() {
         for (bound, word) in [(true, READY), (false, b"".as_slice())] {
             let (mut ready, said) = std::io::pipe().unwrap();
@@ -495,81 +348,6 @@ mod tests {
             ready.read_to_end(&mut heard).unwrap();
             assert_eq!(heard, word, "bound: {bound}");
         }
-    }
-
-    #[test]
-    fn a_node_named_at_launch_heads_the_recent_list_and_a_known_one_keeps_what_it_knew() {
-        let known = crate::backend::RecentEndpoint {
-            url: "https://known.test".into(),
-            network: "known".into(),
-            genesis: Some([1; 32]),
-            ..Default::default()
-        };
-        assert_eq!(started_on(vec![known.clone()], "https://known.test"), known);
-        let fresh = started_on(vec![known], "https://fresh.test");
-        assert_eq!(fresh.url, "https://fresh.test");
-        assert_eq!(fresh.genesis, None);
-    }
-
-    #[test]
-    #[ignore = "needs a unix socket, which the pods sandbox refuses: integration.toml runs it"]
-    fn a_watch_is_answered_held_off_the_loop_and_closes_as_the_copy_quits() {
-        let (config, sockets) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let first = held(claim_at(config.path(), sockets.path(), &Launch::default()).unwrap());
-        let (arrived, arrivals) = std::sync::mpsc::channel();
-        serving(&first, move |launch| arrived.send(launch).is_ok());
-        let socket = socket_of(config.path(), sockets.path());
-        let Watch::Watching(watching) = watch(&socket) else {
-            panic!("the watch was not answered");
-        };
-        let Watch::Watching(another) = watch(&socket) else {
-            panic!("a second watch was not answered");
-        };
-        watching.set_nonblocking(true).unwrap();
-        let held = (&watching).read(&mut [0]);
-        assert!(
-            matches!(&held, Err(error) if error.kind() == std::io::ErrorKind::WouldBlock),
-            "a second watch closed the first: {held:?}"
-        );
-        watching.set_nonblocking(false).unwrap();
-        let launch = Launch {
-            args: vec!["duck://garage/chat".into()],
-            activation: None,
-            notice: None,
-        };
-        let second = claim_at(config.path(), sockets.path(), &launch).unwrap();
-        assert!(
-            matches!(second, Claim::HandedOver),
-            "a launch is handed over while a watch is held"
-        );
-        assert_eq!(
-            arrivals.recv().unwrap(),
-            launch,
-            "the watch raised the console"
-        );
-        let ended = std::thread::spawn(move || until_closed(watching));
-        let also = std::thread::spawn(move || until_closed(another));
-        first.watchers.lock().unwrap().clear();
-        ended.join().unwrap();
-        also.join().unwrap();
-    }
-
-    #[test]
-    #[ignore = "needs a unix socket, which the pods sandbox refuses: integration.toml runs it"]
-    fn a_copy_that_closes_a_watch_without_a_word_cannot_be_watched_and_none_is_absent() {
-        let sockets = tempfile::tempdir().unwrap();
-        let socket = sockets.path().join("earlier.sock");
-        let listener = UnixListener::bind(&socket).unwrap();
-        std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut asked = Vec::new();
-            stream.read_to_end(&mut asked).unwrap();
-        });
-        assert!(matches!(watch(&socket), Watch::Unwatchable));
-        assert!(matches!(
-            watch(&sockets.path().join("none.sock")),
-            Watch::Absent
-        ));
     }
 
     #[test]
@@ -739,5 +517,18 @@ mod tests {
         let file = root.path().join("file");
         std::fs::write(&file, b"").unwrap();
         assert!(own_private(&file, uid).is_err());
+    }
+
+    #[test]
+    fn a_launchs_profile_is_dropped_and_its_node_handed_on_with_its_links() {
+        let args = [
+            PROFILE_FLAG,
+            "duckpond-725bcad1",
+            "--node",
+            "https://n",
+            "duck://x",
+        ];
+        let rest = launch_args(args.map(str::to_owned).to_vec());
+        assert_eq!(rest, ["--node", "https://n", "duck://x"]);
     }
 }

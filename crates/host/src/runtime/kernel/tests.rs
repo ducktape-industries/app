@@ -6,7 +6,17 @@ mod node_methods;
 mod storage;
 mod traffic;
 
-/// A view holding every capability, its code doing nothing.
+/// The network a test's views stand on: its own, as each test runs on a
+/// thread of its own.
+pub(in crate::runtime) fn own_network() -> std::sync::Arc<crate::runtime::Network> {
+    thread_local! {
+        static NETWORK: std::sync::Arc<crate::runtime::Network> = crate::runtime::Network::new();
+    }
+    NETWORK.with(std::sync::Arc::clone)
+}
+
+/// A view holding every capability, its code doing nothing, on the test's
+/// [`own_network`].
 pub(in crate::runtime) fn view() -> View {
     let code = crate::runtime::view::prepared_for_test(
         r#"(module
@@ -18,6 +28,7 @@ pub(in crate::runtime) fn view() -> View {
             (func (export "restore") (param i32 i32) (result i64) i64.const 0))"#,
     );
     let mut view = View::instantiate(
+        &own_network(),
         "request-test",
         crate::contract::runner(),
         code,
@@ -138,7 +149,7 @@ pub(super) fn fake_node(routes: Vec<(&'static str, Mode)>) -> FakeNode {
     let node = node::Node {
         client: RpcClient::new(format!("http://{}", listener.local_addr().unwrap())),
         network: "test-network".into(),
-        on: Default::default(),
+        on: crate::runtime::roster::On::none(),
     };
     node.client.heard_capabilities(Default::default());
     let accepted = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -228,8 +239,9 @@ fn refusal_code(view: &mut View) -> Option<String> {
 /// only one declared.
 #[test]
 fn a_method_is_reached_only_through_its_declared_capability() {
+    let network = own_network();
     let _serial = roles_serial();
-    let _roles = acl_roles();
+    let _roles = acl_roles(&network);
     for kind in methods::ALL {
         // answered to every view, whatever it declares
         // (`every_view_asks_what_this_host_answers`)
@@ -469,23 +481,23 @@ pub(in crate::runtime) fn roles_serial() -> std::sync::MutexGuard<'static, ()> {
 
 /// The app's roster bound to roles named `acl-*`, which no other test's
 /// view or target takes; unbound again when dropped, a panic too.
-struct AclRoles;
+struct AclRoles(std::sync::Arc<crate::runtime::Network>);
 
 impl Drop for AclRoles {
     fn drop(&mut self) {
-        super::super::roster().bind(None);
+        self.0.roster.bind(None);
     }
 }
 
-fn acl_roles() -> AclRoles {
-    super::super::roster().bind(Some(abi::Roles::from_iter([
+fn acl_roles(network: &std::sync::Arc<crate::runtime::Network>) -> AclRoles {
+    network.roster.bind(Some(abi::Roles::from_iter([
         (abi::role::PROGRAMS, "acl-programs"),
         (abi::role::VALIDATORS, "acl-valset"),
         (abi::role::IDENTITY, "acl-identity"),
         (abi::role::BLOBS, "acl-blobs"),
         (abi::role::AWAITS, "acl-awaits"),
     ])));
-    AclRoles
+    AclRoles(network.clone())
 }
 
 /// `invite.create`, which the node's key signs, is a role's own view's: a
@@ -494,6 +506,7 @@ fn acl_roles() -> AclRoles {
 /// view goes on to the node (here, none connected).
 #[test]
 fn invite_create_is_a_role_views_own() {
+    let network = own_network();
     let _serial = roles_serial();
     let mint = methods::encode(&methods::CreateInvite { ttl_days: 7 });
     let refused = |program: &'static str| {
@@ -511,7 +524,7 @@ fn invite_create_is_a_role_views_own() {
     };
     let unbound = refused("acl-programs");
     assert_eq!(unbound.as_deref(), Some(refusal::UNDECLARED_CAPABILITY));
-    let _roles = acl_roles();
+    let _roles = acl_roles(&network);
     // a manifest name is the view's own word: the roster's program decides
     let mut named = view();
     named.name = "acl-programs".into();
@@ -686,17 +699,13 @@ fn clipboard_read(view: &mut View, id: u64) -> Option<String> {
 /// one press opens one link.
 #[test]
 fn link_open_needs_an_activation_and_takes_it() {
+    let network = own_network();
     let mut view = view();
     view.answer(link_request(1, "https://example.com/a"), &None);
     assert_eq!(refusal_code(&mut view).as_deref(), Some("needs_gesture"));
     // a route the OS handed the view (`Windows::open_seat`) activates nothing
     view.route_subscriptions.push(2);
-    crate::runtime::route_to(
-        crate::runtime::in_hand(),
-        "request-test",
-        view.instance,
-        "tx/1".into(),
-    );
+    crate::runtime::route_to(&network, "request-test", view.instance, "tx/1".into());
     view.sync_route();
     view.answer(link_request(3, "duck://request-test/tx/1"), &None);
     assert_eq!(refusal_code(&mut view).as_deref(), Some("needs_gesture"));
@@ -1601,6 +1610,7 @@ fn asked() -> (u64, super::super::consent::Words) {
 /// before anyone is asked.
 #[test]
 fn an_identity_key_op_waits_for_the_person_and_cancel_refuses_it() {
+    let network = own_network();
     use super::super::consent;
     use commonware_codec::DecodeExt as _;
     let _seat = backend::seat_serial();
@@ -1643,14 +1653,12 @@ fn an_identity_key_op_waits_for_the_person_and_cancel_refuses_it() {
         noded_client::wire::route::STATUS,
         Mode::Answer(b"not a status".to_vec()),
     )]);
-    view.connection = super::super::Connection {
-        components: None,
-        client: Some(node.node.client.clone()),
-        network: node.node.network.clone(),
-        chain: "test-network#1".into(),
-        rev: view.connection.rev,
-        live: None,
-        on: Default::default(),
+    view.connection = {
+        let mut connection = network.connection.lock().unwrap();
+        connection.client = Some(node.node.client.clone());
+        connection.network = node.node.network.clone();
+        connection.chain = "test-network#1".into();
+        connection.clone()
     };
     // the props say the seated key holds account 7, the one the op names
     let props = Some(super::super::props(true, "test-network#1", "", Some(7), ""));
@@ -1743,15 +1751,16 @@ fn an_identity_key_op_waits_for_the_person_and_cancel_refuses_it() {
 /// which this node, the view's own connection, answers with garbage).
 #[test]
 fn a_views_op_to_a_role_waits_for_the_targets_own_words() {
+    let network = own_network();
     use super::super::consent;
     use super::describe::tests::{HI, list_program};
     use commonware_codec::DecodeExt as _;
     let _seat = backend::seat_serial();
     let _serial = roles_serial();
-    let _roles = acl_roles();
-    list_program("acl-valset", 0xa1, false, Some(HI));
+    let _roles = acl_roles(&network);
+    list_program(&network, "acl-valset", 0xa1, false, Some(HI));
     // listed, its code carrying no describe module
-    list_program("acl-programs", 0xa2, false, None);
+    list_program(&network, "acl-programs", 0xa2, false, None);
     let key = commonware_cryptography::ed25519::PrivateKey::decode([7u8; 32].as_slice()).unwrap();
     handle().block_on(backend::seat_key("test-network", std::sync::Arc::new(key)));
     let mut view = view();
@@ -1762,14 +1771,12 @@ fn a_views_op_to_a_role_waits_for_the_targets_own_words() {
         noded_client::wire::route::STATUS,
         Mode::Answer(b"not a status".to_vec()),
     )]);
-    view.connection = super::super::Connection {
-        components: None,
-        client: Some(node.node.client.clone()),
-        network: node.node.network.clone(),
-        chain: "test-network#1".into(),
-        rev: view.connection.rev,
-        live: None,
-        on: Default::default(),
+    view.connection = {
+        let mut connection = network.connection.lock().unwrap();
+        connection.client = Some(node.node.client.clone());
+        connection.network = node.node.network.clone();
+        connection.chain = "test-network#1".into();
+        connection.clone()
     };
     let submit = |view: &mut View, id: u64, target: &str| {
         view.activation = Some(Instant::now());
@@ -1934,7 +1941,7 @@ async fn perf_answers_each_open_seat_s_costs_a_page_at_a_time() {
     crate::perf::count(seat(1), "chain.status", 1);
     crate::perf::count(seat(2), "renders", 3);
     crate::perf::count(seat(3), "renders", 1);
-    let network = crate::runtime::roster::Network::new(false);
+    let network = crate::runtime::roster::Network::new();
     let _one = crate::runtime::seat::mounted(&network, "perf-view", 1);
     let _two = crate::runtime::seat::mounted(&network, "perf-view", 2);
     let mut view = view();

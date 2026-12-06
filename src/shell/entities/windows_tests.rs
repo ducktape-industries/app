@@ -63,7 +63,7 @@ fn routed(
 ) -> Option<String> {
     let layout = desk_of(app, key, cx).read_with(cx, |desk, _| desk.get().clone());
     let pane = layout.panes.iter().find(|pane| pane.program == program)?;
-    crate::runtime::take_route(crate::runtime::in_hand(), program, pane.instance)
+    crate::runtime::take_route(&app.net.network, program, pane.instance)
 }
 
 /// A view picked from ⌘K or a menu opens as a bar click does: the focused
@@ -401,11 +401,11 @@ fn an_outside_link_reaches_only_the_window_it_brings_forward(cx: &mut TestAppCon
         .expect("two windows of the program")
         .instance;
     assert_eq!(
-        crate::runtime::take_route(crate::runtime::in_hand(), PROGRAM, forward).as_deref(),
+        crate::runtime::take_route(&app.net.network, PROGRAM, forward).as_deref(),
         Some("room/9")
     );
     assert_eq!(
-        crate::runtime::take_route(crate::runtime::in_hand(), PROGRAM, other),
+        crate::runtime::take_route(&app.net.network, PROGRAM, other),
         None,
         "the window left behind was handed the route too"
     );
@@ -432,7 +432,7 @@ fn an_outside_link_reaches_only_the_window_it_brings_forward(cx: &mut TestAppCon
         "the desk opened it again"
     );
     assert_eq!(
-        crate::runtime::take_route(crate::runtime::in_hand(), PROGRAM, forward).as_deref(),
+        crate::runtime::take_route(&app.net.network, PROGRAM, forward).as_deref(),
         Some("room/9"),
         "the pop-out was not handed the route"
     );
@@ -514,7 +514,12 @@ fn a_views_link_window_opens_its_target_in_a_window_of_its_own(cx: &mut TestAppC
     app.rail
         .update(&mut native, |rail, cx| rail.read_off(roster, cx));
     let link = format!("duck://{LINKED}/room/7");
-    intent_for_test(PROGRAM, instance, Intent::OpenWindow(link));
+    intent_for_test(
+        &app.net.network,
+        PROGRAM,
+        instance,
+        Intent::OpenWindow(link),
+    );
     turn(&app, &mut native);
     assert_eq!(programs(&app, console, &native), [PROGRAM]);
     let opened = app.windows.read_with(&native, |windows, _| {
@@ -531,7 +536,7 @@ fn a_views_link_window_opens_its_target_in_a_window_of_its_own(cx: &mut TestAppC
     let pane =
         desk_of(&app, opened, &native).read_with(&native, |desk, _| desk.get().panes[0].instance);
     assert_eq!(
-        crate::runtime::take_route(crate::runtime::in_hand(), LINKED, pane).as_deref(),
+        crate::runtime::take_route(&app.net.network, LINKED, pane).as_deref(),
         Some("room/7"),
         "the window's view was not handed its route"
     );
@@ -554,7 +559,12 @@ fn a_views_link_pane_opens_beside_it_behind_or_in_front(cx: &mut TestAppContext)
             (panes, focused)
         })
     };
-    intent_for_test(PROGRAM, instance, Intent::OpenPaneBehind(link.clone()));
+    intent_for_test(
+        &app.net.network,
+        PROGRAM,
+        instance,
+        Intent::OpenPaneBehind(link.clone()),
+    );
     turn(&app, &mut native);
     let (behind, focused) = panes(&native);
     let [asking, opened] = behind.as_slice() else {
@@ -563,10 +573,15 @@ fn a_views_link_pane_opens_beside_it_behind_or_in_front(cx: &mut TestAppContext)
     assert_eq!(*asking, instance);
     assert_eq!(focused, instance, "the pane behind took the focus");
     assert_eq!(
-        crate::runtime::take_route(crate::runtime::in_hand(), PROGRAM, *opened).as_deref(),
+        crate::runtime::take_route(&app.net.network, PROGRAM, *opened).as_deref(),
         Some("room/7")
     );
-    intent_for_test(PROGRAM, instance, Intent::OpenPaneInFront(link));
+    intent_for_test(
+        &app.net.network,
+        PROGRAM,
+        instance,
+        Intent::OpenPaneInFront(link),
+    );
     turn(&app, &mut native);
     let (in_front, focused) = panes(&native);
     assert_eq!(in_front.len(), 3, "{in_front:?}");
@@ -576,7 +591,7 @@ fn a_views_link_pane_opens_beside_it_behind_or_in_front(cx: &mut TestAppContext)
         "the pane in front did not take the focus"
     );
     assert_eq!(
-        crate::runtime::take_route(crate::runtime::in_hand(), PROGRAM, in_front[1]).as_deref(),
+        crate::runtime::take_route(&app.net.network, PROGRAM, in_front[1]).as_deref(),
         Some("room/7")
     );
 }
@@ -1195,13 +1210,13 @@ const FLOAT: view_wire::methods::Float = view_wire::methods::Float {
 /// What `program`'s view in the pane with `instance` asks next: `float`
 /// (`host.float`, kept on top as `on_top` says), or `None` to unfloat
 /// (`host.unfloat`).
-fn ask(program: &str, instance: u64, float: Option<bool>) {
+fn ask(network: &crate::runtime::Network, program: &str, instance: u64, float: Option<bool>) {
     use crate::runtime::{Intent, intent_for_test};
     let intent = match float {
         Some(on_top) => Intent::Float(view_wire::methods::Float { on_top, ..FLOAT }),
         None => Intent::Unfloat,
     };
-    intent_for_test(program, instance, intent);
+    intent_for_test(network, program, instance, intent);
 }
 
 /// A console showing `program`'s view, its own minimum 560 (the huddle's),
@@ -1220,7 +1235,7 @@ fn floating_console(
     use crate::shell::PaneMessage;
     use crate::shell::layers::tests::pane;
     let (app, console, view, mut native) = crate::shell::panes_tests::console(cx);
-    crate::runtime::seat_for_test(program, 560);
+    crate::runtime::seat_for_test(&app.net.network, program, 560);
     pane(&view, PaneMessage::Select(program), &mut native);
     turn(&app, &mut native);
     let instance = native.update(|_, cx| {
@@ -1287,10 +1302,13 @@ fn a_view_floats_its_pane_on_top_and_unfloat_puts_it_back(cx: &mut TestAppContex
     const PROGRAM: &str = "float-view";
     let (app, console, _, mut native, instance) = floating_console(PROGRAM, cx);
     let (_, seat) = pane_at(&app, instance, &mut native);
-    assert_eq!(placement_for_test(PROGRAM), Placement::default());
+    assert_eq!(
+        placement_for_test(&app.net.network, PROGRAM),
+        Placement::default()
+    );
     told_above();
 
-    ask(PROGRAM, instance, Some(true));
+    ask(&app.net.network, PROGRAM, instance, Some(true));
     turn(&app, &mut native);
     let (floated, carried) = pane_at(&app, instance, &mut native);
     assert_ne!(floated, console, "the pane is in a window of its own");
@@ -1305,26 +1323,26 @@ fn a_view_floats_its_pane_on_top_and_unfloat_puts_it_back(cx: &mut TestAppContex
     assert!(on_top(&app, floated, &native), "kept on top");
     assert_eq!(told_above(), [(handle.window_id(), true)]);
     assert_eq!(
-        placement_for_test(PROGRAM),
+        placement_for_test(&app.net.network, PROGRAM),
         Placement {
             floating: true,
             on_top: true
         }
     );
     assert_eq!(
-        viewport_for_test(PROGRAM),
+        viewport_for_test(&app.net.network, PROGRAM),
         Some((320., 200.)),
         "the float's size, not 560"
     );
 
     // the pin: floating already, Keep on Top alone follows
-    ask(PROGRAM, instance, Some(false));
+    ask(&app.net.network, PROGRAM, instance, Some(false));
     turn(&app, &mut native);
     assert_eq!(pane_at(&app, instance, &mut native).0, floated);
     assert!(!on_top(&app, floated, &native));
     assert_eq!(told_above(), [(handle.window_id(), false)]);
     assert_eq!(
-        placement_for_test(PROGRAM),
+        placement_for_test(&app.net.network, PROGRAM),
         Placement {
             floating: true,
             on_top: false
@@ -1336,9 +1354,12 @@ fn a_view_floats_its_pane_on_top_and_unfloat_puts_it_back(cx: &mut TestAppContex
         windows.toggle_on_top(floated, cx)
     });
     turn(&app, &mut native);
-    assert!(placement_for_test(PROGRAM).on_top, "the menu's toggle");
+    assert!(
+        placement_for_test(&app.net.network, PROGRAM).on_top,
+        "the menu's toggle"
+    );
 
-    ask(PROGRAM, instance, None);
+    ask(&app.net.network, PROGRAM, instance, None);
     turn(&app, &mut native);
     let (back, carried) = pane_at(&app, instance, &mut native);
     assert_eq!(back, console, "back on the desk");
@@ -1349,9 +1370,12 @@ fn a_view_floats_its_pane_on_top_and_unfloat_puts_it_back(cx: &mut TestAppContex
         None,
         "the float is forgotten"
     );
-    assert_eq!(placement_for_test(PROGRAM), Placement::default());
+    assert_eq!(
+        placement_for_test(&app.net.network, PROGRAM),
+        Placement::default()
+    );
     // a second unfloat does nothing
-    ask(PROGRAM, instance, None);
+    ask(&app.net.network, PROGRAM, instance, None);
     turn(&app, &mut native);
     assert_eq!(pane_at(&app, instance, &mut native).0, console);
 }
@@ -1370,7 +1394,7 @@ fn a_float_fits_its_display(cx: &mut TestAppContext) {
         min_height: 90_000,
         on_top: false,
     };
-    intent_for_test(PROGRAM, instance, Intent::Float(huge));
+    intent_for_test(&app.net.network, PROGRAM, instance, Intent::Float(huge));
     turn(&app, &mut native);
     let (floated, _) = pane_at(&app, instance, &mut native);
     assert_ne!(floated, console, "it floats");
@@ -1389,7 +1413,7 @@ fn a_float_fits_its_display(cx: &mut TestAppContext) {
         bounds.size.width <= display.size.width && bounds.size.height <= display.size.height,
         "{bounds:?} past {display:?}"
     );
-    let (width, height) = viewport_for_test(PROGRAM).expect("laid out");
+    let (width, height) = viewport_for_test(&app.net.network, PROGRAM).expect("laid out");
     assert!(width <= f32::from(display.size.width) && height <= f32::from(display.size.height));
     let min = app
         .windows
@@ -1405,7 +1429,7 @@ fn a_float_fits_its_display(cx: &mut TestAppContext) {
 fn closing_a_float_puts_its_pane_back_and_the_next_opens_there(cx: &mut TestAppContext) {
     const PROGRAM: &str = "float-close-view";
     let (app, console, _, mut native, instance) = floating_console(PROGRAM, cx);
-    ask(PROGRAM, instance, Some(true));
+    ask(&app.net.network, PROGRAM, instance, Some(true));
     turn(&app, &mut native);
     let (floated, _) = pane_at(&app, instance, &mut native);
     let handle = app
@@ -1425,7 +1449,7 @@ fn closing_a_float_puts_its_pane_back_and_the_next_opens_there(cx: &mut TestAppC
     turn(&app, &mut native);
     assert_eq!(app.windows.read_with(&native, |w, _| w.handles().len()), 1);
 
-    ask(PROGRAM, instance, Some(true));
+    ask(&app.net.network, PROGRAM, instance, Some(true));
     turn(&app, &mut native);
     let (again, _) = pane_at(&app, instance, &mut native);
     let handle = app
@@ -1459,7 +1483,7 @@ fn a_float_from_a_popout_leaves_no_empty_window(cx: &mut TestAppContext) {
     let (popped, _, _) = crate::shell::layers::tests::pop_out(&app, console, &view, &mut native);
     turn(&app, &mut native);
     assert_eq!(pane_at(&app, instance, &mut native).0, popped);
-    ask(PROGRAM, instance, Some(true));
+    ask(&app.net.network, PROGRAM, instance, Some(true));
     turn(&app, &mut native);
     let (floated, _) = pane_at(&app, instance, &mut native);
     assert!(floated != popped && floated != console);
@@ -1467,294 +1491,6 @@ fn a_float_from_a_popout_leaves_no_empty_window(cx: &mut TestAppContext) {
         windows.handles().keys().copied().collect()
     });
     assert_eq!(keys, [console, floated], "the emptied pop-out went");
-}
-
-/// The node a banner's switch reaches, and the one in hand before it.
-const HERE: &str = "http://127.0.0.1:1";
-const THERE: &str = "http://127.0.0.1:2";
-
-/// `THERE` as a test node of `network`'s: its status, and its chain.
-fn there(network: &str) -> (crate::backend::NodeStatus, String) {
-    let status = crate::backend::NodeStatus {
-        network: network.into(),
-        ..super::tests::status(1)
-    };
-    let chain = crate::runtime::chain_of(&status);
-    (status, chain)
-}
-
-fn listed_node(url: &str, network: &str) -> crate::backend::RecentEndpoint {
-    crate::backend::RecentEndpoint {
-        url: url.into(),
-        network: network.into(),
-        ..Default::default()
-    }
-}
-
-/// A row of `program`'s logged in the followed set's log, in memory: its
-/// id.
-fn logged_there(followed: &crate::runtime::Followed, program: &str) -> u64 {
-    use crate::runtime::notify::{Permission, Settings, wall};
-    let allowed = Settings {
-        banners: true,
-        in_front: false,
-        views: Default::default(),
-        unasked: Some(Permission::Allow),
-    };
-    let notice = view_wire::methods::Notification {
-        title: "ada mentioned you".into(),
-        body: "look".into(),
-        ..Default::default()
-    };
-    let center = followed.center();
-    let mut center = center.lock();
-    center.post(&allowed, program, "There", notice, wall());
-    center.logged().expect("a row logged")
-}
-
-fn lands_there(app: &Entities, status: crate::backend::NodeStatus, cx: &mut TestAppContext) {
-    let chain = crate::runtime::chain_of(&status);
-    let answering = super::tests::source(move |_| Ok(status.clone())).0;
-    app.session.update(cx, |session, cx| {
-        session.connect_through(THERE.into(), answering, cx)
-    });
-    for _ in 0..500 {
-        cx.run_until_parked();
-        if app
-            .session
-            .read_with(cx, |session, _| session.get().chain == chain)
-        {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-}
-
-/// The switch a click started lands on `status` (a node of the test's own
-/// in place of the real one): the centre takes the followed set's log up
-/// in memory, and `program`'s row `row` opens once the rail lists it and
-/// the desk shows, not before, read there.
-fn switched_then_opened(
-    app: &Entities,
-    status: crate::backend::NodeStatus,
-    program: &'static str,
-    row: u64,
-    cx: &mut TestAppContext,
-) {
-    lands_there(app, status, cx);
-    let read = |cx: &mut TestAppContext| {
-        app.notifications.read_with(cx, |notifications, _| {
-            notifications
-                .rows_where(|entry| entry.id == row)
-                .first()
-                .map(|entry| entry.read)
-        })
-    };
-    assert_eq!(read(cx), Some(false), "the set's log was not taken up");
-    assert_ne!(
-        active(app, cx),
-        Some(program),
-        "opened before the rail listed it"
-    );
-    listed(app, &[program], cx);
-    app.screen
-        .update(cx, |screen, cx| screen.set(super::Screen::Desk, cx));
-    cx.run_until_parked();
-    assert_eq!(active(app, cx), Some(program), "the row did not open");
-    assert_eq!(read(cx), Some(true));
-}
-
-/// A banner of another listed network's: a click switches to the node its
-/// set follows, and its row opens there once the network lists its
-/// programs and shows its desk.
-#[gpui_kit::test]
-fn another_networks_notice_switches_then_opens(cx: &mut TestAppContext) {
-    const PROGRAM: &str = "switch-test-there";
-    let _seat = crate::backend::seat_serial();
-    // its connect lands: no other test seats a view meanwhile
-    let _alone = crate::runtime::alone_for_test();
-    cx.executor().allow_parking();
-    let (app, _) = console(cx);
-    let (status, chain) = there("switch-there");
-    let here = "home#0a0a0a0a";
-    app.notifications.read_with(cx, |notifications, _| {
-        crate::runtime::take_up(notifications.center(), here)
-    });
-    app.session.update(cx, |session, cx| {
-        let state = SessionState {
-            connected: true,
-            connected_rpc: HERE.into(),
-            network: "home".into(),
-            chain: here.into(),
-            recent_endpoints: vec![
-                listed_node(HERE, "home"),
-                listed_node(THERE, "switch-there"),
-            ],
-            ..SessionState::default()
-        };
-        session.seed(state, cx)
-    });
-    let followed = crate::runtime::follow_for_test(THERE, &chain, "", None).expect("its set");
-    let row = logged_there(&followed, PROGRAM);
-    app.windows.update(cx, |windows, cx| {
-        let opened = crate::runtime::notify::Opened::Row { chain, row };
-        windows.posted(super::windows::Posted::Banner(opened, None), cx)
-    });
-    let reaching = app
-        .session
-        .read_with(cx, |session, _| session.get().reaching.clone());
-    assert_eq!(reaching, THERE, "the click did not switch");
-    switched_then_opened(&app, status, PROGRAM, row, cx);
-}
-
-#[gpui_kit::test]
-fn another_networks_link_switches_then_opens_its_route(cx: &mut TestAppContext) {
-    const PROGRAM: &str = "switch-test-link";
-    let _seat = crate::backend::seat_serial();
-    let _alone = crate::runtime::alone_for_test();
-    cx.executor().allow_parking();
-    let (app, key) = console(cx);
-    let (status, chain) = there("switch-link");
-    let here = "home#0a0a0a0a";
-    app.notifications.read_with(cx, |notifications, _| {
-        crate::runtime::take_up(notifications.center(), here)
-    });
-    app.session.update(cx, |session, cx| {
-        let state = SessionState {
-            connected: true,
-            connected_rpc: HERE.into(),
-            network: "home".into(),
-            chain: here.into(),
-            recent_endpoints: vec![listed_node(HERE, "home"), listed_node(THERE, "switch-link")],
-            ..SessionState::default()
-        };
-        session.seed(state, cx)
-    });
-    listed(&app, &[PROGRAM], cx);
-    let _followed = crate::runtime::follow_for_test(THERE, &chain, "", None).expect("its set");
-    let link = ducklink::mint(&chain, PROGRAM, &["room", "42"]).expect("a link");
-    app.windows.update(cx, |windows, cx| {
-        let opened = crate::runtime::notify::Opened::Link(link);
-        windows.posted(super::windows::Posted::Banner(opened, None), cx)
-    });
-    let reaching = app
-        .session
-        .read_with(cx, |session, _| session.get().reaching.clone());
-    assert_eq!(reaching, THERE, "the click did not switch");
-    lands_there(&app, status, cx);
-    listed(&app, &[PROGRAM], cx);
-    app.screen
-        .update(cx, |screen, cx| screen.set(super::Screen::Desk, cx));
-    cx.run_until_parked();
-    assert_eq!(
-        active(&app, cx),
-        Some(PROGRAM),
-        "the link did not open there"
-    );
-    assert_eq!(routed(&app, key, PROGRAM, cx).as_deref(), Some("room/42"));
-}
-
-/// As [`another_networks_notice_switches_then_opens`], from the Connect
-/// screen with no network in hand and no set running yet (a click that
-/// started the app): the switch waits until the listed nodes are asked.
-#[gpui_kit::test]
-fn another_networks_notice_switches_then_opens_cold(cx: &mut TestAppContext) {
-    const PROGRAM: &str = "switch-test-cold";
-    let _seat = crate::backend::seat_serial();
-    // its connect lands: no other test seats a view meanwhile
-    let _alone = crate::runtime::alone_for_test();
-    cx.executor().allow_parking();
-    let (app, _) = console(cx);
-    let follower = cx.new(|cx| crate::shell::follow::Follower::new(&app.session, &app.account, cx));
-    app.windows
-        .update(cx, |windows, cx| windows.notified_by(follower, cx));
-    let (status, chain) = there("switch-cold");
-    app.screen
-        .update(cx, |screen, cx| screen.set(super::Screen::Connect, cx));
-    app.session.update(cx, |session, cx| {
-        let state = SessionState {
-            recent_endpoints: vec![listed_node(THERE, "switch-cold")],
-            ..SessionState::default()
-        };
-        session.seed(state, cx)
-    });
-    let opened = crate::runtime::notify::Opened::Row {
-        chain: chain.clone(),
-        row: 1,
-    };
-    let posted = super::windows::Posted::Banner(opened, None);
-    app.windows
-        .update(cx, |windows, cx| windows.posted(posted, cx));
-    let state = app
-        .session
-        .read_with(cx, |session, _| session.get().clone());
-    assert!(
-        state.reaching.is_empty(),
-        "switched before its set was found"
-    );
-    assert!(state.error.is_empty() && !state.connecting);
-    // its set starts as the follower asks the listed node (here, the test's
-    // own: the real node refuses)
-    let followed = crate::runtime::follow_for_test(THERE, &chain, "", None).expect("its set");
-    let row = logged_there(&followed, PROGRAM);
-    assert_eq!(row, 1);
-    for _ in 0..500 {
-        cx.run_until_parked();
-        let reaching = app
-            .session
-            .read_with(cx, |session, _| session.get().reaching.clone());
-        if !reaching.is_empty() {
-            assert_eq!(reaching, THERE);
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    switched_then_opened(&app, status, PROGRAM, row, cx);
-}
-
-/// A switch to a chain another listed network's set follows: the centre
-/// takes that set's log up in memory, a row it logged there and all, and
-/// the set holds none from then on (its run left: a late write of it is
-/// refused, `take_up_trades_logs_and_refuses_the_left_sets_post`). Here,
-/// not beside the session's own tests: a connect that lands hands the
-/// process's runtime its node.
-#[gpui_kit::test]
-fn a_switch_takes_the_followed_chains_log_in_memory(cx: &mut TestAppContext) {
-    let _seat = crate::backend::seat_serial();
-    // its connect lands: no other test seats a view meanwhile
-    let _alone = crate::runtime::alone_for_test();
-    cx.executor().allow_parking();
-    let app = cx.update(entities);
-    let center = app
-        .notifications
-        .read_with(cx, |notifications, _| notifications.center().clone());
-    let (status, chain) = there("switch-takes");
-    let followed = crate::runtime::follow_for_test(THERE, &chain, "", None).expect("its set");
-    let row = logged_there(&followed, "chat");
-    let answering = super::tests::source(move |_| Ok(status.clone())).0;
-    app.session.update(cx, |session, cx| {
-        session.connect_through(THERE.into(), answering, cx)
-    });
-    for _ in 0..500 {
-        cx.run_until_parked();
-        if app
-            .session
-            .read_with(cx, |session, _| session.get().chain == chain)
-        {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    assert_eq!(center.lock().network(), chain);
-    assert!(
-        center.lock().entries().any(|entry| entry.id == row),
-        "the set's row did not come with its log"
-    );
-    assert_eq!(
-        followed.center().lock().network(),
-        "",
-        "the set kept its log"
-    );
 }
 
 #[gpui_kit::test]
@@ -1804,7 +1540,7 @@ fn a_link_a_later_launch_hands_over_reaches_its_pane_whole(cx: &mut TestAppConte
     let pane = &layout.panes[layout.focused];
     assert_eq!(pane.program, PROGRAM);
     assert_eq!(
-        crate::runtime::take_route(crate::runtime::in_hand(), PROGRAM, pane.instance).as_deref(),
+        crate::runtime::take_route(&app.net.network, PROGRAM, pane.instance).as_deref(),
         Some("channel-7/thread/42")
     );
 }
@@ -1843,7 +1579,7 @@ fn a_launch_that_becomes_the_app_opens_its_own_link_once_the_desk_is_up(cx: &mut
     let pane = &layout.panes[layout.focused];
     assert_eq!(pane.program, PROGRAM, "the launch's own link did not open");
     assert_eq!(
-        crate::runtime::take_route(crate::runtime::in_hand(), PROGRAM, pane.instance).as_deref(),
+        crate::runtime::take_route(&app.net.network, PROGRAM, pane.instance).as_deref(),
         Some("channel-7/thread/42")
     );
 }
@@ -1865,7 +1601,7 @@ fn a_first_launch_ends_its_startup_as_its_console_maps(cx: &mut TestAppContext) 
             activation: Some(token.into()),
             notice: None,
         };
-        windows.started(launch, cx);
+        windows.started(None, launch, cx);
     });
     cx.run_until_parked();
     let activated = crate::shell::windows::ACTIVATED.with_borrow(|told| told.clone());
@@ -2721,11 +2457,11 @@ fn an_outside_link_to_an_item_a_pane_shows_brings_that_pane_forward(cx: &mut Tes
     let layout = desk.read_with(cx, |desk, _| desk.get().clone());
     assert_eq!(layout.panes[layout.focused].instance, general);
     assert_eq!(
-        crate::runtime::take_route(crate::runtime::in_hand(), PROGRAM, general).as_deref(),
+        crate::runtime::take_route(&app.net.network, PROGRAM, general).as_deref(),
         Some("general")
     );
     assert_eq!(
-        crate::runtime::take_route(crate::runtime::in_hand(), PROGRAM, random),
+        crate::runtime::take_route(&app.net.network, PROGRAM, random),
         None
     );
 }
@@ -2738,7 +2474,7 @@ fn a_link_to_a_place_in_an_item_a_pane_shows_opens_there_once_its_view_names_the
     const PROGRAM: &str = "item-place-link";
     let (app, console) = console(cx);
     listed(&app, &[PROGRAM], cx);
-    crate::runtime::seat_for_test(PROGRAM, 200);
+    crate::runtime::seat_for_test(&app.net.network, PROGRAM, 200);
     let desk = desk_of(&app, console, cx);
     desk.update(cx, |desk, cx| {
         desk.split(PROGRAM, cx);
@@ -2755,17 +2491,16 @@ fn a_link_to_a_place_in_an_item_a_pane_shows_opens_there_once_its_view_names_the
         desk.set_item(random, "random".into(), cx);
         desk.set_item(general, "general".into(), cx);
     });
-    crate::runtime::follow_items_for_test(PROGRAM, random);
+    crate::runtime::follow_items_for_test(&app.net.network, PROGRAM, random);
     app.windows.update(cx, |windows, cx| {
         windows.open_link(&format!("duck://{PROGRAM}/general/4"), None, cx)
     });
-    let asks = crate::runtime::item_asks_for_test(PROGRAM, random);
+    let asks = crate::runtime::item_asks_for_test(&app.net.network, PROGRAM, random);
     let [(ask, route)] = asks.as_slice() else {
         panic!("the link asks one item, not {asks:?}");
     };
     assert_eq!(route, "general/4");
-    let routed =
-        |instance: u64| crate::runtime::take_route(crate::runtime::in_hand(), PROGRAM, instance);
+    let routed = |instance: u64| crate::runtime::take_route(&app.net.network, PROGRAM, instance);
     assert_eq!((routed(random), routed(general)), (None, None));
     let seats = app.windows.read_with(cx, |windows, _| {
         windows.own(console).expect("its window").net.seats.clone()
@@ -3063,7 +2798,7 @@ fn a_close_from_the_sidebar_closes_its_item_in_every_window_of_the_network(
     let second = popped(&app, console, &native);
     desk_of(&app, second, &native).update(&mut native, |desk, cx| desk.resize(DESK, cx));
     turn(&app, &mut native);
-    crate::runtime::seat_for_test(PROGRAM, 560);
+    crate::runtime::seat_for_test(&app.net.network, PROGRAM, 560);
     turn(&app, &mut native);
     let (seats, sidebar) = app.windows.read_with(&native, |windows, _| {
         let own = windows.own(console).expect("the console");
@@ -3084,17 +2819,27 @@ fn a_close_from_the_sidebar_closes_its_item_in_every_window_of_the_network(
     };
     let shown = [console, second].map(|key| pane_in(key, &native).expect("its pane").0);
     for instance in shown {
-        follow_items_for_test(PROGRAM, instance);
-        intent_for_test(PROGRAM, instance, Intent::Showing(ROUTE.into()));
+        follow_items_for_test(&app.net.network, PROGRAM, instance);
+        intent_for_test(
+            &app.net.network,
+            PROGRAM,
+            instance,
+            Intent::Showing(ROUTE.into()),
+        );
     }
     turn(&app, &mut native);
     for instance in shown {
-        let asks = item_asks_for_test(PROGRAM, instance);
+        let asks = item_asks_for_test(&app.net.network, PROGRAM, instance);
         let [(ask, route)] = asks.as_slice() else {
             panic!("pane {instance} was asked {asks:?}");
         };
         assert_eq!(route, ROUTE);
-        intent_for_test(PROGRAM, instance, Intent::Item(*ask, ITEM.into()));
+        intent_for_test(
+            &app.net.network,
+            PROGRAM,
+            instance,
+            Intent::Item(*ask, ITEM.into()),
+        );
     }
     turn(&app, &mut native);
     let held = [console, second].map(|key| pane_in(key, &native).and_then(|(_, item)| item));
@@ -3132,23 +2877,33 @@ fn a_close_from_the_sidebar_closes_its_item_in_every_window_of_the_network(
 #[gpui_kit::test]
 fn a_link_to_a_place_in_the_item_a_covered_pane_shows_raises_that_pane(cx: &mut TestAppContext) {
     use crate::runtime::{
-        Intent, follow_items_for_test, in_hand, intent_for_test, item_asks_for_test, take_route,
+        Intent, follow_items_for_test, intent_for_test, item_asks_for_test, take_route,
     };
     const CHAT: &str = "covered-chat";
     const PAGES: &str = "front-pages";
     let (app, console, _, mut native, chat) = floating_console(CHAT, cx);
-    crate::runtime::seat_for_test(PAGES, 560);
+    crate::runtime::seat_for_test(&app.net.network, PAGES, 560);
     let roster = crate::runtime::Roster::listing(&[CHAT, PAGES]);
     app.rail
         .update(&mut native, |rail, cx| rail.read_off(roster, cx));
-    follow_items_for_test(CHAT, chat);
-    intent_for_test(CHAT, chat, Intent::Showing("room/1".into()));
+    follow_items_for_test(&app.net.network, CHAT, chat);
+    intent_for_test(
+        &app.net.network,
+        CHAT,
+        chat,
+        Intent::Showing("room/1".into()),
+    );
     turn(&app, &mut native);
-    let asks = item_asks_for_test(CHAT, chat);
+    let asks = item_asks_for_test(&app.net.network, CHAT, chat);
     let [(ask, _)] = asks.as_slice() else {
         panic!("the chat pane was asked {asks:?}");
     };
-    intent_for_test(CHAT, chat, Intent::Item(*ask, "room/1".into()));
+    intent_for_test(
+        &app.net.network,
+        CHAT,
+        chat,
+        Intent::Item(*ask, "room/1".into()),
+    );
     turn(&app, &mut native);
     let desk = desk_of(&app, console, &native);
     desk.update(&mut native, |desk, cx| {
@@ -3167,11 +2922,16 @@ fn a_link_to_a_place_in_the_item_a_covered_pane_shows_raises_that_pane(cx: &mut 
             windows.open_link(&format!("duck://{CHAT}/{place}"), Some((from, 1)), cx)
         });
         turn(&app, &mut native);
-        let asks = item_asks_for_test(CHAT, chat);
+        let asks = item_asks_for_test(&app.net.network, CHAT, chat);
         let Some((ask, _)) = (asks.iter()).find(|(_, route)| route.as_str() == place) else {
             panic!("a link from {from} did not ask the chat pane: {asks:?}");
         };
-        intent_for_test(CHAT, chat, Intent::Item(*ask, "room/1".into()));
+        intent_for_test(
+            &app.net.network,
+            CHAT,
+            chat,
+            Intent::Item(*ask, "room/1".into()),
+        );
         turn(&app, &mut native);
         let chats = desk.read_with(&native, |desk, _| {
             (desk.get().panes.iter())
@@ -3180,7 +2940,7 @@ fn a_link_to_a_place_in_the_item_a_covered_pane_shows_raises_that_pane(cx: &mut 
         });
         assert_eq!(chats, 1, "a link from {from} opened another chat pane");
         assert_eq!(
-            take_route(in_hand(), CHAT, chat).as_deref(),
+            take_route(&app.net.network, CHAT, chat).as_deref(),
             Some(place),
             "a link from {from} did not reach the pane showing its room"
         );
@@ -3189,7 +2949,7 @@ fn a_link_to_a_place_in_the_item_a_covered_pane_shows_raises_that_pane(cx: &mut 
 
 #[gpui_kit::test]
 fn each_sidebar_row_opens_its_own_pane_and_raises_it_again(cx: &mut TestAppContext) {
-    use crate::runtime::{Intent, in_hand, intent_for_test, take_route};
+    use crate::runtime::{Intent, intent_for_test, take_route};
     const CHAT: &str = "row-panes";
     let (app, console, _, mut native, _) = floating_console(CHAT, cx);
     let roster = crate::runtime::Roster::listing(&[CHAT]);
@@ -3235,15 +2995,20 @@ fn each_sidebar_row_opens_its_own_pane_and_raises_it_again(cx: &mut TestAppConte
             panic!("{room} opened {new:?}, not one pane of its own");
         };
         assert_eq!(
-            take_route(in_hand(), CHAT, *instance).as_deref(),
+            take_route(&app.net.network, CHAT, *instance).as_deref(),
             Some(room)
         );
         opened.push(*instance);
     }
-    crate::runtime::seat_for_test(CHAT, 560);
+    crate::runtime::seat_for_test(&app.net.network, CHAT, 560);
     turn(&app, &mut native);
     for (instance, room) in opened.iter().zip(["room/all", "room/qa"]) {
-        intent_for_test(CHAT, *instance, Intent::Showing(room.into()));
+        intent_for_test(
+            &app.net.network,
+            CHAT,
+            *instance,
+            Intent::Showing(room.into()),
+        );
     }
     turn(&app, &mut native);
     let count = panes(&native).len();
@@ -3276,148 +3041,6 @@ fn each_sidebar_row_opens_its_own_pane_and_raises_it_again(cx: &mut TestAppConte
         panes(&native).len(),
         count,
         "a Programs row opened a pane of its own"
-    );
-}
-
-/// A chain opened apart is its copy's: a switch to its node, a link to it and a banner of it go
-/// to that copy, and the console stays on the network it shows.
-#[gpui_kit::test]
-fn a_chain_opened_apart_takes_its_switch_link_and_banner_and_the_console_stays(
-    cx: &mut TestAppContext,
-) {
-    use crate::shell::apart::{Handed, Heard};
-    let (app, _) = console(cx);
-    let (apart, copies, _dir) = crate::shell::apart::tests::apart(cx);
-    app.windows
-        .update(cx, |windows, cx| windows.apart_by(apart.clone(), cx));
-    let node = crate::backend::RecentEndpoint {
-        genesis: Some([3; 32]),
-        ..listed_node(THERE, "apart-test")
-    };
-    let chain = chain_of(&node);
-    let here = crate::backend::RecentEndpoint {
-        genesis: Some([4; 32]),
-        ..listed_node(HERE, "apart-here")
-    };
-    let in_hand = chain_of(&here);
-    app.session.update(cx, |session, cx| {
-        let state = SessionState {
-            connected: true,
-            connected_rpc: HERE.into(),
-            chain: in_hand,
-            recent_endpoints: vec![here, node],
-            ..SessionState::default()
-        };
-        session.seed(state, cx)
-    });
-    app.windows
-        .update(cx, |windows, cx| windows.open_apart(HERE.into(), cx));
-    app.windows
-        .update(cx, |windows, cx| windows.open_apart(THERE.into(), cx));
-    assert_eq!(
-        copies.reached(),
-        [(chain.clone(), THERE.into(), None)],
-        "the chain in hand opened separately"
-    );
-    let watching = Heard::Watching {
-        chain: chain.clone(),
-        node: THERE.into(),
-    };
-    apart.update(cx, |apart, cx| apart.heard(watching, cx));
-    app.windows
-        .update(cx, |windows, cx| windows.switch(THERE.into(), cx));
-    listed(&app, &["chat"], cx);
-    let link = ducklink::mint(&chain, "chat", &["room", "42"]).expect("a link");
-    app.windows
-        .update(cx, |windows, cx| windows.open_link(&link, None, cx));
-    let banner = crate::runtime::notify::Opened::Row {
-        chain: chain.clone(),
-        row: 1,
-    };
-    app.windows.update(cx, |windows, cx| {
-        windows.posted(super::windows::Posted::Banner(banner, None), cx)
-    });
-    let state = app
-        .session
-        .read_with(cx, |session, _| session.get().clone());
-    assert!(
-        state.reaching.is_empty() && !state.connecting,
-        "the console went to a chain opened apart"
-    );
-    assert_eq!(
-        copies.handed(),
-        [
-            (chain.clone(), Handed::Forward),
-            (chain.clone(), Handed::Link(link)),
-            (chain, Handed::Row(1))
-        ]
-    );
-}
-
-/// A banner of a chain opened apart, its row or its link, goes whole to that chain's copy, and
-/// this copy does not come forward for it.
-#[gpui_kit::test]
-fn a_banner_of_a_chain_opened_apart_goes_whole_to_its_copy_and_this_copy_stays_back(
-    cx: &mut TestAppContext,
-) {
-    use crate::runtime::notify::Opened;
-    use crate::shell::apart::{Handed, Heard};
-    let (app, _) = console(cx);
-    let (apart, copies, _dir) = crate::shell::apart::tests::apart(cx);
-    app.windows
-        .update(cx, |windows, cx| windows.apart_by(apart.clone(), cx));
-    let node = crate::backend::RecentEndpoint {
-        genesis: Some([5; 32]),
-        ..listed_node(THERE, "apart-banner")
-    };
-    let chain = chain_of(&node);
-    let here = crate::backend::RecentEndpoint {
-        genesis: Some([6; 32]),
-        ..listed_node(HERE, "apart-banner-here")
-    };
-    let in_hand = chain_of(&here);
-    app.session.update(cx, |session, cx| {
-        let state = SessionState {
-            connected: true,
-            connected_rpc: HERE.into(),
-            chain: in_hand,
-            recent_endpoints: vec![here, node],
-            ..SessionState::default()
-        };
-        session.seed(state, cx)
-    });
-    let watching = Heard::Watching {
-        chain: chain.clone(),
-        node: THERE.into(),
-    };
-    apart.update(cx, |apart, cx| apart.heard(watching, cx));
-    listed(&app, &["chat"], cx);
-    let activated = || crate::shell::windows::ACTIVATED.with_borrow(|told| told.len());
-    let before = activated();
-    let link = ducklink::mint(&chain, "chat", &["room", "42"]).expect("a link");
-    let clicked = [
-        Opened::Row {
-            chain: chain.clone(),
-            row: 7,
-        },
-        Opened::Link(link.clone()),
-    ];
-    for opened in clicked {
-        app.windows.update(cx, |windows, cx| {
-            let banner = super::windows::Posted::Banner(opened, Some("banner-1_TIME9".into()));
-            windows.posted(banner, cx)
-        });
-    }
-    cx.run_until_parked();
-    assert_eq!(
-        copies.handed(),
-        [(chain.clone(), Handed::Row(7)), (chain, Handed::Link(link))],
-        "the copy was not handed the banner's row and link"
-    );
-    assert_eq!(
-        activated(),
-        before,
-        "this copy came forward for a banner its copy opens"
     );
 }
 
@@ -3540,10 +3163,6 @@ fn the_first_desk_fills_its_display(cx: &mut TestAppContext) {
     let (desk, work, full) = frame(handle, cx);
     assert_eq!(desk, work, "opened as the desk, it fills the work area");
     assert!(!full, "in place");
-}
-
-fn chain_of(node: &crate::backend::RecentEndpoint) -> String {
-    ducktape_host::session::chain_of_node(std::slice::from_ref(node), &node.url).expect("its chain")
 }
 
 #[gpui_kit::test]

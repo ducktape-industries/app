@@ -460,22 +460,17 @@ fn the_quit_drain_waits_for_a_queued_set() {
     let _ = std::fs::remove_dir_all(config);
 }
 
-/// A followed set's notifier keeps its file on its own chain while the
-/// set runs, whatever the views' connection did since; once the set left
-/// (its chain taken up in hand) it is refused, so the run in hand is the
-/// file's one writer.
+/// A view keeps its file on its network's chain while that network holds
+/// the connection it was made on; once the network moved on it is refused,
+/// so the run on the network's connection now is the file's one writer.
 #[test]
-fn a_left_set_writes_no_store() {
+fn a_network_moved_on_writes_no_store() {
     let mut view = crate::runtime::kernel::tests::view();
-    let apart = super::super::roster::Network::new(true);
-    view.connection = super::super::Connection {
-        chain: "other-network#1".into(),
-        rev: view.connection.rev.wrapping_sub(1),
-        on: super::super::roster::On::of(&apart),
-        ..Default::default()
-    };
+    let network = super::super::roster::Network::new();
+    view.connection = network.connection.lock().unwrap().clone();
+    view.connection.chain = "other-network#1".into();
     assert!(file(&view, &None).is_ok(), "{:?}", file(&view, &None));
-    apart.left.store(true, std::sync::atomic::Ordering::SeqCst);
+    network.connection.lock().unwrap().rev += 1;
     assert_eq!(
         file(&view, &None).unwrap_err().code,
         methods::refusal::STALE_CONNECTION

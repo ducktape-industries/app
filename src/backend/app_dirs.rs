@@ -19,16 +19,6 @@ use std::path::PathBuf;
 const APP: &str = "ducktape";
 const CONFIG: [&str; 3] = ["XDG_CONFIG_HOME", ".config", "Library/Application Support"];
 const PROFILES: &str = "profiles";
-const PREFS: &str = "prefs.json";
-
-static PROFILE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-
-pub(crate) fn name_profile(name: &str) -> Result<(), String> {
-    a_profile(name)?;
-    PROFILE
-        .set(name.to_owned())
-        .map_err(|_| "this launch has named its profile already".to_owned())
-}
 
 fn a_profile(name: &str) -> Result<(), String> {
     match a_profile_name(name) {
@@ -44,40 +34,9 @@ fn a_profile_name(name: &str) -> bool {
     !name.is_empty() && !name.starts_with('.') && name.chars().all(allowed)
 }
 
-pub(crate) fn profile_named() -> Option<&'static str> {
-    PROFILE.get().map(String::as_str)
-}
-
-pub(crate) fn under_profile(dir: PathBuf) -> PathBuf {
-    profiled(dir, profile_named())
-}
-
-fn profiled(dir: PathBuf, profile: Option<&str>) -> PathBuf {
-    match profile {
-        Some(name) => dir.join(PROFILES).join(name),
-        None => dir,
-    }
-}
-
 pub(crate) fn config_dir() -> Result<PathBuf, String> {
-    install_config_dir().map(under_profile)
-}
-
-pub(crate) fn install_config_dir() -> Result<PathBuf, String> {
     let [var, linux, macos] = CONFIG;
     platform_dir(var, linux, macos)
-}
-
-pub(crate) fn config_dir_of(profile: &str) -> Result<PathBuf, String> {
-    a_profile(profile)?;
-    Ok(profiled(install_config_dir()?, Some(profile)))
-}
-
-pub(crate) fn original_prefs() -> Option<serde_json::Value> {
-    let bytes = std::fs::read(install_config_dir().ok()?.join(PREFS)).ok()?;
-    let mut prefs: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-    prefs.as_object_mut()?.remove("endpoints");
-    Some(prefs)
 }
 
 pub(crate) fn config_is_default() -> bool {
@@ -92,10 +51,6 @@ pub(crate) fn config_is_default() -> bool {
 }
 
 pub(crate) fn data_dir() -> Result<PathBuf, String> {
-    install_data_dir().map(under_profile)
-}
-
-pub(crate) fn install_data_dir() -> Result<PathBuf, String> {
     platform_dir(
         "XDG_DATA_HOME",
         ".local/share",
@@ -104,35 +59,35 @@ pub(crate) fn install_data_dir() -> Result<PathBuf, String> {
 }
 
 pub(crate) fn state_dir() -> Result<PathBuf, String> {
-    install_state_dir().map(under_profile)
-}
-
-fn install_state_dir() -> Result<PathBuf, String> {
     platform_dir("XDG_STATE_HOME", ".local/state", "Library/Logs")
 }
 
 pub(crate) fn cache_dir() -> Result<PathBuf, String> {
-    install_cache_dir().map(under_profile)
-}
-
-fn install_cache_dir() -> Result<PathBuf, String> {
     platform_dir("XDG_CACHE_HOME", ".cache", "Library/Caches")
 }
 
+/// The profiles an earlier release kept under the config folder, one for each network it opened
+/// separately.
+pub(crate) fn profile_names() -> Vec<String> {
+    let Ok(read) = config_dir().and_then(|config| {
+        std::fs::read_dir(config.join(PROFILES)).map_err(|error| error.to_string())
+    }) else {
+        return Vec::new();
+    };
+    let names = read.filter_map(|entry| entry.ok()?.file_name().into_string().ok());
+    names.filter(|name| a_profile_name(name)).collect()
+}
+
+/// A profile's folders, each install folder's once: config first, cache last.
 pub(crate) fn profile_dirs(profile: &str) -> Result<Vec<PathBuf>, String> {
     a_profile(profile)?;
-    let installs = [
-        install_config_dir()?,
-        install_data_dir()?,
-        install_state_dir()?,
-        install_cache_dir()?,
-    ];
+    let installs = [config_dir()?, data_dir()?, state_dir()?, cache_dir()?];
     Ok(profiles_of(installs, profile))
 }
 
 fn profiles_of(installs: [PathBuf; 4], profile: &str) -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = Vec::new();
-    for dir in installs.map(|dir| profiled(dir, Some(profile))) {
+    for dir in installs.map(|dir| dir.join(PROFILES).join(profile)) {
         if !dirs.contains(&dir) {
             dirs.push(dir);
         }
@@ -209,16 +164,6 @@ mod tests {
     }
 
     #[test]
-    fn a_profile_moves_a_folder_under_profiles_and_no_profile_keeps_it() {
-        let base = PathBuf::from("/home/op/.config/ducktape");
-        assert_eq!(
-            profiled(base.clone(), Some("duckpond-725bcad1")),
-            PathBuf::from("/home/op/.config/ducktape/profiles/duckpond-725bcad1")
-        );
-        assert_eq!(profiled(base.clone(), None), base);
-    }
-
-    #[test]
     fn a_profiles_folders_are_each_install_folders_once() {
         let support = PathBuf::from("/Users/p/Library/Application Support/ducktape");
         let logs = PathBuf::from("/Users/p/Library/Logs/ducktape");
@@ -242,11 +187,5 @@ mod tests {
         for refused in ["", ".", "..", ".hidden", "a/b", "a b"] {
             assert!(!a_profile_name(refused), "{refused:?}");
         }
-    }
-
-    #[test]
-    fn no_folder_is_named_for_a_name_no_profile_takes() {
-        let refused = config_dir_of("duckpond#725bcad1").unwrap_err();
-        assert!(refused.contains("is no profile name"), "{refused}");
     }
 }

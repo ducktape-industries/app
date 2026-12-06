@@ -24,10 +24,8 @@ pub(crate) use fixtures::render_tree_fixture;
 mod live;
 #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
 pub(crate) use live::Live;
-pub(crate) mod apart;
 pub(crate) mod entities;
 mod figure;
-pub(crate) mod follow;
 mod help;
 pub(crate) mod launcher_shortcut;
 pub(crate) use help::chords;

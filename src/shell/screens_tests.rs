@@ -666,6 +666,7 @@ fn the_notification_centre_lists_rows_under_the_bell(cx: &mut TestAppContext) {
     {
         let mut center = center.lock();
         center.post(
+            "",
             &silent,
             "chat",
             "Chat",
@@ -673,6 +674,7 @@ fn the_notification_centre_lists_rows_under_the_bell(cx: &mut TestAppContext) {
             now,
         );
         center.post(
+            "",
             &silent,
             "chat",
             "Chat",
@@ -680,6 +682,7 @@ fn the_notification_centre_lists_rows_under_the_bell(cx: &mut TestAppContext) {
             now,
         );
         center.post(
+            "",
             &silent,
             "chat",
             "Chat",
@@ -766,7 +769,7 @@ fn the_unread_badge_has_one_shape_wherever_the_bell_hangs(cx: &mut TestAppContex
                     link: "duck://chat/design".into(),
                     ..Default::default()
                 };
-                center.post(&silent, "chat", "Chat", note, now);
+                center.post("", &silent, "chat", "Chat", note, now);
             }
         }
         let app = entities(&view, &mut native);

@@ -106,24 +106,29 @@ async fn module(node: &Node, code: abi::BlobId) -> Result<Module, wire::Error> {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+    use crate::runtime::roster::{Network, On};
 
-    fn node() -> Node {
+    fn node(network: &Arc<Network>) -> Node {
         Node {
             client: RpcClient::new("http://127.0.0.1:9"),
             network: "test#1".into(),
-            on: Default::default(),
+            on: On::of(network),
         }
     }
 
-    pub(in crate::runtime) fn list_program(program: &str, seed: u8, bare: bool, wat: Option<&str>) {
+    pub(in crate::runtime) fn list_program(
+        network: &Network,
+        program: &str,
+        seed: u8,
+        bare: bool,
+        wat: Option<&str>,
+    ) {
         let code = abi::BlobId::Sha256([seed; 32]);
-        super::super::super::roster::roster()
-            .lock()
-            .push(crate::backend::views::Program {
-                name: program.into(),
-                code,
-                bare,
-            });
+        network.roster.lock().push(crate::backend::views::Program {
+            name: program.into(),
+            code,
+            bare,
+        });
         let module = wat.map(|wat| {
             let bytes = wat::parse_str(wat).unwrap();
             let hash: [u8; 32] = sha2::Sha256::digest(&bytes).into();
@@ -149,23 +154,28 @@ pub(super) mod tests {
 
     #[tokio::test]
     async fn an_op_reads_as_its_program_describes_it() {
-        list_program("describe-good", 0xd1, false, Some(HI));
-        let first = described(&node(), "describe-good", vec![1, 2]).await;
+        let network = Network::new();
+        list_program(&network, "describe-good", 0xd1, false, Some(HI));
+        let first = described(&node(&network), "describe-good", vec![1, 2]).await;
         assert_eq!(first.unwrap().unwrap().title, "hi");
         modules()
             .lock()
             .unwrap()
             .insert(abi::BlobId::Sha256([0xd1; 32]), kept(None));
-        let kept = described(&node(), "describe-good", vec![1, 2]).await;
+        let kept = described(&node(&network), "describe-good", vec![1, 2]).await;
         assert_eq!(kept.unwrap().unwrap().title, "hi");
-        assert_eq!(described(&node(), "describe-good", vec![3]).await, Ok(None));
+        assert_eq!(
+            described(&node(&network), "describe-good", vec![3]).await,
+            Ok(None)
+        );
     }
 
     #[tokio::test]
     async fn no_section_a_hostile_one_or_no_program_describes_nothing() {
-        list_program("describe-loops", 0xd2, false, Some(LOOPS));
-        list_program("describe-none", 0xd3, false, None);
-        list_program("describe-view", 0xd4, true, Some(HI));
+        let network = Network::new();
+        list_program(&network, "describe-loops", 0xd2, false, Some(LOOPS));
+        list_program(&network, "describe-none", 0xd3, false, None);
+        list_program(&network, "describe-view", 0xd4, true, Some(HI));
         for program in [
             "describe-loops",
             "describe-none",
@@ -173,7 +183,7 @@ pub(super) mod tests {
             "unlisted",
         ] {
             assert_eq!(
-                described(&node(), program, vec![1]).await,
+                described(&node(&network), program, vec![1]).await,
                 Ok(None),
                 "{program}"
             );
@@ -227,22 +237,18 @@ pub(super) mod tests {
             .lock()
             .unwrap()
             .insert(code, kept(Some((hash, Arc::from(module), None))));
-        let apart = super::super::super::roster::Network::new(true);
-        apart.roster.lock().push(crate::backend::views::Program {
+        let (listing, other) = (Network::new(), Network::new());
+        listing.roster.lock().push(crate::backend::views::Program {
             name: program.into(),
             code,
             bare: false,
         });
-        let followed = Node {
-            on: super::super::super::roster::On::of(&apart),
-            ..node()
-        };
-        let read = described(&followed, program, vec![5]).await.unwrap();
+        let read = described(&node(&listing), program, vec![5]).await.unwrap();
         assert_eq!(read.map(|read| read.title).as_deref(), Some("hi"));
         assert_eq!(
-            described(&node(), program, vec![5]).await,
+            described(&node(&other), program, vec![5]).await,
             Ok(None),
-            "the app's roster lists no such program"
+            "another network's roster lists no such program"
         );
     }
 
@@ -251,10 +257,13 @@ pub(super) mod tests {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()
             .unwrap();
-        let refused = runtime.block_on(describe(node(), vec![9])).unwrap_err();
+        let network = Network::new();
+        let refused = runtime
+            .block_on(describe(node(&network), vec![9]))
+            .unwrap_err();
         assert_eq!(refused.code, refusal::MALFORMED_REQUEST);
         let ask = methods::encode(&("unlisted".to_owned(), vec![1u8]));
-        let answer = runtime.block_on(describe(node(), ask)).unwrap();
+        let answer = runtime.block_on(describe(node(&network), ask)).unwrap();
         assert_eq!(methods::decode::<Description>(&answer), Ok(None));
     }
 }
@@ -273,11 +282,12 @@ mod stage {
         let programs = views::programs(&client, &network, &*crate::backend::query_signer(&network))
             .await
             .expect("its roster");
-        *super::super::super::roster::roster().lock() = programs;
+        let listing = crate::runtime::roster::Network::new();
+        *listing.roster.lock() = programs;
         let node = Node {
             client,
             network,
-            on: Default::default(),
+            on: crate::runtime::roster::On::of(&listing),
         };
         let mut counts: std::collections::BTreeMap<String, (u64, u64)> = Default::default();
         let every = Blocks {

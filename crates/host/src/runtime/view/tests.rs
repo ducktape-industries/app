@@ -58,7 +58,14 @@ fn scripted_view() -> View {
             (func (export "snapshot") (result i64) unreachable)
             (func (export "restore") (param i32 i32) (result i64) unreachable))"#,
     );
-    View::instantiate("scripted", crate::contract::runner(), module, "scripted").unwrap()
+    View::instantiate(
+        &own_network(),
+        "scripted",
+        crate::contract::runner(),
+        module,
+        "scripted",
+    )
+    .unwrap()
 }
 
 #[test]
@@ -411,7 +418,7 @@ fn a_view_drawing_a_fresh_picture_every_tick_stays_in_its_budget() {
 fn a_ticked_view_survives_a_swap_with_its_state() {
     let path = std::env::var("DUCKTAPE_VIEW_PROBE").expect("DUCKTAPE_VIEW_PROBE");
     let bytes = std::fs::read(path).expect("probe bytes");
-    let mut old = View::from_bytes("probe", &bytes, "probe").expect("loads");
+    let mut old = View::from_bytes(&own_network(), "probe", &bytes, "probe").expect("loads");
     assert_eq!(old.name, "Exported");
     assert_eq!(old.min_width, 480, "the probe declares none: the default");
     old.tick();
@@ -458,8 +465,14 @@ fn a_ticked_view_survives_a_swap_with_its_state() {
     assert_eq!(label(&fresh).0, "1", "drawn from the state it was handed");
 
     // a state that is not the view's own is the view's refusal, not a trap
-    let mut next =
-        View::instantiate("probe", crate::contract::runner(), code, "probe").expect("instantiates");
+    let mut next = View::instantiate(
+        &own_network(),
+        "probe",
+        crate::contract::runner(),
+        code,
+        "probe",
+    )
+    .expect("instantiates");
     assert!(matches!(
         futures::executor::block_on(next.restore(b"not a snapshot", "probe")),
         Ok(Restored::Refused(_))
@@ -470,24 +483,22 @@ fn a_ticked_view_survives_a_swap_with_its_state() {
 /// seat loads.
 #[test]
 fn a_view_says_its_min_width_once_it_is_drawn() {
+    let network = crate::runtime::Network::new();
     let seat = Mounted::seat();
-    registry()
-        .lock()
-        .unwrap()
-        .insert(("min-width-seat", 7), seat.clone());
-    assert_eq!(min_width("min-width-seat", None), None, "loading");
+    lock(&network.seats).insert(("min-width-seat", 7), seat.clone());
+    assert_eq!(network.min_width("min-width-seat"), None, "loading");
     seat.lock().unwrap().slot = Slot::Compiled(ViewCode::for_test("", "", 640));
     assert_eq!(
-        min_width("min-width-seat", None),
+        network.min_width("min-width-seat"),
         Some(640.),
         "its manifest's"
     );
     let mut view = wat_view("unreachable", "unreachable", None);
     view.min_width = 680;
     seat.lock().unwrap().slot = Slot::Ready(Box::new(view));
-    assert_eq!(min_width("min-width-seat", None), Some(680.));
-    registry().lock().unwrap().remove(&("min-width-seat", 7));
-    assert_eq!(min_width("min-width-seat", None), None, "gone");
+    assert_eq!(network.min_width("min-width-seat"), Some(680.));
+    lock(&network.seats).remove(&("min-width-seat", 7));
+    assert_eq!(network.min_width("min-width-seat"), None, "gone");
 }
 
 /// A view built against another wire than this app's runs. Where the two
@@ -508,7 +519,8 @@ fn a_view_on_another_wire_runs_and_its_failure_names_the_node_and_both_wires() {
         wire::manifest::MANIFEST_SECTION
     ))
     .unwrap();
-    let mut view = View::from_bytes("foreign", &bytes, "foreign").expect("loaded all the same");
+    let mut view = View::from_bytes(&own_network(), "foreign", &bytes, "foreign")
+        .expect("loaded all the same");
     assert_eq!((view.name.as_str(), view.wire.as_str()), ("Foreign", "0"));
     // a tree whose second child is a node kind this app does not know
     let space = wire::encode(&wire::Node::Space)[0];
@@ -578,8 +590,8 @@ fn growing_past_memory(in_init: bool) -> View {
     let runner = crate::contract::runner();
     let (code, _held) =
         View::prepare(&**runner, Code::of(&bytes), "past-memory").expect("prepared");
-    let mut view =
-        View::instantiate("past-memory", runner, code, "past-memory").expect("instantiated");
+    let mut view = View::instantiate(&own_network(), "past-memory", runner, code, "past-memory")
+        .expect("instantiated");
     view.wire = "0".into();
     view
 }
@@ -691,6 +703,7 @@ fn wat_code(snapshot: &str, restore: &str, tick: Option<&[u8]>) -> [u8; 32] {
 /// A drawn instance of [`wat_code`].
 fn wat_view(snapshot: &str, restore: &str, tick: Option<&[u8]>) -> View {
     View::instantiate(
+        &own_network(),
         "wat",
         crate::contract::runner(),
         wat_code(snapshot, restore, tick),
@@ -886,7 +899,14 @@ fn count(view: &View) -> u8 {
 /// load a block would start for a new deployment of it.
 fn counting_seat(program: &'static str) -> ([u8; 32], Arc<()>, Load) {
     let code = counting_code();
-    let mut old = View::instantiate(program, crate::contract::runner(), code, program).unwrap();
+    let mut old = View::instantiate(
+        &own_network(),
+        program,
+        crate::contract::runner(),
+        code,
+        program,
+    )
+    .unwrap();
     old.capabilities = vec![Capability::Clock];
     old.init(program).unwrap();
     old.redraw(&None);
@@ -899,7 +919,7 @@ fn counting_seat(program: &'static str) -> ([u8; 32], Arc<()>, Load) {
         program,
         seat,
         generation,
-        asked_of: connection().lock().unwrap().clone(),
+        asked_of: lock(&own_network().connection).clone(),
         code: Some((::abi::BlobId::Sha256([7; 32]), false)),
     };
     (code, alive, load)
@@ -1172,7 +1192,7 @@ fn a_swap_keeps_the_network_of_the_view_it_replaces() {
         ..Default::default()
     });
     let ok = |len: usize| format!("i64.const {}", wire::abi::pack(0, len as u32));
-    let network = crate::runtime::Network::new(false);
+    let network = crate::runtime::Network::new();
     let client = crate::backend::rpc_client("http://127.0.0.1:9");
     let mut old = wat_view(&ok(1), &ok(1), Some(&frame));
     old.connection = network.take(&client, "other", "other#1");
@@ -1186,7 +1206,7 @@ fn a_swap_keeps_the_network_of_the_view_it_replaces() {
 
 #[test]
 fn a_restarted_view_keeps_its_network() {
-    let network = crate::runtime::Network::new(false);
+    let network = crate::runtime::Network::new();
     let client = crate::backend::rpc_client("http://127.0.0.1:9");
     let mut view = crate::runtime::kernel::tests::view();
     view.connection = network.take(&client, "other", "other#1");
@@ -1293,3 +1313,5 @@ fn a_parked_swap_lets_the_drawn_view_take_its_input_first_and_never_waits_on_ans
     );
     assert!(locked.swap.is_none() && locked.outdated.is_none() && !locked.owned);
 }
+
+use crate::runtime::kernel::tests::own_network;

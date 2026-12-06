@@ -35,7 +35,7 @@ async fn a_host_that_runs_no_node_mints_no_invite() {
     let node = Node {
         client: RpcClient::new("http://127.0.0.1:1"),
         network: "test-network".into(),
-        on: Default::default(),
+        on: crate::runtime::roster::On::none(),
     };
     let ask = methods::encode(&methods::CreateInvite { ttl_days: 7 });
     let refusal = invite(node, ask).await.unwrap_err();
@@ -90,7 +90,7 @@ fn applying_node_with_a_lost_answer(lost: &'static str) -> (Node, Sent) {
     let node = Node {
         client: RpcClient::new(format!("http://{}", listener.local_addr().unwrap())),
         network: "test-network".into(),
-        on: Default::default(),
+        on: crate::runtime::roster::On::none(),
     };
     let submits = Sent::default();
     let counted = submits.clone();
@@ -404,7 +404,7 @@ fn node_refusing_duplicates() -> (Node, std::sync::Arc<std::sync::atomic::Atomic
     let node = Node {
         client: RpcClient::new(format!("http://{}", listener.local_addr().unwrap())),
         network: "test-network".into(),
-        on: Default::default(),
+        on: crate::runtime::roster::On::none(),
     };
     let applied_count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let counted = applied_count.clone();
@@ -498,7 +498,7 @@ fn counted_changes_node(
     let node = Node {
         client: RpcClient::new(format!("http://{}", listener.local_addr().unwrap())),
         network: "test-network".into(),
-        on: Default::default(),
+        on: crate::runtime::roster::On::none(),
     };
     handle().spawn(async move {
         use futures::{SinkExt as _, StreamExt as _};
@@ -599,7 +599,7 @@ fn flaky_changes_node() -> Flaky {
     let node = Node {
         client: RpcClient::new(format!("http://{}", listener.local_addr().unwrap())),
         network: "test-network".into(),
-        on: Default::default(),
+        on: crate::runtime::roster::On::none(),
     };
     let (up, refuses) = (
         Arc::new(AtomicBool::new(true)),
@@ -805,7 +805,7 @@ fn a_reconnect_opens_a_views_subscriptions_again_on_the_new_node() {
         chain: String::new(),
         rev,
         live: None,
-        on: Default::default(),
+        on: crate::runtime::roster::On::none(),
     });
     assert_eq!(refused(&mut view, 2).0, refusal::STALE_CONNECTION);
     assert_eq!(view.pending, [], "a subscription was refused");
@@ -863,7 +863,7 @@ fn connection_to(view: &View, node: Node) -> crate::runtime::Connection {
         chain: String::new(),
         rev: view.connection.rev + 1,
         live: None,
-        on: Default::default(),
+        on: crate::runtime::roster::On::none(),
     }
 }
 
@@ -1034,7 +1034,7 @@ fn put_node(carried: Option<abi::Outcome>) -> PutNode {
     let node = Node {
         client: RpcClient::new(format!("http://{}", listener.local_addr().unwrap())),
         network: "test-network".into(),
-        on: Default::default(),
+        on: crate::runtime::roster::On::none(),
     };
     let fake = PutNode {
         node,
@@ -1413,7 +1413,7 @@ fn unanswered_put_node() -> (Node, tokio::sync::watch::Receiver<bool>) {
     let node = Node {
         client: RpcClient::new(format!("http://{}", listener.local_addr().unwrap())),
         network: "test-network".into(),
-        on: Default::default(),
+        on: crate::runtime::roster::On::none(),
     };
     let (began, beginning) = tokio::sync::watch::channel(false);
     let (cut, cutting) = tokio::sync::watch::channel(false);
@@ -1534,7 +1534,7 @@ async fn a_put_of_a_file_whose_size_changed_since_the_pick_is_a_host_fault() {
     let nowhere = Node {
         client: RpcClient::new("http://127.0.0.1:1"),
         network: "test-network".into(),
-        on: Default::default(),
+        on: crate::runtime::roster::On::none(),
     };
     let refusal = put(nowhere, blobs, |_| {}).await.unwrap_err();
     assert_eq!(refusal.code, refusal::HOST_FAULT);
@@ -1618,7 +1618,7 @@ async fn the_try_network_holds_a_put() {
     let node = Node {
         client: client.clone(),
         network: status.network.clone(),
-        on: Default::default(),
+        on: crate::runtime::roster::On::none(),
     };
     let asked = std::time::Instant::now();
     let held = methods::decode(&put(node, blobs, |_| {}).await.unwrap()).unwrap();
@@ -1800,7 +1800,7 @@ fn heads_node(tip: u64) -> HeadsNode {
     let node = Node {
         client: RpcClient::new(format!("http://{}", listener.local_addr().unwrap())),
         network: "test-network".into(),
-        on: Default::default(),
+        on: crate::runtime::roster::On::none(),
     };
     let (told, sockets) = std::sync::mpsc::channel();
     let (tip, heads) = tokio::sync::watch::channel(tip);
@@ -1959,43 +1959,36 @@ fn a_view_not_presented_holds_no_socket() {
     );
 }
 
-/// A followed set's request (`Connection::on`) is asked of its own node,
-/// whatever the views' connection did since (a reconnect moves `rev`), and
-/// refused `stale_connection` only once its set left. A view's own is as
-/// before: refused once the app reconnected, asked otherwise.
+/// A request (`Connection::on`) is asked of its own network's node while
+/// that network holds the connection it was made on, and refused
+/// `stale_connection` once the network moved on (a reconnect or a let go
+/// moves `rev`) or is gone.
 #[test]
-fn a_followed_request_is_stale_only_once_its_set_left() {
+fn a_request_is_stale_once_its_network_moved_on() {
     let mut view = view();
-    let rev = view.connection.rev;
-    let apart = super::super::super::roster::Network::new(true);
-    view.connection = crate::runtime::Connection {
-        components: None,
-        client: Some(RpcClient::new("http://127.0.0.1:1")),
-        network: "other-network".into(),
-        chain: "other-network#1".into(),
-        // from before the views' last connect
-        rev: rev.wrapping_sub(1),
-        live: None,
-        on: super::super::super::roster::On::of(&apart),
-    };
-    let node = connected(&mut view, 1).expect("asked of its own node");
-    assert!(node.on.followed(), "its node reads its set's roster");
-    apart.left.store(true, std::sync::atomic::Ordering::SeqCst);
+    let network = super::super::super::roster::Network::new();
+    let mut connection = network.connection.lock().unwrap().clone();
+    connection.client = Some(RpcClient::new("http://127.0.0.1:1"));
+    connection.network = "net".into();
+    view.connection = connection;
+    assert!(
+        connected(&mut view, 1).is_some(),
+        "asked of its network's node"
+    );
+    network.connection.lock().unwrap().rev += 1;
     assert!(connected(&mut view, 2).is_none());
     assert_eq!(refused(&mut view, 2).0, refusal::STALE_CONNECTION);
 
-    view.connection.on = Default::default();
+    view.connection.rev = network.connection.lock().unwrap().rev;
+    view.connection.on = crate::runtime::roster::On::none();
     assert!(connected(&mut view, 3).is_none());
     assert_eq!(refused(&mut view, 3).0, refusal::STALE_CONNECTION);
-    view.connection.rev = rev;
-    assert!(connected(&mut view, 4).is_some_and(|node| !node.on.followed()));
 }
 
-/// A followed set's `program.query` goes out signed by the reader, never by
-/// the key seated for the network in hand (another network's); a view's
-/// own by the seated key.
+/// A `program.query` goes out signed by its recipient's reader where it
+/// has one, else by the key seated for its network.
 #[test]
-fn a_followed_query_is_signed_by_the_reader() {
+fn a_query_is_signed_by_its_recipients_reader_else_its_networks_seated_key() {
     use commonware_cryptography::Signer as _;
     let _seat = backend::seat_serial();
     let seated = commonware_cryptography::ed25519::PrivateKey::from_seed(61);
@@ -2027,16 +2020,16 @@ fn a_followed_query_is_signed_by_the_reader() {
     let mut node = Node {
         client: RpcClient::new(format!("http://{address}")),
         network: "other-network".into(),
-        on: Default::default(),
+        on: crate::runtime::roster::On::none(),
     };
     node.client.heard(TIP);
     node.client.heard_capabilities(Default::default());
     handle().block_on(query(node.clone(), ask.clone())).unwrap();
-    assert_eq!(signed.recv().unwrap(), seated_key, "the views' own");
-    let followed = super::super::super::roster::Network::new(true);
-    node.on = super::super::super::roster::On::of(&followed);
+    assert_eq!(signed.recv().unwrap(), seated_key, "its network's own");
+    let reader = crate::contract::os().reader();
+    node.on = node.on.clone().reading_as(Some(reader.clone()));
     handle().block_on(query(node, ask)).unwrap();
-    let reader = noded_client::Signer::public_key(&*crate::contract::os().reader()).to_vec();
+    let reader = noded_client::Signer::public_key(&*reader).to_vec();
     assert_eq!(signed.recv().unwrap(), reader);
     assert_ne!(reader, seated_key);
     backend::lock_signer();
@@ -2105,7 +2098,7 @@ fn watch_node(routed: bool) -> WatchNode {
     use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
-    let network = super::super::super::roster::Network::new(false);
+    let network = super::super::super::roster::Network::new();
     let node = Node {
         client: RpcClient::new(format!("http://{}", listener.local_addr().unwrap())),
         network: "watch-network".into(),

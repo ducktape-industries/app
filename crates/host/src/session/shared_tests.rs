@@ -1,9 +1,9 @@
 //! A `Shared` made on a network of its own: its session connects that
-//! network and lets it go, and its seats seat there, never in hand.
+//! network and lets it go, and its seats seat there, never on another.
 use super::Shared;
 use super::tests::{source, status};
 use crate::backend::NodeStatus;
-use crate::runtime::{Network, Placed, in_hand};
+use crate::runtime::{Network, Placed};
 use gpui_kit::TestAppContext;
 use std::collections::BTreeMap;
 
@@ -17,7 +17,8 @@ fn a_shared_on_its_own_network_connects_seats_and_leaves_there(cx: &mut TestAppC
     let _seat = crate::backend::seat_serial();
     let _chain = crate::runtime::notifier::tests::serial();
     cx.executor().allow_parking();
-    let network = Network::apart();
+    let network = Network::new();
+    let other = Network::new();
     let shared = cx.update(|cx| {
         gpui_kit::init(cx);
         let changes = futures::channel::mpsc::unbounded().1;
@@ -45,10 +46,7 @@ fn a_shared_on_its_own_network_connects_seats_and_leaves_there(cx: &mut TestAppC
         Some((NETWORK.to_owned(), chain)),
         "the session's own network was not connected"
     );
-    assert!(
-        in_hand().reached().is_none_or(|(name, _)| name != NETWORK),
-        "the network in hand was connected"
-    );
+    assert!(other.reached().is_none(), "another network was connected");
 
     let place = (PROGRAM, None, Placed::default());
     shared.seats.update(cx, |seats, cx| {
@@ -59,8 +57,8 @@ fn a_shared_on_its_own_network_connects_seats_and_leaves_there(cx: &mut TestAppC
         "the pane was not seated on its network"
     );
     assert!(
-        !in_hand().seated(PROGRAM, PANE),
-        "the pane was seated in hand"
+        !other.seated(PROGRAM, PANE),
+        "the pane was seated on another network"
     );
 
     shared

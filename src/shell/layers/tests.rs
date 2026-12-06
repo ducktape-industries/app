@@ -35,8 +35,8 @@ pub(in crate::shell) struct Seed {
 impl Seed {
     pub(in crate::shell) fn boot() -> Self {
         Self {
-            roster: crate::runtime::roster().clone(),
-            center: crate::runtime::notify::center().clone(),
+            roster: Default::default(),
+            center: Default::default(),
             session: SessionState::booted(),
             chain: Chain::default(),
             account: AccountState::default(),

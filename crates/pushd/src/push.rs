@@ -1144,11 +1144,16 @@ mod tests {
             end_link: "duck://testkit-0a1b2c3d/huddle/call/c1/leave".into(),
             ..Default::default()
         };
-        let center = ducktape_host::runtime::notify::CenterHandle::default();
+        let center = ducktape_host::runtime::notify::CenterHandle::of("testkit");
         let wall = i64::try_from(now()).unwrap();
-        let (_, banner) = center
-            .lock()
-            .post(&crate::settings(), "huddle", "Huddle", ring, wall);
+        let (_, banner) = center.lock().post(
+            "testkit",
+            &crate::settings(),
+            "huddle",
+            "Huddle",
+            ring,
+            wall,
+        );
         let banner = banner.expect("the call passed the centre");
         assert_eq!((banner.kind, banner.until), (NoticeKind::Call, until));
         assert_eq!(

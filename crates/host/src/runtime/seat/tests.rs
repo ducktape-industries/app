@@ -40,6 +40,7 @@ fn a_roster_read_reloads_by_code_node_and_hold_off() {
 /// settled.
 #[test]
 fn a_seat_is_prepared_by_its_stage_and_by_new_code_on_its_way() {
+    let network = crate::runtime::Network::new();
     let seat = Mounted::seat();
     let mut locked = seat.lock().unwrap();
     let mut prep = |slot| {
@@ -76,7 +77,7 @@ fn a_seat_is_prepared_by_its_stage_and_by_new_code_on_its_way() {
         matches!(locked.slot, Slot::Compiled(_)),
         "the view held went"
     );
-    let asked_of = connection().lock().unwrap().clone();
+    let asked_of = network.connection.lock().unwrap().clone();
     let mut timing = LoadTiming::default();
     let loaded = Ok(Loaded::Empty);
     install(
@@ -127,6 +128,7 @@ fn a_loads_stage_never_steps_back_and_a_new_load_starts_over() {
 /// waiting) goes ahead of the preloads queued before it.
 #[test]
 fn a_load_a_pane_claimed_goes_first() {
+    let network = crate::runtime::Network::new();
     let load = |instance| {
         let seat = Mounted::seat();
         lock(&seat).instance = instance;
@@ -134,7 +136,7 @@ fn a_load_a_pane_claimed_goes_first() {
             program: "seat-tests-next",
             seat,
             generation: 1,
-            asked_of: Connection::default(),
+            asked_of: network.connection.lock().unwrap().clone(),
             code: None,
         }
     };
@@ -204,7 +206,8 @@ fn a_roster_read_reads_every_program_before_it_prepares_any() {
     // the node lets the third go unanswered, under the rail's lock
     let answers = node.held.clone();
     let changed = node.changed.clone();
-    let rail = lock(super::registry());
+    let network = node.network.clone();
+    let rail = lock(&network.seats);
     drop(node);
     drop(
         changed
@@ -230,6 +233,7 @@ fn a_roster_read_reads_every_program_before_it_prepares_any() {
 /// read of the batch hangs; the batch's load of it is let go when it flips.
 #[test]
 fn a_seat_claimed_mid_read_is_loaded_while_another_read_hangs() {
+    let network = crate::runtime::Network::new();
     const PROGRAM: &str = "seat-tests-claimed-mid-read";
     let view = view_declaring("Claimed", "", Tint::None, "");
     let code = blob_id(&view);
@@ -253,17 +257,20 @@ fn a_seat_claimed_mid_read_is_loaded_while_another_read_hangs() {
         landed(&lock(&seat))
     );
     node.wait_for_held(|held| held == 1);
-    super::super::roster::roster().list_for_test(crate::backend::views::Program {
-        name: PROGRAM.into(),
-        code,
-        bare: true,
-    });
-    lock(super::registry()).insert((PROGRAM, 0), seat);
-    let opened = mounted(crate::runtime::in_hand(), PROGRAM, 7401);
+    network
+        .roster
+        .list_for_test(crate::backend::views::Program {
+            name: PROGRAM.into(),
+            code,
+            bare: true,
+        });
+    lock(&network.seats).insert((PROGRAM, 0), seat);
+    let opened = mounted(&network, PROGRAM, 7401);
     // with no node in a test, the pane's own load fails, offering Retry
     wait_for_seat(&opened, |seat| matches!(seat.slot, Slot::Failed(_)));
-    lock(super::registry()).remove(&(PROGRAM, 7401));
-    super::super::roster::roster()
+    lock(&network.seats).remove(&(PROGRAM, 7401));
+    network
+        .roster
         .lock()
         .retain(|program| program.name != PROGRAM);
     assert_eq!(node.held().0, 1, "the other read stopped hanging");
@@ -440,6 +447,7 @@ pub(in crate::runtime) fn wait_for_seat(
 /// holds at once and the most it ever did.
 pub(in crate::runtime) struct FakeNode {
     pub(in crate::runtime) asked_of: Connection,
+    pub(in crate::runtime) network: Arc<crate::runtime::Network>,
     held: Arc<Mutex<Held>>,
     changed: Arc<std::sync::Condvar>,
 }
@@ -487,22 +495,6 @@ impl FakeNode {
         Self::with_roles(programs, views, RolesAnswer::Bound(roles()), blobs)
     }
 
-    /// [`FakeNode::new`] on `network` (a followed set's own, apart from
-    /// every other test's), its status naming it.
-    pub(in crate::runtime) fn on(
-        network: &str,
-        programs: Vec<::programs::Entry>,
-        blobs: Vec<Vec<u8>>,
-    ) -> Self {
-        Self::serving(
-            network,
-            programs,
-            Vec::new(),
-            RolesAnswer::Bound(roles()),
-            blobs,
-        )
-    }
-
     fn with_roles(
         programs: Vec<::programs::Entry>,
         views: Vec<::programs::View>,
@@ -542,25 +534,14 @@ impl FakeNode {
                 std::thread::spawn(move || answer(stream, &answers, &held, &changed));
             }
         });
+        let own = network_at(address, network);
+        let asked_of = lock(&own.connection).clone();
         FakeNode {
-            asked_of: Connection {
-                components: None,
-                client: Some(crate::backend::RpcClient::new(format!("http://{address}"))),
-                network: network.into(),
-                chain: format!("{network}#0"),
-                rev: connection().lock().unwrap().rev,
-                live: None,
-                on: Default::default(),
-            },
+            asked_of,
+            network: own,
             held,
             changed,
         }
-    }
-
-    /// The blobs held now, and the most ever held at once.
-    pub(in crate::runtime) fn component_reads(&self) -> (usize, Vec<(abi::BlobId, u64, u64)>) {
-        let held = self.held.lock().unwrap();
-        (held.blob_requests, held.ranges_asked.clone())
     }
 
     pub(in crate::runtime) fn held(&self) -> (usize, usize) {
@@ -837,6 +818,7 @@ fn status(height: u64) -> noded_client::wire::Status {
 
 struct ProgramsNode {
     asked_of: Connection,
+    _network: Arc<crate::runtime::Network>,
     tip: Arc<std::sync::atomic::AtomicU64>,
     running: abi::BlobId,
     scheduled: abi::BlobId,
@@ -858,16 +840,11 @@ impl ProgramsNode {
             }
         });
         let (running, scheduled) = codes.recv().unwrap();
+        let network = network_at(address, "fake-network");
+        let asked_of = lock(&network.connection).clone();
         ProgramsNode {
-            asked_of: Connection {
-                components: None,
-                client: Some(crate::backend::RpcClient::new(format!("http://{address}"))),
-                network: "fake-network".into(),
-                chain: "fake-network#0".into(),
-                rev: connection().lock().unwrap().rev,
-                live: None,
-                on: Default::default(),
-            },
+            asked_of,
+            _network: network,
             tip,
             running,
             scheduled,
@@ -1228,7 +1205,11 @@ fn a_misspelled_id_is_left_off_the_roster() {
     handle().block_on(read_roster(node.asked_of.clone(), &roster, &registry));
     let names: Vec<String> = roster.lock().iter().map(|p| p.name.clone()).collect();
     assert_eq!(names, ["spelled-ok", "owner/spelled-ok"]);
-    assert_eq!(roster.rail().len(), 2, "the rail lists what was kept");
+    assert_eq!(
+        node.network.rail(&roster).len(),
+        2,
+        "the rail lists what was kept"
+    );
     let mut seats: Vec<&str> = lock(&registry)
         .keys()
         .map(|(program, _)| *program)
@@ -1265,7 +1246,11 @@ fn a_long_roster_is_taken_whole_and_read_in_one_request_a_blob_at_a_time() {
     handle().block_on(read_roster(node.asked_of.clone(), &roster, &registry));
     let listed = 1000;
     assert_eq!(roster.lock().len(), listed, "the roster is taken whole");
-    assert_eq!(roster.rail().len(), listed, "the rail lists every program");
+    assert_eq!(
+        node.network.rail(&roster).len(),
+        listed,
+        "the rail lists every program"
+    );
     assert_eq!(lock(&registry).len(), listed, "every program is seated");
     node.wait_until(|held| held.now == 1);
     node.let_one_go();
@@ -1443,6 +1428,7 @@ fn an_unopened_program_runs_no_init() {
 /// started the view; a view that declares none has none.
 #[test]
 fn a_rail_row_carries_the_icon_and_tint_its_views_manifest_declares() {
+    let network = crate::runtime::Network::new();
     const ICON: &str = "icons/hammer.svg";
     let views = [
         (
@@ -1466,10 +1452,10 @@ fn a_rail_row_carries_the_icon_and_tint_its_views_manifest_declares() {
     for (program, _) in &views {
         let seat = lock(&seats)[&(*program, 0)].clone();
         wait_for_seat(&seat, |seat| !seat.slot.loading());
-        lock(registry()).insert((*program, 0), seat);
+        lock(&network.seats).insert((*program, 0), seat);
     }
     let icon = |program: &str| {
-        let rows = roster.rail();
+        let rows = network.rail(&roster);
         let row = rows.iter().find(|row| row.program == program);
         let row = row.expect("a listed view");
         (row.icon.clone(), row.tint)
@@ -1502,7 +1488,7 @@ fn a_rail_row_carries_the_icon_and_tint_its_views_manifest_declares() {
     assert!(matches!(lock(&seat).slot, Slot::Ready(_)));
     assert_eq!(icon("iconed-view"), (ICON.into(), Tint::Orange), "started");
     for (program, view) in &views {
-        lock(registry()).remove(&(*program, 0));
+        lock(&network.seats).remove(&(*program, 0));
         // the fetch kept the blob in the developer's own cache: it goes
         let kept = crate::backend::dirs()
             .cache
@@ -1677,6 +1663,7 @@ fn a_claimed_seat_starts_the_code_it_compiled() {
         client: Some(crate::backend::RpcClient::new("http://127.0.0.1:9")),
         ..node.asked_of.clone()
     };
+    let _alive = node.network.clone();
     drop(node);
     let preloaded = match &lock(&seat).slot {
         Slot::Compiled(view) => view.clone(),
@@ -1723,6 +1710,7 @@ fn a_claimed_seat_starts_the_code_it_compiled() {
 /// the blob off the disk by then, so a load would fail.
 #[test]
 fn a_pane_opens_its_compiled_view_at_once() {
+    let network = crate::runtime::Network::new();
     const PROGRAM: &str = "opened-at-once";
     let view = view_declaring("At once", "", Tint::None, "");
     let code = blob_id(&view);
@@ -1743,18 +1731,21 @@ fn a_pane_opens_its_compiled_view_at_once() {
             .join(abi::hex(code.digest())),
     );
     // the app's roster lists it, and its seat is the app's
-    super::super::roster::roster().list_for_test(crate::backend::views::Program {
-        name: PROGRAM.into(),
-        code,
-        bare: true,
-    });
-    lock(registry()).insert((PROGRAM, 0), seat);
-    let opened = mounted(crate::runtime::in_hand(), PROGRAM, 7101);
+    network
+        .roster
+        .list_for_test(crate::backend::views::Program {
+            name: PROGRAM.into(),
+            code,
+            bare: true,
+        });
+    lock(&network.seats).insert((PROGRAM, 0), seat);
+    let opened = mounted(&network, PROGRAM, 7101);
     let polled = futures::FutureExt::now_or_never(start_in(opened.clone(), PROGRAM));
     let started = polled.is_some()
         && matches!(&lock(&opened).slot, Slot::Ready(view) if view.name == "At once");
-    lock(registry()).remove(&(PROGRAM, 7101));
-    super::super::roster::roster()
+    lock(&network.seats).remove(&(PROGRAM, 7101));
+    network
+        .roster
         .lock()
         .retain(|program| program.name != PROGRAM);
     assert!(
@@ -1769,6 +1760,7 @@ fn a_pane_opens_its_compiled_view_at_once() {
 /// (not pending) and the next pane starts it with nothing loaded.
 #[test]
 fn a_seat_let_go_steps_back_to_its_code_and_stays_listed() {
+    let network = crate::runtime::Network::new();
     const PROGRAM: &str = "let-go";
     let view = view_declaring("Let go", "", Tint::None, "");
     let code = blob_id(&view);
@@ -1782,18 +1774,20 @@ fn a_seat_let_go_steps_back_to_its_code_and_stays_listed() {
     let seat = lock(&seats)[&(PROGRAM, 0)].clone();
     wait_for_seat(&seat, |seat| !seat.slot.loading());
     drop(node);
-    super::super::roster::roster().list_for_test(crate::backend::views::Program {
-        name: PROGRAM.into(),
-        code,
-        bare: true,
-    });
-    lock(registry()).insert((PROGRAM, 0), seat);
-    let opened = mounted(crate::runtime::in_hand(), PROGRAM, 7201);
+    network
+        .roster
+        .list_for_test(crate::backend::views::Program {
+            name: PROGRAM.into(),
+            code,
+            bare: true,
+        });
+    lock(&network.seats).insert((PROGRAM, 0), seat);
+    let opened = mounted(&network, PROGRAM, 7201);
     let started = futures::FutureExt::now_or_never(start_in(opened.clone(), PROGRAM)).is_some()
         && matches!(&lock(&opened).slot, Slot::Ready(_));
 
-    let_go(crate::runtime::in_hand(), PROGRAM, 7201);
-    let back = lock(registry()).get(&(PROGRAM, 0)).cloned();
+    let_go(&network, PROGRAM, 7201);
+    let back = lock(&network.seats).get(&(PROGRAM, 0)).cloned();
     let stepped = back.as_ref().map(|seat| {
         let locked = lock(seat);
         (
@@ -1801,12 +1795,13 @@ fn a_seat_let_go_steps_back_to_its_code_and_stays_listed() {
             locked.instance,
         )
     });
-    let row = super::super::roster::roster()
-        .rail()
+    let row = network
+        .rail(&network.roster)
         .into_iter()
         .find(|row| row.program == PROGRAM);
-    lock(registry()).remove(&(PROGRAM, 0));
-    super::super::roster::roster()
+    lock(&network.seats).remove(&(PROGRAM, 0));
+    network
+        .roster
         .lock()
         .retain(|program| program.name != PROGRAM);
     assert!(started, "the pane's view was not up");
@@ -1858,19 +1853,23 @@ fn a_seat_is_startable_only_compiled_out_of_the_blob_asked_for() {
 /// a test, a failure offering Retry), where its pane said "Loading" for good.
 #[test]
 fn a_pane_starts_the_view_its_seat_compiled() {
+    let network = crate::runtime::Network::new();
     const PROGRAM: &str = "claimed-compiled-seat";
-    super::super::roster::roster().list_for_test(crate::backend::views::Program {
-        name: PROGRAM.into(),
-        code: blob_id(PROGRAM.as_bytes()),
-        bare: true,
-    });
+    network
+        .roster
+        .list_for_test(crate::backend::views::Program {
+            name: PROGRAM.into(),
+            code: blob_id(PROGRAM.as_bytes()),
+            bare: true,
+        });
     let preloaded = Mounted::seat();
     lock(&preloaded).slot = Slot::Compiled(ViewCode::for_test("Claimed", "", 320));
-    lock(registry()).insert((PROGRAM, 0), preloaded);
-    let seat = mounted(crate::runtime::in_hand(), PROGRAM, 7001);
+    lock(&network.seats).insert((PROGRAM, 0), preloaded);
+    let seat = mounted(&network, PROGRAM, 7001);
     wait_for_seat(&seat, |seat| matches!(seat.slot, Slot::Failed(_)));
-    lock(registry()).remove(&(PROGRAM, 7001));
-    super::super::roster::roster()
+    lock(&network.seats).remove(&(PROGRAM, 7001));
+    network
+        .roster
         .lock()
         .retain(|program| program.name != PROGRAM);
 }
@@ -1879,6 +1878,7 @@ fn a_pane_starts_the_view_its_seat_compiled() {
 /// lands compiled, and the pane's own load starts the view.
 #[test]
 fn a_seat_claimed_during_its_preload_is_started() {
+    let network = crate::runtime::Network::new();
     let seat = Mounted::seat();
     let generation = {
         let mut locked = lock(&seat);
@@ -1889,7 +1889,7 @@ fn a_seat_claimed_during_its_preload_is_started() {
         program: "claimed-during-preload",
         seat: seat.clone(),
         generation,
-        asked_of: Connection::default(),
+        asked_of: network.connection.lock().unwrap().clone(),
         code: None,
     };
     preload.land(|_, _| Ok(Loaded::Compiled(ViewCode::for_test("Claimed", "", 320))));
@@ -1903,6 +1903,7 @@ fn a_seat_claimed_during_its_preload_is_started() {
 /// the two loads leapfrogged with the pane on "Loading" for good.
 #[test]
 fn a_stale_preload_does_not_supersede_the_panes_load() {
+    let network = crate::runtime::Network::new();
     let seat = Mounted::seat();
     lock(&seat).slot = Slot::Compiled(ViewCode::for_test("Stale", "", 320));
     let reload = lock(&seat).start();
@@ -1915,7 +1916,7 @@ fn a_stale_preload_does_not_supersede_the_panes_load() {
         program: "stale-preload",
         seat: seat.clone(),
         generation: reload,
-        asked_of: Connection::default(),
+        asked_of: network.connection.lock().unwrap().clone(),
         code: None,
     }
     .land(|_, _| Ok(Loaded::Compiled(ViewCode::for_test("Stale", "", 320))));
@@ -1932,6 +1933,7 @@ fn a_stale_preload_does_not_supersede_the_panes_load() {
 /// the left node and was refused in turn, without end.
 #[test]
 fn a_load_from_a_node_the_app_left_starts_no_other() {
+    let network = crate::runtime::Network::new();
     let seat = Mounted::seat();
     lock(&seat).slot = Slot::Compiled(ViewCode::for_test("Left", "", 320));
     let generation = {
@@ -1939,9 +1941,10 @@ fn a_load_from_a_node_the_app_left_starts_no_other() {
         locked.instance = 7;
         locked.start()
     };
+    let held = network.connection.lock().unwrap().clone();
     let left = Connection {
-        rev: connection().lock().unwrap().rev.wrapping_add(1),
-        ..Connection::default()
+        rev: held.rev.wrapping_add(1),
+        ..held
     };
     Load {
         program: "left-node",
@@ -1958,8 +1961,20 @@ fn a_load_from_a_node_the_app_left_starts_no_other() {
     );
 }
 
+/// A network of its own whose node is the fake one at `address`, its
+/// status naming `name`.
+fn network_at(address: std::net::SocketAddr, name: &str) -> Arc<crate::runtime::Network> {
+    let network = crate::runtime::Network::new();
+    let mut connection = lock(&network.connection);
+    connection.client = Some(crate::backend::RpcClient::new(format!("http://{address}")));
+    connection.network = name.into();
+    connection.chain = format!("{name}#0");
+    drop(connection);
+    network
+}
+
 fn network_asking(asked_of: &Connection) -> Arc<crate::runtime::Network> {
-    let network = crate::runtime::Network::new(false);
+    let network = crate::runtime::Network::new();
     let mut connection = lock(&network.connection);
     let (rev, on) = (connection.rev, connection.on.clone());
     *connection = Connection {
@@ -1976,7 +1991,7 @@ fn network_on_an_unasked_node() -> Arc<crate::runtime::Network> {
         client: Some(crate::backend::RpcClient::new(
             "http://127.0.0.1:9".to_owned(),
         )),
-        ..Connection::default()
+        ..lock(&crate::runtime::Network::new().connection).clone()
     };
     network_asking(&unasked)
 }
@@ -2044,7 +2059,7 @@ fn a_view_the_read_roster_leaves_out_is_not_listed() {
 
 #[test]
 fn a_view_started_on_another_networks_seat_is_on_that_network() {
-    let other = Network::new(false);
+    let other = Network::new();
     let client = crate::backend::rpc_client("http://127.0.0.1:9");
     let asked_of = other.take(&client, "other", "other#1");
     let frame = wire::Frame {
@@ -2112,6 +2127,7 @@ fn compiled_seats_cannot_cross_their_node_or_verification_source() {
 
 #[test]
 fn only_a_view_the_node_was_asked_for_shows_fetching() {
+    let network = crate::runtime::Network::new();
     let view = view_declaring("Fetched", "", Tint::None, "");
     let reads = [
         (true, "node"),
@@ -2133,7 +2149,7 @@ fn only_a_view_the_node_was_asked_for_shows_fetching() {
             program: "fetched-or-read",
             seat: seat.clone(),
             generation,
-            asked_of: Connection::default(),
+            asked_of: network.connection.lock().unwrap().clone(),
             code: None,
         };
         read_listing(

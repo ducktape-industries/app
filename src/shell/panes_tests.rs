@@ -939,7 +939,7 @@ fn a_view_that_draws_widens_the_window_it_came_to(cx: &mut TestAppContext) {
             said.borrow_mut().extend(turn.0.iter().cloned())
         })
     });
-    crate::runtime::seat_for_test(PROGRAM, 1000);
+    crate::runtime::seat_for_test(&app.net.network, PROGRAM, 1000);
     native.update(|window, cx| {
         draw(window, cx);
     });
@@ -961,10 +961,10 @@ fn a_view_that_draws_widens_the_window_it_came_to(cx: &mut TestAppContext) {
 fn a_desk_redraw_with_nothing_changed_renders_no_view_tree(cx: &mut TestAppContext) {
     const PROGRAM: &str = "pane-desk-redraw-view";
     let _on = crate::perf::on_for_test();
-    let (_, key, view, mut native) = console(cx);
+    let (app, key, view, mut native) = console(cx);
     frame(&mut native);
     pane(&view, PaneMessage::Select(PROGRAM), &mut native);
-    crate::runtime::seat_drawing_for_test(PROGRAM, 400, line("a line"));
+    crate::runtime::seat_drawing_for_test(&app.net.network, PROGRAM, 400, line("a line"));
     for _ in 0..8 {
         frame(&mut native);
     }
@@ -1134,10 +1134,14 @@ fn a_bell_row_opens_the_notices_program(cx: &mut TestAppContext) {
             link: String::new(),
             ..Default::default()
         };
-        let _ = notifications
-            .center()
-            .lock()
-            .post(&settings, PROGRAM, "Bell", post, 0);
+        let _ = notifications.center().lock().post(
+            notifications.chain(),
+            &settings,
+            PROGRAM,
+            "Bell",
+            post,
+            0,
+        );
         notifications.row_at(0).unwrap().0.id
     });
     app.notifications.update(&mut native, |notifications, cx| {
@@ -1171,7 +1175,7 @@ fn post_bell_rows(
         let mut center = notifications.center().lock();
         rows.map(|n| {
             center.post_host(&format!("Row {n}"), "A notice.", &format!("row-{n}"), n);
-            center.entries().next().unwrap().id
+            center.entries(notifications.chain()).next().unwrap().id
         })
         .collect()
     });
@@ -1303,7 +1307,7 @@ fn a_bell_row_of_the_updater_opens_settings_updates(cx: &mut TestAppContext) {
             "update",
             at,
         );
-        center.entries().next().unwrap().id
+        center.entries(notifications.chain()).next().unwrap().id
     });
     app.notifications.update(&mut native, |notifications, cx| {
         _ = notifications.refresh(cx)
@@ -1353,7 +1357,7 @@ fn a_bell_row_of_the_updater_opens_settings_updates(cx: &mut TestAppContext) {
 fn a_hidden_seats_intents_still_arrive(cx: &mut TestAppContext) {
     const PROGRAM: &str = "pane-hidden-intent-view";
     let (app, _, view, mut native) = console(cx);
-    crate::runtime::seat_for_test(PROGRAM, 400);
+    crate::runtime::seat_for_test(&app.net.network, PROGRAM, 400);
     pane(&view, PaneMessage::Select(PROGRAM), &mut native);
     let (index, instance) = native.update(|_, cx| {
         let layout = view.read(cx).layout(cx);
@@ -1366,7 +1370,12 @@ fn a_hidden_seats_intents_still_arrive(cx: &mut TestAppContext) {
         let seat = app.seats.read(cx).seat(instance).expect("seated");
         (index, seat.read(cx).instance())
     });
-    crate::runtime::intent_for_test(PROGRAM, instance, crate::runtime::Intent::Badge(3));
+    crate::runtime::intent_for_test(
+        &app.net.network,
+        PROGRAM,
+        instance,
+        crate::runtime::Intent::Badge(3),
+    );
     pane(&view, PaneMessage::Close(index), &mut native);
     assert_eq!(
         native.update(|_, cx| app.rail.read(cx).badge(PROGRAM)),
@@ -1384,6 +1393,7 @@ fn a_closed_panes_pictures_leave_the_atlas(cx: &mut TestAppContext) {
     const HASH: u64 = 31;
     let (app, _, view, mut native) = console(cx);
     crate::runtime::seat_drawing_for_test(
+        &app.net.network,
         PROGRAM,
         400,
         view_wire::Node::Image {
@@ -1449,8 +1459,8 @@ fn a_seats_keys_are_free_only_in_front_with_nothing_over_the_desk(cx: &mut TestA
     const FRONT: &str = "pane-keys-front-view";
     const BACK: &str = "pane-keys-back-view";
     let (app, _, view, mut native) = console(cx);
-    crate::runtime::seat_for_test(BACK, 400);
-    crate::runtime::seat_for_test(FRONT, 400);
+    crate::runtime::seat_for_test(&app.net.network, BACK, 400);
+    crate::runtime::seat_for_test(&app.net.network, FRONT, 400);
     pane(&view, PaneMessage::Select(BACK), &mut native);
     pane(&view, PaneMessage::Split(FRONT), &mut native);
     let keys_free = |program: &str, native: &mut VisualTestContext| {
@@ -1503,7 +1513,7 @@ fn a_views_link_opens_its_seat_on_the_console(cx: &mut TestAppContext) {
     const PROGRAM: &str = "pane-link-intent-view";
     const LINKED: &str = "pane-link-intent-target";
     let (app, _, view, mut native) = console(cx);
-    crate::runtime::seat_for_test(PROGRAM, 400);
+    crate::runtime::seat_for_test(&app.net.network, PROGRAM, 400);
     let roster = crate::runtime::Roster::listing(&[PROGRAM, LINKED]);
     app.rail
         .update(&mut native, |rail, cx| rail.read_off(roster, cx));
@@ -1519,6 +1529,7 @@ fn a_views_link_opens_its_seat_on_the_console(cx: &mut TestAppContext) {
         seat.read(cx).instance()
     });
     crate::runtime::intent_for_test(
+        &app.net.network,
         PROGRAM,
         instance,
         crate::runtime::Intent::OpenLink(format!("duck://{LINKED}/room/7")),
@@ -1537,7 +1548,7 @@ fn a_views_link_opens_its_seat_on_the_console(cx: &mut TestAppContext) {
     };
     assert_eq!(active(&app, &native), Some(LINKED));
     assert_eq!(
-        crate::runtime::take_route(crate::runtime::in_hand(), LINKED, opened.instance).as_deref(),
+        crate::runtime::take_route(&app.net.network, LINKED, opened.instance).as_deref(),
         Some("room/7"),
         "the view was not handed its route"
     );
@@ -1553,14 +1564,14 @@ fn a_views_link_into_its_own_program_reaches_its_own_window_only(cx: &mut TestAp
     use crate::runtime::{Intent, intent_for_test, listen_for_routes_for_test, routes_for_test};
     const PROGRAM: &str = "pane-own-link-view";
     let (app, _, view, mut native) = console(cx);
-    crate::runtime::seat_for_test(PROGRAM, 400);
+    crate::runtime::seat_for_test(&app.net.network, PROGRAM, 400);
     let roster = crate::runtime::Roster::listing(&[PROGRAM]);
     app.rail
         .update(&mut native, |rail, cx| rail.read_off(roster, cx));
     pane(&view, PaneMessage::Select(PROGRAM), &mut native);
     pane(&view, PaneMessage::Split(PROGRAM), &mut native);
     // the second window's seat holds a view too
-    crate::runtime::seat_for_test(PROGRAM, 400);
+    crate::runtime::seat_for_test(&app.net.network, PROGRAM, 400);
     let turn = |native: &mut VisualTestContext| {
         for _ in 0..2 {
             app.seats.update(native, |seats, cx| seats.settle(cx));
@@ -1588,22 +1599,23 @@ fn a_views_link_into_its_own_program_reaches_its_own_window_only(cx: &mut TestAp
     assert_eq!(focused(&mut native), 1, "the split window is in front");
     // the other window listens and the opener not yet: a route kept for
     // the program would reach the other, whichever seat turned first
-    listen_for_routes_for_test(PROGRAM, other);
+    listen_for_routes_for_test(&app.net.network, PROGRAM, other);
     intent_for_test(
+        &app.net.network,
         PROGRAM,
         own,
         Intent::OpenLink(format!("duck://{PROGRAM}/room/7")),
     );
     turn(&mut native);
     assert_eq!(
-        routes_for_test(PROGRAM, other),
+        routes_for_test(&app.net.network, PROGRAM, other),
         Vec::<String>::new(),
         "the other window was handed the route"
     );
     assert_eq!(focused(&mut native), 1, "the link moved the desk");
-    listen_for_routes_for_test(PROGRAM, own);
+    listen_for_routes_for_test(&app.net.network, PROGRAM, own);
     turn(&mut native);
-    assert_eq!(routes_for_test(PROGRAM, own), ["room/7"]);
+    assert_eq!(routes_for_test(&app.net.network, PROGRAM, own), ["room/7"]);
 }
 
 /// Two windows of one program are named by their own views (`host.title`):
@@ -1615,11 +1627,11 @@ fn each_window_takes_the_title_its_own_view_gave(cx: &mut TestAppContext) {
     use crate::runtime::{Intent, intent_for_test};
     const PROGRAM: &str = "pane-title-view";
     let (app, _, view, mut native) = console(cx);
-    crate::runtime::seat_for_test(PROGRAM, 400);
+    crate::runtime::seat_for_test(&app.net.network, PROGRAM, 400);
     pane(&view, PaneMessage::Select(PROGRAM), &mut native);
     pane(&view, PaneMessage::Split(PROGRAM), &mut native);
     // the second window's seat holds a view too
-    crate::runtime::seat_for_test(PROGRAM, 400);
+    crate::runtime::seat_for_test(&app.net.network, PROGRAM, 400);
     let turn = |native: &mut VisualTestContext| {
         for _ in 0..2 {
             app.seats.update(native, |seats, cx| seats.settle(cx));
@@ -1652,7 +1664,12 @@ fn each_window_takes_the_title_its_own_view_gave(cx: &mut TestAppContext) {
         })
     };
     for ((_, seat), title) in seats.iter().zip(["#general", "#random"]) {
-        intent_for_test(PROGRAM, *seat, Intent::Title(title.into()));
+        intent_for_test(
+            &app.net.network,
+            PROGRAM,
+            *seat,
+            Intent::Title(title.into()),
+        );
     }
     turn(&mut native);
     assert_eq!(
@@ -1678,10 +1695,20 @@ fn each_window_takes_the_title_its_own_view_gave(cx: &mut TestAppContext) {
     }
     let desk = native.update(|_, cx| view.read(cx).desk.clone());
     let (seen, _seen) = notifies(&desk, cx);
-    intent_for_test(PROGRAM, seats[0].1, Intent::Title("#general".into()));
+    intent_for_test(
+        &app.net.network,
+        PROGRAM,
+        seats[0].1,
+        Intent::Title("#general".into()),
+    );
     turn(&mut native);
     assert_eq!(seen.get(), 0, "the same title again moved the desk");
-    intent_for_test(PROGRAM, seats[1].1, Intent::Title(String::new()));
+    intent_for_test(
+        &app.net.network,
+        PROGRAM,
+        seats[1].1,
+        Intent::Title(String::new()),
+    );
     turn(&mut native);
     assert_eq!(titles(&mut native)[1], (seats[1].0, None), "empty clears");
     assert_eq!(seen.get(), 1);
@@ -1696,7 +1723,7 @@ fn a_popped_out_window_names_its_os_window(cx: &mut TestAppContext) {
     use crate::runtime::{Intent, Roster, intent_for_test, name_for_test};
     const PROGRAM: &str = "popout-title-view";
     let (app, key, view, mut native) = console(cx);
-    crate::runtime::seat_for_test(PROGRAM, 400);
+    crate::runtime::seat_for_test(&app.net.network, PROGRAM, 400);
     app.rail.update(&mut native, |rail, cx| {
         rail.read_off(Roster::listing(&[PROGRAM]), cx)
     });
@@ -1719,16 +1746,26 @@ fn a_popped_out_window_names_its_os_window(cx: &mut TestAppContext) {
         out.window_title()
     };
     assert_eq!(shown(&mut out).as_deref(), Some(PROGRAM), "unnamed: the id");
-    name_for_test(PROGRAM, "Chat");
+    name_for_test(&app.net.network, PROGRAM, "Chat");
     assert_eq!(shown(&mut out).as_deref(), Some("Chat"), "its view loaded");
     let seat = out.update(|_, cx| {
         let instance = popped.read(cx).layout(cx).panes[0].instance;
         let seat = app.seats.read(cx).seat(instance).expect("seated");
         seat.read(cx).instance()
     });
-    intent_for_test(PROGRAM, seat, Intent::Title("#general".into()));
+    intent_for_test(
+        &app.net.network,
+        PROGRAM,
+        seat,
+        Intent::Title("#general".into()),
+    );
     assert_eq!(shown(&mut out).as_deref(), Some("Chat — #general"));
-    intent_for_test(PROGRAM, seat, Intent::Title(String::new()));
+    intent_for_test(
+        &app.net.network,
+        PROGRAM,
+        seat,
+        Intent::Title(String::new()),
+    );
     assert_eq!(shown(&mut out).as_deref(), Some("Chat"), "cleared");
     native.update(|window, cx| {
         draw(window, cx);
@@ -2118,7 +2155,7 @@ fn the_window_takes_the_keys_when_its_last_pane_leaves(cx: &mut TestAppContext) 
 fn a_trapped_view_shows_its_standin(cx: &mut TestAppContext) {
     const PROGRAM: &str = "pane-trapped-view";
     let (app, _, view, mut native) = console(cx);
-    crate::runtime::seat_for_test(PROGRAM, 400);
+    crate::runtime::seat_for_test(&app.net.network, PROGRAM, 400);
     pane(&view, PaneMessage::Select(PROGRAM), &mut native);
     let (instance, before) = native.update(|window, cx| {
         let nodes = draw(window, cx);
@@ -2136,7 +2173,7 @@ fn a_trapped_view_shows_its_standin(cx: &mut TestAppContext) {
         !before.contains(&unavailable),
         "a live view shows no standin: {before:?}"
     );
-    crate::runtime::fault_for_test(PROGRAM, instance);
+    crate::runtime::fault_for_test(&app.net.network, PROGRAM, instance);
     native.run_until_parked();
     let after = native.update(|window, cx| ids(&draw(window, cx)));
     assert!(
@@ -2160,7 +2197,7 @@ fn a_trapped_view_shows_its_standin(cx: &mut TestAppContext) {
 fn a_popped_out_seat_moves_into_its_window_when_it_opens(cx: &mut TestAppContext) {
     const PROGRAM: &str = "pane-popout-place-view";
     let (app, key, view, mut native) = console(cx);
-    crate::runtime::seat_for_test(PROGRAM, 400);
+    crate::runtime::seat_for_test(&app.net.network, PROGRAM, 400);
     pane(&view, PaneMessage::Select(PROGRAM), &mut native);
     let (index, instance) = native.update(|_, cx| {
         let layout = view.read(cx).layout(cx);
@@ -2226,7 +2263,13 @@ fn a_pane_picked_in_spotlight_hands_the_keys_by_its_first_frame(cx: &mut TestApp
     settle(&mut native);
     key(&mut native, "secondary-k");
     settle(&mut native);
-    crate::runtime::seat_frames_for_test(PROGRAM, 200, view_wire::Node::empty(), field);
+    crate::runtime::seat_frames_for_test(
+        &app.net.network,
+        PROGRAM,
+        200,
+        view_wire::Node::empty(),
+        field,
+    );
     run_spot(&view, Spot::Open(PROGRAM), &mut native);
     settle(&mut native);
     let field = native.update(|window, cx| {
@@ -2268,9 +2311,9 @@ fn a_pane_wake_re_renders_its_tree_and_not_the_siblings(cx: &mut TestAppContext)
     const FIRST: &str = "pane-wake-first-view";
     const SECOND: &str = "pane-wake-second-view";
     let _on = crate::perf::on_for_test();
-    let (_, key, view, mut native) = console(cx);
-    crate::runtime::seat_drawing_for_test(FIRST, 400, line("first"));
-    crate::runtime::seat_drawing_for_test(SECOND, 400, line("second"));
+    let (app, key, view, mut native) = console(cx);
+    crate::runtime::seat_drawing_for_test(&app.net.network, FIRST, 400, line("first"));
+    crate::runtime::seat_drawing_for_test(&app.net.network, SECOND, 400, line("second"));
     pane(&view, PaneMessage::Select(FIRST), &mut native);
     pane(&view, PaneMessage::Split(SECOND), &mut native);
     for _ in 0..8 {
@@ -2280,7 +2323,7 @@ fn a_pane_wake_re_renders_its_tree_and_not_the_siblings(cx: &mut TestAppContext)
     assert!(first > 0 && second > 0, "both trees drew");
     let panes = window_count(key, "renders.panes");
     // the first seat wakes: its view lands again, a fresh tree
-    crate::runtime::seat_drawing_for_test(FIRST, 400, line("first again"));
+    crate::runtime::seat_drawing_for_test(&app.net.network, FIRST, 400, line("first again"));
     for _ in 0..4 {
         frame(&mut native);
     }
@@ -2417,8 +2460,8 @@ fn a_pane_is_hidden_under_a_filled_pane_and_in_a_hidden_window(cx: &mut TestAppC
     const FRONT: &str = "pane-presented-front-view";
     const BACK: &str = "pane-presented-back-view";
     let (app, _, view, mut native) = console(cx);
-    crate::runtime::seat_for_test(BACK, 400);
-    crate::runtime::seat_for_test(FRONT, 400);
+    crate::runtime::seat_for_test(&app.net.network, BACK, 400);
+    crate::runtime::seat_for_test(&app.net.network, FRONT, 400);
     pane(&view, PaneMessage::Select(BACK), &mut native);
     pane(&view, PaneMessage::Split(FRONT), &mut native);
     let hidden = |program: &str, native: &mut VisualTestContext| {
@@ -2526,7 +2569,7 @@ fn copy_link_copies_the_route_the_panes_view_shows(cx: &mut TestAppContext) {
 fn a_view_whose_update_failed_draws_the_notice_over_its_tree(cx: &mut TestAppContext) {
     const PROGRAM: &str = "pane-outdated-view";
     let (app, _, view, mut native) = console(cx);
-    crate::runtime::seat_for_test(PROGRAM, 400);
+    crate::runtime::seat_for_test(&app.net.network, PROGRAM, 400);
     pane(&view, PaneMessage::Select(PROGRAM), &mut native);
     let instance = native.update(|window, cx| {
         draw(window, cx);
@@ -2539,7 +2582,12 @@ fn a_view_whose_update_failed_draws_the_notice_over_its_tree(cx: &mut TestAppCon
         let seat = app.seats.read(cx).seat(pane.instance).unwrap();
         seat.read(cx).instance()
     });
-    crate::runtime::outdated_for_test(PROGRAM, instance, "the view trapped in init");
+    crate::runtime::outdated_for_test(
+        &app.net.network,
+        PROGRAM,
+        instance,
+        "the view trapped in init",
+    );
     native.run_until_parked();
     let after = native.update(|window, cx| ids(&draw(window, cx)));
     assert!(

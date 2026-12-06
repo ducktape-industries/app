@@ -161,6 +161,7 @@ pub fn started(
     let registrar = crate::push::Registrar::start(host.shared.clone(), cx);
     log_on_connect(&host.shared, cx);
     keep_stack(&host.shared, &stack, Keeper::load("phone.json"), cx);
+    hear_moves(&host.shared, cx);
     cx.set_global(Phone {
         shared: host.shared,
         stack,
@@ -213,7 +214,7 @@ pub fn started(
 /// already waiting waits once.
 fn os_notice(notice: crate::os::OsNotice, cx: &mut App) {
     let session = cx.global::<Phone>().shared.session.read(cx).get();
-    if notice.front && session.connected && session.chain == notice.chain {
+    if notice.front && session.connected && session.chain == notice.notice.chain {
         return;
     }
     let waiting = &mut cx.global_mut::<Phone>().notices;
@@ -280,17 +281,59 @@ fn keep_stack(shared: &Shared, stack: &Entity<Stack>, keeper: Keeper<stack::Kept
         keeper,
         keeping: Keeping::Launch,
     });
+    hear_stack(shared, stack, cx);
+    cx.observe(stack, |stack, cx| keep(&stack, cx)).detach();
+}
+
+fn hear_stack(shared: &Shared, stack: &Entity<Stack>, cx: &mut App) {
     let taking = stack.clone();
     cx.subscribe(
         &shared.session,
         move |session, event: &SessionEvent, cx| match event {
             SessionEvent::Connected => take_up(&session, &taking, cx),
             SessionEvent::LeftNetwork => leave(cx),
-            SessionEvent::Toast(_) => {}
+            SessionEvent::Toast(_) | SessionEvent::OtherChain { .. } => {}
         },
     )
     .detach();
-    cx.observe(stack, |stack, cx| keep(&stack, cx)).detach();
+}
+
+/// The phone holds one network: a node of another chain answering moves it
+/// to a network of that chain, and what held the one before takes it up.
+fn hear_moves(shared: &Shared, cx: &mut App) {
+    cx.subscribe(&shared.session, |_, event: &SessionEvent, cx| {
+        if let SessionEvent::OtherChain { origin, .. } = event {
+            let origin = origin.clone();
+            cx.defer(move |cx| move_to(origin, cx));
+        }
+    })
+    .detach();
+}
+
+fn move_to(origin: String, cx: &mut App) {
+    let phone = cx.global::<Phone>();
+    let common = phone.shared.common.clone();
+    let (stack, window) = (phone.stack.clone(), phone.window.clone());
+    let net = ducktape_host::session::Net::new(&common, ducktape_host::runtime::Network::new(), cx);
+    let shared = Shared::of(&common, &net);
+    let registrar = crate::push::Registrar::start(shared.clone(), cx);
+    log_on_connect(&shared, cx);
+    hear_stack(&shared, &stack, cx);
+    hear_moves(&shared, cx);
+    let phone = cx.global_mut::<Phone>();
+    phone.shared = shared.clone();
+    phone.registrar = registrar;
+    if let Some((handle, root)) = window.and_then(|(handle, root)| Some((handle, root.upgrade()?)))
+    {
+        let moved = handle.update(cx, |_, window, cx| {
+            root.update(cx, |root, cx| *root = Root::new(shared, stack, window, cx));
+        });
+        if let Err(error) = moved {
+            tracing::warn!(target: "ducktape::phone", %error, "the window did not take up the network it moved to");
+        }
+    }
+    net.session
+        .update(cx, |session, cx| session.connect(origin, cx));
 }
 
 fn leave(cx: &mut App) {
@@ -324,13 +367,9 @@ fn bring_back(stack: &Entity<Stack>, record: &stack::Kept, cx: &mut App) {
         cx.notify();
         routes
     });
+    let network = cx.global::<Phone>().shared.net.network.clone();
     for (program, instance, route) in routes {
-        ducktape_host::runtime::route_to(
-            ducktape_host::runtime::in_hand(),
-            program,
-            instance,
-            route,
-        );
+        ducktape_host::runtime::route_to(&network, program, instance, route);
     }
 }
 
@@ -355,7 +394,7 @@ fn log_os_notices(cx: &mut App) {
     let waiting = std::mem::take(&mut cx.global_mut::<Phone>().notices);
     let (here, elsewhere) = waiting
         .into_iter()
-        .partition::<Vec<_>, _>(|notice| notice.chain == chain);
+        .partition::<Vec<_>, _>(|notice| notice.notice.chain == chain);
     cx.global_mut::<Phone>().notices = elsewhere;
     notifications.update(cx, |notifications, cx| {
         for notice in here {
@@ -369,9 +408,8 @@ fn log_os_notices(cx: &mut App) {
 /// there is no Updates page.
 fn banner_opened(opened: Banner, _activation: Option<String>) {
     match opened {
-        Banner::Link(link) => crate::os::link(link),
-        // a phone's banners are all the chain in hand's (`os::PhoneBanners`)
-        Banner::Row { .. } | Banner::Updates => {}
+        Banner::Link { link, .. } => crate::os::link(link),
+        Banner::Updates => {}
     }
 }
 
@@ -781,6 +819,8 @@ impl Root {
                     // only the host's `connect_failed` sends it (a reach
                     // failed while on a network): taken as the switch's
                     SessionEvent::Toast(said) => root.switch_failed(said.clone(), cx),
+                    // the phone moves to that chain's network (`hear_moves`)
+                    SessionEvent::OtherChain { .. } => {}
                 },
             ),
             cx.subscribe_in(&search, window, |_, _, event: &InputEvent, _, cx| {
@@ -908,12 +948,7 @@ impl Root {
             (instance, route)
         });
         if let Some(route) = route {
-            ducktape_host::runtime::route_to(
-                ducktape_host::runtime::in_hand(),
-                program,
-                instance,
-                route,
-            );
+            ducktape_host::runtime::route_to(&self.shared.net.network, program, instance, route);
         }
         self.moved(from, false, cx);
         instance
@@ -921,7 +956,7 @@ impl Root {
 
     fn open_at(&mut self, program: &'static str, route: &str, cx: &mut Context<Self>) {
         let instance = self.open(program, cx);
-        let network = ducktape_host::runtime::in_hand();
+        let network = &self.shared.net.network;
         ducktape_host::runtime::route_to(network, program, instance, route.to_owned());
     }
 
@@ -1694,16 +1729,12 @@ impl Root {
                     false => self.open(program, cx),
                 };
                 if let Some(route) = route {
-                    ducktape_host::runtime::route_to(
-                        ducktape_host::runtime::in_hand(),
-                        program,
-                        instance,
-                        route,
-                    );
+                    let network = &self.shared.net.network;
+                    ducktape_host::runtime::route_to(network, program, instance, route);
                 }
                 if let Some(answered) = crate::os::answer_for(link, program) {
                     ducktape_host::runtime::answer_to(
-                        ducktape_host::runtime::in_hand(),
+                        &self.shared.net.network,
                         program,
                         instance,
                         answered,
@@ -2232,7 +2263,8 @@ impl Root {
         match page {
             Page::About(program) => {
                 let page = home::row_of(&self.shared, program, cx).map(|row| {
-                    let listing = ducktape_host::runtime::listing(row.program);
+                    let listing =
+                        ducktape_host::runtime::listing(&self.shared.net.network, row.program);
                     about::page(&row, listing, palette, cx)
                 });
                 let body = safe().flex().flex_col().pb(edges.bottom).children(page);
@@ -3341,7 +3373,10 @@ mod tests {
         let _seat = ducktape_host::backend::seat_serial();
         let (root, stack, cx) = phone(cx);
         let shared = root.read_with(cx, |root, _| root.shared.clone());
-        ducktape_host::runtime::seat_for_test(PROGRAM, 320);
+        let chain = shared
+            .notifications
+            .read_with(cx, |it, _| it.chain().to_owned());
+        ducktape_host::runtime::seat_for_test(&shared.net.network, PROGRAM, 320);
         shared.rail.update(cx, |rail, cx| {
             rail.read_off(Roster::listing(&[PROGRAM]), cx)
         });
@@ -3364,7 +3399,9 @@ mod tests {
                 body: "said".into(),
                 ..Default::default()
             };
-            let _ = center.lock().post(&settings, PROGRAM, "Test", post, at);
+            let _ = center
+                .lock()
+                .post(&chain, &settings, PROGRAM, "Test", post, at);
         }
         shared.notifications.update(cx, |it, cx| _ = it.refresh(cx));
         run_out(cx);
@@ -3376,7 +3413,11 @@ mod tests {
             run_out(cx);
         };
         click("tab/notifications", cx);
-        let ids: Vec<u64> = center.lock().entries().map(|entry| entry.id).collect();
+        let ids: Vec<u64> = center
+            .lock()
+            .entries(&chain)
+            .map(|entry| entry.id)
+            .collect();
         let [newer, older] = ids[..] else {
             panic!("{ids:?}");
         };
@@ -3412,7 +3453,10 @@ mod tests {
         let _seat = ducktape_host::backend::seat_serial();
         let (root, _, cx) = phone(cx);
         let shared = root.read_with(cx, |root, _| root.shared.clone());
-        ducktape_host::runtime::seat_for_test(PROGRAM, 320);
+        let chain = shared
+            .notifications
+            .read_with(cx, |it, _| it.chain().to_owned());
+        ducktape_host::runtime::seat_for_test(&shared.net.network, PROGRAM, 320);
         shared.rail.update(cx, |rail, cx| {
             rail.read_off(Roster::listing(&[PROGRAM]), cx)
         });
@@ -3431,7 +3475,9 @@ mod tests {
             body: long,
             ..Default::default()
         };
-        let _ = center.lock().post(&settings, PROGRAM, "Test", post, 100);
+        let _ = center
+            .lock()
+            .post(&chain, &settings, PROGRAM, "Test", post, 100);
         shared.notifications.update(cx, |it, cx| _ = it.refresh(cx));
         run_out(cx);
         let tab = cx.debug_bounds("tab/notifications").expect("the tab");
@@ -3440,7 +3486,7 @@ mod tests {
         let width = cx.update(|window, _| window.viewport_size().width);
         let id = center
             .lock()
-            .entries()
+            .entries(&chain)
             .map(|entry| entry.id)
             .next()
             .expect("the notice");
@@ -3470,7 +3516,7 @@ mod tests {
         let _seat = ducktape_host::backend::seat_serial();
         let (root, _, cx) = phone(cx);
         let shared = root.read_with(cx, |root, _| root.shared.clone());
-        ducktape_host::runtime::seat_for_test(PROGRAM, 320);
+        ducktape_host::runtime::seat_for_test(&shared.net.network, PROGRAM, 320);
         shared.rail.update(cx, |rail, cx| {
             rail.read_off(Roster::listing(&[PROGRAM]), cx)
         });
@@ -3483,6 +3529,9 @@ mod tests {
         let center = shared
             .notifications
             .read_with(cx, |it, _| it.center().clone());
+        let chain = shared
+            .notifications
+            .read_with(cx, |it, _| it.chain().to_owned());
         let notice = |at: i64, tag: &str| view_wire::methods::Notification {
             title: format!("Notice {at}"),
             body: "said".into(),
@@ -3492,7 +3541,7 @@ mod tests {
         let post = |at: i64, tag: &str, cx: &mut VisualTestContext| {
             let _ = center
                 .lock()
-                .post(&settings, PROGRAM, "Test", notice(at, tag), at);
+                .post(&chain, &settings, PROGRAM, "Test", notice(at, tag), at);
             shared.notifications.update(cx, |it, cx| _ = it.refresh(cx));
             run_out(cx);
         };
@@ -3503,13 +3552,19 @@ mod tests {
             };
             let _ = center
                 .lock()
-                .post(&settings, PROGRAM, "Test", notice(at, tag), at);
+                .post(&chain, &settings, PROGRAM, "Test", notice(at, tag), at);
         }
         post(300, "", cx);
         let tab = cx.debug_bounds("tab/notifications").expect("the tab");
         cx.simulate_click(tab.center(), gpui_kit::Modifiers::none());
         run_out(cx);
-        let ids = || -> Vec<u64> { center.lock().entries().map(|entry| entry.id).collect() };
+        let ids = || -> Vec<u64> {
+            center
+                .lock()
+                .entries(&chain)
+                .map(|entry| entry.id)
+                .collect()
+        };
         let top = |id: u64, cx: &mut VisualTestContext| {
             let row = format!("notifications/{id}").leak();
             cx.debug_bounds(row).map(|bounds| bounds.top())
@@ -3551,7 +3606,7 @@ mod tests {
 
         let tagged = center
             .lock()
-            .entries()
+            .entries(&chain)
             .position(|entry| entry.tag.ends_with("room"));
         assert!(
             tagged.is_some_and(|at| at > 151),
@@ -3578,7 +3633,7 @@ mod tests {
         let _seat = ducktape_host::backend::seat_serial();
         let (root, _, cx) = phone(cx);
         let shared = root.read_with(cx, |root, _| root.shared.clone());
-        ducktape_host::runtime::seat_for_test(PROGRAM, 320);
+        ducktape_host::runtime::seat_for_test(&shared.net.network, PROGRAM, 320);
         shared.rail.update(cx, |rail, cx| {
             rail.read_off(Roster::listing(&[PROGRAM]), cx)
         });
@@ -3616,6 +3671,7 @@ mod tests {
             };
             session.seed(state, cx);
         });
+        shared.net.network.bind_for_test("garage#1");
         run_out(cx);
         let hello = ("Hello".to_owned(), "room".to_owned(), 100, false);
         assert_eq!(rows(cx), std::slice::from_ref(&hello));
@@ -3659,7 +3715,11 @@ mod tests {
         let _seat = ducktape_host::backend::seat_serial();
         let (root, _, cx) = phone(cx);
         let shared = root.read_with(cx, |root, _| root.shared.clone());
-        ducktape_host::runtime::seat_for_test(PROGRAM, 320);
+        shared.net.network.bind_for_test("garage#1");
+        let chain = shared
+            .notifications
+            .read_with(cx, |it, _| it.chain().to_owned());
+        ducktape_host::runtime::seat_for_test(&shared.net.network, PROGRAM, 320);
         shared.rail.update(cx, |rail, cx| {
             rail.read_off(Roster::listing(&[PROGRAM]), cx)
         });
@@ -3712,7 +3772,7 @@ mod tests {
         let center = shared
             .notifications
             .read_with(cx, |it, _| it.center().clone());
-        center.lock().read_tag(PROGRAM, "room");
+        center.lock().read_tag(&chain, PROGRAM, "room");
         shared.notifications.update(cx, |it, cx| _ = it.refresh(cx));
         click("tab/notifications", cx);
         click("notifications/clear-read", cx);
@@ -3755,7 +3815,7 @@ mod tests {
         let _seat = ducktape_host::backend::seat_serial();
         let (root, stack, cx) = phone(cx);
         let shared = root.read_with(cx, |root, _| root.shared.clone());
-        ducktape_host::runtime::seat_for_test(TAPPED, 320);
+        ducktape_host::runtime::seat_for_test(&shared.net.network, TAPPED, 320);
         shared
             .rail
             .update(cx, |rail, cx| rail.read_off(Roster::listing(&[TAPPED]), cx));
@@ -3805,9 +3865,9 @@ mod tests {
             "phone-group-chat",
             "phone-group-compute",
         );
-        seat_grouped_for_test(nodes, "Nodes", "Monitor");
-        seat_listed_for_test(chat, "Chat", false);
-        seat_grouped_for_test(compute, "Compute", "Monitor");
+        seat_grouped_for_test(&shared.net.network, nodes, "Nodes", "Monitor");
+        seat_listed_for_test(&shared.net.network, chat, "Chat", false);
+        seat_grouped_for_test(&shared.net.network, compute, "Compute", "Monitor");
         shared.rail.update(cx, |rail, cx| {
             rail.read_off(Roster::listing(&[nodes, chat, compute]), cx)
         });
@@ -3850,9 +3910,9 @@ mod tests {
         let (root, _, cx) = phone(cx);
         let shared = root.read_with(cx, |root, _| root.shared.clone());
         let (alpha, beta, none) = ("phone-prep-alpha", "phone-prep-beta", "phone-prep-none");
-        seat_reading_for_test(alpha, false);
-        seat_reading_for_test(beta, false);
-        seat_reading_for_test(none, true);
+        seat_reading_for_test(&shared.net.network, alpha, false);
+        seat_reading_for_test(&shared.net.network, beta, false);
+        seat_reading_for_test(&shared.net.network, none, true);
         shared.rail.update(cx, |rail, cx| {
             rail.read_off(Roster::listing(&[alpha, beta, none]), cx)
         });
@@ -3874,14 +3934,14 @@ mod tests {
         };
         assert_eq!(caption(cx).as_deref(), Some("Loading 2/3"));
         assert_eq!(shown("", cx), [false; 2], "a tile before all are read");
-        seat_reading_for_test(alpha, true);
+        seat_reading_for_test(&shared.net.network, alpha, true);
         refresh(cx);
         assert_eq!(caption(cx).as_deref(), Some("Loading 3/3"));
         assert_eq!(shown("", cx), [false; 2], "a tile before all are read");
 
-        seat_listed_for_test(alpha, "Alpha", false);
-        seat_listed_for_test(beta, "Beta", false);
-        seat_empty_for_test(none);
+        seat_listed_for_test(&shared.net.network, alpha, "Alpha", false);
+        seat_listed_for_test(&shared.net.network, beta, "Beta", false);
+        seat_empty_for_test(&shared.net.network, none);
         refresh(cx);
         assert_eq!(shown("", cx), [true; 2], "the tiles came apart");
         assert_eq!(caption(cx).as_deref(), Some("Preparing 1/2"));
@@ -3892,7 +3952,7 @@ mod tests {
             "a word under a tile on its way"
         );
 
-        seat_listed_for_test(alpha, "Alpha", true);
+        seat_listed_for_test(&shared.net.network, alpha, "Alpha", true);
         refresh(cx);
         assert_eq!(caption(cx).as_deref(), Some("Preparing 1/2 · Alpha"));
         assert_eq!(
@@ -3924,13 +3984,13 @@ mod tests {
         assert!(!step(cx), "the ring ran under Reduce Motion");
         cx.update(|_, cx| cx.set_reduce_motion(false));
 
-        seat_compiled_for_test(alpha, "Alpha", "");
-        seat_listed_for_test(beta, "Beta", true);
+        seat_compiled_for_test(&shared.net.network, alpha, "Alpha", "");
+        seat_listed_for_test(&shared.net.network, beta, "Beta", true);
         refresh(cx);
         assert_eq!(caption(cx).as_deref(), Some("Preparing 2/2 · Beta"));
         assert_eq!(shown("/ring", cx), [false, true]);
 
-        seat_compiled_for_test(beta, "Beta", "");
+        seat_compiled_for_test(&shared.net.network, beta, "Beta", "");
         refresh(cx);
         assert_eq!(caption(cx), None, "the count stayed once all settled");
         let renders = root.read_with(cx, |root, _| root.renders);
@@ -4166,8 +4226,7 @@ mod tests {
             panic!("the link opened nothing");
         };
         assert_eq!(
-            ducktape_host::runtime::take_route(ducktape_host::runtime::in_hand(), LINKED, instance)
-                .as_deref(),
+            ducktape_host::runtime::take_route(&shared.net.network, LINKED, instance).as_deref(),
             Some("room/7")
         );
     }
@@ -4194,8 +4253,7 @@ mod tests {
         assert_ne!(second, first);
         assert_eq!(under, Some((LINKED, first)));
         assert_eq!(
-            ducktape_host::runtime::take_route(ducktape_host::runtime::in_hand(), LINKED, second)
-                .as_deref(),
+            ducktape_host::runtime::take_route(&shared.net.network, LINKED, second).as_deref(),
             Some("room/7")
         );
         root.update(cx, |root, cx| root.back(cx));
@@ -4263,7 +4321,7 @@ mod tests {
                 .read_with(cx, |session, _| session.get().reaching.clone())
         };
         assert_eq!(reaching(cx), "", "a switch before home listed its programs");
-        ducktape_host::runtime::seat_for_test(PROGRAM, 320);
+        ducktape_host::runtime::seat_for_test(&shared.net.network, PROGRAM, 320);
         shared.rail.update(cx, |rail, cx| {
             rail.read_off(Roster::listing(&[PROGRAM]), cx)
         });
@@ -4324,8 +4382,8 @@ mod tests {
     /// One whose node is the one in hand (what the registrar heard of it
     /// is stale) starts no switch and says whose link it is at once; one a
     /// switch of the reader's own took over raises no "Another network"
-    /// when that one lands; one a disconnect dropped opens no old link on
-    /// the next network.
+    /// when that one lands; one a disconnect dropped opens no old link: the
+    /// next network, another chain's, is a network of its own.
     #[gpui_kit::test]
     fn a_tapped_switch_that_does_not_land_leaves_nothing_behind(cx: &mut TestAppContext) {
         use ducktape_host::backend::{NodeStatus, RecentEndpoint};
@@ -4397,7 +4455,7 @@ mod tests {
             .session
             .update(cx, |session, cx| session.seed(now, cx));
         cx.run_until_parked();
-        ducktape_host::runtime::seat_for_test(PROGRAM, 320);
+        ducktape_host::runtime::seat_for_test(&shared.net.network, PROGRAM, 320);
         list(cx);
         let to_there = ducklink::mint(&there, PROGRAM, &["room"]).unwrap();
 
@@ -4466,15 +4524,19 @@ mod tests {
             .session
             .update(cx, |session, cx| session.disconnect(cx));
         assert!(!switching(cx), "a disconnect left the tap's switch waiting");
+        let held = shared
+            .session
+            .read_with(cx, |session, _| session.network().clone());
+        cx.update(|_, cx| super::hear_moves(&shared, cx));
         shared.session.update(cx, |session, cx| {
             session.connect_through(FAR.into(), answering("far"), cx)
         });
         until(cx, |cx| {
-            shared
-                .session
-                .read_with(cx, |session, _| session.get().chain == far)
+            cx.update(|_, cx| {
+                let moved = cx.global::<Phone>().shared.session.read(cx).network();
+                !std::sync::Arc::ptr_eq(moved, &held)
+            })
         });
-        list(cx);
         assert_eq!(top(&stack, cx), None, "an old link opened");
         assert_eq!(alert(cx), None);
     }
@@ -4525,7 +4587,7 @@ mod tests {
             None,
             "a link opened before the program list"
         );
-        ducktape_host::runtime::seat_for_test(PROGRAM, 320);
+        ducktape_host::runtime::seat_for_test(&shared.net.network, PROGRAM, 320);
         shared.rail.update(cx, |rail, cx| {
             rail.read_off(Roster::listing(&[PROGRAM]), cx)
         });
@@ -4646,8 +4708,9 @@ mod tests {
     ) {
         const CAPPED: &str = "phone-capsule-test";
         let _seat = ducktape_host::backend::seat_serial();
-        ducktape_host::runtime::seat_for_test(CAPPED, 320);
         let (root, _, cx) = phone(cx);
+        let shared = root.read_with(cx, |root, _| root.shared.clone());
+        ducktape_host::runtime::seat_for_test(&shared.net.network, CAPPED, 320);
         let kept = |cx: &mut VisualTestContext| {
             root.read_with(cx, |root, _| root.capsules_kept_clear.clone())
         };
@@ -4738,7 +4801,10 @@ mod tests {
             busy,
             ..Default::default()
         };
+        let (root, stack, cx) = phone(cx);
+        let shared = root.read_with(cx, |root, _| root.shared.clone());
         ducktape_host::runtime::seat_ticking_for_test(
+            &shared.net.network,
             SWIPED,
             320,
             &[
@@ -4750,7 +4816,6 @@ mod tests {
                 },
             ],
         );
-        let (root, stack, cx) = phone(cx);
         root.update(cx, |root, cx| root.open(SWIPED, cx));
         run_out(cx);
         run_out(cx);
@@ -4758,7 +4823,7 @@ mod tests {
         let finger = |cx: &mut VisualTestContext| tree.read_with(cx, |tree, _| tree.page_finger());
         let sliding = |cx: &mut VisualTestContext| tree.read_with(cx, |tree, _| tree.page_moving());
         let backs = || {
-            ducktape_host::runtime::ticks_for_test(SWIPED)
+            ducktape_host::runtime::ticks_for_test(&shared.net.network, SWIPED)
                 .iter()
                 .flatten()
                 .filter(|event| matches!(event, view_wire::Event::Back { .. }))
@@ -4865,7 +4930,10 @@ mod tests {
             strip(Some("wide"), 100., Some(2000.)),
             strip(Some("fits"), 100., Some(10.)),
         ];
+        let (root, _, cx) = phone(cx);
+        let shared = root.read_with(cx, |root, _| root.shared.clone());
         ducktape_host::runtime::seat_ticking_for_test(
+            &shared.net.network,
             SWIPED,
             320,
             &[
@@ -4877,7 +4945,6 @@ mod tests {
                 },
             ],
         );
-        let (root, _, cx) = phone(cx);
         run_out(cx);
         assert!(!swipe::published().open, "a swipe began at Home");
         root.update(cx, |root, cx| root.open(SWIPED, cx));
@@ -5431,7 +5498,10 @@ mod tests {
             busy,
             ..Default::default()
         };
+        let (root, _stack, cx) = phone(cx);
+        let shared = root.read_with(cx, |root, _| root.shared.clone());
         ducktape_host::runtime::seat_ticking_for_test(
+            &shared.net.network,
             SWIPED,
             320,
             &[
@@ -5440,12 +5510,11 @@ mod tests {
                 frame(view_page("rooms", 0, false), false),
             ],
         );
-        let (root, _stack, cx) = phone(cx);
         root.update(cx, |root, cx| root.open(SWIPED, cx));
         run_out(cx);
         run_out(cx);
         assert_eq!(
-            ducktape_host::runtime::ticks_for_test(SWIPED).len(),
+            ducktape_host::runtime::ticks_for_test(&shared.net.network, SWIPED).len(),
             2,
             "the view ticked past its page before the swipe"
         );
@@ -5605,7 +5674,7 @@ mod tests {
         };
         let routed = |program: &'static str, cx: &mut VisualTestContext| {
             let at = instance(program, cx);
-            ducktape_host::runtime::take_route(ducktape_host::runtime::in_hand(), program, at)
+            ducktape_host::runtime::take_route(&shared.net.network, program, at)
         };
         assert!(placed(CHAT, cx), "the program on screen was not seated");
         assert!(

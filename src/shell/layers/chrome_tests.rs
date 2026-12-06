@@ -17,7 +17,7 @@ fn a_beat_that_moves_a_height_re_renders_the_chrome_once_and_no_pane(cx: &mut Te
     const PROGRAM: &str = "chrome-height-view";
     let _on = crate::perf::on_for_test();
     let (app, key, view, mut native) = console(cx);
-    crate::runtime::seat_drawing_for_test(PROGRAM, 400, line("a line"));
+    crate::runtime::seat_drawing_for_test(&app.net.network, PROGRAM, 400, line("a line"));
     set_motion(&app, false, &mut native);
     pane(&view, PaneMessage::Select(PROGRAM), &mut native);
     polled(&app, status(7), &mut native);
@@ -76,8 +76,8 @@ fn a_drag_frame_moves_the_desk_once_and_leaves_the_chrome_cached(cx: &mut TestAp
     use gpui_kit::{MouseButton, MouseDownEvent, MouseMoveEvent, PlatformInput};
     const PROGRAM: &str = "chrome-drag-view";
     let _on = crate::perf::on_for_test();
-    let (_, key, view, mut native) = console(cx);
-    crate::runtime::seat_for_test(PROGRAM, 400);
+    let (app, key, view, mut native) = console(cx);
+    crate::runtime::seat_for_test(&app.net.network, PROGRAM, 400);
     pane(&view, PaneMessage::Select(PROGRAM), &mut native);
     for _ in 0..3 {
         frame(&mut native);
@@ -254,7 +254,7 @@ fn the_strip_title_follows_the_rail(cx: &mut TestAppContext) {
     assert!(strip > 0, "the strip never drew");
     // the seat lands; the rail hears it (by hand: no loader thread reaches
     // a test's scheduler) and the strip follows
-    crate::runtime::seat_for_test(PROGRAM, 400);
+    crate::runtime::seat_for_test(&app.net.network, PROGRAM, 400);
     app.rail.update(&mut native, |rail, cx| {
         rail.refresh(cx);
     });
@@ -276,8 +276,13 @@ fn a_folded_tab_with_no_icon_to_draw_is_its_initial(cx: &mut TestAppContext) {
     const DECLARED: &str = "chrome-fold-declared";
     const PLAIN: &str = "chrome-fold-plain";
     let (app, _, _, mut native) = console(cx);
-    crate::runtime::seat_compiled_for_test(DECLARED, "Folded", "icons/hammer.svg");
-    crate::runtime::seat_compiled_for_test(PLAIN, "Folded", "");
+    crate::runtime::seat_compiled_for_test(
+        &app.net.network,
+        DECLARED,
+        "Folded",
+        "icons/hammer.svg",
+    );
+    crate::runtime::seat_compiled_for_test(&app.net.network, PLAIN, "Folded", "");
     let roster = crate::runtime::Roster::listing(&[DECLARED, PLAIN]);
     app.rail
         .update(&mut native, |rail, cx| rail.read_off(roster, cx));

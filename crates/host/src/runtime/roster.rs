@@ -1,6 +1,6 @@
-//! The networks the app holds, each a [`Network`]: its node [`Connection`], its roster and
-//! its seats; the one in hand ([`in_hand`]); the rail rows drawn from a roster, the loads a
-//! connect or a new block starts, and the reading of a `duck://` link against a roster.
+//! The networks the app holds, each a [`Network`] bound to one chain: its node [`Connection`],
+//! roster, seats and notifiers; the rail rows drawn from a roster, the loads a connect or a new
+//! block starts, and the reading of a `duck://` link against a roster.
 use super::*;
 
 /// The session facts every view is handed as its props: the signing key
@@ -22,7 +22,7 @@ pub fn props(
     })
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(super) struct Connection {
     pub(super) client: Option<crate::backend::RpcClient>,
     pub(super) network: String,
@@ -50,15 +50,14 @@ pub(super) struct On(
     Option<Arc<dyn noded_client::Signer>>,
 );
 
-impl Default for On {
-    fn default() -> Self {
-        Self::of(in_hand())
-    }
-}
-
 impl On {
     pub(super) fn of(network: &Arc<Network>) -> Self {
         Self(Arc::downgrade(network), None)
+    }
+
+    /// Asked of a node for no network: no roster, no seats.
+    pub(super) fn none() -> Self {
+        Self(std::sync::Weak::new(), None)
     }
 
     /// The same network, its queries signed by `reader` where one is given: a recipient's
@@ -75,10 +74,6 @@ impl On {
         self.0.upgrade()
     }
 
-    pub(super) fn followed(&self) -> bool {
-        self.get().is_some_and(|network| network.followed)
-    }
-
     pub(super) fn roster(&self) -> Roster {
         self.get()
             .map(|network| network.roster.clone())
@@ -86,39 +81,61 @@ impl On {
     }
 }
 
+/// A connected chain refused: the network is bound to another.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OtherChain {
+    pub bound: String,
+    pub reached: String,
+}
+
+/// One network the app holds: bound to its chain at its first connect and
+/// to no other after, with its node connection, roster, seats, the session
+/// its views get, and the notifiers running on it.
 pub struct Network {
     pub(super) id: u64,
     pub(super) connection: Mutex<Connection>,
     pub(super) roster: Roster,
     pub(super) seats: Registry,
-    pub(super) followed: bool,
+    chain: OnceLock<String>,
     guest: Mutex<Option<Guest>>,
-    pub(super) left: std::sync::atomic::AtomicBool,
     reading: std::sync::atomic::AtomicBool,
     checked: std::sync::atomic::AtomicU64,
+    pub(super) props: tokio::sync::watch::Sender<Option<Vec<u8>>>,
+    pub(super) said: Mutex<Option<super::notifier::Said>>,
+    pub(super) notifiers: super::notifier::Notifiers,
+    pub(super) carried: Mutex<Vec<Arc<super::notifier::Notifiers>>>,
+}
+
+impl Connection {
+    fn none(rev: u64, on: On) -> Self {
+        Self {
+            client: None,
+            network: String::new(),
+            chain: String::new(),
+            rev,
+            live: None,
+            components: None,
+            on,
+        }
+    }
 }
 
 impl Network {
-    pub(super) fn new(followed: bool) -> Arc<Self> {
+    pub fn new() -> Arc<Self> {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let network = Arc::new(Self {
             id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
-            connection: Mutex::new(Connection {
-                client: None,
-                network: String::new(),
-                chain: String::new(),
-                rev: 0,
-                live: None,
-                components: None,
-                on: On(std::sync::Weak::new(), None),
-            }),
+            connection: Mutex::new(Connection::none(0, On::none())),
             roster: Roster::default(),
             seats: Registry::default(),
-            followed,
+            chain: OnceLock::new(),
             guest: Mutex::new(None),
-            left: Default::default(),
             reading: Default::default(),
             checked: Default::default(),
+            props: tokio::sync::watch::channel(None).0,
+            said: Mutex::new(None),
+            notifiers: Default::default(),
+            carried: Mutex::default(),
         });
         lock(&network.connection).on = On::of(&network);
         let mut every = lock(every());
@@ -166,27 +183,46 @@ impl Network {
         lock(&self.guest).clone()
     }
 
+    /// The chain it is bound to: none before its first connect.
+    pub fn chain(&self) -> Option<&str> {
+        self.chain.get().map(String::as_str)
+    }
+
+    /// A node of `chain` was connected: bound to `chain` at the first, its
+    /// log held in the centre, its notifiers stopped and the roster read so
+    /// every seat is asked again of it and its notifiers start on it. A node
+    /// of another chain than it is bound to is refused, and nothing moves.
     pub fn connected(
         self: &Arc<Self>,
         client: &crate::backend::RpcClient,
         network: &str,
         chain: &str,
-    ) {
-        if self.notified() {
-            super::notifier::stop_every();
+    ) -> Result<(), OtherChain> {
+        let bound = self.chain.get_or_init(|| chain.to_owned());
+        if bound != chain {
+            return Err(OtherChain {
+                bound: bound.clone(),
+                reached: chain.to_owned(),
+            });
         }
+        super::notify::center().lock().hold(chain);
+        self.stop_notifiers();
         let snapshot = self.take(client, network, chain);
         spawn_roster_read(self.clone(), snapshot, || {});
+        Ok(())
     }
 
+    /// Its node let go (it left the network): a read, a load or a request
+    /// still out to it is refused from now on (`rev` moves), so none lands
+    /// its answers after it, every notifier on it stops, and its views are
+    /// asked of no node until the next connect. Nothing to let go when no
+    /// node was connected.
     pub fn disconnected(&self) {
         let mut connection = lock(&self.connection);
         if connection.client.is_some() {
-            *connection = Connection {
-                rev: connection.rev + 1,
-                on: connection.on.clone(),
-                ..Connection::default()
-            };
+            *connection = Connection::none(connection.rev + 1, connection.on.clone());
+            drop(connection);
+            self.stop_notifiers();
         }
     }
 
@@ -210,20 +246,6 @@ impl Network {
 
     pub fn deployments_due(&self, height: u64) -> bool {
         self.roster.due(height)
-    }
-
-    pub fn notified(&self) -> bool {
-        std::ptr::eq(self, Arc::as_ptr(&notified_network()))
-    }
-
-    pub fn hand_notifiers(self: &Arc<Self>) {
-        *lock(notified()) = Arc::downgrade(self);
-        super::notifier::stop_every();
-        let asked_of = lock(&self.connection).clone();
-        if asked_of.client.is_some() {
-            let programs = self.roster.lock().clone();
-            super::notifier::reconcile_all(&asked_of, &programs);
-        }
     }
 
     pub fn rail(&self, roster: &Roster) -> Vec<RailRow> {
@@ -305,15 +327,16 @@ impl Network {
         self.checked.load(std::sync::atomic::Ordering::SeqCst)
     }
 
-    pub fn apart() -> Arc<Self> {
-        Self::new(false)
-    }
-
     #[cfg(any(test, feature = "test-support"))]
     pub fn reached(&self) -> Option<(String, String)> {
         let connection = lock(&self.connection);
         let named = (connection.network.clone(), connection.chain.clone());
         connection.client.as_ref().map(|_| named)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn bind_for_test(&self, chain: &str) {
+        let _ = self.chain.set(chain.to_owned());
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -405,13 +428,8 @@ async fn crosspond(
 
 impl Connection {
     pub(super) fn stale(&self) -> bool {
-        let Some(network) = self.on.get() else {
-            return true;
-        };
-        match network.followed {
-            true => network.left.load(std::sync::atomic::Ordering::SeqCst),
-            false => lock(&network.connection).rev != self.rev,
-        }
+        let current = |network: Arc<Network>| lock(&network.connection).rev == self.rev;
+        !self.on.get().is_some_and(current)
     }
 
     pub(super) fn current(&self) -> Connection {
@@ -426,35 +444,37 @@ fn every() -> &'static Mutex<Vec<std::sync::Weak<Network>>> {
     EVERY.get_or_init(Mutex::default)
 }
 
+/// Every network the app holds now, each held by its owner (the shell's
+/// network entities, a host's own): what a device-wide act walks.
 pub(super) fn networks() -> Vec<Arc<Network>> {
     let mut every = lock(every());
     every.retain(|held| held.strong_count() > 0);
     every.iter().filter_map(std::sync::Weak::upgrade).collect()
 }
 
-pub fn in_hand() -> &'static Arc<Network> {
-    static IN_HAND: OnceLock<Arc<Network>> = OnceLock::new();
-    IN_HAND.get_or_init(|| Network::new(false))
+/// The network bound to `chain`, if the app holds one: for what reaches
+/// the app naming a chain alone (the push server's notices, its reads).
+pub(super) fn of_chain(chain: &str) -> Option<Arc<Network>> {
+    networks()
+        .into_iter()
+        .find(|network| network.chain() == Some(chain))
 }
 
-fn notified() -> &'static Mutex<std::sync::Weak<Network>> {
-    static NOTIFIED: OnceLock<Mutex<std::sync::Weak<Network>>> = OnceLock::new();
-    NOTIFIED.get_or_init(|| Mutex::new(Arc::downgrade(in_hand())))
+/// The chain id `duck://` links name of the node answering `status`: its
+/// network and genesis salt; the name alone when the genesis yields none.
+pub fn chain_of(status: &crate::backend::NodeStatus) -> String {
+    chain_named(&status.network, &status.genesis)
 }
 
-pub(super) fn notified_network() -> Arc<Network> {
-    let held = lock(notified()).upgrade();
-    held.unwrap_or_else(|| in_hand().clone())
-}
-
-pub(super) fn connection() -> &'static Mutex<Connection> {
-    &in_hand().connection
+pub fn chain_named(network: &str, genesis: &[u8; 32]) -> String {
+    ducklink::ChainId::of(network, genesis)
+        .map_or_else(|| network.to_owned(), |chain| chain.to_string())
 }
 
 /// A roster as a node last listed it, every program and its code, and
 /// which of them fill the roles the kernel calls; shared by whoever holds
-/// a clone: the app's one ([`roster`]), which the node's reads fill, its
-/// views load from and its windows draw, or a test's own. A change tells
+/// a clone: a network's, which its node's reads fill, its views load from
+/// and its windows draw, or a test's own. A change tells
 /// the rail ([`changes_channel`]), never a window.
 #[derive(Clone, Default)]
 pub struct Roster {
@@ -634,11 +654,6 @@ pub fn named(program: &str) -> &str {
     program.rsplit_once('/').map_or(program, |(_, name)| name)
 }
 
-/// The app's one roster.
-pub fn roster() -> &'static Roster {
-    &in_hand().roster
-}
-
 type Changes = futures::channel::mpsc::UnboundedSender<()>;
 
 fn changes() -> &'static Mutex<Option<Changes>> {
@@ -771,10 +786,6 @@ fn readiness(slot: &Slot) -> u8 {
 }
 
 impl Roster {
-    pub fn rail(&self) -> Vec<RailRow> {
-        self.rail_among(&in_hand().seats)
-    }
-
     fn rail_among(&self, seats: &Registry) -> Vec<RailRow> {
         let _timed = crate::perf::time(crate::perf::Key::Shell, "rail");
         crate::perf::count(crate::perf::Key::Shell, "rail.calls", 1);
@@ -874,34 +885,6 @@ impl Roster {
         rows.sort_by(|(one, _), (other, _)| one.cmp(other));
         rows.into_iter().map(|(_, row)| row).collect()
     }
-
-    /// The one reading of a link, against the views this roster lists.
-    pub fn parse_link(&self, link: &str) -> Link {
-        parse_link_among(link, &self.rail())
-    }
-}
-
-/// A node was connected: every seat is asked again of it, and the roster
-/// is read so the rail lists what the network runs.
-pub fn connected(client: &crate::backend::RpcClient, network: &str, chain: &str) {
-    in_hand().connected(client, network, chain);
-}
-
-/// The node in hand was let go (its network left): a read, a load or a
-/// request still out to it is refused from now on (`rev` moves), so none
-/// lands its answers after it, and the views are asked of no node until
-/// the next connect. Nothing to let go when no node was connected.
-pub fn disconnected() {
-    in_hand().disconnected();
-}
-
-/// The roster is read again, and a
-/// program whose code changed is loaded again, under a new generation, and
-/// swapped in place when ready. One read in flight at a time; a block that
-/// lands during one is covered by the next. The read alone holds that
-/// latch: the loads it queues land on their own. Cheap when nothing moved.
-pub fn deployments_checked() {
-    in_hand().deployments_checked();
 }
 
 fn spawn_roster_read(
@@ -913,8 +896,8 @@ fn spawn_roster_read(
         use futures::FutureExt as _;
         let read = std::panic::AssertUnwindSafe(async {
             let read = read_roster(asked_of.clone(), &network.roster, &network.seats).await;
-            if let Some(programs) = read.filter(|_| network.notified()) {
-                super::notifier::reconcile_all(&asked_of, &programs);
+            if let Some(programs) = read {
+                network.reconcile_notifiers(&asked_of, &programs);
             }
         });
         let _ = read.catch_unwind().await;
@@ -1430,8 +1413,8 @@ mod rail_tests {
     #[test]
     fn unmounted_program_is_loading_not_a_bare_id() {
         let program = "rail-tests-unmounted";
-        let row = Roster::listing(&[program])
-            .rail()
+        let row = Network::new()
+            .rail(&Roster::listing(&[program]))
             .into_iter()
             .find(|row| row.program == program)
             .expect("listed program appears in the rail");
@@ -1450,7 +1433,7 @@ mod rail_tests {
             abi::role::PROGRAMS,
             account,
         )])));
-        let rows = roster.rail();
+        let rows = Network::new().rail(&roster);
         let row = |name: &str| rows.iter().find(|row| row.program == name).expect("listed");
         assert_eq!(row(account).group.as_deref(), Some(SETTINGS_GROUP));
         assert!(row(account).in_settings());
@@ -1465,7 +1448,7 @@ mod rail_tests {
             crate::runtime::slot::ROLE,
             sidebar,
         )])));
-        let rows = roster.rail();
+        let rows = Network::new().rail(&roster);
         assert!(rows.iter().all(|row| row.program != sidebar));
         assert!(rows.iter().any(|row| row.program == other));
         assert!(roster.lists(sidebar), "still listed, so the slot seats it");
@@ -1474,8 +1457,8 @@ mod rail_tests {
     #[test]
     fn an_owner_name_program_is_named_by_its_name_until_its_manifest_names_it() {
         let program = "rail-tests/owner-named";
-        let row = Roster::listing(&[program])
-            .rail()
+        let row = Network::new()
+            .rail(&Roster::listing(&[program]))
             .into_iter()
             .find(|row| row.program == program)
             .expect("listed program appears in the rail");
@@ -1488,13 +1471,13 @@ mod rail_tests {
         let program = "rail-tests-compiled";
         let seat = Mounted::seat();
         lock(&seat).slot = Slot::Compiled(ViewCode::for_test("Compiled view", "", 320));
-        lock(registry()).insert((program, 0), seat);
-        let row = Roster::listing(&[program])
-            .rail()
+        let network = Network::new();
+        lock(&network.seats).insert((program, 0), seat);
+        let row = network
+            .rail(&Roster::listing(&[program]))
             .into_iter()
             .find(|row| row.program == program)
             .expect("listed program appears in the rail");
-        lock(registry()).remove(&(program, 0));
         assert_eq!((row.label.as_str(), row.note), ("Compiled view", None));
         assert!(!row.empty && !row.pending);
     }
@@ -1503,11 +1486,11 @@ mod rail_tests {
     fn a_program_is_pending_until_its_code_is_read() {
         let program = "rail-tests-pending";
         let seat = Mounted::seat();
+        let network = Network::new();
+        lock(&network.seats).insert((program, 0), seat.clone());
         let row = |seat: &Arc<Mutex<Mounted>>, slot| {
             lock(seat).slot = slot;
-            lock(registry()).insert((program, 0), seat.clone());
-            let row = Roster::listing(&[program]).rail().remove(0);
-            lock(registry()).remove(&(program, 0));
+            let row = network.rail(&Roster::listing(&[program])).remove(0);
             (row.empty, row.pending, row.prep)
         };
         let fetching = Slot::Fetching {
@@ -1542,23 +1525,22 @@ mod rail_tests {
             ("rail-order-monitor", listed(None, Some("Monitor"))),
             ("rail-order-first", listed(Some(1), None)),
         ];
+        let network = Network::new();
         for (program, seat) in &seats {
-            lock(registry()).insert((*program, 0), seat.clone());
+            lock(&network.seats).insert((*program, 0), seat.clone());
         }
-        let rail: Vec<&str> = Roster::listing(&[
+        let roster = Roster::listing(&[
             "rail-order-more",
             "rail-order-second",
             "rail-order-loose",
             "rail-order-monitor",
             "rail-order-first",
-        ])
-        .rail()
-        .into_iter()
-        .map(|row| row.program)
-        .collect();
-        for (program, _) in &seats {
-            lock(registry()).remove(&(*program, 0));
-        }
+        ]);
+        let rail: Vec<&str> = network
+            .rail(&roster)
+            .into_iter()
+            .map(|row| row.program)
+            .collect();
         assert_eq!(
             rail,
             [
@@ -1584,11 +1566,12 @@ mod rail_tests {
             })
         };
         let seat = Mounted::seat();
-        lock(registry()).insert((program, 0), seat.clone());
+        let network = Network::new();
+        lock(&network.seats).insert((program, 0), seat.clone());
         let row = |slot: Slot| {
             lock(&seat).slot = slot;
-            Roster::listing(&[program])
-                .rail()
+            network
+                .rail(&Roster::listing(&[program]))
                 .into_iter()
                 .find(|row| row.program == program)
                 .expect("listed program appears in the rail")
@@ -1597,7 +1580,6 @@ mod rail_tests {
             row(Slot::Listed(listing())),
             row(Slot::Compiling(listing())),
         ];
-        lock(registry()).remove(&(program, 0));
         for row in rows {
             assert_eq!(
                 (
@@ -1623,24 +1605,19 @@ mod rail_tests {
         let named = Mounted::seat();
         lock(&named).slot = Slot::Compiled(ViewCode::for_test("Nodes", "", 320));
         let instances = 1..=16u64;
+        let network = Network::new();
         {
-            let mut registry = lock(registry());
-            for instance in instances.clone() {
-                registry.insert((program, instance), Mounted::seat());
+            let mut seats = lock(&network.seats);
+            for instance in instances {
+                seats.insert((program, instance), Mounted::seat());
             }
-            registry.insert((program, 9), named);
+            seats.insert((program, 9), named);
         }
         let roster = Roster::listing(&[program]);
         let rows: Vec<RailRow> = (0..8)
-            .flat_map(|_| roster.rail())
+            .flat_map(|_| network.rail(&roster))
             .filter(|row| row.program == program)
             .collect();
-        {
-            let mut registry = lock(registry());
-            for instance in instances {
-                registry.remove(&(program, instance));
-            }
-        }
         assert_eq!(rows.len(), 8);
         for row in rows {
             assert_eq!((row.label.as_str(), row.note), ("Nodes", None));
@@ -1656,9 +1633,15 @@ mod rail_tests {
             code: view,
             bare: true,
         });
-        assert!(roster.rail().iter().any(|row| row.program == "explorer"));
+        let network = Network::new();
+        assert!(
+            network
+                .rail(&roster)
+                .iter()
+                .any(|row| row.program == "explorer")
+        );
         assert_eq!(
-            roster.parse_link("duck://explorer"),
+            network.parse_link(&roster, "duck://explorer"),
             Link::View {
                 program: "explorer",
                 route: None
@@ -1710,7 +1693,7 @@ mod network_tests {
 
     #[tokio::test]
     async fn leaving_one_network_stales_only_its_own_work() {
-        let (a, b) = (Network::new(false), Network::new(false));
+        let (a, b) = (Network::new(), Network::new());
         let client = crate::backend::rpc_client("http://127.0.0.1:9");
         let on_a = a.take(&client, "a", "a#1");
         let on_b = b.take(&client, "b", "b#1");
@@ -1726,12 +1709,12 @@ mod network_tests {
     #[test]
     fn each_network_holds_its_own_seats() {
         let program = "network-tests-seats";
-        let network = Network::new(false);
+        let (network, other) = (Network::new(), Network::new());
         let seat = crate::runtime::seat::mounted(&network, program, 7);
         assert!(lock(&network.seats).contains_key(&(program, 7)));
         assert!(
-            !lock(registry()).keys().any(|(name, _)| *name == program),
-            "the network in hand holds no seat of it"
+            lock(&other.seats).is_empty(),
+            "another network holds no seat of it"
         );
         drop(seat);
         crate::runtime::seat::let_go(&network, program, 7);
@@ -1741,7 +1724,7 @@ mod network_tests {
     #[test]
     fn a_route_reaches_only_its_own_networks_seat() {
         let program = "network-tests-route";
-        let (a, b) = (Network::new(false), Network::new(false));
+        let (a, b) = (Network::new(), Network::new());
         let on_a = crate::runtime::seat::mounted(&a, program, 8);
         let on_b = crate::runtime::seat::mounted(&b, program, 8);
         let woken_a = lock(&on_a).wake.subscribe();
@@ -1762,7 +1745,7 @@ mod network_tests {
     #[test]
     fn a_retry_reloads_only_its_own_networks_seat() {
         let program = "network-tests-retry";
-        let (a, b) = (Network::new(false), Network::new(false));
+        let (a, b) = (Network::new(), Network::new());
         let on_a = crate::runtime::seat::mounted(&a, program, 9);
         let on_b = crate::runtime::seat::mounted(&b, program, 9);
         let generation = |seat: &Arc<Mutex<Mounted>>| lock(seat).generation;

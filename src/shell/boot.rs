@@ -5,7 +5,7 @@ use super::entities::{self, Entities, Posted};
 use super::{Launch, keys};
 use futures::StreamExt as _;
 use futures::channel::mpsc::UnboundedReceiver;
-use gpui_kit::{AppContext as _, AsyncApp};
+use gpui_kit::AsyncApp;
 
 pub(crate) fn entities(shared: ducktape_host::session::Shared, cx: &mut gpui_kit::App) -> Entities {
     let entities = entities::Entities::new(shared, cx);
@@ -59,23 +59,7 @@ pub(crate) fn console(
     let windows = entities.windows.clone();
     windows.update(cx, |windows, cx| {
         windows.open(super::WindowKind::Console, None, None, cx);
-    });
-    if let Some(target) = connect {
-        entities
-            .session
-            .update(cx, |session, cx| session.connect(target, cx));
-    }
-    let follower =
-        cx.new(|cx| super::follow::Follower::new(&entities.session, &entities.account, cx));
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let apart = super::apart::by_processes(cx);
-        follower.update(cx, |follower, cx| follower.leave_apart(&apart, cx));
-        windows.update(cx, |windows, cx| windows.apart_by(apart, cx));
-    }
-    windows.update(cx, |windows, cx| {
-        windows.notified_by(follower, cx);
-        windows.started(launch, cx);
+        windows.started(connect, launch, cx);
     });
 }
 

@@ -1,5 +1,5 @@
 //! This computer's side of ending a network: the node workspace whose descriptor names it and its
-//! node, the network's key folder and device key, and its profile's folders.
+//! node, and the network's key folder and device key.
 
 use std::path::{Path, PathBuf};
 
@@ -21,10 +21,6 @@ struct Descriptor {
 }
 
 impl Computer for ThisComputer {
-    fn profile(&self) -> Option<String> {
-        super::app_dirs::profile_named().map(str::to_owned)
-    }
-
     fn workspace(&self, chain: &Chain) -> rt::Fut<'static, Result<Option<Workspace>, String>> {
         let chain = chain.clone();
         Box::pin(async move {
@@ -35,22 +31,13 @@ impl Computer for ThisComputer {
         })
     }
 
-    fn places(
-        &self,
-        chain: &Chain,
-        profile: Option<&str>,
-    ) -> rt::Fut<'static, Result<Vec<Place>, String>> {
+    fn places(&self, chain: &Chain) -> rt::Fut<'static, Result<Vec<Place>, String>> {
         let chain = chain.clone();
-        let profile = profile.map(str::to_owned);
         Box::pin(async move {
             let os = ducktape_host::contract::os();
             let remotes = os.dirs().remotes.clone();
             let keys =
                 noded_client::keyring::bound(os.disk(), &remotes, &chain.name, chain.founded)?;
-            let profile_dirs = match &profile {
-                Some(profile) => super::app_dirs::profile_dirs(profile)?,
-                None => Vec::new(),
-            };
             rt::task::blocking(move || {
                 let mut places = Vec::new();
                 if let Some(keys) = keys {
@@ -61,8 +48,6 @@ impl Computer for ThisComputer {
                         bytes: 0,
                     });
                 }
-                let profiles = profile_dirs.into_iter().map(What::Profile).map(place);
-                places.extend(profiles);
                 places
             })
             .await
@@ -126,7 +111,7 @@ fn chain_in(workspace: &Path) -> Result<Option<Chain>, String> {
 
 fn place(what: What) -> Place {
     let path = match &what {
-        What::Workspace(path) | What::Keys(path) | What::Profile(path) => Some(path.clone()),
+        What::Workspace(path) | What::Keys(path) => Some(path.clone()),
         What::DeviceKey(_) => None,
     };
     let bytes = path.as_deref().and_then(bytes_in);
@@ -157,7 +142,7 @@ fn removed(what: What) -> Result<Ended, String> {
                 false => Ended::Gone,
             });
         }
-        What::Workspace(path) | What::Keys(path) | What::Profile(path) => path,
+        What::Workspace(path) | What::Keys(path) => path,
     };
     match std::fs::remove_dir_all(&path) {
         Ok(()) => Ok(Ended::Done),

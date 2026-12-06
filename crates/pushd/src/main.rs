@@ -320,10 +320,12 @@ fn run(network: &Network, config: &Config, data: &Path) -> Result<(), String> {
         })
     };
     attend::listen(&attend::socket(&home), desks.clone(), withdraw)?;
+    let carrying = runtime::Network::new();
     let fanout: Arc<Fanout> = Arc::new(tokio::sync::watch::channel(BTreeMap::new()).0);
     let (shared_said, _shared_heard) = futures::channel::mpsc::unbounded();
     let shared_session = runtime::props(true, &chain, "", None, &network.node_url);
     let _fanned = runtime::notify_fanned(
+        &carrying,
         Recipient {
             session: tokio::sync::watch::channel(Some(shared_session)).0,
             store: home.join("shared").join("store"),
@@ -409,15 +411,18 @@ fn run(network: &Network, config: &Config, data: &Path) -> Result<(), String> {
                     reader: reader.clone(),
                 }),
             ));
-            let handle = runtime::notify_unfanned(Recipient {
-                session: tokio::sync::watch::channel(Some(session)).0,
-                store,
-                center,
-                settings: Some(settings()),
-                banners: push,
-                said,
-                reader,
-            });
+            let handle = runtime::notify_unfanned(
+                &carrying,
+                Recipient {
+                    session: tokio::sync::watch::channel(Some(session)).0,
+                    store,
+                    center,
+                    settings: Some(settings()),
+                    banners: push,
+                    said,
+                    reader,
+                },
+            );
             rt::task::handle().spawn(badges(heard, network.name.clone(), account));
             carried.insert(account, (signer, seed, handle));
         }
@@ -427,7 +432,9 @@ fn run(network: &Network, config: &Config, data: &Path) -> Result<(), String> {
         });
     };
     carry(&mut carried);
-    runtime::connected(&client, &status.network, &chain);
+    if let Err(other) = carrying.connected(&client, &status.network, &chain) {
+        tracing::error!(target: "pushd", bound = other.bound, reached = other.reached, "the node is of another chain");
+    }
     let mut height = status.height;
     loop {
         std::thread::sleep(STATUS_EVERY);
@@ -440,7 +447,7 @@ fn run(network: &Network, config: &Config, data: &Path) -> Result<(), String> {
         match rt::task::handle().block_on(client.status()) {
             Ok(status) if status.height != height => {
                 height = status.height;
-                runtime::deployments_checked();
+                carrying.deployments_checked();
             }
             Ok(_) => {}
             Err(error) => {

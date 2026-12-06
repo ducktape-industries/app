@@ -95,7 +95,7 @@ the core free of every shell, OS and key crate.
 
 | Module | Owns | Runs on |
 |---|---|---|
-| `lib.rs`, `main.rs` | the binary calls `lib.rs`'s `main`: CLI flags (`--version`, `ax`, debug `--render-tree`), the desktop's `OsServices` installed (`DUCKTAPE_VIEWS_DIR` is one of its directories), `app.log` through the host's `backend::app_log` (one format and panic hook, the phone's too; `app.log` and `app.previous.log`, each turned over before it passes 64 MiB, resumed across launches), the profile claimed before the update boot step (`profile.rs`: one running copy per config directory holds `<config>/lock`; a later launch hands its arguments over `ducktape-<hash of the config dir>.sock` in `$XDG_RUNTIME_DIR`, else in a 0700 `ducktape-<uid>` under the temp dir, and exits; one nothing takes shows a window saying another copy uses the profile, with Quit, waits for the lock, and goes on as the app once it frees (`shell/busy.rs`); `--profile <name>` puts every folder of the app's (config, data, state, cache, the AX door's runtime folder) under `profiles/<name>` of its own while the update machine stays the install's (`backend/app_dirs.rs`), a copy another copy started says `ready` over the pipe `DUCKTAPE_READY_FD` names once its socket listens, and `--node <url>` heads the profile's Recent list, a new profile's other settings copied once from the default profile's `prefs.json`), fd limit, then `shell::run` | process start |
+| `lib.rs`, `main.rs` | the binary calls `lib.rs`'s `main`: CLI flags (`--version`, `ax`, debug `--render-tree`), the desktop's `OsServices` installed (`DUCKTAPE_VIEWS_DIR` is one of its directories), `app.log` through the host's `backend::app_log` (one format and panic hook, the phone's too; `app.log` and `app.previous.log`, each turned over before it passes 64 MiB, resumed across launches), the profile claimed before the update boot step (`profile.rs`: one running copy per config directory holds `<config>/lock`; a later launch hands its arguments over `ducktape-<hash of the config dir>.sock` in `$XDG_RUNTIME_DIR`, else in a 0700 `ducktape-<uid>` under the temp dir, and exits; one nothing takes shows a window saying another copy uses the profile, with Quit, waits for the lock, and goes on as the app once it frees (`shell/busy.rs`); a data folder it can't open or lock ends the launch with one line; the app's folders (config, data, state, cache, the AX door's runtime folder) are one set whichever networks it holds (`backend/app_dirs.rs`), an earlier release's named profiles move into them once before the host starts (`migrate.rs`: of a file both hold the newer stays; a profile a copy of that release still locks stays that copy's), a copy another copy started says `ready` over the pipe `DUCKTAPE_READY_FD` names once its socket listens, and `--node <url>` opens that node's network), fd limit, then `shell::run` | process start |
 | `shell.rs`, `shell/` | the native chrome. `shell.rs` is the module root (`run`, `WindowKind`, `chord_label`); `shell/launch.rs` starts the desktop app and wires what arrives from outside to the entity it moves; `shell/boot.rs` is the part after the host is up that the desktop and the web page share (the entities, what they hear, the console window and its first connect). The desktop's entities (`shell/entities/`: `Windows` and each window's `Desk`, `Overlays`, `Spotlight`, `Front`, `DotSlot`; `DeskSeats`) over the host's shared ones (`crates/host/src/session/`: `Session`, `Account`, `Chain`, `Screen`, `Toast`, `Prefs`, `Notifications`, `Rail`, `Seats`), `layers::WindowRoot` (one per OS window, laying its layers out: `LauncherLayer`, `Chrome`, `PaneLayer`, `OverlayLayer`, `StatusDot`, `ToastView`), launcher, desk, menu bar, panes, overlays, keys, theme, fonts glue | window thread |
 | `ui.rs`, `ui/` | the pure pane geometry (`ui/layout.rs`: `Layout`, `Pane`, `PaneMessage`), which each window's `Desk` holds | window thread |
 | `runtime.rs`, `runtime/` | seats, views (wasmtime), the kernel relay, replies, notify, store, clipboard, roster, `Seat` | ticks on the window thread, off the draw path; loads on loader threads; node calls on `views-kernel` |
@@ -689,17 +689,13 @@ draws nothing.
   `notify::pause`) and the console (`Windows::open(Console)`), then
   wires what arrives from outside: open-URL requests and the links a
   banner posts (`Windows::open_link`, `Windows::posted`), a later launch
-  of this profile (`profile::Profile::serve`: `Windows::raise_console`,
-  then `Windows::open_link` for each of its arguments), the networks
-  opened separately (`shell/apart.rs`: "Open separately" in Settings ›
-  Networks finds the copy of that chain's profile running, or
-  starts this executable as `--profile <chain> --node <url>`, and watches
-  it over that profile's socket, which answers `watching` and holds the
-  connection until the copy quits; while it holds, `Follower` leaves the
-  chain alone and a switch, link or banner of it is handed to that copy,
-  and the chains watched start again with this copy from `apart.json`;
-  a copy that closes the watch without a word is an earlier release, said
-  so and followed as before), a window closing
+  of the app (`profile::Profile::serve`: `Windows::launched`: the console
+  raised, a handed notice row opened through its network's notifications
+  in that network's window, `--node` opening that node's network, then
+  `Windows::open_link` for each link), what moving an earlier release's
+  profiles in said (`Windows::moved`: a network a copy of that release
+  still runs is left to it, its links and banners handed over its socket,
+  and one moved in opens again with its windows), a window closing
   (`Windows::forget_closed`), the AX door (`Windows::served`,
   `Seats::settle`), the Quit action (`Windows::quit`). The entities and
   the tray live until the app quits. In the Headless layout

@@ -77,7 +77,6 @@ impl Entities {
         center: crate::runtime::notify::CenterHandle,
         cx: &mut App,
     ) -> Self {
-        crate::runtime::shared_for_test();
         Self::new(Shared::for_test(roster, center, cx), cx)
     }
 }

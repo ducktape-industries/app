@@ -31,8 +31,7 @@ fn https_targets_use_the_existing_phone_route_after_roster_arrival(cx: &mut Test
         .read_with(cx, |stack, _| stack.instance(PROGRAM))
         .unwrap();
     assert_eq!(
-        ducktape_host::runtime::take_route(ducktape_host::runtime::in_hand(), PROGRAM, instance)
-            .as_deref(),
+        ducktape_host::runtime::take_route(&shared.net.network, PROGRAM, instance).as_deref(),
         Some("room/42")
     );
     let next = format!(

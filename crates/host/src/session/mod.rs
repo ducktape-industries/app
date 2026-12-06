@@ -1,6 +1,6 @@
 //! The app-wide state every shell draws from, as entities the shell's
 //! layers observe, each written by its own methods and by nothing else:
-//! `Session` (the node in hand), `Chain`, `Account` (this device's key and
+//! per network (`Net`), `Session` (its node), `Chain`, `Account` (this device's key and
 //! the account it holds), `Screen` (which launcher step, or the desk),
 //! `Rail` (the programs the network lists), `Notifications`, `Toast`,
 //! `Prefs` and `Seats` (every placed view pane's seat). A shell adds its
@@ -11,7 +11,6 @@
 mod account;
 mod chain;
 mod founding;
-mod hand;
 mod networks;
 mod node;
 mod notifications;
@@ -22,6 +21,7 @@ mod seats;
 mod slice;
 mod teardown;
 mod toast;
+mod wakes;
 
 pub use account::{Account, AccountEvent, AccountState, AnsweringAgents, Secret, Visit};
 pub use chain::Chain;
@@ -29,7 +29,6 @@ pub use founding::{
     Api, Founding, FoundingState, HARNESS, Login, ModelKind, ModelsNext, NodeAt, OFFERED, Offered,
     Progress, Step, model_name, newest,
 };
-pub use hand::Hand;
 pub use networks::{
     KnownNetwork, NetworkAction, SWITCHER_TAIL, Surface, chain_of_node, known_networks,
     networks_of, node_of_chain,
@@ -49,6 +48,7 @@ pub use teardown::{
     After, Phase, Row as TeardownRow, Step as TeardownStep, Teardown, TeardownState,
 };
 pub use toast::Toast;
+pub use wakes::Wakes;
 #[cfg(test)]
 mod node_tests;
 #[cfg(test)]
@@ -61,13 +61,13 @@ use gpui_kit::{App, AppContext as _, Entity};
 use std::sync::Arc;
 
 /// What every window draws from, whichever network it shows: the toast,
-/// the prefs, and the network in hand (`Hand`).
+/// the prefs, the notification centre and the rails' wakes.
 #[derive(Clone)]
 pub struct Common {
     pub toast: Entity<Toast>,
     pub prefs: Entity<Slice<Prefs>>,
-    pub hand: Entity<Hand>,
-    center: CenterHandle,
+    pub wakes: Entity<Wakes>,
+    pub center: CenterHandle,
 }
 
 impl Common {
@@ -78,18 +78,19 @@ impl Common {
         let look = prefs.read(cx).get().look;
         crate::theme::choose(look, cx);
         let toast = cx.new(|_| Toast::new());
-        let hand = cx.new(|cx| Hand::new(changes, cx));
+        let wakes = cx.new(|cx| Wakes::new(changes, cx));
         Self {
             toast,
             prefs,
-            hand,
+            wakes,
             center,
         }
     }
 }
 
-/// One network's entities: its runtime `Network`, the node in hand on it
-/// (`Session`), its chain, account, screen, rail, notifications and seats.
+/// One network's entities: its runtime `Network`, bound to one chain, the
+/// node it is connected to (`Session`), its chain, account, screen, rail,
+/// notifications and seats.
 #[derive(Clone)]
 pub struct Net {
     pub network: Arc<Network>,
@@ -111,30 +112,19 @@ impl PartialEq for Net {
 }
 
 impl Net {
-    pub fn new(common: &Common, network: Arc<Network>, in_hand: bool, cx: &mut App) -> Self {
+    pub fn new(common: &Common, network: Arc<Network>, cx: &mut App) -> Self {
         let roster = network.roster().clone();
-        Self::over(common, network, roster, in_hand, cx)
+        Self::over(common, network, roster, cx)
     }
 
-    fn over(
-        common: &Common,
-        network: Arc<Network>,
-        roster: Roster,
-        in_hand: bool,
-        cx: &mut App,
-    ) -> Self {
+    fn over(common: &Common, network: Arc<Network>, roster: Roster, cx: &mut App) -> Self {
         let chain = cx.new(|_| Chain::default());
         let screen = cx.new(|_| Slice::new(Screen::Connect));
         let account = cx.new(|_| Account::new(screen.clone(), common.prefs.clone()));
         let session = {
             let (chain, account, screen) = (chain.clone(), account.clone(), screen.clone());
-            let (center, network, roster) =
-                (common.center.clone(), network.clone(), roster.clone());
-            cx.new(|_| {
-                let mut session = Session::new(chain, account, screen, center, network, roster);
-                session.hand_notifiers(in_hand);
-                session
-            })
+            let (network, roster) = (network.clone(), roster.clone());
+            cx.new(|_| Session::new(chain, account, screen, network, roster))
         };
         let founding = {
             let (screen, session, account) = (screen.clone(), session.clone(), account.clone());
@@ -144,32 +134,17 @@ impl Net {
             let (chain, account) = (chain.clone(), account.clone());
             cx.new(|cx| Teardown::new(chain, account, cx))
         };
-        let wake = common.hand.update(cx, |hand, _| hand.wake());
+        let wake = common.wakes.update(cx, |wakes, _| wakes.wake());
         let rail = cx.new(|cx| Rail::new(network.clone(), roster, wake, &session, cx));
-        let notifications = cx.new(|_| Notifications::new(common.center.clone()));
+        let notifications = cx.new(|_| Notifications::new(common.center.clone(), network.clone()));
         notifications.update(cx, |notifications, cx| notifications.follow(&session, cx));
         common
             .toast
             .update(cx, |toast, cx| toast.follow(&session, &account, cx));
         let seats = {
             let network = network.clone();
-            cx.new(|cx| {
-                Seats::new(
-                    &session,
-                    &account,
-                    &rail,
-                    &notifications,
-                    network,
-                    in_hand,
-                    cx,
-                )
-            })
+            cx.new(|cx| Seats::new(&session, &account, &rail, &notifications, network, cx))
         };
-        if in_hand {
-            common
-                .hand
-                .update(cx, |hand, cx| hand.take(&session, &seats, cx));
-        }
         Self {
             network,
             session,
@@ -227,14 +202,24 @@ impl Shared {
         cx: &mut App,
     ) -> Self {
         let common = Common::new(center, changes, cx);
-        let net = Net::new(&common, network, true, cx);
+        let net = Net::new(&common, network, cx);
         Self::of(&common, &net)
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn for_test(roster: Roster, center: CenterHandle, cx: &mut App) -> Self {
+        Self::for_test_on(Network::new(), roster, center, cx)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn for_test_on(
+        network: Arc<Network>,
+        roster: Roster,
+        center: CenterHandle,
+        cx: &mut App,
+    ) -> Self {
         let common = Common::new(center, mpsc::unbounded().1, cx);
-        let net = Net::over(&common, crate::runtime::in_hand().clone(), roster, true, cx);
+        let net = Net::over(&common, network, roster, cx);
         net.session
             .update(cx, |session, _| session.heads_through(tests::quiet()));
         Self::of(&common, &net)
@@ -255,14 +240,8 @@ pub mod tests {
         let prefs = cx.new(|_| Slice::new(Prefs::load()));
         let account = cx.new(|_| Account::new(screen.clone(), prefs));
         cx.new(|_| {
-            let mut session = Session::new(
-                chain,
-                account,
-                screen,
-                Default::default(),
-                crate::runtime::in_hand().clone(),
-                Roster::default(),
-            );
+            let mut session =
+                Session::new(chain, account, screen, Network::new(), Roster::default());
             session.apart_from_runtime();
             session.heads_through(quiet());
             session

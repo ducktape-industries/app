@@ -391,21 +391,22 @@ mod drag_tests {
 
     #[test]
     fn an_edge_on_a_desk_narrower_than_the_view_stays_put() {
-        crate::runtime::seat_for_test("drag-cramped-view", 680);
+        let network = crate::runtime::Network::new();
+        crate::runtime::seat_for_test(&network, "drag-cramped-view", 680);
         let desk = (600., 400.);
         let mut layout = Layout::default();
         layout.split("drag-cramped-view");
         layout.measure(desk);
-        layout.settle(crate::runtime::in_hand());
+        layout.settle(&network);
         let start = layout.panes[0].frame.unwrap();
         assert_eq!((start.x, start.w), (0., 600.));
         let left = Sides {
             left: true,
             ..Sides::NONE
         };
-        let drag = Drag::of(&layout, crate::runtime::in_hand(), 0, left, (0., 0.)).unwrap();
+        let drag = Drag::of(&layout, &network, 0, left, (0., 0.)).unwrap();
         let held = drag.frame((50., 0.));
-        assert!(layout.set_frame(0, held, desk, crate::runtime::in_hand()));
+        assert!(layout.set_frame(0, held, desk, &network));
         assert_eq!(layout.panes[0].frame, Some(start));
     }
 }

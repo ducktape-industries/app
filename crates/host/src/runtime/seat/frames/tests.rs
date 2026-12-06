@@ -86,8 +86,9 @@ fn shown(seat: &Entity<Seat>, cx: &TestAppContext) -> HashMap<AuthoredPath, Fram
 fn a_frame_keeps_its_seat_by_path_routes_within_its_view_and_reseats_for_another(
     cx: &mut TestAppContext,
 ) {
+    let network = crate::runtime::Network::new();
     cx.update(gpui_kit::init);
-    let parent = cx.new(|cx| Seat::new("frames-parent", instance(), cx));
+    let parent = cx.new(|cx| Seat::on(network.clone(), "frames-parent", instance(), cx));
     parent.update(cx, |seat, _| seat.set_opener(opener()));
     parent.update(cx, |seat, cx| {
         seat.reconcile_frames(vec![(at("a"), wanted_link("test:frames-a"))], cx)
@@ -126,8 +127,9 @@ fn a_frame_keeps_its_seat_by_path_routes_within_its_view_and_reseats_for_another
 
 #[gpui_kit::test]
 fn a_link_no_view_opens_and_a_frame_past_the_deepest_are_cards(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     cx.update(gpui_kit::init);
-    let parent = cx.new(|cx| Seat::new("frames-cards", instance(), cx));
+    let parent = cx.new(|cx| Seat::on(network.clone(), "frames-cards", instance(), cx));
     reconcile(&parent, &[("a", "test:frames-a")], cx);
     assert_eq!(
         shown(&parent, cx).get(&at("a")),
@@ -140,7 +142,7 @@ fn a_link_no_view_opens_and_a_frame_past_the_deepest_are_cards(cx: &mut TestAppC
         shown(&parent, cx).get(&at("a")),
         Some(&Framed::Card("https://example.com/page".into()))
     );
-    let deepest = cx.new(|cx| Seat::new("frames-deepest", instance(), cx));
+    let deepest = cx.new(|cx| Seat::on(network.clone(), "frames-deepest", instance(), cx));
     deepest.update(cx, |seat, _| {
         seat.sit_in_a_frame(Some(opener()), MOST_NESTED)
     });
@@ -150,7 +152,7 @@ fn a_link_no_view_opens_and_a_frame_past_the_deepest_are_cards(cx: &mut TestAppC
         Some(&Framed::Card("test:frames-a".into())),
         "no frame opens deeper than the deepest"
     );
-    let nested = cx.new(|cx| Seat::new("frames-nested", instance(), cx));
+    let nested = cx.new(|cx| Seat::on(network.clone(), "frames-nested", instance(), cx));
     nested.update(cx, |seat, _| {
         seat.sit_in_a_frame(Some(opener()), MOST_NESTED - 1)
     });
@@ -168,8 +170,9 @@ fn a_link_no_view_opens_and_a_frame_past_the_deepest_are_cards(cx: &mut TestAppC
 
 #[gpui_kit::test]
 fn a_link_the_parents_own_program_opens_is_a_card(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     cx.update(gpui_kit::init);
-    let chat = cx.new(|cx| Seat::new("frames-chat", instance(), cx));
+    let chat = cx.new(|cx| Seat::on(network.clone(), "frames-chat", instance(), cx));
     chat.update(cx, |seat, _| seat.set_opener(opener()));
     reconcile(
         &chat,
@@ -220,13 +223,19 @@ fn draw_now(native: &mut VisualTestContext) {
 fn a_frame_out_of_sight_lets_its_seat_go_keeps_its_box_and_is_seated_again_in_sight(
     cx: &mut TestAppContext,
 ) {
+    let network = crate::runtime::Network::new();
     const PARENT: &str = "frames-sight-parent";
     const CHILD: &str = "frames-sight-child";
     cx.update(gpui_kit::init);
-    crate::runtime::seat_for_test(CHILD, 320);
-    crate::runtime::seat_drawing_for_test(PARENT, 320, framing(&["test:frames-sight-child"]));
+    crate::runtime::seat_for_test(&network, CHILD, 320);
+    crate::runtime::seat_drawing_for_test(
+        &network,
+        PARENT,
+        320,
+        framing(&["test:frames-sight-child"]),
+    );
     let window = cx.open_window(size(px(400.), px(300.)), |window, cx| {
-        let seat = cx.new(|cx| Seat::new(PARENT, instance(), cx));
+        let seat = cx.new(|cx| Seat::on(network.clone(), PARENT, instance(), cx));
         let handle = window.window_handle();
         seat.update(cx, |seat, cx| {
             seat.set_opener(opener());
@@ -299,13 +308,19 @@ fn only_links_notices_and_host_places_pass_up_from_a_frame() {
 fn a_frame_narrower_than_its_views_window_minimum_tells_the_view_the_frames_width(
     cx: &mut TestAppContext,
 ) {
+    let network = crate::runtime::Network::new();
     const PARENT: &str = "frames-width-parent";
     const CHILD: &str = "frames-width-child";
     cx.update(gpui_kit::init);
-    crate::runtime::seat_for_test(CHILD, 560);
-    crate::runtime::seat_drawing_for_test(PARENT, 320, framing(&["test:frames-width-child"]));
+    crate::runtime::seat_for_test(&network, CHILD, 560);
+    crate::runtime::seat_drawing_for_test(
+        &network,
+        PARENT,
+        320,
+        framing(&["test:frames-width-child"]),
+    );
     let window = cx.open_window(size(px(400.), px(300.)), |window, cx| {
-        let seat = cx.new(|cx| Seat::new(PARENT, instance(), cx));
+        let seat = cx.new(|cx| Seat::on(network.clone(), PARENT, instance(), cx));
         let handle = window.window_handle();
         seat.update(cx, |seat, cx| {
             seat.set_opener(opener());
@@ -341,7 +356,7 @@ fn a_frame_narrower_than_its_views_window_minimum_tells_the_view_the_frames_widt
     });
     native.run_until_parked();
     let key = child.read_with(&native, |seat, _| (seat.program(), seat.instance()));
-    let mounted = registry().lock().unwrap()[&key].clone();
+    let mounted = network.seats.lock().unwrap()[&key].clone();
     let told = match &mounted.lock().unwrap().slot {
         Slot::Ready(view) => view.viewport_sent,
         _ => None,
@@ -357,8 +372,9 @@ fn a_frame_narrower_than_its_views_window_minimum_tells_the_view_the_frames_widt
 
 #[gpui_kit::test]
 fn a_frame_is_handed_its_given_and_heard_only_through_on_ask(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     cx.update(gpui_kit::init);
-    let parent = cx.new(|cx| Seat::new("frames-asks", instance(), cx));
+    let parent = cx.new(|cx| Seat::on(network.clone(), "frames-asks", instance(), cx));
     parent.update(cx, |seat, _| seat.set_opener(opener()));
     let heard = Wanted {
         link: "test:frames-a".into(),
@@ -413,9 +429,20 @@ fn kernel(
     });
 }
 
-fn heard_frame(name: &str, cx: &mut TestAppContext) -> (Entity<Seat>, Entity<Seat>) {
+fn heard_frame(
+    network: &std::sync::Arc<crate::runtime::Network>,
+    name: &str,
+    cx: &mut TestAppContext,
+) -> (Entity<Seat>, Entity<Seat>) {
     cx.update(gpui_kit::init);
-    let parent = cx.new(|cx| Seat::new(crate::runtime::intern(name), instance(), cx));
+    let parent = cx.new(|cx| {
+        Seat::on(
+            network.clone(),
+            crate::runtime::intern(name),
+            instance(),
+            cx,
+        )
+    });
     parent.update(cx, |seat, _| seat.set_opener(opener()));
     let heard = Wanted {
         link: "test:frames-a".into(),
@@ -480,7 +507,8 @@ fn reply_of(
 
 #[gpui_kit::test]
 fn an_ask_crosses_to_the_embedder_and_its_answer_comes_back(cx: &mut TestAppContext) {
-    let (parent, child) = heard_frame("frames-cross", cx);
+    let network = crate::runtime::Network::new();
+    let (parent, child) = heard_frame(&network, "frames-cross", cx);
     ready(&parent, cx);
     kernel(&child, "frame_ask", 9, asking(), cx);
     let [Some(asked)] = asked_of(&parent, cx)[..] else {
@@ -512,7 +540,8 @@ fn an_ask_crosses_to_the_embedder_and_its_answer_comes_back(cx: &mut TestAppCont
 
 #[gpui_kit::test]
 fn an_ask_no_embedder_view_hears_is_refused_unheard(cx: &mut TestAppContext) {
-    let (parent, child) = heard_frame("frames-unheard", cx);
+    let network = crate::runtime::Network::new();
+    let (parent, child) = heard_frame(&network, "frames-unheard", cx);
     kernel(&child, "frame_ask", 9, asking(), cx);
     let unheard = Some(Err(wire::methods::refusal::UNHEARD.to_owned()));
     assert_eq!(
@@ -538,8 +567,9 @@ fn an_ask_no_embedder_view_hears_is_refused_unheard(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_view_hears_how_each_link_shows_as_its_frame_would_open_it(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     cx.update(gpui_kit::init);
-    let seat = cx.new(|cx| Seat::new("frames-shows", instance(), cx));
+    let seat = cx.new(|cx| Seat::on(network.clone(), "frames-shows", instance(), cx));
     seat.update(cx, |seat, _| seat.set_opener(opener()));
     ready(&seat, cx);
     crate::runtime::opens::seen("frames-shows-still", Vec::new(), true);

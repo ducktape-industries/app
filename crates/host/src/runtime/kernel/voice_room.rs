@@ -526,7 +526,7 @@ mod tests {
     fn a_lent_room_is_claimed_once_and_only_by_the_program_it_is_lent_to() {
         let (key, track) = lent("call-claimed");
         let lend = || {
-            let live = HostLive::of("huddle", &Default::default());
+            let live = HostLive::of("huddle", &crate::runtime::roster::On::none());
             let terms = Terms {
                 from: "huddle".into(),
                 to: "speech".into(),

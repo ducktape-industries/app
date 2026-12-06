@@ -244,8 +244,8 @@ fn moved(file: &File) -> Result<(), wire::Error> {
 }
 
 #[cfg(feature = "web")]
-pub(crate) fn carried(root: &Path, program: &str) -> PathBuf {
-    let renamed = super::in_hand().roster.renamed_from(program);
+pub(crate) fn carried(network: &super::Network, root: &Path, program: &str) -> PathBuf {
+    let renamed = network.roster.renamed_from(program);
     carried_from(root, &renamed, program)
 }
 

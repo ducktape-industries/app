@@ -249,7 +249,6 @@ pub(crate) fn restart() -> Result<(), String> {
     }
     let waiter = Process::new(own)
         .arg(RESTART_WAITER)
-        .args(crate::profile::named_flags(crate::backend::profile_named()))
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -282,11 +281,7 @@ pub(crate) fn restart_waiter() -> i32 {
         warn!(target: TARGET, event = "app_update_restart_failed", reason = refusal.reason, detail = %refusal.detail);
         return 1;
     }
-    let relaunch: Vec<std::ffi::OsString> =
-        crate::profile::named_flags(crate::backend::profile_named())
-            .into_iter()
-            .map(Into::into)
-            .collect();
+    let relaunch: Vec<std::ffi::OsString> = Vec::new();
     if cfg!(target_os = "macos") {
         return match super::macos::open_new(&layout.installed_bundle(), &relaunch) {
             Ok(()) => {

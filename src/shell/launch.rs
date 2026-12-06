@@ -69,7 +69,7 @@ fn started(boot: Boot, os: Arc<dyn OsServices>, start: Start) {
             Start::Now(profile, launch) => booted(boot, os, profile, launch, urls, cx),
             Start::WhenFree(busy, launch) => super::busy::wait(busy, cx, move |profile, cx| {
                 crate::update::boot();
-                booted(boot, os, Some(profile), launch, urls, cx)
+                booted(boot, os, profile, launch, urls, cx)
             }),
         }
     });
@@ -78,7 +78,7 @@ fn started(boot: Boot, os: Arc<dyn OsServices>, start: Start) {
 fn booted(
     boot: Boot,
     os: Arc<dyn OsServices>,
-    profile: Option<crate::profile::Profile>,
+    profile: crate::profile::Profile,
     launch: crate::profile::Launch,
     mut urls: futures::channel::mpsc::UnboundedReceiver<Vec<String>>,
     cx: &mut gpui_kit::App,
@@ -88,6 +88,10 @@ fn booted(
     let posted = entities::posted();
     #[cfg(not(target_arch = "wasm32"))]
     ducktape_host::runtime::notify::attend::start();
+    let (moving, mut moved) = futures::channel::mpsc::unbounded::<crate::migrate::Moved>();
+    let moves = crate::migrate::start(move |one| {
+        let _ = moving.unbounded_send(one);
+    });
     // the host's stores and the shared entities; what the OS feeds in
     // after this goes through `inbound` (the desktop: banner clicks)
     let (host, inbound) = ducktape_host::start::start(
@@ -128,18 +132,28 @@ fn booted(
     })
     .detach();
     let (handed, mut launches) = futures::channel::mpsc::unbounded::<crate::profile::Launch>();
-    if let Some(error) = profile.as_ref().and_then(|profile| profile.unbound()) {
+    if let Some(error) = profile.unbound() {
         let said = format!("A second launch of Ducktape can't hand over to this one: {error}");
         entities.toast.update(cx, |toast, cx| toast.show(said, cx));
     }
-    if let Some(profile) = profile {
-        profile.serve(move |launch| handed.unbounded_send(launch).is_ok());
-    }
+    profile.serve(move |launch| handed.unbounded_send(launch).is_ok());
     let launch_windows = windows.downgrade();
     cx.spawn(async move |cx: &mut AsyncApp| {
         while let Some(launch) = launches.next().await {
             if launch_windows
                 .update(cx, |windows, cx| windows.launched(launch, cx))
+                .is_err()
+            {
+                break;
+            }
+        }
+    })
+    .detach();
+    let moved_windows = windows.downgrade();
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        while let Some(one) = moved.next().await {
+            if moved_windows
+                .update(cx, |windows, cx| windows.moved(one, cx))
                 .is_err()
             {
                 break;
@@ -169,6 +183,11 @@ fn booted(
     })
     .detach();
     entities::Windows::forget_closed(&windows, cx);
+    windows.update(cx, |windows, cx| {
+        for one in moves {
+            windows.take_move(one, cx);
+        }
+    });
     match boot {
         Boot::Console => {
             super::boot::console(&entities, entities::Session::boot_target(), launch, cx)

@@ -472,9 +472,13 @@ impl ArtifactPane {
     fn page(&mut self, link: &str, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let holds_this_link = self.page.as_ref().is_some_and(|(held, _, _)| held == link);
         if !holds_this_link {
+            let Some(net) = self.windows.read(cx).net_of(self.key) else {
+                return quiet(link);
+            };
             let page = cx.new(|cx| {
                 ducktape_host::render::web::ArtifactPage::new(
                     link,
+                    &net.network,
                     crate::ui::layout::ARTIFACT,
                     window,
                     cx,

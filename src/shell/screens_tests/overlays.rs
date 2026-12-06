@@ -207,6 +207,7 @@ fn a_menu_keeps_the_keys_that_move_inside_it(cx: &mut TestAppContext) {
         unasked: None,
     };
     center.lock().post(
+        "",
         &silent,
         "chat",
         "Chat",

@@ -171,18 +171,11 @@ fn listed(program: &str, blob: &[u8]) -> Program {
     }
 }
 
-/// The app's centre holds the fake node's chain, as a connect to it leaves
-/// it: the person's notifiers post into the chain in hand alone. It moves
-/// the chain in hand: under [`serial`].
-fn in_hand() {
-    take_up(notify::center(), "fake-network#0");
-}
-
 /// `program`'s rows in the app's notification centre.
 pub(super) fn rows(program: &str) -> Vec<notify::Entry> {
     notify::center()
         .lock()
-        .entries()
+        .entries("fake-network#0")
         .filter(|entry| entry.program == program)
         .cloned()
         .collect()
@@ -202,7 +195,6 @@ fn a_notice_with_no_pane_open_is_one_row_and_one_banner() {
     let _serial = serial();
     let program = "notifier-tests-alone";
     allow(program);
-    in_hand();
     let blob = blob_carrying(&notifier_posting("Alone", "notify,", &mention()));
     let node = FakeNode::new(
         vec![::programs::Entry {
@@ -233,7 +225,7 @@ fn a_notice_with_no_pane_open_is_one_row_and_one_banner() {
         .collect();
     assert_eq!(asked.len(), 1, "{asked:?}");
     assert!(
-        !lock(registry())
+        !lock(&node.network.seats)
             .keys()
             .any(|(seated, _)| *seated == program),
         "no pane, no seat"
@@ -245,7 +237,6 @@ fn a_notice_with_no_pane_open_is_one_row_and_one_banner() {
 /// pane open: what the centre holds for it once its banner is raised.
 fn posted_alone(program: &str, blob: Vec<u8>) -> Vec<notify::Entry> {
     allow(program);
-    in_hand();
     let node = FakeNode::new(
         vec![::programs::Entry {
             program: program.into(),
@@ -325,7 +316,7 @@ fn one_notifier_runs_per_program_until_its_code_moves() {
         recipient
             .center
             .lock()
-            .entries()
+            .entries("fake-network#0")
             .cloned()
             .collect::<Vec<_>>()
     };
@@ -431,7 +422,8 @@ fn a_socket_notifier_runs_only_where_someone_is_at_the_host() {
         &[Capability::Notify],
         true
     ));
-    let connection = connection().lock().unwrap().clone();
+    let network = crate::runtime::Network::new();
+    let connection = lock(&network.connection).clone();
     let bytes = notifier_posting("Sockets", "notify,socket,", &mention());
     let started = handle().block_on(View::notifier(
         "notifier-tests-socket",
@@ -446,7 +438,8 @@ fn a_socket_notifier_runs_only_where_someone_is_at_the_host() {
 /// or a yes admits is refused before it starts.
 #[test]
 fn a_notifier_declaring_what_needs_a_person_is_refused() {
-    let connection = connection().lock().unwrap().clone();
+    let network = crate::runtime::Network::new();
+    let connection = lock(&network.connection).clone();
     for capability in ["link,", "op,", "clipboard,", "invite,"] {
         let bytes = notifier_posting("Pushy", &format!("notify,{capability}"), &mention());
         let refused = handle()
@@ -475,7 +468,8 @@ fn a_notifier_declaring_what_needs_a_person_is_refused() {
 /// beside it declares.
 #[test]
 fn a_notifier_in_its_views_module_is_judged_by_its_own_manifest() {
-    let connection = connection().lock().unwrap().clone();
+    let network = crate::runtime::Network::new();
+    let connection = lock(&network.connection).clone();
     let pushy = module_asking("Pushy", "notify,op,", Vec::new(), Entries::Notifier);
     let refused = handle()
         .block_on(View::notifier(
@@ -501,7 +495,8 @@ fn a_notifier_in_its_views_module_is_judged_by_its_own_manifest() {
 
 #[test]
 fn a_notifier_whose_own_manifest_cannot_be_read_is_not_started() {
-    let connection = connection().lock().unwrap().clone();
+    let network = crate::runtime::Network::new();
+    let connection = lock(&network.connection).clone();
     let broken = module_asking("Broken", "notify", Vec::new(), Entries::Notifier);
     let refused = handle()
         .block_on(View::notifier(
@@ -739,8 +734,8 @@ fn each_set_runs_the_notifiers_its_kind_takes() {
     assert!(!Runs::Unfanned.takes(&fanned) && Runs::Unfanned.takes(&own));
 }
 
-/// The tests that move the chain in hand (`take_up`) or follow a set, one
-/// at a time: the chain in hand is the process's.
+/// The tests that post into the app's centre, one at a time: the fake
+/// chain's log there is the process's.
 pub(crate) fn serial() -> std::sync::MutexGuard<'static, ()> {
     static SERIAL: Mutex<()> = Mutex::new(());
     lock(&SERIAL)

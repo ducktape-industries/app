@@ -57,7 +57,17 @@ pub(crate) fn boot(live: Live, entities: &Entities, cx: &mut gpui_kit::App) {
     ));
     let chain = ducklink::ChainId::of(&status.network, &status.genesis)
         .map_or_else(|| status.network.clone(), |chain| chain.to_string());
-    crate::runtime::connected(&client, &status.network, &chain);
+    if let Err(other) = entities
+        .net
+        .network
+        .connected(&client, &status.network, &chain)
+    {
+        eprintln!(
+            "{}: the node is of {}, not {}",
+            live.endpoint, other.reached, other.bound
+        );
+        std::process::exit(1);
+    }
     entities.session.update(cx, |session, cx| {
         session.live(live.endpoint.clone(), &status, chain, cx)
     });

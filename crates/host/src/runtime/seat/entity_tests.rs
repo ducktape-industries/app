@@ -46,7 +46,8 @@ impl Render for Root {
         use gpui_kit::prelude::FluentBuilder as _;
         let seat = self.seat.read(cx);
         if seat.standin().is_none() && seat.tree().is_some() {
-            let mounted = registry().lock().unwrap()[&(seat.program(), seat.instance())].clone();
+            let mounted =
+                seat.network().seats.lock().unwrap()[&(seat.program(), seat.instance())].clone();
             if let Slot::Ready(view) = &mounted.lock().unwrap().slot {
                 self.drawn.push((view.ticks, view.frame_rev));
             }
@@ -71,22 +72,24 @@ impl Render for Root {
 /// A window whose root draws one seat of `program`, placed in it (so its
 /// first turn is deferred, and has run once this returns).
 fn open(
+    network: &std::sync::Arc<crate::runtime::Network>,
     cx: &mut TestAppContext,
     program: &'static str,
     selection_layer: bool,
 ) -> (Entity<Seat>, Entity<Root>, VisualTestContext) {
     cx.update(gpui_kit::init);
-    another(cx, program, selection_layer)
+    another(network, cx, program, selection_layer)
 }
 
 /// [`open`] in an app already set up: one more window, one more seat.
 fn another(
+    network: &std::sync::Arc<crate::runtime::Network>,
     cx: &mut TestAppContext,
     program: &'static str,
     selection_layer: bool,
 ) -> (Entity<Seat>, Entity<Root>, VisualTestContext) {
     let window = cx.open_window(size(px(400.), px(300.)), |window, cx| {
-        let seat = cx.new(|cx| Seat::new(program, instance(), cx));
+        let seat = cx.new(|cx| Seat::on(network.clone(), program, instance(), cx));
         seat.update(cx, |seat, cx| {
             seat.place(window.window_handle(), Some((400., 300.)), true, cx)
         });
@@ -106,8 +109,10 @@ fn another(
 
 /// The seat's registry entry.
 fn mounted_of(seat: &Entity<Seat>, cx: &TestAppContext) -> Arc<Mutex<Mounted>> {
-    let key = seat.read_with(cx, |seat, _| (seat.program(), seat.instance()));
-    registry().lock().unwrap()[&key].clone()
+    let (network, key) = seat.read_with(cx, |seat, _| {
+        (seat.network(), (seat.program(), seat.instance()))
+    });
+    network.seats.lock().unwrap()[&key].clone()
 }
 
 fn ticks_of(seat: &Entity<Seat>, cx: &TestAppContext) -> u64 {
@@ -129,11 +134,12 @@ fn renders_of(program: &str) -> u64 {
 
 #[gpui_kit::test]
 fn same_program_instances_receive_independent_props(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     // each in a pane with a body: a seat is not ticked before it has one
-    let (first, _, _first) = open(cx, "independent-props-test", false);
-    let (second, _, _second) = another(cx, "independent-props-test", false);
+    let (first, _, _first) = open(&network, cx, "independent-props-test", false);
+    let (second, _, _second) = another(&network, cx, "independent-props-test", false);
     // after both: it readies every seat the program has
-    crate::runtime::seat_for_test("independent-props-test", 320);
+    crate::runtime::seat_for_test(&network, "independent-props-test", 320);
     for (seat, props) in [(&first, b"channel-one"), (&second, b"channel-two")] {
         seat.update(cx, |seat, cx| {
             seat.set_props(props.to_vec(), cx);
@@ -156,7 +162,7 @@ fn same_program_instances_receive_independent_props(cx: &mut TestAppContext) {
     cx.update(|cx| {
         let (first, second) = (first.read(cx), second.read(cx));
         assert_ne!(first.instance(), second.instance());
-        let registry = registry().lock().unwrap();
+        let registry = network.seats.lock().unwrap();
         assert!(!Arc::ptr_eq(
             &registry[&(first.program(), first.instance())],
             &registry[&(second.program(), second.instance())]
@@ -180,8 +186,9 @@ fn same_program_instances_receive_independent_props(cx: &mut TestAppContext) {
 /// The root a view is drawn in is laid out from the view's own minimum.
 #[gpui_kit::test]
 fn a_view_is_laid_out_from_its_own_minimum(cx: &mut TestAppContext) {
-    crate::runtime::seat_for_test("laid-out-from", 560);
-    let (seat, _, _native) = open(cx, "laid-out-from", false);
+    let network = crate::runtime::Network::new();
+    crate::runtime::seat_for_test(&network, "laid-out-from", 560);
+    let (seat, _, _native) = open(&network, cx, "laid-out-from", false);
     assert_eq!(seat.read_with(cx, |seat, _| seat.min_width()), 560.);
 }
 
@@ -195,6 +202,7 @@ fn a_view_is_laid_out_from_its_own_minimum(cx: &mut TestAppContext) {
 /// On the cached path, no a11y reader.
 #[gpui_kit::test]
 fn an_idle_view_renders_no_more_than_it_ticks(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     const PROGRAM: &str = "idle-renders-test";
     let bare = |children: Vec<wire::Node>| {
         wire::Node::Container(view_wire::ContainerNode {
@@ -225,8 +233,8 @@ fn an_idle_view_renders_no_more_than_it_ticks(cx: &mut TestAppContext) {
         children: vec![bare(vec![bare(vec![paragraph])])],
     });
     let _on = crate::perf::on_for_test();
-    crate::runtime::seat_drawing_for_test(PROGRAM, 320, card);
-    let (_, root, mut native) = open(cx, PROGRAM, true);
+    crate::runtime::seat_drawing_for_test(&network, PROGRAM, 320, card);
+    let (_, root, mut native) = open(&network, cx, PROGRAM, true);
     // the desk redraws its panes on every frame it draws
     for _ in 0..8 {
         native.update(|window, cx| {
@@ -255,6 +263,7 @@ fn an_idle_view_renders_no_more_than_it_ticks(cx: &mut TestAppContext) {
 /// renders once per caret toggle, and blurring it stops that again.
 #[gpui_kit::test]
 fn a_one_line_field_blinks_only_while_focused(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     const PROGRAM: &str = "blink-renders-test";
     let field = wire::Node::Field {
         options: Box::new(wire::InputOptions {
@@ -287,8 +296,8 @@ fn a_one_line_field_blinks_only_while_focused(cx: &mut TestAppContext) {
         children: vec![field],
     });
     let _on = crate::perf::on_for_test();
-    crate::runtime::seat_drawing_for_test(PROGRAM, 320, card);
-    let (seat, root, mut native) = open(cx, PROGRAM, false);
+    crate::runtime::seat_drawing_for_test(&network, PROGRAM, 320, card);
+    let (seat, root, mut native) = open(&network, cx, PROGRAM, false);
     let frame = |native: &mut VisualTestContext| {
         native.update(|window, cx| {
             root.update(cx, |_, cx| cx.notify());
@@ -342,9 +351,10 @@ fn a_one_line_field_blinks_only_while_focused(cx: &mut TestAppContext) {
 /// (`BUSY_FRAME`), never back to back, and not a third time without a wake.
 #[gpui_kit::test]
 fn a_busy_frame_turns_once_per_frame(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     const PROGRAM: &str = "busy-frame-test";
-    crate::runtime::seat_busy_for_test(PROGRAM, 320, 2);
-    let (seat, _, _native) = open(cx, PROGRAM, false);
+    crate::runtime::seat_busy_for_test(&network, PROGRAM, 320, 2);
+    let (seat, _, _native) = open(&network, cx, PROGRAM, false);
     assert_eq!(ticks_of(&seat, cx), 1);
     cx.run_until_parked();
     assert_eq!(
@@ -367,6 +377,7 @@ fn a_busy_frame_turns_once_per_frame(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_seat_tells_its_frame_when_its_view_stops_filling_its_body(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     const PROGRAM: &str = "fills-moved-test";
     let notes = |fills: bool| {
         let style = match fills {
@@ -384,7 +395,8 @@ fn a_seat_tells_its_frame_when_its_view_stops_filling_its_body(cx: &mut TestAppC
             ..Default::default()
         }
     };
-    let (seat, _, mut native, _pump) = deferred(cx, PROGRAM, &[notes(true), notes(false)]);
+    let (seat, _, mut native, _pump) =
+        deferred(&network, cx, PROGRAM, &[notes(true), notes(false)]);
     draw_now(&mut native);
     assert!(
         seat.read_with(&native, |seat, _| seat.fills_its_body()),
@@ -409,8 +421,9 @@ fn a_seat_tells_its_frame_when_its_view_stops_filling_its_body(cx: &mut TestAppC
 /// Props land as a turn only when their bytes moved.
 #[gpui_kit::test]
 fn a_seat_turns_when_its_props_move_and_not_otherwise(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     cx.update(gpui_kit::init);
-    let seat = cx.new(|cx| Seat::new("props-turn-test", instance(), cx));
+    let seat = cx.new(|cx| Seat::on(network.clone(), "props-turn-test", instance(), cx));
     seat.update(cx, |seat, cx| seat.set_props(b"one".to_vec(), cx));
     cx.run_until_parked();
     assert_eq!(turns_of(&seat, cx), 1);
@@ -427,9 +440,10 @@ fn a_seat_turns_when_its_props_move_and_not_otherwise(cx: &mut TestAppContext) {
 /// load was on its way (the old `request_animation_frame` loop).
 #[gpui_kit::test]
 fn a_load_landing_replaces_the_standin_without_a_frame_loop(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     const PROGRAM: &str = "load-landing-test";
     let _on = crate::perf::on_for_test();
-    let (seat, _, mut native) = open(cx, PROGRAM, false);
+    let (seat, _, mut native) = open(&network, cx, PROGRAM, false);
     let draw = |native: &mut VisualTestContext| {
         native.update(|window, cx| {
             window.draw(cx).clear(cx);
@@ -447,7 +461,7 @@ fn a_load_landing_replaces_the_standin_without_a_frame_loop(cx: &mut TestAppCont
         "a loading seat asks for no frame"
     );
     assert_eq!(renders_of(PROGRAM), 0);
-    crate::runtime::seat_for_test(PROGRAM, 320);
+    crate::runtime::seat_for_test(&network, PROGRAM, 320);
     native.run_until_parked();
     assert!(
         seat.read_with(&native, |seat, _| seat.standin().is_none()
@@ -473,11 +487,12 @@ fn a_load_landing_replaces_the_standin_without_a_frame_loop(cx: &mut TestAppCont
 /// the watch directly.
 #[test]
 fn a_load_that_lands_wakes_the_seat() {
+    let network = crate::runtime::Network::new();
     const PROGRAM: &str = "install-wake-test";
     let mounted = Mounted::seat();
     let mut woke = mounted.lock().unwrap().wake.subscribe();
     let generation = mounted.lock().unwrap().start();
-    let snapshot = connection().lock().unwrap().clone();
+    let snapshot = network.connection.lock().unwrap().clone();
     queue(Load {
         program: PROGRAM,
         seat: mounted.clone(),
@@ -492,8 +507,9 @@ fn a_load_that_lands_wakes_the_seat() {
 /// stage words move the standin, the retry re-asks and turns.
 #[gpui_kit::test]
 fn a_stage_change_and_a_retry_each_turn_the_seat_once(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     const PROGRAM: &str = "stage-retry-test";
-    let (seat, _, mut native) = open(cx, PROGRAM, false);
+    let (seat, _, mut native) = open(&network, cx, PROGRAM, false);
     let (notifies, _watch) = notifies(&seat, &mut native);
     let mounted = mounted_of(&seat, &native);
     let turns = turns_of(&seat, &native);
@@ -535,7 +551,7 @@ fn a_stage_change_and_a_retry_each_turn_the_seat_once(cx: &mut TestAppContext) {
     // Retry: the load it starts fails at once (no node), so its signal and
     // the install's coalesce into the one turn the retry is
     let instance = seat.read_with(&native, |seat, _| seat.instance());
-    retry(crate::runtime::in_hand(), PROGRAM, instance);
+    retry(&network, PROGRAM, instance);
     wait_for_seat(&mounted, |seat| matches!(seat.slot, Slot::Failed(_)));
     native.run_until_parked();
     assert_eq!(
@@ -557,6 +573,7 @@ fn a_stage_change_and_a_retry_each_turn_the_seat_once(cx: &mut TestAppContext) {
 /// window is borrowed: `wake` defers it to app level.
 #[gpui_kit::test]
 fn widget_commands_run_after_the_tree_mounted(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     const PROGRAM: &str = "widget-commands-test";
     let field = wire::Node::Field {
         options: Box::new(wire::InputOptions {
@@ -583,7 +600,7 @@ fn widget_commands_run_after_the_tree_mounted(cx: &mut TestAppContext) {
         language: None,
     };
     let focus_it = |instance| {
-        let registry = registry().lock().unwrap();
+        let registry = network.seats.lock().unwrap();
         let Slot::Ready(view) = &mut registry[&(PROGRAM, instance)].lock().unwrap().slot else {
             panic!("seated");
         };
@@ -594,7 +611,7 @@ fn widget_commands_run_after_the_tree_mounted(cx: &mut TestAppContext) {
             },
         ));
     };
-    crate::runtime::seat_drawing_for_test(PROGRAM, 320, field);
+    crate::runtime::seat_drawing_for_test(&network, PROGRAM, 320, field);
     // queued before the first turn: that turn's frame mounts the input
     focus_it(0);
     // the turn and the frame's first callbacks in one App update, before
@@ -604,7 +621,7 @@ fn widget_commands_run_after_the_tree_mounted(cx: &mut TestAppContext) {
     // the focus itself, not the reply.
     cx.update(gpui_kit::init);
     let window = cx.open_window(size(px(400.), px(300.)), |_, cx| {
-        let seat = cx.new(|cx| Seat::new(PROGRAM, instance(), cx));
+        let seat = cx.new(|cx| Seat::on(network.clone(), PROGRAM, instance(), cx));
         Root {
             seat: seat.clone(),
             selection_layer: false,
@@ -682,6 +699,7 @@ fn widget_commands_run_after_the_tree_mounted(cx: &mut TestAppContext) {
 /// Spotlight or Approve opened over the desk takes nothing.
 #[gpui_kit::test]
 fn a_view_moves_the_keys_only_while_its_keys_are_free(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     const PROGRAM: &str = "focus-gate-test";
     let field = wire::Node::Field {
         options: Box::new(wire::InputOptions {
@@ -720,8 +738,8 @@ fn a_view_moves_the_keys_only_while_its_keys_are_free(cx: &mut TestAppContext) {
         interactivity: Default::default(),
         children: vec![field, wire::Node::Container(button)],
     });
-    crate::runtime::seat_drawing_for_test(PROGRAM, 320, root);
-    let (seat, _, mut native) = open(cx, PROGRAM, false);
+    crate::runtime::seat_drawing_for_test(&network, PROGRAM, 320, root);
+    let (seat, _, mut native) = open(&network, cx, PROGRAM, false);
     let queue = |seat: &Entity<Seat>, native: &mut VisualTestContext, command| {
         let mounted = mounted_of(seat, native);
         let mut locked = mounted.lock().unwrap();
@@ -815,9 +833,10 @@ fn a_view_moves_the_keys_only_while_its_keys_are_free(cx: &mut TestAppContext) {
 /// the tree's is taken (one input, one stamp).
 #[gpui_kit::test]
 fn a_trees_activation_reaches_its_view_on_the_next_turn(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     const PROGRAM: &str = "activation-carry-test";
-    crate::runtime::seat_for_test(PROGRAM, 320);
-    let (seat, _, mut native) = open(cx, PROGRAM, false);
+    crate::runtime::seat_for_test(&network, PROGRAM, 320);
+    let (seat, _, mut native) = open(&network, cx, PROGRAM, false);
     let tree = seat.read_with(&native, |seat, _| seat.tree().expect("mounted"));
     let view_activation = |native: &VisualTestContext| {
         let mounted = mounted_of(&seat, native);
@@ -848,6 +867,7 @@ fn a_trees_activation_reaches_its_view_on_the_next_turn(cx: &mut TestAppContext)
 /// view ends its turn with no activation to spend on the clipboard or a link.
 #[gpui_kit::test]
 fn a_views_own_cursor_command_grants_it_no_activation(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     const PROGRAM: &str = "self-stamp-test";
     let target = vec![wire::ElementIdWire::Name("document".into())];
     let root = wire::Node::Field {
@@ -871,8 +891,8 @@ fn a_views_own_cursor_command_grants_it_no_activation(cx: &mut TestAppContext) {
         style: crate::render::test_style(div().w(px(240.)).h(px(80.)).style().clone()),
         language: None,
     };
-    crate::runtime::seat_drawing_for_test(PROGRAM, 320, root);
-    let (seat, _, mut native) = open(cx, PROGRAM, false);
+    crate::runtime::seat_drawing_for_test(&network, PROGRAM, 320, root);
+    let (seat, _, mut native) = open(&network, cx, PROGRAM, false);
     let with_view = |native: &VisualTestContext, f: &mut dyn FnMut(&mut View)| {
         let mounted = mounted_of(&seat, native);
         let mut locked = mounted.lock().unwrap();
@@ -912,9 +932,10 @@ fn a_views_own_cursor_command_grants_it_no_activation(cx: &mut TestAppContext) {
 /// seat, since no clock redraws the window.
 #[gpui_kit::test]
 fn a_retired_program_shows_no_view(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     const PROGRAM: &str = "retired-test";
-    crate::runtime::seat_for_test(PROGRAM, 320);
-    let (seat, _, native) = open(cx, PROGRAM, false);
+    crate::runtime::seat_for_test(&network, PROGRAM, 320);
+    let (seat, _, native) = open(&network, cx, PROGRAM, false);
     assert!(seat.read_with(&native, |s, _| s.tree().is_some() && s.standin().is_none()));
     mounted_of(&seat, &native).lock().unwrap().retire();
     native.run_until_parked();
@@ -930,8 +951,9 @@ fn a_retired_program_shows_no_view(cx: &mut TestAppContext) {
 /// panic stops at the loader, which goes on to the next load.
 #[gpui_kit::test]
 fn a_load_that_panics_shows_the_failure_with_retry(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     const PROGRAM: &str = "panicking-load-test";
-    let (seat, _, native) = open(cx, PROGRAM, false);
+    let (seat, _, native) = open(&network, cx, PROGRAM, false);
     let mounted = mounted_of(&seat, &native);
     // asked as `retry` asks: the seat's wake is signalled here, on the
     // test's thread, so the loader's signal finds no waker to run off-thread
@@ -944,7 +966,7 @@ fn a_load_that_panics_shows_the_failure_with_retry(cx: &mut TestAppContext) {
         program: PROGRAM,
         seat: mounted,
         generation,
-        asked_of: connection().lock().unwrap().clone(),
+        asked_of: network.connection.lock().unwrap().clone(),
         code: None,
     };
     let landed = std::thread::spawn(move || load.land(|_, _| panic!("a loader bug"))).join();
@@ -965,6 +987,7 @@ fn a_load_that_panics_shows_the_failure_with_retry(cx: &mut TestAppContext) {
 #[cfg(feature = "av")]
 #[gpui_kit::test]
 fn a_view_that_traps_lets_its_camera_go(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     cx.executor().allow_parking();
     const PROGRAM: &str = "trapping-camera";
     let camera = wire::Node::Camera {
@@ -977,9 +1000,9 @@ fn a_view_that_traps_lets_its_camera_go(cx: &mut TestAppContext) {
         on_state: None,
         publish: None,
     };
-    crate::runtime::seat_drawing_for_test(PROGRAM, 320, camera);
-    crate::runtime::declare_for_test(PROGRAM, &[wire::methods::Capability::Camera]);
-    let (seat, _, mut native) = open(cx, PROGRAM, false);
+    crate::runtime::seat_drawing_for_test(&network, PROGRAM, 320, camera);
+    crate::runtime::declare_for_test(&network, PROGRAM, &[wire::methods::Capability::Camera]);
+    let (seat, _, mut native) = open(&network, cx, PROGRAM, false);
     draw_now(&mut native);
     let tree = seat
         .read_with(&native, |seat, _| seat.tree())
@@ -988,7 +1011,7 @@ fn a_view_that_traps_lets_its_camera_go(cx: &mut TestAppContext) {
     let camera = cameras.pop().expect("its camera piece");
     assert!(!camera.read_with(&native, |camera, _| camera.let_go()));
     let instance = seat.read_with(&native, |seat, _| seat.instance());
-    crate::runtime::fault_for_test(PROGRAM, instance);
+    crate::runtime::fault_for_test(&network, PROGRAM, instance);
     native.run_until_parked();
     assert!(seat.read_with(&native, |seat, _| seat.standin().is_some()));
     assert!(
@@ -1003,9 +1026,10 @@ fn a_view_that_traps_lets_its_camera_go(cx: &mut TestAppContext) {
 /// where an `expect` on it panicked, and took every window with it.
 #[gpui_kit::test]
 fn a_poisoned_seat_still_draws(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     const PROGRAM: &str = "poisoned-seat-test";
-    crate::runtime::seat_for_test(PROGRAM, 320);
-    let (seat, _, native) = open(cx, PROGRAM, false);
+    crate::runtime::seat_for_test(&network, PROGRAM, 320);
+    let (seat, _, native) = open(&network, cx, PROGRAM, false);
     let mounted = mounted_of(&seat, &native);
     let held = mounted.clone();
     let _ = std::thread::spawn(move || {
@@ -1028,9 +1052,10 @@ fn a_poisoned_seat_still_draws(cx: &mut TestAppContext) {
 /// unrelated turn.
 #[gpui_kit::test]
 fn a_route_reaches_an_open_view(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     const PROGRAM: &str = "route-test";
-    crate::runtime::seat_for_test(PROGRAM, 320);
-    let (seat, _, native) = open(cx, PROGRAM, false);
+    crate::runtime::seat_for_test(&network, PROGRAM, 320);
+    let (seat, _, native) = open(&network, cx, PROGRAM, false);
     let before = ticks_of(&seat, &native);
     {
         let mounted = mounted_of(&seat, &native);
@@ -1041,12 +1066,7 @@ fn a_route_reaches_an_open_view(cx: &mut TestAppContext) {
         view.route_subscriptions.push(99);
     }
     let instance = seat.read_with(&native, |seat, _| seat.instance());
-    crate::runtime::route_to(
-        crate::runtime::in_hand(),
-        PROGRAM,
-        instance,
-        "somewhere".into(),
-    );
+    crate::runtime::route_to(&network, PROGRAM, instance, "somewhere".into());
     native.run_until_parked();
     assert_eq!(
         ticks_of(&seat, &native),
@@ -1059,6 +1079,7 @@ fn a_route_reaches_an_open_view(cx: &mut TestAppContext) {
 /// decided whether the view wants another frame: the answer still counts.
 #[gpui_kit::test]
 fn a_clipboard_answer_reaches_the_view(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     const PROGRAM: &str = "clipboard-test";
     let frame = |requests| wire::Frame {
         root: Some(wire::Node::empty()),
@@ -1071,9 +1092,9 @@ fn a_clipboard_answer_reaches_the_view(cx: &mut TestAppContext) {
         payload: Vec::new(),
     }]);
     let code = crate::runtime::frames_code(&ask, 1, &frame(Vec::new()));
-    crate::runtime::seat_code_for_test(PROGRAM, 320, code);
+    crate::runtime::seat_code_for_test(&network, PROGRAM, 320, code);
     {
-        let registry = registry().lock().unwrap();
+        let registry = network.seats.lock().unwrap();
         let Slot::Ready(view) = &mut registry[&(PROGRAM, 0)].lock().unwrap().slot else {
             panic!("seated")
         };
@@ -1081,7 +1102,7 @@ fn a_clipboard_answer_reaches_the_view(cx: &mut TestAppContext) {
         // the read is asked on the first redraw, under a fresh activation
         view.activation = Some(std::time::Instant::now());
     }
-    let (seat, _, native) = open(cx, PROGRAM, false);
+    let (seat, _, native) = open(&network, cx, PROGRAM, false);
     native.run_until_parked();
     native.executor().advance_clock(Duration::from_millis(100));
     native.run_until_parked();
@@ -1098,10 +1119,11 @@ fn a_clipboard_answer_reaches_the_view(cx: &mut TestAppContext) {
 /// none is skipped past on the way to the draw.
 #[gpui_kit::test]
 fn a_seat_ticks_once_per_draw_of_its_tree(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     const PROGRAM: &str = "fresh-draws-first-test";
     let _on = crate::perf::on_for_test();
-    crate::runtime::seat_for_test(PROGRAM, 320);
-    let (seat, _, mut native) = open(cx, PROGRAM, false);
+    crate::runtime::seat_for_test(&network, PROGRAM, 320);
+    let (seat, _, mut native) = open(&network, cx, PROGRAM, false);
     native.update(|window, cx| {
         window.draw(cx).clear(cx);
     });
@@ -1123,12 +1145,7 @@ fn a_seat_ticks_once_per_draw_of_its_tree(cx: &mut TestAppContext) {
         seat.update(cx, |seat, cx| seat.set_props(b"moved".to_vec(), cx));
         let instance = routed.read(cx).instance();
         cx.defer(move |cx| {
-            crate::runtime::route_to(
-                crate::runtime::in_hand(),
-                PROGRAM,
-                instance,
-                "somewhere".into(),
-            );
+            crate::runtime::route_to(&network, PROGRAM, instance, "somewhere".into());
             routed.update(cx, |seat, cx| seat.turn(cx));
         });
     });
@@ -1158,9 +1175,11 @@ fn a_seat_ticks_once_per_draw_of_its_tree(cx: &mut TestAppContext) {
 /// still turns.
 #[gpui_kit::test]
 fn an_unchanged_tick_redraws_nothing_and_holds_nothing(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     const PROGRAM: &str = "unchanged-tick-test";
     let _on = crate::perf::on_for_test();
     crate::runtime::seat_ticking_for_test(
+        &network,
         PROGRAM,
         320,
         &[
@@ -1174,7 +1193,7 @@ fn an_unchanged_tick_redraws_nothing_and_holds_nothing(cx: &mut TestAppContext) 
             },
         ],
     );
-    let (seat, _, mut native) = open(cx, PROGRAM, false);
+    let (seat, _, mut native) = open(&network, cx, PROGRAM, false);
     native.update(|window, cx| {
         window.draw(cx).clear(cx);
     });
@@ -1261,6 +1280,7 @@ fn uniform(rows: std::ops::Range<u32>) -> wire::Node {
 /// drew the same rows a third time.
 #[gpui_kit::test]
 fn a_uniform_lists_open_draws_its_two_frames_and_nothing_for_its_state(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     const PROGRAM: &str = "uniform-open-test";
     let _on = crate::perf::on_for_test();
     let full = |root| wire::Frame {
@@ -1268,6 +1288,7 @@ fn a_uniform_lists_open_draws_its_two_frames_and_nothing_for_its_state(cx: &mut 
         ..Default::default()
     };
     crate::runtime::seat_ticking_for_test(
+        &network,
         PROGRAM,
         320,
         &[
@@ -1279,7 +1300,7 @@ fn a_uniform_lists_open_draws_its_two_frames_and_nothing_for_its_state(cx: &mut 
             },
         ],
     );
-    let (seat, root, native) = open(cx, PROGRAM, false);
+    let (seat, root, native) = open(&network, cx, PROGRAM, false);
     native.run_until_parked();
     assert_eq!(
         root.read_with(&native, |root, _| root.drawn.clone()),
@@ -1296,6 +1317,7 @@ fn a_uniform_lists_open_draws_its_two_frames_and_nothing_for_its_state(cx: &mut 
 /// this by accident but never fail it.
 #[gpui_kit::test]
 fn a_seat_claimed_or_dropped_wakes_the_rail(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     cx.update(gpui_kit::init);
     let mut changes = crate::runtime::changes_channel();
     let mut woken = move || {
@@ -1305,13 +1327,13 @@ fn a_seat_claimed_or_dropped_wakes_the_rail(cx: &mut TestAppContext) {
         }
         n
     };
-    let seat = cx.new(|cx| Seat::new("rail-wake-seat", instance(), cx));
+    let seat = cx.new(|cx| Seat::on(network.clone(), "rail-wake-seat", instance(), cx));
     assert!(woken() > 0, "a claimed seat told the rail nothing");
     let key = seat.read_with(cx, |seat, _| (seat.program(), seat.instance()));
     // a retry (Loading again) and the load it starts (no node: a failure
     // installed) each tell the rail
-    let mounted = registry().lock().unwrap()[&key].clone();
-    retry(crate::runtime::in_hand(), key.0, key.1);
+    let mounted = network.seats.lock().unwrap()[&key].clone();
+    retry(&network, key.0, key.1);
     wait_for_seat(&mounted, |seat| matches!(seat.slot, Slot::Failed(_)));
     assert!(
         woken() >= 2,
@@ -1332,7 +1354,7 @@ fn a_seat_claimed_or_dropped_wakes_the_rail(cx: &mut TestAppContext) {
     drop(seat);
     cx.update(|_| {});
     cx.run_until_parked();
-    assert!(!registry().lock().unwrap().contains_key(&key));
+    assert!(!network.seats.lock().unwrap().contains_key(&key));
     assert!(woken() > 0, "a dropped seat told the rail nothing");
     // a roster read that lists something else tells the rail too
     let listed = crate::backend::views::Program {
@@ -1405,8 +1427,9 @@ fn animation_frames_told(mounted: &Arc<Mutex<Mounted>>) -> Vec<u64> {
 
 #[gpui_kit::test]
 fn an_animation_frame_reaches_the_view_when_its_window_draws(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     const PROGRAM: &str = "animation-frame-drawn";
-    let (seat, _, mut native, _pump) = deferred(cx, PROGRAM, &[asking("walk", 3)]);
+    let (seat, _, mut native, _pump) = deferred(&network, cx, PROGRAM, &[asking("walk", 3)]);
     let mounted = mounted_of(&seat, &native);
     assert!(
         animation_frames_told(&mounted).is_empty(),
@@ -1433,8 +1456,9 @@ fn board() -> wire::Frame {
 
 #[gpui_kit::test]
 fn a_key_held_in_a_hidden_pane_comes_up_in_its_view(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     const PROGRAM: &str = "held-key-hidden";
-    let (seat, _, mut native, pump) = deferred(cx, PROGRAM, &[board()]);
+    let (seat, _, mut native, pump) = deferred(&network, cx, PROGRAM, &[board()]);
     draw_now(&mut native);
     let tree = seat
         .read_with(&native, |seat, _| seat.tree())
@@ -1518,12 +1542,13 @@ fn focus_board(seat: &Entity<Seat>, native: &mut VisualTestContext) {
 
 #[gpui_kit::test]
 fn a_tap_between_two_frames_reaches_the_view_in_order_on_one_clock(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     const PROGRAM: &str = "stamped-tap";
     let asking_board = wire::Frame {
         animation_frame: Some(0),
         ..board()
     };
-    let (seat, _, mut native, pump) = deferred(cx, PROGRAM, &[asking_board]);
+    let (seat, _, mut native, pump) = deferred(&network, cx, PROGRAM, &[asking_board]);
     draw_now(&mut native);
     let mounted = mounted_of(&seat, &native);
     let first = native.update(|window, cx| {
@@ -1570,8 +1595,9 @@ fn a_tap_between_two_frames_reaches_the_view_in_order_on_one_clock(cx: &mut Test
 
 #[gpui_kit::test]
 fn a_hidden_seat_tells_its_view_of_no_animation_frame(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     const PROGRAM: &str = "animation-frame-hidden";
-    let (seat, _, mut native, _pump) = deferred(cx, PROGRAM, &[asking("walk", 3)]);
+    let (seat, _, mut native, _pump) = deferred(&network, cx, PROGRAM, &[asking("walk", 3)]);
     let mounted = mounted_of(&seat, &native);
     let _ = native.update(|_, cx| seat.update(cx, |seat, cx| seat.hide(cx)));
     let told = native.update(|window, cx| {
@@ -1596,6 +1622,7 @@ fn five_trees() -> Vec<wire::Frame> {
 /// in order on a [`DeferredRunner`], which lands at once until its pump is
 /// told to hold.
 fn deferred(
+    network: &std::sync::Arc<crate::runtime::Network>,
     cx: &mut TestAppContext,
     program: &'static str,
     frames: &[wire::Frame],
@@ -1603,20 +1630,21 @@ fn deferred(
     let runner = DeferredRunner::default();
     let pump = runner.pump.clone();
     let runner: Arc<dyn ViewRunner> = Arc::new(runner);
-    crate::runtime::seat_ticking_on_for_test(&runner, program, 320, frames);
-    let (seat, root, native) = open(cx, program, false);
+    crate::runtime::seat_ticking_on_for_test(&runner, network, program, 320, frames);
+    let (seat, root, native) = open(network, cx, program, false);
     (seat, root, native, pump)
 }
 
 /// [`deferred`]'s seat on the installed (wasmtime) runner, in the app
 /// [`deferred`] set up.
 fn on_wasmtime(
+    network: &std::sync::Arc<crate::runtime::Network>,
     cx: &mut TestAppContext,
     program: &'static str,
     frames: &[wire::Frame],
 ) -> (Entity<Seat>, Entity<Root>, VisualTestContext) {
-    crate::runtime::seat_ticking_for_test(program, 320, frames);
-    another(cx, program, false)
+    crate::runtime::seat_ticking_for_test(network, program, 320, frames);
+    another(network, cx, program, false)
 }
 
 /// The window draws, and whatever the draw lets go of runs.
@@ -1659,8 +1687,9 @@ fn subscribe_props(seat: &Entity<Seat>, cx: &TestAppContext) {
 /// finishes the turn that began the tick, the tree shows the landed frame.
 #[gpui_kit::test]
 fn a_turn_queued_while_a_tick_is_in_flight_runs_once_after_the_landing(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     const PROGRAM: &str = "deferred-queued-turn";
-    let (seat, _, mut native, pump) = deferred(cx, PROGRAM, &five_trees());
+    let (seat, _, mut native, pump) = deferred(&network, cx, PROGRAM, &five_trees());
     draw_now(&mut native);
     assert_eq!(
         ticks_of(&seat, &native),
@@ -1722,6 +1751,7 @@ fn a_turn_queued_while_a_tick_is_in_flight_runs_once_after_the_landing(cx: &mut 
 /// same script: `DEV`), in that order, with its turns, ticks and renders.
 #[gpui_kit::test]
 fn the_in_place_order_is_unchanged_when_every_answer_lands_at_once(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     fn script(
         program: &str,
         seat: &Entity<Seat>,
@@ -1768,11 +1798,12 @@ fn the_in_place_order_is_unchanged_when_every_answer_lands_at_once(cx: &mut Test
     );
     let dev = (DEV.0.to_vec(), DEV.1, DEV.2, DEV.3);
     let _on = crate::perf::on_for_test();
-    let (seat, root, mut native, pump) = deferred(cx, "order-on-deferred", &five_trees());
+    let (seat, root, mut native, pump) = deferred(&network, cx, "order-on-deferred", &five_trees());
     let at_once = script("order-on-deferred", &seat, &root, &mut native);
     assert_eq!(pump.held(), 0);
     let wasmtime = {
-        let (seat, root, mut native) = on_wasmtime(cx, "order-on-wasmtime", &five_trees());
+        let (seat, root, mut native) =
+            on_wasmtime(&network, cx, "order-on-wasmtime", &five_trees());
         script("order-on-wasmtime", &seat, &root, &mut native)
     };
     assert_eq!(wasmtime, dev, "the in-place order moved from dev's");
@@ -1784,9 +1815,10 @@ fn the_in_place_order_is_unchanged_when_every_answer_lands_at_once(cx: &mut Test
 /// nothing is left in flight for a later poll.
 #[gpui_kit::test]
 fn a_desktop_tick_lands_inside_its_turn(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     const PROGRAM: &str = "desktop-inside-turn";
-    crate::runtime::seat_ticking_for_test(PROGRAM, 320, &five_trees());
-    let (seat, _, mut native) = open(cx, PROGRAM, false);
+    crate::runtime::seat_ticking_for_test(&network, PROGRAM, 320, &five_trees());
+    let (seat, _, mut native) = open(&network, cx, PROGRAM, false);
     draw_now(&mut native);
     let mounted = mounted_of(&seat, &native);
     let ticks = ticks_of(&seat, &native);
@@ -1813,6 +1845,7 @@ fn a_desktop_tick_lands_inside_its_turn(cx: &mut TestAppContext) {
 /// door's `settle` is then `Seats::settle`, as the shell's door has it.
 #[cfg(feature = "door")]
 fn placed_by_seats(
+    network: &std::sync::Arc<crate::runtime::Network>,
     cx: &mut TestAppContext,
     program: &'static str,
     frames: &[wire::Frame],
@@ -1825,10 +1858,16 @@ fn placed_by_seats(
     let runner = DeferredRunner::default();
     let pump = runner.pump.clone();
     let runner: Arc<dyn ViewRunner> = Arc::new(runner);
-    crate::runtime::seat_ticking_on_for_test(&runner, program, 320, frames);
+    crate::runtime::seat_ticking_on_for_test(&runner, network, program, 320, frames);
     let seats = cx.update(|cx| {
         gpui_kit::init(cx);
-        crate::session::Shared::for_test(Default::default(), Default::default(), cx).seats
+        crate::session::Shared::for_test_on(
+            network.clone(),
+            Default::default(),
+            Default::default(),
+            cx,
+        )
+        .seats
     });
     let pane = instance();
     let placing = seats.clone();
@@ -1865,8 +1904,9 @@ fn placed_by_seats(
 #[cfg(feature = "door")]
 #[gpui_kit::test]
 fn the_doors_settle_parks_a_read_until_the_frame_lands(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     const PROGRAM: &str = "deferred-door-settle";
-    let (seats, seat, mut native, pump) = placed_by_seats(cx, PROGRAM, &five_trees());
+    let (seats, seat, mut native, pump) = placed_by_seats(&network, cx, PROGRAM, &five_trees());
     draw_now(&mut native);
     subscribe_props(&seat, &native);
     pump.hold();
@@ -1921,9 +1961,10 @@ fn the_doors_settle_parks_a_read_until_the_frame_lands(cx: &mut TestAppContext) 
 /// and no turn follows.
 #[gpui_kit::test]
 fn a_landing_after_hide_is_kept_not_drawn(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     const PROGRAM: &str = "deferred-hide";
     let _on = crate::perf::on_for_test();
-    let (seat, _, mut native, pump) = deferred(cx, PROGRAM, &five_trees());
+    let (seat, _, mut native, pump) = deferred(&network, cx, PROGRAM, &five_trees());
     draw_now(&mut native);
     subscribe_props(&seat, &native);
     pump.hold();
@@ -1967,6 +2008,7 @@ fn a_landing_after_hide_is_kept_not_drawn(cx: &mut TestAppContext) {
 /// drawn once the last answer lands.
 #[gpui_kit::test]
 fn the_hot_swap_sequence_lands_in_order(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     use super::first_frame_tests::frames_wat;
     const PROGRAM: &str = "deferred-swap";
     let _on = crate::perf::on_for_test();
@@ -1974,8 +2016,8 @@ fn the_hot_swap_sequence_lands_in_order(cx: &mut TestAppContext) {
     let pump = runner.pump.clone();
     let runner: Arc<dyn ViewRunner> = Arc::new(runner);
     let old = crate::runtime::view::prepared_on_for_test(&runner, frames_wat(&[keyed("old")]));
-    crate::runtime::seat_code_on_for_test(&runner, PROGRAM, 320, old);
-    let (seat, root, mut native) = open(cx, PROGRAM, false);
+    crate::runtime::seat_code_on_for_test(&runner, &network, PROGRAM, 320, old);
+    let (seat, root, mut native) = open(&network, cx, PROGRAM, false);
     draw_now(&mut native);
     subscribe_props(&seat, &native);
     let mounted = mounted_of(&seat, &native);
@@ -1990,7 +2032,7 @@ fn the_hot_swap_sequence_lands_in_order(cx: &mut TestAppContext) {
     // a load parks it
     let new = crate::runtime::view::prepared_on_for_test(&runner, frames_wat(&[keyed("new")]));
     pump.hold();
-    park_swap(&mounted, PROGRAM, &runner, new);
+    park_swap(&network, &mounted, PROGRAM, &runner, new);
     native.run_until_parked();
     let started = turns_of(&seat, &native);
     assert_eq!(
@@ -2057,6 +2099,7 @@ fn the_hot_swap_sequence_lands_in_order(cx: &mut TestAppContext) {
 /// Parks a swap of `program`'s drawn view to the code `new`, prepared on
 /// `runner`, on its seat as a load parks it (`Loaded::Swap`).
 fn park_swap(
+    network: &std::sync::Arc<crate::runtime::Network>,
     mounted: &Arc<Mutex<Mounted>>,
     program: &'static str,
     runner: &Arc<dyn ViewRunner>,
@@ -2064,7 +2107,7 @@ fn park_swap(
 ) {
     let generation = mounted.lock().unwrap().start();
     // read before the load: its install reads the connection too
-    let asked_of = connection().lock().unwrap().clone();
+    let asked_of = network.connection.lock().unwrap().clone();
     Load {
         program,
         seat: mounted.clone(),
@@ -2088,6 +2131,7 @@ fn park_swap(
 /// and the drawn instance's `alive`.
 #[allow(clippy::type_complexity)]
 fn swappable(
+    network: &std::sync::Arc<crate::runtime::Network>,
     cx: &mut TestAppContext,
     program: &'static str,
 ) -> (
@@ -2103,8 +2147,8 @@ fn swappable(
     let pump = runner.pump.clone();
     let runner: Arc<dyn ViewRunner> = Arc::new(runner);
     let old = crate::runtime::view::prepared_on_for_test(&runner, frames_wat(&[keyed("old")]));
-    crate::runtime::seat_code_on_for_test(&runner, program, 320, old);
-    let (seat, _, mut native) = open(cx, program, false);
+    crate::runtime::seat_code_on_for_test(&runner, network, program, 320, old);
+    let (seat, _, mut native) = open(network, cx, program, false);
     draw_now(&mut native);
     let mounted = mounted_of(&seat, &native);
     let alive = match &mounted.lock().unwrap().slot {
@@ -2121,13 +2165,14 @@ fn swappable(
 /// the tick took the snapshot's answer, and the view stopped.
 #[gpui_kit::test]
 fn a_swap_waits_for_a_tick_in_flight_on_the_drawn_view(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     use super::first_frame_tests::frames_wat;
     const PROGRAM: &str = "deferred-swap-after-tick";
-    let (seat, mut native, mounted, pump, runner, alive) = swappable(cx, PROGRAM);
+    let (seat, mut native, mounted, pump, runner, alive) = swappable(&network, cx, PROGRAM);
     let new = crate::runtime::view::prepared_on_for_test(&runner, frames_wat(&[keyed("new")]));
     native.update(|_, cx| {
         pump.hold();
-        park_swap(&mounted, PROGRAM, &runner, new);
+        park_swap(&network, &mounted, PROGRAM, &runner, new);
         // a turn finds the swap parked and the view settled: `swap_in` is
         // spawned, and has not run yet
         seat.update(cx, |seat, cx| seat.turn(cx));
@@ -2178,13 +2223,14 @@ fn a_swap_waits_for_a_tick_in_flight_on_the_drawn_view(cx: &mut TestAppContext) 
 /// death up: the next tick goes to a new page, not the dead one.
 #[gpui_kit::test]
 fn a_death_under_the_swaps_snapshot_fails_only_the_swap(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     use super::first_frame_tests::frames_wat;
     const PROGRAM: &str = "deferred-swap-death";
     crate::contract::testing::snapshot_every_for_test(Some(Duration::from_secs(3600)));
-    let (seat, mut native, mounted, pump, runner, alive) = swappable(cx, PROGRAM);
+    let (seat, mut native, mounted, pump, runner, alive) = swappable(&network, cx, PROGRAM);
     let new = crate::runtime::view::prepared_on_for_test(&runner, frames_wat(&[keyed("new")]));
     pump.hold();
-    park_swap(&mounted, PROGRAM, &runner, new);
+    park_swap(&network, &mounted, PROGRAM, &runner, new);
     native.run_until_parked();
     assert_eq!(pump.held_kinds(), ["Snapshot"]);
     assert_eq!(pump.die(), 1);
@@ -2247,13 +2293,14 @@ fn next_tick_kinds(
 /// in its place.
 #[gpui_kit::test]
 fn a_death_under_the_swaps_restore_fails_only_the_swap(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     use super::first_frame_tests::frames_wat;
     const PROGRAM: &str = "deferred-swap-restore-death";
     crate::contract::testing::snapshot_every_for_test(Some(Duration::from_secs(3600)));
-    let (seat, mut native, mounted, pump, runner, alive) = swappable(cx, PROGRAM);
+    let (seat, mut native, mounted, pump, runner, alive) = swappable(&network, cx, PROGRAM);
     let new = crate::runtime::view::prepared_on_for_test(&runner, frames_wat(&[keyed("new")]));
     pump.hold();
-    park_swap(&mounted, PROGRAM, &runner, new);
+    park_swap(&network, &mounted, PROGRAM, &runner, new);
     for step in ["Snapshot", "Seated"] {
         native.run_until_parked();
         assert_eq!(pump.held_kinds(), [step]);
@@ -2290,13 +2337,14 @@ fn a_death_under_the_swaps_restore_fails_only_the_swap(cx: &mut TestAppContext) 
 /// every block's swap asked the dead page again.
 #[gpui_kit::test]
 fn an_idle_view_whose_page_died_swaps_at_the_next_read(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     use super::first_frame_tests::frames_wat;
     const PROGRAM: &str = "deferred-idle-dead-swap";
     crate::contract::testing::snapshot_every_for_test(Some(Duration::from_secs(3600)));
-    let (_seat, mut native, mounted, pump, runner, alive) = swappable(cx, PROGRAM);
+    let (_seat, mut native, mounted, pump, runner, alive) = swappable(&network, cx, PROGRAM);
     let new = crate::runtime::view::prepared_on_for_test(&runner, frames_wat(&[keyed("new")]));
     pump.hold();
-    park_swap(&mounted, PROGRAM, &runner, new);
+    park_swap(&network, &mounted, PROGRAM, &runner, new);
     native.run_until_parked();
     assert_eq!(pump.held_kinds(), ["Snapshot"]);
     assert_eq!(pump.die(), 1);
@@ -2304,7 +2352,7 @@ fn an_idle_view_whose_page_died_swaps_at_the_next_read(cx: &mut TestAppContext) 
     draw_now(&mut native);
     // the next block's read
     pump.hold();
-    park_swap(&mounted, PROGRAM, &runner, new);
+    park_swap(&network, &mounted, PROGRAM, &runner, new);
     native.run_until_parked();
     assert_eq!(pump.held_kinds(), ["Snapshot"], "asked of a live page");
     pump.at_once();
@@ -2343,14 +2391,15 @@ fn refusing_frames_wat() -> String {
 /// wakes asks nothing, and the main thread is not kept busy asking.
 #[gpui_kit::test]
 fn a_refused_kept_snapshot_is_asked_again_after_a_tick(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     const PROGRAM: &str = "deferred-keep-refused";
     crate::contract::testing::snapshot_every_for_test(Some(Duration::from_secs(3600)));
     let runner = DeferredRunner::default();
     let pump = runner.pump.clone();
     let runner: Arc<dyn ViewRunner> = Arc::new(runner);
     let code = crate::runtime::view::prepared_on_for_test(&runner, refusing_frames_wat());
-    crate::runtime::seat_code_on_for_test(&runner, PROGRAM, 320, code);
-    let (seat, _, mut native) = open(cx, PROGRAM, false);
+    crate::runtime::seat_code_on_for_test(&runner, &network, PROGRAM, 320, code);
+    let (seat, _, mut native) = open(&network, cx, PROGRAM, false);
     draw_now(&mut native);
     let mounted = mounted_of(&seat, &native);
     pump.hold();
@@ -2394,6 +2443,7 @@ fn a_refused_kept_snapshot_is_asked_again_after_a_tick(cx: &mut TestAppContext) 
 /// is not asked again; the next tick goes to the new page.
 #[gpui_kit::test]
 fn a_death_under_a_kept_snapshot_is_taken_up_where_it_lands(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     use super::first_frame_tests::frames_wat;
     const PROGRAM: &str = "deferred-keep-death";
     crate::contract::testing::snapshot_every_for_test(Some(Duration::from_secs(3600)));
@@ -2401,8 +2451,8 @@ fn a_death_under_a_kept_snapshot_is_taken_up_where_it_lands(cx: &mut TestAppCont
     let pump = runner.pump.clone();
     let runner: Arc<dyn ViewRunner> = Arc::new(runner);
     let code = crate::runtime::view::prepared_on_for_test(&runner, frames_wat(&five_trees()));
-    crate::runtime::seat_code_on_for_test(&runner, PROGRAM, 320, code);
-    let (seat, _, mut native) = open(cx, PROGRAM, false);
+    crate::runtime::seat_code_on_for_test(&runner, &network, PROGRAM, 320, code);
+    let (seat, _, mut native) = open(&network, cx, PROGRAM, false);
     draw_now(&mut native);
     subscribe_props(&seat, &native);
     for props in [b"a".as_slice(), b"b".as_slice()] {
@@ -2456,6 +2506,7 @@ fn a_death_under_a_kept_snapshot_is_taken_up_where_it_lands(cx: &mut TestAppCont
 /// up on a new page before the view's next tick.
 #[gpui_kit::test]
 fn a_death_in_the_background_under_a_kept_snapshot_is_taken_up_in_front(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     use super::first_frame_tests::frames_wat;
     const PROGRAM: &str = "deferred-keep-death-background";
     crate::contract::testing::snapshot_every_for_test(Some(Duration::from_secs(3600)));
@@ -2463,8 +2514,8 @@ fn a_death_in_the_background_under_a_kept_snapshot_is_taken_up_in_front(cx: &mut
     let pump = runner.pump.clone();
     let runner: Arc<dyn ViewRunner> = Arc::new(runner);
     let code = crate::runtime::view::prepared_on_for_test(&runner, frames_wat(&five_trees()));
-    crate::runtime::seat_code_on_for_test(&runner, PROGRAM, 320, code);
-    let (seat, _, mut native) = open(cx, PROGRAM, false);
+    crate::runtime::seat_code_on_for_test(&runner, &network, PROGRAM, 320, code);
+    let (seat, _, mut native) = open(&network, cx, PROGRAM, false);
     draw_now(&mut native);
     subscribe_props(&seat, &native);
     for props in [b"a".as_slice(), b"b".as_slice()] {
@@ -2536,13 +2587,14 @@ fn a_death_in_the_background_under_a_kept_snapshot_is_taken_up_in_front(cx: &mut
 /// `init` ends it Failed, with Retry.
 #[gpui_kit::test]
 fn a_parked_start_lands_late_and_a_death_under_its_init_fails_it(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     use super::first_frame_tests::frames_wat;
     const PROGRAM: &str = "deferred-start-late";
     let runner = DeferredRunner::default();
     let pump = runner.pump.clone();
     let runner: Arc<dyn ViewRunner> = Arc::new(runner);
     let hash = crate::runtime::view::prepared_on_for_test(&runner, frames_wat(&five_trees()));
-    let (seat, _, mut native) = open(cx, PROGRAM, false);
+    let (seat, _, mut native) = open(&network, cx, PROGRAM, false);
     let mounted = mounted_of(&seat, &native);
     pump.hold();
     {
@@ -2556,7 +2608,7 @@ fn a_parked_start_lands_late_and_a_death_under_its_init_fails_it(cx: &mut TestAp
             code,
             shown: "Late".into(),
             generation,
-            asked_of: connection().lock().unwrap().clone(),
+            asked_of: network.connection.lock().unwrap().clone(),
             timing: LoadTiming::default(),
         }));
     }
@@ -2588,8 +2640,9 @@ fn a_parked_start_lands_late_and_a_death_under_its_init_fails_it(cx: &mut TestAp
 /// last update (the view told it is hidden) is not run.
 #[gpui_kit::test]
 fn hide_in_the_background_begins_no_tick(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     const PROGRAM: &str = "hide-background";
-    let (seat, _, mut native, pump) = deferred(cx, PROGRAM, &five_trees());
+    let (seat, _, mut native, pump) = deferred(&network, cx, PROGRAM, &five_trees());
     draw_now(&mut native);
     let ticks = ticks_of(&seat, &native);
     pump.hold();
@@ -2605,9 +2658,10 @@ fn hide_in_the_background_begins_no_tick(cx: &mut TestAppContext) {
 /// takes it up, seating the new instance then.
 #[gpui_kit::test]
 fn a_death_in_the_background_is_taken_up_in_front(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     const PROGRAM: &str = "background-death";
     crate::contract::testing::snapshot_every_for_test(Some(Duration::from_secs(3600)));
-    let (seat, _, mut native, pump) = deferred(cx, PROGRAM, &five_trees());
+    let (seat, _, mut native, pump) = deferred(&network, cx, PROGRAM, &five_trees());
     draw_now(&mut native);
     subscribe_props(&seat, &native);
     pump.hold();
@@ -2649,9 +2703,10 @@ fn a_death_in_the_background_is_taken_up_in_front(cx: &mut TestAppContext) {
 /// on screen again in front: both, in that order, on its first tick in front.
 #[gpui_kit::test]
 fn a_view_in_front_hears_the_app_leave_the_front_and_come_back(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     const PROGRAM: &str = "visible-through-background";
     const VISIBILITY: u64 = 97;
-    let (seat, _, mut native, pump) = deferred(cx, PROGRAM, &five_trees());
+    let (seat, _, mut native, pump) = deferred(&network, cx, PROGRAM, &five_trees());
     pump.at_once();
     draw_now(&mut native);
     {
@@ -2664,11 +2719,11 @@ fn a_view_in_front_hears_the_app_leave_the_front_and_come_back(cx: &mut TestAppC
     }
     native.update(|_, cx| cx.set_global(Backgrounded(true)));
     native.run_until_parked();
-    assert!(!crate::runtime::visible_for_test(PROGRAM));
+    assert!(!crate::runtime::visible_for_test(&network, PROGRAM));
     native.update(|_, cx| cx.set_global(Backgrounded(false)));
     native.run_until_parked();
     draw_now(&mut native);
-    let heard: Vec<Vec<u8>> = crate::runtime::ticks_for_test(PROGRAM)
+    let heard: Vec<Vec<u8>> = crate::runtime::ticks_for_test(&network, PROGRAM)
         .into_iter()
         .flatten()
         .filter_map(|event| match event {
@@ -2684,13 +2739,14 @@ fn a_view_in_front_hears_the_app_leave_the_front_and_come_back(cx: &mut TestAppC
         heard,
         [wire::methods::encode(&false), wire::methods::encode(&true)]
     );
-    assert!(crate::runtime::visible_for_test(PROGRAM));
+    assert!(crate::runtime::visible_for_test(&network, PROGRAM));
 }
 
 /// A frame that lands in the background begins nothing after it: no kept
 /// snapshot, however due (SPEC §4.3); the turn in front again takes it.
 #[gpui_kit::test]
 fn a_frame_landing_in_the_background_begins_no_snapshot(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     use super::first_frame_tests::frames_wat;
     const PROGRAM: &str = "background-keep";
     crate::contract::testing::snapshot_every_for_test(Some(Duration::from_secs(3600)));
@@ -2698,8 +2754,8 @@ fn a_frame_landing_in_the_background_begins_no_snapshot(cx: &mut TestAppContext)
     let pump = runner.pump.clone();
     let runner: Arc<dyn ViewRunner> = Arc::new(runner);
     let code = crate::runtime::view::prepared_on_for_test(&runner, frames_wat(&five_trees()));
-    crate::runtime::seat_code_on_for_test(&runner, PROGRAM, 320, code);
-    let (seat, _, mut native) = open(cx, PROGRAM, false);
+    crate::runtime::seat_code_on_for_test(&runner, &network, PROGRAM, 320, code);
+    let (seat, _, mut native) = open(&network, cx, PROGRAM, false);
     draw_now(&mut native);
     subscribe_props(&seat, &native);
     pump.hold();
@@ -2730,9 +2786,10 @@ fn a_frame_landing_in_the_background_begins_no_snapshot(cx: &mut TestAppContext)
 /// up again, and it stays on the view, which goes with the seat.
 #[gpui_kit::test]
 fn a_death_under_hide_is_no_fault_of_the_views(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     const PROGRAM: &str = "hide-death";
     crate::contract::testing::snapshot_every_for_test(Some(Duration::from_secs(3600)));
-    let (seat, _, mut native, pump) = deferred(cx, PROGRAM, &five_trees());
+    let (seat, _, mut native, pump) = deferred(&network, cx, PROGRAM, &five_trees());
     draw_now(&mut native);
     subscribe_props(&seat, &native);
     let mounted = mounted_of(&seat, &native);
@@ -2759,9 +2816,10 @@ fn a_death_under_hide_is_no_fault_of_the_views(cx: &mut TestAppContext) {
 /// is in front again (SPEC §4.3).
 #[gpui_kit::test]
 fn no_seat_turns_in_the_background(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     const PROGRAM: &str = "background-turns";
-    crate::runtime::seat_ticking_for_test(PROGRAM, 320, &five_trees());
-    let (seat, _, mut native) = open(cx, PROGRAM, false);
+    crate::runtime::seat_ticking_for_test(&network, PROGRAM, 320, &five_trees());
+    let (seat, _, mut native) = open(&network, cx, PROGRAM, false);
     draw_now(&mut native);
     subscribe_props(&seat, &native);
     let (turns, ticks) = (turns_of(&seat, &native), ticks_of(&seat, &native));
@@ -2795,6 +2853,7 @@ fn no_seat_turns_in_the_background(cx: &mut TestAppContext) {
 /// from there, not from the start.
 #[gpui_kit::test]
 fn a_swipe_let_go_during_a_tick_waits_for_the_backs_own_answer(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     use gpui_kit::test::TestWindowExt as _;
     const PROGRAM: &str = "deferred-swipe-back";
     crate::contract::testing::touch_first_for_test(true);
@@ -2827,7 +2886,7 @@ fn a_swipe_let_go_during_a_tick_waits_for_the_backs_own_answer(cx: &mut TestAppC
         page("room", 1),
         page("rooms", 0),
     ];
-    let (seat, _, mut native, pump) = deferred(cx, PROGRAM, &frames);
+    let (seat, _, mut native, pump) = deferred(&network, cx, PROGRAM, &frames);
     draw_now(&mut native);
     subscribe_props(&seat, &native);
     nudge(&seat, b"one", &mut native);
@@ -2910,9 +2969,10 @@ fn alive_of(seat: &Entity<Seat>, cx: &TestAppContext) -> Arc<()> {
 
 #[gpui_kit::test]
 fn a_key_change_while_a_swap_owns_the_view_starts_the_update(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     use super::first_frame_tests::frames_wat;
     const PROGRAM: &str = "rekey-mid-swap";
-    let (seat, mut native, mounted, pump, runner, alive) = swappable(cx, PROGRAM);
+    let (seat, mut native, mounted, pump, runner, alive) = swappable(&network, cx, PROGRAM);
     nudge(&seat, &session("aa"), &mut native);
     let old = match &mut mounted.lock().unwrap().slot {
         Slot::Ready(view) => {
@@ -2926,7 +2986,7 @@ fn a_key_change_while_a_swap_owns_the_view_starts_the_update(cx: &mut TestAppCon
     };
     let new = crate::runtime::view::prepared_on_for_test(&runner, frames_wat(&[keyed("new")]));
     pump.hold();
-    park_swap(&mounted, PROGRAM, &runner, new);
+    park_swap(&network, &mounted, PROGRAM, &runner, new);
     native.run_until_parked();
     assert_eq!(pump.held_kinds(), ["Snapshot"]);
     assert!(mounted.lock().unwrap().owned, "the swap owns the view");
@@ -2955,9 +3015,10 @@ fn a_key_change_while_a_swap_owns_the_view_starts_the_update(cx: &mut TestAppCon
 
 #[gpui_kit::test]
 fn a_key_change_in_the_background_ends_the_old_instance_at_once(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     const PROGRAM: &str = "rekey-background";
-    crate::runtime::seat_for_test(PROGRAM, 320);
-    let (seat, _, mut native) = open(cx, PROGRAM, false);
+    crate::runtime::seat_for_test(&network, PROGRAM, 320);
+    let (seat, _, mut native) = open(&network, cx, PROGRAM, false);
     nudge(&seat, &session("aa"), &mut native);
     let closed = holding_a_socket(&seat, &native);
     let old = alive_of(&seat, &native);
@@ -2987,9 +3048,10 @@ fn a_key_change_in_the_background_ends_the_old_instance_at_once(cx: &mut TestApp
 
 #[gpui_kit::test]
 fn a_key_change_ends_a_hidden_seats_instance_at_once(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     const PROGRAM: &str = "rekey-hidden";
-    crate::runtime::seat_for_test(PROGRAM, 320);
-    let (seat, _, mut native) = open(cx, PROGRAM, false);
+    crate::runtime::seat_for_test(&network, PROGRAM, 320);
+    let (seat, _, mut native) = open(&network, cx, PROGRAM, false);
     nudge(&seat, &session("aa"), &mut native);
     let closed = holding_a_socket(&seat, &native);
     native.update(|_, cx| seat.update(cx, |seat, cx| seat.hide(cx)));
@@ -3006,9 +3068,10 @@ fn a_key_change_ends_a_hidden_seats_instance_at_once(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_first_unlock_and_the_same_key_restart_nothing(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     const PROGRAM: &str = "rekey-unlock";
-    crate::runtime::seat_for_test(PROGRAM, 320);
-    let (seat, _, mut native) = open(cx, PROGRAM, false);
+    crate::runtime::seat_for_test(&network, PROGRAM, 320);
+    let (seat, _, mut native) = open(&network, cx, PROGRAM, false);
     nudge(&seat, &session(""), &mut native);
     let old = alive_of(&seat, &native);
     nudge(&seat, &session("aa"), &mut native);
@@ -3028,9 +3091,10 @@ fn the_first_unlock_and_the_same_key_restart_nothing(cx: &mut TestAppContext) {
 /// that always has work in hand or input unticked is still kept each period.
 #[gpui_kit::test]
 fn a_busy_view_is_still_kept_to_revive_from(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     const PROGRAM: &str = "keep-busy";
     crate::contract::testing::snapshot_every_for_test(Some(Duration::from_secs(3600)));
-    let (seat, _, mut native, _pump) = deferred(cx, PROGRAM, &five_trees());
+    let (seat, _, mut native, _pump) = deferred(&network, cx, PROGRAM, &five_trees());
     draw_now(&mut native);
     subscribe_props(&seat, &native);
     nudge(&seat, b"a", &mut native);
@@ -3054,6 +3118,7 @@ fn a_busy_view_is_still_kept_to_revive_from(cx: &mut TestAppContext) {
 /// and its frames draw for a finger, as the dead page's did.
 #[gpui_kit::test]
 fn a_page_revived_from_a_kept_snapshot_hears_the_hosts_facts_first(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     use super::first_frame_tests::frames_wat;
     const PROGRAM: &str = "deferred-keep-facts";
     crate::contract::testing::snapshot_every_for_test(Some(Duration::from_secs(3600)));
@@ -3062,8 +3127,8 @@ fn a_page_revived_from_a_kept_snapshot_hears_the_hosts_facts_first(cx: &mut Test
     let pump = runner.pump.clone();
     let runner: Arc<dyn ViewRunner> = Arc::new(runner);
     let code = crate::runtime::view::prepared_on_for_test(&runner, frames_wat(&five_trees()));
-    crate::runtime::seat_code_on_for_test(&runner, PROGRAM, 320, code);
-    let (seat, _, mut native) = open(cx, PROGRAM, false);
+    crate::runtime::seat_code_on_for_test(&runner, &network, PROGRAM, 320, code);
+    let (seat, _, mut native) = open(&network, cx, PROGRAM, false);
     draw_now(&mut native);
     subscribe_props(&seat, &native);
     nudge(&seat, b"a", &mut native);
@@ -3108,10 +3173,11 @@ fn a_page_revived_from_a_kept_snapshot_hears_the_hosts_facts_first(cx: &mut Test
 
 #[gpui_kit::test]
 fn a_newer_view_that_failed_says_so_over_the_drawn_one_until_one_lands(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     use super::notice::Notice;
     const PROGRAM: &str = "outdated-notice-test";
-    crate::runtime::seat_for_test(PROGRAM, 320);
-    let (seat, _, native) = open(cx, PROGRAM, false);
+    crate::runtime::seat_for_test(&network, PROGRAM, 320);
+    let (seat, _, native) = open(&network, cx, PROGRAM, false);
     let mounted = mounted_of(&seat, &native);
     let failure = Failure::Refused("the view trapped in init".into());
     {
@@ -3142,7 +3208,7 @@ fn a_newer_view_that_failed_says_so_over_the_drawn_one_until_one_lands(cx: &mut 
         program: PROGRAM,
         seat: mounted,
         generation,
-        asked_of: connection().lock().unwrap().clone(),
+        asked_of: network.connection.lock().unwrap().clone(),
         code: None,
     };
     let landed = std::thread::spawn(move || load.land(|_, _| Ok(Loaded::Unchanged))).join();
@@ -3154,9 +3220,10 @@ fn a_newer_view_that_failed_says_so_over_the_drawn_one_until_one_lands(cx: &mut 
 
 #[gpui_kit::test]
 fn a_failed_load_of_the_drawn_code_says_nothing_over_it(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     const PROGRAM: &str = "current-notice-test";
-    crate::runtime::seat_for_test(PROGRAM, 320);
-    let (seat, _, native) = open(cx, PROGRAM, false);
+    crate::runtime::seat_for_test(&network, PROGRAM, 320);
+    let (seat, _, native) = open(&network, cx, PROGRAM, false);
     let mounted = mounted_of(&seat, &native);
     let blob = ::abi::BlobId::Sha256([7; 32]);
     {
@@ -3184,10 +3251,11 @@ fn a_failed_load_of_the_drawn_code_says_nothing_over_it(cx: &mut TestAppContext)
 
 #[gpui_kit::test]
 fn a_view_drawn_from_the_override_names_its_file_over_it(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
     const PROGRAM: &str = "override-notice-test";
     const FILE: &str = "/views/override_notice_test_view.wasm";
-    crate::runtime::seat_for_test(PROGRAM, 320);
-    let (seat, _, native) = open(cx, PROGRAM, false);
+    crate::runtime::seat_for_test(&network, PROGRAM, 320);
+    let (seat, _, native) = open(&network, cx, PROGRAM, false);
     let mounted = mounted_of(&seat, &native);
     {
         let mut locked = lock(&mounted);
@@ -3211,9 +3279,10 @@ fn a_view_drawn_from_the_override_names_its_file_over_it(cx: &mut TestAppContext
 fn a_crash_ticket_previews_its_message_and_leaves_the_preview_only_by_send_or_cancel(
     cx: &mut TestAppContext,
 ) {
+    let network = crate::runtime::Network::new();
     use super::report::Progress;
     const PROGRAM: &str = "crash-ticket-test";
-    let (seat, _, native) = open(cx, PROGRAM, false);
+    let (seat, _, native) = open(&network, cx, PROGRAM, false);
     let mounted = mounted_of(&seat, &native);
     mounted.lock().unwrap().show(
         0,

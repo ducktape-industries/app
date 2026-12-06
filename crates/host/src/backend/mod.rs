@@ -34,7 +34,8 @@ pub fn dirs() -> &'static crate::contract::Dirs {
     crate::contract::os().dirs()
 }
 pub use endpoints::{
-    RecentEndpoint, forget_endpoint, note_endpoint, note_signed_in, recent_endpoints,
+    RecentEndpoint, add_endpoints, endpoints_in, forget_endpoint, note_endpoint, note_signed_in,
+    recent_endpoints,
 };
 pub use noded_client::Client as RpcClient;
 pub use noded_client::wire::{Layer, Status as NodeStatus};

@@ -482,10 +482,6 @@ impl fmt::Display for Failure {
 
 pub(super) type Registry = Mutex<HashMap<(&'static str, u64), Arc<Mutex<Mounted>>>>;
 
-pub(super) fn registry() -> &'static Registry {
-    &in_hand().seats
-}
-
 pub(super) fn let_go(network: &Network, program: &'static str, instance: u64) {
     let mut registry = lock(&network.seats);
     let Some(seat) = registry.remove(&(program, instance)) else {

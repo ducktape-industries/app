@@ -46,8 +46,6 @@ pub enum What {
     Workspace(PathBuf),
     /// The network's key folder.
     Keys(PathBuf),
-    /// One of the app's folders for the network's profile.
-    Profile(PathBuf),
     /// The device key the OS keeps for the key folder of this name, in every store it may sit in.
     DeviceKey(String),
 }
@@ -65,12 +63,7 @@ pub struct Place {
 /// service manager, and a place deleted.
 pub trait Computer: Send + Sync {
     fn workspace(&self, chain: &Chain) -> rt::Fut<'static, Result<Option<Workspace>, String>>;
-    fn profile(&self) -> Option<String>;
-    fn places(
-        &self,
-        chain: &Chain,
-        profile: Option<&str>,
-    ) -> rt::Fut<'static, Result<Vec<Place>, String>>;
+    fn places(&self, chain: &Chain) -> rt::Fut<'static, Result<Vec<Place>, String>>;
     fn leave(&self, workspace: PathBuf) -> rt::Fut<'static, Result<(), String>>;
     fn stop_node(&self, workspace: PathBuf) -> rt::Fut<'static, Result<(), String>>;
     fn remove(&self, what: What) -> rt::Fut<'static, Result<Ended, String>>;
@@ -145,10 +138,9 @@ pub async fn plan(
     node: Option<&Node<'_>>,
     me: u64,
     chain: Chain,
-    profile: Option<String>,
 ) -> Result<Plan, String> {
     let workspace = computer.workspace(&chain).await?;
-    let places = computer.places(&chain, profile.as_deref()).await?;
+    let places = computer.places(&chain).await?;
     let on_chain = match (&workspace, node) {
         (None, _) => OnChain::Elsewhere,
         (Some(_), None) => {
@@ -203,10 +195,7 @@ pub fn deleted_in_order(plan: &Plan) -> Vec<What> {
         .node
         .iter()
         .map(|workspace| What::Workspace(workspace.path.clone()));
-    let profile_last = |place: &&Place| matches!(place.what, What::Profile(_));
-    let firsts = plan.places.iter().filter(|place| !profile_last(place));
-    let lasts = plan.places.iter().filter(profile_last);
-    let places = firsts.chain(lasts).map(|place| place.what.clone());
+    let places = plan.places.iter().map(|place| place.what.clone());
     workspace.chain(places).collect()
 }
 

@@ -48,6 +48,22 @@ pub fn recent_endpoints() -> Vec<RecentEndpoint> {
     endpoints_of(&read_prefs().unwrap_or_default())
 }
 
+/// The node URLs another prefs file names, most recent first.
+pub fn endpoints_in(prefs: &serde_json::Value) -> Vec<RecentEndpoint> {
+    endpoints_of(prefs)
+}
+
+/// `more` after the URLs this device already knows, each URL once.
+pub fn add_endpoints(more: Vec<RecentEndpoint>) {
+    edit_endpoints(|recent| {
+        for entry in more {
+            if !recent.iter().any(|known| known.url == entry.url) {
+                recent.push(entry);
+            }
+        }
+    });
+}
+
 fn endpoints_of(prefs: &serde_json::Value) -> Vec<RecentEndpoint> {
     prefs["endpoints"]
         .as_array()

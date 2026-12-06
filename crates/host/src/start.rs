@@ -53,7 +53,7 @@ fn started(
     // the device's own rows, whichever network comes
     center.lock().open_device();
     crate::perf::mark("boot");
-    let shared = Shared::new(crate::runtime::in_hand().clone(), center, changes, cx);
+    let shared = Shared::new(crate::runtime::Network::new(), center, changes, cx);
     if shared.prefs.read(cx).get().debug {
         crate::perf::switch(true);
     }
@@ -129,15 +129,13 @@ mod tests {
 
     fn opened(opened: Opened, _activation: Option<String>) {
         OPENED.lock().unwrap().push(match opened {
-            Opened::Link(_) => "link",
-            Opened::Row { .. } => "row",
+            Opened::Link { .. } => "link",
             Opened::Updates => "updates",
         });
     }
 
     /// What `start` installs and spawns: a banner click opens through the
-    /// boot's opener (a row of a chain not in hand as that chain's, for the
-    /// shell to switch to it first), the lifecycle reaches the seats
+    /// boot's opener, the lifecycle reaches the seats
     /// (`Backgrounded`), and
     /// the signals the host does not consume go on to the shell, in order.
     /// (On wakes of the test's own: the process's consent and roster wakes
@@ -162,16 +160,13 @@ mod tests {
         };
         inbound.send(Signal::Back);
         inbound.send(Signal::BannerClick(Click::Updates, None));
-        let row = Click::Row {
-            chain: "never-in-hand#01".into(),
-            row: 1,
-        };
-        inbound.send(Signal::BannerClick(row, None));
+        let link = Click::Link("duck://chat".into());
+        inbound.send(Signal::BannerClick(link, None));
         inbound.send(Signal::Lifecycle(gpui_kit::AppLifecyclePhase::Background));
         inbound.send(Signal::Edit(crate::contract::EditAction::Copy));
         inbound.send(Signal::MemoryWarning);
         cx.run_until_parked();
-        assert_eq!(*OPENED.lock().unwrap(), vec!["updates", "row"]);
+        assert_eq!(*OPENED.lock().unwrap(), vec!["updates", "link"]);
         assert_eq!(backgrounded(cx), Some(true));
         assert!(matches!(host.signals.try_recv(), Ok(Signal::Back)));
         assert!(matches!(host.signals.try_recv(), Ok(Signal::MemoryWarning)));

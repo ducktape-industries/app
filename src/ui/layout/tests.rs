@@ -2,12 +2,12 @@
 //! placement, clamping, rescaling, cycling.
 
 use super::*;
-use crate::runtime::in_hand;
 
 const DESK: (f32, f32) = (1400., 860.);
 
 #[test]
 fn rail_selection_focuses_existing_or_replaces_only_focused() {
+    let network = crate::runtime::Network::new();
     let mut layout = Layout::default();
     assert!(layout.select("chat"));
     let chat = layout.panes[0].instance;
@@ -16,7 +16,7 @@ fn rail_selection_focuses_existing_or_replaces_only_focused() {
     assert_eq!(layout.focused, 0);
     assert_eq!(layout.panes[0].instance, chat);
     assert!(!layout.select("chat"));
-    layout.place(DESK, in_hand());
+    layout.place(DESK, &network);
     let frame = layout.panes[0].frame;
     assert!(layout.select("calendar"));
     assert_eq!(layout.panes.len(), 2);
@@ -112,15 +112,16 @@ fn popout_and_popin_transfer_instance_and_add_a_window() {
 
 #[test]
 fn the_first_window_opens_centred_and_later_ones_cascade_inside_it() {
+    let network = crate::runtime::Network::new();
     let mut layout = Layout::default();
     layout.split("chat");
-    layout.place(DESK, in_hand());
+    layout.place(DESK, &network);
     let first = layout.panes[0].frame.unwrap();
     assert_eq!(first.x * 2. + first.w, DESK.0);
     assert_eq!(first.y * 2. + first.h, DESK.1);
     assert!(first.w < DESK.0 && first.h < DESK.1);
     layout.split("files");
-    layout.place(DESK, in_hand());
+    layout.place(DESK, &network);
     let second = layout.panes[1].frame.unwrap();
     assert_eq!((second.x, second.y), (first.x + CASCADE, first.y + CASCADE));
     assert!(second.x + second.w <= DESK.0 && second.y + second.h <= DESK.1);
@@ -128,16 +129,17 @@ fn the_first_window_opens_centred_and_later_ones_cascade_inside_it() {
 
 #[test]
 fn frames_stay_grabbable_and_reject_invalid_input() {
+    let network = crate::runtime::Network::new();
     let mut layout = Layout::default();
     layout.split("chat");
-    layout.place(DESK, in_hand());
+    layout.place(DESK, &network);
     let far = Frame {
         x: 5000.,
         y: -300.,
         w: 10.,
         h: 10.,
     };
-    assert!(layout.set_frame(0, far, DESK, in_hand()));
+    assert!(layout.set_frame(0, far, DESK, &network));
     let kept = layout.panes[0].frame.unwrap();
     assert_eq!((kept.w, kept.h), (MIN_WIDTH, MIN_HEIGHT));
     assert!(kept.x <= DESK.0 - KEEP && kept.y >= 0.);
@@ -146,23 +148,24 @@ fn frames_stay_grabbable_and_reject_invalid_input() {
         y: -300.,
         ..kept
     };
-    assert!(layout.set_frame(0, left, DESK, in_hand()));
+    assert!(layout.set_frame(0, left, DESK, &network));
     let kept = layout.panes[0].frame.unwrap();
     assert_eq!((kept.x, kept.y), (0., 0.));
     let nan = Frame {
         x: f32::NAN,
         ..kept
     };
-    assert!(!layout.set_frame(0, nan, DESK, in_hand()));
-    assert!(!layout.set_frame(3, kept, DESK, in_hand()));
+    assert!(!layout.set_frame(0, nan, DESK, &network));
+    assert!(!layout.set_frame(3, kept, DESK, &network));
     assert_eq!(layout.panes[0].frame, Some(kept));
-    layout.place((600., 400.), in_hand());
+    layout.place((600., 400.), &network);
     let shrunk = layout.panes[0].frame.unwrap();
     assert!(shrunk.x <= 600. - KEEP);
 }
 
 #[test]
 fn a_window_is_never_narrower_than_its_view() {
+    let network = crate::runtime::Network::new();
     let narrow = Frame {
         x: 100.,
         y: 100.,
@@ -171,36 +174,37 @@ fn a_window_is_never_narrower_than_its_view() {
     };
     assert_eq!(narrow.clamped(DESK, 682.).w, 682.);
     assert_eq!(narrow.clamped((600., 400.), 682.).w, 600., "the desk");
-    crate::runtime::seat_for_test("layout-wide-view", 680);
+    crate::runtime::seat_for_test(&network, "layout-wide-view", 680);
     let mut layout = Layout::default();
     layout.split("layout-wide-view");
-    layout.place(DESK, in_hand());
-    assert_eq!(layout.panes[0].min_width(in_hand()), 682.);
-    assert!(layout.set_frame(0, narrow, DESK, in_hand()));
+    layout.place(DESK, &network);
+    assert_eq!(layout.panes[0].min_width(&network), 682.);
+    assert!(layout.set_frame(0, narrow, DESK, &network));
     assert_eq!(layout.panes[0].frame.unwrap().w, 682.);
-    crate::runtime::seat_for_test("layout-narrow-view", 280);
+    crate::runtime::seat_for_test(&network, "layout-narrow-view", 280);
     assert_eq!(
-        Pane::new("layout-narrow-view").min_width(in_hand()),
+        Pane::new("layout-narrow-view").min_width(&network),
         MIN_WIDTH
     );
 }
 
 #[test]
 fn a_window_opens_at_the_width_its_view_asks() {
+    let network = crate::runtime::Network::new();
     let opened = |program: &'static str, desk: (f32, f32)| {
         let mut layout = Layout::default();
         layout.split(program);
-        layout.place(desk, in_hand());
+        layout.place(desk, &network);
         layout
     };
-    crate::runtime::seat_for_test("layout-asks-wide", 560);
-    crate::runtime::width_for_test("layout-asks-wide", 1200);
+    crate::runtime::seat_for_test(&network, "layout-asks-wide", 560);
+    crate::runtime::width_for_test(&network, "layout-asks-wide", 1200);
     let mut layout = opened("layout-asks-wide", DESK);
     let first = layout.panes[0].frame.unwrap();
     assert_eq!(first.w, 1202., "the width and its border, past the share");
     assert_eq!(first.x * 2. + first.w, DESK.0, "centred");
     layout.split("layout-asks-wide");
-    layout.place(DESK, in_hand());
+    layout.place(DESK, &network);
     let second = layout.panes[1].frame.unwrap();
     assert_eq!(
         (second.x, second.y, second.w),
@@ -210,13 +214,13 @@ fn a_window_opens_at_the_width_its_view_asks() {
     let narrow = (1000., 700.);
     let frame = opened("layout-asks-wide", narrow).panes[0].frame.unwrap();
     assert_eq!((frame.x, frame.w), (0., narrow.0), "the desk");
-    crate::runtime::seat_for_test("layout-asks-under-its-min", 900);
-    crate::runtime::width_for_test("layout-asks-under-its-min", 600);
+    crate::runtime::seat_for_test(&network, "layout-asks-under-its-min", 900);
+    crate::runtime::width_for_test(&network, "layout-asks-under-its-min", 600);
     let frame = opened("layout-asks-under-its-min", DESK).panes[0]
         .frame
         .unwrap();
     assert_eq!(frame.w, 902., "the view's minimum and its border");
-    crate::runtime::seat_for_test("layout-asks-nothing", 560);
+    crate::runtime::seat_for_test(&network, "layout-asks-nothing", 560);
     let frame = opened("layout-asks-nothing", DESK).panes[0].frame.unwrap();
     assert_eq!(
         frame.w,
@@ -227,6 +231,7 @@ fn a_window_opens_at_the_width_its_view_asks() {
 
 #[test]
 fn a_late_width_widens_only_a_window_the_person_left_alone() {
+    let network = crate::runtime::Network::new();
     let programs = [
         "layout-late-alone",
         "layout-late-sized",
@@ -237,26 +242,26 @@ fn a_late_width_widens_only_a_window_the_person_left_alone() {
         layout.split(program);
     }
     layout.measure(DESK);
-    layout.settle(in_hand());
+    layout.settle(&network);
     let left = layout.panes[0].frame.unwrap();
     assert_eq!(
         (left.w, left.x * 2. + left.w),
         ((DESK.0 * NEW_WINDOW_DESK_SHARE.0).round(), DESK.0),
         "no view yet: the share, centred"
     );
-    assert!(layout.set_frame(0, left, DESK, in_hand()));
+    assert!(layout.set_frame(0, left, DESK, &network));
     assert!(!layout.panes[0].by_hand, "a press that moves nothing");
     let by_hand = Frame {
         w: 700.,
         ..layout.panes[1].frame.unwrap()
     };
-    assert!(layout.set_frame(1, by_hand, DESK, in_hand()));
+    assert!(layout.set_frame(1, by_hand, DESK, &network));
     layout.panes[2].frame.as_mut().unwrap().x = 500.;
     for program in programs {
-        crate::runtime::seat_for_test(program, 560);
-        crate::runtime::width_for_test(program, 1200);
+        crate::runtime::seat_for_test(&network, program, 560);
+        crate::runtime::width_for_test(&network, program, 1200);
     }
-    layout.settle(in_hand());
+    layout.settle(&network);
     let widened = layout.panes[0].frame.unwrap();
     assert_eq!(
         (widened.w, widened.y),
@@ -373,6 +378,7 @@ fn closing_a_window_leaves_the_others_where_they_are() {
 
 #[test]
 fn a_resized_desk_scales_every_window_with_it() {
+    let network = crate::runtime::Network::new();
     let mut layout = tiled(&[
         ("chat", part(12., 12., 688., 836.)),
         (EMPTY, part(700., 12., 688., 836.)),
@@ -385,11 +391,11 @@ fn a_resized_desk_scales_every_window_with_it() {
         h: 400.,
     };
     layout.split("files");
-    layout.place(DESK, in_hand());
-    layout.set_frame(2, small, DESK, in_hand());
+    layout.place(DESK, &network);
+    layout.set_frame(2, small, DESK, &network);
     let big = (DESK.0 * 1.6, DESK.1 * 1.5);
     layout.measure(big);
-    layout.settle(in_hand());
+    layout.settle(&network);
     let (left, right) = (
         layout.panes[0].frame.unwrap(),
         layout.panes[1].frame.unwrap(),
@@ -404,7 +410,7 @@ fn a_resized_desk_scales_every_window_with_it() {
     };
     assert!(share(floating.x, small.x, big.0).abs() < 1e-4);
     layout.measure(DESK);
-    layout.settle(in_hand());
+    layout.settle(&network);
     let back = layout.panes[2].frame.unwrap();
     for (a, b) in [
         (back.x, small.x),
@@ -487,20 +493,22 @@ fn cycling_visits_every_window_and_back_returns() {
 }
 
 fn held_pair() -> Layout {
+    let network = crate::runtime::Network::new();
     let mut layout = Layout::default();
     layout.split("chat");
     layout.split("files");
-    layout.place(DESK, in_hand());
+    layout.place(DESK, &network);
     layout
 }
 
 #[test]
 fn the_keyboard_holds_a_window_once_it_has_a_frame() {
+    let network = crate::runtime::Network::new();
     let mut layout = Layout::default();
     layout.split("chat");
     layout.hold(0);
     assert_eq!(layout.held, None, "no frame yet: nothing to move");
-    layout.place(DESK, in_hand());
+    layout.place(DESK, &network);
     layout.hold(5);
     assert_eq!(layout.held, None, "no such window");
     layout.hold(0);
@@ -514,6 +522,7 @@ fn the_keyboard_holds_a_window_once_it_has_a_frame() {
 
 #[test]
 fn letting_go_keeps_the_window_or_puts_it_back_as_it_was() {
+    let network = crate::runtime::Network::new();
     let mut layout = held_pair();
     let before = layout.panes[1].frame.unwrap();
     layout.hold(1);
@@ -521,19 +530,20 @@ fn letting_go_keeps_the_window_or_puts_it_back_as_it_was() {
         x: before.x + 40.,
         ..before
     };
-    layout.set_frame(1, moved, DESK, in_hand());
-    layout.release(true, DESK, in_hand());
+    layout.set_frame(1, moved, DESK, &network);
+    layout.release(true, DESK, &network);
     assert_eq!(layout.held, None);
     assert_eq!(layout.panes[1].frame, Some(moved), "kept");
 
     layout.hold(1);
-    layout.set_frame(1, Frame { w: 500., ..moved }, DESK, in_hand());
-    layout.release(false, DESK, in_hand());
+    layout.set_frame(1, Frame { w: 500., ..moved }, DESK, &network);
+    layout.release(false, DESK, &network);
     assert_eq!(layout.panes[1].frame, Some(moved), "put back");
 }
 
 #[test]
 fn a_hold_leaves_fill_and_escape_puts_it_back() {
+    let network = crate::runtime::Network::new();
     let mut layout = held_pair();
     layout.toggle_fill();
     let frame = layout.panes[1].frame;
@@ -547,32 +557,34 @@ fn a_hold_leaves_fill_and_escape_puts_it_back() {
             ..now
         },
         DESK,
-        in_hand(),
+        &network,
     );
-    layout.release(false, DESK, in_hand());
+    layout.release(false, DESK, &network);
     assert_eq!((layout.panes[1].frame, layout.filled), (frame, true));
     layout.hold(1);
-    layout.release(true, DESK, in_hand());
+    layout.release(true, DESK, &network);
     assert!(!layout.filled, "kept: fill stays off");
 }
 
 #[test]
 fn a_hold_ends_when_another_window_comes_to_the_front() {
+    let network = crate::runtime::Network::new();
     let mut layout = held_pair();
     layout.hold(1);
-    layout.settle(in_hand());
+    layout.settle(&network);
     assert!(layout.held.is_some());
     layout.focus(0);
-    layout.settle(in_hand());
+    layout.settle(&network);
     assert_eq!(layout.held, None);
 }
 
 #[test]
 fn a_snapped_window_takes_its_half_of_the_desk_and_leaves_fill() {
+    let network = crate::runtime::Network::new();
     let mut layout = Layout::default();
     layout.split("chat");
     layout.measure(DESK);
-    layout.place(DESK, in_hand());
+    layout.place(DESK, &network);
     layout.toggle_fill();
     let (w, h) = (DESK.0 - 2. * INSET, DESK.1 - 2. * INSET);
     for (side, want) in [
@@ -581,7 +593,7 @@ fn a_snapped_window_takes_its_half_of_the_desk_and_leaves_fill() {
         (Side::Top, part(INSET, INSET, w, h / 2.)),
         (Side::Bottom, part(INSET, INSET + h / 2., w, h / 2.)),
     ] {
-        layout.snap(side, in_hand());
+        layout.snap(side, &network);
         assert_eq!(layout.panes[0].frame, want, "{side:?}");
         assert!(!layout.filled, "{side:?}");
         assert!(layout.panes[0].by_hand, "{side:?}");
@@ -590,13 +602,14 @@ fn a_snapped_window_takes_its_half_of_the_desk_and_leaves_fill() {
 
 #[test]
 fn a_half_narrower_than_the_window_allows_stays_on_the_desk() {
+    let network = crate::runtime::Network::new();
     let narrow = (500., 400.);
     let mut layout = Layout::default();
     layout.split("chat");
     layout.measure(narrow);
-    layout.place(narrow, in_hand());
+    layout.place(narrow, &network);
     for side in [Side::Left, Side::Right] {
-        layout.snap(side, in_hand());
+        layout.snap(side, &network);
         let frame = layout.panes[0].frame.unwrap();
         assert_eq!(frame.w, MIN_WIDTH, "{side:?}");
         assert!(

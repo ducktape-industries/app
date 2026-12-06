@@ -275,23 +275,21 @@ impl WindowRoot {
 
     fn another_window(&self, window: &gpui_kit::Window, cx: &mut Context<Self>) {
         let desk = self.desk.read(cx).get();
-        let focused = desk
+        let program = desk
             .panes
             .get(desk.focused)
             .filter(|pane| pane.program != layout::EMPTY)
-            .map(|pane| (pane.program, pane.instance));
-        let program = focused.map(|(program, _)| program);
-        let at = super::windows::cascade(
-            window.bounds(),
-            window.display(cx).map(|display| display.bounds()),
-            super::windows::popout_extent(program, focused.map(|(_, instance)| instance)),
-        );
+            .map(|pane| pane.program);
+        let bounds = window.bounds();
+        let display = window.display(cx).map(|display| display.bounds());
         let (windows, key) = (self.app.windows.clone(), self.key);
         cx.defer(move |cx| {
             windows.update(cx, |windows, cx| {
                 let Some(net) = windows.net_of(key) else {
                     return;
                 };
+                let extent = super::windows::popout_extent(&net.network, program);
+                let at = super::windows::cascade(bounds, display, extent);
                 match program {
                     Some(program) => windows.open_another(program, &net, Some(at), cx),
                     None => windows.show_spotlight(&net, cx),

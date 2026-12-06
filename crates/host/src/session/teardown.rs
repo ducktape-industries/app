@@ -216,7 +216,6 @@ impl Teardown {
             return;
         };
         self.asked = Some(chain.clone());
-        let profile = computer.profile();
         self.edit(
             |state| {
                 *state = TeardownState {
@@ -230,14 +229,7 @@ impl Teardown {
         let job = async move {
             let seat = me.and_then(|_| Seat::new(client, network).ok());
             let node = seat.as_ref().map(Seat::node);
-            teardown::plan(
-                computer,
-                node.as_ref(),
-                me.unwrap_or_default(),
-                chain,
-                profile,
-            )
-            .await
+            teardown::plan(computer, node.as_ref(), me.unwrap_or_default(), chain).await
         };
         self.call = Some(spawn_on_runtime(cx, job, |this, plan, cx| {
             this.call = None;

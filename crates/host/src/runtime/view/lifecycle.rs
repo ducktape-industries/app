@@ -877,12 +877,17 @@ impl View {
     /// The view instantiated and mounted; `shown` names it in errors: a
     /// test's, on the wasmtime runner, which answers at once.
     #[cfg(test)]
-    pub fn from_bytes(program: &'static str, bytes: &[u8], shown: &str) -> Result<Self, String> {
+    pub fn from_bytes(
+        network: &Network,
+        program: &'static str,
+        bytes: &[u8],
+        shown: &str,
+    ) -> Result<Self, String> {
         let runner = crate::contract::runner();
         // held until the instance holds the code itself
         let (code, _held) = Self::prepare(&**runner, Code::of(bytes), shown)
             .map_err(|failure| failure.to_string())?;
-        let mut view = Self::instantiate(program, runner, code, shown)?;
+        let mut view = Self::instantiate(network, program, runner, code, shown)?;
         let listing = manifest_of(bytes);
         view.name = listing.name;
         view.icon = listing.icon;
@@ -951,12 +956,13 @@ impl View {
     /// on the wasmtime runner.
     #[cfg(any(test, feature = "test-support"))]
     pub fn instantiate(
+        network: &Network,
         program: &'static str,
         runner: &Arc<dyn ViewRunner>,
         code: [u8; 32],
         shown: &str,
     ) -> Result<Self, String> {
-        let connection = connection().lock().expect("views rpc").clone();
+        let connection = lock(&network.connection).clone();
         now(Self::seated(
             program, 0, runner, code, shown, connection, None,
         ))

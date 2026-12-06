@@ -57,7 +57,7 @@ async fn storage_dispatch_carries_the_cursor_and_every_observation_field() {
         "POST /v1/storage HTTP/1.1",
         vec![("200 OK", abi::encode(&native))],
     );
-    let network = crate::runtime::roster::Network::new(false);
+    let network = crate::runtime::roster::Network::new();
     let mut view = view();
     view.connection = network.take(&node.client, &node.network, "storage-test");
     let ask = methods::storage::StorageAsk {
@@ -110,7 +110,7 @@ async fn storage_unavailability_and_bad_replies_remain_errors() {
     let node = node::Node {
         client: RpcClient::new("http://127.0.0.1:1"),
         network: "no-request".into(),
-        on: Default::default(),
+        on: crate::runtime::roster::On::none(),
     };
     assert_eq!(
         node::storage(node, vec![255]).await.unwrap_err().code,

@@ -85,7 +85,7 @@ mod tests {
 
     #[test]
     fn prepared_buffers_use_the_program_name_without_becoming_clean_code() {
-        let network = Network::new(false);
+        let network = Network::new();
         let seat = Mounted::seat();
         let mut view = crate::runtime::kernel::tests::view();
         let hash = [83; 32];
@@ -114,7 +114,7 @@ mod tests {
 
     #[test]
     fn every_networks_views_are_owners() {
-        let network = Network::new(false);
+        let network = Network::new();
         let seat = Mounted::seat();
         lock(&seat).slot = Slot::Ready(Box::new(crate::runtime::kernel::tests::view()));
         lock(&network.seats).insert(("owners-tests-view", 7), seat);

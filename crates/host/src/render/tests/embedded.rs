@@ -43,12 +43,13 @@ fn told(
 fn a_seated_frame_is_told_its_body_and_told_when_no_draw_reaches_it(
     cx: &mut gpui_kit::TestAppContext,
 ) {
+    let network = crate::runtime::Network::new();
     cx.update(gpui_kit::init);
     let framed = framing(div().w_full().max_h(px(120.)));
     let empty = container("root", []);
     let window = cx.open_window(size(px(300.), px(400.)), |_, _| ViewTree::new(framed));
     let tree = window.root(cx).unwrap();
-    let seat = cx.new(|cx| crate::runtime::Seat::new("frames-render", 1 << 41, cx));
+    let seat = cx.new(|cx| crate::runtime::Seat::on(network.clone(), "frames-render", 1 << 41, cx));
     let (placed, _told) = told(&tree, cx);
     tree.update(cx, |tree, cx| {
         tree.set_frames(HashMap::from([(path(), Framed::Seated(seat))]), cx)
@@ -163,13 +164,14 @@ fn compose(state: &Entity<TextareaState>, native: &mut VisualTestContext, jamo: 
 }
 
 fn framed_composer(
+    network: &std::sync::Arc<crate::runtime::Network>,
     cx: &mut gpui_kit::TestAppContext,
     around: wire::Node,
     name: &'static str,
     seat: impl FnOnce(&mut gpui_kit::TestAppContext) -> Entity<Seat>,
 ) -> (Entity<ViewTree>, Entity<ViewTree>, VisualTestContext) {
     let doc = area("doc", None, "", div().w_full().h(px(80.)).style().clone());
-    crate::runtime::seat_drawing_for_test(name, 0, doc);
+    crate::runtime::seat_drawing_for_test(network, name, 0, doc);
     let window = cx.open_window(size(px(300.), px(400.)), |_, _| ViewTree::new(around));
     let tree = window.root(cx).unwrap();
     let seat = seat(cx);
@@ -196,11 +198,13 @@ fn framed_composer(
 fn a_framed_composer_types_english_and_korean_and_the_grid_around_it_hears_none_of_it(
     cx: &mut gpui_kit::TestAppContext,
 ) {
+    let network = crate::runtime::Network::new();
     bound(cx);
     let around = grid(framing(div().w_full().h(px(120.))));
-    let (tree, inner, mut native) = framed_composer(cx, around, "frames-keys-typed", |cx| {
-        cx.new(|cx| Seat::new("frames-keys-typed", 1 << 45, cx))
-    });
+    let (tree, inner, mut native) =
+        framed_composer(&network, cx, around, "frames-keys-typed", |cx| {
+            cx.new(|cx| Seat::on(network.clone(), "frames-keys-typed", 1 << 45, cx))
+        });
     let (events, _subscription) = emitted(&tree, &mut native);
     let state = composer(&inner, vec![named_id("doc")], &mut native);
     key(&mut native, "e");
@@ -278,11 +282,12 @@ fn a_field_inside_a_node_that_consumes_keys_types_them(cx: &mut gpui_kit::TestAp
 fn the_grid_around_a_frame_hears_its_keys_outside_the_frame_and_the_ones_nothing_in_it_takes(
     cx: &mut gpui_kit::TestAppContext,
 ) {
+    let network = crate::runtime::Network::new();
     bound(cx);
     let around = grid(framing(div().w_full().h(px(120.))));
     let window = cx.open_window(size(px(300.), px(400.)), |_, _| ViewTree::new(around));
     let tree = window.root(cx).unwrap();
-    let seat = cx.new(|cx| Seat::new("frames-keys-around", 1 << 43, cx));
+    let seat = cx.new(|cx| Seat::on(network.clone(), "frames-keys-around", 1 << 43, cx));
     tree.update(cx, |tree, cx| {
         tree.set_frames(HashMap::from([(path(), Framed::Seated(seat))]), cx)
     });
@@ -320,6 +325,7 @@ fn the_grid_around_a_frame_hears_its_keys_outside_the_frame_and_the_ones_nothing
 fn a_key_held_as_the_keys_move_into_a_frame_comes_up_to_the_view_around_it(
     cx: &mut gpui_kit::TestAppContext,
 ) {
+    let network = crate::runtime::Network::new();
     cx.update(gpui_kit::init);
     let mut framed = framing(div().w_full().h(px(120.)));
     if let wire::Node::Container(view_wire::ContainerNode { interactivity, .. }) = &mut framed {
@@ -329,7 +335,7 @@ fn a_key_held_as_the_keys_move_into_a_frame_comes_up_to_the_view_around_it(
     }
     let window = cx.open_window(size(px(300.), px(400.)), |_, _| ViewTree::new(framed));
     let tree = window.root(cx).unwrap();
-    let seat = cx.new(|cx| Seat::new("frames-render-held", 1 << 46, cx));
+    let seat = cx.new(|cx| Seat::on(network.clone(), "frames-render-held", 1 << 46, cx));
     tree.update(cx, |tree, cx| {
         tree.set_frames(HashMap::from([(path(), Framed::Seated(seat))]), cx)
     });
@@ -363,6 +369,7 @@ fn a_key_held_as_the_keys_move_into_a_frame_comes_up_to_the_view_around_it(
 fn a_card_frame_is_never_placed_and_a_press_in_a_seated_frame_takes_the_keys(
     cx: &mut gpui_kit::TestAppContext,
 ) {
+    let network = crate::runtime::Network::new();
     cx.update(gpui_kit::init);
     let framed = framing(div().w_full().h(px(120.)));
     let window = cx.open_window(size(px(300.), px(400.)), |_, _| ViewTree::new(framed));
@@ -376,7 +383,8 @@ fn a_card_frame_is_never_placed_and_a_press_in_a_seated_frame_takes_the_keys(
         .unwrap();
     cx.run_until_parked();
     assert!(placed.borrow().is_empty(), "a card holds no seat to place");
-    let seat = cx.new(|cx| crate::runtime::Seat::new("frames-render-keys", 1 << 42, cx));
+    let seat =
+        cx.new(|cx| crate::runtime::Seat::on(network.clone(), "frames-render-keys", 1 << 42, cx));
     tree.update(cx, |tree, cx| {
         tree.set_frames(HashMap::from([(path(), Framed::Seated(seat))]), cx)
     });
@@ -402,12 +410,14 @@ fn a_card_frame_is_never_placed_and_a_press_in_a_seated_frame_takes_the_keys(
 fn a_frame_narrower_than_its_views_window_minimum_places_its_seat_at_the_frames_width(
     cx: &mut gpui_kit::TestAppContext,
 ) {
+    let network = crate::runtime::Network::new();
     cx.update(gpui_kit::init);
-    crate::runtime::seat_for_test("frames-render-wide", 560);
+    crate::runtime::seat_for_test(&network, "frames-render-wide", 560);
     let framed = framing(div().w_full().max_h(px(120.)));
     let window = cx.open_window(size(px(300.), px(400.)), |_, _| ViewTree::new(framed));
     let tree = window.root(cx).unwrap();
-    let seat = cx.new(|cx| crate::runtime::Seat::new("frames-render-wide", 1 << 44, cx));
+    let seat =
+        cx.new(|cx| crate::runtime::Seat::on(network.clone(), "frames-render-wide", 1 << 44, cx));
     cx.update_window(window.into(), |_, window, cx| {
         let handle = window.window_handle();
         seat.update(cx, |seat, cx| {
@@ -508,17 +518,18 @@ fn page_with_frame(top: f32, below: f32) -> wire::Node {
 }
 
 fn framed_place(
+    network: &std::sync::Arc<crate::runtime::Network>,
     cx: &mut gpui_kit::TestAppContext,
     name: &'static str,
     top: f32,
     below: f32,
 ) -> (Entity<ViewTree>, Entity<ViewTree>, VisualTestContext) {
     cx.update(gpui_kit::init);
-    crate::runtime::seat_drawing_for_test(name, 0, chat_place(160.));
+    crate::runtime::seat_drawing_for_test(network, name, 0, chat_place(160.));
     let around = page_with_frame(top, below);
     let window = cx.open_window(size(px(300.), px(500.)), |_, _| ViewTree::new(around));
     let tree = window.root(cx).unwrap();
-    let seat = cx.new(|cx| Seat::new(name, 1 << 46, cx));
+    let seat = cx.new(|cx| Seat::on(network.clone(), name, 1 << 46, cx));
     cx.update_window(window.into(), |_, window, cx| {
         let handle = window.window_handle();
         seat.update(cx, |seat, cx| {
@@ -581,7 +592,8 @@ fn wheel(native: &mut VisualTestContext, at: gpui_kit::Point<gpui_kit::Pixels>, 
 
 #[gpui_kit::test]
 fn the_wheel_over_a_framed_list_scrolls_the_list(cx: &mut gpui_kit::TestAppContext) {
-    let (_tree, inner, mut native) = framed_place(cx, "frames-wheel", 100., 0.);
+    let network = crate::runtime::Network::new();
+    let (_tree, inner, mut native) = framed_place(&network, cx, "frames-wheel", 100., 0.);
     let before = place_top(&inner, &mut native);
     let list = point(px(150.), px(150.));
     wheel(&mut native, list, 120.);
@@ -596,7 +608,8 @@ fn the_wheel_over_a_framed_list_scrolls_the_list(cx: &mut gpui_kit::TestAppConte
 fn the_wheel_over_a_framed_list_in_a_scrolling_page_scrolls_the_list_and_not_the_page(
     cx: &mut gpui_kit::TestAppContext,
 ) {
-    let (tree, inner, mut native) = framed_place(cx, "frames-wheel-page", 100., 1000.);
+    let network = crate::runtime::Network::new();
+    let (tree, inner, mut native) = framed_place(&network, cx, "frames-wheel-page", 100., 1000.);
     let before = place_top(&inner, &mut native);
     wheel(&mut native, point(px(150.), px(150.)), 120.);
     let after = place_top(&inner, &mut native);
@@ -612,6 +625,7 @@ fn the_wheel_over_a_framed_list_in_a_scrolling_page_scrolls_the_list_and_not_the
 
 #[gpui_kit::test]
 fn typing_in_a_framed_field_redraws_the_field_and_neither_tree(cx: &mut gpui_kit::TestAppContext) {
+    let network = crate::runtime::Network::new();
     cx.update(gpui_kit::init);
     let doc = area("doc", None, "", div().w_full().h(px(80.)).style().clone());
     let drawn = wire::Frame {
@@ -622,14 +636,14 @@ fn typing_in_a_framed_field_redraws_the_field_and_neither_tree(cx: &mut gpui_kit
         unchanged: true,
         ..Default::default()
     };
-    crate::runtime::seat_ticking_for_test("frames-floating", 0, &[drawn, unchanged]);
+    crate::runtime::seat_ticking_for_test(&network, "frames-floating", 0, &[drawn, unchanged]);
     let window = cx.open_window(size(px(300.), px(400.)), |_, cx| {
         let around = framing(div().w_full().h(px(120.)));
         super::floating::Pane(cx.new(|_| ViewTree::new(around)))
     });
     let pane = window.root(cx).unwrap();
     let tree = pane.read_with(cx, |pane, _| pane.0.clone());
-    let seat = cx.new(|cx| Seat::new("frames-floating", 1 << 47, cx));
+    let seat = cx.new(|cx| Seat::on(network.clone(), "frames-floating", 1 << 47, cx));
     cx.update_window(window.into(), |_, window, cx| {
         let handle = window.window_handle();
         seat.update(cx, |seat, cx| {

@@ -56,7 +56,7 @@ fn a_views_first_tick_carries_the_body_its_pane_lays_it_out_in(cx: &mut TestAppC
         interactivity: Default::default(),
         children: Vec::new(),
     });
-    crate::runtime::seat_drawing_for_test(PROGRAM, 900, card);
+    crate::runtime::seat_drawing_for_test(&app.net.network, PROGRAM, 900, card);
     native.run_until_parked();
     assert_eq!(counted(PROGRAM, "ticks"), Some(1), "the first tick ran");
     let after = native.update(|_, cx| view.read(cx).layout(cx)).panes[0]
@@ -72,7 +72,7 @@ fn a_views_first_tick_carries_the_body_its_pane_lays_it_out_in(cx: &mut TestAppC
         (before.w - 2. * BORDER).max(900.),
         before.h - 2. * BORDER - TITLE,
     );
-    let ticks = crate::runtime::ticks_for_test(PROGRAM);
+    let ticks = crate::runtime::ticks_for_test(&app.net.network, PROGRAM);
     let viewport = ticks[0].iter().find_map(|event| match event {
         wire::Event::Viewport { width, height, .. } => Some((*width, *height)),
         _ => None,

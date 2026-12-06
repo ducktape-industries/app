@@ -1,6 +1,6 @@
 //! Desktop notices. VIEWS ASK, THE HOST DECIDES: a view hands the host a
 //! notice (`notify.post`) and the host records
-//! it in its notification centre (per network, on this device) and decides
+//! it in its notification centre (its chain's log, on this device) and decides
 //! whether a banner reaches the screen:
 //!
 //! - the person's word on the view: none yet → logged, its newest few
@@ -49,7 +49,7 @@
 //! switch decides the banner (the shell's `post_host`), and a click on it
 //! opens Settings › Updates. Each gets a row in the centre
 //! ([`center::Center::post_host`]), the program [`HOST`]'s: a row of the
-//! device's own, not the chain's, so it shows whichever network is open
+//! device's own, not a chain's, so it shows beside every network's rows
 //! and before any is. "ready" and "installed" stand under tags of their
 //! own: under one, a newer notice takes the row's place (a newer release's
 //! "ready"); "installed", and a "ready" withdrawn (the release dropped or
@@ -75,7 +75,6 @@ mod settings;
 mod tests;
 
 pub use center::{CenterHandle, Entry, HOST, Notice, NoticeAnswer, NoticeKind, center, wall};
-pub(crate) use center::{Log, log_path as log_file};
 pub use settings::{
     Permission, Settings, carry_permissions, not_now, save_banners, save_in_front, set_permission,
 };
@@ -147,14 +146,10 @@ pub(super) fn answer(
     true
 }
 
-/// Whether `view`'s notices are too late for `center` (held locked, so a
-/// chain taken up in hand meanwhile waits for the answer): a view from
-/// before the app's last (re)connect or of a followed set that left, or,
-/// the person's, one of another chain than the centre holds (the chain
-/// just left, between the centre taking the next one up and the connect
-/// that stops its notifiers).
-pub(super) fn stale(view: &View, center: &center::Center) -> bool {
-    Posting::of(view).too_late(center)
+/// Whether `view`'s notices are too late: it is of an older connection of
+/// its network.
+pub(super) fn stale(view: &View) -> bool {
+    Posting::of(view).too_late()
 }
 
 struct Posting {
@@ -172,12 +167,12 @@ impl Posting {
         }
     }
 
-    fn too_late(&self, center: &center::Center) -> bool {
-        self.stale || (self.recipient.is_none() && center.network() != self.chain)
+    fn too_late(&self) -> bool {
+        self.stale
     }
 }
 
-pub(super) const STALE: &str = "view belongs to another network connection than its centre's";
+pub(super) const STALE: &str = "view belongs to an older connection of its network";
 
 /// Which kind posted a notice: `notify.post`, or `notify.about` naming its item.
 #[derive(Clone, Copy)]
@@ -190,11 +185,11 @@ enum Posted {
     Sealed,
 }
 
-/// `notify.post` into `center` (the view's, [`View::center`]): judged by
-/// the settings as last read ([`Settings::kept`]), not a prefs read per
-/// post, or by its recipient's; the log is written at the end of the
-/// redraw ([`center::Center::flush`]). Refused for a view too late for it
-/// ([`stale`]).
+/// `notify.post` into `center` (the view's, [`View::center`]), in its
+/// chain's log: judged by the settings as last read ([`Settings::kept`]),
+/// not a prefs read per post, or by its recipient's; the log is written at
+/// the end of the redraw ([`center::Center::flush`]). Refused for a view of
+/// an older connection.
 fn post(view: &mut View, center: &CenterHandle, id: u64, payload: &[u8], posted: Posted) {
     let decoded = match posted {
         Posted::Plain => {
@@ -248,12 +243,14 @@ fn deliver(
 ) -> Option<(Delivery, Raised)> {
     let (posted, banner, entry) = {
         let mut center = center.lock();
-        if posting.too_late(&center) {
+        if posting.too_late() {
             return None;
         }
-        let (posted, banner) = center.post_about(settings, program, view, post, about, wall());
+        let chain = &posting.chain;
+        let (posted, banner) =
+            center.post_about(chain, settings, program, view, post, about, wall());
         let entry = (posted == Delivery::Banner)
-            .then(|| center.logged())
+            .then(|| center.logged(chain))
             .flatten();
         (posted, banner, entry)
     };
@@ -304,7 +301,7 @@ fn settings_of(view: &View) -> Settings {
 
 /// `notify.seen`: the view's rows under the tag read, and its standing
 /// banner under it down, queued behind the banners it already raised.
-/// Refused for a view too late for its centre ([`stale`]).
+/// Refused for a view of an older connection.
 fn seen(view: &mut View, id: u64, payload: &[u8]) {
     let tag = match methods::decode::<String>(payload) {
         Ok(tag) => tag,
@@ -326,7 +323,7 @@ fn seen(view: &mut View, id: u64, payload: &[u8]) {
 fn taken_down(posting: &Posting, center: &CenterHandle, program: &str, tag: &str) -> Option<bool> {
     let read = {
         let mut center = center.lock();
-        (!posting.too_late(&center)).then(|| center.read_tag(program, tag))?
+        (!posting.too_late()).then(|| center.read_tag(&posting.chain, program, tag))?
     };
     take_down(posting, program, tag, read);
     Some(read)
@@ -356,7 +353,7 @@ fn seen_all(view: &mut View, id: u64, payload: &[u8]) {
     let center = view.center().clone();
     let tags = {
         let mut center = center.lock();
-        (!posting.too_late(&center)).then(|| center.read_posted(view.program))
+        (!posting.too_late()).then(|| center.read_posted(&posting.chain, view.program))
     };
     let Some(tags) = tags else {
         return view.refuse(id, refusal::STALE_CONNECTION, STALE);
@@ -373,7 +370,7 @@ fn seen_all(view: &mut View, id: u64, payload: &[u8]) {
 fn withdrawn(posting: &Posting, center: &CenterHandle, tag: &str) -> Option<bool> {
     let (programs, read) = {
         let mut center = center.lock();
-        (!posting.too_late(&center)).then(|| center.read_change(tag))?
+        (!posting.too_late()).then(|| center.read_change(&posting.chain, tag))?
     };
     for program in &programs {
         take_down(posting, program, tag, read);
@@ -523,7 +520,10 @@ async fn named(reads: &Reads, chain: &str, source: &attribution::Source) -> Resu
 fn reader_of(view: &View) -> Option<(u64, String)> {
     let session = match &view.recipient {
         Some(recipient) => recipient.session.borrow().clone(),
-        None => super::notifier::props().borrow().clone(),
+        None => super::roster::of_chain(&view.connection.chain)?
+            .props
+            .borrow()
+            .clone(),
     }?;
     let session = methods::decode::<methods::Session>(&session).ok()?;
     Some((session.account?, session.chain_id))
@@ -532,34 +532,29 @@ fn reader_of(view: &View) -> Option<(u64, String)> {
 fn redraw_of(view: &View) -> impl Fn() + rt::MaybeSend + 'static {
     let program = view.program;
     let said = (view.recipient.as_ref()).map(|recipient| recipient.said.clone());
-    move || match &said {
-        Some(said) => {
+    let network = super::roster::of_chain(&view.connection.chain);
+    move || match (&said, &network) {
+        (Some(said), _) => {
             let _ = said.unbounded_send((program, Intent::Notified));
         }
-        None => super::notifier::said(program, Intent::Notified),
+        (None, Some(network)) => network.said(program, Intent::Notified),
+        (None, None) => {}
     }
 }
 
 /// The person declined the call raised under `tag` on `chain`'s banner:
-/// the centre holding that chain's log lets its program ring again
+/// that chain's log lets its program ring again
 /// ([`center::Center::declined`]). From the OS's own thread.
 pub fn declined(chain: &str, tag: &str) {
-    let held = match chain.is_empty() {
-        true => Some(center().clone()),
-        false => super::notifier::holding(chain),
-    };
-    if let Some(held) = held {
-        held.lock().declined(tag);
-    }
+    center().lock().declined(chain, tag);
 }
 
 /// The banner raised under `tag` on `chain` taken down at `until` (Unix
 /// seconds), from where it went (`recipient`'s channel, or the OS's),
 /// queued behind `program`'s other banners, unless a later one stands there
 /// by then or it was taken down already ([`Center::ring_over`]), asked of
-/// the centre that holds `chain`'s log THEN (a switch moves it; `center`,
-/// the one posted into, holds it on a host with no screen). A banner with
-/// no tag has nothing to take it down by: it stays.
+/// `center`, the one posted into. A banner with no tag has nothing to take
+/// it down by: it stays.
 pub(super) fn withdraw_at(
     center: CenterHandle,
     recipient: Option<Arc<Recipient>>,
@@ -578,13 +573,7 @@ pub(super) fn withdraw_at(
         if let Ok(left) = at.duration_since(rt::time::SystemTime::now()) {
             rt::time::sleep(left).await;
         }
-        // none holds the chain's log (parked as it left hand): no notifier
-        // of it runs, so nothing newer stands under the tag
-        let over = || match chain.is_empty() {
-            true => center.lock().ring_over(&tag, until),
-            false => super::notifier::holding(&chain)
-                .is_none_or(|held| held.lock().ring_over(&tag, until)),
-        };
+        let over = || center.lock().ring_over(&chain, &tag, until);
         if !tag.is_empty() && over() {
             in_order(&queue_of(&program, recipient.as_deref()), move || {
                 banners_of(recipient.as_deref()).withdraw(&chain, &tag)
@@ -614,11 +603,9 @@ pub enum Click {
 
 /// What a click asks the shell to open.
 pub enum Opened {
-    /// A `duck://` link, for `Windows::open_link`.
-    Link(String),
-    /// `row` of `chain`'s log, a network not in hand: the shell switches
-    /// to it first and opens the row there.
-    Row { chain: String, row: u64 },
+    /// A `duck://` link, for `Windows::open_link`: in the window showing
+    /// `chain` when the click names one, else in the window in front.
+    Link { chain: Option<String>, link: String },
     /// Settings › Updates.
     Updates,
 }
@@ -636,16 +623,15 @@ pub(crate) fn on_open(open: fn(Opened, Option<String>)) {
 /// A banner clicked: `start`'s drain calls this for each
 /// `Signal::BannerClick` the shell's `Banners` impl sends through
 /// `Inbound`. A row opens as if picked in the centre — read now, and its
-/// `duck://` link opened (the view's seat, when it carried none). A row of
-/// another chain than the one in hand goes to the shell as it is, to
-/// switch first.
+/// `duck://` link opened (the view's seat, when it carried none), in the
+/// window showing its chain.
 pub(crate) fn clicked(click: Click, activation: Option<String>) {
     tracing::info!(target: "ducktape::app", ?click, "a banner was clicked");
     let Some(opened) = opened(click) else {
-        tracing::info!(target: "ducktape::app", reason = "row_gone", "a clicked banner's row is gone");
+        tracing::info!(target: "ducktape::app", reason = "opens_nothing", "a clicked banner's row is gone or opens nothing");
         return;
     };
-    if let Opened::Link(link) = &opened {
+    if let Opened::Link { link, .. } = &opened {
         tracing::info!(target: "ducktape::app", %link, "a clicked banner opens its link");
     }
     match OPEN.get() {
@@ -656,27 +642,36 @@ pub(crate) fn clicked(click: Click, activation: Option<String>) {
     }
 }
 
-/// What `click` opens: a row of the chain in hand read now, its link (or
-/// its view's seat); a row of another chain as it is; none for a row gone.
-fn opened(click: Click) -> Option<Opened> {
-    Some(match click {
+/// What `click` opens: a row of its chain's log read now ([`row_opens`]);
+/// none for a row gone.
+pub fn opened(click: Click) -> Option<Opened> {
+    match click {
         Click::Row { chain, row } => {
-            let mut center = center().lock();
-            if !chain.is_empty() && center.network() != chain {
-                drop(center);
-                Opened::Row { chain, row }
-            } else {
-                let entry = center.open(row)?;
-                row_opened(&chain_in_hand(&center, &chain), &entry);
-                Opened::Link(match entry.link.is_empty() {
-                    true => format!("duck://{}", entry.program),
-                    false => entry.link,
-                })
-            }
+            let entry = center().lock().open(&chain, row)?;
+            row_opened(&chain, &entry);
+            row_opens(chain, entry)
         }
-        Click::Updates => Opened::Updates,
-        Click::Link(link) => Opened::Link(link),
-    })
+        Click::Updates => Some(Opened::Updates),
+        Click::Link(link) => Some(Opened::Link { chain: None, link }),
+    }
+}
+
+/// What a row of `chain`'s log opens: the host's update notice Settings ›
+/// Updates, its other rows nothing; a view's row its link (or its view's
+/// seat) in that chain's window.
+pub fn row_opens(chain: String, entry: Entry) -> Option<Opened> {
+    match (entry.opens_updates(), entry.host()) {
+        (true, _) => Some(Opened::Updates),
+        (false, true) => None,
+        (false, false) => {
+            let link = match entry.link.is_empty() {
+                true => format!("duck://{}", entry.program),
+                false => entry.link,
+            };
+            let chain = Some(chain).filter(|chain| !chain.is_empty());
+            Some(Opened::Link { chain, link })
+        }
+    }
 }
 
 /// Where a read of the person at this device goes beyond it: to the push
@@ -720,10 +715,10 @@ pub(crate) fn now_ms() -> u64 {
 }
 
 /// A [`Seen`](crate::push::Seen) of `tag` on `chain`, signed by the key
-/// seated for the session in hand there: what a phone posts to the push
-/// server; none off that session or with its key locked.
+/// seated for that chain's network: what a phone posts to the push
+/// server; none with no session there or its key locked.
 pub async fn signed_seen(chain: &str, tag: &str) -> Option<crate::push::Seen> {
-    let props = super::notifier::props().borrow().clone()?;
+    let props = super::roster::of_chain(chain)?.props.borrow().clone()?;
     let signing = signing(&props).filter(|signing| signing.chain == chain)?;
     let key = noded_client::hex::hex_decode(&signing.key).ok()?;
     let mut seen = crate::push::Seen {
@@ -746,18 +741,11 @@ fn told_seen(chain: &str, tag: &str) {
     }
 }
 
-fn chain_in_hand(center: &center::Center, chain: &str) -> String {
-    match chain.is_empty() {
-        true => center.network().to_owned(),
-        false => chain.to_owned(),
-    }
-}
-
 /// A row of `chain`'s centre opened at this device (its bell, its banner):
 /// what it was about is seen, and the push server takes it down on the
 /// account's other devices.
 pub fn row_opened(chain: &str, entry: &Entry) {
-    if entry.tag.is_empty() {
+    if entry.tag.is_empty() || entry.host() {
         return;
     }
     told_seen(chain, &format!("{}/{}", entry.program, entry.tag));
@@ -785,7 +773,7 @@ fn banners() -> &'static dyn crate::contract::Banners {
 /// and the store its notifier keeps, so one per account on a host with no
 /// screen, where a post is a call to a push service and one account's slow
 /// call must hold up no other's, and one for the person at this device,
-/// whichever network runs the program (in hand, or followed).
+/// whichever network runs the program.
 pub(super) fn queue_of(program: &str, recipient: Option<&Recipient>) -> String {
     format!("{program}@{}", super::store::store_of(recipient).display())
 }

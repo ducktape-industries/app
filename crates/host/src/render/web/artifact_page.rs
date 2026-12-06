@@ -15,10 +15,17 @@ impl EventEmitter<Opened> for ArtifactPage {}
 
 #[cfg(feature = "web")]
 impl ArtifactPage {
-    pub fn new(link: &str, program: &str, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        link: &str,
+        network: &crate::runtime::Network,
+        program: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         serve_the_network();
         follow_the_app(cx);
-        let page = cx.new(|cx| ducktape_web::Page::new(link, profile_of(program), window, cx));
+        let profile = profile_of(network, program);
+        let page = cx.new(|cx| ducktape_web::Page::new(link, profile, window, cx));
         let state = cx.subscribe(&page, |_, _, _: &ducktape_web::PageState, cx| cx.notify());
         let leave = cx.subscribe(&page, |_, _, leave: &ducktape_web::Leave, cx| {
             cx.emit(Opened(leave.0.clone()))
@@ -60,7 +67,13 @@ pub struct ArtifactPage {
 
 #[cfg(not(feature = "web"))]
 impl ArtifactPage {
-    pub fn new(link: &str, _: &str, _: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        link: &str,
+        _: &crate::runtime::Network,
+        _: &str,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let frame: Option<std::rc::Rc<dyn crate::contract::ArtifactFrame>> = crate::contract::os()
             .artifact_frames()
             .map(|frames| frames.open(link).into());

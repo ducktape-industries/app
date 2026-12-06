@@ -75,7 +75,7 @@ fn replay(scenario: &Scenario, cx: &mut TestAppContext) {
         opened: None,
         asked: 0,
     };
-    crate::runtime::declare_for_test(program, &[Capability::Host]);
+    crate::runtime::declare_for_test(&host.app.net.network, program, &[Capability::Host]);
     host.list();
     host.seat_the_slot();
     host.methods();
@@ -99,8 +99,12 @@ impl Host<'_> {
     }
 
     fn seat_the_slot(&mut self) {
-        crate::runtime::seat_for_test(SLOT, 200);
-        crate::runtime::declare_for_test(SLOT, &[Capability::Host, Capability::Slot]);
+        crate::runtime::seat_for_test(&self.app.net.network, SLOT, 200);
+        crate::runtime::declare_for_test(
+            &self.app.net.network,
+            SLOT,
+            &[Capability::Host, Capability::Slot],
+        );
         let net = self.app.windows.read_with(&self.native, |windows, _| {
             windows.own(self.console).expect("the console").net.clone()
         });
@@ -130,7 +134,11 @@ impl Host<'_> {
                 .expect("the console's slot seats the sidebar")
                 .instance
         });
-        crate::runtime::declare_for_test(SLOT, &[Capability::Host, Capability::Slot]);
+        crate::runtime::declare_for_test(
+            &self.app.net.network,
+            SLOT,
+            &[Capability::Host, Capability::Slot],
+        );
         turn(&self.app, &mut self.native);
     }
 
@@ -149,9 +157,9 @@ impl Host<'_> {
                 kind: methods::HostMethods::KIND.to_owned(),
                 payload: methods::HostMethods::encode_request(&()),
             };
-            crate::runtime::answer_for_test(SLOT, self.slot, request);
+            crate::runtime::answer_for_test(&self.app.net.network, SLOT, self.slot, request);
             turn(&self.app, &mut self.native);
-            let ticks = crate::runtime::ticks_for_test(SLOT);
+            let ticks = crate::runtime::ticks_for_test(&self.app.net.network, SLOT);
             let answer = ticks.into_iter().flatten().find_map(|event| match event {
                 view_wire::Event::Response {
                     id: answered,
@@ -223,8 +231,8 @@ impl Host<'_> {
         });
         let desk = desk_of(&self.app, key, &self.native);
         desk.update(&mut self.native, |desk, cx| desk.resize(DESK, cx));
-        crate::runtime::seat_for_test(program, 560);
-        crate::runtime::declare_for_test(program, &[Capability::Host]);
+        crate::runtime::seat_for_test(&self.app.net.network, program, 560);
+        crate::runtime::declare_for_test(&self.app.net.network, program, &[Capability::Host]);
         turn(&self.app, &mut self.native);
         let instance = desk.read_with(&self.native, |desk, _| {
             let pane = desk.get().panes.iter().find(|pane| pane.program == program);
@@ -269,7 +277,7 @@ impl Host<'_> {
             kind: kind.kind.to_owned(),
             payload: kind.request(request).expect("a scenario's request encodes"),
         };
-        crate::runtime::answer_for_test(program, instance, request);
+        crate::runtime::answer_for_test(&self.app.net.network, program, instance, request);
         turn(&self.app, &mut self.native);
     }
 

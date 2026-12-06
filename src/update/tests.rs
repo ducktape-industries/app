@@ -1409,7 +1409,7 @@ mod linux {
     fn rows(center: &CenterHandle) -> Vec<(String, String, bool)> {
         center
             .lock()
-            .entries()
+            .entries("")
             .map(|entry| (entry.program.clone(), entry.title.clone(), entry.read))
             .collect()
     }

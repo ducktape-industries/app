@@ -43,6 +43,7 @@ impl WindowRoot {
                 windows.update(cx, |windows, cx| windows.close_pane(key, index, cx))
             }
             PaneMessage::PopOut { index, at } => {
+                let network = self.app.net.network.clone();
                 let at = at.or_else(|| {
                     let layout = self.layout(cx);
                     let pane = layout.panes.get(index);
@@ -57,12 +58,9 @@ impl WindowRoot {
                         pane.and_then(|pane| pane.frame),
                         window.display(cx).map(|display| display.bounds()),
                         pane.map_or(super::windows::POPOUT_MIN, |pane| {
-                            super::windows::popout_min(pane.program, Some(pane.instance))
+                            super::windows::popout_min(&network, pane.program)
                         }),
-                        super::windows::popout_extent(
-                            pane.map(|pane| pane.program),
-                            pane.map(|pane| pane.instance),
-                        ),
+                        super::windows::popout_extent(&network, pane.map(|pane| pane.program)),
                     ))
                 });
                 windows.update(cx, |windows, cx| {

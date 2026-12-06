@@ -24,7 +24,7 @@ async fn the_catalog_answers_its_page_with_each_code_named_as_blob_get_names_it(
         "POST /v1/catalog HTTP/1.1",
         vec![("200 OK", abi::encode(&native))],
     );
-    let network = crate::runtime::roster::Network::new(false);
+    let network = crate::runtime::roster::Network::new();
     let mut view = view();
     view.connection = network.take(&node.client, &node.network, "catalog-test");
     let ask = methods::catalog::CatalogAsk {

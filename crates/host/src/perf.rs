@@ -624,7 +624,7 @@ mod tests {
         count(Key::Window(window), "renders", 1);
         count(Key::Shell, "perf-test.calls", 1);
         mark("desk");
-        crate::runtime::Roster::default().rail();
+        crate::runtime::Network::new().rail(&crate::runtime::Roster::default());
 
         let by_program = snapshot(false);
         let view = &by_program["views"]["perf-test"];

@@ -1,6 +1,6 @@
 //! The desk's side of the push server's routing (`crate::push`): while the
-//! app is open it holds one connection to the server for the network in
-//! hand, opened by an attend the seated key signs, and says on each
+//! app is open it holds one connection to the server for each network the
+//! shell hands it ([`attend`]), opened by an attend that network's seated key signs, and says on each
 //! activation whether one of its windows is in front. The server routes each
 //! notice to one place; one routed here is logged and raised ([`raise`]),
 //! one marked to open on this device once its notifier here words it,
@@ -14,6 +14,7 @@
 //! try that is not taken waits for the next of the first two. While no
 //! connection is up, this device raises its own banners again.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
@@ -22,7 +23,7 @@ use tokio::sync::{mpsc, watch};
 use tokio_tungstenite::tungstenite::Message;
 
 use super::super::kernel::in_order;
-use super::super::{Intent, notifier};
+use super::super::{Intent, roster};
 use super::{Click, HOST, Settings, Signing, banners, center, now_ms, queue_of, signing, wall};
 use crate::push::{ATTEND_NAMESPACE, ATTEND_ROUTE, Attend, Carried, Down, Up};
 
@@ -33,7 +34,7 @@ static PAUSED: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Default)]
 struct State {
-    up: Option<(String, mpsc::UnboundedSender<Up>)>,
+    up: HashMap<String, mpsc::UnboundedSender<Up>>,
 }
 
 fn state() -> std::sync::MutexGuard<'static, State> {
@@ -52,20 +53,18 @@ fn tries() -> &'static watch::Sender<u64> {
 /// Whether the push server carries `chain`'s notices for this desk: it took
 /// this desk's attend there, and the connection is up.
 pub fn carries(chain: &str) -> bool {
-    state()
-        .up
-        .as_ref()
-        .is_some_and(|(attending, _)| attending == chain)
+    state().up.contains_key(chain)
 }
 
-/// The desk's connection kept from now on: the desktop shell's, once.
+/// A read here goes up as a seen from now on: the desktop shell's, once.
 pub fn start() {
-    static STARTED: OnceLock<()> = OnceLock::new();
-    if STARTED.set(()).is_err() {
-        return;
-    }
     super::on_seen(seen);
-    rt::task::handle().spawn(run());
+}
+
+/// `network`'s connection to the server kept for as long as the network
+/// lives: the desktop shell hands each network it makes.
+pub fn attend(network: &roster::Network) {
+    rt::task::handle().spawn(run(network.props.subscribe()));
 }
 
 /// One of the desk's windows is in front now, or none is.
@@ -76,7 +75,7 @@ pub fn front(in_front: bool) {
 
 pub fn paused(until: u64) {
     PAUSED.store(until, Ordering::SeqCst);
-    if let Some((_, up)) = &state().up {
+    for up in state().up.values() {
         let _ = up.send(Up::Paused { until });
     }
 }
@@ -92,19 +91,17 @@ pub fn locked(locked: bool) {
 }
 
 /// The desk is focused while a window is in front and the screen is not
-/// locked: the server hears each move, and a desk with no connection tries
-/// again on being focused.
+/// locked: each connection's server hears each move, and a network with no
+/// connection tries again on being focused.
 fn presence_moved() {
     let focused = IN_FRONT.load(Ordering::SeqCst) && !LOCKED.load(Ordering::SeqCst);
     if FOCUSED.swap(focused, Ordering::SeqCst) == focused {
         return;
     }
-    let sent = match &state().up {
-        Some((_, up)) => up.send(Up::Focused(focused)).is_ok(),
-        None => false,
-    };
-    let try_again = focused && !sent;
-    if try_again {
+    for up in state().up.values() {
+        let _ = up.send(Up::Focused(focused));
+    }
+    if focused {
         tries().send_modify(|tries| *tries += 1);
     }
 }
@@ -112,12 +109,7 @@ fn presence_moved() {
 /// The person read what was posted under `tag` on `chain`: the server takes
 /// it down on the other devices.
 fn seen(chain: &str, tag: &str) {
-    let state = state();
-    let Some((attending, up)) = &state.up else {
-        return;
-    };
-    let this_chain = attending == chain;
-    if this_chain {
+    if let Some(up) = state().up.get(chain) {
         let _ = up.send(Up::Seen {
             tag: tag.to_owned(),
         });
@@ -129,13 +121,12 @@ enum Ended {
     Lost { was_attending: bool },
 }
 
-async fn run() {
-    let mut session = notifier::props().subscribe();
+async fn run(mut session: watch::Receiver<Option<Vec<u8>>>) {
     let mut tried = tries().subscribe();
     loop {
         let wanted = session.borrow_and_update().as_deref().and_then(signing);
         let ended = match wanted {
-            Some(wanted) => attend(&wanted, &mut session).await,
+            Some(wanted) => serve(&wanted, &mut session).await,
             None => Ended::Lost {
                 was_attending: false,
             },
@@ -157,7 +148,7 @@ async fn run() {
     }
 }
 
-async fn attend(wanted: &Signing, session: &mut watch::Receiver<Option<Vec<u8>>>) -> Ended {
+async fn serve(wanted: &Signing, session: &mut watch::Receiver<Option<Vec<u8>>>) -> Ended {
     let lost = Ended::Lost {
         was_attending: false,
     };
@@ -216,7 +207,7 @@ async fn attend(wanted: &Signing, session: &mut watch::Receiver<Option<Vec<u8>>>
     if let Some(paused) = standing_pause(PAUSED.load(Ordering::SeqCst), wall()) {
         let _ = up.send(paused);
     }
-    state().up = Some((wanted.chain.clone(), up));
+    state().up.insert(wanted.chain.clone(), up);
     let ended = loop {
         tokio::select! {
             _ = session.changed() => break Ended::SessionMoved,
@@ -238,7 +229,7 @@ async fn attend(wanted: &Signing, session: &mut watch::Receiver<Option<Vec<u8>>>
             },
         }
     };
-    state().up = None;
+    state().up.remove(&wanted.chain);
     let _ = socket.close(None).await;
     tracing::info!(target: "ducktape::app", chain = wanted.chain, "the push server's connection ended");
     ended
@@ -255,15 +246,10 @@ fn arrived(chain: &str, carried: Carried) {
 /// person's word or the view in front holds it back.
 pub(super) fn raise(chain: &str, carried: Carried) {
     let notice = carried.notice(chain);
-    let held = match center().lock().network() == chain {
-        true => Some(center().clone()),
-        false => notifier::holding(chain),
-    };
-    let Some(held) = held else {
-        return;
-    };
-    let raised = held.lock().arrived(&Settings::kept(), &notice, wall());
-    notifier::said(HOST, Intent::Notified);
+    let raised = center().lock().arrived(&Settings::kept(), &notice, wall());
+    if let Some(network) = roster::of_chain(chain) {
+        network.said(HOST, Intent::Notified);
+    }
     let Some(row) = raised else {
         return;
     };

@@ -261,12 +261,9 @@ pub(super) fn native_root(tree: crate::render::Tree) -> crate::render::Tree {
 }
 
 impl Seat {
-    /// The seat of the pane with this layout `instance`, which is its key
-    /// in the registry: a link's route waits for it by that key.
-    pub fn new(program: &'static str, instance: u64, cx: &mut Context<Self>) -> Self {
-        Self::on(crate::runtime::in_hand().clone(), program, instance, cx)
-    }
-
+    /// The seat on `network` of the pane with this layout `instance`, which
+    /// is its key in the network's registry: a link's route waits for it by
+    /// that key.
     pub fn on(
         network: Arc<crate::runtime::Network>,
         program: &'static str,
@@ -1555,6 +1552,7 @@ impl Seat {
                 .with_reader(crate::runtime::pictures::PictureReader::on(&self.network))
                 .with_code(crate::runtime::code::CodeReader::on(&self.network, code))
                 .with_keys_grant(self.keys_free)
+                .with_web_profile(&self.network, self.program)
         });
         let (hidden, covered) = (self.placed.hidden, self.web_covered);
         let text_size = self.placed.text_size;

@@ -6,6 +6,8 @@ use ducktape_host::{a11y, fonts, perf, render, runtime};
 mod backend;
 mod clock;
 #[cfg(not(target_arch = "wasm32"))]
+mod migrate;
+#[cfg(not(target_arch = "wasm32"))]
 mod os;
 #[cfg(not(target_arch = "wasm32"))]
 mod profile;
@@ -59,16 +61,13 @@ pub fn main() {
         }
         // "Restart to update"'s waiter: starts the app once this one is gone
         Some(update::RESTART_WAITER) => {
-            if let Some(name) = profile::chosen().profile {
-                let _ = backend::name_profile(&name);
-            }
             install_log();
             std::process::exit(update::restart_waiter());
         }
         Some("--help" | "-h") => {
             println!("usage: ducktape-app [--version | --help]");
             println!(
-                "       ducktape-app [--profile <name>] [--node <url>] [link...]  (a copy of its own under that profile, first reaching that node)"
+                "       ducktape-app [--node <url>] [link...]  (the running app opens that node's network, then the links)"
             );
             println!("       ducktape-app install  (install this binary; it then updates itself)");
             println!(
@@ -87,13 +86,6 @@ pub fn main() {
         }
         _ => {}
     }
-    let chosen = profile::chosen();
-    let named = chosen.profile.as_deref().map(backend::name_profile);
-    if let Some(Err(said)) = &named {
-        eprintln!("ducktape-app: {said}");
-        std::process::exit(2);
-    }
-    let fresh = named.is_some() && backend::config_dir().is_ok_and(|config| !config.exists());
     let os = install_os();
     // a call's picture codec on Linux is Cisco's binary: where it is
     #[cfg(all(feature = "call", target_os = "linux"))]
@@ -106,15 +98,12 @@ pub fn main() {
     let claimed = profile::claim(&launch);
     let start = match claimed {
         Ok(profile::Claim::HandedOver) => return,
-        Ok(profile::Claim::Held(profile)) => {
-            profile::seed(fresh, chosen.node.as_deref());
-            profile::Start::Now(Some(profile), launch)
-        }
+        Ok(profile::Claim::Held(profile)) => profile::Start::Now(profile, launch),
         Ok(profile::Claim::Busy(busy)) => profile::Start::WhenFree(busy, launch),
         Err(error) => {
-            tracing::warn!(target: "ducktape::app", event = "profile_unlocked", %error, "going on with this profile unlocked");
-            profile::let_ready_go();
-            profile::Start::Now(None, launch)
+            tracing::error!(target: "ducktape::app", event = "data_unlocked", %error, "the data folder can't be opened or locked: the app exits");
+            eprintln!("ducktape-app: the data folder can't be opened or locked: {error}");
+            std::process::exit(1);
         }
     };
     // the self-update's boot step: flip to a staged release, or back from

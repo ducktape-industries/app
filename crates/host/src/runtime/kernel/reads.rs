@@ -23,17 +23,14 @@ pub(super) fn told(view: &mut View, id: u64, payload: &[u8]) {
 }
 
 fn keep(view: &mut View, place: &methods::ReadPlace) -> Option<bool> {
-    let center = view.center().clone();
-    let moved_here = {
-        let mut center = center.lock();
-        if super::super::notify::stale(view, &center) {
-            return None;
-        }
-        center.shown(place)
-    };
+    if super::super::notify::stale(view) {
+        return None;
+    }
+    let chain = view.connection.chain.clone();
+    let moved_here = view.center().lock().shown(&chain, place);
     if moved_here {
         view.intents.push(Intent::Notified);
-        slot::watch(&mut moved(), &view.connection.chain).send_modify(|count| *count += 1);
+        slot::watch(&mut moved(), &chain).send_modify(|count| *count += 1);
     }
     Some(moved_here)
 }
@@ -43,16 +40,17 @@ pub(super) fn follow(view: &mut View, id: u64, payload: &[u8]) {
         Ok(program) => program,
         Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
     };
-    let center = view.center().clone();
-    if super::super::notify::stale(view, &center.lock()) {
+    if super::super::notify::stale(view) {
         return view.refuse(id, refusal::STALE_CONNECTION, super::super::notify::STALE);
     }
-    let mut heard = slot::watch(&mut moved(), &view.connection.chain).subscribe();
+    let center = view.center().clone();
+    let chain = view.connection.chain.clone();
+    let mut heard = slot::watch(&mut moved(), &chain).subscribe();
     spawn_host_subscription(view, id, move |mut items| async move {
         let mut sent = None;
         loop {
             let _seen = *heard.borrow_and_update();
-            let (places, moves) = center.lock().places(&program, sent);
+            let (places, moves) = center.lock().places(&chain, &program, sent);
             let first = sent.is_none();
             sent = Some(moves);
             let places = methods::ReadPlaces { places };

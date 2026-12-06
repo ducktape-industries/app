@@ -8,13 +8,9 @@ fn seated(signer: &str) -> Option<Vec<u8>> {
 
 fn connected() -> (View, std::sync::Arc<super::super::roster::Network>) {
     let mut view = crate::runtime::kernel::tests::view();
-    let network = super::super::roster::Network::new(true);
-    view.connection = super::super::Connection {
-        chain: "dev#01".into(),
-        rev: view.connection.rev.wrapping_sub(1),
-        on: super::super::roster::On::of(&network),
-        ..Default::default()
-    };
+    let network = super::super::roster::Network::new();
+    view.connection = network.connection.lock().unwrap().clone();
+    view.connection.chain = "dev#01".into();
     (view, network)
 }
 

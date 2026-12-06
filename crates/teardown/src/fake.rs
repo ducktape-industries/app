@@ -165,10 +165,6 @@ impl Desk {
 }
 
 impl Computer for Desk {
-    fn profile(&self) -> Option<String> {
-        None
-    }
-
     fn workspace(&self, chain: &Chain) -> rt::Fut<'static, Result<Option<Workspace>, String>> {
         let named = (self.workspaces.iter())
             .find(|(held, _)| held == chain)
@@ -176,7 +172,7 @@ impl Computer for Desk {
         Box::pin(async move { Ok(named) })
     }
 
-    fn places(&self, _: &Chain, _: Option<&str>) -> rt::Fut<'static, Result<Vec<Place>, String>> {
+    fn places(&self, _: &Chain) -> rt::Fut<'static, Result<Vec<Place>, String>> {
         let places = self.places.clone();
         Box::pin(async move { Ok(places) })
     }

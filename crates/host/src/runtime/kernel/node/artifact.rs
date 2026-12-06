@@ -203,7 +203,7 @@ fn on_network(chain: &ducklink::ChainId) -> Result<Node, Read> {
     let mut on = Vec::new();
     for network in crate::runtime::networks() {
         let connection = network.connection.lock().expect("views rpc").clone();
-        let Some(client) = connection.client.filter(|_| !network.followed) else {
+        let Some(client) = connection.client else {
             continue;
         };
         if connection.chain == chain {
@@ -1042,7 +1042,7 @@ mod network_tests {
     #[test]
     fn an_address_is_read_on_the_network_its_chain_names() {
         let chain = ducklink::ChainId::of("artifact-tests", &[3; 32]).expect("a chain id");
-        let network = crate::runtime::Network::new(false);
+        let network = crate::runtime::Network::new();
         let client = crate::backend::rpc_client("http://127.0.0.1:9");
         network.take(&client, "artifact-tests", &chain.to_string());
         let Ok(node) = on_network(&chain) else {

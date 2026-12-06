@@ -48,15 +48,8 @@ pub use kernel::{
 };
 #[cfg(feature = "ui")]
 pub(crate) use kernel::{Writes, writes};
-// a host with no screen runs each program's notifier per account (`crates/pushd`),
-// and the desktop every other listed network's (`follow`)
-#[cfg(any(test, feature = "test-support"))]
-pub use notifier::follow_for_test;
-pub use notifier::{
-    Carried, Fanout, Followed, Membership, Recipient, STATUS_EVERY, Said, chain_named, chain_of,
-    follow, followed_membership, followed_url, lock_followed, notify_fanned, notify_unfanned,
-    take_up,
-};
+// a host with no screen runs each program's notifier per account (`crates/pushd`)
+pub use notifier::{Carried, Fanout, Recipient, Said, notify_fanned, notify_unfanned};
 // the web view cleans a page's title as a window's (render/web.rs), the
 // av pieces a device's name (render/av.rs)
 #[cfg(any(feature = "web", feature = "av"))]
@@ -66,18 +59,18 @@ pub use kernel::shown_title;
 #[cfg(feature = "av")]
 pub use kernel::plain;
 pub use kernel::slot;
-pub use roster::{Guest, Network, Roster, changes_channel, in_hand, named, roster, slug, visit};
 pub use roster::{
-    Link, Prep, RailRow, connected, deployments_checked, disconnected, props, valid_route,
+    Guest, Network, OtherChain, Roster, chain_named, chain_of, changes_channel, named, slug, visit,
 };
+pub use roster::{Link, Prep, RailRow, props, valid_route};
 pub use seat::{Back, Failure};
 #[cfg(feature = "ui")]
 pub use seat::{Backgrounded, Framed, MOST_NESTED, Opener, Placed, Seat, serve_starts};
 
 pub(crate) use owners::owners as memory_owners;
-use roster::{Connection, code_digest, connection, networks, rail_moved};
+use roster::{Connection, code_digest, networks, rail_moved};
 use seat::{
-    Load, LoadTiming, Loaded, Mounted, Registry, Slot, Unloaded, ViewCode, log_source, registry,
+    Load, LoadTiming, Loaded, Mounted, Registry, Slot, Unloaded, ViewCode, log_source,
     view_override,
 };
 pub use view::{Holding, Touched};
@@ -87,14 +80,12 @@ use view::{Redraw, View};
 use kernel::handle;
 
 /// The app's quit hook (`shell::launch`, the one every quit path reaches):
-/// the notification logs handed over (the one in hand, each followed
-/// network's), then a wait on every in-order queue (store files, the logs,
-/// banners) and on the live session's close (`kernel::live::quit`), then
-/// `kept` dropped. The returned future is the wait; gpui gives it
-/// `SHUTDOWN_TIMEOUT` (200 ms).
+/// every chain's notification log handed over, then a wait on every
+/// in-order queue (store files, the logs, banners) and on the live
+/// session's close (`kernel::live::quit`), then `kept` dropped. The
+/// returned future is the wait; gpui gives it `SHUTDOWN_TIMEOUT` (200 ms).
 pub fn quitting(center: &notify::CenterHandle, kept: impl Sized) -> impl Future<Output = ()> {
     center.lock().flush();
-    notifier::flush_sets();
     let drained = kernel::drain();
     let live = kernel::live::quit();
     drop(kept);
@@ -357,10 +348,10 @@ fn manifest_of(bytes: &[u8]) -> Listing {
         .unwrap_or_default()
 }
 
-/// What `program`'s manifest says, once one of its seats has read it: the
-/// phone's product page (wasm-mobile SPEC §7.2). `None` while its bytes
-/// are coming, when it failed, or ships no view.
-pub fn listing(program: &str) -> Option<Listing> {
+/// What `program`'s manifest says, once one of its seats on `network` has
+/// read it: the phone's product page (wasm-mobile SPEC §7.2). `None` while
+/// its bytes are coming, when it failed, or ships no view.
+pub fn listing(network: &Network, program: &str) -> Option<Listing> {
     // a drawn view and its compiled code carry the manifest's facts under
     // the same names
     macro_rules! listing_of {
@@ -381,7 +372,7 @@ pub fn listing(program: &str) -> Option<Listing> {
             }
         };
     }
-    let registry = lock(registry());
+    let registry = lock(&network.seats);
     registry
         .iter()
         .filter(|((name, _), _)| *name == program)
@@ -464,31 +455,6 @@ pub(crate) fn host_clock_micros(now: rt::time::Instant) -> u64 {
     u64::try_from(now.saturating_duration_since(origin).as_micros()).unwrap_or(u64::MAX)
 }
 
-/// The narrowest `program`'s view is laid out, in px, once one of its seats
-/// holds it drawn or compiled; `None` while it loads, failed, or has none.
-pub fn min_width(program: &str, instance: Option<u64>) -> Option<f32> {
-    seating(program, instance).min_width(program)
-}
-
-pub fn width(program: &str, instance: Option<u64>) -> Option<f32> {
-    seating(program, instance).width(program)
-}
-
-pub fn height(program: &str, instance: Option<u64>) -> Option<f32> {
-    seating(program, instance).height(program)
-}
-
-fn seating(program: &str, instance: Option<u64>) -> Arc<Network> {
-    let holds = |network: &Arc<Network>| {
-        let seats = lock(&network.seats);
-        seats
-            .keys()
-            .any(|(name, at)| *name == program && Some(*at) == instance)
-    };
-    let held = roster::networks().into_iter().find(holds);
-    held.unwrap_or_else(roster::notified_network)
-}
-
 fn open_seats() -> std::collections::HashSet<(&'static str, u64)> {
     roster::networks()
         .iter()
@@ -496,98 +462,30 @@ fn open_seats() -> std::collections::HashSet<(&'static str, u64)> {
         .collect()
 }
 
-/// The process's runtime (the node in hand, the app's roster, every seat)
-/// is one for the whole test binary: a test whose connect lands hands it a
-/// node, and that node's roster read loads every seat any test holds. Such
-/// a test holds the runtime alone ([`alone_for_test`]) and every test that
-/// builds the shell's entities or seats a view shares it ([`shared_for_test`]),
-/// so no test seats a view beside a connect.
-#[cfg(any(test, feature = "test-support"))]
-static RUNTIME_HOLD: std::sync::RwLock<()> = std::sync::RwLock::new(());
-
-#[cfg(any(test, feature = "test-support"))]
-thread_local! {
-    /// This test thread's share of the runtime, held until the thread ends
-    /// (libtest runs each test on a thread of its own).
-    static SHARED: std::cell::RefCell<Option<std::sync::RwLockReadGuard<'static, ()>>> =
-        const { std::cell::RefCell::new(None) };
-    /// This test thread holds the runtime alone.
-    static ALONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// This test shares the process's runtime until its thread ends, waiting
-/// while another test holds it alone; nothing more when it holds it
-/// already.
-#[cfg(any(test, feature = "test-support"))]
-pub fn shared_for_test() {
-    if ALONE.with(std::cell::Cell::get) {
-        return;
-    }
-    SHARED.with(|shared| {
-        let mut shared = shared.borrow_mut();
-        if shared.is_none() {
-            let held = RUNTIME_HOLD
-                .read()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            *shared = Some(held);
-        }
-    });
-}
-
-/// The process's runtime held by this test alone until the guard drops,
-/// which leaves the node the test handed it, as leaving a network does:
-/// the next test starts with no node and an empty roster. Taken before the
-/// test builds any entities.
-#[cfg(any(test, feature = "test-support"))]
-pub fn alone_for_test() -> Alone {
-    // a share this thread took for an earlier test (a run on one thread)
-    SHARED.with(|shared| shared.borrow_mut().take());
-    let held = RUNTIME_HOLD
-        .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    ALONE.with(|alone| alone.set(true));
-    Alone { _held: held }
-}
-
-/// One test's hold of the process's runtime alone ([`alone_for_test`]).
-#[cfg(any(test, feature = "test-support"))]
-pub struct Alone {
-    _held: std::sync::RwLockWriteGuard<'static, ()>,
-}
-
-#[cfg(any(test, feature = "test-support"))]
-impl Drop for Alone {
-    fn drop(&mut self) {
-        roster::disconnected();
-        roster().clear();
-        ALONE.with(|alone| alone.set(false));
-    }
-}
-
 /// Every seat of `program` holds a drawn view whose manifest says
 /// `min_width`, or, with none yet, one is preloaded for its first pane: a
 /// WAT view with the five exports whose every tick draws an empty tree.
 #[cfg(any(test, feature = "test-support"))]
-pub fn seat_for_test(program: &'static str, min_width: u32) {
-    seat_drawing_for_test(program, min_width, wire::Node::empty());
+pub fn seat_for_test(network: &Network, program: &'static str, min_width: u32) {
+    seat_drawing_for_test(network, program, min_width, wire::Node::empty());
 }
 
 /// `program`'s seat preloaded as far as compiled, its view's manifest saying
 /// `name` and `icon` (none when empty): a rail row no pane has opened.
 #[cfg(any(test, feature = "test-support"))]
-pub fn seat_compiled_for_test(program: &'static str, name: &str, icon: &str) {
-    shared_for_test();
+pub fn seat_compiled_for_test(network: &Network, program: &'static str, name: &str, icon: &str) {
     let seat = Mounted::seat();
     lock(&seat).slot = Slot::Compiled(ViewCode::for_test(name, icon, 320));
-    lock(registry()).insert((program, 0), seat);
+    lock(&network.seats).insert((program, 0), seat);
 }
 
 /// `program`'s seat on its way as a roster read's read ahead leaves it:
 /// its bytes coming, or all here (`read`) and not shown yet.
 #[cfg(any(test, feature = "test-support"))]
-pub fn seat_reading_for_test(program: &'static str, read: bool) {
+pub fn seat_reading_for_test(network: &Network, program: &'static str, read: bool) {
     let total = read.then_some(1);
     seat_slot_for_test(
+        network,
         program,
         Slot::Fetching {
             received: u64::from(read),
@@ -599,12 +497,13 @@ pub fn seat_reading_for_test(program: &'static str, read: bool) {
 /// `program`'s seat with its bytes here and its manifest read (`name`):
 /// waiting for a loader, or a loader compiling its code (`compiling`).
 #[cfg(any(test, feature = "test-support"))]
-pub fn seat_listed_for_test(program: &'static str, name: &str, compiling: bool) {
+pub fn seat_listed_for_test(network: &Network, program: &'static str, name: &str, compiling: bool) {
     let listing = Box::new(Listing {
         name: name.into(),
         ..Default::default()
     });
     seat_slot_for_test(
+        network,
         program,
         match compiling {
             true => Slot::Compiling(listing),
@@ -615,33 +514,36 @@ pub fn seat_listed_for_test(program: &'static str, name: &str, compiling: bool) 
 
 /// `program`'s seat with its manifest read: named `name`, in `group`.
 #[cfg(any(test, feature = "test-support"))]
-pub fn seat_grouped_for_test(program: &'static str, name: &str, group: &str) {
+pub fn seat_grouped_for_test(network: &Network, program: &'static str, name: &str, group: &str) {
     let listing = Box::new(Listing {
         name: name.into(),
         group: Some(group.into()),
         ..Default::default()
     });
-    seat_slot_for_test(program, Slot::Listed(listing));
+    seat_slot_for_test(network, program, Slot::Listed(listing));
 }
 
 #[cfg(any(test, feature = "test-support"))]
-pub fn seat_sized_for_test(program: &'static str, width: Option<u32>, height: Option<u32>) {
-    shared_for_test();
-    roster::in_hand().sized_for_test(program, width, height);
+pub fn seat_sized_for_test(
+    network: &Network,
+    program: &'static str,
+    width: Option<u32>,
+    height: Option<u32>,
+) {
+    network.sized_for_test(program, width, height);
 }
 
 /// `program`'s seat holding the network's word that it ships no view.
 #[cfg(any(test, feature = "test-support"))]
-pub fn seat_empty_for_test(program: &'static str) {
-    seat_slot_for_test(program, Slot::Empty);
+pub fn seat_empty_for_test(network: &Network, program: &'static str) {
+    seat_slot_for_test(network, program, Slot::Empty);
 }
 
 #[cfg(any(test, feature = "test-support"))]
-fn seat_slot_for_test(program: &'static str, slot: Slot) {
-    shared_for_test();
+fn seat_slot_for_test(network: &Network, program: &'static str, slot: Slot) {
     let seat = Mounted::seat();
     lock(&seat).slot = slot;
-    lock(registry()).insert((program, 0), seat);
+    lock(&network.seats).insert((program, 0), seat);
 }
 
 /// `frame` encoded as the string of a WAT `data` segment, and its length.
@@ -654,8 +556,14 @@ pub fn wat_frame(frame: &wire::Frame) -> (String, u32) {
 
 /// [`seat_for_test`], its view drawing `root` on every tick.
 #[cfg(any(test, feature = "test-support"))]
-pub fn seat_drawing_for_test(program: &'static str, min_width: u32, root: wire::Node) {
+pub fn seat_drawing_for_test(
+    network: &Network,
+    program: &'static str,
+    min_width: u32,
+    root: wire::Node,
+) {
     seat_frame_for_test(
+        network,
         program,
         min_width,
         wire::Frame {
@@ -667,7 +575,12 @@ pub fn seat_drawing_for_test(program: &'static str, min_width: u32, root: wire::
 
 /// [`seat_for_test`], its view answering every tick with `frame`.
 #[cfg(any(test, feature = "test-support"))]
-pub fn seat_frame_for_test(program: &'static str, min_width: u32, frame: wire::Frame) {
+pub fn seat_frame_for_test(
+    network: &Network,
+    program: &'static str,
+    min_width: u32,
+    frame: wire::Frame,
+) {
     let (bytes, len) = wat_frame(&frame);
     let tick = wire::abi::pack(65536, len);
     let code = view::prepared_for_test(format!(
@@ -680,20 +593,25 @@ pub fn seat_frame_for_test(program: &'static str, min_width: u32, frame: wire::F
             (func (export "snapshot") (result i64) unreachable)
             (func (export "restore") (param i32 i32) (result i64) unreachable))"#
     ));
-    seat_code_for_test(program, min_width, code);
+    seat_code_for_test(network, program, min_width, code);
 }
 
 /// [`seat_for_test`], its view saying `busy` (out of budget, tick again
 /// soon) on its first `busy_ticks` ticks and quiet from then on.
 #[cfg(any(test, feature = "test-support"))]
-pub fn seat_busy_for_test(program: &'static str, min_width: u32, busy_ticks: u32) {
+pub fn seat_busy_for_test(
+    network: &Network,
+    program: &'static str,
+    min_width: u32,
+    busy_ticks: u32,
+) {
     let frame = |busy| wire::Frame {
         root: Some(wire::Node::empty()),
         busy,
         ..Default::default()
     };
     let code = frames_code(&frame(true), busy_ticks, &frame(false));
-    seat_code_for_test(program, min_width, code);
+    seat_code_for_test(network, program, min_width, code);
 }
 
 /// [`seat_for_test`], its view drawing `first` on its first tick, saying
@@ -701,6 +619,7 @@ pub fn seat_busy_for_test(program: &'static str, min_width: u32, busy_ticks: u32
 /// first frame is not its settled one.
 #[cfg(any(test, feature = "test-support"))]
 pub fn seat_frames_for_test(
+    network: &Network,
     program: &'static str,
     min_width: u32,
     first: wire::Node,
@@ -712,7 +631,7 @@ pub fn seat_frames_for_test(
         ..Default::default()
     };
     let code = frames_code(&frame(first, true), 1, &frame(then, false));
-    seat_code_for_test(program, min_width, code);
+    seat_code_for_test(network, program, min_width, code);
 }
 
 /// A view's code answering its first `first_ticks` ticks with `first` and
@@ -748,14 +667,26 @@ pub fn frames_code(first: &wire::Frame, first_ticks: u32, then: &wire::Frame) ->
 /// and the last one on every tick after: an `unchanged` frame after a full
 /// one is a view with nothing new to show.
 #[cfg(any(test, feature = "test-support"))]
-pub fn seat_ticking_for_test(program: &'static str, min_width: u32, frames: &[wire::Frame]) {
-    seat_ticking_on_for_test(crate::contract::runner(), program, min_width, frames)
+pub fn seat_ticking_for_test(
+    network: &Network,
+    program: &'static str,
+    min_width: u32,
+    frames: &[wire::Frame],
+) {
+    seat_ticking_on_for_test(
+        crate::contract::runner(),
+        network,
+        program,
+        min_width,
+        frames,
+    )
 }
 
 /// [`seat_ticking_for_test`], its code prepared on and seated by `runner`.
 #[cfg(any(test, feature = "test-support"))]
 pub fn seat_ticking_on_for_test(
     runner: &Arc<dyn ViewRunner>,
+    network: &Network,
     program: &'static str,
     min_width: u32,
     frames: &[wire::Frame],
@@ -795,14 +726,14 @@ pub fn seat_ticking_on_for_test(
             (func (export "restore") (param i32 i32) (result i64) unreachable))"#
         ),
     );
-    seat_code_on_for_test(runner, program, min_width, code);
+    seat_code_on_for_test(runner, network, program, min_width, code);
 }
 
 /// An intent `program`'s seat `instance` will hand over on its next update,
 /// as a `host.badge` or `link.open` request would leave it.
 #[cfg(any(test, feature = "test-support"))]
-pub fn intent_for_test(program: &str, instance: u64, intent: Intent) {
-    let registry = registry().lock().unwrap();
+pub fn intent_for_test(network: &Network, program: &str, instance: u64, intent: Intent) {
+    let registry = network.seats.lock().unwrap();
     let seat = &registry[&(program, instance)];
     let Slot::Ready(view) = &mut seat.lock().unwrap().slot else {
         panic!("{program} is not seated");
@@ -811,8 +742,8 @@ pub fn intent_for_test(program: &str, instance: u64, intent: Intent) {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-pub fn answer_for_test(program: &str, instance: u64, request: wire::Request) {
-    let registry = registry().lock().unwrap();
+pub fn answer_for_test(network: &Network, program: &str, instance: u64, request: wire::Request) {
+    let registry = network.seats.lock().unwrap();
     let Slot::Ready(view) = &mut registry[&(program, instance)].lock().unwrap().slot else {
         panic!("{program} is not seated");
     };
@@ -822,8 +753,8 @@ pub fn answer_for_test(program: &str, instance: u64, request: wire::Request) {
 /// `program`'s seat `instance` listens for routes, as its view's
 /// `host.route` subscription (request 99) would.
 #[cfg(any(test, feature = "test-support"))]
-pub fn listen_for_routes_for_test(program: &str, instance: u64) {
-    let registry = registry().lock().unwrap();
+pub fn listen_for_routes_for_test(network: &Network, program: &str, instance: u64) {
+    let registry = network.seats.lock().unwrap();
     let Slot::Ready(view) = &mut registry[&(program, instance)].lock().unwrap().slot else {
         panic!("{program} is not seated");
     };
@@ -831,8 +762,8 @@ pub fn listen_for_routes_for_test(program: &str, instance: u64) {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-pub fn follow_items_for_test(program: &str, instance: u64) {
-    let registry = registry().lock().unwrap();
+pub fn follow_items_for_test(network: &Network, program: &str, instance: u64) {
+    let registry = network.seats.lock().unwrap();
     let Slot::Ready(view) = &mut registry[&(program, instance)].lock().unwrap().slot else {
         panic!("{program} is not seated");
     };
@@ -840,8 +771,8 @@ pub fn follow_items_for_test(program: &str, instance: u64) {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-pub fn item_asks_for_test(program: &str, instance: u64) -> Vec<(u64, String)> {
-    let registry = registry().lock().unwrap();
+pub fn item_asks_for_test(network: &Network, program: &str, instance: u64) -> Vec<(u64, String)> {
+    let registry = network.seats.lock().unwrap();
     let Slot::Ready(view) = &mut registry[&(program, instance)].lock().unwrap().slot else {
         panic!("{program} is not seated");
     };
@@ -852,8 +783,8 @@ pub fn item_asks_for_test(program: &str, instance: u64) -> Vec<(u64, String)> {
 
 /// The routes `program`'s seat `instance` was handed, in order.
 #[cfg(any(test, feature = "test-support"))]
-pub fn routes_for_test(program: &str, instance: u64) -> Vec<String> {
-    let registry = registry().lock().unwrap();
+pub fn routes_for_test(network: &Network, program: &str, instance: u64) -> Vec<String> {
+    let registry = network.seats.lock().unwrap();
     let Slot::Ready(view) = &registry[&(program, instance)].lock().unwrap().slot else {
         panic!("{program} is not seated");
     };
@@ -875,8 +806,8 @@ pub fn routes_for_test(program: &str, instance: u64) -> Vec<String> {
 /// Every drawn view of `program` gives itself `name`, as its manifest
 /// would: the rail reads it on its next refresh.
 #[cfg(any(test, feature = "test-support"))]
-pub fn name_for_test(program: &str, name: &str) {
-    for ((seated, _), seat) in lock(registry()).iter() {
+pub fn name_for_test(network: &Network, program: &str, name: &str) {
+    for ((seated, _), seat) in lock(&network.seats).iter() {
         if *seated == program
             && let Slot::Ready(view) = &mut lock(seat).slot
         {
@@ -888,8 +819,8 @@ pub fn name_for_test(program: &str, name: &str) {
 /// Every drawn view of `program` asks desk windows `width` px wide, as its
 /// manifest would.
 #[cfg(any(test, feature = "test-support"))]
-pub fn width_for_test(program: &str, width: u32) {
-    for ((seated, _), seat) in lock(registry()).iter() {
+pub fn width_for_test(network: &Network, program: &str, width: u32) {
+    for ((seated, _), seat) in lock(&network.seats).iter() {
         if *seated == program
             && let Slot::Ready(view) = &mut lock(seat).slot
         {
@@ -901,8 +832,8 @@ pub fn width_for_test(program: &str, width: u32) {
 /// Every seated view of `program` declares `capabilities`, as its
 /// manifest would.
 #[cfg(any(test, feature = "test-support"))]
-pub fn declare_for_test(program: &str, capabilities: &[Capability]) {
-    for ((name, _), seat) in registry().lock().unwrap().iter() {
+pub fn declare_for_test(network: &Network, program: &str, capabilities: &[Capability]) {
+    for ((name, _), seat) in network.seats.lock().unwrap().iter() {
         if *name == program
             && let Slot::Ready(view) = &mut lock(seat).slot
         {
@@ -914,16 +845,16 @@ pub fn declare_for_test(program: &str, capabilities: &[Capability]) {
 /// `program`'s seat `instance` traps: its view keeps its tree but shows a
 /// fault from now on, and the seat is woken as a trapping tick would.
 #[cfg(any(test, feature = "test-support"))]
-pub fn outdated_for_test(program: &str, instance: u64, reason: &str) {
-    let registry = registry().lock().unwrap();
+pub fn outdated_for_test(network: &Network, program: &str, instance: u64, reason: &str) {
+    let registry = network.seats.lock().unwrap();
     let mut locked = registry[&(program, instance)].lock().unwrap();
     locked.outdated = Some(Failure::Refused(reason.into()));
     locked.wake.send_replace(());
 }
 
 #[cfg(any(test, feature = "test-support"))]
-pub fn fault_for_test(program: &str, instance: u64) {
-    let registry = registry().lock().unwrap();
+pub fn fault_for_test(network: &Network, program: &str, instance: u64) {
+    let registry = network.seats.lock().unwrap();
     let mut locked = registry[&(program, instance)].lock().unwrap();
     let Slot::Ready(view) = &mut locked.slot else {
         panic!("{program} is not seated");
@@ -935,34 +866,34 @@ pub fn fault_for_test(program: &str, instance: u64) {
 /// The events every tick of `program`'s seated view carried, in order:
 /// what the view knew when it drew each frame.
 #[cfg(any(test, feature = "test-support"))]
-pub fn ticks_for_test(program: &str) -> Vec<Vec<wire::Event>> {
-    seated_for_test(program, |view| view.ticked_with.clone())
+pub fn ticks_for_test(network: &Network, program: &str) -> Vec<Vec<wire::Event>> {
+    seated_for_test(network, program, |view| view.ticked_with.clone())
 }
 
 /// Whether `program`'s seated view was last told it is on screen
 /// (`host.visible`).
 #[cfg(any(test, feature = "test-support"))]
-pub fn visible_for_test(program: &str) -> bool {
-    seated_for_test(program, |view| view.visible)
+pub fn visible_for_test(network: &Network, program: &str) -> bool {
+    seated_for_test(network, program, |view| view.visible)
 }
 
 /// Where `program`'s seated view was last told its pane is
 /// (`host.placement`).
 #[cfg(any(test, feature = "test-support"))]
-pub fn placement_for_test(program: &str) -> wire::methods::Placement {
-    seated_for_test(program, |view| view.placement)
+pub fn placement_for_test(network: &Network, program: &str) -> wire::methods::Placement {
+    seated_for_test(network, program, |view| view.placement)
 }
 
 /// The body `program`'s seated view was last laid out in.
 #[cfg(any(test, feature = "test-support"))]
-pub fn viewport_for_test(program: &str) -> Option<(f32, f32)> {
-    seated_for_test(program, |view| view.viewport_sent)
+pub fn viewport_for_test(network: &Network, program: &str) -> Option<(f32, f32)> {
+    seated_for_test(network, program, |view| view.viewport_sent)
 }
 
 /// `read` off the view of `program`'s first seat; it panics unless seated.
 #[cfg(any(test, feature = "test-support"))]
-fn seated_for_test<T>(program: &str, read: impl FnOnce(&View) -> T) -> T {
-    let registry = registry().lock().unwrap();
+fn seated_for_test<T>(network: &Network, program: &str, read: impl FnOnce(&View) -> T) -> T {
+    let registry = network.seats.lock().unwrap();
     let seat = registry
         .iter()
         .find(|((name, _), _)| *name == program)
@@ -975,8 +906,13 @@ fn seated_for_test<T>(program: &str, read: impl FnOnce(&View) -> T) -> T {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-pub fn seat_code_for_test(program: &'static str, min_width: u32, code: [u8; 32]) {
-    seat_code_on_for_test(crate::contract::runner(), program, min_width, code)
+pub fn seat_code_for_test(
+    network: &Network,
+    program: &'static str,
+    min_width: u32,
+    code: [u8; 32],
+) {
+    seat_code_on_for_test(crate::contract::runner(), network, program, min_width, code)
 }
 
 /// [`seat_code_for_test`], its view seated by `runner`, which instantiates
@@ -984,17 +920,17 @@ pub fn seat_code_for_test(program: &'static str, min_width: u32, code: [u8; 32])
 #[cfg(any(test, feature = "test-support"))]
 pub fn seat_code_on_for_test(
     runner: &Arc<dyn ViewRunner>,
+    network: &Network,
     program: &'static str,
     min_width: u32,
     code: [u8; 32],
 ) {
-    shared_for_test();
     let ready = || {
-        let mut view = View::instantiate(program, runner, code, program).unwrap();
+        let mut view = View::instantiate(network, program, runner, code, program).unwrap();
         view.min_width = min_width;
         Slot::Ready(Box::new(view))
     };
-    let mut registry = registry().lock().unwrap();
+    let mut registry = network.seats.lock().unwrap();
     let mut seats: Vec<_> = registry
         .iter()
         .filter(|((name, _), _)| *name == program)
@@ -1017,9 +953,10 @@ mod listing_tests {
     /// no seat holds has none.
     #[test]
     fn a_seated_views_listing_is_read_off_its_seat() {
-        super::seat_for_test("listing-test", 640);
-        let listing = super::listing("listing-test").map(|listing| listing.min_width);
+        let network = super::Network::new();
+        super::seat_for_test(&network, "listing-test", 640);
+        let listing = super::listing(&network, "listing-test").map(|listing| listing.min_width);
         assert_eq!(listing, Some(640));
-        assert_eq!(super::listing("listing-test-unseated"), None);
+        assert_eq!(super::listing(&network, "listing-test-unseated"), None);
     }
 }

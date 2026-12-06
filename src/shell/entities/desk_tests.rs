@@ -15,7 +15,7 @@ fn desk_on(network: &Arc<Network>, cx: &mut TestAppContext) -> Entity<Desk> {
 }
 
 fn desk(cx: &mut TestAppContext) -> Entity<Desk> {
-    let desk = desk_on(&Network::apart(), cx);
+    let desk = desk_on(&Network::new(), cx);
     desk.update(cx, |desk, cx| {
         desk.resize(DESK, cx);
         desk.seed("chat", cx);
@@ -87,7 +87,7 @@ fn a_window_widens_to_its_view_once_the_view_is_seated(cx: &mut TestAppContext) 
         ("seated-console-view", 720., 640, (144., 432.), (78., 642.)),
         ("seated-cramped-view", 600., 680, (120., 360.), (0., 600.)),
     ] {
-        let network = Network::apart();
+        let network = Network::new();
         let desk = desk_on(&network, cx);
         desk.update(cx, |desk, cx| {
             desk.resize((width, 700.), cx);
@@ -136,7 +136,7 @@ fn a_window_opens_at_the_size_its_view_says_clipped_to_the_desk(cx: &mut TestApp
             [679., 210., 1202., 980.],
         ),
     ] {
-        let network = Network::apart();
+        let network = Network::new();
         let seat = || network.sized_for_test(program, said.0, said.1);
         if seated_first {
             seat();

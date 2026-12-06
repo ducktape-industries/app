@@ -9,6 +9,10 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Arrangement {
     pub(crate) windows: Vec<KeptWindow>,
+    #[serde(default)]
+    pub(crate) open: bool,
+    #[serde(default)]
+    pub(crate) node: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -86,7 +90,11 @@ impl Arrangement {
                 console.desk.panes.push(pane);
             }
         }
-        Self { windows }
+        Self {
+            open: !windows.is_empty(),
+            windows,
+            node: None,
+        }
     }
 }
 

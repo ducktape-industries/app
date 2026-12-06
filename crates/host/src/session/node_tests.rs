@@ -918,7 +918,6 @@ fn a_status_that_fails_while_heads_arrive_leaves_the_node_answering(cx: &mut Tes
         following(|_| Err(noded_client::Error::Unreachable("slow".into())), cx);
     for at in [7, 8] {
         heads.send(at);
-        cx.executor().advance_clock(crate::runtime::STATUS_EVERY);
         cx.run_until_parked();
     }
     assert!(

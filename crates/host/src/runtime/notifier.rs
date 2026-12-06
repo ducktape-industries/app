@@ -9,7 +9,7 @@
 //! is taken down; the app runs it and carries what it asks, as it does a
 //! view's. No program is named here, and no notice is judged here.
 //!
-//! One runs per program the network in hand lists, whatever panes are
+//! One runs per program each network lists, whatever panes are
 //! open, on a thread of its own: never on the window thread, never on the
 //! kernel's runtime. It is a [`View`] with no tree (`View::notifier`),
 //! seated by the shell's runner as a view is, by the entries [`carried`]
@@ -26,14 +26,13 @@
 //! - It stops when its program leaves the roster, on a connect (the read
 //!   after it starts each again, on the new node: what came meanwhile is
 //!   the notifier's to catch up on, from what it keeps in its store), when
-//!   the app leaves the network ([`disconnected`]), and when the person
-//!   blocks its program's notices ([`permission_moved`]); one let through
-//!   again starts.
+//!   the app leaves the network, and when the person blocks its program's
+//!   notices ([`permission_moved`]); one let through again starts.
 //! - What it asks the app to move (a badge, a notice posted) reaches the
-//!   window thread over [`intents`], to `Seats`.
+//!   window thread over its network's intents, to that network's `Seats`.
 //!
 //! A host with no screen (`crates/pushd`) runs the same notifiers for the
-//! accounts it carries notices for: each a [`Recipient`] ([`notify_for`]),
+//! accounts it carries notices for: each a [`Recipient`] ([`notify_unfanned`]),
 //! whose notifiers have that account's session, store, centre, channel and
 //! reader key where the app's have the person's at this device. A notifier
 //! whose manifest declares `recipient` runs once per program for all of
@@ -44,22 +43,11 @@
 //! recipient only says whose they are and where they go. Such a host starts
 //! no notifier that declares `socket`: the session its socket carries stays
 //! on the person's own devices.
-//!
-//! The desktop runs every other listed network's notifiers too, beside the
-//! network in hand's: a followed set per chain ([`follow`]).
 use super::*;
 use crate::backend::views::Program;
 use crate::contract::{Banners, Entries};
 use notify::{CenterHandle, Permission, Settings};
-
-mod follow;
-#[cfg(any(test, feature = "test-support"))]
-pub use follow::follow_for_test;
-pub use follow::{
-    Followed, Membership, STATUS_EVERY, chain_named, chain_of, follow, followed_membership,
-    followed_url, lock_followed, take_up,
-};
-pub(super) use follow::{flush_sets, holding};
+use roster::Network;
 
 /// The instance a notifier's requests and perf samples go under: no pane's.
 pub(crate) const INSTANCE: u64 = u64::MAX;
@@ -171,8 +159,8 @@ impl Runs {
     }
 }
 
-/// The notifiers running for one recipient (`None`: the person at this
-/// device), by program.
+/// The notifiers running on one network for one recipient (`None`: the
+/// person at this device), by program.
 #[derive(Default)]
 pub(super) struct Notifiers {
     running: Mutex<HashMap<&'static str, Running>>,
@@ -181,85 +169,112 @@ pub(super) struct Notifiers {
     runs: Runs,
 }
 
-/// The app's notifiers: the person's at this device.
-pub(super) fn notifiers() -> &'static Notifiers {
-    static NOTIFIERS: OnceLock<Notifiers> = OnceLock::new();
-    NOTIFIERS.get_or_init(Notifiers::default)
+/// Every program `network` lists runs its notifier for `recipient` too, as
+/// for the person at this device, but each that tells many accounts at
+/// once: [`notify_fanned`] runs those once for every account. Started by
+/// each roster read of the network (now, when it was read), stopped and
+/// started again with a connect, for as long as the [`Carried`] handed back
+/// lives.
+pub fn notify_unfanned(network: &Arc<Network>, recipient: Recipient) -> Carried {
+    carry(
+        network,
+        Notifiers {
+            recipient: Some(Arc::new(recipient)),
+            runs: Runs::Unfanned,
+            ..Notifiers::default()
+        },
+    )
 }
 
-/// The notifiers of each recipient a host carries notices for.
-fn recipients() -> std::sync::MutexGuard<'static, Vec<Arc<Notifiers>>> {
-    static RECIPIENTS: OnceLock<Mutex<Vec<Arc<Notifiers>>>> = OnceLock::new();
-    lock(RECIPIENTS.get_or_init(Mutex::default))
+/// One notifier per program `network` lists whose manifest declares
+/// `recipient`, run for `shared` (its session, store, log and the queries
+/// it asks in no one's name) and telling each account `fanout` holds in
+/// that account's name, as long as the [`Carried`] handed back lives.
+pub fn notify_fanned(network: &Arc<Network>, shared: Recipient, fanout: Arc<Fanout>) -> Carried {
+    carry(
+        network,
+        Notifiers {
+            recipient: Some(Arc::new(shared)),
+            fanout: Some(fanout),
+            runs: Runs::Fanned,
+            ..Notifiers::default()
+        },
+    )
 }
 
-/// Every listed program's notifier runs for `recipient` too, as for the
-/// person at this device, but each that tells many accounts at once:
-/// [`notify_fanned`] runs those once for every account. Started by each
-/// roster read (now, when the network in hand was read), stopped and started
-/// again with a connect, for as long as the [`Carried`] handed back lives.
-pub fn notify_unfanned(recipient: Recipient) -> Carried {
-    carry(Notifiers {
-        recipient: Some(Arc::new(recipient)),
-        runs: Runs::Unfanned,
-        ..Notifiers::default()
-    })
-}
-
-/// One notifier per listed program whose manifest declares `recipient`,
-/// run for `shared` (its session, store, log and the queries it asks in no
-/// one's name) and telling each account `fanout` holds in that account's
-/// name, as long as the [`Carried`] handed back lives.
-pub fn notify_fanned(shared: Recipient, fanout: Arc<Fanout>) -> Carried {
-    carry(Notifiers {
-        recipient: Some(Arc::new(shared)),
-        fanout: Some(fanout),
-        runs: Runs::Fanned,
-        ..Notifiers::default()
-    })
-}
-
-fn carry(notifiers: Notifiers) -> Carried {
+fn carry(network: &Arc<Network>, notifiers: Notifiers) -> Carried {
     let notifiers = Arc::new(notifiers);
-    recipients().push(notifiers.clone());
-    let asked_of = connection().lock().expect("views rpc").clone();
+    lock(&network.carried).push(notifiers.clone());
+    let asked_of = lock(&network.connection).clone();
     if asked_of.client.is_some() {
-        let programs = roster().lock().clone();
+        let programs = network.roster.lock().clone();
         notifiers.reconcile(&asked_of, &programs);
     }
-    Carried(notifiers)
+    Carried(notifiers, Arc::downgrade(network))
 }
 
 /// A recipient's notifiers, running while this lives: dropped (the
 /// account's last device left), every one of them stops and no roster read
 /// starts them again.
-pub struct Carried(Arc<Notifiers>);
+pub struct Carried(Arc<Notifiers>, std::sync::Weak<Network>);
 
 impl Drop for Carried {
     fn drop(&mut self) {
-        recipients().retain(|set| !Arc::ptr_eq(set, &self.0));
+        if let Some(network) = self.1.upgrade() {
+            lock(&network.carried).retain(|set| !Arc::ptr_eq(set, &self.0));
+        }
         self.0.stop_all();
     }
 }
 
-/// After a roster read on `asked_of`: the person's notifiers, unless this
-/// host has no one at it (`Preload::Headless`), and every recipient's.
-pub(super) fn reconcile_all(asked_of: &Connection, programs: &[Program]) {
-    if crate::contract::os().limits().preload != crate::contract::Preload::Headless {
-        notifiers().reconcile(asked_of, programs);
+impl Network {
+    /// After a roster read on `asked_of`: the person's notifiers, unless
+    /// this host has no one at it (`Preload::Headless`), and every carried
+    /// recipient's.
+    pub(super) fn reconcile_notifiers(&self, asked_of: &Connection, programs: &[Program]) {
+        if crate::contract::os().limits().preload != crate::contract::Preload::Headless {
+            self.notifiers.reconcile(asked_of, programs);
+        }
+        let sets = lock(&self.carried).clone();
+        for set in sets {
+            set.reconcile(asked_of, programs);
+        }
     }
-    let sets = recipients().clone();
-    for set in sets {
-        set.reconcile(asked_of, programs);
-    }
-}
 
-/// Every notifier stopped, the person's and every recipient's.
-pub(super) fn stop_every() {
-    notifiers().stop_all();
-    let sets = recipients().clone();
-    for set in sets {
-        set.stop_all();
+    /// Every notifier on this network stopped, the person's and every
+    /// recipient's.
+    pub(super) fn stop_notifiers(&self) {
+        self.notifiers.stop_all();
+        let sets = lock(&self.carried).clone();
+        for set in sets {
+            set.stop_all();
+        }
+    }
+
+    /// Its `Seats` hands the notifiers the session it hands every seat.
+    pub(crate) fn set_props(&self, session: Vec<u8>) {
+        self.props.send_if_modified(|props| {
+            let moved = props.as_ref() != Some(&session);
+            *props = Some(session);
+            moved
+        });
+    }
+
+    /// What its notifiers ask the app to move, each with its program, for
+    /// the window thread (its `Seats` routes it as a pane's). Installing it
+    /// replaces the one before.
+    pub(crate) fn intents(
+        &self,
+    ) -> futures::channel::mpsc::UnboundedReceiver<(&'static str, Intent)> {
+        let (send, receive) = futures::channel::mpsc::unbounded();
+        *lock(&self.said) = Some(send);
+        receive
+    }
+
+    pub(crate) fn said(&self, program: &'static str, intent: Intent) {
+        if let Some(send) = &*lock(&self.said) {
+            let _ = send.unbounded_send((program, intent));
+        }
     }
 }
 
@@ -351,27 +366,21 @@ fn blocked_in(settings: &Settings) -> Vec<String> {
         .collect()
 }
 
-/// The app left the network: every notifier stops.
-pub(crate) fn disconnected() {
-    stop_every();
-}
-
-/// The person's word on `program`'s notices: blocked stops its notifier,
-/// on every network, anything else starts it where a network lists the
-/// program (in hand, on the views' connection and roster; followed, on the
-/// set's own).
+/// The person's word on `program`'s notices: blocked stops its notifier
+/// on every network, anything else starts it on each network that lists
+/// the program, on that network's connection and roster.
 pub(crate) fn permission_moved(program: &str, permission: Permission) {
-    if permission == Permission::Block {
-        notifiers().stop(program);
-    } else {
-        let network = roster::notified_network();
+    for network in roster::networks() {
+        if permission == Permission::Block {
+            network.notifiers.stop(program);
+            continue;
+        }
         let asked_of = lock(&network.connection).clone();
         if asked_of.client.is_some() {
             let programs = network.roster.lock().clone();
-            notifiers().reconcile(&asked_of, &programs);
+            network.notifiers.reconcile(&asked_of, &programs);
         }
     }
-    follow::permission_moved(program, permission);
 }
 
 /// Each of `programs`' notifiers out of its code, for `recipient` (none:
@@ -389,7 +398,6 @@ fn start(
     asked_of: Connection,
     (recipient, fanout, runs): (Option<Arc<Recipient>>, Option<Arc<Fanout>>, Runs),
 ) {
-    let loading = Loading::new();
     // a test's prefs are its own thread's (`backend::prefs`): the notifier
     // it starts reads the same
     #[cfg(any(test, feature = "test-support"))]
@@ -414,9 +422,10 @@ fn start(
             let Some(mut notifier) = load(program, &code, bare, &asked_of, runs).await else {
                 continue;
             };
-            let session = match &recipient {
-                Some(recipient) => recipient.session.subscribe(),
-                None => props().subscribe(),
+            let session = match (&recipient, asked_of.on.get()) {
+                (Some(recipient), _) => recipient.session.subscribe(),
+                (None, Some(network)) => network.props.subscribe(),
+                (None, None) => continue,
             };
             notifier.recipient = recipient.clone();
             notifier.fanout = fanout.clone().map(FanoutSeat::new);
@@ -431,34 +440,9 @@ fn start(
                 tracing::warn!(target: "ducktape::app", program, %error, "no thread to run the notifier on");
             }
         }
-        drop(loading);
     };
     if let Err(error) = rt::task::worker("notifiers", found) {
         tracing::warn!(target: "ducktape::app", %error, "no thread to find the notifiers on");
-    }
-}
-
-/// Notifier loads under way in the process, each a fetch and a compile:
-/// a followed set's first read waits for none to be left ([`follow`]), so
-/// sets started one after another never load at once.
-fn loads() -> &'static tokio::sync::watch::Sender<usize> {
-    static LOADS: OnceLock<tokio::sync::watch::Sender<usize>> = OnceLock::new();
-    LOADS.get_or_init(|| tokio::sync::watch::channel(0).0)
-}
-
-/// One load counted while it lives.
-struct Loading;
-
-impl Loading {
-    fn new() -> Self {
-        loads().send_modify(|loads| *loads += 1);
-        Loading
-    }
-}
-
-impl Drop for Loading {
-    fn drop(&mut self) {
-        loads().send_modify(|loads| *loads -= 1);
     }
 }
 
@@ -694,12 +678,14 @@ async fn drive(
         tell_recipients(&mut notifier);
         let again = redrawn(&mut notifier, &current).await;
         gauge.set(notifier.memory_bytes() as u64, notifier.memory_resident());
+        let network = notifier.connection.on.get();
         for intent in std::mem::take(&mut notifier.intents) {
-            match &notifier.recipient {
-                Some(recipient) => {
+            match (&notifier.recipient, &network) {
+                (Some(recipient), _) => {
                     let _ = recipient.said.unbounded_send((notifier.program, intent));
                 }
-                None => said(notifier.program, intent),
+                (None, Some(network)) => network.said(notifier.program, intent),
+                (None, None) => {}
             }
         }
         if let Some(fault) = &notifier.fault {
@@ -855,61 +841,8 @@ async fn sleep_until(due: Option<rt::time::Instant>) {
     }
 }
 
-/// The session every view gets as its props, as `Seats` last encoded it:
-/// a notifier is handed the same.
-pub(crate) fn props() -> &'static tokio::sync::watch::Sender<Option<Vec<u8>>> {
-    static PROPS: OnceLock<tokio::sync::watch::Sender<Option<Vec<u8>>>> = OnceLock::new();
-    PROPS.get_or_init(|| tokio::sync::watch::channel(None).0)
-}
-
-/// `Seats` hands the notifiers the session it hands every seat.
-pub(crate) fn set_props(session: Vec<u8>) {
-    props().send_if_modified(|props| {
-        let moved = props.as_ref() != Some(&session);
-        *props = Some(session);
-        moved
-    });
-}
-
 /// Where a set of notifiers' intents go, each with its program.
 pub type Said = futures::channel::mpsc::UnboundedSender<(&'static str, Intent)>;
-
-#[cfg(not(any(test, feature = "test-support")))]
-static HEARD: Mutex<Option<Said>> = Mutex::new(None);
-
-#[cfg(any(test, feature = "test-support"))]
-thread_local! {
-    /// Each test's `Seats` is its thread's own: one test's never replaces,
-    /// and so never drops, another's (a drop wakes that test's task from
-    /// this thread, which its scheduler refuses). A notifier a test starts
-    /// runs on a thread of its own and so routes nothing.
-    static HEARD: std::cell::RefCell<Option<Said>> = const { std::cell::RefCell::new(None) };
-}
-
-/// `change` on where the notifiers' intents go.
-fn heard<R>(change: impl FnOnce(&mut Option<Said>) -> R) -> R {
-    #[cfg(not(any(test, feature = "test-support")))]
-    return change(&mut lock(&HEARD));
-    #[cfg(any(test, feature = "test-support"))]
-    HEARD.with(|heard| change(&mut heard.borrow_mut()))
-}
-
-/// What the notifiers ask the app to move, each with its program, for the
-/// window thread (`Seats` routes it as a pane's). Installing it replaces
-/// the one before; the app installs one.
-pub(crate) fn intents() -> futures::channel::mpsc::UnboundedReceiver<(&'static str, Intent)> {
-    let (send, receive) = futures::channel::mpsc::unbounded();
-    heard(|heard| *heard = Some(send));
-    receive
-}
-
-pub(crate) fn said(program: &'static str, intent: Intent) {
-    heard(|heard| {
-        if let Some(send) = heard {
-            let _ = send.unbounded_send((program, intent));
-        }
-    });
-}
 
 /// A turn's answers as a notifier takes them: the borsh of the answers and
 /// stream items, the only events a notifier hears (it has no tree, no

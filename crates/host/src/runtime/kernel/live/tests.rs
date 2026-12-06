@@ -27,11 +27,12 @@ fn live_guest() -> (View, std_mpsc::Receiver<(Ask, Ends)>) {
 fn live_guest_refusing(refusing: Vec<wire::Error>) -> (View, std_mpsc::Receiver<(Ask, Ends)>) {
     let mut view = view();
     let (opened, opens) = std_mpsc::channel();
-    view.connection = fake_connection(view.connection.rev, opened, refusing);
+    view.connection = fake_connection(&view.connection, view.connection.rev, opened, refusing);
     (view, opens)
 }
 
 fn fake_connection(
+    current: &super::super::super::Connection,
     rev: u64,
     opened: std_mpsc::Sender<(Ask, Ends)>,
     refusing: Vec<wire::Error>,
@@ -43,7 +44,7 @@ fn fake_connection(
         chain: "net#1".into(),
         rev,
         live: Some(Arc::new(Fake(Mutex::new(opened), Mutex::new(refusing)))),
-        on: Default::default(),
+        on: current.on.clone(),
     }
 }
 
@@ -515,7 +516,12 @@ fn a_reconnect_inside_the_network_takes_a_rooms_tracks_down_first() {
         Ok(Watching::Announce(LiveAnnounce { up: true, .. }))
     ));
     let (reopened, reopens) = std_mpsc::channel();
-    let connection = fake_connection(view.connection.rev + 1, reopened, Vec::new());
+    let connection = fake_connection(
+        &view.connection,
+        view.connection.rev + 1,
+        reopened,
+        Vec::new(),
+    );
     view.reconnect(&connection);
     let (again, _ends) = opened(&reopens);
     assert!(matches!(again, Ask::Watch { .. }));
@@ -554,7 +560,12 @@ fn a_reconnect_opens_a_live_subscription_again_on_the_new_session() {
         }
     ));
     let (reopened, reopens) = std_mpsc::channel();
-    let connection = fake_connection(view.connection.rev + 1, reopened, Vec::new());
+    let connection = fake_connection(
+        &view.connection,
+        view.connection.rev + 1,
+        reopened,
+        Vec::new(),
+    );
     view.reconnect(&connection);
     assert_eq!(view.pending, [], "the subscription was not refused");
     let (again, _ends) = opened(&reopens);
@@ -866,7 +877,7 @@ fn a_host_subscription_streams_items_and_subscribes_again_on_the_announce() {
 
 #[tokio::test]
 async fn a_pieces_tracks_go_on_its_seats_network() {
-    let network = crate::runtime::Network::new(false);
+    let network = crate::runtime::Network::new();
     let client = crate::backend::rpc_client("http://127.0.0.1:9");
     network.take(&client, "other", "other#1");
     let live = HostLive::new("piece", &network);
@@ -877,8 +888,8 @@ async fn a_pieces_tracks_go_on_its_seats_network() {
 #[test]
 fn a_close_ends_every_networks_live_session() {
     let networks = [
-        crate::runtime::Network::new(false),
-        crate::runtime::Network::new(false),
+        crate::runtime::Network::new(),
+        crate::runtime::Network::new(),
     ];
     let client = crate::backend::rpc_client("http://127.0.0.1:9");
     for (nth, network) in networks.iter().enumerate() {

@@ -51,7 +51,7 @@ fn a_network_whose_node_runs_on_another_computer_leaves_the_chain_alone() {
         founded: 1,
     };
     let desk = Desk::running(&[(other, NODE)]);
-    let planned = block_on(plan(&desk, None, ME, ending(), None)).expect("a plan");
+    let planned = block_on(plan(&desk, None, ME, ending())).expect("a plan");
     assert_eq!(planned.chain, OnChain::Elsewhere);
     assert_eq!(planned.node, None);
 }
@@ -64,7 +64,7 @@ fn of_two_nodes_here_only_the_one_whose_workspace_names_the_chain_is_stopped_and
     };
     let beside = "/home/person/.ducktape/nodes/5e6f7a8b";
     let desk = Desk::running(&[(other, beside), (ending(), NODE)]);
-    let planned = block_on(plan(&desk, None, ME, ending(), None)).expect("a plan");
+    let planned = block_on(plan(&desk, None, ME, ending())).expect("a plan");
     assert_eq!(planned.node, Some(workspace_at(NODE)));
     assert_eq!(block_on(stop_node(&desk, &planned)), Ended::Done);
     assert_eq!(desk.done(), vec![format!("stop {NODE}")]);
@@ -75,7 +75,7 @@ fn of_two_nodes_here_only_the_one_whose_workspace_names_the_chain_is_stopped_and
 #[test]
 fn a_node_that_does_not_answer_leaves_the_chain_unreadable() {
     let desk = Desk::running(&[(ending(), NODE)]);
-    let planned = block_on(plan(&desk, None, ME, ending(), None)).expect("a plan");
+    let planned = block_on(plan(&desk, None, ME, ending())).expect("a plan");
     assert!(matches!(planned.chain, OnChain::Unreadable(_)));
     assert!(planned.node.is_some());
 }
@@ -283,11 +283,6 @@ fn a_model_account_already_gone_reads_as_gone() {
 
 #[test]
 fn keys_are_not_deleted_while_the_chain_is_unread_unless_its_steps_are_confirmed_undone() {
-    let profile = Place {
-        what: What::Profile(PathBuf::from("/profiles/ending")),
-        present: true,
-        bytes: 10,
-    };
     let keys = Place {
         what: What::Keys(PathBuf::from("/remotes/ending")),
         present: true,
@@ -303,7 +298,7 @@ fn keys_are_not_deleted_while_the_chain_is_unread_unless_its_steps_are_confirmed
         ends: ending(),
         chain: OnChain::Unreadable("no answer".to_owned()),
         node: Some(workspace_at(NODE)),
-        places: vec![profile, keys, device_key],
+        places: vec![keys, device_key],
     };
     assert!(block_on(remove_local(&desk, &planned, Consent::Plan)).is_err());
     assert!(desk.done().is_empty());
@@ -319,7 +314,6 @@ fn keys_are_not_deleted_while_the_chain_is_unread_unless_its_steps_are_confirmed
             What::Workspace(PathBuf::from(NODE)),
             What::Keys(PathBuf::from("/remotes/ending")),
             What::DeviceKey("ending".to_owned()),
-            What::Profile(PathBuf::from("/profiles/ending")),
         ]
     );
 }

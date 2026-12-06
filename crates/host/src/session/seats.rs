@@ -9,13 +9,14 @@
 //! `SeatsEvent`.
 //! Which panes exist, and in which window, is the shell's
 //! (the desktop's `shell::entities::DeskSeats` follows its desks). Each
-//! program's notifier (`runtime::notifier`) is handed the same session and
-//! has what it asks routed as a pane's.
+//! program's notifier on its network (`runtime::notifier`) is handed the
+//! same session and has what it asks routed as a pane's.
 use super::rail::Opening;
 use super::{Account, Notifications, Rail, Session};
 use crate::runtime::{Intent, Network, Opener, Placed, Seat, Turn};
+use futures::StreamExt as _;
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Context, Entity, EventEmitter, Subscription,
+    AnyWindowHandle, App, AppContext as _, Context, Entity, EventEmitter, Subscription, Task,
 };
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -75,8 +76,8 @@ pub struct Seats {
     notifications: Entity<Notifications>,
     network: Arc<Network>,
     props: Vec<u8>,
-    hands_notifiers: bool,
     _observing: Vec<Subscription>,
+    _intents: Task<()>,
 }
 
 impl EventEmitter<SeatsEvent> for Seats {}
@@ -88,13 +89,21 @@ impl Seats {
         rail: &Entity<Rail>,
         notifications: &Entity<Notifications>,
         network: Arc<Network>,
-        in_hand: bool,
         cx: &mut Context<Self>,
     ) -> Self {
+        let mut heard = network.intents();
+        let _intents = cx.spawn(async move |this, cx| {
+            while let Some((program, intent)) = heard.next().await {
+                let routed = this.update(cx, |seats, cx| seats.notifier_said(program, intent, cx));
+                if routed.is_err() {
+                    break;
+                }
+            }
+        });
         let mut this = Self {
             map: BTreeMap::new(),
             props: Vec::new(),
-            hands_notifiers: in_hand,
+            _intents,
             _observing: vec![
                 cx.observe(session, |this, _, cx| this.props_moved(cx)),
                 cx.observe(account, |this, _, cx| this.props_moved(cx)),
@@ -106,20 +115,11 @@ impl Seats {
             network,
         };
         this.props = this.encode(cx);
-        if this.hands_notifiers {
-            crate::runtime::notifier::set_props(this.props.clone());
-        }
+        this.network.set_props(this.props.clone());
         this
     }
 
-    pub fn hand_notifiers(&mut self, on: bool) {
-        self.hands_notifiers = on;
-        if on {
-            crate::runtime::notifier::set_props(self.props.clone());
-        }
-    }
-
-    pub fn notifier_said(&mut self, program: &'static str, intent: Intent, cx: &mut Context<Self>) {
+    fn notifier_said(&mut self, program: &'static str, intent: Intent, cx: &mut Context<Self>) {
         self.route(program, crate::runtime::notifier::INSTANCE, intent, cx);
     }
 
@@ -147,9 +147,7 @@ impl Seats {
             return;
         }
         self.props = props;
-        if self.hands_notifiers {
-            crate::runtime::notifier::set_props(self.props.clone());
-        }
+        self.network.set_props(self.props.clone());
         for routed in self.map.values() {
             let props = self.props.clone();
             routed.seat.update(cx, |seat, cx| seat.set_props(props, cx));

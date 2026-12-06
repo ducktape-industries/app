@@ -46,20 +46,17 @@ pub(super) struct Node {
 }
 
 impl Node {
-    /// The roster the request reads: its set's, or the app's.
+    /// The roster the request reads: its network's.
     pub(super) fn roster(&self) -> super::super::Roster {
         self.on.roster()
     }
 
-    /// What signs its queries: a set's, the reader (the seated key is the
-    /// network in hand's); the views', the seated key or the reader.
+    /// What signs its queries: a recipient's reader key, else the key seated
+    /// for its network or the device's reader.
     pub(super) fn signer(&self) -> std::sync::Arc<dyn noded_client::Signer> {
-        if let Some(reader) = self.on.reader() {
-            return reader;
-        }
-        match self.on.followed() {
-            true => crate::contract::os().reader(),
-            false => backend::query_signer(&self.network),
+        match self.on.reader() {
+            Some(reader) => reader,
+            None => backend::query_signer(&self.network),
         }
     }
 }
@@ -1800,7 +1797,7 @@ pub async fn hold_codes(
     let node = Node {
         client,
         network,
-        on: super::super::roster::On::default(),
+        on: super::super::roster::On::none(),
     };
     held_codes(&node, codes)
         .await
@@ -1815,7 +1812,7 @@ pub async fn put_bytes(
     let node = Node {
         client,
         network,
-        on: super::super::roster::On::default(),
+        on: super::super::roster::On::none(),
     };
     let blobs = (blobs.into_iter())
         .map(|(kind, bytes)| Blob {

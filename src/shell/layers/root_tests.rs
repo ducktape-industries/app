@@ -72,7 +72,7 @@ fn a_still_chain_draws_no_frame(cx: &mut TestAppContext) {
     const PROGRAM: &str = "root-still-view";
     let _on = crate::perf::on_for_test();
     let (app, key, view, mut native) = console(cx);
-    crate::runtime::seat_drawing_for_test(PROGRAM, 400, line("a line"));
+    crate::runtime::seat_drawing_for_test(&app.net.network, PROGRAM, 400, line("a line"));
     set_motion(&app, false, &mut native);
     pane(&view, PaneMessage::Select(PROGRAM), &mut native);
     let (source, _) = source(|_| Ok(status(7)));
@@ -137,7 +137,7 @@ fn a_pane_wake_leaves_the_chrome_alone(cx: &mut TestAppContext) {
     const PROGRAM: &str = "root-wake-view";
     let _on = crate::perf::on_for_test();
     let (app, key, view, mut native) = console(cx);
-    crate::runtime::seat_drawing_for_test(PROGRAM, 400, line("first"));
+    crate::runtime::seat_drawing_for_test(&app.net.network, PROGRAM, 400, line("first"));
     set_motion(&app, false, &mut native);
     pane(&view, PaneMessage::Select(PROGRAM), &mut native);
     for _ in 0..8 {
@@ -145,7 +145,7 @@ fn a_pane_wake_leaves_the_chrome_alone(cx: &mut TestAppContext) {
     }
     let (chrome, tree) = (window_count(key, "renders.chrome"), tree_renders(PROGRAM));
     assert!(chrome > 0 && tree > 0, "the bar and the tree drew");
-    crate::runtime::seat_drawing_for_test(PROGRAM, 400, line("again"));
+    crate::runtime::seat_drawing_for_test(&app.net.network, PROGRAM, 400, line("again"));
     for _ in 0..4 {
         frame(&mut native);
     }
@@ -166,7 +166,7 @@ fn a_toast_re_renders_its_layer_only(cx: &mut TestAppContext) {
     const PROGRAM: &str = "root-toast-view";
     let _on = crate::perf::on_for_test();
     let (app, key, view, mut native) = console(cx);
-    crate::runtime::seat_drawing_for_test(PROGRAM, 400, line("a line"));
+    crate::runtime::seat_drawing_for_test(&app.net.network, PROGRAM, 400, line("a line"));
     set_motion(&app, false, &mut native);
     pane(&view, PaneMessage::Select(PROGRAM), &mut native);
     for _ in 0..8 {
@@ -203,7 +203,7 @@ fn typing_in_spotlight_renders_the_overlay_layer_only(cx: &mut TestAppContext) {
     const PROGRAM: &str = "root-keystroke-view";
     let _on = crate::perf::on_for_test();
     let (app, key, view, mut native) = console(cx);
-    crate::runtime::seat_drawing_for_test(PROGRAM, 400, line("a line"));
+    crate::runtime::seat_drawing_for_test(&app.net.network, PROGRAM, 400, line("a line"));
     set_motion(&app, false, &mut native);
     pane(&view, PaneMessage::Select(PROGRAM), &mut native);
     super::tests::show(&view, Some(Overlay::Spotlight), &mut native);
@@ -613,11 +613,19 @@ fn a_toast_paints_over_an_open_menu(cx: &mut TestAppContext) {
 fn the_centre_hears_the_front_pane_without_a_frame(cx: &mut TestAppContext) {
     const PROGRAM: &str = "root-front-view";
     let (app, key, view, mut native) = console(cx);
-    crate::runtime::seat_for_test(PROGRAM, 400);
+    crate::runtime::seat_for_test(&app.net.network, PROGRAM, 400);
     native.update(|window, _| window.activate_window());
     settle(&mut native);
     let front = |native: &mut VisualTestContext| {
-        native.update(|_, cx| app.notifications.read(cx).center().lock().front)
+        native.update(|_, cx| {
+            app.notifications
+                .read(cx)
+                .center()
+                .lock()
+                .front
+                .clone()
+                .map(|(key, _, program)| (key, program))
+        })
     };
     assert_ne!(front(&mut native), Some((key, PROGRAM)));
     pane(&view, PaneMessage::Select(PROGRAM), &mut native);
@@ -627,26 +635,29 @@ fn the_centre_hears_the_front_pane_without_a_frame(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_view_is_visible_only_while_its_window_is_in_front(cx: &mut TestAppContext) {
     const PROGRAM: &str = "root-visible-view";
-    let (_, _, view, mut native) = console(cx);
-    crate::runtime::seat_for_test(PROGRAM, 400);
+    let (app, _, view, mut native) = console(cx);
+    crate::runtime::seat_for_test(&app.net.network, PROGRAM, 400);
     native.update(|window, _| window.activate_window());
     pane(&view, PaneMessage::Select(PROGRAM), &mut native);
     for _ in 0..4 {
         frame(&mut native);
     }
     assert!(
-        crate::runtime::visible_for_test(PROGRAM),
+        crate::runtime::visible_for_test(&app.net.network, PROGRAM),
         "the window in front shows its pane"
     );
     native.deactivate_window();
     settle(&mut native);
     assert!(
-        !crate::runtime::visible_for_test(PROGRAM),
+        !crate::runtime::visible_for_test(&app.net.network, PROGRAM),
         "a window the person left still read as looked at"
     );
     native.update(|window, _| window.activate_window());
     settle(&mut native);
-    assert!(crate::runtime::visible_for_test(PROGRAM), "back in front");
+    assert!(
+        crate::runtime::visible_for_test(&app.net.network, PROGRAM),
+        "back in front"
+    );
 }
 
 #[gpui_kit::test]
@@ -654,7 +665,7 @@ fn a_pane_move_between_windows_keeps_its_seat_and_tree(cx: &mut TestAppContext) 
     const PROGRAM: &str = "root-move-view";
     let _on = crate::perf::on_for_test();
     let (app, key, view, mut native) = console(cx);
-    crate::runtime::seat_drawing_for_test(PROGRAM, 400, line("kept"));
+    crate::runtime::seat_drawing_for_test(&app.net.network, PROGRAM, 400, line("kept"));
     set_motion(&app, false, &mut native);
     pane(&view, PaneMessage::Select(PROGRAM), &mut native);
     for _ in 0..4 {
@@ -760,7 +771,7 @@ fn cached_frame_quads_without_reader(native: &mut VisualTestContext) -> Vec<gpui
 fn a_cached_dialog_dims_the_panes(cx: &mut TestAppContext) {
     const PROGRAM: &str = "root-scrim-view";
     let (app, _, view, mut native) = console(cx);
-    crate::runtime::seat_drawing_for_test(PROGRAM, 400, line("a line"));
+    crate::runtime::seat_drawing_for_test(&app.net.network, PROGRAM, 400, line("a line"));
     set_motion(&app, false, &mut native);
     pane(&view, PaneMessage::Select(PROGRAM), &mut native);
     for _ in 0..4 {
@@ -936,7 +947,7 @@ fn a_views_deferred_draw_stays_under_a_dialog(cx: &mut TestAppContext) {
             interactivity: Default::default(),
             children: vec![root],
         });
-        crate::runtime::seat_drawing_for_test(program, 400, root);
+        crate::runtime::seat_drawing_for_test(&app.net.network, program, 400, root);
         set_motion(&app, false, &mut native);
         pane(&view, PaneMessage::Select(program), &mut native);
         for _ in 0..4 {
@@ -1012,7 +1023,12 @@ fn a_dialogs_scrim_over_a_views_tooltip_source_closes_the_tooltip(cx: &mut TestA
             })),
             children: Vec::new(),
         });
-        crate::runtime::seat_frame_for_test(program, 400, tooltip_frame(root, 7, tip));
+        crate::runtime::seat_frame_for_test(
+            &app.net.network,
+            program,
+            400,
+            tooltip_frame(root, 7, tip),
+        );
         set_motion(&app, false, &mut native);
         pane(&view, PaneMessage::Select(program), &mut native);
         for _ in 0..4 {
@@ -1124,14 +1140,14 @@ fn a_views_deferred_draw_takes_no_click_outside_its_pane(cx: &mut TestAppContext
         })),
         children: Vec::new(),
     });
-    crate::runtime::seat_drawing_for_test(HOSTILE, 400, hostile);
-    crate::runtime::seat_drawing_for_test(NEIGHBOUR, 400, neighbour);
     let mut seed = Seed::boot();
     seed.roster = Default::default();
     seed.center = Default::default();
     seed.screen = Screen::Desk;
     seed.account.key = ducktape_host::backend::KeySeat::Open("ab".into());
     let (app, _, view, mut native) = open_console(seed, cx);
+    crate::runtime::seat_drawing_for_test(&app.net.network, HOSTILE, 400, hostile);
+    crate::runtime::seat_drawing_for_test(&app.net.network, NEIGHBOUR, 400, neighbour);
     set_motion(&app, false, &mut native);
     pane(&view, PaneMessage::Select(HOSTILE), &mut native);
     pane(&view, PaneMessage::Split(NEIGHBOUR), &mut native);
@@ -1259,13 +1275,13 @@ fn cascade(
         })),
         children: Vec::new(),
     });
-    crate::runtime::seat_frame_for_test(back, 400, tree);
-    crate::runtime::seat_drawing_for_test(front, 400, body);
     let mut seed = Seed::boot();
     seed.roster = Default::default();
     seed.center = Default::default();
     seed.screen = Screen::Desk;
     let (app, _, view, mut native) = open_console(seed, cx);
+    crate::runtime::seat_frame_for_test(&app.net.network, back, 400, tree);
+    crate::runtime::seat_drawing_for_test(&app.net.network, front, 400, body);
     set_motion(&app, false, &mut native);
     pane(&view, PaneMessage::Select(back), &mut native);
     pane(&view, PaneMessage::Split(front), &mut native);
