@@ -696,34 +696,27 @@ impl LauncherLayer {
             .install
             .iter()
             .any(|step| step.progress == Progress::Failed);
-        let founded_here = state.founded_here;
-        let again = failed.then(|| match founded_here {
-            true => ink::button(
-                "installing-start-over",
-                "Start over",
-                Kind::Primary,
-                self.on_founding(Founding::start_over),
-                false,
-                &ink,
-            ),
-            false => ink::button(
+        let again = failed.then(|| {
+            ink::button(
                 "installing-again",
                 "Try again",
                 Kind::Primary,
                 self.on_founding(Founding::place),
                 false,
                 &ink,
-            ),
+            )
         });
-        let same_node = note(
-            SharedString::from("installing-same-node"),
-            "A terminal reaches this node with ducktape --workspace ~/.ducktape/local service stop, or service uninstall.",
-            ink.muted,
-        );
+        let same_node = state.node_workspace.as_ref().map(|workspace| {
+            let reached = format!(
+                "A terminal reaches this node with ducktape --workspace {} service stop, or service uninstall.",
+                workspace.display()
+            );
+            note(SharedString::from("installing-same-node"), reached, ink.muted)
+        });
         let body = std::iter::once(progress("Node", &state.install, &ink))
             .chain(step_rows(&state.install, &ink))
             .chain(self.founding_error(cx, &ink))
-            .chain([same_node.into_any_element()])
+            .chain(same_node.map(|note| note.into_any_element()))
             .collect();
         self.frame(
             LauncherScreen {

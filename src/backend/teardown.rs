@@ -1,12 +1,12 @@
-//! This computer's side of ending a network: the node workspace the app keeps and its node, the
-//! network's key folder and device key, and its profile's folders.
+//! This computer's side of ending a network: the node workspace whose descriptor names it and its
+//! node, the network's key folder and device key, and its profile's folders.
 
 use std::path::{Path, PathBuf};
 
 use borsh::BorshDeserialize;
 use ducktape_teardown::{Chain, Computer, Ended, Place, What, Workspace};
 
-const DESCRIPTOR: &str = "network";
+use super::local_node::DESCRIPTOR;
 
 pub(crate) struct ThisComputer;
 
@@ -25,12 +25,13 @@ impl Computer for ThisComputer {
         super::app_dirs::profile_named().map(str::to_owned)
     }
 
-    fn workspace(&self) -> rt::Fut<'static, Result<Option<Workspace>, String>> {
+    fn workspace(&self, chain: &Chain) -> rt::Fut<'static, Result<Option<Workspace>, String>> {
+        let chain = chain.clone();
         Box::pin(async move {
-            let path = super::local_node::workspace()?;
-            rt::task::blocking(move || workspace_at(path))
+            let reading = move || workspace_of(super::local_node::workspaces()?, &chain);
+            rt::task::blocking(reading)
                 .await
-                .map_err(|_| "reading the node's workspace did not finish".to_owned())?
+                .map_err(|_| "reading the node workspaces did not finish".to_owned())?
         })
     }
 
@@ -69,12 +70,12 @@ impl Computer for ThisComputer {
         })
     }
 
-    fn leave(&self) -> rt::Fut<'static, Result<(), String>> {
-        Box::pin(async move { super::local_node::left().await })
+    fn leave(&self, workspace: PathBuf) -> rt::Fut<'static, Result<(), String>> {
+        Box::pin(async move { super::local_node::left(workspace).await })
     }
 
-    fn stop_node(&self) -> rt::Fut<'static, Result<(), String>> {
-        Box::pin(async move { super::local_node::taken_off().await })
+    fn stop_node(&self, workspace: PathBuf) -> rt::Fut<'static, Result<(), String>> {
+        Box::pin(async move { super::local_node::taken_off(workspace).await })
     }
 
     fn remove(&self, what: What) -> rt::Fut<'static, Result<Ended, String>> {
@@ -86,26 +87,41 @@ impl Computer for ThisComputer {
     }
 }
 
-fn workspace_at(path: PathBuf) -> Result<Option<Workspace>, String> {
-    let there = path.is_dir();
-    if !there {
-        return Ok(None);
+fn workspace_of(workspaces: Vec<PathBuf>, chain: &Chain) -> Result<Option<Workspace>, String> {
+    let mut unread = None;
+    for path in workspaces {
+        let names_it = match chain_in(&path) {
+            Ok(held) => held.as_ref() == Some(chain),
+            Err(error) => {
+                unread.get_or_insert(error);
+                false
+            }
+        };
+        if names_it {
+            let bytes = bytes_in(&path).unwrap_or_default();
+            return Ok(Some(Workspace { path, bytes }));
+        }
     }
-    let descriptor = path.join(DESCRIPTOR);
-    let chain = match std::fs::read(&descriptor) {
+    match unread {
+        Some(error) => Err(error),
+        None => Ok(None),
+    }
+}
+
+fn chain_in(workspace: &Path) -> Result<Option<Chain>, String> {
+    let descriptor = workspace.join(DESCRIPTOR);
+    match std::fs::read(&descriptor) {
         Ok(bytes) => {
             let read: Descriptor = abi::decode(&bytes)
                 .map_err(|refusal| format!("{}: {}", descriptor.display(), refusal.sentence))?;
-            Some(Chain {
+            Ok(Some(Chain {
                 name: read.network,
                 founded: read.time,
-            })
+            }))
         }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => return Err(format!("{}: {error}", descriptor.display())),
-    };
-    let bytes = bytes_in(&path).unwrap_or_default();
-    Ok(Some(Workspace { path, chain, bytes }))
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("{}: {error}", descriptor.display())),
+    }
 }
 
 fn place(what: What) -> Place {
@@ -154,23 +170,67 @@ fn removed(what: What) -> Result<Ended, String> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_workspace_names_the_chain_its_descriptor_holds_and_one_without_holds_none() {
-        let dir = tempfile::tempdir().unwrap();
-        let workspace = dir.path().join("local");
-        std::fs::create_dir_all(&workspace).unwrap();
-        let unmade = workspace_at(workspace.clone()).unwrap().unwrap();
-        assert_eq!(unmade.chain, None);
-        let descriptor = ("ending".to_owned(), 1_796_000_000_000u64, 500u64);
+    fn founded(workspace: &Path, name: &str, founded: u64) {
+        std::fs::create_dir_all(workspace).unwrap();
+        let descriptor = (name.to_owned(), founded, 500u64);
         std::fs::write(workspace.join(DESCRIPTOR), abi::encode(&descriptor)).unwrap();
-        let made = workspace_at(workspace).unwrap().unwrap();
+    }
+
+    #[test]
+    fn a_chain_ends_in_the_one_workspace_whose_descriptor_names_it_and_in_none_where_none_does() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("local");
+        let (first, second, waiting) = (
+            dir.path().join("nodes").join("1a2b3c4d"),
+            dir.path().join("nodes").join("5e6f7a8b"),
+            dir.path().join("nodes").join("9c0d1e2f"),
+        );
+        founded(&local, "ending", 1);
+        founded(&first, "ending", 2);
+        founded(&second, "other", 2);
+        std::fs::create_dir_all(&waiting).unwrap();
+        let workspaces = vec![local.clone(), first.clone(), second.clone(), waiting];
+        let found = |name: &str, founded: u64| {
+            let chain = Chain {
+                name: name.to_owned(),
+                founded,
+            };
+            let workspace = workspace_of(workspaces.clone(), &chain).unwrap();
+            workspace.map(|workspace| workspace.path)
+        };
+        assert_eq!(found("ending", 1), Some(local));
+        assert_eq!(found("ending", 2), Some(first.clone()));
+        assert_eq!(found("other", 2), Some(second));
+        assert_eq!(found("other", 1), None);
+        let held = workspace_of(
+            vec![first.clone()],
+            &Chain {
+                name: "ending".to_owned(),
+                founded: 2,
+            },
+        );
+        assert!(held.unwrap().unwrap().bytes > 0);
+    }
+
+    #[test]
+    fn a_descriptor_that_does_not_decode_names_no_chain_and_is_refused_only_where_none_does() {
+        let dir = tempfile::tempdir().unwrap();
+        let broken = dir.path().join("nodes").join("1a2b3c4d");
+        std::fs::create_dir_all(&broken).unwrap();
+        std::fs::write(broken.join(DESCRIPTOR), b"x").unwrap();
+        let after = dir.path().join("nodes").join("5e6f7a8b");
+        founded(&after, "ending", 1);
         let chain = Chain {
             name: "ending".to_owned(),
-            founded: 1_796_000_000_000,
+            founded: 1,
         };
-        assert_eq!(made.chain, Some(chain));
-        assert!(made.bytes > 0);
-        assert_eq!(workspace_at(dir.path().join("none")).unwrap(), None);
+        let found = workspace_of(vec![broken.clone(), after.clone()], &chain).unwrap();
+        assert_eq!(found.map(|workspace| workspace.path), Some(after));
+        let refused = workspace_of(vec![broken.clone()], &chain).unwrap_err();
+        assert!(
+            refused.contains(&broken.join(DESCRIPTOR).display().to_string()),
+            "{refused}"
+        );
     }
 
     #[test]

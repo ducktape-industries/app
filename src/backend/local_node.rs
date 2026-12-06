@@ -1,6 +1,6 @@
-//! The node this computer runs for a person founding a network here: the ducktape release this
-//! build names, checked and installed as a service in the app's own workspace, `local` under the
-//! ducktape home, running the founder's halo; taken off the service manager when its network ends.
+//! The nodes this computer runs for networks founded here: the ducktape release this build names,
+//! checked and installed as a service in a workspace of each network's own, `nodes/<id>` under the
+//! ducktape home (`local` holds one founded before); taken off the service manager when it ends.
 use std::path::{Path, PathBuf};
 
 use ducktape_host::contract::{Installed, LocalNode};
@@ -8,8 +8,9 @@ use sha2::Digest as _;
 
 const INSTALLED: i32 = 0;
 const NODES: &str = "binaries";
-const SETTINGS: &str = "node.toml";
 const LOCAL: &str = "local";
+const WORKSPACES: &str = "nodes";
+pub(super) const DESCRIPTOR: &str = "network";
 const HALO_WORKSPACE: &str = "halo";
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 const PLATFORM: Option<&str> = Some("macos-aarch64");
@@ -42,36 +43,31 @@ pub(crate) fn on_this_computer() -> Option<&'static dyn LocalNode> {
 }
 
 impl LocalNode for Released {
-    fn fetch(&self) -> rt::Fut<'static, Result<PathBuf, String>> {
+    fn workspace(&self) -> rt::Fut<'static, Result<PathBuf, String>> {
+        Box::pin(async move {
+            let ducktape_home = ducktape_home::root()?;
+            rt::task::blocking(move || founding_workspace(&ducktape_home))
+                .await
+                .map_err(|_| "reading the node workspaces did not finish".to_owned())?
+        })
+    }
+
+    fn fetch(&self, workspace: PathBuf) -> rt::Fut<'static, Result<PathBuf, String>> {
         let (platform, release) = (self.platform, self.release);
-        Box::pin(async move { current(release, platform, &home()?, &workspace()?).await })
+        Box::pin(async move {
+            let (home, ducktape_home) = (home()?, ducktape_home::root()?);
+            retired_halo(&home, &local_workspace(&ducktape_home)).await?;
+            current(release, platform, &home, &workspace).await
+        })
     }
 
-    fn install(&self, binary: PathBuf) -> rt::Fut<'static, Result<Installed, String>> {
-        Box::pin(async move { installed(&binary, &workspace()?, &home()?).await })
+    fn install(
+        &self,
+        binary: PathBuf,
+        workspace: PathBuf,
+    ) -> rt::Fut<'static, Result<Installed, String>> {
+        Box::pin(async move { installed(&binary, &workspace, &home()?).await })
     }
-
-    fn address(&self) -> rt::Fut<'static, Result<Option<String>, String>> {
-        Box::pin(async move { served_at(&workspace()?).await })
-    }
-}
-
-async fn served_at(workspace: &Path) -> Result<Option<String>, String> {
-    let reading = workspace.join(SETTINGS);
-    let named = reading.display().to_string();
-    let text = rt::task::blocking(move || match std::fs::read_to_string(&reading) {
-        Ok(text) => Ok(Some(text)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(format!("{}: {error}", reading.display())),
-    })
-    .await
-    .map_err(|_| format!("reading {named} did not finish"))??;
-    let Some(text) = text else {
-        return Ok(None);
-    };
-    let settings: toml::Table = text.parse().map_err(|error| format!("{named}: {error}"))?;
-    let http = settings.get("http").and_then(toml::Value::as_str);
-    Ok(http.map(|http| format!("http://{http}")))
 }
 
 async fn current(
@@ -80,7 +76,6 @@ async fn current(
     home: &Path,
     workspace: &Path,
 ) -> Result<PathBuf, String> {
-    retired_halo(home, workspace).await?;
     let path = installed_at(home);
     let client = reqwest::Client::new();
     let named = fetched(&client, release).await?;
@@ -160,8 +155,8 @@ async fn installed(binary: &Path, workspace: &Path, home: &Path) -> Result<Insta
     }
 }
 
-pub(super) async fn taken_off() -> Result<(), String> {
-    taken_off_at(&home()?, &workspace()?).await
+pub(super) async fn taken_off(workspace: PathBuf) -> Result<(), String> {
+    taken_off_at(&home()?, &workspace).await
 }
 
 async fn taken_off_at(home: &Path, workspace: &Path) -> Result<(), String> {
@@ -169,8 +164,8 @@ async fn taken_off_at(home: &Path, workspace: &Path) -> Result<(), String> {
     uninstalled(&installed_at(home), workspace, home).await
 }
 
-pub(super) async fn left() -> Result<(), String> {
-    let (home, workspace) = (home()?, workspace()?);
+pub(super) async fn left(workspace: PathBuf) -> Result<(), String> {
+    let home = home()?;
     let workspace = workspace.display().to_string();
     let leave = ["--workspace", workspace.as_str(), "leave"];
     let output = ran(&installed_at(&home), &leave, &home).await?;
@@ -247,8 +242,51 @@ fn home() -> Result<PathBuf, String> {
         .ok_or_else(|| "ducktape goes under $HOME, which is not set".to_owned())
 }
 
-pub(super) fn workspace() -> Result<PathBuf, String> {
-    Ok(local_workspace(&ducktape_home::root()?))
+pub(super) fn workspaces() -> Result<Vec<PathBuf>, String> {
+    workspaces_in(&ducktape_home::root()?)
+}
+
+fn workspaces_in(ducktape_home: &Path) -> Result<Vec<PathBuf>, String> {
+    let local = local_workspace(ducktape_home);
+    let local_is_there = local.is_dir();
+    let made = made_workspaces(ducktape_home)?;
+    Ok(local_is_there
+        .then_some(local)
+        .into_iter()
+        .chain(made)
+        .collect())
+}
+
+fn founding_workspace(ducktape_home: &Path) -> Result<PathBuf, String> {
+    let workspaces = workspaces_in(ducktape_home)?;
+    let waiting = workspaces
+        .into_iter()
+        .find(|workspace| !workspace.join(DESCRIPTOR).exists());
+    let fresh = || {
+        ducktape_home
+            .join(WORKSPACES)
+            .join(format!("{:08x}", rand::random::<u32>()))
+    };
+    Ok(waiting.unwrap_or_else(fresh))
+}
+
+fn made_workspaces(ducktape_home: &Path) -> Result<Vec<PathBuf>, String> {
+    let folder = ducktape_home.join(WORKSPACES);
+    let unread = |error: std::io::Error| format!("{}: {error}", folder.display());
+    let entries = match std::fs::read_dir(&folder) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(unread(error)),
+    };
+    let mut made = Vec::new();
+    for entry in entries {
+        let path = entry.map_err(unread)?.path();
+        if path.is_dir() {
+            made.push(path);
+        }
+    }
+    made.sort();
+    Ok(made)
 }
 
 fn local_workspace(ducktape_home: &Path) -> PathBuf {
@@ -384,60 +422,120 @@ mod tests {
     }
 
     #[test]
-    fn the_local_node_answers_at_the_http_its_node_toml_names_and_none_without_one() {
-        let workspace = tempfile::tempdir().unwrap();
-        let read = |dir: &Path| rt::task::handle().block_on(served_at(dir));
-        assert_eq!(read(workspace.path()), Ok(None));
-        let settings =
-            "listen = \"127.0.0.1:4100\"\nhttp = \"127.0.0.1:8545\"\nhalo = \"0.0.0.0:4101\"\n";
-        std::fs::write(workspace.path().join(SETTINGS), settings).unwrap();
-        let served = Some("http://127.0.0.1:8545".to_owned());
-        assert_eq!(read(workspace.path()), Ok(served));
+    fn a_founding_installs_where_a_node_holds_no_network_yet_else_in_a_new_workspace_under_nodes() {
+        let ducktape_home = tempfile::tempdir().unwrap();
+        let root = ducktape_home.path();
+        std::fs::create_dir_all(local_workspace(root)).unwrap();
+        assert_eq!(founding_workspace(root), Ok(local_workspace(root)));
+        std::fs::write(local_workspace(root).join(DESCRIPTOR), b"founded").unwrap();
+        let first = founding_workspace(root).unwrap();
+        assert_eq!(first.parent(), Some(root.join(WORKSPACES).as_path()));
+        assert!(!first.exists());
+        std::fs::create_dir_all(&first).unwrap();
+        assert_eq!(founding_workspace(root), Ok(first.clone()));
+        std::fs::write(first.join(DESCRIPTOR), b"founded").unwrap();
+        let second = founding_workspace(root).unwrap();
+        assert_ne!(second, first);
+        assert_eq!(second.parent(), Some(root.join(WORKSPACES).as_path()));
     }
 
     #[test]
-    #[ignore = "installs the released node under a home of its own and founds a network on it through every founding step, which binds the UDP the pods sandbox refuses: integration.toml runs it on a Mac"]
-    fn the_released_node_replaces_another_is_founded_through_every_step_and_starts_over() {
+    fn the_workspaces_are_the_local_one_where_it_is_then_each_folder_under_nodes() {
+        let ducktape_home = tempfile::tempdir().unwrap();
+        let root = ducktape_home.path();
+        assert_eq!(workspaces_in(root), Ok(Vec::new()));
+        let made = [
+            root.join(WORKSPACES).join("b"),
+            root.join(WORKSPACES).join("a"),
+        ];
+        for workspace in &made {
+            std::fs::create_dir_all(workspace).unwrap();
+        }
+        std::fs::write(root.join(WORKSPACES).join("stray"), b"").unwrap();
+        let sorted = vec![made[1].clone(), made[0].clone()];
+        assert_eq!(workspaces_in(root), Ok(sorted.clone()));
+        std::fs::create_dir_all(local_workspace(root)).unwrap();
+        let listed = [vec![local_workspace(root)], sorted].concat();
+        assert_eq!(workspaces_in(root), Ok(listed));
+    }
+
+    #[test]
+    #[ignore = "installs the released node under a home of its own, founds a network on it through every founding step and installs a second node beside it, which binds the UDP the pods sandbox refuses: integration.toml runs it on a Mac"]
+    fn the_released_node_replaces_another_is_founded_and_a_second_founding_installs_beside_it() {
         let platform = PLATFORM.expect("a platform the release publishes a node for");
         let home = tempfile::tempdir().unwrap();
         let other = installed_at(home.path());
         std::fs::create_dir_all(other.parent().unwrap()).unwrap();
         std::fs::write(&other, b"a node of another release").unwrap();
-        let founded = rt::task::handle().block_on(rehearsed(platform, home.path().to_owned()));
-        let started_over = rt::task::handle().block_on(started_over(home.path().to_owned()));
+        let first = founding_workspace(&home.path().join(".ducktape")).unwrap();
+        let rehearsal = rehearsed(platform, home.path().to_owned(), first.clone());
+        let founded = rt::task::handle().block_on(rehearsal);
+        let beside = rt::task::handle().block_on(beside(home.path().to_owned(), first));
         founded.unwrap();
-        started_over.unwrap();
+        beside.unwrap();
     }
 
-    async fn started_over(home: PathBuf) -> Result<(), String> {
-        let workspace = local_workspace(&home.join(".ducktape"));
-        taken_off_at(&home, &workspace).await?;
-        let founded_network_was_there = workspace.join("network").exists();
-        std::fs::remove_dir_all(&workspace).map_err(|error| error.to_string())?;
-        let installed_again = installed(&installed_at(&home), &workspace, &home).await;
-        let cleared = taken_off_at(&home, &workspace).await;
-        if !founded_network_was_there {
-            return Err(format!("{} held no founded network", workspace.display()));
-        }
-        let waits_to_be_set_up = installed_again?.setup_code.is_some();
-        if !waits_to_be_set_up {
-            return Err(
-                "the node installed after its workspace was deleted has a network already"
-                    .to_owned(),
-            );
-        }
-        cleared
+    const SETTINGS: &str = "node.toml";
+
+    fn served_at(workspace: &Path) -> Result<Option<String>, String> {
+        let reading = workspace.join(SETTINGS);
+        let named = reading.display().to_string();
+        let text = match std::fs::read_to_string(&reading) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(format!("{named}: {error}")),
+        };
+        let settings: toml::Table = text.parse().map_err(|error| format!("{named}: {error}"))?;
+        let http = settings.get("http").and_then(toml::Value::as_str);
+        Ok(http.map(|http| format!("http://{http}")))
     }
 
-    async fn rehearsed(platform: &'static str, home: PathBuf) -> Result<(), String> {
-        let workspace = local_workspace(&home.join(".ducktape"));
+    async fn beside(home: PathBuf, first: PathBuf) -> Result<(), String> {
+        let second = founding_workspace(&home.join(".ducktape"))?;
+        let installed_beside = installed(&installed_at(&home), &second, &home).await;
+        let first_address = served_at(&first)?;
+        let first_answers = match &first_address {
+            Some(address) => answers(address).await,
+            None => Err(format!("{} names no http", first.display())),
+        };
+        let second_cleared = taken_off_at(&home, &second).await;
+        let first_cleared = taken_off_at(&home, &first).await;
+        if second == first {
+            return Err(format!("the second founding chose {}", first.display()));
+        }
+        let installed_beside = installed_beside?;
+        if installed_beside.setup_code.is_none() {
+            return Err("the node installed beside the first has a network already".to_owned());
+        }
+        let same_address = first_address.as_deref() == Some(installed_beside.address.as_str());
+        if same_address {
+            return Err(format!("both nodes answer at {}", installed_beside.address));
+        }
+        first_answers?;
+        second_cleared?;
+        first_cleared
+    }
+
+    async fn answers(address: &str) -> Result<(), String> {
+        let endpoint = noded_client::endpoint::endpoint_origin(address)
+            .ok_or("the node answers at no origin")?;
+        let client = backend::rpc_client(&endpoint);
+        let answering = client.answering(None).await;
+        answering.map(drop).map_err(|error| error.to_string())
+    }
+
+    async fn rehearsed(
+        platform: &'static str,
+        home: PathBuf,
+        workspace: PathBuf,
+    ) -> Result<(), String> {
         let release = option_env!("DUCKTAPE_NODE_RELEASE")
             .ok_or("integration.toml builds this test with DUCKTAPE_CHANNEL")?;
         let binary = current(release, platform, &home, &workspace).await?;
         let kept = current(release, platform, &home, &workspace).await?;
         assert_eq!(kept, binary);
         let installed = installed(&binary, &workspace, &home).await?;
-        let served = served_at(&workspace).await?;
+        let served = served_at(&workspace)?;
         if served.as_deref() != Some(installed.address.as_str()) {
             return Err(format!(
                 "node.toml names {served:?}, the install printed {}",

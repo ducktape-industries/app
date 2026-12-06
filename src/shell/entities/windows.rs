@@ -26,8 +26,8 @@
 //! row or its link there (`switching`).
 use super::arrangement::{self, Arrangement};
 use super::{
-    AccountEvent, Common, Desk, DeskSeats, Entities, Front, Listed, Net, Origin, Overlay, Overlays,
-    Popped, Screen, Session, SessionEvent, SettingsPage, Shared, Slice, Spotlight, Teardown,
+    AccountEvent, Common, Desk, DeskSeats, Entities, Front, Listed, Net, Overlay, Overlays, Popped,
+    Screen, Session, SessionEvent, SettingsPage, Shared, Slice, Spotlight, Teardown,
     WindowEntities, spawn_on_runtime,
 };
 use crate::runtime::notify::{CenterHandle, Entry};
@@ -302,8 +302,8 @@ impl Windows {
         cx: &mut Context<Self>,
     ) {
         let state = teardown.read(cx).get();
-        let ended_from_settings = state.from == Origin::Settings && state.all_gone();
-        if !ended_from_settings {
+        let all_gone = state.all_gone();
+        if !all_gone {
             return;
         }
         let mut ended = self.nets.iter().map(|(net, _)| net);

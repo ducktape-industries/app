@@ -3,11 +3,11 @@ use std::path::PathBuf;
 use futures::executor::block_on;
 use serde_json::json;
 
-use crate::fake::{Desk, Fake, node, unreached};
+use crate::fake::{Desk, Fake, NODE, node, unreached, workspace_at};
 use crate::{
     Chain, Consent, Delivery, Ended, Link, Model, OnChain, Place, Plan, Reached, What, ask_peer,
-    chain, close_link, close_when_delivered, delivery, leave, plan, remove_local, remove_model,
-    stop_node,
+    chain, close_link, close_when_delivered, deleted_in_order, delivery, leave, plan, remove_local,
+    remove_model, stop_node,
 };
 
 const ME: u64 = 5;
@@ -50,24 +50,32 @@ fn a_network_whose_node_runs_on_another_computer_leaves_the_chain_alone() {
         name: "ending".to_owned(),
         founded: 1,
     };
-    let desk = Desk::running(Some(other));
-    let planned = block_on(plan(&desk, None, ME, Some(ending()), None)).expect("a plan");
+    let desk = Desk::running(&[(other, NODE)]);
+    let planned = block_on(plan(&desk, None, ME, ending(), None)).expect("a plan");
     assert_eq!(planned.chain, OnChain::Elsewhere);
     assert_eq!(planned.node, None);
 }
 
 #[test]
-fn a_founding_that_failed_before_a_network_was_made_has_nothing_on_a_chain() {
-    let desk = Desk::running(None);
-    let planned = block_on(plan(&desk, None, ME, None, None)).expect("a plan");
-    assert_eq!(planned.chain, OnChain::Unmade);
-    assert!(planned.node.is_some());
+fn of_two_nodes_here_only_the_one_whose_workspace_names_the_chain_is_stopped_and_deleted() {
+    let other = Chain {
+        name: "other".to_owned(),
+        founded: 2,
+    };
+    let beside = "/home/person/.ducktape/nodes/5e6f7a8b";
+    let desk = Desk::running(&[(other, beside), (ending(), NODE)]);
+    let planned = block_on(plan(&desk, None, ME, ending(), None)).expect("a plan");
+    assert_eq!(planned.node, Some(workspace_at(NODE)));
+    assert_eq!(block_on(stop_node(&desk, &planned)), Ended::Done);
+    assert_eq!(desk.done(), vec![format!("stop {NODE}")]);
+    let deleted = deleted_in_order(&planned);
+    assert_eq!(deleted, vec![What::Workspace(PathBuf::from(NODE))]);
 }
 
 #[test]
 fn a_node_that_does_not_answer_leaves_the_chain_unreadable() {
-    let desk = Desk::running(Some(ending()));
-    let planned = block_on(plan(&desk, None, ME, Some(ending()), None)).expect("a plan");
+    let desk = Desk::running(&[(ending(), NODE)]);
+    let planned = block_on(plan(&desk, None, ME, ending(), None)).expect("a plan");
     assert!(matches!(planned.chain, OnChain::Unreadable(_)));
     assert!(planned.node.is_some());
 }
@@ -121,9 +129,9 @@ fn a_validator_beside_others_leaves_and_a_refused_leave_says_why() {
     let standing = block_on(chain::standing(&node(&client, &host), reached(), ME)).expect("read");
     assert!(standing.leaves());
     let planned = Plan {
-        ends: None,
+        ends: ending(),
         chain: OnChain::Read(standing),
-        node: None,
+        node: Some(workspace_at(NODE)),
         places: Vec::new(),
     };
     let desk = Desk {
@@ -135,7 +143,7 @@ fn a_validator_beside_others_leaves_and_a_refused_leave_says_why() {
         left,
         Ended::Refused("the last validator cannot leave".to_owned())
     );
-    assert_eq!(desk.done(), vec!["leave".to_owned()]);
+    assert_eq!(desk.done(), vec![format!("leave {NODE}")]);
 }
 
 #[test]
@@ -290,11 +298,11 @@ fn keys_are_not_deleted_while_the_chain_is_unread_unless_its_steps_are_confirmed
         present: true,
         bytes: 0,
     };
-    let desk = Desk::running(Some(ending()));
+    let desk = Desk::default();
     let planned = Plan {
-        ends: None,
+        ends: ending(),
         chain: OnChain::Unreadable("no answer".to_owned()),
-        node: desk.workspace.clone(),
+        node: Some(workspace_at(NODE)),
         places: vec![profile, keys, device_key],
     };
     assert!(block_on(remove_local(&desk, &planned, Consent::Plan)).is_err());
@@ -308,7 +316,7 @@ fn keys_are_not_deleted_while_the_chain_is_unread_unless_its_steps_are_confirmed
     assert_eq!(
         order,
         vec![
-            What::Workspace(PathBuf::from("/home/person/.ducktape/local")),
+            What::Workspace(PathBuf::from(NODE)),
             What::Keys(PathBuf::from("/remotes/ending")),
             What::DeviceKey("ending".to_owned()),
             What::Profile(PathBuf::from("/profiles/ending")),
@@ -320,7 +328,7 @@ fn keys_are_not_deleted_while_the_chain_is_unread_unless_its_steps_are_confirmed
 fn no_node_of_this_network_here_has_nothing_to_stop() {
     let desk = Desk::default();
     let planned = Plan {
-        ends: None,
+        ends: ending(),
         chain: OnChain::Elsewhere,
         node: None,
         places: Vec::new(),

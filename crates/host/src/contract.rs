@@ -195,16 +195,21 @@ pub trait Videos: Send + Sync {
 /// A node installed on this computer: the latest ducktape release fetched, then registered with
 /// the OS's service manager by its own `ducktape service install`, which runs it from then on.
 pub trait LocalNode: Send + Sync {
+    /// The workspace a founding here installs its node in: one the app made whose node holds no
+    /// network yet, else a new one, so no node that holds a network is installed over.
+    fn workspace(&self) -> rt::Fut<'static, Result<PathBuf, String>>;
     /// The release's `ducktape` for this computer, fetched, checked against its published
-    /// sha256 and placed where the service runs it from: answers that path. One placed there
+    /// sha256 and placed where the services run it from: answers that path. One placed there
     /// before is kept when it is the release's; another is replaced once the node the service
-    /// manager runs from it is stopped, so install starts the release's.
-    fn fetch(&self) -> rt::Fut<'static, Result<PathBuf, String>>;
-    /// `ducktape service install` run once by the binary at `binary`: what it printed.
-    fn install(&self, binary: PathBuf) -> rt::Fut<'static, Result<Installed, String>>;
-    /// The URL the node in the app's workspace answers at, as its node.toml names it; `None`
-    /// where no node is set up there.
-    fn address(&self) -> rt::Fut<'static, Result<Option<String>, String>>;
+    /// manager runs in `workspace` is stopped, so install starts the release's there.
+    fn fetch(&self, workspace: PathBuf) -> rt::Fut<'static, Result<PathBuf, String>>;
+    /// `ducktape service install` run once in `workspace` by the binary at `binary`: what it
+    /// printed.
+    fn install(
+        &self,
+        binary: PathBuf,
+        workspace: PathBuf,
+    ) -> rt::Fut<'static, Result<Installed, String>>;
 }
 
 /// What `ducktape service install` printed.
@@ -1022,6 +1027,7 @@ pub mod testing {
     impl ducktape_teardown::Computer for TestComputer {
         fn workspace(
             &self,
+            _: &ducktape_teardown::Chain,
         ) -> rt::Fut<'static, Result<Option<ducktape_teardown::Workspace>, String>> {
             Box::pin(std::future::ready(Ok(None)))
         }
@@ -1047,11 +1053,11 @@ pub mod testing {
             Box::pin(std::future::ready(Ok(places.collect())))
         }
 
-        fn leave(&self) -> rt::Fut<'static, Result<(), String>> {
+        fn leave(&self, _: std::path::PathBuf) -> rt::Fut<'static, Result<(), String>> {
             Box::pin(std::future::ready(Ok(())))
         }
 
-        fn stop_node(&self) -> rt::Fut<'static, Result<(), String>> {
+        fn stop_node(&self, _: std::path::PathBuf) -> rt::Fut<'static, Result<(), String>> {
             Box::pin(std::future::ready(Ok(())))
         }
 

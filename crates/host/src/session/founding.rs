@@ -6,7 +6,6 @@ use std::collections::BTreeSet;
 use std::future::Future;
 use std::sync::Arc;
 
-use super::teardown::{Origin, Phase, Teardown};
 use super::{
     Account, AccountStep, Link, Screen, Session, SessionState, Slice, on_runtime, spawn_on_runtime,
 };
@@ -71,7 +70,7 @@ pub struct FoundingState {
     pub install: Vec<Step>,
     pub found: Vec<Step>,
     pub team: Vec<Step>,
-    pub founded_here: bool,
+    pub node_workspace: Option<std::path::PathBuf>,
 }
 
 /// Where a new network's node runs.
@@ -293,8 +292,6 @@ pub struct Founding {
     catching: Option<Task<()>>,
     listing: Option<Task<()>>,
     naming: Option<(String, String)>,
-    teardown: Option<Entity<Teardown>>,
-    restarting: Option<Subscription>,
     _account: Subscription,
     _screen: Subscription,
     _session: Subscription,
@@ -330,8 +327,6 @@ impl Founding {
             catching: None,
             listing: None,
             naming: None,
-            teardown: None,
-            restarting: None,
             _account: observing,
             _screen: showing,
             _session: hearing,
@@ -450,21 +445,41 @@ impl Founding {
         self.edit(
             |state| {
                 state.install = install_steps(0);
-                state.founded_here = false;
+                state.node_workspace = None;
             },
             cx,
         );
         self.show(Screen::Installing, cx);
         self.call = Some(spawn_on_runtime(
             cx,
-            local.fetch(),
-            move |this, fetched, cx| this.fetched(local, fetched, cx),
+            local.workspace(),
+            move |this, workspace, cx| this.chose(local, workspace, cx),
+        ));
+    }
+
+    fn chose(
+        &mut self,
+        local: &'static dyn LocalNode,
+        workspace: Result<std::path::PathBuf, String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.call = None;
+        let workspace = match workspace {
+            Ok(workspace) => workspace,
+            Err(error) => return self.fail(error, cx),
+        };
+        self.edit(|state| state.node_workspace = Some(workspace.clone()), cx);
+        self.call = Some(spawn_on_runtime(
+            cx,
+            local.fetch(workspace.clone()),
+            move |this, fetched, cx| this.fetched(local, workspace, fetched, cx),
         ));
     }
 
     fn fetched(
         &mut self,
         local: &'static dyn LocalNode,
+        workspace: std::path::PathBuf,
         fetched: Result<std::path::PathBuf, String>,
         cx: &mut Context<Self>,
     ) {
@@ -474,31 +489,8 @@ impl Founding {
             Err(error) => return self.fail(error, cx),
         };
         self.edit(|state| state.install = install_steps(STARTING_STEP), cx);
-        self.call = Some(spawn_on_runtime(cx, local.install(binary), Self::installed));
-    }
-
-    pub fn hand_teardown(&mut self, teardown: Entity<Teardown>) {
-        self.teardown = Some(teardown);
-    }
-
-    pub fn start_over(&mut self, cx: &mut Context<Self>) {
-        let Some(teardown) = self.teardown.clone() else {
-            return;
-        };
-        let restarts = cx.observe(&teardown, |this, teardown, cx| {
-            let state = teardown.read(cx).get();
-            let ended = state.all_gone();
-            let closed = state.phase == Phase::Closed;
-            if ended {
-                this.restarting = None;
-                teardown.update(cx, |teardown, cx| teardown.close(cx));
-                this.open(cx);
-            } else if closed {
-                this.restarting = None;
-            }
-        });
-        self.restarting = Some(restarts);
-        teardown.update(cx, |teardown, cx| teardown.open(Origin::Founding, None, cx));
+        let installing = local.install(binary, workspace);
+        self.call = Some(spawn_on_runtime(cx, installing, Self::installed));
     }
 
     fn installed(&mut self, installed: Result<Installed, String>, cx: &mut Context<Self>) {
@@ -508,8 +500,7 @@ impl Founding {
             Err(error) => return self.fail(error, cx),
         };
         let Some(code) = installed.setup_code else {
-            self.edit(|state| state.founded_here = true, cx);
-            let founded = "The node on this computer has a network already. Start over to end it here and found a new one, or connect to it instead.";
+            let founded = "The node installed for this founding holds a network already.";
             return self.fail(founded, cx);
         };
         self.edit(

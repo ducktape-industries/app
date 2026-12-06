@@ -46,7 +46,7 @@ pub use screen::{AccountStep, Screen};
 pub use seats::{Place, Seats, SeatsEvent};
 pub use slice::{Observed, Slice, on_runtime, spawn_on_runtime};
 pub use teardown::{
-    After, Origin, Phase, Row as TeardownRow, Step as TeardownStep, Teardown, TeardownState,
+    After, Phase, Row as TeardownRow, Step as TeardownStep, Teardown, TeardownState,
 };
 pub use toast::Toast;
 #[cfg(test)]
@@ -144,7 +144,6 @@ impl Net {
             let (chain, account) = (chain.clone(), account.clone());
             cx.new(|cx| Teardown::new(chain, account, cx))
         };
-        founding.update(cx, |founding, _| founding.hand_teardown(teardown.clone()));
         let wake = common.hand.update(cx, |hand, _| hand.wake());
         let rail = cx.new(|cx| Rail::new(network.clone(), roster, wake, &session, cx));
         let notifications = cx.new(|_| Notifications::new(common.center.clone()));

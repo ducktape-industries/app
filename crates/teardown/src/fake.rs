@@ -129,23 +129,28 @@ pub fn node<'a>(client: &'a Client, host: &'a Fake) -> Node<'a> {
     }
 }
 
+pub const NODE: &str = "/home/person/.ducktape/nodes/1a2b3c4d";
+
+pub fn workspace_at(path: &str) -> Workspace {
+    Workspace {
+        path: PathBuf::from(path),
+        bytes: 4096,
+    }
+}
+
 #[derive(Default)]
 pub struct Desk {
-    pub workspace: Option<Workspace>,
+    pub workspaces: Vec<(Chain, Workspace)>,
     pub places: Vec<Place>,
     pub leave_refused: Option<String>,
     pub done: Mutex<Vec<String>>,
 }
 
 impl Desk {
-    pub fn running(chain: Option<Chain>) -> Desk {
-        let workspace = Workspace {
-            path: PathBuf::from("/home/person/.ducktape/local"),
-            chain,
-            bytes: 4096,
-        };
+    pub fn running(nodes: &[(Chain, &str)]) -> Desk {
+        let workspaces = (nodes.iter()).map(|(chain, path)| (chain.clone(), workspace_at(path)));
         Desk {
-            workspace: Some(workspace),
+            workspaces: workspaces.collect(),
             ..Desk::default()
         }
     }
@@ -164,9 +169,11 @@ impl Computer for Desk {
         None
     }
 
-    fn workspace(&self) -> rt::Fut<'static, Result<Option<Workspace>, String>> {
-        let workspace = self.workspace.clone();
-        Box::pin(async move { Ok(workspace) })
+    fn workspace(&self, chain: &Chain) -> rt::Fut<'static, Result<Option<Workspace>, String>> {
+        let named = (self.workspaces.iter())
+            .find(|(held, _)| held == chain)
+            .map(|(_, workspace)| workspace.clone());
+        Box::pin(async move { Ok(named) })
     }
 
     fn places(&self, _: &Chain, _: Option<&str>) -> rt::Fut<'static, Result<Vec<Place>, String>> {
@@ -174,14 +181,14 @@ impl Computer for Desk {
         Box::pin(async move { Ok(places) })
     }
 
-    fn leave(&self) -> rt::Fut<'static, Result<(), String>> {
-        self.did("leave".to_owned());
+    fn leave(&self, workspace: PathBuf) -> rt::Fut<'static, Result<(), String>> {
+        self.did(format!("leave {}", workspace.display()));
         let refused = self.leave_refused.clone();
         Box::pin(async move { refused.map_or(Ok(()), Err) })
     }
 
-    fn stop_node(&self) -> rt::Fut<'static, Result<(), String>> {
-        self.did("stop".to_owned());
+    fn stop_node(&self, workspace: PathBuf) -> rt::Fut<'static, Result<(), String>> {
+        self.did(format!("stop {}", workspace.display()));
         Box::pin(async { Ok(()) })
     }
 

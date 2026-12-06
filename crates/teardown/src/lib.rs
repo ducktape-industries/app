@@ -32,11 +32,10 @@ pub enum Ended {
     Refused(String),
 }
 
-/// The node workspace this computer keeps, with the chain its descriptor names.
+/// The node workspace this computer keeps for one chain, the one its descriptor names.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Workspace {
     pub path: PathBuf,
-    pub chain: Option<Chain>,
     pub bytes: u64,
 }
 
@@ -61,18 +60,19 @@ pub struct Place {
     pub bytes: u64,
 }
 
-/// What this computer does for the steps: the node workspace read, the network's places found,
-/// the node taken out of the validators and off the service manager, and a place deleted.
+/// What this computer does for the steps: the node workspace whose descriptor names a chain, the
+/// network's places found, the node in a workspace taken out of the validators and off the
+/// service manager, and a place deleted.
 pub trait Computer: Send + Sync {
-    fn workspace(&self) -> rt::Fut<'static, Result<Option<Workspace>, String>>;
+    fn workspace(&self, chain: &Chain) -> rt::Fut<'static, Result<Option<Workspace>, String>>;
     fn profile(&self) -> Option<String>;
     fn places(
         &self,
         chain: &Chain,
         profile: Option<&str>,
     ) -> rt::Fut<'static, Result<Vec<Place>, String>>;
-    fn leave(&self) -> rt::Fut<'static, Result<(), String>>;
-    fn stop_node(&self) -> rt::Fut<'static, Result<(), String>>;
+    fn leave(&self, workspace: PathBuf) -> rt::Fut<'static, Result<(), String>>;
+    fn stop_node(&self, workspace: PathBuf) -> rt::Fut<'static, Result<(), String>>;
     fn remove(&self, what: What) -> rt::Fut<'static, Result<Ended, String>>;
 }
 
@@ -116,8 +116,6 @@ impl Standing {
 /// The chain's part of a plan.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OnChain {
-    /// The workspace holds no network yet: nothing on a chain to undo.
-    Unmade,
     /// No node of this computer runs the network: only this computer's files go.
     Elsewhere,
     /// The node did not answer, so what the chain holds is not known.
@@ -128,7 +126,7 @@ pub enum OnChain {
 /// Everything ending a network here touches, read before anything changes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Plan {
-    pub ends: Option<Chain>,
+    pub ends: Chain,
     pub chain: OnChain,
     pub node: Option<Workspace>,
     pub places: Vec<Place>,
@@ -146,31 +144,17 @@ pub async fn plan(
     computer: &dyn Computer,
     node: Option<&Node<'_>>,
     me: u64,
-    chain: Option<Chain>,
+    chain: Chain,
     profile: Option<String>,
 ) -> Result<Plan, String> {
-    let workspace = computer.workspace().await?;
-    let asked_for = chain.is_some();
-    let held = workspace
-        .as_ref()
-        .and_then(|workspace| workspace.chain.clone());
-    let chain = chain.or_else(|| held.clone());
-    let node_runs_it = match (&workspace, asked_for) {
-        (Some(_), false) => true,
-        (Some(_), true) => held == chain,
-        (None, _) => false,
-    };
-    let places = match &chain {
-        Some(chain) => computer.places(chain, profile.as_deref()).await?,
-        None => Vec::new(),
-    };
-    let on_chain = match (node_runs_it, &chain, node) {
-        (false, _, _) => OnChain::Elsewhere,
-        (true, None, _) => OnChain::Unmade,
-        (true, Some(_), None) => {
+    let workspace = computer.workspace(&chain).await?;
+    let places = computer.places(&chain, profile.as_deref()).await?;
+    let on_chain = match (&workspace, node) {
+        (None, _) => OnChain::Elsewhere,
+        (Some(_), None) => {
             OnChain::Unreadable("The node on this computer does not answer.".to_owned())
         }
-        (true, Some(_), Some(node)) => {
+        (Some(_), Some(node)) => {
             let read = match chain::reach(node).await {
                 Ok(reached) => chain::standing(node, reached, me).await,
                 Err(error) => Err(error),
@@ -181,11 +165,10 @@ pub async fn plan(
             }
         }
     };
-    let node = workspace.filter(|_| node_runs_it);
     Ok(Plan {
         ends: chain,
         chain: on_chain,
-        node,
+        node: workspace,
         places,
     })
 }
@@ -195,20 +178,21 @@ pub async fn leave(computer: &dyn Computer, plan: &Plan) -> Ended {
         OnChain::Read(standing) => standing.leaves(),
         _ => false,
     };
-    if !leaves {
+    let leaving = plan.node.as_ref().filter(|_| leaves);
+    let Some(workspace) = leaving else {
         return Ended::Gone;
-    }
-    match computer.leave().await {
+    };
+    match computer.leave(workspace.path.clone()).await {
         Ok(()) => Ended::Done,
         Err(error) => Ended::Refused(error),
     }
 }
 
 pub async fn stop_node(computer: &dyn Computer, plan: &Plan) -> Ended {
-    if plan.node.is_none() {
+    let Some(workspace) = &plan.node else {
         return Ended::Gone;
-    }
-    match computer.stop_node().await {
+    };
+    match computer.stop_node(workspace.path.clone()).await {
         Ok(()) => Ended::Done,
         Err(error) => Ended::Refused(error),
     }

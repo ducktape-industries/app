@@ -7,16 +7,6 @@ use gpui_kit::{Context, Entity, Subscription, Task};
 use super::{Account, Chain, spawn_on_runtime};
 use crate::backend::founding::Seat;
 
-/// Where the person started ending the network, which decides where they go once it ended.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Origin {
-    /// The network's own row in Settings: its window closes.
-    #[default]
-    Settings,
-    /// A founding that failed on this computer: founding starts again at its first step.
-    Founding,
-}
-
 /// One step the screen shows, and how it ended once it ran.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
@@ -60,7 +50,6 @@ pub enum Phase {
 /// What the teardown screen draws.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TeardownState {
-    pub from: Origin,
     pub phase: Phase,
     pub plan: Option<Result<Plan, String>>,
     pub rows: Vec<Row>,
@@ -222,16 +211,15 @@ impl Teardown {
         super::slice::edit_compared(&mut self.state, edit, cx)
     }
 
-    pub fn open(&mut self, from: Origin, chain: Option<teardown::Chain>, cx: &mut Context<Self>) {
+    pub fn open(&mut self, chain: teardown::Chain, cx: &mut Context<Self>) {
         let Some(computer) = crate::contract::os().computer() else {
             return;
         };
-        self.asked = chain.clone();
-        let profile = chain.as_ref().and_then(|_| computer.profile());
+        self.asked = Some(chain.clone());
+        let profile = computer.profile();
         self.edit(
             |state| {
                 *state = TeardownState {
-                    from,
                     phase: Phase::Reading,
                     ..TeardownState::default()
                 }
@@ -258,8 +246,10 @@ impl Teardown {
     }
 
     pub fn again(&mut self, cx: &mut Context<Self>) {
-        let chain = self.asked.clone();
-        self.open(self.state.from, chain, cx);
+        let Some(chain) = self.asked.clone() else {
+            return;
+        };
+        self.open(chain, cx);
     }
 
     pub fn confirm_undone(&mut self, confirmed: bool, cx: &mut Context<Self>) {
@@ -505,11 +495,13 @@ mod tests {
             }],
         };
         Plan {
-            ends: None,
+            ends: ducktape_teardown::Chain {
+                name: "ending".to_owned(),
+                founded: 1,
+            },
             chain: OnChain::Read(standing),
             node: Some(Workspace {
-                path: PathBuf::from("/home/p/.ducktape/local"),
-                chain: None,
+                path: PathBuf::from("/home/p/.ducktape/nodes/1a2b3c4d"),
                 bytes: 1,
             }),
             places: Vec::new(),

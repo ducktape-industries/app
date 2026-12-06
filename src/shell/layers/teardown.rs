@@ -17,9 +17,7 @@ pub(super) fn sheet(state: &TeardownState, teardown: &Entity<Teardown>, ink: &In
         _ => None,
     };
     let leaves = plan.is_some_and(leaves_validators);
-    let name = plan
-        .and_then(|plan| plan.ends.as_ref())
-        .map_or_else(|| "this network".to_owned(), |chain| chain.name.clone());
+    let name = plan.map_or_else(|| "this network".to_owned(), |plan| plan.ends.name.clone());
     let (title, lead) = titled(state, leaves, &name);
     let unread = plan.and_then(|plan| match &plan.chain {
         OnChain::Unreadable(why) => Some(why.clone()),
@@ -409,7 +407,7 @@ fn verbs(
 #[cfg(test)]
 mod tests {
     use super::sized;
-    use crate::shell::entities::Origin;
+    use crate::shell::entities::{Phase, SettingsPage};
     use crate::shell::layers::tests::{Seed, frame, natives, open_console};
     use ducktape_teardown::{Chain, What};
     use gpui_kit::{TestAppContext, VisualTestContext};
@@ -457,7 +455,9 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn the_sheet_shows_the_plan_and_once_confirmed_each_place_it_deleted(cx: &mut TestAppContext) {
+    fn the_sheet_shows_the_plan_and_once_confirmed_deletes_each_place_and_closes(
+        cx: &mut TestAppContext,
+    ) {
         let keys = What::Keys(PathBuf::from("/remotes/home-net"));
         let profile = What::Profile(PathBuf::from("/profiles/home-net"));
         let computer = ducktape_host::contract::testing::computer_for_test(vec![
@@ -465,13 +465,16 @@ mod tests {
             keys.clone(),
         ]);
         let (app, _, _, mut native) = open_console(Seed::boot(), cx);
+        app.windows.update(&mut native, |windows, cx| {
+            windows.open_settings(Some(SettingsPage::Networks), cx)
+        });
         let chain = Chain {
             name: "home-net".to_owned(),
             founded: 1,
         };
-        app.net.teardown.update(&mut native, |teardown, cx| {
-            teardown.open(Origin::Founding, Some(chain), cx)
-        });
+        app.net
+            .teardown
+            .update(&mut native, |teardown, cx| teardown.open(chain, cx));
         let confirming = drawn(&mut native);
         assert!(named(&confirming, "End home-net"), "{confirming:?}");
         assert!(
@@ -487,16 +490,10 @@ mod tests {
             "something was deleted before the confirm"
         );
         press("End network", &mut native);
-        let ended = drawn(&mut native);
-        assert!(named(&ended, "Ended home-net"), "{ended:?}");
-        let done = ended.iter().filter(|(_, shown, _)| shown == "Done").count();
-        assert_eq!(done, 2, "{ended:?}");
         assert_eq!(computer.removed(), vec![keys, profile]);
-        assert!(
-            app.net
-                .teardown
-                .read_with(&native, |teardown, _| teardown.get().all_gone())
-        );
+        let closed = (app.net.teardown)
+            .read_with(&native, |teardown, _| teardown.get().phase == Phase::Closed);
+        assert!(closed, "a teardown that ended every place closes its sheet");
     }
 
     #[test]

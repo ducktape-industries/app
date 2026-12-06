@@ -1422,12 +1422,12 @@ impl OverlayLayer {
     }
 
     fn networks_page(&mut self, ink: &Ink, cx: &gpui_kit::App) -> Vec<gpui_kit::Div> {
-        use crate::shell::entities::{Origin, Phase};
+        use crate::shell::entities::Phase;
         use ducktape_host::session::{NetworkAction, Surface, networks_of};
         use gpui_kit::*;
         let ink = *ink;
         let teardown = self.teardown.read(cx).get();
-        let ending_here = teardown.from == Origin::Settings && teardown.phase != Phase::Closed;
+        let ending_here = teardown.phase != Phase::Closed;
         if ending_here {
             let sheet = super::super::teardown::sheet(teardown, self.teardown.entity(), &ink);
             return vec![div().child(sheet)];
@@ -1507,10 +1507,8 @@ impl OverlayLayer {
                             .cursor_pointer()
                             .text_color(danger)
                             .on_click(move |_, _, cx| {
-                                let chain = Some(chain.clone());
-                                teardown.update(cx, |teardown, cx| {
-                                    teardown.open(Origin::Settings, chain, cx)
-                                })
+                                let chain = chain.clone();
+                                teardown.update(cx, |teardown, cx| teardown.open(chain, cx))
                             })
                             .child("End…"),
                         ink.ink,
