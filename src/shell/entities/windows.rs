@@ -2300,7 +2300,7 @@ impl Windows {
         cx: &mut Context<Self>,
     ) -> Option<u64> {
         let home = self.home.clone();
-        let seat = (self.by_window.values())
+        let seats: Vec<_> = (self.by_window.values())
             .filter(|own| own.net == home)
             .flat_map(|own| {
                 let layout = own.desk.read(cx).get();
@@ -2310,11 +2310,13 @@ impl Windows {
                     .filter_map(|pane| seats.seat(pane.instance))
                     .collect::<Vec<_>>()
             })
-            .find(|seat| !seat.read(cx).out_of_sight())?;
-        match seat.update(cx, |seat, cx| seat.ask_item(route.to_owned(), cx)) {
-            ItemAsked::Asked(ask) => Some(ask),
-            _ => None,
-        }
+            .collect();
+        seats.into_iter().find_map(|seat| {
+            match seat.update(cx, |seat, cx| seat.ask_item(route.to_owned(), cx)) {
+                ItemAsked::Asked(ask) => Some(ask),
+                _ => None,
+            }
+        })
     }
 
     fn seat_opens_at(

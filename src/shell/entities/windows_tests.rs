@@ -3130,7 +3130,7 @@ fn a_close_from_the_sidebar_closes_its_item_in_every_window_of_the_network(
 }
 
 #[gpui_kit::test]
-fn a_link_opens_its_route_while_the_pane_holding_its_program_is_covered(cx: &mut TestAppContext) {
+fn a_link_to_a_place_in_the_item_a_covered_pane_shows_raises_that_pane(cx: &mut TestAppContext) {
     use crate::runtime::{
         Intent, follow_items_for_test, in_hand, intent_for_test, item_asks_for_test, take_route,
     };
@@ -3162,27 +3162,28 @@ fn a_link_opens_its_route_while_the_pane_holding_its_program_is_covered(cx: &mut
         at.is_some_and(|at| layout.covered(at, true))
     });
     assert!(covered, "the pages pane fills the desk over the chat pane");
-    let handed = |native: &VisualTestContext| -> Vec<String> {
-        let layout = desk.read_with(native, |desk, _| desk.get().clone());
-        (layout.panes.iter())
-            .filter(|pane| pane.program == CHAT)
-            .filter_map(|pane| take_route(in_hand(), CHAT, pane.instance))
-            .collect()
-    };
-    let in_sight = [("sidebar", "room/2", false), (PAGES, "room/3", true)];
-    for (from, room, asked) in in_sight {
+    for (from, place) in [("sidebar", "room/1/2"), (PAGES, "room/1/3")] {
         app.windows.update(&mut native, |windows, cx| {
-            windows.open_link(&format!("duck://{CHAT}/{room}"), Some((from, 1)), cx)
+            windows.open_link(&format!("duck://{CHAT}/{place}"), Some((from, 1)), cx)
         });
         turn(&app, &mut native);
         let asks = item_asks_for_test(CHAT, chat);
-        let ask = (asks.iter()).find(|(_, route)| route.as_str() == room);
-        assert_eq!(ask.is_some(), asked, "a link from {from} asked {asks:?}");
-        if let Some((ask, _)) = ask {
-            intent_for_test(CHAT, chat, Intent::Item(*ask, room.into()));
-            turn(&app, &mut native);
-        }
-        assert_eq!(handed(&native), [room], "a link from {from} did not open");
+        let Some((ask, _)) = (asks.iter()).find(|(_, route)| route.as_str() == place) else {
+            panic!("a link from {from} did not ask the chat pane: {asks:?}");
+        };
+        intent_for_test(CHAT, chat, Intent::Item(*ask, "room/1".into()));
+        turn(&app, &mut native);
+        let chats = desk.read_with(&native, |desk, _| {
+            (desk.get().panes.iter())
+                .filter(|pane| pane.program == CHAT)
+                .count()
+        });
+        assert_eq!(chats, 1, "a link from {from} opened another chat pane");
+        assert_eq!(
+            take_route(in_hand(), CHAT, chat).as_deref(),
+            Some(place),
+            "a link from {from} did not reach the pane showing its room"
+        );
     }
 }
 

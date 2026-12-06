@@ -719,6 +719,9 @@ impl Seat {
     pub fn set_placed(&mut self, placed: Placed, cx: &mut Context<Self>) {
         if self.placed != placed {
             self.placed = placed;
+            if placed.hidden {
+                self.holding = false;
+            }
             if let Some(tree) = &self.tree {
                 tree.update(cx, |tree, cx| {
                     tree.set_hidden(placed.hidden, cx);
@@ -790,10 +793,6 @@ impl Seat {
     #[cfg(any(test, feature = "test-support"))]
     pub fn body(&self) -> Option<(f32, f32)> {
         self.body
-    }
-
-    pub fn out_of_sight(&self) -> bool {
-        self.placed.hidden
     }
 
     pub fn ask_item(&mut self, route: String, cx: &mut Context<Self>) -> crate::runtime::ItemAsked {
@@ -1343,9 +1342,10 @@ impl Seat {
             .any(|event| matches!(event, wire::Event::Back { .. }));
         drop(locked);
 
-        // a pane draws a placed seat's tree; nothing draws an unplaced one,
-        // and nothing redraws for a tick that gave the tree nothing new
-        self.holding = fresh.is_some() && self.window.is_some();
+        // a pane draws a placed seat's tree; nothing draws an unplaced or
+        // hidden one, and nothing redraws for a tick that gave the tree
+        // nothing new
+        self.holding = fresh.is_some() && self.window.is_some() && !self.placed.hidden;
         if self.standin.take().is_some() {
             self.ticket = None;
             cx.notify();
