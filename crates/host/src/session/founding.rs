@@ -7,7 +7,9 @@ use std::future::Future;
 use std::sync::Arc;
 
 use super::teardown::{Origin, Phase, Teardown};
-use super::{Account, AccountStep, Link, Screen, Session, SessionState, Slice, spawn_on_runtime};
+use super::{
+    Account, AccountStep, Link, Screen, Session, SessionState, Slice, on_runtime, spawn_on_runtime,
+};
 use crate::backend::founding::{Seat, founder_key};
 use crate::backend::rpc_client;
 use crate::contract::{Installed, LocalNode};
@@ -16,7 +18,6 @@ use ducktape_founding::{self as founding, Facts, Founded, Member, ModelAccount, 
 use gpui_kit::{App, Context, Entity, Subscription, Task};
 use noded_client::Signer;
 use noded_client::wire::{Found, Offered as Offering};
-use serde_json::Value;
 use view_wire::methods::ModelPlan;
 
 pub const OFFERED: [(&str, &str); 2] = [("anthropic", "Claude"), ("openai", "ChatGPT")];
@@ -56,7 +57,6 @@ pub struct FoundingState {
     pub error: String,
     pub steps: Vec<Step>,
     pub accounts: Vec<ModelAccount>,
-    pub more: Option<Value>,
     pub kind: ModelKind,
     pub api: Api,
     pub login: Option<Login>,
@@ -818,63 +818,46 @@ impl Founding {
     }
 
     fn list_models(&mut self, cx: &mut Context<Self>) {
-        let (client, network) = {
-            let account = self.account.read(cx);
-            (account.client(), account.network().to_owned())
-        };
-        let job = async move {
-            use futures::StreamExt as _;
-            let seat = Seat::new(client.clone(), network.clone())?;
-            let pool = founding::connected(&seat.node()).await?;
-            let ready: Vec<u64> = pool.iter().map(|(_, ready)| *ready).collect();
-            let providers: Vec<String> = pool.into_iter().map(|(provider, _)| provider).collect();
-            let unheard = |error: noded_client::Error| error.to_string();
-            let wrote = client.changed_keys(HARNESS).await.map_err(unheard)?;
-            let heads = client.heads_kept(None).await.map_err(unheard)?;
-            let mut heard = futures::stream::select(
-                wrote.map(|change| change.map(|_| Heard::Wrote)),
-                heads.map(|head| head.map(|head| Heard::Head(head.height))),
-            );
-            let (at, mut offered) = offered_by(&client, &network, &providers, true).await?;
-            let asking = Asking::after(at, &ready);
-            while offered.is_empty() && !providers.is_empty() {
-                let Some(next) = heard.next().await else {
-                    return Err(
-                        "The node stopped telling new blocks before any model was listed."
-                            .to_owned(),
-                    );
-                };
-                match asking.heard(next.map_err(unheard)?) {
-                    Next::Wait => {}
-                    Next::Read => {
-                        offered = offered_by(&client, &network, &providers, false).await?.1
-                    }
-                    Next::Last => {
-                        offered = offered_by(&client, &network, &providers, false).await?.1;
-                        break;
-                    }
-                }
-            }
-            Ok::<_, String>(offered)
-        };
+        let (client, network) = self.reached(cx);
         self.edit(|state| state.asking = true, cx);
-        self.listing = Some(spawn_on_runtime(cx, job, |this, listed, cx| {
-            this.listing = None;
-            this.edit(|state| state.asking = false, cx);
-            match listed {
-                Ok(models) => {
-                    this.edit(
-                        |state| {
-                            state.busy = false;
-                            state.model = newest(&models).first().copied();
-                            state.models = models;
-                        },
-                        cx,
-                    );
-                }
-                Err(error) => this.fail(error, cx),
-            }
+        self.listing = Some(cx.spawn(async move |this, cx| {
+            let listing = async {
+                use futures::StreamExt as _;
+                let seat = Seat::new(client.clone(), network.clone())?;
+                let unheard = |error: noded_client::Error| error.to_string();
+                let model_wrote = client.changed_keys(MODEL).await.map_err(unheard)?;
+                let model_wrote = model_wrote.map(|wrote| wrote.map(drop).map_err(unheard));
+                let seen = |accounts: Vec<ModelAccount>| {
+                    let shown = |state: &mut FoundingState| {
+                        state.busy = false;
+                        state.accounts = accounts;
+                    };
+                    let _ = this.update(cx, |this, cx| this.edit(shown, cx));
+                };
+                let pool = founding::ready_providers(&seat.node(), model_wrote, seen).await?;
+                harness_lists(&client, &network, pool).await
+            };
+            let listed = on_runtime(listing).await;
+            let _ = this.update(cx, |this, cx| this.listed(listed, cx));
         }));
+    }
+
+    fn listed(&mut self, listed: Result<Vec<Offered>, String>, cx: &mut Context<Self>) {
+        self.listing = None;
+        self.edit(|state| state.asking = false, cx);
+        match listed {
+            Ok(models) => {
+                self.edit(
+                    |state| {
+                        state.busy = false;
+                        state.model = newest(&models).first().copied();
+                        state.models = models;
+                    },
+                    cx,
+                );
+            }
+            Err(error) => self.fail(error, cx),
+        }
     }
 
     pub fn pick_model(&mut self, nth: usize, cx: &mut Context<Self>) {
@@ -1164,10 +1147,7 @@ impl Founding {
         );
         match next {
             Some(next) => self.work(next, cx),
-            None if self.state.runs(HARNESS) => {
-                self.list(None, cx);
-                self.list_models(cx);
-            }
+            None if self.state.runs(HARNESS) => self.list_models(cx),
             None => {}
         }
     }
@@ -1217,7 +1197,6 @@ impl Founding {
             cx,
         );
         self.show(Screen::Models, cx);
-        self.list(None, cx);
         self.list_models(cx);
     }
 
@@ -1237,13 +1216,6 @@ impl Founding {
         self.account.update(cx, |account, cx| account.show_desk(cx));
     }
 
-    pub fn more_models(&mut self, cx: &mut Context<Self>) {
-        let after = self.state.more.clone();
-        if after.is_some() {
-            self.list(after, cx);
-        }
-    }
-
     fn reached(&self, cx: &Context<Self>) -> (noded_client::Client, String) {
         let account = self.account.read(cx);
         (account.client(), account.network().to_owned())
@@ -1254,35 +1226,6 @@ impl Founding {
             Some(Some((number, _))) => Some(number),
             _ => None,
         }
-    }
-
-    fn list(&mut self, after: Option<Value>, cx: &mut Context<Self>) {
-        self.begin(cx);
-        let (client, network) = self.reached(cx);
-        let first = after.is_none();
-        let job = async move {
-            let seat = Seat::new(client, network)?;
-            founding::model_accounts(&seat.node(), after).await
-        };
-        self.call = Some(spawn_on_runtime(cx, job, move |this, listed, cx| {
-            this.call = None;
-            match listed {
-                Ok((accounts, next)) => {
-                    this.edit(
-                        |state| {
-                            state.busy = false;
-                            if first {
-                                state.accounts.clear();
-                            }
-                            state.accounts.extend(accounts);
-                            state.more = next;
-                        },
-                        cx,
-                    );
-                }
-                Err(error) => this.fail(error, cx),
-            }
-        }));
     }
 
     fn changed(
@@ -1296,10 +1239,7 @@ impl Founding {
             this.catching = None;
             this.edit(|state| state.login = None, cx);
             match done {
-                Ok(()) => {
-                    this.list(None, cx);
-                    this.list_models(cx);
-                }
+                Ok(()) => this.list_models(cx),
                 Err(error) => this.fail(error, cx),
             }
         }));
@@ -1467,6 +1407,41 @@ impl Asking {
             Heard::Head(_) => Next::Wait,
         }
     }
+}
+
+async fn harness_lists(
+    client: &crate::backend::RpcClient,
+    network: &str,
+    pool: Vec<(String, u64)>,
+) -> Result<Vec<Offered>, String> {
+    use futures::StreamExt as _;
+    let ready: Vec<u64> = pool.iter().map(|(_, ready)| *ready).collect();
+    let providers: Vec<String> = pool.into_iter().map(|(provider, _)| provider).collect();
+    let unheard = |error: noded_client::Error| error.to_string();
+    let wrote = client.changed_keys(HARNESS).await.map_err(unheard)?;
+    let heads = client.heads_kept(None).await.map_err(unheard)?;
+    let mut heard = futures::stream::select(
+        wrote.map(|change| change.map(|_| Heard::Wrote)),
+        heads.map(|head| head.map(|head| Heard::Head(head.height))),
+    );
+    let (at, mut offered) = offered_by(client, network, &providers, true).await?;
+    let asking = Asking::after(at, &ready);
+    while offered.is_empty() && !providers.is_empty() {
+        let Some(next) = heard.next().await else {
+            return Err(
+                "The node stopped telling new blocks before any model was listed.".to_owned(),
+            );
+        };
+        match asking.heard(next.map_err(unheard)?) {
+            Next::Wait => {}
+            Next::Read => offered = offered_by(client, network, &providers, false).await?.1,
+            Next::Last => {
+                offered = offered_by(client, network, &providers, false).await?.1;
+                break;
+            }
+        }
+    }
+    Ok(offered)
 }
 
 async fn offered_by(

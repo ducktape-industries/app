@@ -910,15 +910,6 @@ impl LauncherLayer {
             std::iter::once(progress(&state.network, &state.steps, &ink))
                 .chain(step_rows(&state.steps, &ink))
         });
-        let more = state.more.is_some().then(|| {
-            ink::link_running(
-                "models-more",
-                "More",
-                self.on_founding(Founding::more_models),
-                true,
-                &ink,
-            )
-        });
         let mut add = vec![
             tag("models-add", "Add an account", &ink).into_any_element(),
             self.signs(state, SIGNS.len(), !ready, &ink),
@@ -957,7 +948,6 @@ impl LauncherLayer {
         };
         let body = (setting_up.into_iter().flatten())
             .chain(self.providers(state, to_team, cx, &ink))
-            .chain(more)
             .chain(add)
             .chain(self.founding_error(cx, &ink))
             .collect();

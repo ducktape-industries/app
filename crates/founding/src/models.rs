@@ -2,6 +2,7 @@
 //! key and sealed to the founder's node, each provider's ready accounts, and the models each
 //! provider lists.
 
+use futures::{Stream, StreamExt as _};
 use serde_json::{Value, json};
 use view_wire::methods::ModelTo;
 
@@ -11,6 +12,9 @@ use crate::{Node, ask, hex, sent};
 
 const MODELS_PAGE: u64 = 100;
 const HARNESS: &str = "harness";
+const READY: &str = "ready";
+const WAITING: &str = "waiting";
+const STOPPED: &str = "The node stopped telling model's writes before an account was ready.";
 #[cfg(not(target_arch = "wasm32"))]
 const HEAD_BYTES: usize = 16 * 1024;
 #[cfg(not(target_arch = "wasm32"))]
@@ -127,29 +131,87 @@ pub async fn remove_model(node: &Node<'_>, provider: &str, name: &str) -> Result
     sent(node, MODEL, remove).await
 }
 
-pub async fn connected(node: &Node<'_>) -> Result<Vec<(String, u64)>, String> {
-    let mut providers: Vec<String> = Vec::new();
+/// What the pool's accounts let the models be asked of.
+#[derive(Debug, PartialEq, Eq)]
+enum Pool {
+    /// A provider with no ready account holds one its node has not said of yet.
+    Waiting,
+    /// Each provider with a ready account, with how many it holds.
+    Ready(Vec<(String, u64)>),
+    /// No account is ready or waiting: why the first one cannot be used.
+    Unusable(String),
+}
+
+pub async fn ready_providers<W>(
+    node: &Node<'_>,
+    mut model_wrote: W,
+    mut seen: impl FnMut(Vec<ModelAccount>),
+) -> Result<Vec<(String, u64)>, String>
+where
+    W: Stream<Item = Result<(), String>> + Unpin,
+{
+    loop {
+        let accounts = every_account(node).await?;
+        let pool = pool_of(&accounts);
+        seen(accounts);
+        match pool {
+            Pool::Ready(providers) => return Ok(providers),
+            Pool::Unusable(why) => return Err(why),
+            Pool::Waiting => match model_wrote.next().await {
+                Some(wrote) => wrote?,
+                None => return Err(STOPPED.to_owned()),
+            },
+        }
+    }
+}
+
+async fn every_account(node: &Node<'_>) -> Result<Vec<ModelAccount>, String> {
+    let mut accounts = Vec::new();
     let mut after = None;
     loop {
-        let (accounts, next) = model_accounts(node, after).await?;
-        for account in accounts {
-            if !providers.contains(&account.provider) {
-                providers.push(account.provider);
-            }
-        }
+        let (page, next) = model_accounts(node, after).await?;
+        accounts.extend(page);
         match next {
             Some(next) => after = Some(next),
-            None => break,
+            None => return Ok(accounts),
         }
     }
-    let mut pool = Vec::with_capacity(providers.len());
-    for provider in providers {
-        let reply = ask(node, MODEL, json!({"ready": {"provider": provider}})).await?;
-        let ready = (reply.pointer("/ready").and_then(Value::as_u64))
-            .ok_or_else(|| format!("model's ready count for {provider} did not read"))?;
-        pool.push((provider, ready));
+}
+
+fn pool_of(accounts: &[ModelAccount]) -> Pool {
+    let mut ready: Vec<(String, u64)> = Vec::new();
+    for account in accounts.iter().filter(|account| account.state == READY) {
+        let held = ready
+            .iter_mut()
+            .find(|(provider, _)| *provider == account.provider);
+        match held {
+            Some((_, count)) => *count += 1,
+            None => ready.push((account.provider.clone(), 1)),
+        }
     }
-    Ok(pool)
+    let waits = accounts.iter().any(|account| {
+        let unready = !ready
+            .iter()
+            .any(|(provider, _)| *provider == account.provider);
+        let waiting = account.state == WAITING;
+        unready && waiting
+    });
+    let unusable = accounts.first().filter(|_| ready.is_empty());
+    match (waits, unusable) {
+        (true, _) => Pool::Waiting,
+        (false, Some(account)) => {
+            let ModelAccount {
+                provider,
+                name,
+                state,
+                ..
+            } = account;
+            Pool::Unusable(format!(
+                "The {provider} account {name} cannot be used: {state}"
+            ))
+        }
+        (false, None) => Pool::Ready(ready),
+    }
 }
 
 pub async fn models(
@@ -285,26 +347,73 @@ mod tests {
         assert_eq!(next, Some(json!(2)));
     }
 
+    fn held(provider: &str, name: &str, state: Value) -> Value {
+        json!({"account": {"provider": provider, "name": name, "base": "https://api.example.com", "kind": "key", "state": state}})
+    }
+
+    fn accounts(rows: &[Value]) -> (&'static str, Value) {
+        (
+            "model accounts",
+            json!({"accounts": {"items": rows, "next": null}}),
+        )
+    }
+
+    fn states(accounts: Vec<ModelAccount>) -> Vec<String> {
+        accounts.into_iter().map(|account| account.state).collect()
+    }
+
     #[test]
-    fn the_pool_is_each_providers_ready_count_as_model_says_it() {
-        let rows = json!([
-            {"account": {"provider": "anthropic", "name": "work", "base": "https://api.anthropic.com", "kind": "key", "state": "ready"}},
-            {"account": {"provider": "openai", "name": "home", "base": "https://chatgpt.com", "kind": "grant", "state": {"lapsed": "signed out"}}},
-            {"account": {"provider": "anthropic", "name": "spare", "base": "https://api.anthropic.com", "kind": "key", "state": "ready"}},
+    fn a_waiting_account_is_read_again_on_each_model_write_until_its_node_says() {
+        let waiting = accounts(&[held("anthropic", "work", json!("waiting"))]);
+        let said = accounts(&[
+            held("anthropic", "work", json!("ready")),
+            held("anthropic", "spare", json!("ready")),
+            held("openai", "home", json!({"lapsed": "signed out"})),
         ]);
-        let accounts = json!({"accounts": {"items": rows, "next": null}});
-        let (client, host) = (
-            unreached(),
-            Fake::answering(&[
-                ("model accounts", accounts),
-                ("model ready", json!({"ready": 1})),
-            ]),
-        );
-        let pool = block_on(connected(&node(&client, &host))).unwrap();
-        assert_eq!(
-            pool,
-            [("anthropic".to_owned(), 1), ("openai".to_owned(), 1)]
-        );
+        let host = Fake::answering(&[waiting.clone(), waiting, said]);
+        let client = unreached();
+        let writes = futures::stream::iter([Ok(()), Ok(())]);
+        let mut seen = Vec::new();
+        let read = |accounts| seen.push(states(accounts));
+        let providers = block_on(ready_providers(&node(&client, &host), writes, read));
+        assert_eq!(providers, Ok(vec![("anthropic".to_owned(), 2)]));
+        let said = ["ready", "ready", "lapsed: signed out"];
+        assert_eq!(seen, [vec!["waiting"], vec!["waiting"], said.to_vec()]);
+    }
+
+    #[test]
+    fn a_provider_waits_only_while_none_of_its_accounts_is_ready() {
+        let client = unreached();
+        let host = Fake::answering(&[accounts(&[
+            held("anthropic", "work", json!("ready")),
+            held("anthropic", "spare", json!("waiting")),
+            held("openai", "home", json!("waiting")),
+        ])]);
+        let unwritten = futures::stream::empty();
+        let waited = block_on(ready_providers(&node(&client, &host), unwritten, |_| {}));
+        assert_eq!(waited, Err(STOPPED.to_owned()));
+        let host = Fake::answering(&[accounts(&[
+            held("anthropic", "work", json!("ready")),
+            held("anthropic", "spare", json!("waiting")),
+        ])]);
+        let unwritten = futures::stream::empty();
+        let ready = block_on(ready_providers(&node(&client, &host), unwritten, |_| {}));
+        assert_eq!(ready, Ok(vec![("anthropic".to_owned(), 1)]));
+    }
+
+    #[test]
+    fn with_no_account_ready_or_waiting_the_first_ones_state_says_why() {
+        let client = unreached();
+        let failed = json!({"failed": "the grant lapsed"});
+        let host = Fake::answering(&[accounts(&[held("openai", "home", failed)])]);
+        let unwritten = futures::stream::empty();
+        let refused = block_on(ready_providers(&node(&client, &host), unwritten, |_| {}));
+        let why = "The openai account home cannot be used: failed: the grant lapsed";
+        assert_eq!(refused, Err(why.to_owned()));
+        let host = Fake::answering(&[accounts(&[])]);
+        let unwritten = futures::stream::empty();
+        let none = block_on(ready_providers(&node(&client, &host), unwritten, |_| {}));
+        assert_eq!(none, Ok(Vec::new()));
     }
 
     #[test]

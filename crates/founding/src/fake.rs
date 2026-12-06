@@ -1,5 +1,5 @@
-//! A host that answers each program's queries from a script and keeps every op it is sent, and a
-//! signer that holds no key, for the steps' tests.
+//! A host that answers each program's queries from a script, a query scripted more than once in
+//! turn, and keeps every op it is sent, and a signer that holds no key, for the steps' tests.
 
 use std::sync::Mutex;
 
@@ -11,7 +11,7 @@ use crate::{Host, Node};
 
 #[derive(Default)]
 pub struct Fake {
-    answers: Vec<(String, Value)>,
+    answers: Mutex<Vec<(String, Value)>>,
     refusals: Vec<(String, Refusal)>,
     sent: Mutex<Vec<(String, Value)>>,
 }
@@ -22,7 +22,7 @@ impl Fake {
             .iter()
             .map(|(called, answer)| ((*called).to_owned(), answer.clone()));
         Fake {
-            answers: answers.collect(),
+            answers: Mutex::new(answers.collect()),
             ..Fake::default()
         }
     }
@@ -49,9 +49,15 @@ impl Fake {
 impl Host for Fake {
     fn ask<'a>(&'a self, program: &'a str, query: Value) -> rt::Fut<'a, Result<Value, Refusal>> {
         let called = Fake::called(program, &query);
-        let answer = (self.answers.iter())
-            .find(|(asked, _)| *asked == called)
-            .map(|(_, answer)| answer.clone());
+        let mut answers = self.answers.lock().expect("the answers");
+        let first = answers.iter().position(|(asked, _)| *asked == called);
+        let last = answers.iter().rposition(|(asked, _)| *asked == called);
+        let answer = match first {
+            Some(first) if Some(first) != last => Some(answers.remove(first).1),
+            Some(first) => Some(answers[first].1.clone()),
+            None => None,
+        };
+        drop(answers);
         let unanswered = format!("nothing answers {called}");
         Box::pin(async move {
             answer.ok_or_else(|| Refusal::new(abi::reason::INVALID_INPUT, unanswered))

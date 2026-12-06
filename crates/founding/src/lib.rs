@@ -19,8 +19,8 @@ use serde_json::Value;
 pub use account::account;
 pub use halo::{hold_codes, place, vote};
 pub use models::{
-    ModelAccount, came_back, connected, keyed, listed, model_accounts, models, remove_model, said,
-    signed_in,
+    ModelAccount, came_back, keyed, listed, model_accounts, models, ready_providers, remove_model,
+    said, signed_in,
 };
 pub use onboarding::Onboarding;
 pub use setup::{Facts, Founded, catalog, code, facts, found, onboarding};
