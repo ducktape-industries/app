@@ -792,6 +792,10 @@ impl Seat {
         self.body
     }
 
+    pub fn out_of_sight(&self) -> bool {
+        self.placed.hidden
+    }
+
     pub fn ask_item(&mut self, route: String, cx: &mut Context<Self>) -> crate::runtime::ItemAsked {
         let asked = match &mut lock(&self.mounted).slot {
             Slot::Ready(view) => view.ask_item(route),

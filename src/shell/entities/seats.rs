@@ -236,6 +236,9 @@ impl DeskSeats {
             }
             SeatsEvent::Item(instance, ask, item) => {
                 let its_current_ask = self.asked.get(instance) == Some(ask);
+                if !its_current_ask {
+                    windows.update(cx, |windows, cx| windows.item_named(*ask, item.clone(), cx));
+                }
                 let desk = its_current_ask
                     .then(|| holding(&windows, *instance, cx))
                     .flatten();

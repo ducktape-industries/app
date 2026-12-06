@@ -30,8 +30,8 @@ use super::{
     Popped, Screen, Session, SessionEvent, SettingsPage, Shared, Slice, Spotlight, Teardown,
     WindowEntities, spawn_on_runtime,
 };
-use crate::runtime::WindowKey;
 use crate::runtime::notify::{CenterHandle, Entry};
+use crate::runtime::{ItemAsked, WindowKey};
 use crate::shell::apart::Handed;
 use crate::shell::layers::{self, WindowRoot};
 use crate::shell::windows::{release_window_input, remove};
@@ -105,6 +105,7 @@ pub(crate) struct Windows {
     subscriptions: Vec<Subscription>,
     /// Follows this list and every desk into the shared seats.
     desk_seats: Option<Entity<DeskSeats>>,
+    links_asking_their_item: BTreeMap<u64, (&'static str, String, Opens)>,
     /// A banner or a link of another followed network's, clicked: its
     /// chain, what opens there, and whether the switch to it was asked;
     /// until it opens (`open_switched`) or the network goes elsewhere.
@@ -236,6 +237,7 @@ impl Windows {
             layout,
             subscriptions,
             desk_seats: None,
+            links_asking_their_item: BTreeMap::new(),
             switching: None,
             held: Vec::new(),
             starting: None,
@@ -2270,9 +2272,61 @@ impl Windows {
             Opens::Window => true,
             Opens::Pane(..) => false,
         };
-        let raised = (route.as_deref())
+        let asked = (route.as_deref())
             .filter(|_| by_item)
-            .is_some_and(|route| self.raise_item(program, route, cx));
+            .and_then(|route| self.ask_item_of(program, route, cx));
+        match (asked, route) {
+            (Some(ask), Some(route)) => {
+                (self.links_asking_their_item).insert(ask, (program, route, opens));
+            }
+            (_, route) => {
+                let item = route.clone().filter(|_| by_item);
+                self.seat_opens_at(program, item, route, opens, cx);
+            }
+        }
+    }
+
+    pub(crate) fn item_named(&mut self, ask: u64, item: String, cx: &mut Context<Self>) {
+        let Some((program, route, opens)) = self.links_asking_their_item.remove(&ask) else {
+            return;
+        };
+        self.seat_opens_at(program, Some(item), Some(route), opens, cx);
+    }
+
+    fn ask_item_of(
+        &mut self,
+        program: &'static str,
+        route: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<u64> {
+        let home = self.home.clone();
+        let seat = (self.by_window.values())
+            .filter(|own| own.net == home)
+            .flat_map(|own| {
+                let layout = own.desk.read(cx).get();
+                let seats = own.net.seats.read(cx);
+                (layout.panes.iter())
+                    .filter(|pane| pane.program == program)
+                    .filter_map(|pane| seats.seat(pane.instance))
+                    .collect::<Vec<_>>()
+            })
+            .find(|seat| !seat.read(cx).out_of_sight())?;
+        match seat.update(cx, |seat, cx| seat.ask_item(route.to_owned(), cx)) {
+            ItemAsked::Asked(ask) => Some(ask),
+            _ => None,
+        }
+    }
+
+    fn seat_opens_at(
+        &mut self,
+        program: &'static str,
+        item: Option<String>,
+        route: Option<String>,
+        opens: Opens,
+        cx: &mut Context<Self>,
+    ) {
+        let raised = (item.zip(route.as_deref()))
+            .is_some_and(|(item, route)| self.raise_item(program, &item, route, cx));
         let slot = match opens {
             Opens::Desk(Some((_, instance))) if route.is_some() => self.slot_window(instance, cx),
             _ => None,
@@ -2313,13 +2367,19 @@ impl Windows {
         }
     }
 
-    fn raise_item(&mut self, program: &'static str, route: &str, cx: &mut Context<Self>) -> bool {
+    fn raise_item(
+        &mut self,
+        program: &'static str,
+        item: &str,
+        route: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let home = self.home.clone();
         let mut here = self.by_window.iter().filter(|(_, own)| own.net == home);
         let shown = here.find_map(|(key, own)| {
             let layout = own.desk.read(cx).get();
             let index = (layout.panes.iter()).position(|pane| {
-                (pane.program == program) & (pane.item.as_deref() == Some(route))
+                (pane.program == program) & (pane.item.as_deref() == Some(item))
             })?;
             let instance = layout.panes[index].instance;
             Some((*key, index, instance, own.desk.clone(), own.net.clone()))

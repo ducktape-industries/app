@@ -2731,6 +2731,57 @@ fn an_outside_link_to_an_item_a_pane_shows_brings_that_pane_forward(cx: &mut Tes
 }
 
 #[gpui_kit::test]
+fn a_link_to_a_place_in_an_item_a_pane_shows_opens_there_once_its_view_names_the_item(
+    cx: &mut TestAppContext,
+) {
+    use ducktape_host::session::SeatsEvent;
+    const PROGRAM: &str = "item-place-link";
+    let (app, console) = console(cx);
+    listed(&app, &[PROGRAM], cx);
+    crate::runtime::seat_for_test(PROGRAM, 200);
+    let desk = desk_of(&app, console, cx);
+    desk.update(cx, |desk, cx| {
+        desk.split(PROGRAM, cx);
+        desk.split(PROGRAM, cx);
+    });
+    cx.run_until_parked();
+    let layout = desk.read_with(cx, |desk, _| desk.get().clone());
+    let shown: Vec<u64> = (layout.panes.iter())
+        .filter(|pane| pane.program == PROGRAM)
+        .map(|pane| pane.instance)
+        .collect();
+    let (random, general) = (shown[0], shown[1]);
+    desk.update(cx, |desk, cx| {
+        desk.set_item(random, "random".into(), cx);
+        desk.set_item(general, "general".into(), cx);
+    });
+    crate::runtime::follow_items_for_test(PROGRAM, random);
+    app.windows.update(cx, |windows, cx| {
+        windows.open_link(&format!("duck://{PROGRAM}/general/4"), None, cx)
+    });
+    let asks = crate::runtime::item_asks_for_test(PROGRAM, random);
+    let [(ask, route)] = asks.as_slice() else {
+        panic!("the link asks one item, not {asks:?}");
+    };
+    assert_eq!(route, "general/4");
+    let routed =
+        |instance: u64| crate::runtime::take_route(crate::runtime::in_hand(), PROGRAM, instance);
+    assert_eq!((routed(random), routed(general)), (None, None));
+    let seats = app.windows.read_with(cx, |windows, _| {
+        windows.own(console).expect("its window").net.seats.clone()
+    });
+    let ask = *ask;
+    seats.update(cx, |_, cx| {
+        cx.emit(SeatsEvent::Item(random, ask, "general".into()))
+    });
+    cx.run_until_parked();
+    let layout = desk.read_with(cx, |desk, _| desk.get().clone());
+    assert_eq!(layout.panes[layout.focused].instance, general);
+    assert_eq!(routed(general).as_deref(), Some("general/4"));
+    assert_eq!(routed(random), None);
+}
+
+#[gpui_kit::test]
 fn a_link_to_an_item_raises_no_pane_of_another_network(cx: &mut TestAppContext) {
     const PROGRAM: &str = "item-link-there";
     let (app, console) = console(cx);
@@ -3118,11 +3169,19 @@ fn a_link_opens_its_route_while_the_pane_holding_its_program_is_covered(cx: &mut
             .filter_map(|pane| take_route(in_hand(), CHAT, pane.instance))
             .collect()
     };
-    for (from, room) in [("sidebar", "room/2"), (PAGES, "room/3")] {
+    let in_sight = [("sidebar", "room/2", false), (PAGES, "room/3", true)];
+    for (from, room, asked) in in_sight {
         app.windows.update(&mut native, |windows, cx| {
             windows.open_link(&format!("duck://{CHAT}/{room}"), Some((from, 1)), cx)
         });
         turn(&app, &mut native);
+        let asks = item_asks_for_test(CHAT, chat);
+        let ask = (asks.iter()).find(|(_, route)| route.as_str() == room);
+        assert_eq!(ask.is_some(), asked, "a link from {from} asked {asks:?}");
+        if let Some((ask, _)) = ask {
+            intent_for_test(CHAT, chat, Intent::Item(*ask, room.into()));
+            turn(&app, &mut native);
+        }
         assert_eq!(handed(&native), [room], "a link from {from} did not open");
     }
 }
