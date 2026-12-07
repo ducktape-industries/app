@@ -47,14 +47,22 @@ impl Drop for Streaming {
 
 type Stream = dyn Fn(Vec<abi::BlobId>, Each, Ended) -> Streaming + Send + Sync;
 
+/// Whose pictures a reader reads: the network the app holds, and the program whose view names them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Origin {
+    pub network: u64,
+    pub program: &'static str,
+}
+
 #[derive(Clone)]
 pub struct PictureReader {
     read: Arc<dyn Fn(Vec<abi::BlobId>) -> Read + Send + Sync>,
     stream: Arc<Stream>,
+    origin: Origin,
 }
 
 impl PictureReader {
-    pub fn on(network: &Arc<super::Network>) -> Self {
+    pub fn on(network: &Arc<super::Network>, program: &'static str) -> Self {
         let on = super::roster::On::of(network);
         let streaming = on.clone();
         Self {
@@ -68,6 +76,10 @@ impl PictureReader {
                     end(stream_blobs(on, ids, each).await)
                 }))
             }),
+            origin: Origin {
+                network: network.id,
+                program,
+            },
         }
     }
 
@@ -77,6 +89,7 @@ impl PictureReader {
         let reads = read.clone();
         Self {
             read,
+            origin: Origin::default(),
             stream: Arc::new(move |ids, mut each, end| {
                 let reads = reads.clone();
                 Streaming(rt::task::spawn(async move {
@@ -91,6 +104,10 @@ impl PictureReader {
                 }))
             }),
         }
+    }
+
+    pub fn origin(&self) -> Origin {
+        self.origin
     }
 
     pub fn read(&self, ids: Vec<abi::BlobId>) -> Read {

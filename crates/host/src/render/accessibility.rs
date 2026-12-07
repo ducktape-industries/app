@@ -452,12 +452,6 @@ impl ViewTree {
 }
 
 impl ViewTree {
-    /// The native state worth keeping when the view is re-instantiated
-    /// (a new generation): each field's text, selection and focus, the focused
-    /// container, and the decoded image cache itself (the seat's, shared, not
-    /// copied). Plain data otherwise: no native entity, callback, handler id
-    /// or IME preedit crosses a generation, since the new view's handler ids
-    /// mean different things.
     pub fn presentation(&self, window: &Window, cx: &App) -> NativePresentation {
         let inputs = self
             .fields
@@ -465,7 +459,6 @@ impl ViewTree {
             .map(|(key, field)| (key.clone(), field.presentation(window, cx)))
             .collect();
         NativePresentation {
-            images: Some(self.images.clone()),
             focused_container: self.focus_targets.iter().find_map(|(key, (kind, handle))| {
                 handle.is_focused(window).then(|| (key.clone(), *kind))
             }),
@@ -473,13 +466,7 @@ impl ViewTree {
         }
     }
 
-    /// A fresh tree that starts from the old one's `presentation`: the caches
-    /// are taken now, the rest is claimed by each node the first frame draws
-    /// and dropped after it (`Render for ViewTree`).
-    pub fn with_presentation(mut self, mut presentation: NativePresentation) -> Self {
-        if let Some(images) = presentation.images.take() {
-            self.images = images;
-        }
+    pub fn with_presentation(mut self, presentation: NativePresentation) -> Self {
         self.presentation = presentation;
         self
     }

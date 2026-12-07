@@ -70,28 +70,18 @@ pub fn read(regions: bool) -> Reading {
 }
 
 #[cfg(feature = "ui")]
-pub type Drawn = (
-    String,
-    gpui_kit::AnyWindowHandle,
-    gpui_kit::Entity<crate::render::ViewTree>,
-);
-
-#[cfg(feature = "ui")]
 pub fn drawn(
     reading: &mut Reading,
-    seated: &[Drawn],
     windows: &[(String, gpui_kit::AnyWindowHandle)],
     cx: &gpui_kit::App,
 ) {
-    for (name, _, tree) in seated {
-        reading.owners.push(Owned {
-            group: Group::Rasters,
-            name: name.clone(),
-            bytes: tree.read(cx).raster_bytes(),
-            resident: None,
-            clean: false,
-        });
-    }
+    reading.owners.push(Owned {
+        group: Group::Rasters,
+        name: "decoded pictures".to_owned(),
+        bytes: crate::render::raster_bytes(cx),
+        resident: None,
+        clean: false,
+    });
     for (name, window) in windows {
         reading.owners.push(Owned {
             group: Group::SvgRasters,

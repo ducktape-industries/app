@@ -184,17 +184,6 @@ impl ViewTree {
             }
         });
         self.turn_page(page, &styles, cx);
-        self.images.borrow_mut().next_frame();
-        root.for_each_mut(&mut |node| {
-            if let wire::Node::Image {
-                hash,
-                data: Some(data),
-                ..
-            } = node
-            {
-                self.remember_image(*hash, data, None, cx);
-            }
-        });
         self.focus_targets
             .retain(|key, (kind, _)| focusable.get(key) == Some(kind));
         self.view_focus_targets

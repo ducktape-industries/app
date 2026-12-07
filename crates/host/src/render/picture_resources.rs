@@ -4,8 +4,6 @@
 use super::*;
 use image::{AnimationDecoder, ImageDecoder};
 
-const ENTRY_BYTES: usize = std::mem::size_of::<(u64, (Arc<RenderImage>, u64))>();
-
 fn picture_bytes() -> u64 {
     crate::backend::memory_bounds().picture_bytes
 }
@@ -14,15 +12,7 @@ fn rgba_fits(width: u32, height: u32, budget: u64) -> bool {
     (u64::from(width) * u64::from(height)).saturating_mul(4) <= budget
 }
 
-pub(super) fn cache_fits(count: usize, used: usize, additional: usize, budget: u64) -> bool {
-    let charged = (count.saturating_add(1))
-        .saturating_mul(ENTRY_BYTES)
-        .saturating_add(used)
-        .saturating_add(additional);
-    charged as u64 <= budget
-}
-
-pub(super) fn decode_image(data: &wire::ImageData) -> Option<RenderImage> {
+pub(super) fn decode_image(data: &wire::ImageData, fit: Option<RasterFit>) -> Option<RenderImage> {
     let frames = match data {
         wire::ImageData::Resource(_) | wire::ImageData::Refusal(_) | wire::ImageData::Blobs(_) => {
             return None;
@@ -31,12 +21,11 @@ pub(super) fn decode_image(data: &wire::ImageData) -> Option<RenderImage> {
             width,
             height,
             pixels,
-        } => vec![image::Frame::new(image::RgbaImage::from_raw(
-            *width,
-            *height,
-            pixels.clone(),
-        )?)],
-        wire::ImageData::Encoded(bytes) => encoded(bytes, None)?,
+        } => vec![image::Frame::new(fitted(
+            image::RgbaImage::from_raw(*width, *height, pixels.clone())?,
+            fit,
+        ))],
+        wire::ImageData::Encoded(bytes) => encoded(bytes, fit)?,
     };
     Some(rendered(frames))
 }
@@ -161,15 +150,14 @@ pub(super) fn raster_fit(
     }
 }
 
-pub(super) fn raster_key(hash: u64, fit: RasterFit) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::hash::DefaultHasher::new();
-    match fit {
-        RasterFit::Inside(within) => (hash, 0u8, within).hash(&mut hasher),
-        RasterFit::Covering(within) => (hash, 1u8, within).hash(&mut hasher),
-        RasterFit::Window(_) => return hash,
+impl RasterFit {
+    pub(super) fn drawn_box(self) -> (u8, (u32, u32)) {
+        match self {
+            RasterFit::Inside(within) => (0, within),
+            RasterFit::Covering(within) => (1, within),
+            RasterFit::Window(_) => (2, (0, 0)),
+        }
     }
-    hasher.finish()
 }
 
 pub(super) fn decode_fitted(bytes: &[u8], fit: RasterFit) -> Option<RenderImage> {
@@ -219,11 +207,14 @@ mod resource_limits {
         assert!(!rgba_fits(4097, 4096, 64 << 20));
         assert!(!rgba_fits(u32::MAX, u32::MAX, 64 << 20));
         assert!(
-            decode_image(&wire::ImageData::Rgba {
-                width: u32::MAX,
-                height: u32::MAX,
-                pixels: Vec::new(),
-            })
+            decode_image(
+                &wire::ImageData::Rgba {
+                    width: u32::MAX,
+                    height: u32::MAX,
+                    pixels: Vec::new(),
+                },
+                None
+            )
             .is_none()
         );
     }
@@ -257,7 +248,7 @@ mod resource_limits {
         chunk(b"IHDR", &header);
         chunk(b"IDAT", &[0x78, 0x9c, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01]);
         chunk(b"IEND", &[]);
-        assert!(decode_image(&wire::ImageData::Encoded(png)).is_none());
+        assert!(decode_image(&wire::ImageData::Encoded(png), None).is_none());
     }
 
     fn gif(delay_ms: u32) -> Vec<u8> {
@@ -278,7 +269,7 @@ mod resource_limits {
 
     #[test]
     fn every_frame_of_a_gif_is_decoded_with_its_delay() {
-        let image = decode_image(&wire::ImageData::Encoded(gif(70))).unwrap();
+        let image = decode_image(&wire::ImageData::Encoded(gif(70)), None).unwrap();
         assert_eq!(image.frame_count(), 2);
         assert_eq!(image.delay(1), image::Delay::from_numer_denom_ms(70, 1));
         assert_ne!(image.as_bytes(0), image.as_bytes(1));
@@ -287,7 +278,7 @@ mod resource_limits {
     #[test]
     fn a_gif_frame_of_ten_milliseconds_or_less_plays_for_a_tenth_of_a_second() {
         for delay_ms in [0, 10] {
-            let image = decode_image(&wire::ImageData::Encoded(gif(delay_ms))).unwrap();
+            let image = decode_image(&wire::ImageData::Encoded(gif(delay_ms)), None).unwrap();
             assert_eq!(image.delay(0), image::Delay::from_numer_denom_ms(100, 1));
         }
     }
@@ -299,14 +290,5 @@ mod resource_limits {
         for frame in 0..2 {
             assert_eq!(image.as_bytes(frame).unwrap().len(), 4 * 2 * 4);
         }
-    }
-
-    #[test]
-    fn the_cache_charges_each_raster_its_bytes_and_its_entry() {
-        let budget = 10 * ENTRY_BYTES as u64 + 100;
-        assert!(cache_fits(9, 100, 0, budget));
-        assert!(!cache_fits(10, 100, 0, budget));
-        assert!(!cache_fits(9, 100, 1, budget));
-        assert!(!cache_fits(1, 0, usize::MAX, budget));
     }
 }

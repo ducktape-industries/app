@@ -66,9 +66,8 @@ fn memory(door: &Door<'_>, regions: bool, cx: &mut AsyncApp) -> Reply {
             .into_iter()
             .map(|(name, _, handle)| (name, handle))
             .collect();
-        let seated = views(door, cx);
         let mut reading = crate::memory::read(regions);
-        crate::memory::drawn(&mut reading, &seated, &windows, cx);
+        crate::memory::drawn(&mut reading, &windows, cx);
         Reply::ok(json!(reading))
     })
 }

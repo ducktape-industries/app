@@ -78,27 +78,6 @@ fn pixel(seed: u64) -> wire::ImageData {
     }
 }
 
-fn mebibyte(seed: u64) -> wire::ImageData {
-    let mut pixels = vec![255; 1 << 20];
-    pixels[..8].copy_from_slice(&seed.to_le_bytes());
-    wire::ImageData::Rgba {
-        width: 512,
-        height: 512,
-        pixels,
-    }
-}
-
-fn fill(tree: &mut ViewTree, first: u64, cx: &mut gpui_kit::Context<ViewTree>) -> u64 {
-    let mut hash = first;
-    while tree.remember_image(hash, &mebibyte(hash), None, cx) {
-        hash += 1;
-    }
-    while tree.remember_image(hash, &pixel(hash), None, cx) {
-        hash += 1;
-    }
-    hash - 1
-}
-
 fn held() -> Arc<PictureBytes> {
     let mut held = PictureBytes::default();
     held.raster.insert(
@@ -136,47 +115,44 @@ fn svg_admitted(native: &mut gpui_kit::VisualTestContext) -> u64 {
         .update(|window, cx| svg_limits::svg_admitted_bytes(window.window_handle().window_id(), cx))
 }
 
+fn decodes(native: &mut gpui_kit::VisualTestContext) -> u64 {
+    native.update(|_, cx| cx.global::<Rasters>().decodes())
+}
+
+fn rasters(native: &mut gpui_kit::VisualTestContext) -> Vec<Arc<RenderImage>> {
+    native.update(|_, cx| ViewTree::rasters_for_test(cx))
+}
+
 #[gpui_kit::test]
 fn a_hash_only_picture_draws_from_the_seats_bytes(cx: &mut gpui_kit::TestAppContext) {
     cx.update(gpui_kit::init);
     let (_, mut native) = drawn(ViewTree::new(pictures(false)), cx);
     assert_eq!(svg_admitted(&mut native), 0, "no bytes, no SVG paint");
+    assert!(rasters(&mut native).is_empty(), "no bytes, no raster");
 
     let mut tree = ViewTree::new(pictures(false));
     tree.set_pictures(held());
-    let (host, mut native) = drawn(tree, cx);
+    let (_, mut native) = drawn(tree, cx);
     assert!(
         svg_admitted(&mut native) > 0,
         "the SVG drew the seat's bytes"
     );
-    let tree = host.read_with(&native, |host, _| host.tree.clone());
-    tree.read_with(&native, |tree, _| {
-        assert!(
-            tree.image_for_test(11).is_some(),
-            "the raster decoded the seat's bytes"
-        );
-    });
+    assert_eq!(
+        rasters(&mut native).len(),
+        1,
+        "the raster decoded the seat's bytes"
+    );
 }
 
 #[gpui_kit::test]
-fn picture_caches_survive_view_tree_recreation_without_resetting_limits(
-    cx: &mut gpui_kit::TestAppContext,
-) {
+fn picture_caches_survive_view_tree_recreation(cx: &mut gpui_kit::TestAppContext) {
     cx.update(gpui_kit::init);
     let (host, mut native) = drawn(ViewTree::new(pictures(true)), cx);
     let admitted_before = svg_admitted(&mut native);
     assert!(admitted_before > 0, "the first SVG paint was admitted");
+    assert_eq!(decodes(&mut native), 1, "the raster decoded once");
 
     let original = host.read_with(&native, |host, _| host.tree.clone());
-    let last = native.update(|_, cx| {
-        original.update(cx, |tree, cx| {
-            assert!(tree.image_for_test(11).is_some(), "decoded raster");
-            let last = fill(tree, 100, cx);
-            assert!(tree.image_for_test(last).is_some());
-            last
-        })
-    });
-
     native.update(|window, cx| {
         let saved = original.read_with(cx, |tree, cx| tree.presentation(window, cx));
         host.update(cx, |host, cx| {
@@ -191,28 +167,16 @@ fn picture_caches_survive_view_tree_recreation_without_resetting_limits(
     native.update(crate::render::draw_frame);
     native.run_until_parked();
     native.update(crate::render::draw_frame);
-    let admitted_after = svg_admitted(&mut native);
     assert_eq!(
-        admitted_after, admitted_before,
+        svg_admitted(&mut native),
+        admitted_before,
         "ViewTree recreation reused the native SVG admission key"
     );
-
-    let replacement = host.read_with(&native, |host, _| host.tree.clone());
-    native.update(|_, cx| {
-        replacement.update(cx, |tree, cx| {
-            assert!(
-                tree.image_frame(11, None).is_some(),
-                "hash-only raster resolves"
-            );
-
-            let fresh = last + 1;
-            assert!(!tree.remember_image(fresh, &pixel(fresh), None, cx));
-            assert!(
-                tree.image_for_test(fresh).is_none(),
-                "raster limit survived transfer"
-            );
-        });
-    });
+    assert_eq!(
+        decodes(&mut native),
+        1,
+        "the new tree drew the raster the old one decoded"
+    );
 }
 
 fn image_with_states(hash: u64) -> wire::Node {
@@ -280,6 +244,62 @@ fn reading(answer: Result<Vec<u8>, String>) -> (crate::runtime::pictures::Pictur
     (reader, asked)
 }
 
+fn a_held_and_a_read_picture() -> wire::Node {
+    wire::Node::Container(view_wire::ContainerNode {
+        id: Some(wire::ElementIdWire::Name("chat".into())),
+        style: crate::render::test_style(div().flex().flex_row().size_full().style().clone()),
+        interactivity: Default::default(),
+        children: vec![image_with_states(3), blob_picture(4)],
+    })
+}
+
+#[gpui_kit::test]
+fn a_reopened_view_draws_its_pictures_from_the_cache_without_reading_or_decoding_them(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let (reader, asked) = reading(Ok(png(40, 20)));
+    let (host, mut opened) = drawn(
+        ViewTree::new(a_held_and_a_read_picture()).with_reader(reader),
+        cx,
+    );
+    assert_eq!(decodes(&mut opened), 2, "each picture decoded once");
+    assert_eq!(asked.lock().unwrap().len(), 1, "the blob read once");
+    let closed = host.read_with(&opened, |host, _| host.tree.clone());
+    opened.update(|_, cx| closed.update(cx, |tree, cx| tree.release(cx)));
+
+    let (reader, asked_again) = reading(Ok(png(40, 20)));
+    let (_, mut reopened) = drawn(
+        ViewTree::new(a_held_and_a_read_picture()).with_reader(reader),
+        cx,
+    );
+    assert_eq!(decodes(&mut reopened), 2, "no picture decoded again");
+    assert!(asked_again.lock().unwrap().is_empty(), "no blob read again");
+    assert!(!drew(&mut reopened, "loading") && !drew(&mut reopened, "fallback"));
+    assert_eq!(rasters(&mut reopened).len(), 2);
+}
+
+#[gpui_kit::test]
+fn a_released_tree_leaves_its_rasters_and_their_atlas_tiles_for_the_next_view(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let (host, mut native) = drawn(ViewTree::new(pictures(true)), cx);
+    let held = rasters(&mut native);
+    let [image] = held.as_slice() else {
+        panic!("one raster held, held {}", held.len());
+    };
+    assert!(native.update(|window, _| window.has_image_atlas_entry(image)));
+
+    let released = host.read_with(&native, |host, _| host.tree.clone());
+    native.update(|_, cx| released.update(cx, |tree, cx| tree.release(cx)));
+    assert!(
+        native.update(|window, _| window.has_image_atlas_entry(image)),
+        "the tile stays while the cache holds its raster"
+    );
+    assert_eq!(rasters(&mut native).len(), 1);
+}
+
 #[gpui_kit::test]
 fn a_picture_named_by_its_blobs_is_read_once_and_drawn_no_larger_than_the_window(
     cx: &mut gpui_kit::TestAppContext,
@@ -287,12 +307,11 @@ fn a_picture_named_by_its_blobs_is_read_once_and_drawn_no_larger_than_the_window
     cx.update(gpui_kit::init);
     let (reader, asked) = reading(Ok(png(400, 200)));
     let tree = ViewTree::new(blob_picture(5)).with_reader(reader);
-    let (host, mut native) = drawn(tree, cx);
+    let (_, mut native) = drawn(tree, cx);
     native.update(crate::render::draw_frame);
     let id = crate::runtime::pictures::blob_id(&blob_named()).expect("a blob id");
     assert_eq!(*asked.lock().unwrap(), [vec![id]], "one read, of its blob");
-    let tree = host.read_with(&native, |host, _| host.tree.clone());
-    let held = tree.read_with(&native, |tree, _| tree.held_rasters_for_test());
+    let held = rasters(&mut native);
     let [image] = held.as_slice() else {
         panic!("one raster held for the read picture, held {}", held.len());
     };
@@ -336,12 +355,10 @@ fn a_picture_named_by_its_blobs_is_decoded_at_each_size_it_is_drawn_at(
         ],
     });
     let tree = ViewTree::new(thumbnail_and_whole).with_reader(reader);
-    let (host, mut native) = drawn(tree, cx);
+    let (_, mut native) = drawn(tree, cx);
     native.update(crate::render::draw_frame);
     assert_eq!(asked.lock().unwrap().len(), 2, "one read for each size");
-    let tree = host.read_with(&native, |host, _| host.tree.clone());
-    let held = tree.read_with(&native, |tree, _| tree.held_rasters_for_test());
-    let mut held_sizes: Vec<(i32, i32)> = (held.iter())
+    let mut held_sizes: Vec<(i32, i32)> = (rasters(&mut native).iter())
         .map(|image| (image.size(0).width.0, image.size(0).height.0))
         .collect();
     held_sizes.sort();
@@ -382,12 +399,10 @@ fn a_picture_named_by_its_blobs_is_decoded_to_cover_its_box_or_at_the_window_by_
         ],
     });
     let tree = ViewTree::new(three_fits).with_reader(reader);
-    let (host, mut native) = drawn(tree, cx);
+    let (_, mut native) = drawn(tree, cx);
     native.update(crate::render::draw_frame);
     assert_eq!(asked.lock().unwrap().len(), 3, "one read for each fit");
-    let tree = host.read_with(&native, |host, _| host.tree.clone());
-    let held = tree.read_with(&native, |tree, _| tree.held_rasters_for_test());
-    let mut held_sizes: Vec<(i32, i32)> = (held.iter())
+    let mut held_sizes: Vec<(i32, i32)> = (rasters(&mut native).iter())
         .map(|image| (image.size(0).width.0, image.size(0).height.0))
         .collect();
     held_sizes.sort();
@@ -422,154 +437,4 @@ fn a_picture_whose_blobs_do_not_read_draws_its_fallback_and_is_not_asked_again(
         "the failed read drew the fallback"
     );
     assert!(!drew(&mut native, "loading"));
-}
-
-#[gpui_kit::test]
-fn a_full_raster_cache_draws_the_fallback_then_evicts(cx: &mut gpui_kit::TestAppContext) {
-    cx.update(gpui_kit::init);
-    let (host, mut native) = drawn(ViewTree::new(image_with_states(7)), cx);
-    let tree = host.read_with(&native, |host, _| host.tree.clone());
-    let last = native.cx.update(|cx| {
-        tree.update(cx, |tree, cx| {
-            tree.release(cx);
-            let last = fill(tree, 100, cx);
-            cx.notify();
-            last
-        })
-    });
-    native.update(crate::render::draw_frame);
-    tree.read_with(&native, |tree, _| {
-        assert!(tree.image_for_test(7).is_none(), "the cache had no room");
-    });
-    assert!(
-        drew(&mut native, "fallback"),
-        "the full cache drew the fallback"
-    );
-    assert!(!drew(&mut native, "loading"), "not the loading placeholder");
-
-    native
-        .cx
-        .update(|cx| tree.update(cx, |tree, cx| tree.replace(image_with_states(7), &[], cx)));
-    native.update(crate::render::draw_frame);
-    tree.read_with(&native, |tree, _| {
-        assert!(tree.image_for_test(7).is_some(), "the picture drew");
-        let evicted = (100..=last)
-            .filter(|hash| tree.image_for_test(*hash).is_none())
-            .count();
-        assert_eq!(evicted, 1, "one raster the last frame drew made room");
-    });
-    assert!(!drew(&mut native, "fallback") && !drew(&mut native, "loading"));
-}
-
-#[gpui_kit::test]
-fn a_released_tree_drops_its_atlas_tiles_and_a_hot_swap_keeps_them(
-    cx: &mut gpui_kit::TestAppContext,
-) {
-    cx.update(gpui_kit::init);
-    let (host, mut native) = drawn(ViewTree::new(pictures(true)), cx);
-    let original = host.read_with(&native, |host, _| host.tree.clone());
-    let image = original
-        .read_with(&native, |tree, _| tree.image_for_test(11))
-        .expect("decoded raster");
-    assert!(native.update(|window, _| window.has_image_atlas_entry(&image)));
-
-    native.update(|window, cx| {
-        let saved = original.read_with(cx, |tree, cx| tree.presentation(window, cx));
-        host.update(cx, |host, cx| {
-            host.tree = cx.new(|_| ViewTree::new(pictures(false)).with_presentation(saved));
-            cx.notify();
-        });
-    });
-    drop(original);
-    native.update(crate::render::draw_frame);
-    native.run_until_parked();
-    assert!(
-        native.update(|window, _| window.has_image_atlas_entry(&image)),
-        "the hot swap kept the tile"
-    );
-
-    let replacement = host.read_with(&native, |host, _| host.tree.clone());
-    native
-        .cx
-        .update(|cx| replacement.update(cx, |tree, cx| tree.release(cx)));
-    assert!(
-        !native.update(|window, _| window.has_image_atlas_entry(&image)),
-        "the released tree's tile left the atlas"
-    );
-}
-
-#[gpui_kit::test]
-#[ignore = "measurement: prints resident memory, asserts nothing of it"]
-fn a_seat_at_its_raster_cap(cx: &mut gpui_kit::TestAppContext) {
-    const SIDE: u32 = 512;
-    cx.update(gpui_kit::init);
-    let held = |from: u64| {
-        let mut held = PictureBytes::default();
-        for hash in from..from + 64 {
-            let pixels = vec![hash as u8; (SIDE * SIDE * 4) as usize];
-            held.raster.insert(
-                hash,
-                Arc::new(wire::ImageData::Rgba {
-                    width: SIDE,
-                    height: SIDE,
-                    pixels,
-                }),
-            );
-        }
-        Arc::new(held)
-    };
-    let row = |from: u64| {
-        let mut row = image_with_states(0);
-        let wire::Node::Image { data, .. } = &mut row else {
-            unreachable!()
-        };
-        *data = None;
-        wire::Node::Container(view_wire::ContainerNode {
-            id: None,
-            style: crate::render::test_style(div().flex().flex_wrap().size_full().style().clone()),
-            interactivity: Default::default(),
-            children: (from..from + 64)
-                .map(|hash| {
-                    let mut image = row.clone();
-                    if let wire::Node::Image { hash: named, .. } = &mut image {
-                        *named = hash;
-                    }
-                    image
-                })
-                .collect(),
-        })
-    };
-    let first = held(0);
-    let before = resident_mib();
-    let mut tree = ViewTree::new(row(0));
-    tree.set_pictures(first);
-    let (host, mut native) = drawn(tree, cx);
-    let filled = resident_mib();
-    let tree = host.read_with(&native, |host, _| host.tree.clone());
-    let decoded = |native: &mut gpui_kit::VisualTestContext, from: u64| {
-        tree.read_with(native, |tree, _| {
-            (from..from + 64)
-                .filter(|hash| tree.image_for_test(*hash).is_some())
-                .count()
-        })
-    };
-    let first_decoded = decoded(&mut native, 0);
-    let second = held(64);
-    native.cx.update(|cx| {
-        tree.update(cx, |tree, cx| {
-            tree.set_pictures(second);
-            tree.replace(row(64), &[], cx);
-        })
-    });
-    native.update(crate::render::draw_frame);
-    native.run_until_parked();
-    let churned = resident_mib();
-    println!(
-        "64 rasters of {} B: {first_decoded} decoded, resident +{:.1} MiB; 64 fresh ones: {} decoded, {} of the first left, resident +{:.1} MiB",
-        SIDE * SIDE * 4,
-        filled - before,
-        decoded(&mut native, 64),
-        decoded(&mut native, 0),
-        churned - before,
-    );
 }

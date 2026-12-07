@@ -155,16 +155,6 @@ fn subtree(node: &wire::Node) -> u64 {
     1 + node.children().iter().map(subtree).sum::<u64>()
 }
 
-impl Drop for ViewTree {
-    fn drop(&mut self) {
-        if let Some(tree) = self.pinned_as
-            && let Ok(mut images) = self.images.try_borrow_mut()
-        {
-            images.unpin(tree);
-        }
-    }
-}
-
 fn at<'a>(root: &'a wire::Node, index: &[u32]) -> Option<&'a wire::Node> {
     index
         .iter()
@@ -375,8 +365,12 @@ impl ViewTree {
             .flat_map(|owned| owned.code.iter().copied())
             .collect();
         self.code.keep(&coloured);
-        self.images.borrow_mut().pin(cx.entity_id(), pinned);
-        self.pinned_as = Some(cx.entity_id());
+        let tree = cx.entity_id();
+        cx.default_global::<Rasters>().pin(tree, pinned);
+        if self.unpinned_on_release.is_none() {
+            let unpin = cx.on_release(move |_, cx| cx.default_global::<Rasters>().unpin(tree));
+            self.unpinned_on_release = Some(unpin);
+        }
         self.walked = 0;
         self.drawing = None;
         self.own(Vec::new());

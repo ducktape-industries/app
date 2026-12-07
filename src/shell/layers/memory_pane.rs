@@ -3,7 +3,7 @@
 //! OS's regions as it opens and on "Read regions again".
 
 use super::super::WindowKey;
-use super::super::entities::{Entities, Prefs, Seats, Slice, Windows};
+use super::super::entities::{Entities, Prefs, Slice, Windows};
 use super::super::ink::{Ink, Kind, button, h1, mono, sans, words};
 use crate::a11y::Control as _;
 use ducktape_host::memory::{self, Figure, Group, OsMemory, Owned, Region};
@@ -35,7 +35,6 @@ const GROUPS: &[(Group, &str, &str)] = &[
 pub(in crate::shell) struct MemoryPane {
     key: WindowKey,
     windows: Entity<Windows>,
-    seats: Entity<Seats>,
     prefs: Entity<Slice<Prefs>>,
     regions: Option<Vec<Region>>,
 }
@@ -45,7 +44,6 @@ impl MemoryPane {
         Self {
             key,
             windows: app.windows.clone(),
-            seats: app.seats.clone(),
             prefs: app.prefs.clone(),
             regions: regions(),
         }
@@ -73,9 +71,8 @@ impl Render for MemoryPane {
         let windows: Vec<_> = (self.windows.read(cx).handles().iter())
             .map(|(key, handle)| (format!("window {}", key.0), *handle))
             .collect();
-        let seated = self.seats.read(cx).drawn(cx);
         let mut reading = memory::read(false);
-        memory::drawn(&mut reading, &seated, &windows, cx);
+        memory::drawn(&mut reading, &windows, cx);
         let pane = cx.entity().downgrade();
         let again = move |cx: &mut App| {
             let _ = pane.update(cx, |pane, cx| pane.read_regions(cx));

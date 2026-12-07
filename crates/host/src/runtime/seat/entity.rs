@@ -1562,7 +1562,10 @@ impl Seat {
                 .with_presentation(presentation)
                 .with_perf_key(key)
                 .with_live(crate::runtime::HostLive::new(self.program, &self.network))
-                .with_reader(crate::runtime::pictures::PictureReader::on(&self.network))
+                .with_reader(crate::runtime::pictures::PictureReader::on(
+                    &self.network,
+                    self.program,
+                ))
                 .with_code(crate::runtime::code::CodeReader::on(&self.network, code))
                 .with_keys_grant(self.keys_free)
                 .with_web_profile(&self.network, self.program)

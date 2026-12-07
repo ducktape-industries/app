@@ -674,9 +674,8 @@ pub fn open(
     };
     let header = root_header("Open".into(), caption(shared, on, cx), palette);
     let app = readout.map(|readout| {
-        let seated = shared.seats.read(cx).drawn(cx);
         let mut reading = ducktape_host::memory::read(false);
-        ducktape_host::memory::drawn(&mut reading, &seated, &[], cx);
+        ducktape_host::memory::drawn(&mut reading, &[], cx);
         div()
             .id("open/app")
             .debug_selector(|| "open/app".to_owned())

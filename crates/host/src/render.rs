@@ -96,7 +96,7 @@ pub(crate) use commands::walk_authored_paths;
 use inputs::Field;
 pub use inspect::{Inspected, Listening, address};
 pub use pictures::PictureBytes;
-use pictures::SharedRasters;
+use pictures::Rasters;
 use sensors::SensorState;
 use style::{has_named_overlay, named_overlay, named_sheet, native_cursor};
 use svg_limits::{GlyphSource, guarded_image, svg_glyph};
@@ -203,8 +203,6 @@ fn keeps_words_unselected(role: gpui_kit::Role) -> bool {
 /// `ViewTree::presentation`, consumed by the new tree's first frame.
 #[derive(Default)]
 pub struct NativePresentation {
-    /// The seat's rasters, the cache itself: the new tree draws on in it.
-    images: Option<SharedRasters>,
     focused_container: Option<(AuthoredPath, std::mem::Discriminant<wire::Node>)>,
     inputs: HashMap<AuthoredPath, InputPresentation>,
 }
@@ -425,10 +423,7 @@ pub struct ViewTree {
     long_pressed: Option<interactivity::Pressed>,
     tip_source: Option<pointer::TipSpec>,
 
-    // Pictures by the view's content hash: the seat's bytes, which a node
-    // that names a hash alone draws from, and the rasters decoded from them.
     pictures: Arc<PictureBytes>,
-    images: SharedRasters,
     reader: Option<crate::runtime::pictures::PictureReader>,
     /// The view's code and the colours read for it (`code.rs`).
     code: code::Colourings,
@@ -462,7 +457,7 @@ pub struct ViewTree {
     owned: HashMap<AuthoredPath, boundary::Owned>,
     owner: AuthoredPath,
     drawing: Option<AuthoredPath>,
-    pinned_as: Option<gpui_kit::EntityId>,
+    unpinned_on_release: Option<gpui_kit::Subscription>,
     seated: bool,
     floating: Option<floating::Floating>,
     float_blocked: bool,
@@ -552,7 +547,6 @@ impl ViewTree {
             calls: Default::default(),
             live: None,
             pictures: Default::default(),
-            images: Default::default(),
             reader: None,
             code: Default::default(),
             tooltips: HashMap::new(),
@@ -575,7 +569,7 @@ impl ViewTree {
             owned: HashMap::new(),
             owner: Vec::new(),
             drawing: None,
-            pinned_as: None,
+            unpinned_on_release: None,
             #[cfg(test)]
             renders: 0,
             #[cfg(test)]
@@ -950,10 +944,9 @@ impl Render for ViewTree {
     }
 }
 
-impl ViewTree {
-    pub fn raster_bytes(&self) -> u64 {
-        self.images.borrow().bytes() as u64
-    }
+pub fn raster_bytes(cx: &App) -> u64 {
+    cx.try_global::<Rasters>()
+        .map_or(0, |rasters| rasters.bytes() as u64)
 }
 
 pub fn svg_raster_bytes(window: gpui_kit::WindowId, cx: &App) -> u64 {

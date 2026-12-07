@@ -1387,7 +1387,7 @@ fn a_hidden_seats_intents_still_arrive(cx: &mut TestAppContext) {
 /// Closing a pane drops its seat, and the pictures its view drew leave
 /// the window's GPU atlas with it.
 #[gpui_kit::test]
-fn a_closed_panes_pictures_leave_the_atlas(cx: &mut TestAppContext) {
+fn a_closed_panes_pictures_stay_drawn_for_the_next_view(cx: &mut TestAppContext) {
     use gpui_kit::Styled as _;
     const PROGRAM: &str = "pane-closed-picture-view";
     const HASH: u64 = 31;
@@ -1427,15 +1427,8 @@ fn a_closed_panes_pictures_leave_the_atlas(cx: &mut TestAppContext) {
             .iter()
             .position(|pane| pane.program == PROGRAM)
             .expect("the pane opened");
-        let seat = app.seats.read(cx).seat(layout.panes[index].instance);
-        let tree = seat
-            .expect("seated")
-            .read(cx)
-            .tree()
-            .expect("the view drew");
-        let image = tree
-            .read(cx)
-            .image_for_test(HASH)
+        let image = ducktape_host::render::ViewTree::rasters_for_test(cx)
+            .pop()
             .expect("the picture decoded");
         (index, image)
     });
@@ -1446,8 +1439,15 @@ fn a_closed_panes_pictures_leave_the_atlas(cx: &mut TestAppContext) {
     pane(&view, PaneMessage::Close(index), &mut native);
     frame(&mut native);
     assert!(
-        !native.update(|window, _| window.has_image_atlas_entry(&image)),
-        "the closed pane's picture stayed in the atlas"
+        native.update(|window, _| window.has_image_atlas_entry(&image)),
+        "the closed pane's picture left the atlas before another view could draw it"
+    );
+    let cached = native.update(|_, cx| ducktape_host::render::ViewTree::rasters_for_test(cx));
+    assert!(
+        cached
+            .iter()
+            .any(|kept| std::sync::Arc::ptr_eq(kept, &image)),
+        "the closed pane's picture left the cache"
     );
 }
 

@@ -987,11 +987,14 @@ and `shell/layers/launcher/` (screens), `shell/layers/overlays/approve.rs`;
   applies it to every view seated after; one seated before keeps its bound.
   The other two are read once per run (`backend::memory_bounds`).
   `picture_bytes` (64 MiB) bounds a seat's picture store
-  (`runtime/pictures.rs`), the per-seat cache of decoded pictures
-  (`render/pictures.rs` `Rasters`, evicting the least recently drawn; its
-  atlas tiles leave every window when the seat drops), each entry charged
-  its bytes and its own size, and what one picture decode may allocate
-  (`render/picture_resources.rs`). `svg_raster_bytes` (256 MiB) is a
+  (`runtime/pictures.rs`), the app's one cache of decoded pictures
+  (`render/pictures/rasters.rs` `Rasters`, shared by every view and window:
+  each raster keyed by its blobs, or by its view's program and hash, and by
+  the box it is drawn in, and decoded off the UI thread; past the bound it
+  evicts the least recently drawn raster no tree draws, whose atlas tiles
+  leave every window, and refuses one with no room beside what the trees
+  draw until room frees), each entry charged its bytes and its own size, and
+  what one picture decode may allocate (`render/picture_resources.rs`). `svg_raster_bytes` (256 MiB) is a
   per-window SVG raster budget (`render/svg_limits.rs`: the host
   rasterises a view's SVG itself (resvg) in the colour it paints in, each
   raster charged its frame and atlas tile plus its entry, evicting the

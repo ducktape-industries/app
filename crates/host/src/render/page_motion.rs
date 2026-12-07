@@ -167,11 +167,11 @@ impl ViewTree {
             root,
             styles: self.styles.wire().clone(),
         };
-        let (pictures, images, body) = (self.pictures.clone(), self.images.clone(), self.body);
+        let (pictures, reader, body) = (self.pictures.clone(), self.reader.clone(), self.body);
         let leaving = cx.new(|_| {
             let mut tree = ViewTree::new(tree);
             tree.pictures = pictures;
-            tree.images = images;
+            tree.reader = reader;
             tree.scrolls = scrolls;
             tree.uniform_lists = uniform_lists;
             tree.variable_lists = variable_lists;

@@ -52,7 +52,7 @@ impl ViewTree {
                     root: (*held.content).clone(),
                     styles: held.styles.wire().clone(),
                 };
-                let shared = (self.pictures.clone(), self.images.clone());
+                let shared = (self.pictures.clone(), self.reader.clone());
                 let view =
                     super::tooltip_containment::build(cx.entity().downgrade(), tree, shared, cx);
                 tip.drawn = Some((held.content.clone(), view.clone()));

@@ -7,14 +7,17 @@ use gpui_kit::{Subscription, WeakEntity};
 pub(super) fn build(
     parent: WeakEntity<ViewTree>,
     content: Tree,
-    (pictures, images): (Arc<PictureBytes>, SharedRasters),
+    (pictures, reader): (
+        Arc<PictureBytes>,
+        Option<crate::runtime::pictures::PictureReader>,
+    ),
     cx: &mut App,
 ) -> gpui_kit::AnyView {
     let child = cx.new(|_| {
         let mut child = ViewTree::new(content);
         child.portal = None;
         child.set_pictures(pictures);
-        child.images = images;
+        child.reader = reader;
         child
     });
     cx.new(|cx| {

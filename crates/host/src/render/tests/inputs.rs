@@ -842,9 +842,9 @@ fn geometry_and_pixels_keep_the_wire_meaning() {
         height: 1,
         pixels: vec![255, 10, 20, 255],
     };
-    let image = decode_image(&pixels).expect("one valid pixel");
+    let image = decode_image(&pixels, None).expect("one valid pixel");
     assert_eq!(image.as_bytes(0), Some([20, 10, 255, 255].as_slice()));
-    assert!(decode_image(&wire::ImageData::Encoded(vec![1, 2, 3])).is_none());
+    assert!(decode_image(&wire::ImageData::Encoded(vec![1, 2, 3]), None).is_none());
 }
 
 #[gpui_kit::test]
