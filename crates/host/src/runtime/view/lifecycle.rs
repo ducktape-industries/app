@@ -638,28 +638,21 @@ impl View {
             tooltip_responses: _,
             ticks: _,
             pictures: _,
-            props_subscription: _,
-            props_sent: _,
+            subscribers: _,
             props_followed: _,
             visible: _,
             visibility_change: _,
-            visibility_subscriptions: _,
             on_screen: _,
             presented: _,
             in_front: _,
             placement: _,
             placement_change: _,
-            placement_subscriptions: _,
             debug_mode: _,
-            debug_subscriptions: _,
             record_holds: _,
             keeps_above: _,
             floats: _,
-            route_subscriptions: _,
-            answer_subscriptions: _,
             intents: _,
             replies: _,
-            live_subscriptions: _,
             joints: _,
             carried: _,
             tracks: _,
@@ -679,10 +672,8 @@ impl View {
             staged: _,
             notifier,
             showing: _,
-            item_asks: _,
             asked_items: _,
             framed: _,
-            framed_follow: _,
             frame_asks: _,
             heard_asks: _,
             recipient,
@@ -1045,28 +1036,21 @@ impl View {
             tooltip_responses: Vec::new(),
             ticks: 0,
             pictures: Pictures::default(),
-            props_subscription: None,
-            props_sent: None,
+            subscribers: Default::default(),
             props_followed: None,
             visible: false,
             visibility_change: None,
-            visibility_subscriptions: Vec::new(),
             on_screen: tokio::sync::watch::channel(false).0,
             presented: tokio::sync::watch::channel(true).0,
             in_front: kernel::in_front(),
             placement: Default::default(),
             placement_change: None,
-            placement_subscriptions: Vec::new(),
             debug_mode: kernel::debug(),
-            debug_subscriptions: Vec::new(),
             record_holds: Vec::new(),
             keeps_above: false,
             floats: crate::contract::os().facts().floats,
-            route_subscriptions: Vec::new(),
-            answer_subscriptions: Vec::new(),
             intents: Vec::new(),
             replies: Arc::default(),
-            live_subscriptions: Vec::new(),
             joints: Default::default(),
             carried: Default::default(),
             tracks: Default::default(),
@@ -1087,10 +1071,8 @@ impl View {
             staged: false,
             notifier,
             showing: None,
-            item_asks: None,
             asked_items: Default::default(),
             framed: Default::default(),
-            framed_follow: None,
             frame_asks: Default::default(),
             heard_asks: Default::default(),
             recipient: None,
@@ -1098,24 +1080,15 @@ impl View {
         })
     }
 
-    /// Hands the view the props the app holds, if they moved since the
-    /// view last saw them. Before the view has subscribed they wait here.
     pub fn sync_props(&mut self, props: &Option<Vec<u8>>) {
-        // its `store.changes` follow the key the props seat, once they
-        // move: not a scan of every listener on each redraw
-        if *props != self.props_followed {
-            crate::runtime::store::follow(self, props);
-            self.props_followed.clone_from(props);
-        }
-        let Some(id) = self.props_subscription else {
-            return;
-        };
-        if props.is_none() || *props == self.props_sent {
+        if *props == self.props_followed {
             return;
         }
-        self.props_sent = props.clone();
-        let props = props.clone().unwrap_or_default();
-        self.stream_item(id, props);
+        crate::runtime::store::follow(self, props);
+        self.props_followed.clone_from(props);
+        if let Some(props) = props {
+            self.publish(super::Topic::Session, props.clone());
+        }
     }
 
     pub fn set_visible(&mut self, visible: bool) {
@@ -1156,7 +1129,7 @@ impl View {
     /// A route a link left for this seat goes to its first route
     /// subscriber, once; with no subscriber it waits.
     pub fn sync_route(&mut self) {
-        let Some(&id) = self.route_subscriptions.first() else {
+        let Some(id) = self.subscribers.first(super::Topic::Route) else {
             return;
         };
         let Some(network) = self.connection.on.get() else {
@@ -1169,7 +1142,7 @@ impl View {
     }
 
     pub fn sync_answer(&mut self) {
-        let Some(&id) = self.answer_subscriptions.first() else {
+        let Some(id) = self.subscribers.first(super::Topic::Answered) else {
             return;
         };
         let Some(network) = self.connection.on.get() else {
@@ -1185,18 +1158,14 @@ impl View {
         let Some(visible) = self.visibility_change.take() else {
             return;
         };
-        for id in self.visibility_subscriptions.clone() {
-            self.stream_item(id, wire::methods::encode(&visible));
-        }
+        self.publish(super::Topic::Visible, wire::methods::encode(&visible));
     }
 
     pub fn sync_placement(&mut self) {
         let Some(placement) = self.placement_change.take() else {
             return;
         };
-        for id in self.placement_subscriptions.clone() {
-            self.stream_item(id, wire::methods::encode(&placement));
-        }
+        self.publish(super::Topic::Placement, wire::methods::encode(&placement));
     }
 
     pub fn sync_debug(&mut self) {
@@ -1204,9 +1173,7 @@ impl View {
             return;
         }
         let on = *self.debug_mode.borrow_and_update();
-        for id in self.debug_subscriptions.clone() {
-            self.stream_item(id, wire::methods::encode(&on));
-        }
+        self.publish(super::Topic::Debug, wire::methods::encode(&on));
     }
 }
 

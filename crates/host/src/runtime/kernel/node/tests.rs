@@ -837,7 +837,10 @@ fn a_reconnect_opens_a_views_subscriptions_again_on_the_new_node() {
         matches!(&heads[..], [wire::Event::Response { id: 3, result: Err(error), done: true }] if error.code == refusal::NODE_FAILED),
         "{heads:?}"
     );
-    assert_eq!(view.live_subscriptions, [(1, "chat".to_owned())]);
+    assert!(
+        view.tasks.iter().any(|(id, _)| *id == 1),
+        "the follower goes on under the new node"
+    );
 }
 
 /// What `view`'s replies hold once `count` have come, woken by each reply.

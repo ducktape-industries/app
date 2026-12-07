@@ -11,7 +11,7 @@ fn next_ask() -> u64 {
 
 impl View {
     pub(crate) fn ask_item(&mut self, route: String) -> super::super::ItemAsked {
-        let Some(stream) = self.item_asks else {
+        let Some(stream) = self.subscribers.first(Topic::Items) else {
             return super::super::ItemAsked::NoAsker;
         };
         let ask = next_ask();
@@ -40,7 +40,7 @@ pub(super) fn follow(view: &mut View, id: u64, payload: &[u8]) {
         );
         return;
     }
-    view.item_asks = Some(id);
+    view.subscribe(Topic::Items, id, None);
 }
 
 pub(super) fn answered(view: &mut View, id: u64, payload: &[u8]) {

@@ -200,25 +200,9 @@ impl View {
             self.clipboard.cancel(id);
             self.picker.cancel(id);
             self.widget_commands.retain(|(request, _)| *request != id);
-            if self.props_subscription == Some(id) {
-                self.props_subscription = None;
-            }
-            if self.framed_follow == Some(id) {
-                self.framed_follow = None;
-            }
-            self.live_subscriptions.retain(|(live, _)| *live != id);
+            self.subscribers.cancel(id);
             self.tracks.cancel(id);
-            self.visibility_subscriptions
-                .retain(|subscription| *subscription != id);
-            self.placement_subscriptions
-                .retain(|subscription| *subscription != id);
-            self.debug_subscriptions
-                .retain(|subscription| *subscription != id);
             self.record_holds.retain(|(hold, _)| *hold != id);
-            self.route_subscriptions
-                .retain(|subscription| *subscription != id);
-            self.answer_subscriptions
-                .retain(|subscription| *subscription != id);
             self.tasks.retain(|(task, _)| *task != id);
             self.clocks.retain(|clock| clock.id != id);
             if let Some(seat) = &mut self.fanout {
@@ -289,9 +273,8 @@ impl View {
         match (capability, operation) {
             (Capability::Host, "widget") => self.widget_request(id, &payload),
             (Capability::Host, "session") => {
-                self.props_subscription = Some(id);
-                self.props_sent = None;
                 self.sync_props(props);
+                self.subscribe(super::Topic::Session, id, props.clone());
             }
             (Capability::Host, "log") => match wire::methods::decode::<String>(&payload) {
                 Ok(line) => {

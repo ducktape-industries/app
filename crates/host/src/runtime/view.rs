@@ -2,6 +2,9 @@ use super::*;
 
 mod lifecycle;
 mod requests;
+mod subscribers;
+
+pub(crate) use subscribers::{Subscribers, Topic};
 
 // ---------- the view ----------
 
@@ -193,16 +196,13 @@ pub(super) struct View {
     pub ticks: u64,
     /// Every picture the view has sent, by hash: the bytes cross once.
     pub pictures: Pictures,
-    /// The view's `<program>.props` subscription, once it asked, and the
-    /// props it was last given on it.
-    pub props_subscription: Option<u64>,
-    pub props_sent: Option<Vec<u8>>,
-    /// The props its `store.changes` last followed (`store::follow`),
-    /// whether or not it subscribed to them.
+    /// Who subscribed to each piece of the host's shared state.
+    pub subscribers: Subscribers,
+    /// The props the app last handed the view: its `store.changes` follow
+    /// them (`store::follow`) and `host.session` publishes each move.
     pub props_followed: Option<Vec<u8>>,
     pub visible: bool,
     pub visibility_change: Option<bool>,
-    pub visibility_subscriptions: Vec<u64>,
     /// `visible`, for the kernel's tasks: on a phone a node subscription
     /// follows the node only while its view is on screen
     /// (`kernel::node::Wanted`).
@@ -212,12 +212,10 @@ pub(super) struct View {
     /// view's tasks read it.
     pub(crate) in_front: tokio::sync::watch::Receiver<bool>,
     /// Where its pane is (`host.placement`), as the seat last placed it,
-    /// the change not told yet, and the subscriptions that hear it.
+    /// and the change not told yet.
     pub placement: wire::methods::Placement,
     pub placement_change: Option<wire::methods::Placement>,
-    pub placement_subscriptions: Vec<u64>,
     pub debug_mode: tokio::sync::watch::Receiver<bool>,
-    pub debug_subscriptions: Vec<u64>,
     /// The view's `perf.record` subscriptions, each holding the perf counters on.
     pub record_holds: Vec<(u64, crate::perf::Watching)>,
     /// Whether this platform keeps a window above others: what a
@@ -225,16 +223,10 @@ pub(super) struct View {
     pub keeps_above: bool,
     /// Whether this host floats a pane at all (`OsFacts::floats`).
     pub floats: bool,
-    /// `host.route` subscriptions; the first is handed a pending link route.
-    pub route_subscriptions: Vec<u64>,
-    pub answer_subscriptions: Vec<u64>,
     /// What the view asked the app to do this redraw.
     pub intents: Vec<Intent>,
     /// The kernel's answers to this view's node calls, on their way in.
     pub replies: Arc<kernel::Replies>,
-    /// The view's `program.changes` subscriptions and the program each one
-    /// watches: told on every block that wrote to that program.
-    pub live_subscriptions: Vec<(u64, String)>,
     pub(in crate::runtime) joints: kernel::Joints,
     pub(in crate::runtime) carried: kernel::Carried,
     /// The tracks this view publishes, where its `live.send`s go.
@@ -279,10 +271,8 @@ pub(super) struct View {
     /// The route this view last named as the one it shows (`host.showing`),
     /// which `host.screen` lists while the view is on screen.
     pub(crate) showing: Option<String>,
-    pub(crate) item_asks: Option<u64>,
     pub(crate) asked_items: std::collections::BTreeMap<u64, String>,
     pub(crate) framed: wire::methods::Framed,
-    pub(crate) framed_follow: Option<u64>,
     pub(crate) frame_asks: std::collections::BTreeMap<u64, u64>,
     pub(crate) heard_asks: std::collections::BTreeSet<u64>,
     /// Whom a notifier runs for when not the person at this device

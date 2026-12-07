@@ -542,8 +542,6 @@ fn node_on(connection: &super::super::Connection) -> Option<Node> {
 /// `stale_connection`, for the view to ask again. A request whose task had
 /// already ended it is left ended: each id ends once.
 pub(in crate::runtime) fn reconnected(view: &mut View, connection: &super::super::Connection) {
-    // counted again as each opens
-    view.live_subscriptions.clear();
     view.joints.clear();
     for (id, mut task) in std::mem::take(&mut view.tasks) {
         // the app's own feed has no socket on the old connection
@@ -608,8 +606,7 @@ enum Heard {
 }
 
 fn follow_changes(view: &mut View, id: u64, node: Node, program: String) {
-    standing::join(view, id, node, program.clone(), None);
-    view.live_subscriptions.push((id, program));
+    standing::join(view, id, node, program, None);
 }
 
 pub(super) fn watch(view: &mut View, id: u64, payload: &[u8]) {

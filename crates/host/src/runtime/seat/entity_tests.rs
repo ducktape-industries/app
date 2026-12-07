@@ -1063,7 +1063,7 @@ fn a_route_reaches_an_open_view(cx: &mut TestAppContext) {
         let Slot::Ready(view) = &mut locked.slot else {
             panic!("seated")
         };
-        view.route_subscriptions.push(99);
+        view.subscribers.add(crate::runtime::Topic::Route, 99);
     }
     let instance = seat.read_with(&native, |seat, _| seat.instance());
     crate::runtime::route_to(&network, PROGRAM, instance, "somewhere".into());
@@ -1135,8 +1135,8 @@ fn a_seat_ticks_once_per_draw_of_its_tree(cx: &mut TestAppContext) {
         let Slot::Ready(view) = &mut locked.slot else {
             panic!("seated")
         };
-        view.props_subscription = Some(98);
-        view.route_subscriptions.push(99);
+        view.subscribers.add(crate::runtime::Topic::Session, 98);
+        view.subscribers.add(crate::runtime::Topic::Route, 99);
     }
     // the props turn is deferred; the route lands after it has run, still
     // before any draw, and asks for a turn of its own
@@ -1208,7 +1208,7 @@ fn an_unchanged_tick_redraws_nothing_and_holds_nothing(cx: &mut TestAppContext) 
         let Slot::Ready(view) = &mut locked.slot else {
             panic!("seated")
         };
-        view.props_subscription = Some(98);
+        view.subscribers.add(crate::runtime::Topic::Session, 98);
     }
     // no draw asked for here: the harness draws a window only once
     // something dirtied it (a notified tree did, before)
@@ -1679,7 +1679,7 @@ fn subscribe_props(seat: &Entity<Seat>, cx: &TestAppContext) {
     let Slot::Ready(view) = &mut locked.slot else {
         panic!("seated")
     };
-    view.props_subscription = Some(98);
+    view.subscribers.add(crate::runtime::Topic::Session, 98);
 }
 
 /// A turn asked for while a tick is in flight waits, however often it is
@@ -2715,7 +2715,8 @@ fn a_view_in_front_hears_the_app_leave_the_front_and_come_back(cx: &mut TestAppC
         let Slot::Ready(view) = &mut locked.slot else {
             panic!("not seated");
         };
-        view.visibility_subscriptions.push(VISIBILITY);
+        view.subscribers
+            .add(crate::runtime::Topic::Visible, VISIBILITY);
     }
     native.update(|_, cx| cx.set_global(Backgrounded(true)));
     native.run_until_parked();

@@ -74,7 +74,7 @@ use seat::{
     view_override,
 };
 pub use view::{Holding, Touched};
-use view::{Redraw, View};
+use view::{Redraw, Topic, View};
 
 #[cfg(test)]
 use kernel::handle;
@@ -758,7 +758,7 @@ pub fn listen_for_routes_for_test(network: &Network, program: &str, instance: u6
     let Slot::Ready(view) = &mut registry[&(program, instance)].lock().unwrap().slot else {
         panic!("{program} is not seated");
     };
-    view.route_subscriptions.push(99);
+    view.subscribers.add(Topic::Route, 99);
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -767,7 +767,7 @@ pub fn follow_items_for_test(network: &Network, program: &str, instance: u64) {
     let Slot::Ready(view) = &mut registry[&(program, instance)].lock().unwrap().slot else {
         panic!("{program} is not seated");
     };
-    view.item_asks = Some(98);
+    view.subscribers.add(Topic::Items, 98);
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -793,7 +793,7 @@ pub fn routes_for_test(network: &Network, program: &str, instance: u64) -> Vec<S
             id,
             result: Ok(item),
             ..
-        } if view.route_subscriptions.contains(id) => wire::methods::decode(item).ok(),
+        } if view.subscribers.of(Topic::Route).contains(id) => wire::methods::decode(item).ok(),
         _ => None,
     };
     view.ticked_with

@@ -704,7 +704,7 @@ fn link_open_needs_an_activation_and_takes_it() {
     view.answer(link_request(1, "https://example.com/a"), &None);
     assert_eq!(refusal_code(&mut view).as_deref(), Some("needs_gesture"));
     // a route the OS handed the view (`Windows::open_seat`) activates nothing
-    view.route_subscriptions.push(2);
+    view.subscribers.add(Topic::Route, 2);
     crate::runtime::route_to(&network, "request-test", view.instance, "tx/1".into());
     view.sync_route();
     view.answer(link_request(3, "duck://request-test/tx/1"), &None);
@@ -1045,7 +1045,8 @@ fn a_host_that_floats_nothing_knows_no_float_method() {
             "{kind}"
         );
     }
-    assert!(view.intents.is_empty() && view.placement_subscriptions.is_empty());
+    assert!(view.intents.is_empty());
+    assert!(view.subscribers.of(Topic::Placement).is_empty());
 }
 
 /// `host.placement` tells where the pane is at subscribe, then once per
@@ -1089,7 +1090,7 @@ fn the_placement_is_told_at_subscribe_and_on_each_change() {
     assert_eq!(told(&mut view), [floating]);
     view.set_placement(floating);
     assert_eq!(told(&mut view), [], "the same placement again");
-    view.placement_subscriptions.clear();
+    view.subscribers.cancel(7);
     view.set_placement(methods::Placement::default());
     assert_eq!(told(&mut view), [], "no subscription");
 }
@@ -1396,7 +1397,7 @@ fn host_session_is_program_independent_and_tracks_updates() {
         },
         &props,
     );
-    assert_eq!(view.props_subscription, Some(22));
+    assert_eq!(view.subscribers.of(Topic::Session), [22]);
     let Some(wire::Event::Response {
         result: Ok(bytes),
         done: false,
@@ -1894,7 +1895,7 @@ fn debug_mode_is_told_at_subscribe_and_on_each_change() {
     assert_eq!(told(&mut view), [true]);
     assert_eq!(told(&mut view), Vec::<bool>::new(), "told once");
     debug.send_replace(false);
-    view.debug_subscriptions.clear();
+    view.subscribers.cancel(9);
     assert_eq!(told(&mut view), Vec::<bool>::new(), "cancelled");
 }
 
@@ -2114,4 +2115,169 @@ fn a_sign_in_is_sealed_for_a_node_only_after_a_press() {
     let mut view = view();
     view.answer(finish(1), &None);
     assert_eq!(refusal_code(&mut view).as_deref(), Some("needs_gesture"));
+}
+
+fn ask_subscription(view: &mut View, id: u64, kind: &str, props: &Option<Vec<u8>>) {
+    view.answer(
+        wire::Request {
+            id,
+            kind: kind.into(),
+            payload: Vec::new(),
+        },
+        props,
+    );
+}
+
+fn subscription_items(view: &mut View) -> Vec<(u64, Vec<u8>)> {
+    std::mem::take(&mut view.pending)
+        .into_iter()
+        .filter_map(|event| match event {
+            wire::Event::Response {
+                id,
+                result: Ok(item),
+                done: false,
+            } => Some((id, item)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn cancel_subscription(view: &mut View, id: u64, props: &Option<Vec<u8>>) {
+    view.frame.cancels.push(id);
+    view.finish_redraw(props);
+    view.pending.clear();
+}
+
+fn two_subscribers_hear_each_move(
+    mut view: View,
+    kind: &str,
+    at: Vec<u8>,
+    mut move_to: impl FnMut(&mut View, bool) -> Vec<u8>,
+) {
+    view.pending.clear();
+    ask_subscription(&mut view, 41, kind, &None);
+    ask_subscription(&mut view, 42, kind, &None);
+    assert_eq!(
+        subscription_items(&mut view),
+        [(41, at.clone()), (42, at)],
+        "{kind}: each subscription starts from the state as it is"
+    );
+    let moved = move_to(&mut view, true);
+    assert_eq!(
+        subscription_items(&mut view),
+        [(41, moved.clone()), (42, moved)],
+        "{kind}: each subscription hears the move"
+    );
+    cancel_subscription(&mut view, 41, &None);
+    let moved = move_to(&mut view, false);
+    assert_eq!(
+        subscription_items(&mut view),
+        [(42, moved)],
+        "{kind}: the cancel ended only its own"
+    );
+}
+
+/// Two subscriptions of one view to the same host state each start from
+/// it as it is and hear each move of it, and cancelling one keeps the other.
+#[test]
+fn every_subscriber_of_the_hosts_state_hears_each_move() {
+    let shown = view();
+    let at = methods::encode(&shown.visible);
+    two_subscribers_hear_each_move(shown, "host.visible", at, |view, _| {
+        let visible = !view.visible;
+        view.set_visible(visible);
+        view.sync_visibility();
+        methods::encode(&visible)
+    });
+    let placement = |floating: bool| methods::Placement {
+        floating,
+        on_top: floating,
+    };
+    let at = methods::encode(&placement(false));
+    two_subscribers_hear_each_move(view(), "host.placement", at, |view, floating| {
+        view.set_placement(placement(floating));
+        view.sync_placement();
+        methods::encode(&placement(floating))
+    });
+    let (debug, heard) = tokio::sync::watch::channel(false);
+    let mut debugging = view();
+    debugging.debug_mode = heard;
+    let at = methods::encode(&false);
+    two_subscribers_hear_each_move(debugging, "host.debug", at, |view, on| {
+        debug.send_replace(on);
+        view.sync_debug();
+        methods::encode(&on)
+    });
+    let framed = |hears: bool| methods::Framed {
+        given: vec![u8::from(hears)],
+        hears,
+    };
+    let at = methods::FrameGiven::encode_reply(&methods::Framed::default());
+    two_subscribers_hear_each_move(view(), "host.framed", at, |view, hears| {
+        view.sync_framed(&framed(hears));
+        methods::FrameGiven::encode_reply(&framed(hears))
+    });
+}
+
+fn signers_heard(items: Vec<(u64, Vec<u8>)>) -> Vec<(u64, String)> {
+    (items.into_iter())
+        .filter_map(|(id, bytes)| {
+            let session: methods::Session = methods::decode(&bytes).ok()?;
+            Some((id, session.signer))
+        })
+        .collect()
+}
+
+/// Every `host.session` subscriber of one view hears each move of the
+/// session, one that comes late starts from the session as it is, and a
+/// cancel ends only its own.
+#[test]
+fn every_session_subscriber_hears_the_key_open() {
+    let mut view = view();
+    view.pending.clear();
+    let locked = Some(super::super::props(true, "test-network", "", None, ""));
+    let open = Some(super::super::props(true, "test-network", "abcd", None, ""));
+    ask_subscription(&mut view, 31, "host.session", &locked);
+    ask_subscription(&mut view, 32, "host.session", &locked);
+    assert_eq!(
+        signers_heard(subscription_items(&mut view)),
+        [(31, String::new()), (32, String::new())]
+    );
+    view.sync_props(&open);
+    assert_eq!(
+        signers_heard(subscription_items(&mut view)),
+        [(31, "abcd".to_owned()), (32, "abcd".to_owned())]
+    );
+    ask_subscription(&mut view, 33, "host.session", &open);
+    assert_eq!(
+        signers_heard(subscription_items(&mut view)),
+        [(33, "abcd".to_owned())]
+    );
+    cancel_subscription(&mut view, 31, &open);
+    view.sync_props(&locked);
+    assert_eq!(
+        signers_heard(subscription_items(&mut view)),
+        [(32, String::new()), (33, String::new())]
+    );
+}
+
+/// An ask handed once (`host.items`, as a pending `host.route` or a
+/// `notify.answered` answer) goes to the first subscription alone, and to
+/// the next once that one is cancelled.
+#[test]
+fn a_value_handed_once_goes_to_the_first_subscriber_alone() {
+    let mut view = view();
+    view.pending.clear();
+    ask_subscription(&mut view, 51, "host.items", &None);
+    ask_subscription(&mut view, 52, "host.items", &None);
+    let heard = |view: &mut View, route: &str| -> Vec<u64> {
+        let asked = view.ask_item(route.into());
+        assert!(matches!(asked, crate::runtime::ItemAsked::Asked(_)));
+        (subscription_items(view).into_iter())
+            .map(|(id, _)| id)
+            .collect()
+    };
+    assert_eq!(heard(&mut view, "general/4"), [51]);
+    cancel_subscription(&mut view, 51, &None);
+    assert_eq!(heard(&mut view, "random/9"), [52]);
 }

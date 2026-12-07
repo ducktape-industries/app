@@ -22,9 +22,8 @@ impl View {
                 self.refuse(id, refusal::UNHEARD, UNHEARD);
             }
         }
-        if let Some(id) = self.framed_follow {
-            self.stream_item(id, methods::FrameGiven::encode_reply(&self.framed));
-        }
+        let given = methods::FrameGiven::encode_reply(&self.framed);
+        self.publish(Topic::Framed, given);
     }
 
     pub(crate) fn frame_answered(&mut self, ask: u64, answer: Option<Vec<u8>>) {
@@ -69,8 +68,8 @@ pub(super) fn follow(view: &mut View, id: u64, payload: &[u8]) {
         );
         return;
     }
-    view.framed_follow = Some(id);
-    view.stream_item(id, methods::FrameGiven::encode_reply(&view.framed));
+    let given = methods::FrameGiven::encode_reply(&view.framed);
+    view.subscribe(Topic::Framed, id, Some(given));
 }
 
 pub(super) fn ask(view: &mut View, id: u64, payload: &[u8]) {

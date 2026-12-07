@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-use super::{Intent, View, wire};
+use super::{Intent, Topic, View, wire};
 use crate::backend::{self, RpcClient, refused};
 use wire::methods::{self, Capability, Method as _, refusal};
 
@@ -243,12 +243,8 @@ pub(super) fn answer(
                 );
                 return true;
             }
-            view.visibility_subscriptions.push(id);
-            view.pending.push(wire::Event::Response {
-                id,
-                result: Ok(methods::encode(&view.visible)),
-                done: false,
-            });
+            let visible = methods::encode(&view.visible);
+            view.subscribe(Topic::Visible, id, Some(visible));
         }
         // a host with no window to float a pane into (a phone's) knows
         // none of the three
@@ -262,9 +258,8 @@ pub(super) fn answer(
                 );
                 return true;
             }
-            view.debug_subscriptions.push(id);
             let on = *view.debug_mode.borrow_and_update();
-            view.stream_item(id, methods::encode(&on));
+            view.subscribe(Topic::Debug, id, Some(methods::encode(&on)));
         }
         (Capability::Perf, "views") => match methods::PerfViews::decode_request(payload) {
             Ok(ask) => node::spawn_reply(view, id, async move {
@@ -294,7 +289,7 @@ pub(super) fn answer(
                 );
                 return true;
             }
-            view.answer_subscriptions.push(id);
+            view.subscribe(Topic::Answered, id, None);
             view.sync_answer();
         }
         (Capability::Key, "sign") => key_sign(view, id, payload),
@@ -314,8 +309,8 @@ pub(super) fn answer(
                 );
                 return true;
             }
-            view.placement_subscriptions.push(id);
-            view.stream_item(id, methods::encode(&view.placement));
+            let placement = methods::encode(&view.placement);
+            view.subscribe(Topic::Placement, id, Some(placement));
         }
         // a window above every other app's: only at the person's press or
         // key (a view on a clock never raises one), taken by the ask. The
@@ -384,7 +379,7 @@ pub(super) fn answer(
                 );
                 return true;
             }
-            view.route_subscriptions.push(id);
+            view.subscribe(Topic::Route, id, None);
             view.sync_route();
         }
         (Capability::Program, "query") => {
