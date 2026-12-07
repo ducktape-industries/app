@@ -953,6 +953,18 @@ impl Page {
         );
     }
 
+    fn wheel(&self, event: &ScrollEvent) {
+        if let Some(host) = self.shared.host() {
+            let delta = event.delta.pixel_delta(px(40.)) * self.shared.density().view;
+            let mouse = self.mouse(event.position, flags(&event.modifiers, None));
+            host.send_mouse_wheel_event(
+                Some(&mouse),
+                delta.x.as_f32() as i32,
+                delta.y.as_f32() as i32,
+            );
+        }
+    }
+
     fn release(&mut self, event: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
         self.button(
             event.position,
@@ -1386,17 +1398,12 @@ impl Render for Page {
                     host.send_mouse_move_event(Some(&mouse), 1);
                 }
             }))
-            .on_scroll(cx.listener(|this, event: &ScrollEvent, _, _| {
-                if let Some(host) = this.shared.host() {
-                    let delta = event.delta.pixel_delta(px(40.)) * this.shared.density().view;
-                    let mouse = this.mouse(event.position, flags(&event.modifiers, None));
-                    host.send_mouse_wheel_event(
-                        Some(&mouse),
-                        delta.x.as_f32() as i32,
-                        delta.y.as_f32() as i32,
-                    );
-                }
-            }))
+            .map(|page| {
+                owns_wheel(
+                    page,
+                    cx.listener(|this, event: &ScrollEvent, _, _| this.wheel(event)),
+                )
+            })
             .on_pinch(cx.listener(|this, event: &PinchEvent, _, _| this.pinch(event)))
             // no stop_propagation: an unhandled key with a character goes on
             // to gpui's text input, which is where the page gets its text
@@ -1645,6 +1652,16 @@ impl EntityInputHandler for Page {
     ) -> Option<usize> {
         None
     }
+}
+
+fn owns_wheel<E: InteractiveElement>(
+    element: E,
+    wheel: impl Fn(&ScrollEvent, &mut Window, &mut App) + 'static,
+) -> E {
+    element.on_scroll(move |event, window, cx| {
+        cx.stop_propagation();
+        wheel(event, window, cx);
+    })
 }
 
 #[cfg(test)]

@@ -1,6 +1,65 @@
 use std::cell::Cell;
+use std::rc::Rc;
 
-use super::{Density, Tell, density, rezoom, tell};
+use gpui_kit::{
+    Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollDelta,
+    ScrollEvent, ScrollHandle, StatefulInteractiveElement as _, Styled as _, TestAppContext,
+    VisualTestContext, Window, div, point, px,
+};
+
+use super::{Density, Tell, density, owns_wheel, rezoom, tell};
+
+struct Document {
+    scroll: ScrollHandle,
+    page_heard: Rc<Cell<usize>>,
+}
+
+impl Render for Document {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let page_heard = self.page_heard.clone();
+        let page = div().id("page").flex_shrink_0().w(px(400.)).h(px(200.));
+        let page = owns_wheel(page, move |_, _, _| page_heard.set(page_heard.get() + 1));
+        div()
+            .id("document")
+            .flex()
+            .flex_col()
+            .w(px(400.))
+            .h(px(400.))
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .child(page)
+            .child(div().flex_shrink_0().w(px(400.)).h(px(2000.)))
+    }
+}
+
+fn wheel_at(visual: &mut VisualTestContext, y: f32) {
+    visual.update(|window, cx| {
+        window.draw(cx).clear(cx);
+    });
+    visual.simulate_event(ScrollEvent {
+        position: point(px(100.), px(y)),
+        delta: ScrollDelta::Pixels(point(px(0.), px(-100.))),
+        ..ScrollEvent::default()
+    });
+}
+
+#[test]
+fn a_wheel_over_the_page_scrolls_the_page_alone_and_one_beside_it_the_document() {
+    let mut cx = TestAppContext::single();
+    let scroll = ScrollHandle::new();
+    let page_heard = Rc::new(Cell::new(0));
+    let window = cx.add_window({
+        let (scroll, page_heard) = (scroll.clone(), page_heard.clone());
+        move |_, _| Document { scroll, page_heard }
+    });
+    let mut visual = VisualTestContext::from_window(window.into(), &cx);
+    wheel_at(&mut visual, 100.);
+    assert_eq!(page_heard.get(), 1);
+    assert_eq!(scroll.offset().y, px(0.));
+    wheel_at(&mut visual, 300.);
+    assert_eq!(page_heard.get(), 1);
+    assert!(scroll.offset().y < px(0.));
+}
 
 #[test]
 fn a_scale_change_alone_redraws_the_page_at_the_new_scale() {
