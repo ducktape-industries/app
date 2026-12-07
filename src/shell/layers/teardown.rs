@@ -406,7 +406,7 @@ mod tests {
     use crate::shell::entities::{Phase, SettingsPage};
     use crate::shell::layers::tests::{Seed, drawn, named, open_console, press};
     use ducktape_teardown::{Chain, What};
-    use gpui_kit::TestAppContext;
+    use gpui_kit::{TestAppContext, VisualTestContext};
     use std::path::PathBuf;
 
     #[gpui_kit::test]
