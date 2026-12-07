@@ -201,6 +201,8 @@ pub(super) struct View {
     /// The props the app last handed the view: its `store.changes` follow
     /// them (`store::follow`) and `host.session` publishes each move.
     pub props_followed: Option<Vec<u8>>,
+    pub key_current: Option<Vec<u8>>,
+    pub key_followed: Option<Vec<u8>>,
     pub visible: bool,
     pub visibility_change: Option<bool>,
     /// `visible`, for the kernel's tasks: on a phone a node subscription

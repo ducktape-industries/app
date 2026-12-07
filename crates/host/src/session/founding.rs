@@ -1410,73 +1410,24 @@ impl Founding {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Heard {
-    Wrote,
-    Head(u64),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Next {
-    Wait,
-    Read,
-    Last,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Asking {
-    until: u64,
-}
-
-impl Asking {
-    fn after(at: u64, ready: &[u64]) -> Self {
-        let most = ready.iter().copied().max().unwrap_or_default();
-        let wait = model::DEFAULT_WAIT.saturating_mul(most);
-        Self {
-            until: at.saturating_add(wait),
-        }
-    }
-
-    fn heard(self, heard: Heard) -> Next {
-        match heard {
-            Heard::Wrote => Next::Read,
-            Heard::Head(height) if height >= self.until => Next::Last,
-            Heard::Head(_) => Next::Wait,
-        }
-    }
-}
-
 async fn harness_lists(
     client: &crate::backend::RpcClient,
     network: &str,
     pool: Vec<(String, u64)>,
 ) -> Result<Vec<Offered>, String> {
     use futures::StreamExt as _;
-    let ready: Vec<u64> = pool.iter().map(|(_, ready)| *ready).collect();
     let providers: Vec<String> = pool.into_iter().map(|(provider, _)| provider).collect();
     let unheard = |error: noded_client::Error| error.to_string();
-    let wrote = client.changed_keys(HARNESS).await.map_err(unheard)?;
-    let heads = client.heads_kept(None).await.map_err(unheard)?;
-    let mut heard = futures::stream::select(
-        wrote.map(|change| change.map(|_| Heard::Wrote)),
-        heads.map(|head| head.map(|head| Heard::Head(head.height))),
-    );
-    let (at, mut offered) = offered_by(client, network, &providers, true).await?;
-    let asking = Asking::after(at, &ready);
+    let mut wrote = client.changed_keys(HARNESS).await.map_err(unheard)?;
+    let (_, mut offered) = offered_by(client, network, &providers, true).await?;
     while offered.is_empty() && !providers.is_empty() {
-        let Some(next) = heard.next().await else {
+        let Some(change) = wrote.next().await else {
             return Err(
-                "The node stopped telling new blocks before any model was listed.".to_owned(),
+                "The node stopped telling harness's writes before any model was listed.".to_owned(),
             );
         };
-        match asking.heard(next.map_err(unheard)?) {
-            Next::Wait => {}
-            Next::Read => offered = offered_by(client, network, &providers, false).await?.1,
-            Next::Last => {
-                offered = offered_by(client, network, &providers, false).await?.1;
-                break;
-            }
-        }
+        change.map_err(unheard)?;
+        offered = offered_by(client, network, &providers, false).await?.1;
     }
     Ok(offered)
 }
@@ -1796,18 +1747,6 @@ mod tests {
         let founded = "{\"address\":\"http://127.0.0.1:8545\",\"setup_code\":null}";
         assert_eq!(Installed::read(founded).unwrap().setup_code, None);
         assert!(Installed::read("ducktape: refused").is_err());
-    }
-
-    #[test]
-    fn asking_reads_on_each_harness_write_and_ends_once_every_ready_account_could_expire() {
-        use super::{Asking, Heard, Next};
-        let wait = model::DEFAULT_WAIT;
-        let asking = Asking::after(100, &[1, 2]);
-        assert_eq!(asking.heard(Heard::Wrote), Next::Read);
-        assert_eq!(asking.heard(Heard::Head(100 + 2 * wait - 1)), Next::Wait);
-        assert_eq!(asking.heard(Heard::Head(100 + 2 * wait)), Next::Last);
-        let unserved = Asking::after(100, &[]);
-        assert_eq!(unserved.heard(Heard::Head(100)), Next::Last);
     }
 
     #[gpui_kit::test]

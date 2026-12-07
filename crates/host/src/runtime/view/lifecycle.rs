@@ -640,6 +640,8 @@ impl View {
             pictures: _,
             subscribers: _,
             props_followed: _,
+            key_current: _,
+            key_followed: _,
             visible: _,
             visibility_change: _,
             on_screen: _,
@@ -1038,6 +1040,8 @@ impl View {
             pictures: Pictures::default(),
             subscribers: Default::default(),
             props_followed: None,
+            key_current: None,
+            key_followed: None,
             visible: false,
             visibility_change: None,
             on_screen: tokio::sync::watch::channel(false).0,
@@ -1078,6 +1082,25 @@ impl View {
             recipient: None,
             fanout: None,
         })
+    }
+
+    pub fn set_key(&mut self, key: Option<Vec<u8>>) {
+        self.key_current = key;
+    }
+
+    pub fn sync_key(&mut self) {
+        if self.key_current == self.key_followed {
+            return;
+        }
+        self.key_followed.clone_from(&self.key_current);
+        if let Some(key) = self.key_current.clone() {
+            self.publish(super::Topic::Key, key);
+        }
+    }
+
+    pub fn sync_session(&mut self, props: &Option<Vec<u8>>) {
+        self.sync_key();
+        self.sync_props(props);
     }
 
     pub fn sync_props(&mut self, props: &Option<Vec<u8>>) {

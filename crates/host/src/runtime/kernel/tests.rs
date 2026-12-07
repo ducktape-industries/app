@@ -2261,6 +2261,77 @@ fn every_session_subscriber_hears_the_key_open() {
     );
 }
 
+fn keys_heard(items: Vec<(u64, Vec<u8>)>) -> Vec<(u64, methods::KeyState)> {
+    (items.into_iter())
+        .filter_map(|(id, bytes)| Some((id, methods::decode(&bytes).ok()?)))
+        .collect()
+}
+
+/// Every `host.key` subscriber of one view starts from the key as it is and
+/// hears each move of it, and a cancel ends only its own.
+#[test]
+fn every_key_subscriber_hears_the_key_open() {
+    use crate::backend::KeySeat;
+    let mut view = view();
+    view.pending.clear();
+    view.set_key(Some(super::super::key_props(Some(&KeySeat::Opening))));
+    ask_subscription(&mut view, 41, "host.key", &None);
+    ask_subscription(&mut view, 42, "host.key", &None);
+    assert_eq!(
+        keys_heard(subscription_items(&mut view)),
+        [
+            (41, methods::KeyState::Opening),
+            (42, methods::KeyState::Opening)
+        ]
+    );
+    view.set_key(Some(super::super::key_props(Some(&KeySeat::Open(
+        "abcd".into(),
+    )))));
+    view.sync_key();
+    let open = methods::KeyState::Open("abcd".into());
+    assert_eq!(
+        keys_heard(subscription_items(&mut view)),
+        [(41, open.clone()), (42, open)]
+    );
+    cancel_subscription(&mut view, 41, &None);
+    view.set_key(Some(super::super::key_props(Some(&KeySeat::Locked))));
+    view.sync_key();
+    assert_eq!(
+        keys_heard(subscription_items(&mut view)),
+        [(42, methods::KeyState::Locked)]
+    );
+    view.set_key(Some(super::super::key_props(None)));
+    view.sync_key();
+    assert_eq!(
+        keys_heard(subscription_items(&mut view)),
+        [(42, methods::KeyState::Absent)]
+    );
+}
+
+/// One move of the key hands a view the `host.key` item before the
+/// `host.session` item, so a view that reads both never sees the signer
+/// open while the key still says it is not.
+#[test]
+fn the_key_item_comes_before_the_session_item_of_the_same_move() {
+    use crate::backend::KeySeat;
+    let mut view = view();
+    view.pending.clear();
+    let locked = Some(super::super::props(true, "test-network", "", None, ""));
+    let open = Some(super::super::props(true, "test-network", "abcd", None, ""));
+    view.set_key(Some(super::super::key_props(Some(&KeySeat::Opening))));
+    ask_subscription(&mut view, 61, "host.session", &locked);
+    ask_subscription(&mut view, 62, "host.key", &locked);
+    subscription_items(&mut view);
+    view.set_key(Some(super::super::key_props(Some(&KeySeat::Open(
+        "abcd".into(),
+    )))));
+    view.sync_session(&open);
+    let order: Vec<u64> = (subscription_items(&mut view).into_iter())
+        .map(|(id, _)| id)
+        .collect();
+    assert_eq!(order, [62, 61]);
+}
+
 /// An ask handed once (`host.items`, as a pending `host.route` or a
 /// `notify.answered` answer) goes to the first subscription alone, and to
 /// the next once that one is cancelled.

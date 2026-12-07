@@ -7,8 +7,8 @@ description = "Ending a ducktape network as stateless steps the app calls in ord
 
 [dependencies]
 abi.workspace = true
-chat = { git = "duck://duckpond-725bcad1/forge/programs", rev = "4e7b0c0cf17870332cd5bd9d0d7c7babf62da2a1", package = "chat" }
-conversations = { git = "duck://duckpond-725bcad1/forge/programs", rev = "4e7b0c0cf17870332cd5bd9d0d7c7babf62da2a1", package = "conversations" }
+chat = { git = "duck://duckpond-725bcad1/forge/programs", rev = "12d0827a6d3e4ddfe627198abcfac105cd73ed2f", package = "chat" }
+conversations = { git = "duck://duckpond-725bcad1/forge/programs", rev = "12d0827a6d3e4ddfe627198abcfac105cd73ed2f", package = "conversations" }
 ducktape-founding = { path = "../founding" }
 noded-client = { path = "../noded-client" }
 rt = { package = "ducktape-rt", path = "../rt" }

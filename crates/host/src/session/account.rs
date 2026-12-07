@@ -458,6 +458,16 @@ impl Account {
         self.guest.is_some()
     }
 
+    pub fn key(&self) -> Option<backend::KeySeat> {
+        match &self.guest {
+            Some(visit) if self.state.guest_signs_with_home_key => {
+                Some(backend::KeySeat::Open(visit.signer.clone()))
+            }
+            Some(_) => None,
+            None => Some(self.state.key.clone()),
+        }
+    }
+
     pub fn signer(&self) -> &str {
         match &self.guest {
             Some(visit) if self.state.guest_signs_with_home_key => &visit.signer,

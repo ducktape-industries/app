@@ -76,6 +76,7 @@ pub struct Seats {
     notifications: Entity<Notifications>,
     network: Arc<Network>,
     props: Vec<u8>,
+    key: Vec<u8>,
     _observing: Vec<Subscription>,
     _intents: Task<()>,
 }
@@ -103,6 +104,7 @@ impl Seats {
         let mut this = Self {
             map: BTreeMap::new(),
             props: Vec::new(),
+            key: Vec::new(),
             _intents,
             _observing: vec![
                 cx.observe(session, |this, _, cx| this.props_moved(cx)),
@@ -114,6 +116,8 @@ impl Seats {
             notifications: notifications.clone(),
             network,
         };
+        this.key = this.encode_key(cx);
+        this.network.set_key(this.key.clone());
         this.props = this.encode(cx);
         this.network.set_props(this.props.clone());
         this
@@ -141,7 +145,25 @@ impl Seats {
         )
     }
 
+    fn encode_key(&self, cx: &App) -> Vec<u8> {
+        crate::runtime::key_props(self.account.read(cx).key().as_ref())
+    }
+
+    fn key_moved(&mut self, cx: &mut Context<Self>) {
+        let key = self.encode_key(cx);
+        if key == self.key {
+            return;
+        }
+        self.key = key;
+        self.network.set_key(self.key.clone());
+        for routed in self.map.values() {
+            let key = self.key.clone();
+            routed.seat.update(cx, |seat, cx| seat.set_key(key, cx));
+        }
+    }
+
     fn props_moved(&mut self, cx: &mut Context<Self>) {
+        self.key_moved(cx);
         let props = self.encode(cx);
         if props == self.props {
             return;
@@ -176,6 +198,7 @@ impl Seats {
         let opener = self.opener();
         for (instance, (program, window, placed)) in wanted {
             let props = &self.props;
+            let key = &self.key;
             let network = &self.network;
             let routed = self.map.entry(instance).or_insert_with(|| {
                 moved = true;
@@ -185,6 +208,7 @@ impl Seats {
                 });
                 seat.update(cx, |seat, cx| {
                     seat.set_opener(opener.clone());
+                    seat.set_key(key.clone(), cx);
                     seat.set_props(props.clone(), cx);
                 });
                 Routed { seat, _intents }

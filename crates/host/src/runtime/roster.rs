@@ -22,6 +22,22 @@ pub fn props(
     })
 }
 
+pub fn key_props(key: Option<&crate::backend::KeySeat>) -> Vec<u8> {
+    use crate::backend::KeySeat;
+    use wire::methods::KeyState;
+    let Some(key) = key else {
+        return wire::methods::encode(&KeyState::Absent);
+    };
+    wire::methods::encode(&match key {
+        KeySeat::Closed => KeyState::Closed,
+        KeySeat::Opening => KeyState::Opening,
+        KeySeat::Open(public) => KeyState::Open(public.clone()),
+        KeySeat::Password => KeyState::Password,
+        KeySeat::Locked => KeyState::Locked,
+        KeySeat::Failed(sentence) => KeyState::Failed(sentence.clone()),
+    })
+}
+
 #[derive(Clone)]
 pub(super) struct Connection {
     pub(super) client: Option<crate::backend::RpcClient>,
@@ -101,6 +117,7 @@ pub struct Network {
     reading: std::sync::atomic::AtomicBool,
     checked: std::sync::atomic::AtomicU64,
     pub(super) props: tokio::sync::watch::Sender<Option<Vec<u8>>>,
+    pub(super) key: tokio::sync::watch::Sender<Option<Vec<u8>>>,
     pub(super) said: Mutex<Option<super::notifier::Said>>,
     pub(super) notifiers: super::notifier::Notifiers,
     pub(super) carried: Mutex<Vec<Arc<super::notifier::Notifiers>>>,
@@ -133,6 +150,7 @@ impl Network {
             reading: Default::default(),
             checked: Default::default(),
             props: tokio::sync::watch::channel(None).0,
+            key: tokio::sync::watch::channel(None).0,
             said: Mutex::new(None),
             notifiers: Default::default(),
             carried: Mutex::default(),

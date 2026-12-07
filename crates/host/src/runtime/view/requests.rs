@@ -136,7 +136,7 @@ impl View {
         if self.fault.is_some() {
             return Redraw::Quiet;
         }
-        self.sync_props(props);
+        self.sync_session(props);
         let backlog = self.replies.drain_into(&mut self.pending);
         crate::perf::record(self.perf_key(), "backlog", backlog as u64);
         self.pending
@@ -272,6 +272,10 @@ impl View {
         }
         match (capability, operation) {
             (Capability::Host, "widget") => self.widget_request(id, &payload),
+            (Capability::Host, "key") => {
+                self.sync_key();
+                self.subscribe(super::Topic::Key, id, self.key_current.clone());
+            }
             (Capability::Host, "session") => {
                 self.sync_props(props);
                 self.subscribe(super::Topic::Session, id, props.clone());

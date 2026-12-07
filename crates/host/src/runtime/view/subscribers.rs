@@ -6,6 +6,7 @@ use super::*;
 /// A piece of the host's shared state a view subscribes to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Topic {
+    Key,
     Session,
     Visible,
     Placement,

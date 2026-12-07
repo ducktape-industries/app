@@ -31,6 +31,7 @@ pub(super) struct Parent {
     pub(super) program: &'static str,
     pub(super) depth: u32,
     pub(super) props: Option<Vec<u8>>,
+    pub(super) key: Option<Vec<u8>>,
     pub(super) keys_free: bool,
     pub(super) text_size: Option<TextSize>,
 }
@@ -320,6 +321,13 @@ impl Frames {
         }
     }
 
+    pub(super) fn set_key(&self, key: &[u8], cx: &mut App) {
+        for frame in self.seated.values() {
+            let key = key.to_vec();
+            frame.seat.update(cx, |seat, cx| seat.set_key(key, cx));
+        }
+    }
+
     pub(super) fn set_keys_free(&self, keys_free: bool, cx: &mut App) {
         for frame in self.seated.values() {
             frame
@@ -394,6 +402,7 @@ fn seat(
     let seat = cx.new(|cx| Seat::on(network, program, instance, cx));
     let (opener, depth) = (parent.opener.clone(), parent.depth + 1);
     let (props, keys_free) = (parent.props.clone(), parent.keys_free);
+    let key = parent.key.clone();
     let text_size = parent.text_size;
     let framing = wanted.framing();
     seat.update(cx, |seat, cx| {
@@ -401,6 +410,9 @@ fn seat(
         seat.set_keys_free(keys_free, cx);
         seat.set_text_size(text_size, cx);
         seat.set_framed(framing, cx);
+        if let Some(key) = key {
+            seat.set_key(key, cx);
+        }
         if let Some(props) = props {
             seat.set_props(props, cx);
         }

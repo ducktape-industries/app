@@ -185,6 +185,7 @@ pub struct Seat {
     alive: Option<Arc<()>>,
     revision: u64,
     props: Option<Vec<u8>>,
+    key: Option<Vec<u8>>,
     /// Whether a view here may move the keys: its pane in front, nothing
     /// open over the desk, no keyboard hold (`PaneLayer` says; `false`
     /// until it has). The web's rule: a background document takes no focus.
@@ -318,6 +319,7 @@ impl Seat {
             alive: None,
             revision: 0,
             props: None,
+            key: None,
             keys_free: false,
             min_width: 0.,
             fills: false,
@@ -660,6 +662,7 @@ impl Seat {
             program: self.program(),
             depth: self.depth,
             props: self.props.clone(),
+            key: self.key.clone(),
             keys_free: self.keys_free,
             text_size: self.placed.text_size,
         }
@@ -801,6 +804,15 @@ impl Seat {
             self.wake(cx);
         }
         asked
+    }
+
+    pub fn set_key(&mut self, key: Vec<u8>, cx: &mut Context<Self>) {
+        if self.key.as_ref() == Some(&key) {
+            return;
+        }
+        self.frames.set_key(&key, cx);
+        self.key = Some(key);
+        self.wake(cx);
     }
 
     /// Session, Account and the theme land here as encoded props: a turn
@@ -1107,6 +1119,7 @@ impl Seat {
             view.held = tree.read(cx).take_held();
         }
         *props = self.props.clone();
+        view.set_key(self.key.clone());
         let ticks = view.ticks;
         view.set_visible(self.on_screen(cx));
         view.set_presented(!self.placed.hidden);

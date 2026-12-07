@@ -260,6 +260,14 @@ impl Network {
         });
     }
 
+    pub(crate) fn set_key(&self, key: Vec<u8>) {
+        self.key.send_if_modified(|held| {
+            let moved = held.as_ref() != Some(&key);
+            *held = Some(key);
+            moved
+        });
+    }
+
     /// What its notifiers ask the app to move, each with its program, for
     /// the window thread (its `Seats` routes it as a pane's). Installing it
     /// replaces the one before.
@@ -422,9 +430,9 @@ fn start(
             let Some(mut notifier) = load(program, &code, bare, &asked_of, runs).await else {
                 continue;
             };
-            let session = match (&recipient, asked_of.on.get()) {
-                (Some(recipient), _) => recipient.session.subscribe(),
-                (None, Some(network)) => network.props.subscribe(),
+            let (session, key) = match (&recipient, asked_of.on.get()) {
+                (Some(recipient), _) => (recipient.session.subscribe(), no_device_key()),
+                (None, Some(network)) => (network.props.subscribe(), network.key.subscribe()),
                 (None, None) => continue,
             };
             notifier.recipient = recipient.clone();
@@ -434,7 +442,7 @@ fn start(
             let spawned = rt::task::worker(&format!("notifier {program}"), async move {
                 #[cfg(any(test, feature = "test-support"))]
                 crate::backend::edit_prefs(|kept| *kept = prefs);
-                drive(notifier, stopped, session).await;
+                drive(notifier, stopped, session, key).await;
             });
             if let Err(error) = spawned {
                 tracing::warn!(target: "ducktape::app", program, %error, "no thread to run the notifier on");
@@ -645,6 +653,7 @@ async fn drive(
     mut notifier: View,
     mut stopped: tokio::sync::watch::Receiver<bool>,
     mut session: tokio::sync::watch::Receiver<Option<Vec<u8>>>,
+    mut key: tokio::sync::watch::Receiver<Option<Vec<u8>>>,
 ) {
     let mut answered = notifier.replies.changes();
     let mut seated = session.borrow().clone();
@@ -659,6 +668,7 @@ async fn drive(
             return;
         }
         answered.borrow_and_update();
+        let key_now = key.borrow_and_update().clone();
         let current = session.borrow_and_update().clone();
         if super::seat::rekeyed(seated.as_deref(), current.as_deref()) {
             let shown = format!("{} notifier", notifier.program);
@@ -675,6 +685,7 @@ async fn drive(
             }
         }
         seated.clone_from(&current);
+        notifier.set_key(key_now);
         tell_recipients(&mut notifier);
         let again = redrawn(&mut notifier, &current).await;
         gauge.set(notifier.memory_bytes() as u64, notifier.memory_resident());
@@ -704,6 +715,7 @@ async fn drive(
         tokio::select! {
             _ = answered.changed() => {}
             _ = session.changed() => {}
+            _ = key_moved(&mut key) => {}
             _ = stopped.changed() => {}
             _ = sleep_until(due) => {}
             _ = recipients_moved(&mut fanned) => {}
@@ -712,6 +724,16 @@ async fn drive(
 }
 
 type Recipients = tokio::sync::watch::Receiver<std::collections::BTreeMap<u64, Arc<Recipient>>>;
+
+fn no_device_key() -> tokio::sync::watch::Receiver<Option<Vec<u8>>> {
+    tokio::sync::watch::channel(Some(super::key_props(None))).1
+}
+
+async fn key_moved(key: &mut tokio::sync::watch::Receiver<Option<Vec<u8>>>) {
+    if key.changed().await.is_err() {
+        std::future::pending::<()>().await;
+    }
+}
 
 /// Until the accounts a fanned notifier tells move, or never.
 async fn recipients_moved(fanned: &mut Option<Recipients>) {

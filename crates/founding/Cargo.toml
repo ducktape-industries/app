@@ -10,18 +10,18 @@ abi.workspace = true
 base64.workspace = true
 blob.workspace = true
 borsh-json.workspace = true
-chat = { git = "duck://duckpond-725bcad1/forge/programs", rev = "4e7b0c0cf17870332cd5bd9d0d7c7babf62da2a1", package = "chat" }
-conversations = { git = "duck://duckpond-725bcad1/forge/programs", rev = "4e7b0c0cf17870332cd5bd9d0d7c7babf62da2a1", package = "conversations" }
-delivery = { git = "duck://duckpond-725bcad1/forge/core", rev = "2cf903c59a91f8d45afaaaf5784c6a68b747ab5b", package = "delivery" }
-files = { git = "duck://duckpond-725bcad1/forge/programs", rev = "4e7b0c0cf17870332cd5bd9d0d7c7babf62da2a1", package = "files" }
+chat = { git = "duck://duckpond-725bcad1/forge/programs", rev = "12d0827a6d3e4ddfe627198abcfac105cd73ed2f", package = "chat" }
+conversations = { git = "duck://duckpond-725bcad1/forge/programs", rev = "12d0827a6d3e4ddfe627198abcfac105cd73ed2f", package = "conversations" }
+delivery = { git = "duck://duckpond-725bcad1/forge/core", rev = "b9aea6f699a29a15843a8e1c9cc1be0a991aab1f", package = "delivery" }
+files = { git = "duck://duckpond-725bcad1/forge/programs", rev = "12d0827a6d3e4ddfe627198abcfac105cd73ed2f", package = "files" }
 futures.workspace = true
 halo-contract.workspace = true
-harness = { git = "duck://duckpond-725bcad1/forge/programs", rev = "4e7b0c0cf17870332cd5bd9d0d7c7babf62da2a1", package = "harness" }
+harness = { git = "duck://duckpond-725bcad1/forge/programs", rev = "12d0827a6d3e4ddfe627198abcfac105cd73ed2f", package = "harness" }
 identity.workspace = true
-model = { git = "duck://duckpond-725bcad1/forge/programs", rev = "4e7b0c0cf17870332cd5bd9d0d7c7babf62da2a1", package = "halo-extension-model-contract" }
-node-seal = { git = "duck://duckpond-725bcad1/forge/core", rev = "2cf903c59a91f8d45afaaaf5784c6a68b747ab5b", package = "node-seal" }
+model = { git = "duck://duckpond-725bcad1/forge/programs", rev = "12d0827a6d3e4ddfe627198abcfac105cd73ed2f", package = "halo-extension-model-contract" }
+node-seal = { git = "duck://duckpond-725bcad1/forge/core", rev = "b9aea6f699a29a15843a8e1c9cc1be0a991aab1f", package = "node-seal" }
 noded-client = { path = "../noded-client" }
-programs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "4e7b0c0cf17870332cd5bd9d0d7c7babf62da2a1", package = "programs" }
+programs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "12d0827a6d3e4ddfe627198abcfac105cd73ed2f", package = "programs" }
 rand.workspace = true
 rt = { package = "ducktape-rt", path = "../rt" }
 serde.workspace = true
@@ -29,7 +29,7 @@ serde_json.workspace = true
 sha2.workspace = true
 toml = "0.9"
 url = "2"
-valset-contract = { git = "duck://duckpond-725bcad1/forge/programs", rev = "4e7b0c0cf17870332cd5bd9d0d7c7babf62da2a1", package = "valset-contract" }
+valset-contract = { git = "duck://duckpond-725bcad1/forge/programs", rev = "12d0827a6d3e4ddfe627198abcfac105cd73ed2f", package = "valset-contract" }
 view-wire.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
