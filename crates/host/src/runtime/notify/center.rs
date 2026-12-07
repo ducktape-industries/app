@@ -1,11 +1,12 @@
-//! The notification centre: each held chain's log (one JSON file per chain under
+//! The notification centre: each held chain's log (`chain_log`, a journal per chain under
 //! `<config>/notifications`), the device's own rows beside them, and the banner policy
 //! (permission and focus) that decides what a posted notice becomes. The app keeps one.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
+use super::chain_log::{Log, program_of, read_at};
 use super::settings::{Permission, Settings};
 use crate::runtime::WindowKey;
 use conversations::ReadPosition;
@@ -106,7 +107,7 @@ pub struct About {
     pub read: bool,
 }
 
-fn ringing_until(post: &Notification) -> u64 {
+pub(super) fn ringing_until(post: &Notification) -> u64 {
     match post.kind == NoticeKind::Call && !post.tag.is_empty() {
         true => post.until,
         false => 0,
@@ -120,6 +121,8 @@ pub const HOST: &str = "ducktape";
 const DEVICE_ROW_ID_BIT: u64 = 1 << 63;
 
 pub(super) const CARRIED_KEPT: usize = 128;
+
+pub(super) const WEEK: i64 = 7 * 86_400;
 
 impl Entry {
     /// One of the host's own rows, the device's ([`Center::post_host`]),
@@ -236,15 +239,12 @@ impl Center {
         })
     }
 
-    fn rows_of(&self, chain: &str) -> &[Entry] {
-        self.chains.get(chain).map_or(&[], |log| &log.entries)
+    fn rows_of(&self, chain: &str) -> impl DoubleEndedIterator<Item = &Entry> {
+        (self.chains.get(chain).into_iter()).flat_map(|log| log.rows.iter())
     }
 
-    fn touch(&mut self, chain: &str) {
+    fn touch(&mut self) {
         self.rev += 1;
-        if let Some(log) = self.chains.get_mut(chain) {
-            log.unsaved = true;
-        }
     }
 
     fn in_front(&self, chain: &str, program: &str) -> bool {
@@ -372,13 +372,13 @@ impl Center {
             return;
         };
         log.until.remove(tag);
-        let rung = log.entries.iter_mut().find(|entry| {
+        let rung = log.rows.first(|entry| {
             entry.ring_until != 0 && format!("{}/{}", entry.program, entry.tag) == tag
         });
-        if let Some(rung) = rung {
+        if let Some(rung) = rung.and_then(|id| log.rows.get_mut(id)) {
             rung.ring_until = 0;
             rung.read = true;
-            self.touch(chain);
+            self.touch();
             self.flush_chain(chain);
         }
     }
@@ -414,25 +414,29 @@ impl Center {
         let title = program_title(&notice.title, chain).to_owned();
         let says = |entry: &Entry| worded_as(entry, notice, chain);
         let log = self.log_of(chain);
-        let row = log.entries.iter().rposition(|entry| {
+        let row = log.rows.last(|entry| {
             entry.program == program && entry.tag == tag && (!tag.is_empty() || says(entry))
         });
-        let logged = row.filter(|&index| {
-            let entry = &log.entries[index];
-            entry.at >= at || (!entry.read && says(entry))
+        let logged = row.filter(|&id| {
+            let row = log.rows.get(id);
+            row.is_some_and(|entry| entry.at >= at || (!entry.read && says(entry)))
         });
         match logged {
-            Some(index) => {
-                let entry = &mut log.entries[index];
-                if !opened || entry.read {
+            Some(id) => {
+                let unopened = log.rows.get(id).is_some_and(|entry| !entry.read);
+                let opens = opened && unopened;
+                if !opens {
                     return false;
                 }
-                entry.read = true;
+                if let Some(entry) = log.rows.get_mut(id) {
+                    entry.read = true;
+                }
             }
             None => {
+                log.expire(at);
                 let folded = row
                     .filter(|_| !tag.is_empty())
-                    .map(|index| log.entries.remove(index));
+                    .and_then(|id| log.rows.remove(id));
                 let (id, count) = match folded {
                     Some(folded) => (folded.id, folded.count + 1),
                     None => {
@@ -460,20 +464,11 @@ impl Center {
                     },
                     ..Entry::default()
                 };
-                log.carried.push(entry.clone());
-                if log.carried.len() > CARRIED_KEPT {
-                    log.carried.remove(0);
-                }
-                log.carried_moved = true;
-                let place = log
-                    .entries
-                    .iter()
-                    .rposition(|row| row.at <= at)
-                    .map_or(0, |index| index + 1);
-                log.entries.insert(place, entry);
+                log.carry(entry.clone());
+                log.rows.add(entry);
             }
         }
-        self.touch(chain);
+        self.touch();
         self.flush_chain(chain);
         true
     }
@@ -520,14 +515,14 @@ impl Center {
     fn device_moved(&mut self) {
         self.rev += 1;
         if let Some(path) = &self.device_log {
-            self.save(path.clone(), self.device.clone());
+            self.save_device(path.clone(), self.device.clone());
         }
     }
 
     /// Newest first: `chain`'s rows and the device's, merged by when they
     /// came (each log in its own order).
     pub fn entries(&self, chain: &str) -> impl Iterator<Item = &Entry> {
-        let mut chain = self.rows_of(chain).iter().rev().peekable();
+        let mut chain = self.rows_of(chain).rev().peekable();
         let mut device = self.device.iter().rev().peekable();
         std::iter::from_fn(move || {
             let host = match (chain.peek(), device.peek()) {
@@ -543,16 +538,17 @@ impl Center {
 
     /// The row a view's notice on `chain` last went into.
     pub fn logged(&self, chain: &str) -> Option<u64> {
-        self.rows_of(chain).last().map(|entry| entry.id)
+        self.chains.get(chain).and_then(|log| log.logged)
     }
 
     pub fn unread(&self, chain: &str) -> usize {
-        let rows = self.rows_of(chain).iter().chain(&self.device);
+        let rows = self.rows_of(chain).chain(&self.device);
         rows.filter(|entry| !entry.read).count()
     }
 
     pub fn row_count(&self, chain: &str) -> usize {
-        self.rows_of(chain).len() + self.device.len()
+        let rows = self.chains.get(chain).map_or(0, |log| log.rows.len());
+        rows + self.device.len()
     }
 
     /// How many times any log changed: equal, it lists what it listed.
@@ -564,7 +560,7 @@ impl Center {
     /// back to open.
     pub fn open(&mut self, chain: &str, id: u64) -> Option<Entry> {
         let of_chain = self.chains.get_mut(chain);
-        let in_chain = of_chain.and_then(|log| log.entries.iter_mut().find(|entry| entry.id == id));
+        let in_chain = of_chain.and_then(|log| log.rows.get_mut(id));
         let entry = match in_chain {
             Some(entry) => entry,
             None => self.device.iter_mut().find(|entry| entry.id == id)?,
@@ -574,7 +570,7 @@ impl Center {
         match entry.host() {
             true => self.device_moved(),
             false => {
-                self.touch(chain);
+                self.touch();
                 self.flush_chain(chain);
             }
         }
@@ -590,17 +586,14 @@ impl Center {
             return false;
         };
         log.until.remove(&format!("{program}/{tag}"));
-        let mut changed = false;
-        for entry in &mut log.entries {
+        let changed = log.rows.update(|entry| {
             let posted = entry.program == program && !entry.attributed;
-            if !tag.is_empty() && posted && entry.tag == tag {
-                changed |= !entry.read || entry.waiting;
-                entry.read = true;
-                entry.waiting = false;
-            }
-        }
+            let under_tag = !tag.is_empty() && posted && entry.tag == tag;
+            let unseen = !entry.read || entry.waiting;
+            marked_seen(entry, under_tag && unseen)
+        });
         if changed {
-            self.touch(chain);
+            self.touch();
         }
         changed
     }
@@ -612,20 +605,19 @@ impl Center {
             return (Vec::new(), false);
         };
         let mut programs = BTreeSet::new();
-        let mut changed = false;
-        for entry in &mut log.entries {
-            if entry.attributed && entry.tag == tag {
-                changed |= !entry.read || entry.waiting;
-                entry.read = true;
-                entry.waiting = false;
+        let changed = log.rows.update(|entry| {
+            let filed = entry.attributed && entry.tag == tag;
+            if filed {
                 programs.insert(entry.program.clone());
             }
-        }
+            let unseen = !entry.read || entry.waiting;
+            marked_seen(entry, filed && unseen)
+        });
         for program in &programs {
             log.until.remove(&format!("{program}/{tag}"));
         }
         if changed {
-            self.touch(chain);
+            self.touch();
         }
         (programs.into_iter().collect(), changed)
     }
@@ -637,19 +629,19 @@ impl Center {
             return Vec::new();
         };
         let mut tags = Vec::new();
-        for entry in &mut log.entries {
+        log.rows.update(|entry| {
             let unseen = !entry.read || entry.waiting;
-            if entry.program == program && !entry.attributed && unseen {
-                entry.read = true;
-                entry.waiting = false;
+            let posted_unseen = entry.program == program && !entry.attributed && unseen;
+            if posted_unseen {
                 tags.push(entry.tag.clone());
             }
-        }
+            marked_seen(entry, posted_unseen)
+        });
         for tag in &tags {
             log.until.remove(&format!("{program}/{tag}"));
         }
         if !tags.is_empty() {
-            self.touch(chain);
+            self.touch();
         }
         tags
     }
@@ -667,7 +659,7 @@ impl Center {
         let changed =
             (chains.get_mut(chain)).is_some_and(|log| log.shown(&shown.conversation, &told, moves));
         if changed {
-            self.touch(chain);
+            self.touch();
         }
         changed
     }
@@ -684,8 +676,8 @@ impl Center {
             Some(after) => (log.place_moves.get(conversation)).is_some_and(|at| *at > after),
         };
         let places = (log.places.iter())
-            .filter(|(conversation, _)| program_of(conversation).as_deref() == Some(program))
             .filter(|(conversation, _)| moved(conversation))
+            .filter(|(conversation, _)| program_of(conversation).as_deref() == Some(program))
             .map(|(conversation, place)| ReadPlace {
                 conversation: conversation.clone(),
                 read_to: place.timeline,
@@ -702,20 +694,21 @@ impl Center {
 
     pub fn mark_all_read(&mut self, chain: &str) {
         if let Some(log) = self.chains.get_mut(chain) {
-            log.entries.iter_mut().for_each(|entry| entry.read = true);
+            log.rows
+                .update(|entry| !std::mem::replace(&mut entry.read, true));
         }
         self.device.iter_mut().for_each(|entry| entry.read = true);
-        self.touch(chain);
+        self.touch();
         self.flush_chain(chain);
         self.device_moved();
     }
 
     pub fn clear_read(&mut self, chain: &str) {
         if let Some(log) = self.chains.get_mut(chain) {
-            log.entries.retain(|entry| !entry.read || entry.waiting);
+            log.rows.retain(|entry| !entry.read || entry.waiting);
         }
         self.device.retain(|entry| !entry.read);
-        self.touch(chain);
+        self.touch();
         self.flush_chain(chain);
         self.device_moved();
     }
@@ -736,8 +729,7 @@ impl Center {
     /// Notices from `program` on `chain` this past week, folded ones counted.
     pub fn this_week(&self, chain: &str, program: &str, wall: i64) -> u32 {
         self.rows_of(chain)
-            .iter()
-            .filter(|entry| entry.program == program && wall - entry.at <= 7 * 86_400)
+            .filter(|entry| entry.program == program && wall - entry.at <= WEEK)
             .map(|entry| entry.count)
             .sum()
     }
@@ -784,12 +776,8 @@ impl Center {
             .strip_prefix(&format!("{program}/"))
             .unwrap_or("");
         let says = |entry: &Entry| worded_as(entry, notice, chain);
-        let row = log
-            .entries
-            .iter()
-            .rev()
-            .find(|entry| entry.program == program && entry.tag == tag && says(entry))
-            .map(|entry| entry.id);
+        let row =
+            (log.rows).last(|entry| entry.program == program && entry.tag == tag && says(entry));
         Some(row)
     }
 
@@ -837,13 +825,6 @@ impl Center {
         self.rev += 1;
     }
 
-    /// Every chain's log handed to the disk if it moved since it last was:
-    /// once per person's action here (open, mark all read, clear read), and
-    /// once at the end of each view redraw for whatever its requests logged
-    /// (`View::redraw`), never per post. (The device's rows go as they
-    /// move.) Written whole through
-    /// `noded_client::fs::atomic_write` on the blocking pool, one write after
-    /// another (`kernel::in_order` under the log's path).
     pub fn flush(&mut self) {
         let chains: Vec<String> = self.chains.keys().cloned().collect();
         for chain in chains {
@@ -852,198 +833,40 @@ impl Center {
     }
 
     fn flush_chain(&mut self, chain: &str) {
-        let Some(log) = self.chains.get_mut(chain) else {
+        let Some(save) = self.chains.get_mut(chain).and_then(Log::unsaved) else {
             return;
         };
-        if !std::mem::take(&mut log.unsaved) {
-            return;
-        }
-        let Some(path) = log.log.clone() else {
-            return;
-        };
-        let entries = log.entries.clone();
-        let carried = std::mem::take(&mut log.carried_moved).then(|| log.carried.clone());
-        let places = std::mem::take(&mut log.places_moved).then(|| log.places.clone());
-        self.save(path.clone(), entries);
-        if let Some(carried) = carried {
-            self.save(pending_carried_copies_path(&path), carried);
-        }
-        if let Some(places) = places {
-            self.save(read_places_path(&path), places);
-        }
+        let name = save.path().to_string_lossy().into_owned();
+        self.in_order(&name, move || save.land());
     }
 
-    fn save<T: serde::Serialize + Send + 'static>(&self, path: PathBuf, entries: T) {
+    fn save_device(&self, path: PathBuf, entries: Vec<Entry>) {
         let name = path.to_string_lossy().into_owned();
-        #[cfg(test)]
-        let saves = self.saves.clone();
-        crate::runtime::kernel::in_order(&name, move || {
-            let _timed = crate::perf::time(crate::perf::Key::Shell, "io.notify_save");
+        self.in_order(&name, move || {
             if let Ok(bytes) = serde_json::to_vec(&entries) {
                 let _ = crate::contract::os().disk().write(&path, &bytes, false);
             }
+        });
+    }
+
+    fn in_order(&self, name: &str, write: impl FnOnce() + Send + 'static) {
+        #[cfg(test)]
+        let saves = self.saves.clone();
+        crate::runtime::kernel::in_order(name, move || {
+            let _timed = crate::perf::time(crate::perf::Key::Shell, "io.notify_save");
+            write();
             #[cfg(test)]
             saves.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         });
     }
 }
 
-/// One chain's log: its rows, the copies the push server carried here, and
-/// the banners standing under each tag.
-#[derive(Default)]
-pub(crate) struct Log {
-    log: Option<PathBuf>,
-    entries: Vec<Entry>,
-    next: u64,
-    carried: Vec<Entry>,
-    places: BTreeMap<String, ReadPosition>,
-    until: HashMap<String, u64>,
-    calls: HashMap<String, String>,
-    carried_moved: bool,
-    places_moved: bool,
-    place_moves: BTreeMap<String, u64>,
-    unsaved: bool,
-}
-
-impl Log {
-    pub(crate) fn of(network: &str) -> Self {
-        Self::read(log_path(network))
+fn marked_seen(entry: &mut Entry, seen: bool) -> bool {
+    if seen {
+        entry.read = true;
+        entry.waiting = false;
     }
-
-    pub(crate) fn read(path: Option<PathBuf>) -> Self {
-        let mut log = Log::default();
-        if let Some((entries, path)) = path.and_then(|path| Some((opened(&path)?, path))) {
-            log.carried = opened(&pending_carried_copies_path(&path)).unwrap_or_default();
-            log.places = read_places(&read_places_path(&path));
-            (log.entries, log.log) = (entries, Some(path));
-        }
-        log.next = log.entries.iter().map(|entry| entry.id).max().unwrap_or(0);
-        log
-    }
-
-    fn moved_at(mut self, moves: u64) -> Self {
-        self.place_moves = (self.places.keys()).map(|at| (at.clone(), moves)).collect();
-        self
-    }
-
-    fn shown(&mut self, conversation: &str, told: &ReadPosition, moves: &mut u64) -> bool {
-        let place = self.places.entry(conversation.to_owned()).or_default();
-        let before = place.clone();
-        place.join(told);
-        let moved = *place != before;
-        let place = place.clone();
-        if moved {
-            *moves += 1;
-            (self.place_moves).insert(conversation.to_owned(), *moves);
-        }
-        let mut read = false;
-        for entry in &mut self.entries {
-            let passed = message_of(&entry.link)
-                .is_some_and(|(at, seq)| at == conversation && seq <= place.cursor(entry.thread));
-            if passed && !entry.read {
-                entry.read = true;
-                read = true;
-            }
-        }
-        self.places_moved |= moved;
-        moved || read
-    }
-
-    fn raised(&mut self, notice: &Notice) {
-        if notice.tag.is_empty() {
-            return;
-        }
-        match notice.until {
-            0 => self.until.remove(&notice.tag),
-            until => self.until.insert(notice.tag.clone(), until),
-        };
-    }
-
-    fn log(
-        &mut self,
-        program: &str,
-        view: &str,
-        post: Notification,
-        about: About,
-        wall: i64,
-    ) -> bool {
-        self.unsaved = true;
-        let ring_until = ringing_until(&post);
-        let twin = self.carried.iter().position(|copy| {
-            copy.program == program
-                && copy.tag == post.tag
-                && (&copy.title, &copy.body, &copy.link) == (&post.title, &post.body, &post.link)
-        });
-        if let Some(twin) = twin {
-            self.carried.remove(twin);
-            let row = self
-                .entries
-                .iter_mut()
-                .rfind(|entry| entry.program == program && entry.tag == post.tag);
-            if let Some(row) = row {
-                row.ring_until = ring_until;
-                row.waiting = post.attention;
-                row.attention = post.attention;
-                row.answers = post.answers;
-            }
-            self.carried_moved = true;
-            return true;
-        }
-        let folded = (!post.tag.is_empty())
-            .then(|| {
-                self.entries.iter().position(|entry| {
-                    entry.program == program
-                        && entry.tag == post.tag
-                        && entry.attributed == about.attributed
-                })
-            })
-            .flatten();
-        let entry = match folded {
-            Some(index) => {
-                let mut entry = self.entries.remove(index);
-                entry.count += 1;
-                entry.read = about.read;
-                entry.thread = about.thread;
-                entry.title = post.title;
-                entry.body = post.body;
-                entry.link = post.link;
-                entry.view = view.to_owned();
-                entry.at = wall;
-                entry.ring_until = ring_until;
-                entry.waiting = post.attention;
-                entry.attention = post.attention;
-                entry.answers = post.answers;
-                entry.item = about.item;
-                entry.item_title = about.title;
-                entry
-            }
-            None => {
-                self.next += 1;
-                Entry {
-                    id: self.next,
-                    program: program.to_owned(),
-                    view: view.to_owned(),
-                    title: post.title,
-                    body: post.body,
-                    tag: post.tag,
-                    link: post.link,
-                    at: wall,
-                    count: 1,
-                    read: about.read,
-                    thread: about.thread,
-                    attributed: about.attributed,
-                    attention: post.attention,
-                    answers: post.answers,
-                    waiting: post.attention,
-                    ring_until,
-                    item: about.item,
-                    item_title: about.title,
-                }
-            }
-        };
-        self.entries.push(entry);
-        false
-    }
+    seen
 }
 
 fn opened(path: &Path) -> Option<Vec<Entry>> {
@@ -1059,60 +882,6 @@ pub(super) fn read_log(path: &Path) -> std::io::Result<Vec<Entry>> {
         .map(Option::unwrap_or_default)
 }
 
-pub(crate) fn log_path(network: &str) -> Option<PathBuf> {
-    if network.is_empty() {
-        return None;
-    }
-    let file: String = network
-        .chars()
-        .map(
-            |letter| match letter.is_ascii_alphanumeric() || "-_.".contains(letter) {
-                true => letter,
-                false => '_',
-            },
-        )
-        .collect();
-    Some(notifications_dir().join(format!("{file}.json")))
-}
-
-fn pending_carried_copies_path(log: &Path) -> PathBuf {
-    let chain = log.file_stem().unwrap_or_default().to_string_lossy();
-    log.with_file_name(format!("{chain}@carried.json"))
-}
-
-fn message_of(link: &str) -> Option<(String, u64)> {
-    let link = ducklink::Link::parse(link).ok()?;
-    if link.program != conversations::PROGRAM {
-        return None;
-    }
-    let tail: Vec<&str> = link.tail.iter().map(String::as_str).collect();
-    let (at, seq) = conversations::link::of(&tail)?;
-    Some((conversations::link::path(&at, None).join("/"), seq?))
-}
-
-fn read_at(places: &BTreeMap<String, ReadPosition>, link: &str, thread: Option<u64>) -> bool {
-    message_of(link)
-        .is_some_and(|(at, seq)| (places.get(&at)).is_some_and(|place| seq <= place.cursor(thread)))
-}
-
-fn program_of(conversation: &str) -> Option<String> {
-    let path: Vec<&str> = conversation.split('/').collect();
-    let (at, _) = conversations::link::of(&path)?;
-    Some(at.resource.program)
-}
-
-fn read_places_path(log: &Path) -> PathBuf {
-    let chain = log.file_stem().unwrap_or_default().to_string_lossy();
-    log.with_file_name(format!("{chain}@read.json"))
-}
-
-fn read_places(path: &Path) -> BTreeMap<String, ReadPosition> {
-    crate::backend::read_or_set_aside(path, |bytes| serde_json::from_slice(bytes))
-        .ok()
-        .flatten()
-        .unwrap_or_default()
-}
-
-fn notifications_dir() -> PathBuf {
+pub(super) fn notifications_dir() -> PathBuf {
     crate::backend::dirs().config.join("notifications")
 }

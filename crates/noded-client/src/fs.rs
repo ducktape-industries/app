@@ -1,11 +1,13 @@
 //! Files written whole or not at all, and the device's kept files as one seat (`Disk`): read whole,
-//! written whole, renamed, and held against every other holder on the device. `Native` is the file system's; a browser keeps them in its own store.
+//! written whole, appended to, renamed, removed, and held against every other holder on the device. `Native` is the file system's; a browser keeps them in its own store.
 
 use std::path::Path;
 
 pub trait Disk: Send + Sync {
     fn read(&self, path: &Path) -> std::io::Result<Option<Vec<u8>>>;
     fn write(&self, path: &Path, bytes: &[u8], private: bool) -> std::io::Result<()>;
+    fn append(&self, path: &Path, bytes: &[u8]) -> std::io::Result<()>;
+    fn remove(&self, path: &Path) -> std::io::Result<()>;
     fn rename(&self, from: &Path, to: &Path) -> std::io::Result<()>;
     fn hold(&self, path: &Path) -> std::io::Result<Option<Box<dyn Send>>>;
 }
@@ -24,6 +26,24 @@ impl Disk for Native {
     fn write(&self, path: &Path, bytes: &[u8], private: bool) -> std::io::Result<()> {
         folder_of(path)?;
         atomic_write(path, bytes, private)
+    }
+
+    fn append(&self, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+        use std::io::Write as _;
+        folder_of(path)?;
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)?;
+        file.write_all(bytes)?;
+        file.sync_data()
+    }
+
+    fn remove(&self, path: &Path) -> std::io::Result<()> {
+        match std::fs::remove_file(path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            removed => removed,
+        }
     }
 
     fn rename(&self, from: &Path, to: &Path) -> std::io::Result<()> {
@@ -123,6 +143,21 @@ mod tests {
         assert_eq!(Native.read(&path).unwrap(), None);
         assert_eq!(Native.read(&moved).unwrap().as_deref(), Some(&b"one"[..]));
         assert!(Native.read(dir.path()).is_err(), "a folder read as a file");
+    }
+
+    #[test]
+    fn an_append_lands_after_what_the_file_held_and_removing_nothing_is_no_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a").join("journal");
+        Native.append(&path, b"one\n").unwrap();
+        Native.append(&path, b"two\n").unwrap();
+        assert_eq!(
+            Native.read(&path).unwrap().as_deref(),
+            Some(&b"one\ntwo\n"[..])
+        );
+        Native.remove(&path).unwrap();
+        assert_eq!(Native.read(&path).unwrap(), None);
+        Native.remove(&path).unwrap();
     }
 
     #[cfg(unix)]

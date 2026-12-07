@@ -68,6 +68,7 @@ use super::{Intent, View};
 #[cfg(all(feature = "sockets", not(feature = "browser")))]
 pub mod attend;
 mod center;
+mod chain_log;
 #[cfg(all(feature = "sockets", not(feature = "browser")))]
 mod opening;
 mod settings;

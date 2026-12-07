@@ -1,0 +1,647 @@
+//! One chain's notification log: its rows in the order they came, found by id and by the
+//! conversation each links to, the reader's places there, and the copies the push server carried,
+//! kept on disk as a journal (`<chain>.jsonl`) that takes each change as a record of its own.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use conversations::ReadPosition;
+use view_wire::methods::Notification;
+
+use super::center::{About, CARRIED_KEPT, Entry, Notice, WEEK, notifications_dir, ringing_until};
+
+pub(super) const READ_KEPT_FOR: i64 = WEEK;
+
+/// One line of a chain's journal: a row, a read place or a carried copy as it now stands, or gone.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Record {
+    /// A row as it stands, and its turn among rows that came in the same second.
+    Row { arrival: u64, entry: Entry },
+    /// A row taken out.
+    Unrow { id: u64 },
+    /// Where the reader has read a conversation to.
+    Place {
+        conversation: String,
+        position: ReadPosition,
+    },
+    /// A copy the push server carried here, waiting for this device's own run of it.
+    Carried { key: u64, entry: Entry },
+    /// A carried copy matched or let go.
+    Uncarried { key: u64 },
+}
+
+/// A chain's rows: in the order they came (their second, then their turn), by id, and by the
+/// conversation and message each links to; and the ids changed since the journal last took them.
+#[derive(Default)]
+pub(super) struct Rows {
+    by_arrival: BTreeMap<(i64, u64), Entry>,
+    key_of: HashMap<u64, (i64, u64)>,
+    in_conversation: HashMap<String, BTreeMap<u64, u64>>,
+    arrivals: u64,
+    changed: BTreeSet<u64>,
+}
+
+impl Rows {
+    pub(super) fn len(&self) -> usize {
+        self.by_arrival.len()
+    }
+
+    pub(super) fn iter(&self) -> std::collections::btree_map::Values<'_, (i64, u64), Entry> {
+        self.by_arrival.values()
+    }
+
+    pub(super) fn get(&self, id: u64) -> Option<&Entry> {
+        self.by_arrival.get(self.key_of.get(&id)?)
+    }
+
+    pub(super) fn get_mut(&mut self, id: u64) -> Option<&mut Entry> {
+        let key = self.key_of.get(&id)?;
+        self.changed.insert(id);
+        self.by_arrival.get_mut(key)
+    }
+
+    pub(super) fn first(&self, matches: impl Fn(&Entry) -> bool) -> Option<u64> {
+        self.iter()
+            .find(|entry| matches(entry))
+            .map(|entry| entry.id)
+    }
+
+    pub(super) fn last(&self, matches: impl Fn(&Entry) -> bool) -> Option<u64> {
+        self.iter()
+            .rev()
+            .find(|entry| matches(entry))
+            .map(|entry| entry.id)
+    }
+
+    pub(super) fn update(&mut self, mut change: impl FnMut(&mut Entry) -> bool) -> bool {
+        let mut changed = false;
+        for entry in self.by_arrival.values_mut() {
+            if change(entry) {
+                self.changed.insert(entry.id);
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    pub(super) fn add(&mut self, entry: Entry) {
+        self.arrivals += 1;
+        self.changed.insert(entry.id);
+        self.place(self.arrivals, entry);
+    }
+
+    pub(super) fn remove(&mut self, id: u64) -> Option<Entry> {
+        let entry = self.take(id)?;
+        self.changed.insert(id);
+        Some(entry)
+    }
+
+    pub(super) fn retain(&mut self, keep: impl Fn(&Entry) -> bool) {
+        let gone: Vec<u64> = (self.iter().filter(|entry| !keep(entry)))
+            .map(|entry| entry.id)
+            .collect();
+        for id in gone {
+            self.remove(id);
+        }
+    }
+
+    fn place(&mut self, arrival: u64, entry: Entry) {
+        self.take(entry.id);
+        if let Some((conversation, seq)) = message_of(&entry.link) {
+            let linked = self.in_conversation.entry(conversation).or_default();
+            linked.insert(entry.id, seq);
+        }
+        let key = (entry.at, arrival);
+        self.key_of.insert(entry.id, key);
+        self.by_arrival.insert(key, entry);
+    }
+
+    fn take(&mut self, id: u64) -> Option<Entry> {
+        let key = self.key_of.remove(&id)?;
+        let entry = self.by_arrival.remove(&key)?;
+        if let Some((conversation, _)) = message_of(&entry.link) {
+            let linked = self.in_conversation.get_mut(&conversation);
+            let emptied = linked.is_some_and(|ids| {
+                ids.remove(&id);
+                ids.is_empty()
+            });
+            if emptied {
+                self.in_conversation.remove(&conversation);
+            }
+        }
+        Some(entry)
+    }
+
+    fn linked_to(&self, conversation: &str) -> Vec<(u64, u64)> {
+        let linked = self.in_conversation.get(conversation).into_iter().flatten();
+        linked.map(|(id, seq)| (*id, *seq)).collect()
+    }
+
+    fn record(&self, id: u64) -> Record {
+        let key = self.key_of.get(&id);
+        let entry = key.and_then(|key| Some((key.1, self.by_arrival.get(key)?.clone())));
+        match entry {
+            Some((arrival, entry)) => Record::Row { arrival, entry },
+            None => Record::Unrow { id },
+        }
+    }
+}
+
+/// The copies the push server carried here, oldest first, at most [`CARRIED_KEPT`] of them.
+#[derive(Default)]
+struct Carried {
+    copies: BTreeMap<u64, Entry>,
+    last: u64,
+    changed: BTreeSet<u64>,
+}
+
+impl Carried {
+    fn push(&mut self, copy: Entry) {
+        self.last += 1;
+        self.copies.insert(self.last, copy);
+        self.changed.insert(self.last);
+        let over = self.copies.len() > CARRIED_KEPT;
+        let oldest = over.then(|| self.copies.pop_first()).flatten();
+        if let Some((oldest, _)) = oldest {
+            self.changed.insert(oldest);
+        }
+    }
+
+    fn take(&mut self, is_twin: impl Fn(&Entry) -> bool) -> bool {
+        let twin = self.copies.iter().find(|(_, copy)| is_twin(copy));
+        let Some(twin) = twin.map(|(key, _)| *key) else {
+            return false;
+        };
+        self.copies.remove(&twin);
+        self.changed.insert(twin);
+        true
+    }
+}
+
+/// A chain's journal on disk: how many records it holds, whether its next write must be whole,
+/// the old files it takes over once written whole, and whether a write of it failed.
+struct Journal {
+    path: PathBuf,
+    records: usize,
+    whole_next: bool,
+    moved_from: Vec<PathBuf>,
+    behind: Arc<AtomicBool>,
+}
+
+/// One write of a chain's journal, for the blocking pool: its changes appended, or all of it.
+pub(super) struct Save {
+    path: PathBuf,
+    write: Write,
+    moved_from: Vec<PathBuf>,
+    behind: Arc<AtomicBool>,
+}
+
+enum Write {
+    Whole(Vec<u8>),
+    Append(Vec<u8>),
+}
+
+impl Save {
+    pub(super) fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub(super) fn land(self) {
+        let disk = crate::contract::os().disk();
+        let written = match &self.write {
+            Write::Whole(bytes) => disk.write(&self.path, bytes, false),
+            Write::Append(bytes) => disk.append(&self.path, bytes),
+        };
+        match written {
+            Ok(()) => {
+                for moved in &self.moved_from {
+                    if let Err(error) = disk.remove(moved) {
+                        tracing::warn!(target: "ducktape::app", path = %moved.display(), %error, "old notification file not removed");
+                    }
+                }
+            }
+            Err(error) => {
+                tracing::warn!(target: "ducktape::app", path = %self.path.display(), %error, "notification log not written, writing it whole next");
+                self.behind.store(true, Ordering::Relaxed);
+            }
+        }
+    }
+}
+
+/// One chain's log: its rows, the reader's places, the copies the push server carried here, the
+/// banners standing under each tag, and its journal.
+#[derive(Default)]
+pub(crate) struct Log {
+    journal: Option<Journal>,
+    pub(super) rows: Rows,
+    pub(super) next: u64,
+    carried: Carried,
+    pub(super) places: BTreeMap<String, ReadPosition>,
+    places_changed: BTreeSet<String>,
+    pub(super) until: HashMap<String, u64>,
+    pub(super) calls: HashMap<String, String>,
+    pub(super) place_moves: BTreeMap<String, u64>,
+    pub(super) logged: Option<u64>,
+}
+
+impl Log {
+    pub(crate) fn of(network: &str) -> Self {
+        Self::read(log_path(network))
+    }
+
+    pub(crate) fn read(path: Option<PathBuf>) -> Self {
+        let Some(path) = path else {
+            return Log::default();
+        };
+        let log = match crate::contract::os().disk().read(&path) {
+            Ok(Some(bytes)) => Ok(Log::replayed(&bytes, &path)),
+            Ok(None) => Log::carried_over(&path),
+            Err(error) => Err(error),
+        };
+        let mut log = log.unwrap_or_else(|error| {
+            tracing::warn!(target: "ducktape::app", path = %path.display(), %error, "notification log unreadable, not saving over it");
+            Log::default()
+        });
+        log.next = log.rows.iter().map(|entry| entry.id).max().unwrap_or(0);
+        log.rows.changed.clear();
+        log.carried.changed.clear();
+        log
+    }
+
+    fn replayed(bytes: &[u8], path: &Path) -> Self {
+        let mut log = Log::default();
+        let (mut records, mut cut_short) = (0, 0);
+        for line in bytes
+            .split(|byte| *byte == b'\n')
+            .filter(|line| !line.is_empty())
+        {
+            match serde_json::from_slice::<Record>(line) {
+                Ok(record) => log.apply(record),
+                Err(_) => cut_short += 1,
+            }
+            records += 1;
+        }
+        if cut_short > 0 {
+            tracing::warn!(target: "ducktape::app", path = %path.display(), cut_short, "notification log records cut short, left out");
+        }
+        let ends_on_a_record = bytes.last().is_none_or(|byte| *byte == b'\n');
+        log.journal = Some(Journal {
+            path: path.to_owned(),
+            records,
+            whole_next: cut_short > 0 || !ends_on_a_record,
+            moved_from: Vec::new(),
+            behind: Arc::default(),
+        });
+        log
+    }
+
+    fn carried_over(path: &Path) -> std::io::Result<Self> {
+        let (rows_path, carried_path, places_path) = old_paths(path);
+        let rows: Vec<Entry> = old_file(&rows_path)?.unwrap_or_default();
+        let mut log = Log::default();
+        rows.into_iter().for_each(|entry| log.rows.add(entry));
+        let mut moved_from = vec![rows_path];
+        match old_file::<Vec<Entry>>(&carried_path) {
+            Ok(carried) => {
+                (carried.into_iter().flatten()).for_each(|copy| log.carried.push(copy));
+                moved_from.push(carried_path);
+            }
+            Err(error) => left_in_place(&carried_path, &error),
+        }
+        match old_file::<BTreeMap<String, ReadPosition>>(&places_path) {
+            Ok(places) => {
+                log.places = places.unwrap_or_default();
+                moved_from.push(places_path);
+            }
+            Err(error) => left_in_place(&places_path, &error),
+        }
+        log.journal = Some(Journal {
+            path: path.to_owned(),
+            records: 0,
+            whole_next: true,
+            moved_from,
+            behind: Arc::default(),
+        });
+        Ok(log)
+    }
+
+    fn apply(&mut self, record: Record) {
+        match record {
+            Record::Row { arrival, entry } => {
+                self.rows.arrivals = self.rows.arrivals.max(arrival);
+                self.rows.place(arrival, entry);
+            }
+            Record::Unrow { id } => {
+                self.rows.take(id);
+            }
+            Record::Place {
+                conversation,
+                position,
+            } => {
+                self.places.insert(conversation, position);
+            }
+            Record::Carried { key, entry } => {
+                self.carried.last = self.carried.last.max(key);
+                self.carried.copies.insert(key, entry);
+            }
+            Record::Uncarried { key } => {
+                self.carried.copies.remove(&key);
+            }
+        }
+    }
+
+    pub(super) fn moved_at(mut self, moves: u64) -> Self {
+        self.place_moves = (self.places.keys()).map(|at| (at.clone(), moves)).collect();
+        self
+    }
+
+    pub(super) fn unsaved(&mut self) -> Option<Save> {
+        let changes = self.changes();
+        let live = self.rows.len() + self.places.len() + self.carried.copies.len();
+        let journal = self.journal.as_ref()?;
+        let behind = journal.behind.swap(false, Ordering::Relaxed);
+        let nothing_to_write = changes.is_empty() && !journal.whole_next && !behind;
+        if nothing_to_write {
+            return None;
+        }
+        let outgrown = journal.records + changes.len() > 2 * live;
+        let whole = journal.records == 0 || journal.whole_next || behind || outgrown;
+        let (write, records) = match whole {
+            true => (Write::Whole(encoded(&self.every_record())), live),
+            false => (
+                Write::Append(encoded(&changes)),
+                journal.records + changes.len(),
+            ),
+        };
+        let journal = self.journal.as_mut()?;
+        journal.records = records;
+        journal.whole_next = false;
+        let moved_from = match whole {
+            true => std::mem::take(&mut journal.moved_from),
+            false => Vec::new(),
+        };
+        Some(Save {
+            path: journal.path.clone(),
+            write,
+            moved_from,
+            behind: journal.behind.clone(),
+        })
+    }
+
+    fn changes(&mut self) -> Vec<Record> {
+        let rows = std::mem::take(&mut self.rows.changed);
+        let mut records: Vec<Record> = rows.into_iter().map(|id| self.rows.record(id)).collect();
+        for conversation in std::mem::take(&mut self.places_changed) {
+            if let Some(position) = self.places.get(&conversation).cloned() {
+                records.push(Record::Place {
+                    conversation,
+                    position,
+                });
+            }
+        }
+        for key in std::mem::take(&mut self.carried.changed) {
+            records.push(match self.carried.copies.get(&key) {
+                Some(entry) => Record::Carried {
+                    key,
+                    entry: entry.clone(),
+                },
+                None => Record::Uncarried { key },
+            });
+        }
+        records
+    }
+
+    fn every_record(&self) -> Vec<Record> {
+        let rows = (self.rows.by_arrival.iter()).map(|(&(_, arrival), entry)| Record::Row {
+            arrival,
+            entry: entry.clone(),
+        });
+        let places = (self.places.iter()).map(|(conversation, position)| Record::Place {
+            conversation: conversation.clone(),
+            position: position.clone(),
+        });
+        let carried = (self.carried.copies.iter()).map(|(&key, entry)| Record::Carried {
+            key,
+            entry: entry.clone(),
+        });
+        rows.chain(places).chain(carried).collect()
+    }
+
+    pub(super) fn expire(&mut self, now: i64) {
+        let before = now.saturating_sub(READ_KEPT_FOR);
+        let old = self.rows.iter().take_while(|entry| entry.at < before);
+        let done_with = old.filter(|entry| entry.read && !entry.waiting);
+        let gone: Vec<u64> = done_with.map(|entry| entry.id).collect();
+        for id in gone {
+            self.rows.remove(id);
+        }
+    }
+
+    pub(super) fn carry(&mut self, copy: Entry) {
+        self.carried.push(copy);
+    }
+
+    pub(super) fn shown(
+        &mut self,
+        conversation: &str,
+        told: &ReadPosition,
+        moves: &mut u64,
+    ) -> bool {
+        let place = self.places.entry(conversation.to_owned()).or_default();
+        let before = place.clone();
+        place.join(told);
+        let moved = *place != before;
+        let place = place.clone();
+        if moved {
+            *moves += 1;
+            (self.place_moves).insert(conversation.to_owned(), *moves);
+            self.places_changed.insert(conversation.to_owned());
+        }
+        let mut read = false;
+        for (id, seq) in self.rows.linked_to(conversation) {
+            let row = self.rows.get(id);
+            let passed = row.is_some_and(|entry| !entry.read && seq <= place.cursor(entry.thread));
+            if passed {
+                if let Some(entry) = self.rows.get_mut(id) {
+                    entry.read = true;
+                }
+                read = true;
+            }
+        }
+        moved || read
+    }
+
+    pub(super) fn raised(&mut self, notice: &Notice) {
+        if notice.tag.is_empty() {
+            return;
+        }
+        match notice.until {
+            0 => self.until.remove(&notice.tag),
+            until => self.until.insert(notice.tag.clone(), until),
+        };
+    }
+
+    pub(super) fn log(
+        &mut self,
+        program: &str,
+        view: &str,
+        post: Notification,
+        about: About,
+        wall: i64,
+    ) -> bool {
+        self.expire(wall);
+        let ring_until = ringing_until(&post);
+        let is_twin = |copy: &Entry| {
+            let worded =
+                (&copy.title, &copy.body, &copy.link) == (&post.title, &post.body, &post.link);
+            copy.program == program && copy.tag == post.tag && worded
+        };
+        if self.carried.take(is_twin) {
+            let row = self
+                .rows
+                .last(|entry| entry.program == program && entry.tag == post.tag);
+            self.logged = row;
+            if let Some(row) = row.and_then(|id| self.rows.get_mut(id)) {
+                row.ring_until = ring_until;
+                row.waiting = post.attention;
+                row.attention = post.attention;
+                row.answers = post.answers;
+            }
+            return true;
+        }
+        let folded = match post.tag.is_empty() {
+            true => None,
+            false => self.rows.first(|entry| {
+                let under_tag = entry.program == program && entry.tag == post.tag;
+                under_tag && entry.attributed == about.attributed
+            }),
+        };
+        let entry = match folded.and_then(|id| self.rows.remove(id)) {
+            Some(mut entry) => {
+                entry.count += 1;
+                entry.read = about.read;
+                entry.thread = about.thread;
+                entry.title = post.title;
+                entry.body = post.body;
+                entry.link = post.link;
+                entry.view = view.to_owned();
+                entry.at = wall;
+                entry.ring_until = ring_until;
+                entry.waiting = post.attention;
+                entry.attention = post.attention;
+                entry.answers = post.answers;
+                entry.item = about.item;
+                entry.item_title = about.title;
+                entry
+            }
+            None => {
+                self.next += 1;
+                Entry {
+                    id: self.next,
+                    program: program.to_owned(),
+                    view: view.to_owned(),
+                    title: post.title,
+                    body: post.body,
+                    tag: post.tag,
+                    link: post.link,
+                    at: wall,
+                    count: 1,
+                    read: about.read,
+                    thread: about.thread,
+                    attributed: about.attributed,
+                    attention: post.attention,
+                    answers: post.answers,
+                    waiting: post.attention,
+                    ring_until,
+                    item: about.item,
+                    item_title: about.title,
+                }
+            }
+        };
+        self.logged = Some(entry.id);
+        self.rows.add(entry);
+        false
+    }
+}
+
+fn encoded(records: &[Record]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for record in records {
+        if let Ok(line) = serde_json::to_vec(record) {
+            bytes.extend_from_slice(&line);
+            bytes.push(b'\n');
+        }
+    }
+    bytes
+}
+
+fn old_file<T: serde::de::DeserializeOwned>(path: &Path) -> std::io::Result<Option<T>> {
+    crate::backend::read_or_set_aside(path, |bytes| serde_json::from_slice(bytes))
+}
+
+fn left_in_place(path: &Path, error: &std::io::Error) {
+    tracing::warn!(target: "ducktape::app", path = %path.display(), %error, "old notification file unreadable, left in place");
+}
+
+fn old_paths(journal: &Path) -> (PathBuf, PathBuf, PathBuf) {
+    let chain = journal.file_stem().unwrap_or_default().to_string_lossy();
+    let named = |name: String| journal.with_file_name(name);
+    (
+        named(format!("{chain}.json")),
+        named(format!("{chain}@carried.json")),
+        named(format!("{chain}@read.json")),
+    )
+}
+
+pub(crate) fn log_path(network: &str) -> Option<PathBuf> {
+    if network.is_empty() {
+        return None;
+    }
+    let file: String = network
+        .chars()
+        .map(
+            |letter| match letter.is_ascii_alphanumeric() || "-_.".contains(letter) {
+                true => letter,
+                false => '_',
+            },
+        )
+        .collect();
+    Some(notifications_dir().join(format!("{file}.jsonl")))
+}
+
+fn message_of(link: &str) -> Option<(String, u64)> {
+    let link = ducklink::Link::parse(link).ok()?;
+    if link.program != conversations::PROGRAM {
+        return None;
+    }
+    let tail: Vec<&str> = link.tail.iter().map(String::as_str).collect();
+    let (at, seq) = conversations::link::of(&tail)?;
+    Some((conversations::link::path(&at, None).join("/"), seq?))
+}
+
+pub(super) fn read_at(
+    places: &BTreeMap<String, ReadPosition>,
+    link: &str,
+    thread: Option<u64>,
+) -> bool {
+    message_of(link)
+        .is_some_and(|(at, seq)| (places.get(&at)).is_some_and(|place| seq <= place.cursor(thread)))
+}
+
+pub(super) fn program_of(conversation: &str) -> Option<String> {
+    let path: Vec<&str> = conversation.split('/').collect();
+    let (at, _) = conversations::link::of(&path)?;
+    Some(at.resource.program)
+}
+
+#[cfg(test)]
+pub(super) fn stored_rows(path: &Path) -> Vec<Entry> {
+    Log::read(Some(path.to_owned()))
+        .rows
+        .iter()
+        .cloned()
+        .collect()
+}

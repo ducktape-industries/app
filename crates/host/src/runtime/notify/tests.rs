@@ -4,6 +4,7 @@ use std::path::Path;
 use std::sync::atomic::Ordering;
 
 use super::center::{Center, CenterHandle, HOST, Notice, NoticeKind, read_log};
+use super::chain_log::{READ_KEPT_FOR, stored_rows};
 use super::settings::{FRONT_PREF, NOTIFY_PREF, Permission, Settings, VIEWS_PREF};
 use super::{checked, in_order};
 use crate::runtime::WindowKey;
@@ -365,36 +366,44 @@ fn a_views_banners_leave_in_order() {
 }
 
 #[test]
-fn a_log_cut_short_is_set_aside_and_the_next_post_writes_a_fresh_one() {
+fn a_log_cut_short_keeps_every_whole_record_and_is_written_whole_next() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("dev.json");
+    let path = dir.path().join("dev.jsonl");
     let silent = settings(Some(Permission::Silent));
     let _off = crate::perf::off_for_test();
     let mut center = Center::default();
     center.open_log(DEV, Some(path.clone()));
     center.post(DEV, &silent, "chat", "Chat", post("old", ""), 1);
     flushed(&mut center, &path);
+    center.post(DEV, &silent, "chat", "Chat", post("torn", ""), 2);
+    flushed(&mut center, &path);
     let whole = std::fs::read(&path).unwrap();
-    let cut = &whole[..whole.len() - 3];
-    std::fs::write(&path, cut).unwrap();
-
-    assert!(read_log(&path).unwrap().is_empty());
-    assert_eq!(std::fs::read(dir.path().join("dev.json.bad")).unwrap(), cut);
+    std::fs::write(&path, &whole[..whole.len() - 3]).unwrap();
+    let titles = |rows: Vec<super::Entry>| {
+        rows.into_iter()
+            .map(|entry| entry.title)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(titles(stored_rows(&path)), ["old"]);
 
     let mut reopened = Center::default();
     reopened.open_log("dev", Some(path.clone()));
-    reopened.post(DEV, &silent, "chat", "Chat", post("new", ""), 2);
+    reopened.post(DEV, &silent, "chat", "Chat", post("new", ""), 3);
     flushed(&mut reopened, &path);
-    let kept = read_log(&path).unwrap();
-    assert_eq!(kept.len(), 1);
-    assert_eq!(kept[0].title, "new");
+    assert_eq!(titles(stored_rows(&path)), ["old", "new"]);
+    let kept = std::fs::read(&path).unwrap();
+    assert_eq!(
+        kept.iter().filter(|byte| **byte == b'\n').count(),
+        2,
+        "written whole, the torn record gone"
+    );
 }
 
 #[test]
 fn an_unreadable_log_is_not_saved_over() {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("dev.json");
+    let path = dir.path().join("dev.jsonl");
     let silent = settings(Some(Permission::Silent));
     let _off = crate::perf::off_for_test();
     let mut center = Center::default();
@@ -412,7 +421,7 @@ fn an_unreadable_log_is_not_saved_over() {
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
 
     assert_eq!(reopened.entries(DEV).count(), 1);
-    let kept = read_log(&path).unwrap();
+    let kept = stored_rows(&path);
     assert_eq!(kept.len(), 1);
     assert_eq!(kept[0].title, "old");
 }
@@ -431,7 +440,7 @@ fn settled(path: &Path) {
 #[test]
 fn the_quit_drain_waits_for_a_queued_log_write() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("dev.json");
+    let path = dir.path().join("dev.jsonl");
     let _off = crate::perf::off_for_test();
     let mut center = Center::default();
     center.open_log("dev", Some(path.clone()));
@@ -448,7 +457,7 @@ fn the_quit_drain_waits_for_a_queued_log_write() {
     );
     release.send(()).unwrap();
     futures::executor::block_on(drained);
-    let kept = read_log(&path).unwrap();
+    let kept = stored_rows(&path);
     assert_eq!(kept.len(), 1);
     assert_eq!(kept[0].title, "last");
 }
@@ -456,7 +465,7 @@ fn the_quit_drain_waits_for_a_queued_log_write() {
 #[test]
 fn quitting_hands_the_log_over_before_it_drains() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("dev.json");
+    let path = dir.path().join("dev.jsonl");
     let _off = crate::perf::off_for_test();
     let center = CenterHandle::default();
     center.lock().open_log("dev", Some(path.clone()));
@@ -470,7 +479,7 @@ fn quitting_hands_the_log_over_before_it_drains() {
     assert!(crate::runtime::kernel::tests::waiting(drained.as_mut()));
     release.send(()).unwrap();
     futures::executor::block_on(drained);
-    let kept = read_log(&path).unwrap();
+    let kept = stored_rows(&path);
     assert_eq!(kept.len(), 1, "the redraw's row is on disk when quit ends");
     assert_eq!(kept[0].title, "last");
 }
@@ -528,7 +537,7 @@ fn one_views_flood_leaves_the_other_views_rows() {
 #[test]
 fn a_redraws_posts_read_the_prefs_once_and_write_the_log_once() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("dev.json");
+    let path = dir.path().join("dev.jsonl");
     let center = CenterHandle::default();
     center.lock().open_log("dev", Some(path.clone()));
     crate::backend::edit_prefs(|prefs| {
@@ -563,7 +572,7 @@ fn a_redraws_posts_read_the_prefs_once_and_write_the_log_once() {
         1,
         "one write for the redraw's posts"
     );
-    let kept = read_log(&path).unwrap();
+    let kept = stored_rows(&path);
     assert_eq!(kept.len(), 256);
     assert_eq!(kept.last().unwrap().title, "255");
 }
@@ -978,7 +987,7 @@ fn the_os_copy_of_a_posted_notice_is_not_logged_twice() {
 #[test]
 fn a_carried_notice_is_on_disk_for_the_next_launch() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("dev.json");
+    let path = dir.path().join("dev.jsonl");
     let _off = crate::perf::off_for_test();
     let mut center = Center::default();
     center.open_log("dev", Some(path.clone()));
@@ -989,9 +998,8 @@ fn a_carried_notice_is_on_disk_for_the_next_launch() {
     };
     center.carried(&silent, &kept, 100, true);
     settled(&path);
-    settled(&dir.path().join("dev@carried.json"));
     let mut relaunched = Center::default();
-    relaunched.open_log("dev", Some(path));
+    relaunched.open_log("dev", Some(path.clone()));
     assert_eq!(rows_in(&relaunched, DEV), [("kept".into(), 1, true, 100)]);
     relaunched.post(DEV, &silent, "chat", "Chat", post("kept", "#room"), 160);
     assert_eq!(
@@ -999,9 +1007,9 @@ fn a_carried_notice_is_on_disk_for_the_next_launch() {
         [("kept".into(), 1, true, 100)],
         "opened from the OS, then unread again after a relaunch"
     );
-    flushed(&mut relaunched, &dir.path().join("dev@carried.json"));
+    flushed(&mut relaunched, &path);
     let mut again = Center::default();
-    again.open_log("dev", Some(dir.path().join("dev.json")));
+    again.open_log("dev", Some(path));
     again.post(DEV, &silent, "chat", "Chat", post("kept", "#room"), 170);
     assert_eq!(rows_in(&again, DEV), [("kept".into(), 2, false, 170)]);
 }
@@ -1038,7 +1046,10 @@ fn the_copies_waiting_for_this_devices_run_are_bounded() {
 #[test]
 fn the_hosts_rows_stand_beside_every_chains_in_a_file_of_their_own() {
     let dir = tempfile::tempdir().unwrap();
-    let (device, chain) = (dir.path().join("@device.json"), dir.path().join("dev.json"));
+    let (device, chain) = (
+        dir.path().join("@device.json"),
+        dir.path().join("dev.jsonl"),
+    );
     let _off = crate::perf::off_for_test();
     let titles = |center: &Center, chain: &str| {
         center
@@ -1102,7 +1113,8 @@ fn the_hosts_rows_stand_beside_every_chains_in_a_file_of_their_own() {
             .collect::<Vec<_>>()
     };
     assert_eq!(kept(&device), ["Ducktape 3 is ready."]);
-    assert_eq!(kept(&chain), ["hi"]);
+    let stored = stored_rows(&chain).into_iter().map(|entry| entry.title);
+    assert_eq!(stored.collect::<Vec<_>>(), ["hi"]);
     center.open_log("other", None);
     assert_eq!(
         titles(&center, "other"),
@@ -1510,5 +1522,256 @@ fn read_places_answer_one_programs_conversations_then_only_what_moved() {
     assert!(
         center.places("other", "chat", None).0.is_empty(),
         "another network's centre log keeps its own places"
+    );
+}
+
+#[test]
+fn a_store_of_thousands_saves_one_notice_without_writing_the_rest_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dev.jsonl");
+    let silent = settings(Some(Permission::Silent));
+    let _off = crate::perf::off_for_test();
+    let mut center = Center::default();
+    center.open_log(DEV, Some(path.clone()));
+    for nth in 0..3000 {
+        center.post(
+            DEV,
+            &silent,
+            "chat",
+            "Chat",
+            post(&format!("n{nth}"), ""),
+            nth,
+        );
+    }
+    flushed(&mut center, &path);
+    let before = std::fs::read(&path).unwrap();
+
+    center.post(DEV, &silent, "chat", "Chat", post("one more", ""), 3000);
+    flushed(&mut center, &path);
+    let after = std::fs::read(&path).unwrap();
+    assert!(
+        after.starts_with(&before),
+        "the rows already kept are not written again"
+    );
+    let added = &after[before.len()..];
+    assert_eq!(added.iter().filter(|byte| **byte == b'\n').count(), 1);
+    let kept = stored_rows(&path);
+    assert_eq!(kept.len(), 3001);
+    assert_eq!(kept.last().unwrap().title, "one more");
+}
+
+#[test]
+fn a_read_place_writes_only_its_conversations_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dev.jsonl");
+    let silent = settings(Some(Permission::Silent));
+    let _off = crate::perf::off_for_test();
+    let link = |room: u32, seq: u64| {
+        format!(
+            "duck://duckpond-725bcad1/@ducktape-industries/conversations/chat/room/r{room}/{seq}"
+        )
+    };
+    let mut center = Center::default();
+    center.open_log(DEV, Some(path.clone()));
+    for room in 0..500 {
+        for seq in [3, 7] {
+            let notice = Notification {
+                link: link(room, seq),
+                ..post("m", &format!("message/r{room}-{seq}"))
+            };
+            center.post(DEV, &silent, "chat", "Chat", notice, 0);
+        }
+    }
+    flushed(&mut center, &path);
+    let before = std::fs::read(&path).unwrap().len();
+
+    let place = methods::ReadPlace {
+        conversation: "chat/room/r42".into(),
+        read_to: 5,
+        threads: Vec::new(),
+        since: 0,
+    };
+    assert!(center.shown(DEV, &place));
+    flushed(&mut center, &path);
+    let after = std::fs::read(&path).unwrap();
+    let records: Vec<serde_json::Value> = after[before..]
+        .split(|byte| *byte == b'\n')
+        .filter(|line| !line.is_empty())
+        .map(|line| serde_json::from_slice(line).unwrap())
+        .collect();
+    let rows: Vec<&str> = (records.iter())
+        .filter_map(|record| record["row"]["entry"]["link"].as_str())
+        .collect();
+    let places: Vec<&str> = (records.iter())
+        .filter_map(|record| record["place"]["conversation"].as_str())
+        .collect();
+    assert_eq!(rows, [link(42, 3)]);
+    assert_eq!(places, ["chat/room/r42"]);
+    assert_eq!(records.len(), 2);
+    assert_eq!(center.unread(DEV), 999);
+}
+
+#[test]
+fn a_notice_drops_the_read_rows_awaiting_no_reply_older_than_a_week() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dev.jsonl");
+    let silent = settings(Some(Permission::Silent));
+    let _off = crate::perf::off_for_test();
+    let mut center = Center::default();
+    center.open_log(DEV, Some(path.clone()));
+    let now = 10 * READ_KEPT_FOR;
+    let past = now - READ_KEPT_FOR;
+    let read = || super::center::About {
+        read: true,
+        ..super::center::About::default()
+    };
+    let unread = super::center::About::default;
+    let ask = |title: &str| Notification {
+        attention: true,
+        ..post(title, "")
+    };
+    let rows = [
+        (post("read, past a week", ""), read(), past - 1),
+        (post("unread, past a week", ""), unread(), past - 1),
+        (ask("read, awaiting a reply"), read(), past - 1),
+        (post("read a week ago to the second", ""), read(), past),
+        (post("read today", ""), read(), now - 1),
+        (post("new", ""), unread(), now),
+    ];
+    for (notice, about, at) in rows {
+        center.post_about(DEV, &silent, "chat", "Chat", notice, about, at);
+    }
+    let kept = [
+        "new",
+        "read today",
+        "read a week ago to the second",
+        "read, awaiting a reply",
+        "unread, past a week",
+    ];
+    let titles = |center: &Center| {
+        (center.entries(DEV))
+            .map(|entry| entry.title.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(titles(&center), kept);
+    flushed(&mut center, &path);
+    let mut reopened = Center::default();
+    reopened.open_log(DEV, Some(path));
+    assert_eq!(titles(&reopened), kept, "the drop is on disk");
+}
+
+#[test]
+fn the_old_files_carry_over_whole_and_go_once_the_journal_holds_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dev.jsonl");
+    let old = |name: &str| dir.path().join(name);
+    let silent = settings(Some(Permission::Silent));
+    let _off = crate::perf::off_for_test();
+    let row = |id: u64, title: &str, tag: &str, read: bool| super::Entry {
+        id,
+        program: "chat".into(),
+        view: "Chat".into(),
+        title: title.into(),
+        body: "b".into(),
+        tag: tag.into(),
+        at: id as i64,
+        count: 1,
+        read,
+        ..super::Entry::default()
+    };
+    let rows = [
+        row(1, "first", "", true),
+        row(2, "second", "#a", false),
+        row(3, "carried", "#room", false),
+    ];
+    let place = conversations::ReadPosition {
+        since: 0,
+        timeline: 5,
+        threads: Default::default(),
+    };
+    let places = std::collections::BTreeMap::from([("chat/room/r1".to_owned(), place)]);
+    let carried = [row(3, "carried", "#room", false)];
+    std::fs::write(old("dev.json"), serde_json::to_vec(&rows).unwrap()).unwrap();
+    std::fs::write(old("dev@read.json"), serde_json::to_vec(&places).unwrap()).unwrap();
+    std::fs::write(
+        old("dev@carried.json"),
+        serde_json::to_vec(&carried).unwrap(),
+    )
+    .unwrap();
+
+    let titles = |center: &Center| {
+        (center.entries(DEV))
+            .map(|entry| entry.title.clone())
+            .collect::<Vec<_>>()
+    };
+    let read_to = |center: &Center| {
+        (center.places(DEV, "chat", None).0.into_iter())
+            .map(|place| (place.conversation, place.read_to))
+            .collect::<Vec<_>>()
+    };
+    let mut center = Center::default();
+    center.open_log(DEV, Some(path.clone()));
+    assert_eq!(titles(&center), ["carried", "second", "first"]);
+    assert_eq!(read_to(&center), [("chat/room/r1".to_owned(), 5)]);
+    flushed(&mut center, &path);
+    for name in ["dev.json", "dev@read.json", "dev@carried.json"] {
+        assert!(!old(name).exists(), "{name} moved into the journal");
+    }
+
+    let mut relaunched = Center::default();
+    relaunched.open_log(DEV, Some(path));
+    assert_eq!(titles(&relaunched), ["carried", "second", "first"]);
+    assert_eq!(read_to(&relaunched), [("chat/room/r1".to_owned(), 5)]);
+    let unread = relaunched.entries(DEV).filter(|entry| !entry.read).count();
+    assert_eq!(unread, 2);
+    relaunched.post(DEV, &silent, "chat", "Chat", post("carried", "#room"), 10);
+    let carried = relaunched.entries(DEV).find(|entry| entry.tag == "#room");
+    assert_eq!(
+        carried.map(|entry| entry.count),
+        Some(1),
+        "its carried copy came over: the post is its twin, not a second notice"
+    );
+}
+
+#[test]
+fn an_old_file_it_cannot_read_stays_where_it_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dev.jsonl");
+    let (rows, places) = (
+        dir.path().join("dev.json"),
+        dir.path().join("dev@read.json"),
+    );
+    let _off = crate::perf::off_for_test();
+    std::fs::write(&rows, b"[]").unwrap();
+    std::fs::write(&places, b"{}").unwrap();
+    if !crate::backend::unreadable_for_test(&places) {
+        return;
+    }
+    let mut center = Center::default();
+    center.open_log(DEV, Some(path.clone()));
+    flushed(&mut center, &path);
+    assert!(path.exists());
+    assert!(!rows.exists(), "the rows moved into the journal");
+    assert!(places.exists(), "the places it could not read are left");
+}
+
+#[test]
+fn a_banners_row_is_the_one_its_post_wrote_whatever_came_later_from_other_clocks() {
+    let mut center = Center::default();
+    let allowed = settings(Some(Permission::Allow));
+    let silent = settings(Some(Permission::Silent));
+    center.carried(
+        &silent,
+        &carried("from the push host", "#ahead", ""),
+        500,
+        false,
+    );
+    let (posted, banner) = center.post(CHAIN, &allowed, "chat", "Chat", post("here", "#now"), 100);
+    assert_eq!((posted, banner.is_some()), (Delivery::Banner, true));
+    let row = center.logged(CHAIN).expect("the post logged a row");
+    assert_eq!(
+        center.open(CHAIN, row).map(|entry| entry.title),
+        Some("here".into()),
+        "the banner opens its own notice, not the carried row timed after it"
     );
 }

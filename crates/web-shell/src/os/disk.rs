@@ -68,6 +68,21 @@ impl noded_client::fs::Disk for WebDisk {
         Ok(())
     }
 
+    fn append(&self, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+        let mut whole = self.read(path)?.unwrap_or_default();
+        whole.extend_from_slice(bytes);
+        self.write(path, &whole, false)
+    }
+
+    fn remove(&self, path: &Path) -> std::io::Result<()> {
+        let key = key_of(path)?;
+        idb::written_through(idb::DISK)
+            .and_then(|store| store.delete(&key))
+            .map_err(refused)?;
+        self.files().remove(path);
+        Ok(())
+    }
+
     fn rename(&self, from: &Path, to: &Path) -> std::io::Result<()> {
         let (from_key, to_key) = (key_of(from)?, key_of(to)?);
         let mut files = self.files();
