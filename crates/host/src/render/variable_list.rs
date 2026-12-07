@@ -23,6 +23,7 @@ pub(super) struct VariableList {
     alignment: ListAlignment,
     reported: Option<wire::ListScroll>,
     settle_scheduled: bool,
+    inferred: Option<Inferred>,
     #[cfg(test)]
     pub(super) remeasured: usize,
 }
@@ -65,6 +66,7 @@ impl ViewTree {
         if list.zoom != zoom {
             list.state.remeasure();
             list.zoom = zoom;
+            list.inferred = None;
         }
         let incoming = *range_start..range_start.saturating_add(children.len());
         let mut changed = Vec::new();
@@ -94,6 +96,9 @@ impl ViewTree {
         {
             list.remeasured += changed.len();
         }
+        if !changed.is_empty() {
+            list.inferred = None;
+        }
         for index in changed {
             list.state.remeasure_items(index..index + 1);
         }
@@ -119,16 +124,13 @@ impl ViewTree {
                     return element;
                 }
                 request_row(this, &render_key, index, request_route, cx);
-                div().w_full().h(px(44.)).into_any_element()
+                div().w_full().h(unsent_row()).into_any_element()
             })
-            .unwrap_or_else(|_| div().w_full().h(px(44.)).into_any_element())
+            .unwrap_or_else(|_| div().w_full().h(unsent_row()).into_any_element())
         })
-        .with_sizing_behavior(match sizing {
-            wire::ListSizingBehavior::Infer => ListSizingBehavior::Infer,
-            wire::ListSizingBehavior::Auto => ListSizingBehavior::Auto,
-        });
+        .with_sizing_behavior(ListSizingBehavior::Auto);
         let mut own = Arc::unwrap_or_clone(self.style(*style));
-        let room = super::uniform::room(&mut own);
+        let mut room = super::uniform::room(&mut own);
         let scroll_inset = {
             let rem = window.rem_size();
             let height = gpui_kit::AbsoluteLength::from(state.viewport_bounds().size.height);
@@ -140,6 +142,21 @@ impl ViewTree {
                 pixels(own.padding.bottom.as_ref()),
             )
         };
+        if *sizing == wire::ListSizingBehavior::Infer {
+            let cap = cap(&room, window.rem_size());
+            let rows = self.inferred_height(&key, *range_start, children, cap, window, cx);
+            let (above, below) = scroll_inset;
+            room.size.height = Some((rows + above + below).into());
+            let weak = cx.entity().downgrade();
+            let stale_key = key.clone();
+            window.on_next_frame(move |_, cx| {
+                let _ = weak.update(cx, |this, cx| {
+                    if this.inferred_stale(&stale_key) {
+                        cx.notify();
+                    }
+                });
+            });
+        }
         let mut native = native;
         *native.style() = own;
         let mut native = native.flex_grow(1.).flex_shrink(1.).min_w_0();
@@ -179,7 +196,85 @@ impl ViewTree {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Inferred {
+    width: gpui_kit::Pixels,
+    height: gpui_kit::Pixels,
+    epoch: u64,
+}
+
 impl ViewTree {
+    fn inferred_height(
+        &mut self,
+        key: &AuthoredPath,
+        range_start: usize,
+        children: &[wire::Node],
+        cap: Option<gpui_kit::Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::Pixels {
+        let Some(list) = self.variable_lists.get(key) else {
+            return px(0.);
+        };
+        let width = list.state.viewport_bounds().size.width;
+        let held = list.inferred;
+        if let Some(held) = held
+            && held.width == width
+            && held.epoch == self.inferred_epoch
+        {
+            return held.height;
+        }
+        let count = list.item_count;
+        let mut height = px(0.);
+        if width > px(0.) {
+            let orders = self.row_orders((range_start..).zip(children.iter()));
+            let (owner, faded) = (self.owner.clone(), self.faded);
+            let space = gpui_kit::size(
+                gpui_kit::AvailableSpace::Definite(width),
+                gpui_kit::AvailableSpace::MinContent,
+            );
+            for index in 0..count {
+                if cap.is_some_and(|cap| height >= cap) {
+                    break;
+                }
+                let list = self.variable_lists.get(key);
+                let row = list.and_then(|list| list.rows.get(&index)).cloned();
+                height += match row {
+                    Some(row) => {
+                        let parent = std::mem::replace(&mut self.authored_path, key.clone());
+                        self.next_row = Some((index + 1, count));
+                        let mut element = self.as_owner(&owner, faded, |this| {
+                            this.in_row(&orders, index, |this| this.node(&row, window, cx))
+                        });
+                        self.authored_path = parent;
+                        element.layout_as_root(space, window, cx).height
+                    }
+                    None => unsent_row(),
+                };
+            }
+        }
+        if held.is_none_or(|held| held.height != height) {
+            self.inferred_epoch += 1;
+        }
+        let epoch = self.inferred_epoch;
+        if let Some(list) = self.variable_lists.get_mut(key) {
+            list.inferred = Some(Inferred {
+                width,
+                height,
+                epoch,
+            });
+        }
+        height
+    }
+
+    fn inferred_stale(&self, key: &AuthoredPath) -> bool {
+        self.variable_lists.get(key).is_some_and(|list| {
+            let width = list.state.viewport_bounds().size.width;
+            list.inferred
+                .is_none_or(|held| held.width != width || held.epoch != self.inferred_epoch)
+        })
+    }
+
     pub(super) fn sync_lists(&mut self, root: &wire::Node) {
         let mut lists = vec![root];
         while let Some(node) = lists.pop() {
@@ -235,6 +330,7 @@ impl ViewTree {
                 alignment: native_alignment,
                 reported: None,
                 settle_scheduled: false,
+                inferred: None,
                 #[cfg(test)]
                 remeasured: 0,
             }
@@ -259,6 +355,7 @@ impl ViewTree {
             list.state.reset(*item_count);
             list.rows.clear();
             list.item_count = *item_count;
+            list.inferred = None;
             if let Some(trace) = trace {
                 trace.count_mismatch(previous_revision, host_count, before, &list.state);
             }
@@ -288,6 +385,19 @@ impl ViewTree {
             handler,
             event: now,
         });
+    }
+}
+
+fn unsent_row() -> gpui_kit::Pixels {
+    px(44.)
+}
+
+fn cap(room: &gpui_kit::StyleRefinement, rem: gpui_kit::Pixels) -> Option<gpui_kit::Pixels> {
+    match room.max_size.height.as_ref()? {
+        gpui_kit::Length::Definite(gpui_kit::DefiniteLength::Absolute(length)) => {
+            Some(length.to_pixels(rem))
+        }
+        _ => None,
     }
 }
 

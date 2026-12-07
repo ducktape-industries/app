@@ -984,3 +984,187 @@ fn zoom_discards_offscreen_measured_row_heights(cx: &mut gpui_kit::TestAppContex
         "zoom invalidates heights retained outside the rendered range"
     );
 }
+
+fn inferred_list(rows: Vec<wire::Node>, cap: f32, name: &str) -> wire::Node {
+    let mut list = variable_list_node(rows.len(), wire::ListAlignment::Top, 0, rows);
+    if let wire::Node::List {
+        id,
+        path,
+        sizing,
+        style,
+        ..
+    } = &mut list
+    {
+        *id = named_id(name);
+        *path = vec![named_id("room"), named_id(name)];
+        *sizing = wire::ListSizingBehavior::Infer;
+        let own = gpui_kit::StyleRefinement::default()
+            .w_full()
+            .max_h(px(cap))
+            .flex_initial()
+            .min_h(px(0.));
+        *style = crate::render::test_style(own);
+    }
+    list
+}
+
+fn inferred(rows: Vec<wire::Node>, cap: f32) -> wire::Node {
+    let list = inferred_list(rows, cap, "messages");
+    let composer = fixed_row(300, 30., 0x808080);
+    let thread = div().w_full().flex().flex_col().style().clone();
+    let thread = container_with_style("thread", thread, [list, composer]);
+    let room = div().size_full().flex().flex_col().style().clone();
+    container_with_style("room", room, [thread])
+}
+
+fn short_rows(count: usize) -> Vec<wire::Node> {
+    (0..count)
+        .map(|index| fixed_row(200 + index as u64, 20., 0x404040))
+        .collect()
+}
+
+fn wrapped_reply() -> Vec<wire::Node> {
+    let said = "a reply long enough to wrap ".repeat(12);
+    let row = div().w_full().style().clone();
+    vec![container_with_style("reply", row, [text("said", said)])]
+}
+
+fn opened(
+    root: wire::Node,
+    width: f32,
+    cx: &mut gpui_kit::TestAppContext,
+) -> (Entity<ViewTree>, gpui_kit::VisualTestContext) {
+    cx.update(gpui_kit::init);
+    let window = cx.open_window(size(px(width), px(600.)), |_, _| ViewTree::new(root));
+    let tree = window.root(cx).unwrap();
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    laid_out(&mut native);
+    laid_out(&mut native);
+    (tree, native)
+}
+
+fn stands(
+    tree: &Entity<ViewTree>,
+    native: &mut gpui_kit::VisualTestContext,
+    list: &[&str],
+) -> (gpui_kit::Pixels, gpui_kit::Pixels) {
+    let key: AuthoredPath = list.iter().map(|name| named_id(name)).collect();
+    tree.read_with(native, |tree, _| {
+        let list = &tree.variable_lists[&key];
+        let first = list.state.bounds_for_item(0).map(|row| row.size.height);
+        (
+            first.unwrap_or_default(),
+            list.state.viewport_bounds().size.height,
+        )
+    })
+}
+
+#[gpui_kit::test]
+fn a_list_sized_by_its_rows_stands_as_tall_as_its_one_row(cx: &mut gpui_kit::TestAppContext) {
+    let (tree, mut native) = opened(inferred(short_rows(1), 400.), 200., cx);
+    assert_eq!(stands(&tree, &mut native, &["room", "messages"]).1, px(20.));
+}
+
+#[gpui_kit::test]
+fn a_list_sized_by_its_rows_stops_at_its_cap(cx: &mut gpui_kit::TestAppContext) {
+    let (tree, mut native) = opened(inferred(short_rows(30), 400.), 200., cx);
+    assert_eq!(
+        stands(&tree, &mut native, &["room", "messages"]).1,
+        px(400.)
+    );
+}
+
+#[gpui_kit::test]
+fn a_list_sized_by_wrapped_text_stands_as_tall_as_it_wraps(cx: &mut gpui_kit::TestAppContext) {
+    let (tree, mut native) = opened(inferred(wrapped_reply(), 2000.), 200., cx);
+    let (row, list) = stands(&tree, &mut native, &["room", "messages"]);
+    assert!(row > px(100.), "the reply wraps at 200px: {row:?}");
+    assert_eq!(list, row);
+}
+
+#[gpui_kit::test]
+fn a_list_sized_by_wrapped_text_follows_its_width(cx: &mut gpui_kit::TestAppContext) {
+    let (tree, mut native) = opened(inferred(wrapped_reply(), 2000.), 200., cx);
+    let narrow = stands(&tree, &mut native, &["room", "messages"]);
+    native.simulate_resize(size(px(1400.), px(600.)));
+    laid_out(&mut native);
+    laid_out(&mut native);
+    let wide = stands(&tree, &mut native, &["room", "messages"]);
+    assert!(wide.0 < narrow.0, "the reply wraps less once wider");
+    assert_eq!(wide.1, wide.0);
+}
+
+#[gpui_kit::test]
+fn a_list_sized_by_its_rows_shrinks_when_a_tall_row_goes(cx: &mut gpui_kit::TestAppContext) {
+    let tall = vec![fixed_row(1, 20., 0x404040), fixed_row(2, 300., 0x404040)];
+    let (tree, mut native) = opened(inferred(tall, 560.), 200., cx);
+    assert_eq!(
+        stands(&tree, &mut native, &["room", "messages"]).1,
+        px(320.)
+    );
+    sent(
+        &tree,
+        &mut native,
+        inferred(vec![fixed_row(1, 20., 0x404040)], 560.),
+    );
+    laid_out(&mut native);
+    assert_eq!(stands(&tree, &mut native, &["room", "messages"]).1, px(20.));
+}
+
+#[gpui_kit::test]
+fn a_thread_in_a_room_row_stands_as_tall_as_its_reply(cx: &mut gpui_kit::TestAppContext) {
+    let wire::Node::Container(room) = inferred(wrapped_reply(), 400.) else {
+        unreachable!()
+    };
+    let mut thread = room.children.into_iter().next().unwrap();
+    if let wire::Node::Container(view_wire::ContainerNode { children, .. }) = &mut thread
+        && let Some(wire::Node::List { id, path, .. }) = children.first_mut()
+    {
+        *id = named_id("replies");
+        *path = vec![named_id("room"), named_id("replies")];
+    }
+    let root = fixed_row(400, 20., 0x202020);
+    let unfolded = div().w_full().flex().flex_col().style().clone();
+    let unfolded = container_with_style("unfolded", unfolded, [root, thread]);
+    let room = variable_list_node(1, wire::ListAlignment::Top, 0, vec![unfolded]);
+    let (tree, mut native) = opened(room, 1400., cx);
+    let (reply, replies) = stands(&tree, &mut native, &["room", "replies"]);
+    assert_eq!(replies, reply);
+    let (row, _) = stands(&tree, &mut native, &["room", "messages"]);
+    assert_eq!(row, px(20.) + reply + px(30.));
+}
+
+#[gpui_kit::test]
+fn a_thread_in_a_list_sized_by_its_rows_grows_the_list_around_it(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let replies = inferred_list(wrapped_reply(), 2000., "replies");
+    let composer = fixed_row(300, 30., 0x808080);
+    let thread = div().w_full().flex().flex_col().style().clone();
+    let thread = container_with_style("thread", thread, [replies, composer]);
+    let root = fixed_row(400, 20., 0x202020);
+    let unfolded = div().w_full().flex().flex_col().style().clone();
+    let unfolded = container_with_style("unfolded", unfolded, [root, thread]);
+    let timeline = inferred_list(vec![unfolded], 2000., "messages");
+    let room = div().size_full().flex().flex_col().style().clone();
+    let room = container_with_style("room", room, [timeline]);
+    let (tree, mut native) = opened(room, 400., cx);
+    laid_out(&mut native);
+    laid_out(&mut native);
+    let (reply, replies) = stands(&tree, &mut native, &["room", "replies"]);
+    assert!(reply > px(0.), "the reply is drawn");
+    assert_eq!(replies, reply);
+    let (row, timeline) = stands(&tree, &mut native, &["room", "messages"]);
+    assert_eq!(row, px(20.) + reply + px(30.));
+    assert_eq!(timeline, row);
+    native.simulate_resize(size(px(1400.), px(600.)));
+    for _ in 0..3 {
+        laid_out(&mut native);
+    }
+    let (wide, replies) = stands(&tree, &mut native, &["room", "replies"]);
+    assert!(wide < reply, "the reply wraps less once wider");
+    assert_eq!(replies, wide);
+    let (row, timeline) = stands(&tree, &mut native, &["room", "messages"]);
+    assert_eq!(row, px(20.) + wide + px(30.));
+    assert_eq!(timeline, row);
+}

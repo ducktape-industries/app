@@ -407,6 +407,7 @@ pub struct ViewTree {
     pressed_at: Option<accessibility::PressedAt>,
     uniform_lists: HashMap<AuthoredPath, UniformListHostState>,
     variable_lists: HashMap<AuthoredPath, VariableList>,
+    inferred_epoch: u64,
 
     focus_targets: HashMap<AuthoredPath, (std::mem::Discriminant<wire::Node>, FocusHandle)>,
     view_focus_targets: HashMap<u64, FocusHandle>,
@@ -524,6 +525,7 @@ impl ViewTree {
             pressed_at: None,
             uniform_lists: HashMap::new(),
             variable_lists: HashMap::new(),
+            inferred_epoch: 0,
             drags: HashMap::new(),
             sheets: HashMap::new(),
             sheet_layer: None,
