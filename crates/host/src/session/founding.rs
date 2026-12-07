@@ -19,7 +19,20 @@ use noded_client::Signer;
 use noded_client::wire::{Found, Offered as Offering};
 use view_wire::methods::ModelPlan;
 
-pub const OFFERED: [(&str, &str); 2] = [("anthropic", "Claude"), ("openai", "ChatGPT")];
+pub static PROVIDERS: [Provider; 2] = [
+    Provider {
+        id: "anthropic",
+        name: "Claude",
+        company: "Anthropic",
+        ways: &[Way::Plan(ModelPlan::Claude), Way::Key(Wire::Anthropic)],
+    },
+    Provider {
+        id: "openai",
+        name: "ChatGPT",
+        company: "OpenAI",
+        ways: &[Way::Plan(ModelPlan::ChatGpt), Way::Key(Wire::OpenAi)],
+    },
+];
 pub const HARNESS: &str = "harness";
 const MODEL: &str = "model";
 const CROSSPOND: &str = "crosspond";
@@ -56,8 +69,7 @@ pub struct FoundingState {
     pub error: String,
     pub steps: Vec<Step>,
     pub accounts: Vec<ModelAccount>,
-    pub kind: ModelKind,
-    pub api: Api,
+    pub adding: Option<Adding>,
     pub login: Option<Login>,
     pub catalog: Option<Vec<Offering>>,
     pub picked: Vec<String>,
@@ -140,44 +152,53 @@ pub struct Login {
     pub name: String,
 }
 
-/// Which way a model is added.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum ModelKind {
-    /// A Claude plan, signed in to in the browser.
-    #[default]
-    ClaudePlan,
-    /// A ChatGPT plan, signed in to in the browser.
-    ChatGptPlan,
-    /// An Anthropic API key.
-    ApiKey,
-    /// A server of this person's that speaks Anthropic's Messages API.
-    Local,
+/// A provider whose accounts the node takes, and the ways one is added.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Provider {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub company: &'static str,
+    pub ways: &'static [Way],
 }
 
-/// Whose wire an API key or a local server speaks.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Api {
-    /// Anthropic's Messages, served as `anthropic`.
-    #[default]
-    Anthropic,
-    /// OpenAI's Responses, served as `openai`.
-    OpenAi,
+/// A way an account is added.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Way {
+    /// A plan, signed in to in the browser.
+    Plan(ModelPlan),
+    /// An API key, called at its wire's base.
+    Key(Wire),
 }
 
-impl Api {
-    fn service(self) -> &'static str {
-        match self {
-            Api::Anthropic => "anthropic",
-            Api::OpenAi => "openai",
-        }
-    }
+/// Where the add-account sheet stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Adding {
+    /// The providers, to pick one.
+    Providers,
+    /// One provider's ways, the picked one's form open beneath them.
+    Ways {
+        provider: &'static Provider,
+        way: Option<Way>,
+    },
+}
 
-    fn wire(self) -> Wire {
-        match self {
-            Api::Anthropic => Wire::Anthropic,
-            Api::OpenAi => Wire::OpenAi,
-        }
-    }
+pub fn provider_named(id: &str) -> Option<&'static Provider> {
+    PROVIDERS.iter().find(|provider| provider.id == id)
+}
+
+pub fn providers_matching(typed: &str) -> Vec<&'static Provider> {
+    matching(&PROVIDERS, typed)
+}
+
+fn matching<'a>(providers: &'a [Provider], typed: &str) -> Vec<&'a Provider> {
+    let typed = typed.trim().to_lowercase();
+    let holds = |provider: &&Provider| {
+        let named = [provider.name, provider.company];
+        named
+            .iter()
+            .any(|word| word.to_lowercase().contains(&typed))
+    };
+    providers.iter().filter(holds).collect()
 }
 
 /// One setting-up step as the progress screen lists it.
@@ -593,29 +614,67 @@ impl Founding {
         }
     }
 
-    pub fn sign_in(&mut self, kind: ModelKind, cx: &mut Context<Self>) {
-        let base = match kind {
-            ModelKind::ClaudePlan => "claude",
-            ModelKind::ChatGptPlan => "chatgpt",
-            ModelKind::ApiKey | ModelKind::Local => {
-                return self.pick_kind(kind, cx);
-            }
+    pub fn add_account(&mut self, cx: &mut Context<Self>) {
+        self.adding_at(Some(Adding::Providers), cx);
+    }
+
+    pub fn pick_provider(&mut self, provider: &'static Provider, cx: &mut Context<Self>) {
+        let ways = Adding::Ways {
+            provider,
+            way: None,
         };
-        let held = |name: &str| {
-            self.state
-                .accounts
-                .iter()
-                .any(|account| account.name == name)
+        let opened = self.adding_at(Some(ways), cx);
+        if !opened {
+            return;
+        }
+        if let [only] = provider.ways {
+            self.pick_way(*only, cx);
+        }
+    }
+
+    pub fn pick_way(&mut self, way: Way, cx: &mut Context<Self>) {
+        let Some(Adding::Ways { provider, .. }) = self.state.adding else {
+            return;
         };
-        let free = (1..)
-            .map(|nth| match nth {
-                1 => base.to_owned(),
-                nth => format!("{base}-{nth}"),
-            })
-            .find(|name| !held(name))
-            .unwrap_or_else(|| base.to_owned());
-        self.pick_kind(kind, cx);
-        self.begin_login(free, cx);
+        let picked = Adding::Ways {
+            provider,
+            way: Some(way),
+        };
+        let opened = self.adding_at(Some(picked), cx);
+        if !opened {
+            return;
+        }
+        if let Way::Plan(plan) = way {
+            self.begin_login(provider, plan, cx);
+        }
+    }
+
+    pub fn back_to_providers(&mut self, cx: &mut Context<Self>) {
+        self.adding_at(Some(Adding::Providers), cx);
+    }
+
+    pub fn cancel_adding(&mut self, cx: &mut Context<Self>) {
+        self.adding_at(None, cx);
+    }
+
+    pub fn changing(&self) -> bool {
+        self.call.is_some()
+    }
+
+    fn adding_at(&mut self, adding: Option<Adding>, cx: &mut Context<Self>) -> bool {
+        if self.changing() {
+            return false;
+        }
+        self.catching = None;
+        self.edit(
+            |state| {
+                state.adding = adding;
+                state.login = None;
+                state.error.clear();
+            },
+            cx,
+        );
+        true
     }
 
     pub fn pick_halo(&mut self, picked: Option<usize>, cx: &mut Context<Self>) {
@@ -1182,6 +1241,7 @@ impl Founding {
         self.edit(
             |state| {
                 state.login = None;
+                state.adding = None;
                 state.error.clear();
                 state.models_next = ModelsNext::Desk;
             },
@@ -1200,6 +1260,7 @@ impl Founding {
                 state.busy = false;
                 state.asking = false;
                 state.login = None;
+                state.adding = None;
                 state.error.clear();
             },
             cx,
@@ -1225,39 +1286,35 @@ impl Founding {
         cx: &mut Context<Self>,
     ) {
         self.begin(cx);
-        self.call = Some(spawn_on_runtime(cx, job, |this, done, cx| {
-            this.call = None;
-            this.catching = None;
-            this.edit(|state| state.login = None, cx);
-            match done {
-                Ok(()) => this.list_models(cx),
-                Err(error) => this.fail(error, cx),
-            }
-        }));
+        self.call = Some(spawn_on_runtime(cx, job, Self::change_done));
     }
 
-    pub fn pick_kind(&mut self, kind: ModelKind, cx: &mut Context<Self>) {
+    fn change_done(&mut self, done: Result<(), String>, cx: &mut Context<Self>) {
+        self.call = None;
         self.catching = None;
+        let added = done.is_ok();
         self.edit(
             |state| {
-                state.kind = kind;
                 state.login = None;
-                state.error.clear();
+                if added {
+                    state.adding = None;
+                }
             },
             cx,
         );
+        match done {
+            Ok(()) => self.list_models(cx),
+            Err(error) => self.fail(error, cx),
+        }
     }
 
-    pub fn begin_login(&mut self, name: String, cx: &mut Context<Self>) {
-        let (plan, provider) = match self.state.kind {
-            ModelKind::ClaudePlan => (ModelPlan::Claude, "anthropic"),
-            ModelKind::ChatGptPlan => (ModelPlan::ChatGpt, "openai"),
-            ModelKind::ApiKey | ModelKind::Local => return,
-        };
-        let name = name.trim();
-        if name.is_empty() {
-            return self.fail("Name the model first.", cx);
-        }
+    fn begin_login(
+        &mut self,
+        provider: &'static Provider,
+        plan: ModelPlan,
+        cx: &mut Context<Self>,
+    ) {
+        let name = free_name(provider, &self.state.accounts);
         let begun = match sign_in::begin(plan) {
             Ok(begun) => begun,
             Err(failed) => return self.fail(founding::said(failed), cx),
@@ -1266,8 +1323,8 @@ impl Founding {
         let login = Login {
             id: begun.login,
             url: begun.url.clone(),
-            provider: provider.to_owned(),
-            name: name.to_owned(),
+            provider: provider.id.to_owned(),
+            name,
         };
         self.edit(
             |state| {
@@ -1310,31 +1367,20 @@ impl Founding {
         self.changed(job, cx);
     }
 
-    pub fn pick_api(&mut self, api: Api, cx: &mut Context<Self>) {
-        self.edit(
-            |state| {
-                state.api = api;
-                state.error.clear();
-            },
-            cx,
-        );
-    }
-
-    pub fn add_key(&mut self, name: String, base: String, key: String, cx: &mut Context<Self>) {
+    pub fn add_key(&mut self, name: String, key: String, cx: &mut Context<Self>) {
+        let Some(Adding::Ways {
+            provider,
+            way: Some(Way::Key(wire)),
+        }) = self.state.adding
+        else {
+            return;
+        };
         let name = name.trim().to_owned();
         if name.is_empty() {
             return self.fail("Name the model first.", cx);
         }
-        let api = self.state.api;
-        let base = match (self.state.kind, base.trim()) {
-            (ModelKind::Local, "") => return self.fail("Say where the server answers.", cx),
-            (ModelKind::Local, base) => base.trim_end_matches('/').to_owned(),
-            _ => api.wire().base().to_owned(),
-        };
         let key = key.trim().to_owned();
-        let keyless = key.is_empty();
-        let needs_key = self.state.kind == ModelKind::ApiKey;
-        if keyless & needs_key {
+        if key.is_empty() {
             return self.fail("Paste the API key.", cx);
         }
         let Some(owner) = self.owner(cx) else {
@@ -1342,11 +1388,11 @@ impl Founding {
         };
         let (client, network) = self.reached(cx);
         let keyed = Keyed {
-            wire: api.wire(),
-            base,
+            wire,
+            base: wire.base().to_owned(),
             key,
         };
-        let to = (api.service().to_owned(), name);
+        let to = (provider.id.to_owned(), name);
         let job = async move {
             let seat = Seat::new(client, network)?;
             founding::keyed(&seat.node(), owner, keyed, to).await
@@ -1518,6 +1564,19 @@ pub fn model_name(models: &[Offered], nth: usize) -> &str {
         Some(word) => model.name[word.len()..].trim_start(),
         None => &model.name,
     }
+}
+
+fn free_name(provider: &Provider, accounts: &[ModelAccount]) -> String {
+    let base = provider.name.to_lowercase();
+    let held = |name: &str| accounts.iter().any(|account| account.name == name);
+    let numbered = |nth: usize| match nth {
+        1 => base.clone(),
+        nth => format!("{base}-{nth}"),
+    };
+    (1..)
+        .map(numbered)
+        .find(|name| !held(name))
+        .unwrap_or_else(|| base.clone())
 }
 
 fn unreached(session: &SessionState) -> Option<String> {
@@ -2096,10 +2155,181 @@ mod tests {
     }
 
     #[test]
-    fn an_api_key_is_for_its_providers_wire_at_its_base() {
-        use super::Api;
-        assert_eq!(Api::OpenAi.service(), "openai");
-        assert_eq!(Api::Anthropic.service(), "anthropic");
-        assert_eq!(Api::OpenAi.wire().base(), "https://api.openai.com/v1");
+    fn each_providers_key_calls_the_base_the_model_program_knows_it_by() {
+        let served_by = |base: &str| {
+            let host = base.strip_prefix("https://")?.split('/').next()?;
+            match host {
+                "api.anthropic.com" => Some("anthropic"),
+                "api.openai.com" | "chatgpt.com" => Some("openai"),
+                _ => None,
+            }
+        };
+        for provider in &super::PROVIDERS {
+            let keys = provider.ways.iter().filter_map(|way| match way {
+                super::Way::Key(wire) => Some(wire.base()),
+                super::Way::Plan(_) => None,
+            });
+            for base in keys {
+                assert_eq!(served_by(base), Some(provider.id), "{provider:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_search_keeps_the_providers_whose_name_or_company_holds_it() {
+        let named = |typed: &str| -> Vec<&str> {
+            let found = super::providers_matching(typed);
+            found.iter().map(|provider| provider.name).collect()
+        };
+        let every: Vec<&str> = super::PROVIDERS
+            .iter()
+            .map(|provider| provider.name)
+            .collect();
+        assert_eq!(named(""), every);
+        assert_eq!(named("  openai "), ["ChatGPT"]);
+        assert_eq!(named("CLAU"), ["Claude"]);
+        assert!(named("no such provider").is_empty());
+    }
+
+    static KEYS_ONLY: super::Provider = super::Provider {
+        id: "anthropic",
+        name: "Keys",
+        company: "Keys only",
+        ways: &[super::Way::Key(ducktape_founding::sign_in::Wire::Anthropic)],
+    };
+
+    fn at_models(cx: &mut gpui_kit::TestAppContext) -> gpui_kit::Entity<super::Founding> {
+        use gpui_kit::AppContext as _;
+        let session = cx.update(super::super::tests::session);
+        let (_, account, screen) = session.read_with(cx, |session, _| session.parts());
+        cx.new(|cx| super::Founding::new(screen, session.clone(), account, cx))
+    }
+
+    fn adding(
+        founding: &gpui_kit::Entity<super::Founding>,
+        cx: &mut gpui_kit::TestAppContext,
+    ) -> Option<super::Adding> {
+        founding.read_with(cx, |founding, _| founding.get().adding)
+    }
+
+    #[gpui_kit::test]
+    fn the_sheet_goes_from_the_providers_to_one_providers_ways_and_back_and_cancel_closes_it(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use super::{Adding, Way};
+        use ducktape_founding::sign_in::Wire;
+        let founding = at_models(cx);
+        founding.update(cx, |founding, cx| founding.add_account(cx));
+        assert_eq!(adding(&founding, cx), Some(Adding::Providers));
+        let claude = super::provider_named("anthropic").expect("Claude is offered");
+        founding.update(cx, |founding, cx| founding.pick_provider(claude, cx));
+        let ways = Adding::Ways {
+            provider: claude,
+            way: None,
+        };
+        assert_eq!(adding(&founding, cx), Some(ways));
+        let key = Way::Key(Wire::Anthropic);
+        founding.update(cx, |founding, cx| founding.pick_way(key, cx));
+        let keyed = Adding::Ways {
+            provider: claude,
+            way: Some(key),
+        };
+        assert_eq!(adding(&founding, cx), Some(keyed));
+        founding.update(cx, |founding, cx| founding.back_to_providers(cx));
+        assert_eq!(adding(&founding, cx), Some(Adding::Providers));
+        founding.update(cx, |founding, cx| founding.cancel_adding(cx));
+        assert_eq!(adding(&founding, cx), None);
+    }
+
+    #[gpui_kit::test]
+    fn while_an_add_is_pending_the_sheet_stays_on_the_way_it_began_from(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use super::{Adding, Way};
+        use ducktape_founding::sign_in::Wire;
+        use view_wire::methods::ModelPlan;
+        let founding = at_models(cx);
+        let claude = super::provider_named("anthropic").expect("Claude is offered");
+        let chatgpt = super::provider_named("openai").expect("ChatGPT is offered");
+        let key = Way::Key(Wire::Anthropic);
+        founding.update(cx, |founding, cx| {
+            founding.add_account(cx);
+            founding.pick_provider(claude, cx);
+            founding.pick_way(key, cx);
+            founding.begin(cx);
+            founding.call = Some(gpui_kit::Task::ready(()));
+        });
+        let began = Some(Adding::Ways {
+            provider: claude,
+            way: Some(key),
+        });
+        founding.update(cx, |founding, cx| {
+            founding.back_to_providers(cx);
+            founding.pick_provider(chatgpt, cx);
+            founding.pick_way(Way::Plan(ModelPlan::Claude), cx);
+            founding.cancel_adding(cx);
+            founding.add_account(cx);
+        });
+        assert_eq!(adding(&founding, cx), began);
+        founding.read_with(cx, |founding, _| {
+            assert!(founding.get().login.is_none(), "a plan's login began");
+            assert!(founding.get().busy, "the pending add stopped being busy");
+        });
+        founding.update(cx, |founding, cx| {
+            founding.change_done(Err("refused".to_owned()), cx)
+        });
+        assert_eq!(adding(&founding, cx), began);
+        founding.update(cx, |founding, cx| founding.back_to_providers(cx));
+        assert_eq!(adding(&founding, cx), Some(Adding::Providers));
+    }
+
+    #[gpui_kit::test]
+    fn a_provider_with_one_way_opens_that_ways_form_at_once(cx: &mut gpui_kit::TestAppContext) {
+        use super::{Adding, Way};
+        use ducktape_founding::sign_in::Wire;
+        let founding = at_models(cx);
+        founding.update(cx, |founding, cx| {
+            founding.add_account(cx);
+            founding.pick_provider(&KEYS_ONLY, cx);
+        });
+        let only = Adding::Ways {
+            provider: &KEYS_ONLY,
+            way: Some(Way::Key(Wire::Anthropic)),
+        };
+        assert_eq!(adding(&founding, cx), Some(only));
+    }
+
+    #[gpui_kit::test]
+    fn a_key_needs_a_name_and_the_key_and_only_an_added_account_closes_the_sheet(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use super::Way;
+        use ducktape_founding::sign_in::Wire;
+        let founding = at_models(cx);
+        let claude = super::provider_named("anthropic").expect("Claude is offered");
+        founding.update(cx, |founding, cx| {
+            founding.add_account(cx);
+            founding.pick_provider(claude, cx);
+            founding.pick_way(Way::Key(Wire::Anthropic), cx);
+            founding.add_key(" ".to_owned(), "sk-ant".to_owned(), cx);
+        });
+        let said = |cx: &mut gpui_kit::TestAppContext| {
+            founding.read_with(cx, |founding, _| founding.get().error.clone())
+        };
+        assert_eq!(said(cx), "Name the model first.");
+        founding.update(cx, |founding, cx| {
+            founding.add_key("team".to_owned(), String::new(), cx)
+        });
+        assert_eq!(said(cx), "Paste the API key.");
+        founding.update(cx, |founding, cx| {
+            founding.change_done(Err("refused".to_owned()), cx)
+        });
+        assert!(
+            adding(&founding, cx).is_some(),
+            "a refused add closed the sheet"
+        );
+        assert_eq!(said(cx), "refused");
+        founding.update(cx, |founding, cx| founding.change_done(Ok(()), cx));
+        assert_eq!(adding(&founding, cx), None);
     }
 }

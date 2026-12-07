@@ -22,10 +22,10 @@ pub(crate) use dot::DotSlot;
 #[cfg(test)]
 pub(crate) use ducktape_host::session::AccountStep;
 pub(crate) use ducktape_host::session::{
-    Account, AccountEvent, AccountState, Api, Chain, Common, Founding, FoundingState, ModelKind,
-    ModelsNext, Net, NodeAt, Notifications, Observed, Phase, Prefs, Progress, Rail, Screen, Seats,
-    Secret, Session, SessionEvent, SessionState, Shared, Slice, Teardown, TeardownRow,
-    TeardownState, TeardownStep, Toast, permission, spawn_on_runtime,
+    Account, AccountEvent, AccountState, Adding, Chain, Common, Founding, FoundingState,
+    ModelsNext, Net, NodeAt, Notifications, Observed, Phase, Prefs, Progress, Provider, Rail,
+    Screen, Seats, Secret, Session, SessionEvent, SessionState, Shared, Slice, Teardown,
+    TeardownRow, TeardownState, TeardownStep, Toast, Way, permission, spawn_on_runtime,
 };
 pub(crate) use front::{Front, Listed, Popped};
 pub(crate) use overlays::{Hosted, Overlay, Overlays, Popover, SettingsPage, Spot, SpotRow};

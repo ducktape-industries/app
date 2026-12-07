@@ -333,27 +333,46 @@ pub(super) fn link_running(
     small: bool,
     ink: &Ink,
 ) -> AnyElement {
+    link_pressed(id, text, run, small, Press::Ready, ink)
+}
+
+/// [`link_running`] that is off or busy as [`Press`] says, reading at 0.3.
+pub(super) fn link_pressed(
+    id: &'static str,
+    text: impl Into<SharedString>,
+    run: impl Fn(&mut App) + 'static,
+    small: bool,
+    press: Press,
+    ink: &Ink,
+) -> AnyElement {
     let text = text.into();
+    let disabled = press != Press::Ready;
     let (size, color) = match small {
         true => (13., ink.muted),
         false => (15., ink.ink),
     };
     let hover = ink.muted;
-    crate::a11y::keyboard(
-        sans(400, size)
-            .id(id)
-            .control(Role::Button, text.clone())
-            .text_color(color)
-            .underline()
-            .cursor_pointer()
-            .hover(move |style| style.text_color(hover))
-            .on_click(move |_, _, cx| {
-                cx.stop_propagation();
-                run(cx)
-            })
-            .child(text),
-        ink.ink,
-    )
+    let link = sans(400, size)
+        .id(id)
+        .control(Role::Button, text.clone())
+        .text_color(color)
+        .underline()
+        .when(disabled, |link| link.opacity(0.3))
+        .when(!disabled, move |link| {
+            link.cursor_pointer()
+                .hover(move |style| style.text_color(hover))
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    run(cx)
+                })
+        })
+        .child(text);
+    crate::a11y::Patch {
+        busy: matches!(press, Press::Busy),
+        disabled,
+        ..Default::default()
+    }
+    .on(crate::a11y::keyboard(link, ink.ink))
     .into_any_element()
 }
 

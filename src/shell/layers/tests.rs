@@ -422,3 +422,40 @@ pub(in crate::shell) fn tree_renders(program: &str) -> u64 {
         .as_u64()
         .unwrap_or_else(|| panic!("{program} counts its renders"))
 }
+
+pub(in crate::shell) fn drawn(native: &mut VisualTestContext) -> Vec<(String, String, [f32; 4])> {
+    frame(native);
+    native.update(|window, cx| {
+        let nodes = natives("shell", window, cx);
+        let at =
+            |node: &serde_json::Value, n: usize| node["bounds"][n].as_f64().unwrap_or(0.) as f32;
+        (nodes.as_array().into_iter().flatten())
+            .map(|node| {
+                let role = node["role"].as_str().unwrap_or_default().to_owned();
+                let name = node["name"].as_str().unwrap_or_default().to_owned();
+                (
+                    role,
+                    name,
+                    [at(node, 0), at(node, 1), at(node, 2), at(node, 3)],
+                )
+            })
+            .collect()
+    })
+}
+
+pub(in crate::shell) fn named(drawn: &[(String, String, [f32; 4])], name: &str) -> bool {
+    drawn.iter().any(|(_, shown, _)| shown == name)
+}
+
+pub(in crate::shell) fn press(name: &str, native: &mut VisualTestContext) {
+    let shown = drawn(native);
+    let button = shown
+        .iter()
+        .find(|(role, shown, _)| role == "Button" && shown == name);
+    let Some((_, _, [left, top, right, bottom])) = button else {
+        panic!("no {name} button in {shown:?}");
+    };
+    let middle = point(px((left + right) / 2.), px((top + bottom) / 2.));
+    native.simulate_click(middle, gpui_kit::Modifiers::none());
+    frame(native);
+}

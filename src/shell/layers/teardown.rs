@@ -404,51 +404,10 @@ mod tests {
     use super::sized;
     use crate::shell::WindowKind;
     use crate::shell::entities::{Phase, SettingsPage};
-    use crate::shell::layers::tests::{Seed, frame, natives, open_console};
+    use crate::shell::layers::tests::{Seed, drawn, named, open_console, press};
     use ducktape_teardown::{Chain, What};
-    use gpui_kit::{TestAppContext, VisualTestContext};
+    use gpui_kit::TestAppContext;
     use std::path::PathBuf;
-
-    fn drawn(native: &mut VisualTestContext) -> Vec<(String, String, [f32; 4])> {
-        frame(native);
-        native.update(|window, cx| {
-            let nodes = natives("shell", window, cx);
-            let at = |node: &serde_json::Value, n: usize| {
-                node["bounds"][n].as_f64().unwrap_or(0.) as f32
-            };
-            (nodes.as_array().into_iter().flatten())
-                .map(|node| {
-                    let role = node["role"].as_str().unwrap_or_default().to_owned();
-                    let name = node["name"].as_str().unwrap_or_default().to_owned();
-                    (
-                        role,
-                        name,
-                        [at(node, 0), at(node, 1), at(node, 2), at(node, 3)],
-                    )
-                })
-                .collect()
-        })
-    }
-
-    fn named(drawn: &[(String, String, [f32; 4])], name: &str) -> bool {
-        drawn.iter().any(|(_, shown, _)| shown == name)
-    }
-
-    fn press(name: &str, native: &mut VisualTestContext) {
-        let shown = drawn(native);
-        let button = shown
-            .iter()
-            .find(|(role, shown, _)| role == "Button" && shown == name);
-        let Some((_, _, [left, top, right, bottom])) = button else {
-            panic!("no {name} button in {shown:?}");
-        };
-        let middle = gpui_kit::point(
-            gpui_kit::px((left + right) / 2.),
-            gpui_kit::px((top + bottom) / 2.),
-        );
-        native.simulate_click(middle, gpui_kit::Modifiers::none());
-        frame(native);
-    }
 
     #[gpui_kit::test]
     fn the_sheet_shows_the_plan_and_once_confirmed_deletes_each_place_and_closes(

@@ -295,7 +295,7 @@ pub(in crate::shell) struct Fields {
     pub(in crate::shell) network_name: NativeInput,
     pub(in crate::shell) halo_other: NativeInput,
     pub(in crate::shell) model_name: NativeInput,
-    pub(in crate::shell) model_base: NativeInput,
+    pub(in crate::shell) model_search: NativeInput,
     pub(in crate::shell) model_key: NativeInput,
     pub(in crate::shell) model_pasted: NativeInput,
 }
@@ -316,7 +316,7 @@ pub(in crate::shell) struct LauncherLayer {
     layout: crate::backend::Layout,
     layout_stop: FocusHandle,
     others: std::collections::BTreeSet<String>,
-    _subscriptions: [Subscription; 3],
+    _subscriptions: [Subscription; 4],
 }
 
 impl LauncherLayer {
@@ -440,8 +440,8 @@ impl LauncherLayer {
             network_name: NativeInput::new("", false, founding_typed, unentered, window, cx),
             halo_other: NativeInput::new("host:port", false, founding_typed, unentered, window, cx),
             model_name: NativeInput::new("", false, founding_typed, unentered, window, cx),
-            model_base: NativeInput::new(
-                "http://127.0.0.1:11434",
+            model_search: NativeInput::new(
+                "Search providers",
                 false,
                 founding_typed,
                 unentered,
@@ -467,6 +467,9 @@ impl LauncherLayer {
             cx.observe(&prefs, |this, _, cx| this.draw_figure(cx)),
             cx.observe_in(&session, window, |this, _, window, cx| {
                 this.session_moved(window, cx)
+            }),
+            cx.observe_in(&founding, window, |this, founding, window, cx| {
+                this.founding_moved(&founding, window, cx)
             }),
         ];
         let mut this = Self {
@@ -576,6 +579,27 @@ impl LauncherLayer {
         if *endpoint != self.endpoint {
             self.endpoint = endpoint.clone();
             self.fields.endpoint.set(endpoint.clone(), window, cx);
+        }
+    }
+
+    fn founding_moved(
+        &self,
+        founding: &Entity<Founding>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let sheet_closed = founding.read(cx).get().adding.is_none();
+        if sheet_closed {
+            let fields = &self.fields;
+            let sheet = [
+                &fields.model_search,
+                &fields.model_name,
+                &fields.model_key,
+                &fields.model_pasted,
+            ];
+            for field in sheet {
+                field.wipe(window, cx);
+            }
         }
     }
 

@@ -3,24 +3,16 @@
 //! that Start makes.
 
 use super::super::super::entities::{
-    Api, Founding, FoundingState, ModelKind, ModelsNext, NodeAt, Progress,
+    Adding, Founding, FoundingState, ModelsNext, NodeAt, Progress, Provider, Way,
 };
 use super::super::super::ink::{self, *};
 use super::super::super::theme;
 use super::super::fields::{NativeInput, TextField};
 use super::{Footer, LauncherLayer, LauncherScreen, buttons, progress, row, running, step_rows};
-use ducktape_host::session::{OFFERED, model_name, newest};
+use crate::a11y::Control as _;
+use ducktape_host::session::{PROVIDERS, model_name, newest, provider_named, providers_matching};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-
-const APIS: [(Api, &str); 2] = [(Api::Anthropic, "Anthropic"), (Api::OpenAi, "OpenAI")];
-
-const SIGNS: [(ModelKind, &str); 4] = [
-    (ModelKind::ClaudePlan, "Sign in with Claude"),
-    (ModelKind::ChatGptPlan, "Sign in with ChatGPT"),
-    (ModelKind::ApiKey, "Add an API key"),
-    (ModelKind::Local, "Add a local server"),
-];
 
 const CHAT: &str = "chat";
 
@@ -434,8 +426,9 @@ impl LauncherLayer {
         rows.collect()
     }
 
-    fn signing(
+    fn way_form(
         &self,
+        way: Way,
         state: &FoundingState,
         window: &mut Window,
         cx: &App,
@@ -444,8 +437,10 @@ impl LauncherLayer {
         let fields = &self.fields;
         let busy = Press::busy(state.busy);
         let mut add = Vec::new();
-        let keyed = matches!(state.kind, ModelKind::ApiKey | ModelKind::Local);
-        if state.login.is_some() {
+        if let Way::Plan(_) = way {
+            if state.login.is_none() {
+                return add;
+            }
             let pasted = Typed {
                 key: "model-pasted",
                 label: "If the browser doesn't come back",
@@ -468,9 +463,6 @@ impl LauncherLayer {
             ));
             return add;
         }
-        if !keyed {
-            return add;
-        }
         let named = Typed {
             key: "model-name",
             label: "Name",
@@ -478,42 +470,6 @@ impl LauncherLayer {
             caption: None,
         };
         add.push(self.typed_field(&fields.model_name, named, window, cx, ink));
-        let apis = APIS.map(|(api, text)| {
-            let picked = match api == state.api {
-                true => Kind::Primary,
-                false => Kind::Secondary,
-            };
-            let pick = self.on_founding(move |founding, cx| founding.pick_api(api, cx));
-            ink::button(
-                SharedString::from(format!("api/{text}")),
-                text,
-                picked,
-                pick,
-                false,
-                ink,
-            )
-        });
-        add.push(
-            field(
-                "model-api-label",
-                "Speaks",
-                buttons(apis).into_any_element(),
-                None,
-                ink,
-            )
-            .into_any_element(),
-        );
-        if state.kind == ModelKind::Local {
-            let base = Typed {
-                key: "model-base",
-                label: "Server address",
-                mono: true,
-                caption: Some(
-                    "Where the server answers, with the path its API sits under (an OpenAI-style server's usually ends in /v1).",
-                ),
-            };
-            add.push(self.typed_field(&fields.model_base, base, window, cx, ink));
-        }
         let key = Typed {
             key: "model-key",
             label: "API key",
@@ -522,18 +478,192 @@ impl LauncherLayer {
         };
         add.push(self.typed_field(&fields.model_key, key, window, cx, ink));
         let added = self.with_typed(
-            [&fields.model_name, &fields.model_base, &fields.model_key],
-            |founding, [name, base, key], cx| founding.add_key(name, base, key, cx),
+            [&fields.model_name, &fields.model_key],
+            |founding, [name, key], cx| founding.add_key(name, key, cx),
         );
-        add.push(ink::button(
-            "model-add",
-            "Add account",
-            Kind::Primary,
-            added,
-            busy,
-            ink,
-        ));
+        let add_account = ink::button("model-add", "Add account", Kind::Primary, added, busy, ink);
+        add.push(
+            div()
+                .flex()
+                .justify_end()
+                .child(add_account)
+                .into_any_element(),
+        );
         add
+    }
+
+    fn adding_sheet(
+        &self,
+        adding: Adding,
+        state: &FoundingState,
+        window: &mut Window,
+        cx: &App,
+        ink: &Ink,
+    ) -> AnyElement {
+        let press = self.sheet_press(cx);
+        let cancel = ink::link_pressed(
+            "models-sheet-cancel",
+            "Cancel",
+            self.on_founding(Founding::cancel_adding),
+            true,
+            press,
+            ink,
+        );
+        let (title, body) = match adding {
+            Adding::Providers => (
+                sans(500, 18.)
+                    .child(words("models-sheet-title", "Add an account"))
+                    .into_any_element(),
+                self.provider_rows(window, cx, ink),
+            ),
+            Adding::Ways { provider, way } => (
+                ink::link_pressed(
+                    "models-sheet-back",
+                    format!("‹ {}", provider.name),
+                    self.on_founding(Founding::back_to_providers),
+                    false,
+                    press,
+                    ink,
+                ),
+                self.ways(provider, way, state, window, cx, ink),
+            ),
+        };
+        let card = div()
+            .id("models-sheet")
+            .control(Role::Dialog, "Add an account")
+            .occlude()
+            .w_full()
+            .max_w(px(560.))
+            .max_h_full()
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .p(px(24.))
+            .border_1()
+            .border_color(ink.line)
+            .bg(ink.bg)
+            .text_color(ink.ink)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(16.))
+                    .child(title)
+                    .child(cancel),
+            )
+            .children(body)
+            .children(self.founding_error(cx, ink));
+        div()
+            .id("models-sheet-backdrop")
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .occlude()
+            .bg(ink.bg.opacity(0.6))
+            .flex()
+            .items_center()
+            .justify_center()
+            .p(px(24.))
+            .child(crate::a11y::modal(card))
+            .into_any_element()
+    }
+
+    fn sheet_press(&self, cx: &App) -> Press {
+        Press::busy(self.founding.read(cx).changing())
+    }
+
+    fn provider_rows(&self, window: &mut Window, cx: &App, ink: &Ink) -> Vec<AnyElement> {
+        let press = self.sheet_press(cx);
+        let search = &self.fields.model_search;
+        let typed = search.state.read(cx).value().to_string();
+        let input = search.input(
+            "model-search",
+            TextField {
+                label: "Search providers".into(),
+                private: false,
+                error: None,
+                size: 15.,
+            },
+            cx,
+        );
+        let focused = search.focused(window, cx);
+        let boxed = field_box(input, focused, ink.field, 44., ink).into_any_element();
+        let row = |provider: &'static Provider| {
+            let pick = self.on_founding(move |founding, cx| founding.pick_provider(provider, cx));
+            let ways = provider.ways.iter().map(|way| way_short(*way));
+            let caption = std::iter::once(provider.company).chain(ways);
+            let shown = SheetRow {
+                id: SharedString::from(format!("provider/{}", provider.id)),
+                lead: Some(provider.name),
+                title: provider.name.into(),
+                caption: caption.collect::<Vec<_>>().join(" · "),
+                picked: false,
+                press,
+            };
+            sheet_row(shown, pick, ink)
+        };
+        let rows: Vec<AnyElement> = providers_matching(&typed).into_iter().map(row).collect();
+        let listed = match rows.is_empty() {
+            true => vec![
+                note(
+                    "models-sheet-none",
+                    format!("No provider is called \"{}\".", typed.trim()),
+                    ink.muted,
+                )
+                .into_any_element(),
+            ],
+            false => rows,
+        };
+        let list = div()
+            .id("models-sheet-list")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .children(listed);
+        vec![boxed, list.into_any_element()]
+    }
+
+    fn ways(
+        &self,
+        provider: &'static Provider,
+        picked: Option<Way>,
+        state: &FoundingState,
+        window: &mut Window,
+        cx: &App,
+        ink: &Ink,
+    ) -> Vec<AnyElement> {
+        let press = self.sheet_press(cx);
+        let company = note("models-sheet-company", provider.company, ink.muted);
+        let mut shown = vec![company.into_any_element()];
+        let choosing = provider.ways.len() > 1;
+        if choosing {
+            let asked = format!("How will this network reach {}?", provider.name);
+            let asked = sans(500, 15.).child(words("models-sheet-ask", asked));
+            shown.push(asked.into_any_element());
+            let rows = provider.ways.iter().map(|&way| {
+                let (title, caption) = way_words(provider, way);
+                let pick = self.on_founding(move |founding, cx| founding.pick_way(way, cx));
+                let shown = SheetRow {
+                    id: SharedString::from(format!("way/{}", way_short(way))),
+                    lead: None,
+                    title: title.into(),
+                    caption,
+                    picked: picked == Some(way),
+                    press,
+                };
+                sheet_row(shown, pick, ink)
+            });
+            shown.push(div().flex().flex_col().children(rows).into_any_element());
+        }
+        if let Some(way) = picked {
+            shown.extend(self.way_form(way, state, window, cx, ink));
+        }
+        shown
     }
 
     fn providers(
@@ -564,8 +694,8 @@ impl LauncherLayer {
         let leading = newest(&state.models);
         let this = cx.weak_entity();
         let group = |provider: &str| {
-            let label = OFFERED.iter().find(|(id, _)| *id == provider);
-            let label = label.map_or(provider.to_owned(), |(_, name)| (*name).to_owned());
+            let label = provider_named(provider);
+            let label = label.map_or(provider.to_owned(), |known| known.name.to_owned());
             let theirs =
                 (0..state.models.len()).filter(|nth| state.models[*nth].provider == provider);
             let (first, rest): (Vec<usize>, Vec<usize>) =
@@ -626,19 +756,6 @@ impl LauncherLayer {
                 .into_any_element()
         };
         providers.into_iter().map(group).collect()
-    }
-
-    fn signs(&self, state: &FoundingState, offered: usize, locked: bool, ink: &Ink) -> AnyElement {
-        let press = match locked {
-            true => Press::Off,
-            false => Press::busy(state.busy),
-        };
-        let signs = SIGNS.iter().take(offered).map(|&(kind, text)| {
-            let id = SharedString::from(format!("sign/{text}"));
-            let sign = self.on_founding(move |founding, cx| founding.sign_in(kind, cx));
-            ink::button(id, text, Kind::Secondary, sign, press, ink)
-        });
-        buttons(signs).into_any_element()
     }
 
     pub(super) fn place(&self, window: &mut Window, cx: &App) -> AnyElement {
@@ -793,8 +910,8 @@ impl LauncherLayer {
             .and_then(|nth| state.models.get(nth).map(|model| (nth, model)));
         let their_model = match picked {
             Some((nth, model)) => {
-                let provider = OFFERED.iter().find(|(id, _)| *id == model.provider);
-                let provider = provider.map_or(model.provider.as_str(), |(_, name)| *name);
+                let provider = provider_named(&model.provider);
+                let provider = provider.map_or(model.provider.as_str(), |known| known.name);
                 format!("{} · {provider}", model_name(&state.models, nth))
             }
             None => "None picked yet: go back to Models.".to_owned(),
@@ -903,19 +1020,28 @@ impl LauncherLayer {
             std::iter::once(progress(&state.network, &state.steps, &ink))
                 .chain(step_rows(&state.steps, &ink))
         });
-        let mut add = vec![
-            tag("models-add", "Add an account", &ink).into_any_element(),
-            self.signs(state, SIGNS.len(), !ready, &ink),
-        ];
-        add.extend(self.signing(state, window, cx, &ink));
-        add.push(
-            note(
-                "models-sealed",
-                "Your browser opens the provider's sign-in and comes back here by itself. The token goes to your node sealed to its key; this device never keeps it.",
+        let opens = match ready {
+            true => Press::busy(state.busy),
+            false => Press::Off,
+        };
+        let add = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(16.))
+            .child(ink::button(
+                "models-add",
+                "+ Add an account",
+                Kind::Secondary,
+                self.on_founding(Founding::add_account),
+                opens,
+                &ink,
+            ))
+            .child(note(
+                "models-offered",
+                offered_caption(&PROVIDERS),
                 ink.muted,
-            )
-            .into_any_element(),
-        );
+            ));
         let unpicked = !ready || state.model.is_none();
         let next = match (state.busy, unpicked) {
             (true, _) => Press::Busy,
@@ -939,10 +1065,14 @@ impl LauncherLayer {
                 &ink,
             ),
         };
+        let sheet_closed = state.adding.is_none();
+        let error = sheet_closed
+            .then(|| self.founding_error(cx, &ink))
+            .flatten();
         let body = (setting_up.into_iter().flatten())
             .chain(self.providers(state, to_team, cx, &ink))
-            .chain(add)
-            .chain(self.founding_error(cx, &ink))
+            .chain(std::iter::once(add.into_any_element()))
+            .chain(error)
             .collect();
         let nudge = match (to_team, ready) {
             (false, _) => None,
@@ -962,7 +1092,7 @@ impl LauncherLayer {
                 "Each subscription this network signs in with, and the models it brings.",
             ),
         };
-        self.frame(
+        let screen = self.frame(
             LauncherScreen {
                 id: "models",
                 caption: "The models this network reaches, and the sign-ins it reaches them with."
@@ -980,8 +1110,134 @@ impl LauncherLayer {
             },
             window,
             cx,
-        )
+        );
+        let Some(adding) = state.adding else {
+            return screen;
+        };
+        let sheet = self.adding_sheet(adding, state, window, cx, &ink);
+        div()
+            .id("models-adding")
+            .relative()
+            .size_full()
+            .child(screen)
+            .child(sheet)
+            .into_any_element()
     }
+}
+
+fn way_short(way: Way) -> &'static str {
+    match way {
+        Way::Plan(_) => "Plan sign-in",
+        Way::Key(_) => "API key",
+    }
+}
+
+fn way_words(provider: &Provider, way: Way) -> (String, String) {
+    match way {
+        Way::Plan(_) => (
+            format!("Sign in with a {} plan", provider.name),
+            format!("Opens {}'s sign-in in your browser.", provider.name),
+        ),
+        Way::Key(_) => (
+            "API key".to_owned(),
+            format!("A key you make in your {} account.", provider.company),
+        ),
+    }
+}
+
+fn offered_caption(providers: &[Provider]) -> String {
+    let mut ways: Vec<&str> = Vec::new();
+    for way in providers.iter().flat_map(|provider| provider.ways) {
+        let named = match way {
+            Way::Plan(_) => "a plan sign-in",
+            Way::Key(_) => "an API key",
+        };
+        if !ways.contains(&named) {
+            ways.push(named);
+        }
+    }
+    let counted = match providers.len() {
+        1 => "1 provider".to_owned(),
+        count => format!("{count} providers"),
+    };
+    let either = match ways.split_last() {
+        Some((last, [])) => (*last).to_owned(),
+        Some((last, rest)) => format!("{} or {last}", rest.join(", ")),
+        None => String::new(),
+    };
+    format!("{counted}: {either}")
+}
+
+/// One row of the add-account sheet: a provider or one of its ways.
+struct SheetRow {
+    id: SharedString,
+    lead: Option<&'static str>,
+    title: SharedString,
+    caption: String,
+    picked: bool,
+    press: Press,
+}
+
+fn sheet_row(shown: SheetRow, pick: impl Fn(&mut App) + 'static, ink: &Ink) -> AnyElement {
+    let SheetRow {
+        id,
+        lead,
+        title,
+        caption,
+        picked,
+        press,
+    } = shown;
+    let disabled = press != Press::Ready;
+    let initial = lead.and_then(|name| name.chars().next()).map(|letter| {
+        div()
+            .size(px(32.))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(ink.surface)
+            .child(sans(500, 14.).child(letter.to_string()))
+    });
+    let hover = ink.surface;
+    let row = div()
+        .id(id)
+        .control(Role::Button, title.clone())
+        .flex()
+        .items_center()
+        .gap(px(14.))
+        .px(px(14.))
+        .py(px(10.))
+        .when(picked, |row| row.bg(ink.surface))
+        .when(disabled, |row| row.opacity(0.3))
+        .when(!disabled, move |row| {
+            row.cursor_pointer()
+                .hover(move |style| style.bg(hover))
+                .on_click(move |_, _, cx| pick(cx))
+        })
+        .children(initial)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(sans(500, 15.).truncate().child(title))
+                .child(
+                    sans(400, 13.)
+                        .truncate()
+                        .text_color(ink.muted)
+                        .child(caption),
+                ),
+        )
+        .child(sans(400, 15.).text_color(ink.muted).child("›"));
+    crate::a11y::Patch {
+        busy: matches!(press, Press::Busy),
+        disabled,
+        ..Default::default()
+    }
+    .on(crate::a11y::keyboard(row, ink.ring(false)))
+    .into_any_element()
 }
 
 fn choice(
@@ -1020,5 +1276,60 @@ mod tests {
         let link = super::room_link("halving#9a3b4797", "founders").expect("a link");
         let parsed = ducklink::Link::parse(&link).expect("it parses");
         assert_eq!(parsed.tail.join("/"), "founders");
+    }
+
+    #[test]
+    fn the_add_buttons_caption_counts_the_providers_and_names_each_way_once() {
+        use super::{PROVIDERS, Provider, Way, offered_caption};
+        let plans = Provider {
+            id: "plans",
+            name: "Plans",
+            company: "Plans",
+            ways: &[Way::Plan(view_wire::methods::ModelPlan::Claude)],
+        };
+        let one = offered_caption(std::slice::from_ref(&plans));
+        assert_eq!(one, "1 provider: a plan sign-in");
+        let both = offered_caption(&PROVIDERS[..1]);
+        assert_eq!(both, "1 provider: a plan sign-in or an API key");
+        let every = format!(
+            "{} providers: a plan sign-in or an API key",
+            PROVIDERS.len()
+        );
+        assert_eq!(offered_caption(&PROVIDERS), every);
+    }
+
+    #[gpui_kit::test]
+    fn one_button_opens_the_providers_and_a_provider_shows_its_ways_then_the_keys_form(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::shell::entities::Screen;
+        use crate::shell::layers::tests::{Seed, drawn, named, open_console, press};
+        let seed = Seed {
+            screen: Screen::Models,
+            ..Seed::boot()
+        };
+        let (app, _, _, mut native) = open_console(seed, cx);
+        let models = drawn(&mut native);
+        assert!(named(&models, "+ Add an account"), "{models:?}");
+        press("+ Add an account", &mut native);
+        let providers = drawn(&mut native);
+        for provider in &super::PROVIDERS {
+            assert!(named(&providers, provider.name), "{providers:?}");
+        }
+        press("Claude", &mut native);
+        let ways = drawn(&mut native);
+        assert!(named(&ways, "Sign in with a Claude plan"), "{ways:?}");
+        assert!(named(&ways, "API key"), "{ways:?}");
+        assert!(!named(&ways, "Add account"), "a form opened before its way");
+        press("API key", &mut native);
+        let form = drawn(&mut native);
+        assert!(named(&form, "Add account"), "{form:?}");
+        press("‹ Claude", &mut native);
+        let back = drawn(&mut native);
+        assert!(named(&back, "ChatGPT"), "{back:?}");
+        press("Cancel", &mut native);
+        let closed =
+            (app.net.founding).read_with(&native, |founding, _| founding.get().adding.is_none());
+        assert!(closed, "Cancel left the sheet open");
     }
 }
