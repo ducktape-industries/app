@@ -1,4 +1,5 @@
 use super::*;
+use crate::runtime::kernel::Answer;
 
 fn scratch() -> PathBuf {
     std::env::temp_dir().join(format!("ducktape-store-{}", rand::random::<u64>()))
@@ -8,16 +9,20 @@ fn set(key: &str, value: Option<&[u8]>) -> Request {
     Request::Set(key.to_owned(), value.map(<[u8]>::to_vec))
 }
 
+fn answered(path: &Path, request: &Request) -> Answer {
+    run(path, request).map(|(answer, _)| answer)
+}
+
 fn put(path: &Path, key: &str, value: Option<&[u8]>) -> Answer {
-    run(path, &set(key, value))
+    answered(path, &set(key, value))
 }
 
 fn read(path: &Path, key: &str) -> Option<Vec<u8>> {
-    methods::decode(&run(path, &Request::Get(key.to_owned())).unwrap()).unwrap()
+    methods::decode(&answered(path, &Request::Get(key.to_owned())).unwrap()).unwrap()
 }
 
 fn listed(path: &Path, prefix: &str) -> Vec<String> {
-    methods::decode(&run(path, &Request::List(prefix.to_owned())).unwrap()).unwrap()
+    methods::decode(&answered(path, &Request::List(prefix.to_owned())).unwrap()).unwrap()
 }
 
 /// The code `operation` with `payload` is refused with.
@@ -105,9 +110,9 @@ fn asks_read_as_their_requests() {
     assert_eq!(refused("changes", &key), malformed);
 }
 
-/// A request applied to the map: a `set` keeps or drops its key and is
-/// the one that hands a map back to write; a `get` and a `list` answer
-/// from it and write nothing.
+/// A request applied to the map: a `set` that keeps or drops a value is
+/// the one that hands a map back to write; a `set` of what the key already
+/// holds, a `get` and a `list` answer from it and write nothing.
 #[test]
 fn a_request_is_applied_to_the_map_alone() {
     let kept = Kept::from([("a".to_owned(), b"1".to_vec())]);
@@ -119,6 +124,8 @@ fn a_request_is_applied_to_the_map_alone() {
     ]);
     assert_eq!(changed, Some(both));
     assert_eq!(applied(kept.clone(), &set("a", None)).1, Some(Kept::new()));
+    assert_eq!(applied(kept.clone(), &set("a", Some(b"1"))).1, None);
+    assert_eq!(applied(kept.clone(), &set("z", None)).1, None);
     let (answer, changed) = applied(kept.clone(), &Request::Get("a".into()));
     assert_eq!(
         (answer, changed),
@@ -402,6 +409,26 @@ fn a_set_is_told_to_the_programs_other_instances() {
             .all(|event| !matches!(event, wire::Event::Response { id: 1, .. })),
         "the writer heard its own set: {own:?}"
     );
+    let _ = std::fs::remove_dir_all(config);
+}
+
+/// A set of the value a key already holds is told to no one: the other
+/// instance next hears the set that changed the file.
+#[test]
+fn a_set_of_the_value_kept_is_told_to_no_one() {
+    let config = scratch();
+    let file = device(&config, "dev#01", "chat");
+    let mut pane = crate::runtime::kernel::tests::view();
+    let mut notifier = crate::runtime::kernel::tests::view();
+    listen(&mut pane, 1, file.clone());
+    listen(&mut notifier, 1, file.clone());
+    ask(&mut pane, 2, file.clone(), set("reads", Some(b"3")));
+    let heard = replies(&mut notifier, |heard| !heard_keys(heard, 1).is_empty());
+    assert_eq!(heard_keys(&heard, 1), ["reads"]);
+    ask(&mut pane, 3, file.clone(), set("reads", Some(b"3")));
+    ask(&mut pane, 4, file.clone(), set("order", Some(b"1")));
+    let heard = replies(&mut notifier, |heard| !heard_keys(heard, 1).is_empty());
+    assert_eq!(heard_keys(&heard, 1), ["order"]);
     let _ = std::fs::remove_dir_all(config);
 }
 

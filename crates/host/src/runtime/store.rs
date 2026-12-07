@@ -23,9 +23,10 @@
 //!
 //! The file is the program's, shared by every instance of it on the device
 //! running with the same key (its panes, its notifier): `store.changes`
-//! tells each the keys another one set, once the value is in the file, so
-//! a `get` it asks then reads it. An instance never hears its own, and it
-//! hears the file of the key it runs with now ([`follow`]).
+//! tells each the keys another one changed, once the value is in the file,
+//! so a `get` it asks then reads it. A set of the value a key already holds
+//! writes nothing and is told to no one. An instance never hears its own,
+//! and it hears the file of the key it runs with now ([`follow`]).
 //!
 //! Each step runs under an OS lock on a file beside the program's, so
 //! another process's steps (a phone's notification extension) interleave
@@ -38,7 +39,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 use super::View;
-use super::kernel::{Answer, in_order, spawn_host_subscription, spawn_reply};
+use super::kernel::{in_order, spawn_host_subscription, spawn_reply};
 use super::wire::{self, methods, methods::Capability};
 
 type Kept = BTreeMap<String, Vec<u8>>;
@@ -128,11 +129,12 @@ fn applied(mut kept: Kept, request: &Request) -> (Vec<u8>, Option<Kept>) {
     match request {
         Request::Get(asked) => (methods::encode(&kept.remove(asked)), None),
         Request::Set(asked, value) => {
-            match value {
+            let was = match value {
                 Some(value) => kept.insert(asked.clone(), value.clone()),
                 None => kept.remove(asked),
             };
-            (methods::encode(&()), Some(kept))
+            let changed = was.as_ref() != value.as_ref();
+            (methods::encode(&()), changed.then_some(kept))
         }
         Request::List(prefix) => {
             let keys: Vec<String> = kept
@@ -144,19 +146,20 @@ fn applied(mut kept: Kept, request: &Request) -> (Vec<u8>, Option<Kept>) {
     }
 }
 
-fn step(file: &File, request: &Request) -> Answer {
+fn step(file: &File, request: &Request) -> Result<(Vec<u8>, bool), wire::Error> {
     let _held = hold(&beside(&file.path, "lock"))?;
     moved(file)?;
     adopt(file)?;
     run(&file.path, request)
 }
 
-fn run(path: &Path, request: &Request) -> Answer {
+fn run(path: &Path, request: &Request) -> Result<(Vec<u8>, bool), wire::Error> {
     let (answer, changed) = applied(load(path)?, request);
+    let wrote = changed.is_some();
     if let Some(kept) = changed {
         write(path, &methods::encode(&kept))?;
     }
-    Ok(answer)
+    Ok((answer, wrote))
 }
 
 fn beside(path: &Path, suffix: &str) -> PathBuf {
@@ -356,10 +359,10 @@ fn ask(view: &mut View, id: u64, file: File, request: Request) {
     in_order(&name, move || {
         let _timed = crate::perf::time(crate::perf::Key::Shell, request.stage());
         let answered = step(&file, &request);
-        if let (Ok(_), Request::Set(key, _)) = (&answered, request) {
+        if let (Ok((_, true)), Request::Set(key, _)) = (&answered, request) {
             told(&file, key, writer);
         }
-        let _ = tell.send(answered);
+        let _ = tell.send(answered.map(|(answer, _)| answer));
     });
 }
 
