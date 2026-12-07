@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 type Watch<T> = tokio::sync::watch::Sender<T>;
 type Windows = (Option<u32>, Vec<methods::SlotWindow>);
-type Hearers = HashMap<String, Vec<tokio::sync::mpsc::UnboundedSender<methods::SlotOpened>>>;
+type Hearers = HashMap<String, Vec<tokio::sync::mpsc::UnboundedSender<methods::SlotShowing>>>;
 
 pub const ROLE: &str = "sidebar";
 
@@ -83,13 +83,23 @@ pub fn publish_notices(chain: &str, notices: methods::SlotNotices) {
     });
 }
 
-pub fn opened(chain: &str, opened: methods::SlotOpened) {
+pub fn opened(chain: &str, showing: methods::SlotShowing) {
     if let Some(hearers) = slot().opened.get_mut(chain) {
-        hearers.retain(|hearer| hearer.send(opened.clone()).is_ok());
+        hearers.retain(|hearer| hearer.send(showing.clone()).is_ok());
     }
 }
 
-pub type Heard = tokio::sync::mpsc::UnboundedReceiver<methods::SlotOpened>;
+pub type Heard = tokio::sync::mpsc::UnboundedReceiver<methods::SlotShowing>;
+
+pub fn opened_of(showing: methods::SlotShowing) -> methods::SlotOpened {
+    methods::SlotOpened {
+        window: showing.window,
+        program: showing.program,
+        item: showing.item,
+        title: showing.title,
+        retitled: showing.retitled,
+    }
+}
 
 pub fn hear_opened(chain: &str) -> Heard {
     let (hearer, heard) = tokio::sync::mpsc::unbounded_channel();
@@ -175,10 +185,18 @@ pub(super) fn follow_windows(view: &mut View, id: u64) {
 }
 
 pub(super) fn follow_opened(view: &mut View, id: u64) {
+    follow_showings(view, id, |showing| methods::encode(&opened_of(showing)));
+}
+
+pub(super) fn follow_showing(view: &mut View, id: u64) {
+    follow_showings(view, id, |showing| methods::encode(&showing));
+}
+
+fn follow_showings(view: &mut View, id: u64, encode: fn(methods::SlotShowing) -> Vec<u8>) {
     let mut heard = hear_opened(&view.connection.chain);
     spawn_host_subscription(view, id, move |mut items| async move {
-        while let Some(opened) = heard.recv().await {
-            if !items.send(Ok(methods::encode(&opened))).await {
+        while let Some(showing) = heard.recv().await {
+            if !items.send(Ok(encode(showing))).await {
                 return;
             }
         }
@@ -255,7 +273,7 @@ mod tests {
                 .count()
         };
         assert_eq!(slot_kinds(false), 0);
-        assert_eq!(slot_kinds(true), 12);
+        assert_eq!(slot_kinds(true), 13);
     }
 
     #[test]

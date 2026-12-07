@@ -626,6 +626,7 @@ pub(super) fn answer(
         (Capability::Slot, "titled") => lists::follow_listed::<lists::Titled>(view, id),
         (Capability::Slot, "titles") => lists::list::<lists::Titled>(view, id, payload),
         (Capability::Slot, "opened") => slot::follow_opened(view, id),
+        (Capability::Slot, "showing") => slot::follow_showing(view, id),
         (Capability::Slot, "close") => slot::close(view, id, payload),
         (Capability::Notify, "lists") => lists::follow_asks::<lists::Flat>(view, id, payload),
         (Capability::Notify, "list") => lists::answered::<lists::Flat>(view, id, payload),

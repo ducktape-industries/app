@@ -2754,7 +2754,7 @@ fn a_title_sent_before_its_showing_in_one_turn_names_the_new_item_not_the_old(
         cx.run_until_parked();
         std::iter::from_fn(|| heard.try_recv().ok())
             .filter(|opened| u64::from(opened.window) == key.0)
-            .map(|opened| (opened.item, opened.title, opened.retitled))
+            .map(|opened| (opened.item, opened.title, opened.retitled, opened.before))
             .collect::<Vec<_>>()
     };
     let place = |title: &str, route: &str| {
@@ -2763,16 +2763,23 @@ fn a_title_sent_before_its_showing_in_one_turn_names_the_new_item_not_the_old(
             SeatsEvent::Showing(instance, route.into()),
         ]
     };
-    let told = |item: &str, title: &str, retitled| (item.to_owned(), title.to_owned(), retitled);
-    assert_eq!(turn(place("#a", "a"), cx), [told("a", "#a", false)]);
+    let told = |item: &str, title: &str, retitled, before: &str| {
+        (
+            item.to_owned(),
+            title.to_owned(),
+            retitled,
+            before.to_owned(),
+        )
+    };
+    assert_eq!(turn(place("#a", "a"), cx), [told("a", "#a", false, "")]);
     assert_eq!(
         turn(place("#b", "b"), cx),
-        [told("b", "#b", false)],
-        "the title names b, never a's row"
+        [told("b", "#b", false, "a")],
+        "the title names b, never a's row, and the pane showed a before"
     );
     assert_eq!(
         turn(vec![SeatsEvent::Title(instance, "#b2".into())], cx),
-        [told("b", "#b2", true)]
+        [told("b", "#b2", true, "")]
     );
 }
 

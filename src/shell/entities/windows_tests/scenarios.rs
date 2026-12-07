@@ -11,6 +11,10 @@ use view_wire::scenario::{self, Feed, Kind, Line, Scenario, Seat};
 
 const SLOT: &str = "scenario-sidebar";
 const SLOT_BODY: (f32, f32) = (240., 764.);
+const OPENINGS: [&str; 2] = [
+    methods::WatchSlotOpened::KIND,
+    methods::WatchSlotShowing::KIND,
+];
 
 struct Host<'a> {
     scenario: &'a Scenario,
@@ -266,7 +270,7 @@ impl Host<'_> {
                 "{}: this host reads the slot's feeds",
                 self.scenario.name
             );
-            if kind.kind == methods::WatchSlotOpened::KIND {
+            if OPENINGS.contains(&kind.kind) {
                 self.opened = Some(slot::hear_opened(&self.chain));
             }
             return;
@@ -285,9 +289,8 @@ impl Host<'_> {
         let name = &self.scenario.name;
         let told = match kind.feed {
             Feed::Each => {
-                assert_eq!(
-                    kind.kind,
-                    methods::WatchSlotOpened::KIND,
+                assert!(
+                    OPENINGS.contains(&kind.kind),
                     "{name}: no feed of `{}` here",
                     kind.kind
                 );
@@ -301,7 +304,10 @@ impl Host<'_> {
                     .unwrap_or_else(|| {
                         panic!("{name}: the slot heard no opening where the scenario says {item}")
                     });
-                methods::encode(&opened)
+                match kind.kind == methods::WatchSlotShowing::KIND {
+                    true => methods::encode(&opened),
+                    false => methods::encode(&slot::opened_of(opened)),
+                }
             }
             Feed::State => {
                 assert_eq!(

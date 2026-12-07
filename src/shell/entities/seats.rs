@@ -349,14 +349,19 @@ fn tell_opened(windows: &Entity<Windows>, instance: u64, before: Named, cx: &App
         (item.as_deref(), title.as_deref()),
     );
     if let (Some(retitled), Some(item)) = (told, item) {
-        let opened = view_wire::methods::SlotOpened {
+        let before = match retitled {
+            true => String::new(),
+            false => was_item.unwrap_or_default(),
+        };
+        let showing = view_wire::methods::SlotShowing {
             window,
             program: program.to_owned(),
             item,
             title: title.unwrap_or_default(),
             retitled,
+            before,
         };
-        slot::opened(&chain, opened);
+        slot::opened(&chain, showing);
     }
 }
 
