@@ -1461,28 +1461,16 @@ impl Windows {
     /// The console brought forward, or opened if there is none (the tray's
     /// Open; a node answering).
     /// Settings in a window of its own, raised, in every layout: on `page`,
-    /// or where it was last left. The launcher's screens draw it over the
-    /// console, so it opens before any network is joined.
+    /// or where it was last left.
     pub(crate) fn open_settings(&mut self, page: Option<SettingsPage>, cx: &mut Context<Self>) {
-        let windowed = !self.launcher;
-        if !windowed {
-            self.raise_console(cx);
+        let overlays = self.settings.clone();
+        let home = self.home.clone();
+        match page {
+            Some(page) => Overlays::open_page(&overlays, page, &home, cx),
+            None => overlays.update(cx, |overlays, cx| overlays.open_settings(cx)),
         }
-        let overlays = match windowed {
-            true => Some(self.settings.clone()),
-            false => self.console_own().map(|own| own.overlays.clone()),
-        };
-        if let Some(overlays) = overlays {
-            let home = self.home.clone();
-            match page {
-                Some(page) => Overlays::open_page(&overlays, page, &home, cx),
-                None => overlays.update(cx, |overlays, cx| overlays.open_settings(cx)),
-            }
-        }
-        if windowed {
-            let net = self.net_showing(layout::SETTINGS, cx);
-            self.own_window_seat(&net, layout::SETTINGS, None, false, None, cx);
-        }
+        let net = self.net_showing(layout::SETTINGS, cx);
+        self.own_window_seat(&net, layout::SETTINGS, None, false, None, cx);
     }
 
     pub(crate) fn settings_entities(&self, key: WindowKey) -> Option<WindowEntities> {

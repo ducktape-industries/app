@@ -402,6 +402,7 @@ fn verbs(
 #[cfg(test)]
 mod tests {
     use super::sized;
+    use crate::shell::WindowKind;
     use crate::shell::entities::{Phase, SettingsPage};
     use crate::shell::layers::tests::{Seed, frame, natives, open_console};
     use ducktape_teardown::{Chain, What};
@@ -455,10 +456,21 @@ mod tests {
     ) {
         let keys = What::Keys(PathBuf::from("/remotes/home-net"));
         let computer = ducktape_host::contract::testing::computer_for_test(vec![keys.clone()]);
-        let (app, _, _, mut native) = open_console(Seed::boot(), cx);
-        app.windows.update(&mut native, |windows, cx| {
+        let (app, _, _, mut console) = open_console(Seed::boot(), cx);
+        app.windows.update(&mut console, |windows, cx| {
             windows.open_settings(Some(SettingsPage::Networks), cx)
         });
+        console.run_until_parked();
+        let settings = WindowKind::View {
+            program: crate::ui::layout::SETTINGS,
+        };
+        let handle = app.windows.read_with(&console, |windows, _| {
+            let (key, _) = (windows.by_window().iter())
+                .find(|(_, own)| own.kind == settings)
+                .expect("Settings opens in a window of its own");
+            windows.handles()[key]
+        });
+        let mut native = VisualTestContext::from_window(handle, &console);
         let chain = Chain {
             name: "home-net".to_owned(),
             founded: 1,
