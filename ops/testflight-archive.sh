@@ -5,6 +5,8 @@ set -euo pipefail
 out=${1:?the folder the check keeps}
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 cd "$repo"
+# xcodegen names the user from USER, which a compute run does not set.
+export USER="${USER:-$(id -un)}"
 build=$(git show -s --format=%ct HEAD)
 if (( build > $(date +%s) + 600 )); then
   echo "testflight: $(git rev-parse HEAD) is dated $build, in the future: not built" >&2

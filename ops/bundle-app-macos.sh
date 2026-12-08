@@ -55,7 +55,7 @@ mkdir -p "$repo/target/app-bundle"
 stage=$(mktemp -d "$repo/target/app-bundle/stage.XXXXXX")
 app="$stage/Ducktape.app"
 contents="$app/Contents"
-mkdir -p "$contents/MacOS" "$contents/Resources" "$stage/Ducktape.iconset"
+mkdir -p "$contents/MacOS" "$contents/Resources"
 install -m 0755 "$release_bin/ducktape-app" "$contents/MacOS/ducktape-app"
 install -m 0644 "$repo/packaging/Info.plist" "$contents/Info.plist"
 # a notice's sound: the notification centre finds it by name in Resources
@@ -85,8 +85,8 @@ for variant in "" " (GPU)" " (Renderer)" " (Plugin)" " (Alerts)"; do
     -c "Add :LSUIElement bool true" \
     "$plist"
 done
-swift "$repo/ops/macos-icon.swift" "$repo/assets/icon.svg" "$stage/Ducktape.iconset"
-iconutil -c icns "$stage/Ducktape.iconset" -o "$contents/Resources/Ducktape.icns"
+swift -module-cache-path "$stage/swift-module-cache" "$repo/ops/macos-icon.swift" \
+  "$repo/assets/icon.svg" "$contents/Resources/Ducktape.icns"
 sign_locally() {
   dmg="$repo/target/app-bundle/Ducktape-$version-$(uname -m).dmg"
   "$repo/ops/sign-app-macos.sh" "$app" "$dmg"

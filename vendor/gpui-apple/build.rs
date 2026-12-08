@@ -150,6 +150,7 @@ mod apple_build {
         let air_output_path = PathBuf::from(env::var("OUT_DIR").unwrap()).join("shaders.air");
         let metallib_output_path =
             PathBuf::from(env::var("OUT_DIR").unwrap()).join("shaders.metallib");
+        let module_cache_path = PathBuf::from(env::var("OUT_DIR").unwrap()).join("module-cache");
         println!("cargo:rerun-if-changed={}", shader_path);
 
         // The metal compiler records the resolved absolute path of its input
@@ -169,6 +170,10 @@ mod apple_build {
                 "-MO",
                 "-c",
             ])
+            .arg(format!(
+                "-fmodules-cache-path={}",
+                module_cache_path.display()
+            ))
             .arg(&staged_shader_path)
             .args(["-include", header_path.to_str().unwrap(), "-o"])
             .arg(&air_output_path)
