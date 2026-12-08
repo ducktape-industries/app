@@ -11,13 +11,12 @@ use crate::shell::WindowKind;
 use crate::shell::layers::view_body;
 use crate::ui::layout::Layout;
 use ducktape_host::session::{Place, SeatsEvent};
-use gpui_kit::{App, Context, Entity, Subscription, WeakEntity, px, size};
-use std::collections::BTreeMap;
+use gpui_kit::{App, Context, Entity, EntityId, Subscription, WeakEntity, px, size};
+use std::collections::{BTreeMap, HashMap};
 
 pub(crate) struct DeskSeats {
     windows: WeakEntity<Windows>,
-    desks: BTreeMap<WindowKey, Subscription>,
-    sidebars: BTreeMap<WindowKey, Subscription>,
+    followed: HashMap<EntityId, Subscription>,
     slotted: BTreeMap<(&'static str, u64), (String, u32)>,
     asked: BTreeMap<u64, u64>,
     turning: BTreeMap<u64, Named>,
@@ -30,8 +29,7 @@ impl DeskSeats {
     pub(crate) fn new(windows: &Entity<Windows>, cx: &mut Context<Self>) -> Self {
         let mut this = Self {
             windows: windows.downgrade(),
-            desks: BTreeMap::new(),
-            sidebars: BTreeMap::new(),
+            followed: HashMap::new(),
             slotted: BTreeMap::new(),
             asked: BTreeMap::new(),
             turning: BTreeMap::new(),
@@ -46,24 +44,18 @@ impl DeskSeats {
     }
 
     fn windows_moved(&mut self, windows: &Entity<Windows>, cx: &mut Context<Self>) {
-        let desks: Vec<_> = windows
+        let owned: Vec<_> = windows
             .read(cx)
             .by_window()
-            .iter()
-            .map(|(key, own)| (*key, own.desk.clone(), own.sidebar.clone()))
+            .values()
+            .map(|own| (own.desk.clone(), own.sidebar.clone()))
             .collect();
-        self.desks
-            .retain(|key, _| desks.iter().any(|(there, ..)| there == key));
-        self.sidebars
-            .retain(|key, _| desks.iter().any(|(there, ..)| there == key));
-        for (key, desk, sidebar) in desks {
-            self.desks
-                .entry(key)
-                .or_insert_with(|| cx.observe(&desk, |this, _, cx| this.reconcile(cx)));
-            self.sidebars
-                .entry(key)
-                .or_insert_with(|| cx.observe(&sidebar, |this, _, cx| this.reconcile(cx)));
+        let mut followed = HashMap::new();
+        for (desk, sidebar) in owned {
+            self.follow(&desk, &mut followed, cx);
+            self.follow(&sidebar, &mut followed, cx);
         }
+        self.followed = followed;
         let seats: Vec<Entity<Seats>> = windows
             .read(cx)
             .nets()
@@ -101,6 +93,20 @@ impl DeskSeats {
             self.settings.push((overlays, hosted, hearing));
         }
         self.reconcile(cx);
+    }
+
+    fn follow<T: 'static>(
+        &mut self,
+        entity: &Entity<T>,
+        followed: &mut HashMap<EntityId, Subscription>,
+        cx: &mut Context<Self>,
+    ) {
+        let id = entity.entity_id();
+        let following = self
+            .followed
+            .remove(&id)
+            .unwrap_or_else(|| cx.observe(entity, |this, _, cx| this.reconcile(cx)));
+        followed.insert(id, following);
     }
 
     fn reconcile(&mut self, cx: &mut Context<Self>) {

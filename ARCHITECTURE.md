@@ -666,8 +666,10 @@ draws nothing.
   `not_now`, `refresh`. **Rail** (`rail.rs`): the bar's rows off the
   roster's changes channel, and each view's badge (`set_badge`).
 - **Seats** (`crates/host/src/session/seats.rs`, with the desktop's
-  `DeskSeats` in `shell/entities/seats.rs`). Observes `Windows` and every
-  window's `Desk` (`reconcile`): a new view pane gets a `Seat`, placed in
+  `DeskSeats` in `shell/entities/seats.rs`). Observes `Windows` and each
+  window's current `Desk` and `SidebarSlot` by entity, refollowed whenever
+  `Windows` moves, since a console switching networks gets new ones
+  (`reconcile`): a new view pane gets a `Seat`, placed in
   its window; a gone pane's seat is told `hide`, its last intents routed,
   and dropped. A pane keeps its seat when it pops out to its own OS window
   (`WindowKind::View`) and back. It observes the session, the account and

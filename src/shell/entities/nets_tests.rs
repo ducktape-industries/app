@@ -1,9 +1,9 @@
 //! Two networks at once, each on its own Net: the console switching to B leaves a pop-out on A
-//! with A's network, and a notice of A's opens A's own console beside B's, whose window stays on B
-//! (D2).
+//! with A's network, a notice of A's opens A's own console beside B's, whose window stays on B
+//! (D2), and the console seats each network's sidebar on that network, there and back.
 use super::tests::{desk_of, entities, source, status};
 use super::{Entities, Net, Screen, Windows};
-use crate::runtime::WindowKey;
+use crate::runtime::{WindowKey, slot};
 use crate::shell::WindowKind;
 use gpui_kit::{Bounds, TestAppContext, VisualTestContext, point, px, size};
 
@@ -101,6 +101,39 @@ fn two(program: &'static str, cx: &mut TestAppContext) -> Two {
     }
 }
 
+fn bind_the_sidebar(net: &Net, program: &'static str, cx: &mut TestAppContext) {
+    net.chain.update(cx, |chain, cx| {
+        let mut next = chain.clone();
+        let mut node = next.node.clone().unwrap_or_else(|| status(1));
+        node.roles = abi::Roles::from_iter([(slot::ROLE, program)]);
+        next.node = Some(node);
+        chain.set(next, cx);
+    });
+}
+
+fn assert_the_sidebar_is_seated_on(
+    net: &Net,
+    app: &Entities,
+    console: WindowKey,
+    cx: &TestAppContext,
+) {
+    let hosted = app.windows.read_with(cx, |windows, cx| {
+        windows
+            .own(console)
+            .expect("the console")
+            .sidebar
+            .read(cx)
+            .hosted()
+    });
+    let hosted = hosted.expect("the console's slot seats the network's sidebar");
+    let placed = net
+        .seats
+        .read_with(cx, |seats, _| seats.seat(hosted.instance).is_some());
+    assert!(placed, "the sidebar's seat was never placed on its network");
+    let slotted = slot::seated_instances().contains(&(hosted.program, hosted.instance));
+    assert!(slotted, "the sidebar was never seated in the slot");
+}
+
 #[gpui_kit::test]
 fn spotlight_lists_each_networks_view_by_its_name_and_a_pick_runs_on_its_own_network(
     cx: &mut TestAppContext,
@@ -168,6 +201,33 @@ fn a_popout_keeps_its_network_while_the_console_switches(cx: &mut TestAppContext
     );
     assert_eq!(two.a.network.chain(), Some(chain_a.as_str()));
     assert_eq!(two.b.network.chain(), Some(chain_b.as_str()));
+}
+
+#[gpui_kit::test]
+fn the_console_seats_each_networks_sidebar_on_it_as_it_switches_there_and_back(
+    cx: &mut TestAppContext,
+) {
+    const SIDEBAR: &str = "nets-sidebar-view";
+    let two = two("nets-sidebar-seed", cx);
+    two.app.prefs.update(cx, |prefs, cx| {
+        prefs.set_layout(crate::backend::Layout::Sidebar, cx)
+    });
+    cx.run_until_parked();
+    bind_the_sidebar(&two.b, SIDEBAR, cx);
+    cx.run_until_parked();
+    assert_the_sidebar_is_seated_on(&two.b, &two.app, two.console, cx);
+    bind_the_sidebar(&two.a, SIDEBAR, cx);
+    cx.run_until_parked();
+    let on_a = source(|_| Ok(node("nets-a", 1))).0;
+    two.app
+        .windows
+        .update(cx, |windows, cx| windows.switch_through(A.into(), on_a, cx));
+    cx.run_until_parked();
+    assert!(
+        net_of(&two.app, two.console, cx) == two.a,
+        "the console did not come back to A"
+    );
+    assert_the_sidebar_is_seated_on(&two.a, &two.app, two.console, cx);
 }
 
 #[gpui_kit::test]
