@@ -22,8 +22,11 @@ pub(super) struct Frames {
     drawn: HashSet<AuthoredPath>,
     drawn_faded: HashSet<AuthoredPath>,
     focus: HashMap<AuthoredPath, FocusHandle>,
+    seated: HashMap<AuthoredPath, Entity<crate::session::Derived<Seated>>>,
     _seats: Vec<Subscription>,
 }
+
+type Seated = (Option<Entity<ViewTree>>, bool);
 
 impl ViewTree {
     pub fn set_frames(&mut self, shown: HashMap<AuthoredPath, Framed>, cx: &mut Context<Self>) {
@@ -35,12 +38,28 @@ impl ViewTree {
         frames.focus.retain(|path, _| shown.contains_key(path));
         frames.drawn.retain(|path| shown.contains_key(path));
         frames.drawn_faded.retain(|path| shown.contains_key(path));
-        frames._seats = (shown.values())
-            .filter_map(|framed| match framed {
-                Framed::Seated(seat) => Some(cx.observe(seat, |_, _, cx| cx.notify())),
+        let seated: HashMap<AuthoredPath, _> = (shown.iter())
+            .filter_map(|(path, framed)| match framed {
+                Framed::Seated(seat) => {
+                    let read = seat.clone();
+                    let drawn = cx.new(|cx| {
+                        crate::session::Derived::new(
+                            move |reads| {
+                                let seat = reads.read(&read);
+                                (seat.tree(), seat.fills_its_body())
+                            },
+                            cx,
+                        )
+                    });
+                    Some((path.clone(), drawn))
+                }
                 Framed::Card(_) | Framed::Asleep(_) => None,
             })
             .collect();
+        frames._seats = (seated.values())
+            .map(|drawn| cx.observe(drawn, |_, _, cx| cx.notify()))
+            .collect();
+        frames.seated = seated;
         frames.shown = shown;
         cx.notify();
     }
@@ -75,12 +94,9 @@ impl ViewTree {
     }
 
     fn drawn_frames(&self, cx: &gpui_kit::App) -> Vec<(AuthoredPath, Entity<ViewTree>)> {
-        (self.frames.shown.iter())
+        (self.frames.seated.iter())
             .filter(|(path, _)| self.frames.drawn.contains(*path))
-            .filter_map(|(path, framed)| match framed {
-                Framed::Seated(seat) => Some((path.clone(), seat.read(cx).tree()?)),
-                Framed::Card(_) | Framed::Asleep(_) => None,
-            })
+            .filter_map(|(path, drawn)| Some((path.clone(), drawn.read(cx).get().0.clone()?)))
             .collect()
     }
 
@@ -108,8 +124,8 @@ impl ViewTree {
         let path = self.authored_path.clone();
         let mut style = (*self.style(*style)).clone();
         let cap = style.max_size.height;
-        let seat = match self.frames.shown.get(&path).cloned() {
-            Some(Framed::Seated(seat)) => seat,
+        match self.frames.shown.get(&path).cloned() {
+            Some(Framed::Seated(_)) => {}
             Some(Framed::Asleep(height)) => {
                 self.frames.drawn.insert(path.clone());
                 let asleep = div()
@@ -137,8 +153,8 @@ impl ViewTree {
         if self.faded {
             self.frames.drawn_faded.insert(path.clone());
         }
-        let tree = seat.read(cx).tree();
-        let fills = seat.read(cx).fills_its_body();
+        let (tree, fills) = (self.frames.seated.get(&path))
+            .map_or((None, false), |drawn| drawn.read(cx).get().clone());
         if fills {
             style.size.height = cap;
         }

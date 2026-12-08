@@ -682,3 +682,25 @@ fn typing_in_a_framed_field_redraws_the_field_and_neither_tree(cx: &mut gpui_kit
         "typing in a frame redraws its field alone: neither the frame's tree nor the page around it"
     );
 }
+
+/// A move of a framed seat that changes neither its tree nor whether it fills its body leaves
+/// the tree around the frame unnotified.
+#[gpui_kit::test]
+fn a_seat_move_its_frame_does_not_draw_leaves_the_tree_around_it_still(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let network = crate::runtime::Network::new();
+    cx.update(gpui_kit::init);
+    let framed = framing(div().w_full().max_h(px(120.)));
+    let window = cx.open_window(size(px(300.), px(400.)), |_, _| ViewTree::new(framed));
+    let tree = window.root(cx).unwrap();
+    let seat = cx.new(|cx| crate::runtime::Seat::on(network.clone(), "frames-still", 1 << 46, cx));
+    tree.update(cx, |tree, cx| {
+        tree.set_frames(HashMap::from([(path(), Framed::Seated(seat.clone()))]), cx)
+    });
+    cx.run_until_parked();
+    let (notified, _heard) = crate::session::tests::notifies(&tree, cx);
+    seat.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert_eq!(notified.get(), 0, "a seat move its frame does not draw");
+}
