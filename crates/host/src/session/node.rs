@@ -341,7 +341,7 @@ impl Session {
                             .ok()
                             .map(|status| status.block_time_ms);
                     }
-                    let lost = match client.heads_kept(block_time_ms).await {
+                    let lost = match client.heads_kept().await {
                         Ok(mut heads) => {
                             if block_time_ms.is_none() {
                                 block_time_ms = client

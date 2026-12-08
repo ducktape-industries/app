@@ -172,7 +172,6 @@ pub type Readers = std::sync::Arc<dyn Fn(&str) -> std::sync::Arc<dyn Signer> + S
 pub struct Client {
     http: net::Net,
     reads: net::Net,
-    idle: Duration,
     base: String,
     newest: std::sync::Arc<std::sync::Mutex<Option<Tip>>>,
     roles: std::sync::Arc<std::sync::Mutex<Option<abi::Roles>>>,
@@ -188,7 +187,6 @@ impl Client {
         Client {
             http: net::Net::new(None),
             reads: net::Net::new(Some((READ_CONNECT, READ_IDLE))),
-            idle: READ_IDLE,
             base,
             newest: Default::default(),
             roles: Default::default(),
@@ -481,24 +479,19 @@ impl Client {
         capabilities: &capabilities::Capabilities,
     ) -> Result<(Watching, impl Stream<Item = Result<Pushed>> + Unpin + use<>)> {
         let path = format!("{}/{program}{}", route::WATCH, capabilities.watch_query());
-        let probe = self.url(route::STATUS);
         let (sending, socket) = self
-            .read(&path, |url| {
-                let probe = probe.clone();
-                async move {
-                    self.http
-                        .duplex(&ws(&url), &probe, self.idle, self.idle)
-                        .await
-                }
-            })
+            .read(
+                &path,
+                |url| async move { self.http.duplex(&ws(&url)).await },
+            )
             .await?;
         let pushed = socket
             .map(|message| message.and_then(|bytes| abi::decode(&bytes).map_err(Error::Decode)));
         Ok((Watching(sending), pushed))
     }
 
-    /// The live session's websocket: its binary messages each way, the node's status asked
-    /// when it is quiet, as the watch socket's are.
+    /// The live session's websocket: its binary messages each way, ending only when the
+    /// connection reports its end, as the watch socket's do.
     pub async fn live_socket(
         &self,
     ) -> Result<(
@@ -506,23 +499,12 @@ impl Client {
         rt::BoxStream<'static, Result<Vec<u8>>>,
     )> {
         let url = format!("{}{}", self.base.replacen("http", "ws", 1), route::LIVE);
-        let probe = self.url(route::STATUS);
-        self.http.duplex(&url, &probe, self.idle, self.idle).await
+        self.http.duplex(&url).await
     }
 
-    pub async fn heads_kept(
-        &self,
-        block_time_ms: Option<u64>,
-    ) -> Result<impl Stream<Item = Result<Head>> + Unpin> {
+    pub async fn heads_kept(&self) -> Result<impl Stream<Item = Result<Head>> + Unpin> {
         let url = format!("{}{}", self.base.replacen("http", "ws", 1), route::HEADS);
-        let quiet = block_time_ms
-            .filter(|ms| *ms > 0)
-            .map_or(self.idle, Duration::from_millis);
-        let probe = self.url(route::STATUS);
-        let socket = self
-            .http
-            .socket_kept(&url, &probe, quiet, self.idle)
-            .await?;
+        let socket = self.http.socket_kept(&url).await?;
         let heard = self.clone();
         let heads = socket.map(|message| {
             message.and_then(|bytes| abi::decode::<Head>(&bytes).map_err(Error::Decode))
@@ -558,7 +540,7 @@ impl Client {
     ) -> impl Stream<Item = Result<u64>> + '_ {
         futures::stream::unfold(Some(None), move |pace: Option<Option<u64>>| async move {
             if let Some(ms) = pace? {
-                rt::time::sleep(Duration::from_millis(ms / 2)).await;
+                rt::time::sleep(Duration::from_millis(ms)).await;
             }
             match self.status().await {
                 Ok(status) => Some((Ok(status.block_time_ms), None)),
@@ -571,15 +553,9 @@ impl Client {
         &self,
         path: String,
     ) -> Result<impl Stream<Item = Result<T>> + Unpin> {
-        let probe = self.url(route::STATUS);
         let socket = self
-            .read(&path, |url| {
-                let probe = probe.clone();
-                async move {
-                    self.http
-                        .socket_kept(&ws(&url), &probe, self.idle, self.idle)
-                        .await
-                }
+            .read(&path, |url| async move {
+                self.http.socket_kept(&ws(&url)).await
             })
             .await?;
         Ok(socket

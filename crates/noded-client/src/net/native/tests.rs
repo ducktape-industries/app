@@ -1,15 +1,13 @@
-//! The heads socket kept by pings: a node that answers them keeps it open however quiet the
-//! chain, one that goes silent ends it, block time known or not; a status ends at the reads' bound.
+//! The node's sockets end only on what their connection reports: a node that closes or drops the
+//! connection ends each one, and every socket rides a TCP connection the OS keeps alive.
 use super::*;
 use futures::SinkExt as _;
 
-const QUIET: Duration = Duration::from_millis(20);
 const IDLE: Duration = Duration::from_secs(2);
 
 fn reading_within(base: &str, connect: Duration, idle: Duration) -> crate::Client {
     crate::Client {
         reads: Net::new(Some((connect, idle))),
-        idle,
         ..crate::Client::new(base)
     }
 }
@@ -21,42 +19,50 @@ async fn listening() -> (tokio::net::TcpListener, String) {
 }
 
 #[tokio::test]
-async fn a_socket_whose_node_answers_its_pings_stays_open_through_a_quiet_chain() {
+async fn a_socket_rides_a_connection_the_os_keeps_alive() {
+    let (listener, url) = listening().await;
+    let uri: Uri = url.parse().unwrap();
+    let stream = reached(&uri).await.unwrap();
+    let socket = socket2::SockRef::from(&stream);
+    assert!(socket.keepalive().unwrap());
+    assert_eq!(
+        socket.tcp_keepalive_time().unwrap(),
+        TCP_KEEPALIVE_IDLE_AND_INTERVAL
+    );
+    assert_eq!(
+        socket.tcp_keepalive_interval().unwrap(),
+        TCP_KEEPALIVE_IDLE_AND_INTERVAL
+    );
+    drop(listener);
+}
+
+#[tokio::test]
+async fn a_socket_hands_on_each_message_and_ends_when_the_node_closes_it() {
     let (listener, url) = listening().await;
     let served = tokio::spawn(async move {
         let (stream, _) = listener.accept().await.unwrap();
         let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
-        let mut pings = 0;
-        while pings < 3 {
-            match socket.next().await {
-                Some(Ok(Message::Ping(_))) => pings += 1,
-                Some(Ok(_)) => {}
-                other => panic!("the client left before its third ping: {other:?}"),
-            }
-        }
         socket
             .send(Message::Binary(b"head".to_vec()))
             .await
             .unwrap();
+        socket.close(None).await.unwrap();
         while socket.next().await.is_some() {}
     });
-    let mut kept = Net::new(None)
-        .socket_kept(&url, "", QUIET, IDLE)
-        .await
-        .unwrap();
+    let mut kept = Net::new(None).socket_kept(&url).await.unwrap();
     let first = kept.next().await;
     assert!(
         matches!(&first, Some(Ok(bytes)) if bytes == b"head"),
-        "a quiet chain whose node answered every ping lost its socket: {first:?}"
+        "the first head: {first:?}"
     );
-    drop(kept);
+    let ended = kept.next().await;
+    assert!(ended.is_none(), "a closed socket went on: {ended:?}");
     served.await.unwrap();
 }
 
 #[tokio::test]
-async fn a_socket_whose_node_goes_silent_ends_as_lost() {
+async fn a_socket_whose_node_drops_the_connection_ends_as_lost() {
     let (listener, url) = listening().await;
-    let (hold, held) = futures::channel::oneshot::channel::<()>();
     let served = tokio::spawn(async move {
         let (stream, _) = listener.accept().await.unwrap();
         let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
@@ -64,19 +70,15 @@ async fn a_socket_whose_node_goes_silent_ends_as_lost() {
             .send(Message::Binary(b"head".to_vec()))
             .await
             .unwrap();
-        let _ = held.await;
     });
-    let mut kept = Net::new(None)
-        .socket_kept(&url, "", QUIET, IDLE)
-        .await
-        .unwrap();
+    let mut kept = Net::new(None).socket_kept(&url).await.unwrap();
     assert!(matches!(kept.next().await, Some(Ok(_))), "the first head");
     let lost = kept.next().await;
     assert!(
         matches!(lost, Some(Err(Error::Transport(_)))),
-        "a node that answered no ping kept the socket: {lost:?}"
+        "a dropped connection kept the socket: {lost:?}"
     );
-    let _ = hold.send(());
+    assert!(kept.next().await.is_none(), "a lost socket went on");
     served.await.unwrap();
 }
 
@@ -101,10 +103,9 @@ async fn a_status_the_node_never_answers_ends_at_the_reads_bound() {
 }
 
 #[tokio::test]
-async fn heads_whose_block_time_is_unknown_are_kept_by_the_reads_bound() {
+async fn heads_end_as_lost_when_the_node_drops_the_connection() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
-    let (hold, held) = futures::channel::oneshot::channel::<()>();
     let served = tokio::spawn(async move {
         let (stream, _) = listener.accept().await.unwrap();
         let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
@@ -117,32 +118,28 @@ async fn heads_whose_block_time_is_unknown_are_kept_by_the_reads_bound() {
             .send(Message::Binary(abi::encode(&head)))
             .await
             .unwrap();
-        let _ = held.await;
     });
-    let client = reading_within(&base, IDLE, IDLE);
-    let mut heads = client.heads_kept(None).await.unwrap();
+    let client = crate::Client::new(base);
+    let mut heads = client.heads_kept().await.unwrap();
     let first = heads.next().await.map(|head| head.map(|head| head.height));
     assert!(matches!(first, Some(Ok(7))), "the first head: {first:?}");
     let lost = heads.next().await.map(|head| head.map(|head| head.height));
     assert!(
         matches!(lost, Some(Err(Error::Transport(_)))),
-        "a silent node kept a socket whose block time was unknown: {lost:?}"
+        "a dropped connection kept the heads: {lost:?}"
     );
-    let _ = hold.send(());
     served.await.unwrap();
 }
 
 #[tokio::test]
-async fn a_changes_stream_whose_node_goes_silent_ends_as_lost() {
+async fn a_changes_stream_whose_node_drops_the_connection_ends_as_lost() {
     let (listener, _) = listening().await;
     let base = format!("http://{}", listener.local_addr().unwrap());
-    let (hold, held) = futures::channel::oneshot::channel::<()>();
     let served = tokio::spawn(async move {
         let (stream, _) = listener.accept().await.unwrap();
-        let _socket = tokio_tungstenite::accept_async(stream).await.unwrap();
-        let _ = held.await;
+        drop(tokio_tungstenite::accept_async(stream).await.unwrap());
     });
-    let client = reading_within(&base, IDLE, IDLE);
+    let client = crate::Client::new(base);
     let mut changes = client.changes("chat").await.unwrap();
     let lost = changes
         .next()
@@ -150,30 +147,26 @@ async fn a_changes_stream_whose_node_goes_silent_ends_as_lost() {
         .map(|change| change.map(|change| change.height));
     assert!(
         matches!(lost, Some(Err(Error::Transport(_)))),
-        "a silent node kept a changes stream: {lost:?}"
+        "a dropped connection kept a changes stream: {lost:?}"
     );
-    let _ = hold.send(());
     served.await.unwrap();
 }
 
 #[tokio::test]
-async fn a_watch_whose_node_goes_silent_ends_as_lost() {
+async fn a_watch_whose_node_drops_the_connection_ends_as_lost() {
     let (listener, _) = listening().await;
     let base = format!("http://{}", listener.local_addr().unwrap());
-    let (hold, held) = futures::channel::oneshot::channel::<()>();
     let served = tokio::spawn(async move {
         let (stream, _) = listener.accept().await.unwrap();
-        let _socket = tokio_tungstenite::accept_async(stream).await.unwrap();
-        let _ = held.await;
+        drop(tokio_tungstenite::accept_async(stream).await.unwrap());
     });
-    let client = reading_within(&base, IDLE, IDLE);
+    let client = crate::Client::new(base);
     let (_watching, mut pushed) = client.watch("chat", &Default::default()).await.unwrap();
     let lost = pushed.next().await.map(|pushed| pushed.map(|_| ()));
     assert!(
         matches!(lost, Some(Err(Error::Transport(_)))),
-        "a silent node kept a watch: {lost:?}"
+        "a dropped connection kept a watch: {lost:?}"
     );
-    let _ = hold.send(());
     served.await.unwrap();
 }
 

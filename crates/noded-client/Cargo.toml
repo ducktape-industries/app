@@ -44,6 +44,9 @@ commonware-cryptography = { workspace = true, optional = true }
 # `stream`: a blob upload streams its bytes, never held whole
 reqwest = { workspace = true, features = ["stream"] }
 tokio-tungstenite.workspace = true
+# a socket's TCP connection is opened here, so its keepalive can be set before the handshake
+tokio = { version = "1", features = ["net"] }
+socket2 = "0.6"
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 wasm-bindgen = "0.2"

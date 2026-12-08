@@ -134,31 +134,20 @@ async fn an_upload_part_is_one_request_the_frame_by_its_length_where_it_starts_t
     assert_eq!(&seen[..], &sent[..]);
 }
 
-const QUIET: Duration = Duration::from_secs(60);
-
 #[wasm_bindgen_test]
 async fn a_duplex_the_node_has_no_route_for_is_its_404_and_any_other_failure_the_transport() {
     let net = Net::new(None);
     let ws = NODE.replacen("http", "ws", 1);
     let item = hex_encode(b"one");
-    let (_sender, mut socket) = net
-        .duplex(&format!("{ws}/socket/{item}"), "", QUIET, QUIET)
-        .await
-        .unwrap();
+    let (_sender, mut socket) = net.duplex(&format!("{ws}/socket/{item}")).await.unwrap();
     assert_eq!(socket.next().await.unwrap().unwrap(), b"one");
     assert!(socket.next().await.is_none());
-    let none = net
-        .duplex(&format!("{ws}/nosocket"), "", QUIET, QUIET)
-        .await
-        .err();
+    let none = net.duplex(&format!("{ws}/nosocket")).await.err();
     assert!(
         matches!(none, Some(Error::Failed { status: 404, .. })),
         "{none:?}"
     );
-    let busy = net
-        .duplex(&format!("{ws}/busy"), "", QUIET, QUIET)
-        .await
-        .err();
+    let busy = net.duplex(&format!("{ws}/busy")).await.err();
     assert!(matches!(busy, Some(Error::Transport(_))), "{busy:?}");
 }
 
@@ -168,15 +157,13 @@ async fn a_socket_hands_on_each_message_and_ends_when_the_node_closes_it() {
     let ws = NODE.replacen("http", "ws", 1);
     let items = format!("{},{}", hex_encode(b"one"), hex_encode(b"two"));
     let mut socket = net
-        .socket_kept(&format!("{ws}/socket/{items}"), "", QUIET, QUIET)
+        .socket_kept(&format!("{ws}/socket/{items}"))
         .await
         .unwrap();
     assert_eq!(socket.next().await.unwrap().unwrap(), b"one");
     assert_eq!(socket.next().await.unwrap().unwrap(), b"two");
     assert!(socket.next().await.is_none());
-    let refused = net
-        .socket_kept(&format!("{ws}/nosocket"), "", QUIET, QUIET)
-        .await;
+    let refused = net.socket_kept(&format!("{ws}/nosocket")).await;
     assert!(matches!(refused, Err(Error::Transport(_))));
 }
 

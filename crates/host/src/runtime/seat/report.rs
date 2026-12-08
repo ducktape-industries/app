@@ -230,7 +230,7 @@ pub(super) async fn send(
     }
     let status = client.status().await.map_err(|error| error.to_string())?;
     let mut heads = client
-        .heads_kept(Some(status.block_time_ms))
+        .heads_kept()
         .await
         .map_err(|error| error.to_string())?;
     let frame = Frame::sign(

@@ -1,13 +1,16 @@
 //! The node's transport in a process: reqwest, with no redirect followed (a redirect would carry a
-//! signed frame on to another host, so it is the answer), and tokio-tungstenite for the changes socket.
+//! signed frame on to another host, so it is the answer), and tokio-tungstenite for the node's
+//! sockets, each on a TCP connection the OS keeps alive, so a link gone silent ends as an error.
 
 use crate::{Error, Result, refusal};
 use bytes::Bytes;
 use futures::channel::mpsc;
 use futures::{Stream, StreamExt as _};
 use std::time::Duration;
-use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
+use tokio_tungstenite::tungstenite::http::Uri;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
+use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 
 #[derive(Clone)]
 pub(crate) struct Net(reqwest::Client);
@@ -47,45 +50,62 @@ impl Net {
     pub(crate) async fn socket_kept(
         &self,
         url: &str,
-        _probe: &str,
-        quiet: Duration,
-        idle: Duration,
     ) -> Result<rt::BoxStream<'static, Result<Vec<u8>>>> {
-        kept(url, futures::stream::pending::<Message>(), quiet, idle).await
+        kept(url, futures::stream::pending::<Message>()).await
     }
 
-    pub(crate) async fn duplex(
-        &self,
-        url: &str,
-        _probe: &str,
-        quiet: Duration,
-        idle: Duration,
-    ) -> Result<super::Duplex> {
+    pub(crate) async fn duplex(&self, url: &str) -> Result<super::Duplex> {
         let (sender, sending) = mpsc::unbounded::<Vec<u8>>();
-        let socket = kept(url, sending.map(Message::Binary), quiet, idle).await?;
+        let socket = kept(url, sending.map(Message::Binary)).await?;
         Ok((sender, socket))
     }
+}
+
+const TCP_KEEPALIVE_IDLE_AND_INTERVAL: Duration = Duration::from_secs(45);
+
+async fn reached(uri: &Uri) -> Result<tokio::net::TcpStream> {
+    let host = uri
+        .host()
+        .ok_or_else(|| Error::Transport(format!("{uri} names no host")))?
+        .trim_start_matches('[')
+        .trim_end_matches(']');
+    let default_port = match uri.scheme_str() {
+        Some("wss") => 443,
+        _ => 80,
+    };
+    let port = uri.port_u16().unwrap_or(default_port);
+    let stream = tokio::net::TcpStream::connect((host, port))
+        .await
+        .map_err(|error| not_opened(WsError::Io(error)))?;
+    let keepalive = socket2::TcpKeepalive::new()
+        .with_time(TCP_KEEPALIVE_IDLE_AND_INTERVAL)
+        .with_interval(TCP_KEEPALIVE_IDLE_AND_INTERVAL);
+    socket2::SockRef::from(&stream)
+        .set_tcp_keepalive(&keepalive)
+        .map_err(|error| not_opened(WsError::Io(error)))?;
+    Ok(stream)
 }
 
 async fn kept(
     url: &str,
     outgoing: impl Stream<Item = Message> + Send + 'static,
-    quiet: Duration,
-    idle: Duration,
 ) -> Result<rt::BoxStream<'static, Result<Vec<u8>>>> {
-    let (socket, _) = tokio_tungstenite::connect_async_with_config(url, Some(unbounded()), false)
-        .await
-        .map_err(not_opened)?;
+    let request = url.into_client_request().map_err(not_opened)?;
+    let stream = reached(request.uri()).await?;
+    let (socket, _) =
+        tokio_tungstenite::client_async_tls_with_config(request, stream, Some(unbounded()), None)
+            .await
+            .map_err(not_opened)?;
     let (sink, read) = socket.split();
-    let (pinger, pings) = mpsc::unbounded::<Message>();
-    let sent = futures::stream::select(outgoing, pings)
+    let sent = outgoing
+        .chain(futures::stream::pending())
         .map(Ok)
         .forward(sink);
     let failed = futures::stream::once(sent).filter_map(|sent| {
         let failed = sent.err().map(|error| Error::Transport(error.to_string()));
         futures::future::ready(failed.map(|error| Some(Err(error))))
     });
-    let heard = pinged(read, pinger, quiet, idle)
+    let heard = binaries(read)
         .map(Some)
         .chain(futures::stream::once(futures::future::ready(None)));
     let socket =
@@ -93,49 +113,16 @@ async fn kept(
     Ok(Box::pin(socket))
 }
 
-fn pinged(
-    read: impl Stream<Item = std::result::Result<Message, tokio_tungstenite::tungstenite::Error>>
-    + Send
-    + Unpin
-    + 'static,
-    pinger: mpsc::UnboundedSender<Message>,
-    quiet: Duration,
-    idle: Duration,
+fn binaries(
+    read: impl Stream<Item = std::result::Result<Message, WsError>> + Send + Unpin + 'static,
 ) -> impl Stream<Item = Result<Vec<u8>>> + Send {
-    futures::stream::unfold(Some(read), move |read| {
-        let pinger = pinger.clone();
-        async move {
-            let mut read = read?;
-            let mut waited = false;
-            loop {
-                let wait = match waited {
-                    true => idle,
-                    false => quiet,
-                };
-                let next = match rt::time::timeout(wait, read.next()).await {
-                    Ok(next) => next,
-                    Err(_) if waited => {
-                        let sentence = format!("the node answered no ping within {idle:?}");
-                        return Some((Err(Error::Transport(sentence)), None));
-                    }
-                    Err(_) => {
-                        if pinger.unbounded_send(Message::Ping(Vec::new())).is_err() {
-                            let sentence = "the socket could not send its ping".to_owned();
-                            return Some((Err(Error::Transport(sentence)), None));
-                        }
-                        waited = true;
-                        continue;
-                    }
-                };
-                waited = false;
-                match next {
-                    Some(Ok(Message::Binary(bytes))) => return Some((Ok(bytes), Some(read))),
-                    Some(Ok(_)) => {}
-                    Some(Err(error)) => {
-                        return Some((Err(Error::Transport(error.to_string())), None));
-                    }
-                    None => return None,
-                }
+    futures::stream::unfold(Some(read), |read| async move {
+        let mut read = read?;
+        loop {
+            match read.next().await? {
+                Ok(Message::Binary(bytes)) => return Some((Ok(bytes), Some(read))),
+                Ok(_) => {}
+                Err(error) => return Some((Err(Error::Transport(error.to_string())), None)),
             }
         }
     })
@@ -228,9 +215,9 @@ fn unbounded() -> WebSocketConfig {
     }
 }
 
-fn not_opened(error: tokio_tungstenite::tungstenite::Error) -> Error {
+fn not_opened(error: WsError) -> Error {
     match error {
-        tokio_tungstenite::tungstenite::Error::Http(answer) => {
+        WsError::Http(answer) => {
             let body = answer.body().as_deref().unwrap_or_default();
             refusal(answer.status().as_u16(), plain(answer.headers()), body)
         }

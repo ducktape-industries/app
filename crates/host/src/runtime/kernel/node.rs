@@ -1028,7 +1028,7 @@ async fn heads_socket(client: RpcClient, followers: Followers<Answer>) {
                 .ok()
                 .map(|status| status.block_time_ms);
         }
-        let lost = match client.heads_kept(block_time_ms).await {
+        let lost = match client.heads_kept().await {
             Ok(mut heads) => {
                 away = false;
                 if block_time_ms.is_none() {
