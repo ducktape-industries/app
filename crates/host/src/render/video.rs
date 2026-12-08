@@ -6,12 +6,12 @@ use super::*;
 
 #[derive(Default)]
 pub(super) struct Videos {
-    #[cfg(all(feature = "av", not(feature = "browser")))]
+    #[cfg(feature = "av")]
     pieces: HashMap<AuthoredPath, Playing>,
     unplayed: std::collections::HashSet<AuthoredPath>,
 }
 
-#[cfg(all(feature = "av", not(feature = "browser")))]
+#[cfg(feature = "av")]
 struct Playing {
     file: wire::VideoFile,
     movie: Entity<ducktape_av::Movie>,
@@ -27,13 +27,13 @@ impl Videos {
                 kept.insert(path.clone());
             }
         });
-        #[cfg(all(feature = "av", not(feature = "browser")))]
+        #[cfg(feature = "av")]
         self.pieces.retain(|path, _| kept.contains(path));
         self.unplayed.retain(|path| kept.contains(path));
     }
 
     pub(super) fn release(&mut self) {
-        #[cfg(all(feature = "av", not(feature = "browser")))]
+        #[cfg(feature = "av")]
         self.pieces.clear();
         self.unplayed.clear();
     }
@@ -48,9 +48,9 @@ impl ViewTree {
             .refine_style(&self.style(*style))
             .id(native_id(id))
             .overflow_hidden();
-        #[cfg(all(feature = "av", not(feature = "browser")))]
+        #[cfg(feature = "av")]
         let element = element.children(self.movie(node, cx));
-        #[cfg(not(all(feature = "av", not(feature = "browser"))))]
+        #[cfg(not(feature = "av"))]
         self.unplayed(node, cx);
         element.into_any_element()
     }
@@ -69,7 +69,7 @@ impl ViewTree {
         }
     }
 
-    #[cfg(all(feature = "av", not(feature = "browser")))]
+    #[cfg(feature = "av")]
     fn movie(
         &mut self,
         node: &wire::Node,
@@ -133,16 +133,16 @@ impl ViewTree {
     }
 }
 
-#[cfg(all(feature = "av", not(feature = "browser")))]
+#[cfg(feature = "av")]
 struct Chunks {
     reader: Option<crate::runtime::pictures::PictureReader>,
     ids: Vec<abi::BlobId>,
 }
 
-#[cfg(all(feature = "av", not(feature = "browser")))]
+#[cfg(feature = "av")]
 const UNREAD: &str = "This window reads no files.";
 
-#[cfg(all(feature = "av", not(feature = "browser")))]
+#[cfg(feature = "av")]
 impl ducktape_av::MovieBytes for Chunks {
     fn length(&self, answer: Box<dyn FnOnce(Result<u64, String>) + Send>) {
         let Some(reader) = &self.reader else {

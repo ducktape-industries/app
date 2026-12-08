@@ -1,5 +1,6 @@
 //! The page: gpui on the web platform and the desk started on the browser's services and view runner, connected to
 //! the node; a page that holds no account shows the launcher's account step, where one is created or this browser is linked.
+//! Its service worker (`www/sw.js`), which feeds videos and takes pushes, is registered as the page starts.
 
 use ducktape_host::contract::{Boot, Inbound, OsServices, Signal};
 use ducktape_host::session::Shared;
@@ -22,7 +23,28 @@ thread_local! {
 #[cfg_attr(not(test), wasm_bindgen(start))]
 pub fn run() {
     draw_panics_on_the_page();
+    register_the_worker();
     wasm_bindgen_futures::spawn_local(boot());
+}
+
+fn register_the_worker() {
+    let navigator = crate::node::page().navigator();
+    let workers =
+        js_sys::Reflect::has(navigator.as_ref(), &"serviceWorker".into()).unwrap_or(false);
+    if !workers {
+        return;
+    }
+    let registering = navigator
+        .service_worker()
+        .register(&format!("{PAGE_PATH}/sw.js"));
+    wasm_bindgen_futures::spawn_local(async move {
+        if let Err(error) = wasm_bindgen_futures::JsFuture::from(registering).await {
+            web_sys::console::error_2(
+                &"the page's service worker is not registered".into(),
+                &error,
+            );
+        }
+    });
 }
 
 fn draw_panics_on_the_page() {
@@ -67,13 +89,12 @@ fn renderer() -> gpui_kit::web::WebBackendPreference {
 
 async fn boot() {
     let setup = crate::node::setup_asked();
-    let config = crate::node::configured().await;
-    crate::node::trust(config.as_ref());
     let node = match setup {
         Some(_) => Some(crate::node::origin()),
-        None => crate::node::served(config.as_ref()).await,
+        None => crate::node::served().await,
     };
     let disk = kept_files().await;
+    let secrets = kept_secrets().await;
     let path = crate::node::page()
         .location()
         .pathname()
@@ -94,7 +115,8 @@ async fn boot() {
         ))),
         false => application.with_assets(crate::icons::PageIcons),
     };
-    let handle = application.run_embedded(move |cx: &mut App| launch(node, path, disk, setup, cx));
+    let handle =
+        application.run_embedded(move |cx: &mut App| launch(node, path, disk, secrets, setup, cx));
     APP.with(|app| *app.borrow_mut() = Some(handle));
 }
 
@@ -107,6 +129,18 @@ async fn kept_files() -> crate::os::disk::WebDisk {
         web_sys::console::error_2(&"this browser's kept files did not load".into(), &error);
         crate::os::disk::WebDisk::default()
     })
+}
+
+async fn kept_secrets() -> Option<crate::os::secrets::WebSecrets> {
+    let loaded = crate::os::secrets::WebSecrets::load().await;
+    loaded
+        .inspect_err(|error| {
+            web_sys::console::error_2(
+                &"this browser's secrets did not load, so it keeps none".into(),
+                error,
+            );
+        })
+        .ok()
 }
 
 fn follow_visibility(inbound: Inbound) {
@@ -133,6 +167,7 @@ fn launch(
     node: Option<String>,
     path: String,
     disk: crate::os::disk::WebDisk,
+    secrets: Option<crate::os::secrets::WebSecrets>,
     setup: Option<String>,
     cx: &mut App,
 ) {
@@ -149,12 +184,13 @@ fn launch(
         );
     }
     ducktape_host::theme::configure_native_theme(cx);
-    let os: Arc<dyn OsServices> = Arc::new(crate::os::WebOs::new(disk));
+    let os: Arc<dyn OsServices> = Arc::new(crate::os::WebOs::new(disk, secrets));
     ducktape_host::contract::install(os.clone());
     let links = opened_by(&path);
     let node = node.or_else(|| {
         crate::node::reached_before(&links, &ducktape_host::backend::recent_endpoints())
     });
+    crate::node::boot_on(node.clone());
     let boot = Boot {
         os,
         runner: Arc::new(ducktape_host_web::WebRunner::new()),

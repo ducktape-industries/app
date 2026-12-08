@@ -1,10 +1,21 @@
-//! Which node the page reaches: its own origin when its link carries a setup code (`#setup=`), else `/app/config.json`'s
-//! `node` where the server gives one, else the page's own origin where it answers `/v1/status`, else the node this browser
-//! reached for the opened link's network, or with no link the last it reached; and the validator set `light` names.
+//! Which node the page reaches: its own origin when its link carries a setup code (`#setup=`) or answers `/v1/status`,
+//! as a node serving its web app does, else the node this browser reached for the opened link's network, or with no link
+//! the last it reached; held as the node the page booted on.
 
 use ducktape_host::backend::RecentEndpoint;
-use wasm_bindgen::JsCast as _;
-use wasm_bindgen_futures::JsFuture;
+use std::cell::RefCell;
+
+thread_local! {
+    static BOOTED_ON: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+pub fn boot_on(node: Option<String>) {
+    BOOTED_ON.with_borrow_mut(|booted| *booted = node);
+}
+
+pub fn booted_on() -> Option<String> {
+    BOOTED_ON.with_borrow(Clone::clone)
+}
 
 pub fn page() -> web_sys::Window {
     web_sys::window().expect("the shell runs in a page")
@@ -22,10 +33,7 @@ pub fn origin() -> String {
     page().location().origin().unwrap_or_default()
 }
 
-pub async fn served(config: Option<&serde_json::Value>) -> Option<String> {
-    if let Some(node) = config.and_then(|config| config.get("node")?.as_str()) {
-        return Some(node.to_owned());
-    }
+pub async fn served() -> Option<String> {
     let origin = origin();
     let origin_answers = noded_client::Client::new(origin.clone())
         .status()
@@ -40,62 +48,6 @@ pub fn reached_before(links: &[String], recent: &[RecentEndpoint]) -> Option<Str
     };
     let chain = ducklink::Link::parse(link).ok()?.chain;
     ducktape_host::session::node_of_chain(recent, &chain.to_string())
-}
-
-pub fn trust(config: Option<&serde_json::Value>) {
-    let Some(light) = config.and_then(|config| config.get("light")) else {
-        return;
-    };
-    match trust_of(light) {
-        Some(trust) => ducktape_host::backend::light::trust(trust),
-        None => ducktape_host::backend::light::unusable(
-            "/app/config.json's light names no network, epoch_length, epoch and hex validators, so no \
-             roster is believed"
-                .into(),
-        ),
-    }
-}
-
-fn trust_of(light: &serde_json::Value) -> Option<ducktape_host::backend::light::Trust> {
-    let validators = light
-        .get("validators")?
-        .as_array()?
-        .iter()
-        .map(|key| hex_of(key.as_str()?))
-        .collect::<Option<Vec<_>>>()?;
-    Some(ducktape_host::backend::light::Trust {
-        network: light.get("network")?.as_str()?.to_owned(),
-        epoch_length: light.get("epoch_length")?.as_u64()?,
-        epoch: light.get("epoch")?.as_u64()?,
-        validators,
-    })
-}
-
-fn hex_of(text: &str) -> Option<Vec<u8>> {
-    let even = text.len().is_multiple_of(2);
-    if !even {
-        return None;
-    }
-    (0..text.len())
-        .step_by(2)
-        .map(|at| u8::from_str_radix(text.get(at..at + 2)?, 16).ok())
-        .collect()
-}
-
-pub async fn configured() -> Option<serde_json::Value> {
-    let response: web_sys::Response = JsFuture::from(page().fetch_with_str("/app/config.json"))
-        .await
-        .ok()?
-        .dyn_into()
-        .ok()?;
-    if !response.ok() {
-        return None;
-    }
-    let text = JsFuture::from(response.text().ok()?)
-        .await
-        .ok()?
-        .as_string()?;
-    serde_json::from_str(&text).ok()
 }
 
 #[cfg(test)]

@@ -5,7 +5,7 @@
 mod page;
 
 #[cfg(target_family = "wasm")]
-pub use page::WebRunner;
+pub use page::{WebRunner, seated_memory_bytes};
 
 #[cfg_attr(
     not(target_family = "wasm"),

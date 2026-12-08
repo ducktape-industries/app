@@ -12,9 +12,17 @@ use crate::camera::{drawn, rendered};
 mod apple;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 use apple::Player;
+#[cfg(target_family = "wasm")]
+mod web;
+#[cfg(target_family = "wasm")]
+use web::Player;
 
 /// Whether this build plays video files ([`Movie`]).
-pub const PLAYS_VIDEO: bool = cfg!(any(target_os = "macos", target_os = "ios"));
+pub const PLAYS_VIDEO: bool = cfg!(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_family = "wasm"
+));
 
 /// Each piece of a range a [`MovieBytes`] read hands over, in order, as it lands.
 pub type MoviePiece = Box<dyn FnMut(&[u8]) + Send>;
@@ -201,10 +209,10 @@ impl Render for Movie {
     }
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+#[cfg(not(any(target_os = "macos", target_os = "ios", target_family = "wasm")))]
 struct Player;
 
-#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+#[cfg(not(any(target_os = "macos", target_os = "ios", target_family = "wasm")))]
 impl Player {
     fn open(
         _: Arc<dyn MovieBytes>,

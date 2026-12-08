@@ -184,7 +184,6 @@ impl Render for Camera {
     }
 }
 
-#[cfg(not(target_family = "wasm"))]
 pub(crate) fn rendered(picture: crate::backend::Picture) -> Option<Arc<RenderImage>> {
     let pixels = image::ImageBuffer::from_raw(picture.width, picture.height, picture.bgra)?;
     Some(Arc::new(RenderImage::new(vec![image::Frame::new(pixels)])))

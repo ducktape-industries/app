@@ -1,5 +1,5 @@
-//! The browser's services: kept files in IndexedDB, a WebCrypto device key, the page's banners, its file dialogs, its
-//! passkey touch, and a throwaway key that signs queries.
+//! The browser's services: kept files in IndexedDB, a WebCrypto device key, sealed secrets, the page's banners, its file
+//! dialogs, its passkey touch, its memory as the page reads it, and a throwaway key that signs queries.
 
 mod artifacts;
 mod banners;
@@ -7,25 +7,28 @@ pub mod disk;
 mod files;
 mod key;
 mod passkeys;
+pub mod secrets;
 
 pub use banners::{ask_on_first_gesture, hear, permission};
 use ducktape_host::contract::{
     ArtifactFrames, Artifacts, Banners, Dirs, Files, KeyLevel, KeyRefusal, KeyStorage, Limits,
-    MintInvite, OsFacts, OsServices, Passkeys, Preload, Secrets,
+    MintInvite, OsFacts, OsServices, Passkeys, Preload, Secrets, Videos,
 };
+use ducktape_host::memory::{Figure, OsMemory};
 use ducktape_host::runtime::Answered;
 use std::path::PathBuf;
 use std::sync::Arc;
-use wasm_bindgen::JsValue;
+use wasm_bindgen::{JsCast as _, JsValue};
 
 pub struct WebOs {
     dirs: Dirs,
     disk: disk::WebDisk,
+    secrets: Option<secrets::WebSecrets>,
     reader: Arc<dyn noded_client::Signer>,
 }
 
 impl WebOs {
-    pub fn new(disk: disk::WebDisk) -> Self {
+    pub fn new(disk: disk::WebDisk, secrets: Option<secrets::WebSecrets>) -> Self {
         let root = PathBuf::from("/web");
         Self {
             dirs: Dirs {
@@ -37,6 +40,7 @@ impl WebOs {
                 views_override: None,
             },
             disk,
+            secrets,
             reader: Arc::new(reader_key()),
         }
     }
@@ -98,7 +102,11 @@ impl OsServices for WebOs {
     }
 
     fn secrets(&self) -> Option<&dyn Secrets> {
-        None
+        self.secrets.as_ref().map(|secrets| secrets as &dyn Secrets)
+    }
+
+    fn videos(&self) -> Option<&dyn Videos> {
+        Some(&Movies)
     }
 
     fn reader(&self) -> Arc<dyn noded_client::Signer> {
@@ -131,6 +139,32 @@ impl OsServices for WebOs {
 
     fn take_update(&self) -> bool {
         crate::node::page().location().reload().is_ok()
+    }
+
+    fn memory(&self, _regions: bool) -> Option<OsMemory> {
+        let shell = wasm_bindgen::memory()
+            .unchecked_into::<js_sys::WebAssembly::Memory>()
+            .buffer();
+        let shell = js_sys::Reflect::get(&shell, &"byteLength".into())
+            .ok()?
+            .as_f64()? as u64;
+        Some(OsMemory {
+            figure: Figure::Footprint,
+            bytes: shell + ducktape_host_web::seated_memory_bytes(),
+            peak: None,
+            heap: None,
+            graphics: None,
+            regions: None,
+        })
+    }
+
+    fn memory_limit(&self) -> Option<u64> {
+        let navigator = crate::node::page().navigator();
+        let gib = js_sys::Reflect::get(&navigator, &"deviceMemory".into())
+            .ok()?
+            .as_f64()?;
+        let bytes = gib * f64::from(1u32 << 30);
+        (bytes >= 1.0).then_some(bytes as u64)
     }
 
     fn facts(&self) -> OsFacts {
@@ -166,6 +200,22 @@ impl OsServices for WebOs {
     }
 }
 
+struct Movies;
+
+impl Videos for Movies {
+    fn open(
+        &self,
+        name: &str,
+        bytes: Arc<dyn ducktape_av::MovieBytes>,
+        paused: bool,
+        fit: gpui_kit::ObjectFit,
+        cx: &mut gpui_kit::App,
+    ) -> gpui_kit::Entity<ducktape_av::Movie> {
+        use gpui_kit::AppContext as _;
+        cx.new(|cx| ducktape_av::Movie::new(bytes, name, paused, fit, cx))
+    }
+}
+
 pub(crate) fn open_in_a_tab_of_its_own(url: &str) {
     let opened =
         crate::node::page().open_with_url_and_target_and_features(url, "_blank", "noopener");
@@ -189,8 +239,8 @@ mod tests {
     #[wasm_bindgen_test]
     async fn two_tabs_binding_one_name_to_two_chains_seat_two_keys() {
         crate::idb::open().await.expect("IndexedDB opens");
-        let first_tab = WebOs::new(disk::WebDisk::load().await.expect("a mirror"));
-        let second_tab = WebOs::new(disk::WebDisk::load().await.expect("a mirror"));
+        let first_tab = WebOs::new(disk::WebDisk::load().await.expect("a mirror"), None);
+        let second_tab = WebOs::new(disk::WebDisk::load().await.expect("a mirror"), None);
         let first = seated(&first_tab, 111).await;
         let second = seated(&second_tab, 222).await;
         assert_ne!(first, second, "one key crossed two chains");

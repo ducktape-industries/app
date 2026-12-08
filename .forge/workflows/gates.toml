@@ -47,7 +47,7 @@ image = "rust-1.96.1"
 steps = [
     "cargo clippy --locked -p ducktape-host --lib --features web -- -D warnings",
     "cargo clippy --locked -p ducktape-host --no-default-features --lib -- -D warnings",
-    "cargo clippy --locked -p ducktape-host --lib --tests --features passkey,light,test-support -- -D warnings",
+    "cargo clippy --locked -p ducktape-host --lib --tests --features passkey,test-support -- -D warnings",
 ]
 
 [[jobs]]

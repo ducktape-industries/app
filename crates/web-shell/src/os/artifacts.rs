@@ -1,11 +1,17 @@
-//! Artifact pages in a browser: each an iframe of the artifact origin's loader (`www/artifact`), over its pane
-//! (`ArtifactFrames`) or full screen on a touch screen (`Artifacts`); this page answers its every read from the node.
+//! Artifact pages in a browser: an iframe of the loader (`www/artifact`) at the artifact origin the page's boot node pairs
+//! with it (`/v1/artifact`), over its pane (`ArtifactFrames`) or full screen on a touch screen (`Artifacts`); the page
+//! answers its every read from the node, and a page the node does not pair shows why in the frame.
 
 use ducktape_host::contract::{ArtifactFrame, ArtifactFrames, Artifacts};
+use noded_client::wire::Artifact;
 use std::cell::RefCell;
+use std::rc::Rc;
 use wasm_bindgen::JsCast as _;
 use wasm_bindgen::JsValue;
 use wasm_bindgen::closure::Closure;
+
+const NOT_PAIRED: &str = "이 노드는 이 페이지와 아티팩트를 짝짓지 않습니다.";
+const NOT_ANNOUNCED: &str = "이 노드는 아티팩트 origin을 알리지 않습니다.";
 
 pub struct WebArtifacts;
 
@@ -32,17 +38,38 @@ thread_local! {
     static SHEET: RefCell<Option<Sheet>> = const { RefCell::new(None) };
 }
 
-fn origin() -> Option<String> {
-    let location = crate::node::page().location();
-    let host = location.hostname().ok()?;
-    let labels: Vec<&str> = host.split('.').collect();
-    let site = labels[labels.len().saturating_sub(2)..].join(".");
-    Some(format!("{}//artifact.{site}", location.protocol().ok()?))
+fn paired(page: &str, announced: Option<Artifact>) -> Result<String, String> {
+    let Some(artifact) = announced else {
+        return Err(NOT_ANNOUNCED.into());
+    };
+    match artifact.pages.iter().any(|listed| listed == page) {
+        true => Ok(artifact.origin),
+        false => Err(NOT_PAIRED.into()),
+    }
+}
+
+async fn pairing() -> Result<String, String> {
+    let node = crate::node::booted_on().ok_or_else(|| NOT_ANNOUNCED.to_owned())?;
+    let announced = noded_client::Client::new(node)
+        .artifact()
+        .await
+        .map_err(|error| format!("{NOT_ANNOUNCED} ({error})"))?;
+    paired(&crate::node::origin(), announced)
+}
+
+fn said_in_place(why: &str) -> String {
+    let escaped = why
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+    format!(
+        "<!doctype html><meta charset=\"utf-8\"><body style=\"margin:0;padding:16px;font:14px system-ui,sans-serif;color:#666\">{escaped}</body>"
+    )
 }
 
 struct Frame {
     frame: web_sys::HtmlIFrameElement,
-    port: std::rc::Rc<RefCell<Option<web_sys::MessagePort>>>,
+    port: Rc<RefCell<Option<web_sys::MessagePort>>>,
     _loaded: Closure<dyn FnMut()>,
     _answers: Closure<dyn FnMut(web_sys::MessageEvent)>,
 }
@@ -56,13 +83,20 @@ impl Frame {
             .create_element("iframe")
             .expect("an iframe")
             .unchecked_into();
-        let origin = origin().unwrap_or_default();
-        frame.set_src(&format!("{origin}/"));
+        let origin: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
         let answers = Closure::<dyn FnMut(web_sys::MessageEvent)>::new(answer);
-        let port = std::rc::Rc::new(RefCell::new(None));
-        let (held, framed, asked) = (port.clone(), frame.clone(), address.to_owned());
+        let port = Rc::new(RefCell::new(None));
+        let (held, framed, asked, target) = (
+            port.clone(),
+            frame.clone(),
+            address.to_owned(),
+            origin.clone(),
+        );
         let listener = answers.as_ref().clone();
         let loaded = Closure::<dyn FnMut()>::new(move || {
+            let Some(origin) = target.borrow().clone() else {
+                return;
+            };
             let (Ok(channel), Some(loader)) =
                 (web_sys::MessageChannel::new(), framed.content_window())
             else {
@@ -80,6 +114,19 @@ impl Frame {
             }
         });
         frame.set_onload(Some(loaded.as_ref().unchecked_ref()));
+        let pointed = frame.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            match pairing().await {
+                Ok(paired) => {
+                    pointed.set_src(&format!("{paired}/"));
+                    *origin.borrow_mut() = Some(paired);
+                }
+                Err(why) => {
+                    let _ = pointed.set_attribute("sandbox", "");
+                    let _ = pointed.set_attribute("srcdoc", &said_in_place(&why));
+                }
+            }
+        });
         let shown = Self {
             frame,
             port,
@@ -235,5 +282,40 @@ impl Sheet {
 impl Drop for Sheet {
     fn drop(&mut self) {
         self.sheet.remove();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{NOT_ANNOUNCED, NOT_PAIRED, paired};
+    use noded_client::wire::Artifact;
+    use wasm_bindgen_test::wasm_bindgen_test;
+
+    fn announced(pages: &[&str]) -> Option<Artifact> {
+        Some(Artifact {
+            origin: "https://artifact.pond.example".into(),
+            pages: pages.iter().map(|page| (*page).to_owned()).collect(),
+        })
+    }
+
+    #[wasm_bindgen_test]
+    fn a_page_opens_artifacts_only_at_the_origin_its_node_pairs_with_it() {
+        let listed = announced(&["https://pond.example", "https://www.pond.example"]);
+        assert_eq!(
+            paired("https://pond.example", listed.clone()),
+            Ok("https://artifact.pond.example".into())
+        );
+        assert_eq!(
+            paired("https://elsewhere.example", listed),
+            Err(NOT_PAIRED.into())
+        );
+        assert_eq!(
+            paired("https://pond.example", announced(&[])),
+            Err(NOT_PAIRED.into())
+        );
+        assert_eq!(
+            paired("https://pond.example", None),
+            Err(NOT_ANNOUNCED.into())
+        );
     }
 }

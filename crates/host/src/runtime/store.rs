@@ -428,7 +428,7 @@ fn located(store: &Path, chain: &str, signer: &str, program: &str) -> File {
     }
 }
 
-pub(super) fn escaped(name: &str) -> String {
+pub(crate) fn escaped(name: &str) -> String {
     name.bytes()
         .map(|byte| match byte.is_ascii_alphanumeric() || byte == b'-' {
             true => char::from(byte).to_string(),

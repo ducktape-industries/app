@@ -349,6 +349,10 @@ impl Seat {
     }
 }
 
+pub fn seated_memory_bytes() -> u64 {
+    SEATS.with_borrow(|seats| seats.values().map(|seat| seat.memory() as u64).sum())
+}
+
 async fn seated(code: &Prepare, entries: Entries) -> Result<Seat, Fault> {
     let Some(promise) = compiling(code.id) else {
         return Err(Fault::Runner(NOT_HELD.into()));

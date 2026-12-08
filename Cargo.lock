@@ -1768,26 +1768,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "commonware-storage"
-version = "2026.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "15ec50ba1efad76170c65d8c53baefc49da20eed02df9eedb3aa0754f2ff1d53"
-dependencies = [
- "ahash",
- "anyhow",
- "bytes",
- "cfg-if",
- "commonware-codec",
- "commonware-cryptography",
- "commonware-formatting",
- "commonware-macros",
- "commonware-parallel",
- "commonware-utils",
- "hashbrown 0.17.1",
- "thiserror 2.0.20",
-]
-
-[[package]]
 name = "commonware-utils"
 version = "2026.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3193,7 +3173,6 @@ dependencies = [
  "keyscheme",
  "keystore",
  "libc",
- "light",
  "live-wire",
  "memmap2",
  "node-seal",
@@ -3417,6 +3396,7 @@ dependencies = [
  "console_error_panic_hook",
  "ducklink",
  "ducktape-app",
+ "ducktape-av",
  "ducktape-host",
  "ducktape-host-web",
  "ducktape-phone",
@@ -6786,20 +6766,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6480ccc157a1389bb2e4891b24751b0f798ba640d22386f23143fbcc89da195a"
 dependencies = [
  "libc",
-]
-
-[[package]]
-name = "light"
-version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/core?rev=b9aea6f699a29a15843a8e1c9cc1be0a991aab1f#b9aea6f699a29a15843a8e1c9cc1be0a991aab1f"
-dependencies = [
- "abi",
- "borsh",
- "commonware-codec",
- "commonware-cryptography",
- "commonware-storage",
- "keyscheme",
- "thiserror 2.0.20",
 ]
 
 [[package]]

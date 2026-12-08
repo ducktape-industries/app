@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- The artifact origin's loader: takes its page's port, then shows the artifact under /a/<key>/, read through sw.js. -->
+<!-- The artifact origin's loader: takes a port from a page its node lists at /pages, then shows the artifact under /a/<key>/, read through sw.js. -->
 <html lang="en">
   <head>
     <meta charset="utf-8" />
@@ -11,13 +11,10 @@
   </head>
   <body>
     <script type="module">
-      const site = location.hostname.replace(/^artifact\./, "");
       const key = crypto.randomUUID();
-      const fromTheApp = (origin) => {
-        const url = new URL(origin);
-        const host = url.hostname;
-        return url.protocol === location.protocol && host !== location.hostname && (host === site || host.endsWith(`.${site}`));
-      };
+      const listed = fetch("/pages")
+        .then((answer) => (answer.ok ? answer.json() : []))
+        .catch(() => []);
       let port = null;
       let frame = null;
       navigator.serviceWorker.addEventListener("message", (event) => {
@@ -28,7 +25,9 @@
       navigator.serviceWorker.startMessages();
       addEventListener("message", async (event) => {
         const address = event.data && event.data.address;
-        if (port || !fromTheApp(event.origin) || !event.ports[0] || typeof address !== "string") return;
+        if (port || !event.ports[0] || typeof address !== "string") return;
+        const pages = await listed;
+        if (port || !Array.isArray(pages) || !pages.includes(event.origin)) return;
         port = event.ports[0];
         port.onmessage = (told) => {
           if (told.data && told.data.reload && frame) frame.contentWindow.location.reload();

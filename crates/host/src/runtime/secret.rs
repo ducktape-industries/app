@@ -1,13 +1,11 @@
-//! `store.secret_get` / `store.secret_set`: a view's secrets, kept by the OS's key store
-//! (`contract::Secrets`) under a name of the network, the seated key, the program and the
-//! view's key, never in the store's file.
+//! `store.secret_get` / `store.secret_set`: a view's window onto the host's secrets (`crate::secrets`),
+//! reaching only the names of its own network, seated key and program.
 
 use super::View;
 use super::kernel::{Answer, in_order, spawn_reply};
 use super::wire::{self, methods, methods::Capability, methods::refusal};
-use crate::contract::{KeyRefusal, Secrets};
-
-const NO_STORE: &str = "This device has no key store, so it keeps no secret.";
+use crate::contract::KeyRefusal;
+use crate::secrets::Owner;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Request {
@@ -87,18 +85,12 @@ fn name_of(view: &View, props: &Option<Vec<u8>>, key: &str) -> Result<String, wi
             "no key is unlocked, and a secret is kept only for one",
         ));
     }
-    Ok(name(&connection.chain, &signer, view.program, key))
-}
-
-fn name(chain: &str, signer: &str, program: &str, key: &str) -> String {
-    let escaped = super::store::escaped;
-    format!(
-        "view-secret:{}:{}:{}:{}",
-        escaped(chain),
-        escaped(signer),
-        escaped(program),
-        escaped(key)
-    )
+    let owner = Owner {
+        chain: &connection.chain,
+        signer: &signer,
+        program: view.program,
+    };
+    Ok(owner.named(key))
 }
 
 fn ask(view: &mut View, id: u64, name: String, request: Request) {
@@ -113,19 +105,16 @@ fn ask(view: &mut View, id: u64, name: String, request: Request) {
     });
     let queue = name.clone();
     in_order(&queue, move || {
-        let _ = tell.send(kept(crate::contract::os().secrets(), &name, &request));
+        let _ = tell.send(kept(&name, &request));
     });
 }
 
-fn kept(secrets: Option<&dyn Secrets>, name: &str, request: &Request) -> Answer {
-    let secrets = secrets
-        .ok_or_else(|| KeyRefusal::NoStore(NO_STORE.into()))
-        .map_err(refused)?;
+fn kept(name: &str, request: &Request) -> Answer {
     let answered = match request {
-        Request::Get(_) => secrets.get(name).map(|value| methods::encode(&value)),
-        Request::Set(_, value) => secrets
-            .set(name, value.as_deref())
-            .map(|()| methods::encode(&())),
+        Request::Get(_) => crate::secrets::read(name).map(|value| methods::encode(&value)),
+        Request::Set(_, value) => {
+            crate::secrets::keep(name, value.as_deref()).map(|()| methods::encode(&()))
+        }
     };
     answered.map_err(refused)
 }

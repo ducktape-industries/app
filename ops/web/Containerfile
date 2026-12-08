@@ -1,7 +1,0 @@
-# The web image: Caddy serving on 8080, from /srv/web, the page ops/web/build.sh made, with each file's precompressed
-# copies; a config.json mounted there names the node (crates/web-shell/README.md). ops/web/image.sh packages it; nothing
-# compiles here.
-FROM docker.io/library/caddy:2.10-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d
-COPY ops/web/Caddyfile /etc/caddy/Caddyfile
-COPY page /srv/web
-EXPOSE 8080

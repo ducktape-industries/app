@@ -153,7 +153,7 @@ pub trait OsServices: Send + Sync + 'static {
     }
     /// The shell's player of video files; `None`, the default, where it plays none: a view's
     /// video then hears Unsupported.
-    #[cfg(all(feature = "av", not(feature = "browser")))]
+    #[cfg(feature = "av")]
     fn videos(&self) -> Option<&dyn Videos> {
         None
     }
@@ -179,7 +179,7 @@ pub trait OsServices: Send + Sync + 'static {
 
 /// A shell's player of video files ([`OsServices::videos`]): the host reads each video's bytes
 /// from the network as the movie asks for them, and places, pauses and fits the movie this opens.
-#[cfg(all(feature = "av", not(feature = "browser")))]
+#[cfg(feature = "av")]
 pub trait Videos: Send + Sync {
     /// A movie of the file named `name`, read through `bytes` as it plays, unless `paused`.
     fn open(

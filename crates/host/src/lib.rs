@@ -65,6 +65,7 @@ pub mod push;
 pub mod render;
 pub mod runner;
 pub mod runtime;
+pub mod secrets;
 pub(crate) mod send_trace;
 #[cfg(feature = "ui")]
 pub mod session;

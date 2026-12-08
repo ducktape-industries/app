@@ -1,4 +1,4 @@
-//! Web Push: the page's service worker (`www/sw.js`) registered and the browser's push subscription made with
+//! Web Push: through the service worker the page registered (`www/sw.js`), the browser's push subscription made with
 //! pushd's VAPID key once banners are allowed, handed to the registrar as this device's `web` token; a pushed
 //! notice taken down with the page's own; a click heard back as its link; on an iPhone's tab, how to get pushes.
 
@@ -86,8 +86,6 @@ fn workers() -> Option<ServiceWorkerContainer> {
 }
 
 async fn subscription(workers: &ServiceWorkerContainer) -> Result<String, JsValue> {
-    let worker = format!("{}/sw.js", crate::page::PAGE_PATH);
-    JsFuture::from(workers.register(&worker)).await?;
     let ready: ServiceWorkerRegistration = JsFuture::from(workers.ready()?).await?.unchecked_into();
     let manager = ready.push_manager()?;
     let kept = JsFuture::from(manager.get_subscription()?).await?;

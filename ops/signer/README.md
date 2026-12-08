@@ -15,11 +15,10 @@ output, `contract.txt`: the signer takes a need only with the outputs its builde
 job that kept nothing would refuse `publish`. The three signing jobs name `signer-eddy`
 (account 63) as their only runner, so no other account can claim or report them. The fourth tool,
 `testflight.sh`, signs and uploads the phone's TestFlight builds for `testflight.toml`'s `upload`
-job (a `testflight` dispatch), which names signer-eddy too. Two more serve a contract roll:
-`switch.sh` for `switch.toml` (a `switch` dispatch once duckpond answers the new contract) and
-`hold.sh` for `release-web.toml`. They share `r2.sh`,
+job (a `testflight` dispatch), which names signer-eddy too. One more serves a contract roll:
+`switch.sh` for `switch.toml` (a `switch` dispatch once duckpond answers the new contract). It uses `r2.sh`,
 which writes `contract/<N>/<client>.json` in R2, the record core's `ducktape roll` waits on for
-each client (desktop-stable, desktop-nightly, phone, web) before it stamps N, after
+each client (desktop-stable, desktop-nightly, phone) before it stamps N, after
 `<client>.json.sig`, the release key's signature over the record's bytes under its own namespace
 (`RECORD_NS`, so no record signature is a release signature): `r2.sh` builds
 `sign-record` (crates/updater) from the signer's checkout before it reads the key, as
@@ -33,7 +32,6 @@ each client (desktop-stable, desktop-nightly, phone, web) before it stamps N, af
 | `ducktape-mirror.sh` | core's release-ducktape outputs: `inputs/programs/` (`programs-<sha256>.tar.zst`, `programs.sha256`, `release.json`), `inputs/web/` (`web-<sha256>.tar.zst`, `web.sha256`) and `inputs/<platform>/ducktape-<platform>` and `halo-<platform>`, each with its `.sha256`, for `linux-x86_64`, `linux-aarch64` and `macos-aarch64` | nothing; it uploads to R2 under `ducktape/`, or `ducktape/nightly/` or `ducktape/development/` for `SIGNER_ENV_CHANNEL` `nightly` or `development`, each part only over an older one: the programs pack (judged by `release.json`'s `programs_time`, else its `time`) when `inputs/programs/` holds one, and the web pack with the binaries (judged by `time`) when `inputs/web/` is there; the `release.json` it writes keeps the bucket's newer part of each, and the download page to `app/index.html` |
 | `testflight.sh` | `inputs/archive/Ducktape.xcarchive.tar.gz`, `inputs/contract/contract.txt` | `publish.json`, asking for the tag `testflight/<build>`; on `live N` it uploads to TestFlight, then writes the record `contract/<N>/phone.json` naming the build; on `held N` it puts the archive at `contract/<N>/phone/` in R2 with the record `contract/<N>/phone.json` |
 | `switch.sh` | `inputs/contract/contract.txt` (`live N` only), `SIGNER_ENV_CHANNEL` | nothing; `stable`, `nightly` or `development` copies `app/contract/<N>/<channel>.json` over `app/<channel>.json`, with the download page, when it is newer; `phone` fetches the held archive, checks its sha256 against `contract/<N>/phone.json` and uploads it with `testflight.sh` |
-| `hold.sh` | `inputs/build/contract.txt` (N) and every file under `inputs/build/held/`, `SIGNER_ENV_CLIENT` | nothing; it puts each file at `contract/<N>/<client>/` in R2, then the record `contract/<N>/<client>.json` naming each by url, sha256 and size |
 
 - **developer-id** finds the Developer ID Application identity in the keychain, makes or reuses its
   provisioning profile (`ops/apple-profile.swift`, with the notary key) for the bundle's own
@@ -80,8 +78,6 @@ each client (desktop-stable, desktop-nightly, phone, web) before it stamps N, af
   page, when its sequence is newer, and `phone` uploads the held archive through `testflight.sh`
   once its sha256 is the record's, that run's record replacing the held one. It asks for no tag: the
   hold did.
-- **hold** publishes a client nothing offers by itself: the web page, which the deploy takes from
-  its record. N is what the build job wrote in `contract.txt`.
 - **testflight** unpacks the archive the `archive` job packed (`ops/testflight-archive.sh` on the
   mac relay), takes its build number (`CFBundleVersion`, the commit's committer time) and runs
   `xcodebuild -exportArchive` with destination `upload`, team `8464KRUNQG` and the notary key, which
@@ -104,14 +100,12 @@ LaunchAgent's `PATH`; `testflight` exports with `/usr/bin` first, since Xcode's 
 "repos": {"app": {"developer-id": ["main", "dev"], "testflight": ["main", "dev"],
                   "release-manifest": {"stable": ["main"], "nightly": ["main", "dev"], "development": ["dev"]},
                   "r2-mirror": {"stable": ["main"], "nightly": ["main", "dev"], "development": ["dev"]},
-                  "switch": ["main", "dev"], "hold": ["main", "dev"]},
-          "services": {"hold": ["main"]}},
+                  "switch": ["main", "dev"]}},
 "tools": {"developer-id": ["<app checkout>/ops/signer/developer-id.sh"],
           "release-manifest": ["<app checkout>/ops/signer/release-manifest.sh"],
           "r2-mirror": ["<app checkout>/ops/signer/r2-mirror.sh"],
           "testflight": ["<app checkout>/ops/signer/testflight.sh"],
-          "switch": ["<app checkout>/ops/signer/switch.sh"],
-          "hold": ["<app checkout>/ops/signer/hold.sh"]},
+          "switch": ["<app checkout>/ops/signer/switch.sh"]},
 "publish": {"app": {"release-manifest": {"files": "/shared/releases/app/", "tags": "release/"},
                     "testflight": {"tags": "testflight/"}}}
 ```

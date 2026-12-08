@@ -27,6 +27,7 @@ pub const READ_PARAM: &str = "read";
 
 pub mod route {
     pub const STATUS: &str = "/v1/status";
+    pub const ARTIFACT: &str = "/v1/artifact";
     pub const LISTED: &str = "/v1/listed";
     pub const CAPABILITIES: &str = "/v1/capabilities";
     pub const SUBMIT: &str = "/v1/submit";
@@ -515,6 +516,13 @@ impl BorshDeserialize for Status {
             roles,
         })
     }
+}
+
+/// The artifact origin a node's settings name and the page origins its loader takes messages from.
+#[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+pub struct Artifact {
+    pub origin: String,
+    pub pages: Vec<String>,
 }
 
 impl Status {

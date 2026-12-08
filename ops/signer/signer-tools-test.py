@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Tests for the signer's tools (developer-id.sh, release-manifest.sh, r2-mirror.sh, ducktape-mirror.sh, testflight.sh, switch.sh, hold.sh, all over r2.sh): each runs in a copy of its repo over stubs of security, the signing scripts, cargo, curl, aws and xcodebuild, which log what they saw.
+# Tests for the signer's tools (developer-id.sh, release-manifest.sh, r2-mirror.sh, ducktape-mirror.sh, testflight.sh, switch.sh, all over r2.sh): each runs in a copy of its repo over stubs of security, the signing scripts, cargo, curl, aws and xcodebuild, which log what they saw.
 # Run it with `python3 ops/signer/signer-tools-test.py`; it needs only python3, bash and tar.
 import base64
 import hashlib
@@ -195,7 +195,7 @@ class Rig:
         self.repo = root / "repo"
         (self.repo / "ops" / "signer").mkdir(parents=True)
         for tool in ("developer-id.sh", "release-manifest.sh", "r2-mirror.sh", "download-page.py", "ducktape-mirror.sh", "testflight.sh",
-                     "r2.sh", "switch.sh", "hold.sh"):
+                     "r2.sh", "switch.sh"):
             shutil.copy(HERE / tool, self.repo / "ops" / "signer" / tool)
         sign = self.repo / "ops" / "sign-app-macos.sh"
         sign.write_text(LOGGING + "\nlog('sign-app-macos', profile=Path(os.environ['DUCKTAPE_PROVISIONING_PROFILE']).read_text())\n"
@@ -336,7 +336,7 @@ def said(ran):
 
 class Modes(unittest.TestCase):
     def test_each_tool_the_signer_runs_is_executable(self):
-        for tool in ("developer-id.sh", "release-manifest.sh", "r2-mirror.sh", "ducktape-mirror.sh", "testflight.sh", "switch.sh", "hold.sh"):
+        for tool in ("developer-id.sh", "release-manifest.sh", "r2-mirror.sh", "ducktape-mirror.sh", "testflight.sh", "switch.sh"):
             self.assertTrue(os.access(HERE / tool, os.X_OK), f"the signer runs {tool} by its path, so it must be executable")
 
 
@@ -887,54 +887,6 @@ class Switch(unittest.TestCase):
         ran = self.rig.run("switch.sh", SIGNER_ENV_CHANNEL="stable")
         self.assertNotEqual(ran.returncode, 0)
         self.assertIn("does not answer contract 12 yet", ran.stderr)
-        self.assertEqual(self.rig.entries(), [])
-
-
-class Hold(unittest.TestCase):
-    def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.rig = Rig(Path(self.temp.name))
-        self.build = self.rig.inputs / "build"
-        (self.build / "held").mkdir(parents=True)
-        (self.build / "held" / "web-0123.tar.zst").write_bytes(b"harness")
-        (self.build / "contract.txt").write_text("12\n")
-
-    def tearDown(self):
-        self.temp.cleanup()
-
-    def test_it_puts_each_file_under_its_contract_then_the_record_naming_each(self):
-        ran = self.rig.run("hold.sh", SIGNER_ENV_CLIENT="web")
-        self.assertEqual(ran.returncode, 0, said(ran))
-        uploads = self.rig.entries("aws")
-        self.assertEqual([entry["argv"][3] for entry in uploads],
-                         ["s3://ducktape-bucket/contract/12/web/web-0123.tar.zst",
-                          "s3://ducktape-bucket/contract/12/web.json.sig",
-                          "s3://ducktape-bucket/contract/12/web.json"])
-        url = "https://dl.ducktape.industries/contract/12/web/web-0123.tar.zst"
-        [signing] = self.rig.entries("sign-record")
-        self.assertEqual(signing["signed"], uploads[2]["sent"])
-        self.assertEqual(json.loads(uploads[2]["sent"]), {
-            "client": "web", "contract": 12, "commit": COMMIT,
-            "files": {"web-0123.tar.zst": {"url": url, "sha256": hashlib.sha256(b"harness").hexdigest(), "size": 7}}})
-        for value in SECRETS.values():
-            self.assertNotIn(value, said(ran))
-
-    def test_without_a_client_it_holds_nothing(self):
-        ran = self.rig.run("hold.sh")
-        self.assertNotEqual(ran.returncode, 0)
-        self.assertIn("CLIENT", ran.stderr)
-        self.assertEqual(self.rig.entries(), [])
-
-    def test_a_contract_that_is_no_number_holds_nothing(self):
-        (self.build / "contract.txt").write_text("live 12\n")
-        ran = self.rig.run("hold.sh", SIGNER_ENV_CLIENT="web")
-        self.assertNotEqual(ran.returncode, 0)
-        self.assertEqual(self.rig.entries(), [])
-
-    def test_a_build_that_kept_nothing_holds_nothing(self):
-        (self.build / "held" / "web-0123.tar.zst").unlink()
-        ran = self.rig.run("hold.sh", SIGNER_ENV_CLIENT="web")
-        self.assertNotEqual(ran.returncode, 0)
         self.assertEqual(self.rig.entries(), [])
 
 

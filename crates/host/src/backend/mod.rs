@@ -16,8 +16,6 @@ mod endpoints;
 pub mod founding;
 pub mod identity;
 pub mod join;
-#[cfg(feature = "light")]
-pub mod light;
 #[cfg_attr(not(feature = "live-client"), allow(dead_code))]
 pub mod live;
 pub mod passkey;

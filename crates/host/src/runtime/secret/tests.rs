@@ -14,6 +14,15 @@ fn connected() -> (View, std::sync::Arc<super::super::roster::Network>) {
     (view, network)
 }
 
+fn name(chain: &str, signer: &str, program: &str, key: &str) -> String {
+    Owner {
+        chain,
+        signer,
+        program,
+    }
+    .named(key)
+}
+
 fn answers(view: &mut View, enough: usize) -> Vec<(u64, Answer)> {
     let mut changed = view.replies.changes();
     let mut heard = Vec::new();
@@ -64,21 +73,6 @@ fn asks_read_as_their_requests_and_a_key_is_never_empty() {
 }
 
 #[test]
-fn a_secret_is_named_by_its_network_key_program_and_key_alone() {
-    let named = name("dev#01", "aa01", "telegram", "dc/2");
-    assert_eq!(named, "view-secret:dev_2301:aa01:telegram:dc_2f2");
-    for other in [
-        name("dev#02", "aa01", "telegram", "dc/2"),
-        name("dev#01", "bb02", "telegram", "dc/2"),
-        name("dev#01", "aa01", "chat", "dc/2"),
-        name("dev#01", "aa01", "telegram", "dc/4"),
-    ] {
-        assert_ne!(other, named);
-    }
-    assert_ne!(name("a:b", "c", "p", "k"), name("a", "b:c", "p", "k"));
-}
-
-#[test]
 fn a_secret_needs_a_seated_key() {
     let (view, _network) = connected();
     for props in [None, seated("")] {
@@ -94,14 +88,11 @@ fn a_secret_needs_a_seated_key() {
 }
 
 #[test]
-fn a_device_with_no_key_store_keeps_no_secret() {
-    for request in [
-        Request::Get("dc/2".into()),
-        Request::Set("dc/2".into(), Some(b"k".to_vec())),
-    ] {
-        let refused = kept(None, "view-secret:dev_2301:aa01:telegram:dc_2f2", &request);
-        assert_eq!(refused.unwrap_err().code, refusal::NO_SECRET_STORE);
-    }
+fn a_store_refusal_reads_as_its_wire_refusal() {
+    let no_store = KeyRefusal::NoStore("This device has no key store.".into());
+    assert_eq!(refused(no_store).code, refusal::NO_SECRET_STORE);
+    let denied = KeyRefusal::Denied("The key store is locked.".into());
+    assert_eq!(refused(denied).code, refusal::SECRET_STORE_REFUSED);
 }
 
 #[test]

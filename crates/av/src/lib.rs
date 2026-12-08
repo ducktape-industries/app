@@ -93,7 +93,6 @@ mod mac;
 mod meter;
 #[cfg(all(feature = "call", not(target_family = "wasm")))]
 pub mod mixer;
-#[cfg(not(target_family = "wasm"))]
 mod movie;
 #[cfg(not(target_family = "wasm"))]
 mod owner;
@@ -151,7 +150,6 @@ pub use backend::leased;
 pub use meter::Meter;
 #[cfg(feature = "call")]
 pub use meter::Speaking;
-#[cfg(not(target_family = "wasm"))]
 pub use movie::{Movie, MovieBytes, MovieEnd, MoviePiece, PLAYS_VIDEO};
 pub use sound::Sound;
 

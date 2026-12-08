@@ -221,6 +221,10 @@ impl Client {
         Ok(status)
     }
 
+    pub async fn artifact(&self) -> Result<Option<wire::Artifact>> {
+        answered(self.reads.get(&self.url(route::ARTIFACT))).await
+    }
+
     pub async fn listed(&self) -> Result<()> {
         let answer = self.http.get(&self.url(route::LISTED)).await?;
         let status = answer.status();

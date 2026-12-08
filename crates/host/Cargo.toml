@@ -79,9 +79,6 @@ passkey = ["dep:keyscheme"]
 # a recovery key made, or typed to join an account (`backend/recovery.rs`, keystore's BIP39 words and
 # the ed25519 key they hold): the desktop and the web shell. Off by default for the same reason
 recovery = ["dep:keystore", "dep:commonware-cryptography", "dep:commonware-codec", "noded-client/commonware"]
-# light mode: the roster read from the chain's proofs (`backend/light.rs`, core's `light`): the
-# web shell. Off by default for the same reason
-light = ["dep:light"]
 # the test helpers the desktop shell's tests reach (`*_for_test`,
 # `test_style`, ...): on for every test build, never for a shipped one;
 # `wat` turns the test views' text into the wasm a runner takes
@@ -111,8 +108,6 @@ keyscheme = { git = "duck://duckpond-725bcad1/forge/core", rev = "b9aea6f699a29a
 keystore = { workspace = true, optional = true }
 commonware-cryptography = { workspace = true, optional = true }
 commonware-codec = { workspace = true, optional = true }
-# feature `light` only
-light = { git = "duck://duckpond-725bcad1/forge/core", rev = "b9aea6f699a29a15843a8e1c9cc1be0a991aab1f", package = "light", optional = true }
 base64.workspace = true
 # The roster's full query surface: its programs and its view-only entries.
 blob.workspace = true

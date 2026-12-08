@@ -2,7 +2,7 @@
 # Builds the web page from this tree into $1 (default target/web/page), and $1.sha256 listing every file it holds: the
 # shell with the `web` profile for wasm32, wasm-bindgen's page glue (the lock's version, installed when missing), wasm-opt
 # -Oz, the page, its service worker, manifest and icon, the artifact origin's loader and worker (artifact/), and a brotli
-# and a gzip copy beside each file. It compiles on a build node; ops/web/image.sh packages it.
+# and a gzip copy beside each file. It compiles on a build node; core's release packs it for the node to serve.
 set -eu
 PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
 export PATH
