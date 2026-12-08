@@ -129,7 +129,7 @@ impl Spot {
 }
 
 /// One row Spotlight lists: what it is (`kind`), its words, what running it does, and the
-/// part of the list it sits in when nothing is typed (`section`).
+/// part of the list it sits in when nothing is typed (`section`), and its network.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SpotRow {
     pub(crate) kind: String,
@@ -138,6 +138,35 @@ pub(crate) struct SpotRow {
     pub(crate) spot: Spot,
     pub(crate) held: bool,
     pub(crate) section: Option<&'static str>,
+    pub(crate) network: Option<RowNetwork>,
+}
+
+/// The network a Spotlight row is of: the chain it runs on and the name it is shown by.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RowNetwork {
+    pub(crate) chain: String,
+    pub(crate) label: String,
+    pub(crate) connected: bool,
+}
+
+/// What a picked Spotlight row runs, and the chain it runs on: none for the app's own rows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Picked {
+    pub(crate) chain: Option<String>,
+    pub(crate) spot: Spot,
+}
+
+impl SpotRow {
+    pub(crate) fn chain(&self) -> Option<&str> {
+        self.network.as_ref().map(|network| network.chain.as_str())
+    }
+
+    pub(crate) fn picked(&self) -> Picked {
+        Picked {
+            chain: self.chain().map(str::to_owned),
+            spot: self.spot.clone(),
+        }
+    }
 }
 
 pub(crate) struct Overlays {
@@ -311,11 +340,11 @@ impl Overlays {
         std::mem::take(&mut self.left_by_keys)
     }
 
-    pub(crate) fn chain(&self, cx: &gpui_kit::App) -> String {
-        self.session.read(cx).get().chain.clone()
-    }
-
-    pub(crate) fn submit(&mut self, picked: Option<Spot>, cx: &mut Context<Self>) -> Option<Spot> {
+    pub(crate) fn submit(
+        &mut self,
+        picked: Option<Picked>,
+        cx: &mut Context<Self>,
+    ) -> Option<Picked> {
         if picked.is_some() {
             self.close(Overlay::Spotlight, cx);
         }

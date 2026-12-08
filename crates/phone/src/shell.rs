@@ -2273,7 +2273,7 @@ impl Root {
             Page::Group(group) => {
                 let members: Vec<_> = home::listed(&self.shared, cx)
                     .into_iter()
-                    .filter(|row| row.group.as_deref() == Some(group) && !row.pending)
+                    .filter(|row| row.group.as_deref() == Some(group))
                     .collect();
                 let badges = self.shared.rail.read(cx).badges().clone();
                 let page = group::page(group, &members, &badges, palette, window, cx);

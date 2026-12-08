@@ -813,6 +813,9 @@ fn settings_sections_are_headings_apart_from_their_pages(cx: &mut TestAppContext
 #[gpui_kit::test]
 fn an_empty_window_opens_what_its_field_finds(cx: &mut TestAppContext) {
     let (app, _, view, mut native) = console(cx);
+    for program in ["cmdtest-alpha", "cmdtest-beta"] {
+        crate::runtime::seat_compiled_for_test(&app.net.network, program, program, "");
+    }
     let roster = crate::runtime::Roster::listing(&["cmdtest-alpha", "cmdtest-beta"]);
     app.rail
         .update(&mut native, |rail, cx| rail.read_off(roster, cx));

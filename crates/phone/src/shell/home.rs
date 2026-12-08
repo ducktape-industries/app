@@ -12,7 +12,7 @@ use super::look::{self, Palette};
 use super::stack::{Opened, Tab};
 use ducktape_host::a11y::Control as _;
 use ducktape_host::runtime::notify::{Entry, wall};
-use ducktape_host::runtime::{Prep, RailRow};
+use ducktape_host::runtime::{Prep, RailRow, Ships};
 use ducktape_host::session::{Link, Notifications, Shared};
 use gpui_kit::component::RoleOverride;
 use gpui_kit::component::input::{Input, InputState};
@@ -76,7 +76,7 @@ pub fn listed(shared: &Shared, cx: &App) -> Vec<RailRow> {
         .read(cx)
         .rows()
         .iter()
-        .filter(|row| !row.empty && !row.in_settings())
+        .filter(|row| row.ships == Ships::View && !row.in_settings())
         .cloned()
         .collect()
 }
@@ -88,7 +88,7 @@ pub fn row_of(shared: &Shared, program: &str, cx: &App) -> Option<RailRow> {
         .read(cx)
         .rows()
         .iter()
-        .find(|row| !row.empty && row.program == program)
+        .find(|row| row.ships == Ships::View && row.program == program)
         .cloned()
 }
 
@@ -296,13 +296,15 @@ impl Run {
             .collect();
         if run
             .iter()
-            .any(|row| row.pending || row.prep == Prep::Reading)
+            .any(|row| row.coming() || row.prep == Prep::Reading)
         {
             let read = run.iter().filter(|row| row.prep != Prep::Reading).count();
             let total = run.len();
             return Some(format!("Loading {}/{total}", (read + 1).min(total)));
         }
-        let views: Vec<&RailRow> = run.into_iter().filter(|row| !row.empty).collect();
+        let views: Vec<&RailRow> = (run.into_iter())
+            .filter(|row| row.ships == Ships::View)
+            .collect();
         let left = views.iter().filter(|row| row.prep != Prep::Settled).count();
         if left == 0 {
             return None;
@@ -486,8 +488,9 @@ pub fn home(
     let query = field.read(cx).value().trim().to_lowercase();
     let counting = run.caption(shared.rail.read(cx).rows());
     let all = listed(shared, cx);
-    let loading = all.is_empty() || all.iter().any(|row| row.pending);
-    let shown: Vec<RailRow> = all.into_iter().filter(|row| !row.pending).collect();
+    let rail = shared.rail.read(cx).rows();
+    let loading = waits(rail);
+    let shown: Vec<RailRow> = all;
     let count = shown.len();
     let rows: Vec<RailRow> = shown
         .into_iter()
@@ -1264,10 +1267,38 @@ pub fn tab_bar(
         .children(items)
 }
 
+fn waits(rail: &[RailRow]) -> bool {
+    let coming = rail.iter().any(|row| row.coming() && !row.in_settings());
+    rail.is_empty() || coming
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use view_wire::manifest::Tint;
+
+    #[test]
+    fn home_waits_while_the_rail_is_empty_or_a_program_is_still_read() {
+        let failed_unread = RailRow {
+            ships: Ships::Unknown,
+            ..row("Chat", None)
+        };
+        let reading = RailRow {
+            ships: Ships::Unknown,
+            prep: Prep::Reading,
+            ..row("Chat", None)
+        };
+        assert!(waits(&[]), "an empty rail is still on its way");
+        assert!(
+            !waits(&[failed_unread]),
+            "a program that failed before its manifest ends the wait"
+        );
+        assert!(waits(&[reading]), "a program still read keeps it");
+        assert!(
+            !waits(&[row("Chat", None)]),
+            "a program with a view ends it"
+        );
+    }
 
     #[test]
     fn home_paint_reports_first_draw_and_readiness_once() {
@@ -1291,8 +1322,7 @@ mod tests {
             group: None,
             description: String::new(),
             note,
-            empty: false,
-            pending: false,
+            ships: Ships::View,
             prep: Prep::Settled,
         }
     }
@@ -1356,19 +1386,19 @@ mod tests {
         let rows = |states: &[(&'static str, char)]| -> Vec<RailRow> {
             (states.iter())
                 .map(|&(program, state)| {
-                    let (prep, pending) = match state {
-                        'R' => (Prep::Reading, true),
-                        'r' => (Prep::Waiting, true),
-                        'W' => (Prep::Waiting, false),
-                        'K' => (Prep::Working, false),
-                        'H' => (Prep::Reading, false),
-                        _ => (Prep::Settled, false),
+                    let (prep, ships) = match state {
+                        'R' => (Prep::Reading, Ships::Unknown),
+                        'r' => (Prep::Waiting, Ships::Unknown),
+                        'W' => (Prep::Waiting, Ships::View),
+                        'K' => (Prep::Working, Ships::View),
+                        'H' => (Prep::Reading, Ships::View),
+                        'N' => (Prep::Settled, Ships::Nothing),
+                        _ => (Prep::Settled, Ships::View),
                     };
                     RailRow {
                         program,
                         prep,
-                        pending,
-                        empty: state == 'N',
+                        ships,
                         ..row(program, (prep != Prep::Settled).then_some("Loading"))
                     }
                 })

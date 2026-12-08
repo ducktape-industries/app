@@ -296,6 +296,17 @@ pub(in crate::shell) fn open_now(
     native.update(|_, cx| *view.read(cx).overlays().read(cx).get())
 }
 
+pub(in crate::shell) fn run_picked(
+    view: &Entity<WindowRoot>,
+    picked: entities::Picked,
+    native: &mut VisualTestContext,
+) {
+    native.update(|_, cx| {
+        let (overlays, app) = (view.read(cx).overlays(), view.read(cx).app.clone());
+        super::overlays::run(&overlays, &app, Some(picked), cx);
+    });
+}
+
 pub(in crate::shell) fn run_spot(
     view: &Entity<WindowRoot>,
     spot: entities::Spot,
@@ -303,7 +314,12 @@ pub(in crate::shell) fn run_spot(
 ) {
     native.update(|_, cx| {
         let (overlays, app) = (view.read(cx).overlays(), view.read(cx).app.clone());
-        super::overlays::run(&overlays, &app, Some(spot), cx);
+        let chain = app.session.read(cx).get().chain.clone();
+        let picked = entities::Picked {
+            chain: Some(chain),
+            spot,
+        };
+        super::overlays::run(&overlays, &app, Some(picked), cx);
     });
 }
 

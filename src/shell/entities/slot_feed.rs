@@ -97,7 +97,7 @@ impl SlotFeed {
             let rows = rail
                 .rows()
                 .iter()
-                .filter(|row| !row.empty)
+                .filter(|row| row.ships == crate::runtime::Ships::View)
                 .map(|row| SlotRow {
                     program: row.program.to_owned(),
                     label: row.label.clone(),

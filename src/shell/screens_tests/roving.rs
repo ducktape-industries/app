@@ -83,9 +83,15 @@ fn settings_pages_are_one_tab_stop_whose_arrows_open_the_next(cx: &mut TestAppCo
 fn a_settings_radio_group_is_one_tab_stop_whose_arrows_pick(cx: &mut TestAppContext) {
     let mut seed = seeds::desk();
     seed.prefs.appearance = crate::backend::Appearance::Dark;
-    seed.roster = crate::runtime::Roster::listing(&["gate-a", "gate-b"]);
     let settings = Overlay::Settings(SettingsPage::Appearance);
     let (view, mut native) = open((seed, settings), cx);
+    let app = view.read_with(&native, |view, _| view.app.clone());
+    for program in ["gate-a", "gate-b"] {
+        crate::runtime::seat_compiled_for_test(&app.net.network, program, program, "");
+    }
+    let roster = crate::runtime::Roster::listing(&["gate-a", "gate-b"]);
+    app.rail
+        .update(&mut native, |rail, cx| rail.read_off(roster, cx));
     native.update(draw);
     let stops = tab_round(&mut native);
     assert_eq!(under(&stops, "theme/"), ["shell:theme/Dark"], "{stops:?}");

@@ -292,7 +292,7 @@ impl WindowRoot {
                 let at = super::windows::cascade(bounds, display, extent);
                 match program {
                     Some(program) => windows.open_another(program, &net, Some(at), cx),
-                    None => windows.show_spotlight(&net, cx),
+                    None => windows.show_spotlight(cx),
                 }
             })
         });
@@ -355,13 +355,9 @@ impl WindowRoot {
             )
             .on_action(cx.listener(|this, _: &ToggleSpotlight, _, cx| {
                 if this.app.windows.read(cx).headless() {
-                    let (windows, key) = (this.app.windows.clone(), this.key);
+                    let windows = this.app.windows.clone();
                     cx.defer(move |cx| {
-                        windows.update(cx, |windows, cx| {
-                            if let Some(net) = windows.net_of(key) {
-                                windows.show_spotlight(&net, cx)
-                            }
-                        })
+                        windows.update(cx, |windows, cx| windows.show_spotlight(cx))
                     });
                     return;
                 }

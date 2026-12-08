@@ -12,7 +12,7 @@ use super::super::ink::{self, Ink};
 use super::super::spin::{self, Spin};
 use super::super::{PaneMessage, WindowKey, WindowKind, WindowRoot, chord_label};
 use crate::a11y::Control as _;
-use crate::runtime::RailRow;
+use crate::runtime::{RailRow, Ships};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -54,7 +54,8 @@ fn matching(rows: Vec<RailRow>, query: &str) -> Vec<RailRow> {
 }
 
 fn empty_panes_message(rail: &[RailRow]) -> Option<&'static str> {
-    (!rail.iter().any(|row| !row.empty)).then_some("This network runs no program with a view.")
+    (rail.iter().all(|row| row.ships == Ships::Nothing))
+        .then_some("This network runs no program with a view.")
 }
 
 enum Place {
@@ -340,7 +341,7 @@ impl EmptyPane {
             .shown
             .rail
             .iter()
-            .filter(|row| !row.empty)
+            .filter(|row| row.ships == Ships::View)
             .cloned()
             .collect();
         let badges = self.shown.badges.clone();
@@ -669,8 +670,10 @@ mod tests {
             group: None,
             description: String::new(),
             note: None,
-            empty,
-            pending: false,
+            ships: match empty {
+                true => crate::runtime::Ships::Nothing,
+                false => crate::runtime::Ships::View,
+            },
             prep: crate::runtime::Prep::Settled,
         }
     }

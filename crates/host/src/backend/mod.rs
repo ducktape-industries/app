@@ -62,7 +62,7 @@ pub use session::{
 #[cfg(any(test, feature = "test-support"))]
 pub use session::{answer_open, seat_serial};
 pub use spotlight_recent::{
-    NetworkRecent, RecentRow, SpotlightRecent, load_spotlight_recent, save_spotlight_recent,
+    RecentRow, SpotlightRecent, load_spotlight_recent, save_spotlight_recent,
 };
 
 use std::path::Path;

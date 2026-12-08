@@ -552,7 +552,7 @@ fn a_stage_change_and_a_retry_each_turn_the_seat_once(cx: &mut TestAppContext) {
     // the install's coalesce into the one turn the retry is
     let instance = seat.read_with(&native, |seat, _| seat.instance());
     retry(&network, PROGRAM, instance);
-    wait_for_seat(&mounted, |seat| matches!(seat.slot, Slot::Failed(_)));
+    wait_for_seat(&mounted, |seat| matches!(seat.slot, Slot::Failed(..)));
     native.run_until_parked();
     assert_eq!(
         turns_of(&seat, &native),
@@ -560,7 +560,7 @@ fn a_stage_change_and_a_retry_each_turn_the_seat_once(cx: &mut TestAppContext) {
         "a retry turns the seat once"
     );
     assert!(
-        matches!(mounted.lock().unwrap().slot, Slot::Failed(_)),
+        matches!(mounted.lock().unwrap().slot, Slot::Failed(..)),
         "the retried load failed without a node"
     );
 }
@@ -1334,7 +1334,7 @@ fn a_seat_claimed_or_dropped_wakes_the_rail(cx: &mut TestAppContext) {
     // installed) each tell the rail
     let mounted = network.seats.lock().unwrap()[&key].clone();
     retry(&network, key.0, key.1);
-    wait_for_seat(&mounted, |seat| matches!(seat.slot, Slot::Failed(_)));
+    wait_for_seat(&mounted, |seat| matches!(seat.slot, Slot::Failed(..)));
     assert!(
         woken() >= 2,
         "a retry and its load did not both tell the rail"
@@ -2628,7 +2628,7 @@ fn a_parked_start_lands_late_and_a_death_under_its_init_fails_it(cx: &mut TestAp
     assert_eq!(pump.die(), 1);
     native.run_until_parked();
     draw_now(&mut native);
-    assert!(matches!(lock(&mounted).slot, Slot::Failed(_)));
+    assert!(matches!(lock(&mounted).slot, Slot::Failed(..)));
     let standin = seat.read_with(&native, |s, _| s.standin().cloned());
     assert!(
         standin.as_ref().is_some_and(|s| s.retry && !s.loading),
@@ -3287,10 +3287,13 @@ fn a_crash_ticket_previews_its_message_and_leaves_the_preview_only_by_send_or_ca
     let mounted = mounted_of(&seat, &native);
     mounted.lock().unwrap().show(
         0,
-        Slot::Failed(Failure::Trapped(Stopped {
-            reason: "unreachable executed".into(),
-            vm_dump: "Runner: Wasmtime\nwasm function 7".into(),
-        })),
+        Slot::Failed(
+            Failure::Trapped(Stopped {
+                reason: "unreachable executed".into(),
+                vm_dump: "Runner: Wasmtime\nwasm function 7".into(),
+            }),
+            None,
+        ),
     );
     cx.run_until_parked();
     let progress = |cx: &TestAppContext| {

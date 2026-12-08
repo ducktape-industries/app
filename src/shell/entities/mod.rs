@@ -2,7 +2,7 @@
 //! every shell shares (`ducktape_host::session::Shared`: `Session`,
 //! `Chain`, `Account`, `Screen`, `Rail`, `Notifications`, `Toast`,
 //! `Prefs`, `Seats`) and the desktop's own, one set per window (`Windows`
-//! holds those: `Desk`, `Overlays`, `Spotlight`, `Front`, `DotSlot`), each
+//! holds those: `Desk`, `Overlays`, `Front`, `DotSlot`; and the app's one `Spotlight`), each
 //! written by its own methods and by nothing else. `DeskSeats` tells the
 //! shared `Seats` which panes the windows' desks hold.
 
@@ -19,20 +19,24 @@ mod windows;
 
 pub(crate) use desk::Desk;
 pub(crate) use dot::DotSlot;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use ducktape_host::session::AccountState;
 #[cfg(test)]
 pub(crate) use ducktape_host::session::AccountStep;
 pub(crate) use ducktape_host::session::{
-    Account, AccountEvent, AccountState, Adding, Chain, Common, Founding, FoundingState,
-    ModelsNext, Net, NodeAt, Notifications, Observed, Phase, Prefs, Progress, Provider, Rail,
-    Screen, Seats, Secret, Session, SessionEvent, SessionState, Shared, Slice, Teardown,
-    TeardownRow, TeardownState, TeardownStep, Toast, Way, permission, spawn_on_runtime,
+    Account, AccountEvent, Adding, Chain, Common, Founding, FoundingState, ModelsNext, Net, NodeAt,
+    Notifications, Observed, Phase, Prefs, Progress, Provider, Rail, Screen, Seats, Secret,
+    Session, SessionEvent, SessionState, Shared, Slice, Teardown, TeardownRow, TeardownState,
+    TeardownStep, Toast, Way, permission, spawn_on_runtime,
 };
 pub(crate) use front::{Front, Listed, Popped};
-pub(crate) use overlays::{Hosted, Overlay, Overlays, Popover, SettingsPage, Spot, SpotRow};
+pub(crate) use overlays::{
+    Hosted, Overlay, Overlays, Picked, Popover, RowNetwork, SettingsPage, Spot, SpotRow,
+};
 pub(crate) use seats::DeskSeats;
 pub(crate) use sidebar_slot::SidebarSlot;
 pub(crate) use slot_feed::SlotFeed;
-pub(crate) use spotlight::Spotlight;
+pub(crate) use spotlight::{Reached, SpotNetwork, Spotlight, listed};
 pub(crate) use windows::{Posted, Windows, open_banner, posted};
 #[cfg(test)]
 mod account_tests;
@@ -87,7 +91,6 @@ pub(crate) struct WindowEntities {
     pub(crate) net: Net,
     pub(crate) desk: Entity<Desk>,
     pub(crate) overlays: Entity<Overlays>,
-    pub(crate) spotlight: Entity<Spotlight>,
     pub(crate) front: Entity<Slice<Front>>,
     pub(crate) dot: Entity<DotSlot>,
     pub(crate) sidebar: Entity<SidebarSlot>,

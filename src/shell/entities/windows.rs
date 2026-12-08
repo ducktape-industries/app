@@ -1,5 +1,5 @@
 //! The app's OS windows: every one open (its handle, its root view and its
-//! own entities: `Desk`, `Front`, `Overlays`, `Spotlight`, `DotSlot`),
+//! own entities: `Desk`, `Front`, `Overlays`, `DotSlot`), the app's one `Spotlight`,
 //! which is the console, which is in front, and the program in front
 //! (`active`: the one an untouched console desk opens). Its methods open,
 //! raise and close windows, keep one above other apps' windows (Keep on
@@ -71,6 +71,7 @@ pub(crate) struct Windows {
     console: Option<WindowKey>,
     /// The OS window in front, when it is one of ours.
     front: Option<WindowKey>,
+    spotlight: Entity<Spotlight>,
     spotlight_hands_back_to: Option<windows::FrontApp>,
     #[cfg(test)]
     handed_back: usize,
@@ -237,6 +238,7 @@ impl Windows {
             by_window: BTreeMap::new(),
             console: None,
             front: None,
+            spotlight: cx.new(|_| Spotlight::default()),
             spotlight_hands_back_to: None,
             #[cfg(test)]
             handed_back: 0,
@@ -315,11 +317,15 @@ impl Windows {
                     this.open_held(cx);
                 }
             }),
+            cx.observe(&net.session, |this, _, cx| this.spotlight_moved(cx)),
+            cx.observe(&net.rail, |this, _, cx| this.spotlight_moved(cx)),
+            cx.observe(&net.account, |this, _, cx| this.spotlight_moved(cx)),
             cx.observe(&net.teardown, move |this, teardown, cx| {
                 this.teardown_moved(id, &teardown, cx)
             }),
         ];
         self.nets.push((net.clone(), heard));
+        self.spotlight_moved(cx);
     }
 
     fn teardown_moved(
@@ -720,7 +726,7 @@ impl Windows {
     }
 
     /// The Net bound to `chain`, if one is held.
-    fn net_of_chain(&self, chain: &str, cx: &App) -> Option<Net> {
+    pub(crate) fn net_of_chain(&self, chain: &str, cx: &App) -> Option<Net> {
         (self.nets.iter().map(|(net, _)| net))
             .find(|net| {
                 net.network.chain() == Some(chain) || net.session.read(cx).get().chain == chain
@@ -825,7 +831,6 @@ impl Windows {
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn home(&self) -> &Net {
         &self.home
     }
@@ -998,7 +1003,6 @@ impl Windows {
             net: net.clone(),
             front: Front::of_desk(&desk, cx),
             overlays: cx.new(|cx| Overlays::new(&session, cx)),
-            spotlight: cx.new(|_| Spotlight::default()),
             dot: cx.new(|_| Slice::new(None)),
             sidebar: cx.new(|_| super::SidebarSlot::default()),
             desk,
@@ -1494,6 +1498,7 @@ impl Windows {
 
     /// The reader's account (`host.show`): the console bar's account menu,
     /// over the console, raised.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn show_account(&mut self, cx: &mut Context<Self>) {
         let home = self.home.clone();
         self.show_account_of(&home, cx);
@@ -1512,7 +1517,7 @@ impl Windows {
         }
     }
 
-    fn show_account_of(&mut self, net: &Net, cx: &mut Context<Self>) {
+    pub(crate) fn show_account_of(&mut self, net: &Net, cx: &mut Context<Self>) {
         let account = net.account.clone();
         let no_key_signs = account.read(cx).signer().is_empty();
         if no_key_signs {
@@ -1523,7 +1528,7 @@ impl Windows {
             return opens_the_key.update(cx, |account, cx| account.sign_in(cx));
         }
         if self.headless_desk() {
-            self.in_dialog(Overlay::Menu(super::Popover::Account), cx);
+            self.in_dialog_on(net, Overlay::Menu(super::Popover::Account), cx);
             return;
         }
         self.raise_console(cx);
@@ -1586,21 +1591,59 @@ impl Windows {
             .collect()
     }
 
-    pub(crate) fn show_spotlight(&mut self, on: &Net, cx: &mut Context<Self>) {
-        if self.headless() {
-            if self.front.is_none() {
-                self.spotlight_hands_back_to = windows::front_app();
-                if cfg!(target_os = "macos") {
-                    cx.activate(true);
-                }
+    pub(crate) fn spotlight(&self) -> &Entity<Spotlight> {
+        &self.spotlight
+    }
+
+    fn spotlight_moved(&mut self, cx: &mut Context<Self>) {
+        self.spotlight.update(cx, |_, cx| cx.notify());
+    }
+
+    pub(crate) fn show_spotlight(&mut self, cx: &mut Context<Self>) {
+        let over_the_console = !self.headless() & self.console.is_some();
+        if over_the_console {
+            self.raise_console(cx);
+            if let Some(own) = self.console_own() {
+                own.overlays
+                    .update(cx, |overlays, cx| overlays.open(Overlay::Spotlight, cx));
             }
-            self.in_dialog_on(on, Overlay::Spotlight, cx);
             return;
         }
-        self.raise_console(cx);
-        if let Some(own) = self.console_own() {
-            own.overlays
-                .update(cx, |overlays, cx| overlays.open(Overlay::Spotlight, cx));
+        if self.front.is_none() {
+            self.spotlight_hands_back_to = windows::front_app();
+            if cfg!(target_os = "macos") {
+                cx.activate(true);
+            }
+        }
+        let kind = WindowKind::Dialog(Overlay::Spotlight);
+        let open =
+            (self.by_window.iter()).find_map(|(key, own)| (own.kind == kind).then_some(*key));
+        let key = match open {
+            Some(key) => {
+                self.raise(key, cx);
+                key
+            }
+            None => {
+                let host = self.home.clone();
+                self.open_at(&host, kind, None, None, cx)
+            }
+        };
+        self.by_window[&key]
+            .overlays
+            .update(cx, |overlays, cx| overlays.open(Overlay::Spotlight, cx));
+    }
+
+    pub(crate) fn bring(&mut self, net: &Net, cx: &mut Context<Self>) {
+        let another_networks_console = !self.headless() & (*net != self.home);
+        if another_networks_console {
+            self.front_console(net, cx);
+        }
+    }
+
+    pub(crate) fn front_network(&mut self, node: String, cx: &mut Context<Self>) {
+        match self.net_of_node(&node, cx) {
+            Some(net) => self.front_console(&net, cx),
+            None => self.switch(node, cx),
         }
     }
 
@@ -2383,7 +2426,7 @@ impl Windows {
         let opens_nothing = !linked && launch.notice.is_none();
         let shows_spotlight = self.headless_desk() && opens_nothing;
         if shows_spotlight {
-            self.show_spotlight(&self.home.clone(), cx);
+            self.show_spotlight(cx);
         }
         if let Some(notice) = launch.notice {
             self.open_notice_row(notice, cx);
@@ -3077,6 +3120,7 @@ impl Windows {
             .into_iter()
             .partition(|(net, _)| self.live(net));
         self.nets = kept;
+        self.spotlight_moved(cx);
         for (net, heard) in gone {
             drop(heard);
             net.seats

@@ -109,7 +109,8 @@ impl Mounted {
             code: failed_on.and(asked_for),
         });
         let Slot::Ready(view) = &self.slot else {
-            self.slot = Slot::Failed(failure);
+            let known = self.slot.listing();
+            self.slot = Slot::Failed(failure, known);
             return;
         };
         let drawn = view
@@ -177,9 +178,9 @@ impl Mounted {
         self.to_start = None;
         self.wake.send_replace(());
         let Some((code, shown, asked_of)) = restart else {
-            self.slot = Slot::Failed(Failure::Refused(
-                "the seated key changed, and this view has no code to start again".into(),
-            ));
+            let known = self.slot.listing();
+            let why = "the seated key changed, and this view has no code to start again";
+            self.slot = Slot::Failed(Failure::Refused(why.into()), known);
             return true;
         };
         self.slot = Slot::Compiled(code.clone());
@@ -316,7 +317,7 @@ pub(super) enum Slot {
     Compiled(Box<ViewCode>),
     Ready(Box<View>),
     Empty,
-    Failed(Failure),
+    Failed(Failure, Option<Box<Listing>>),
 }
 
 #[derive(Clone)]
@@ -408,6 +409,42 @@ impl Slot {
                 | Slot::Listed(_)
                 | Slot::Compiling(_)
         )
+    }
+
+    pub(super) fn listing(&self) -> Option<Box<Listing>> {
+        match self {
+            Slot::Listed(listing) | Slot::Compiling(listing) => Some(listing.clone()),
+            Slot::Compiled(code) => Some(Box::new(Listing {
+                name: code.name.clone(),
+                icon: code.icon.clone(),
+                tint: code.tint,
+                group: code.group.clone(),
+                order: code.order,
+                description: code.description.clone(),
+                min_width: code.min_width,
+                width: code.width,
+                height: code.height,
+                capabilities: code.capabilities.clone(),
+                hosts: code.hosts.clone(),
+                wire: code.wire.clone(),
+            })),
+            Slot::Ready(view) => Some(Box::new(Listing {
+                name: view.name.clone(),
+                icon: view.icon.clone(),
+                tint: view.tint,
+                group: view.group.clone(),
+                order: view.order,
+                description: view.description.clone(),
+                min_width: view.min_width,
+                width: view.width,
+                height: view.height,
+                capabilities: view.capabilities.clone(),
+                hosts: Vec::new(),
+                wire: view.wire.clone(),
+            })),
+            Slot::Failed(_, known) => known.clone(),
+            Slot::Loading | Slot::Fetching { .. } | Slot::Read | Slot::Empty => None,
+        }
     }
 }
 
@@ -579,7 +616,7 @@ pub fn retry(network: &Network, program: &'static str, instance: u64) {
     let listing = network.roster.program_listing(program);
     let mut locked = lock(&seat);
     let stopped = matches!(&locked.slot, Slot::Ready(view) if view.fault.is_some());
-    if stopped || matches!(locked.slot, Slot::Failed(_)) {
+    if stopped || matches!(locked.slot, Slot::Failed(..)) {
         locked.slot = Slot::Loading;
     }
     locked.retry = None;

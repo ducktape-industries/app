@@ -739,13 +739,7 @@ pub struct RailRow {
     pub description: String,
     /// `Some` while the seat is on its way or failed; `None` once drawn.
     pub note: Option<&'static str>,
-    /// The program ships no view: the rail leaves it out.
-    pub empty: bool,
-    /// Its code not read yet (no seat, the bytes still coming, or read and
-    /// not shown until the rest of its roster read's are): whether it ships
-    /// a view is not known, so `empty` is `false` meanwhile and the row says
-    /// `Loading`. Home lists no program before this is known.
-    pub pending: bool,
+    pub ships: Ships,
     /// How far its code has come on this device (its readiest seat's):
     /// what a count of the programs being prepared reads.
     pub prep: Prep,
@@ -757,6 +751,21 @@ impl RailRow {
     pub fn in_settings(&self) -> bool {
         self.group.as_deref() == Some(SETTINGS_GROUP)
     }
+
+    pub fn coming(&self) -> bool {
+        self.ships == Ships::Unknown && self.prep != Prep::Settled
+    }
+}
+
+/// Whether a program ships a view, as far as this device has read its code.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Ships {
+    /// Its code not read yet, or failed before its manifest was read.
+    Unknown,
+    /// Its code read, and it ships no view.
+    Nothing,
+    /// Its manifest read: it ships a view, drawn, on its way, or failed since.
+    View,
 }
 
 /// How far a program's code has come on this device ([`RailRow::prep`]),
@@ -788,13 +797,62 @@ impl Prep {
     }
 }
 
+/// What a slot knows of its view's manifest: the words and the look the rail lists it by.
+struct Manifest<'a> {
+    name: &'a str,
+    icon: &'a str,
+    tint: Tint,
+    group: Option<&'a str>,
+    order: Option<u32>,
+    description: &'a str,
+}
+
+impl<'a> Manifest<'a> {
+    fn of(slot: &'a Slot) -> Option<Self> {
+        let manifest = match slot {
+            Slot::Ready(view) => Manifest {
+                name: &view.name,
+                icon: &view.icon,
+                tint: view.tint,
+                group: view.group.as_deref(),
+                order: view.order,
+                description: &view.description,
+            },
+            Slot::Compiled(code) => Manifest {
+                name: &code.name,
+                icon: &code.icon,
+                tint: code.tint,
+                group: code.group.as_deref(),
+                order: code.order,
+                description: &code.description,
+            },
+            Slot::Listed(listing) | Slot::Compiling(listing) | Slot::Failed(_, Some(listing)) => {
+                Manifest {
+                    name: &listing.name,
+                    icon: &listing.icon,
+                    tint: listing.tint,
+                    group: listing.group.as_deref(),
+                    order: listing.order,
+                    description: &listing.description,
+                }
+            }
+            Slot::Loading
+            | Slot::Fetching { .. }
+            | Slot::Read
+            | Slot::Empty
+            | Slot::Failed(_, None) => return None,
+        };
+        Some(manifest)
+    }
+}
+
 fn readiness(slot: &Slot) -> u8 {
     match slot {
         Slot::Ready(view) if !view.name.is_empty() => 0,
         Slot::Compiled(view) if !view.name.is_empty() => 1,
         Slot::Ready(_) | Slot::Compiled(_) => 2,
         Slot::Empty => 3,
-        Slot::Failed(_) => 4,
+        Slot::Failed(..) => 4,
         Slot::Loading
         | Slot::Fetching { .. }
         | Slot::Read
@@ -830,60 +888,36 @@ impl Roster {
                     .filter(|((name, _), _)| *name == program)
                     .min_by_key(|((_, instance), seat)| (readiness(&lock(seat).slot), *instance))
                     .map(|(_, seat)| lock(seat));
-                let (label, note, empty) = match seat.as_ref().map(|seat| &seat.slot) {
-                    Some(Slot::Ready(view)) if !view.name.is_empty() => {
-                        (view.name.clone(), None, false)
-                    }
-                    Some(Slot::Compiled(view)) if !view.name.is_empty() => {
-                        (view.name.clone(), None, false)
-                    }
-                    Some(Slot::Ready(_) | Slot::Compiled(_)) => {
-                        (named(program).to_owned(), None, false)
-                    }
-                    Some(Slot::Listed(listing) | Slot::Compiling(listing))
-                        if !listing.name.is_empty() =>
-                    {
-                        (listing.name.clone(), Some("Loading"), false)
-                    }
-                    Some(Slot::Empty) => (named(program).to_owned(), None, true),
-                    Some(Slot::Failed(_)) => (named(program).to_owned(), Some("Failed"), false),
-                    Some(_) | None => (named(program).to_owned(), Some("Loading"), false),
+                let slot = seat.as_ref().map(|seat| &seat.slot);
+                let manifest = slot.and_then(Manifest::of);
+                let ships = match (slot, &manifest) {
+                    (_, Some(_)) => Ships::View,
+                    (Some(Slot::Empty), None) => Ships::Nothing,
+                    _ => Ships::Unknown,
                 };
-                let pending = matches!(
-                    seat.as_ref().map(|seat| &seat.slot),
-                    None | Some(Slot::Loading | Slot::Fetching { .. } | Slot::Read)
-                );
+                let note = match slot {
+                    Some(Slot::Ready(_) | Slot::Compiled(_) | Slot::Empty) => None,
+                    Some(Slot::Failed(..)) => Some("Failed"),
+                    _ => Some("Loading"),
+                };
+                let label = (manifest.as_ref())
+                    .map(|manifest| manifest.name)
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or_else(|| named(program))
+                    .to_owned();
                 let prep = seat.as_ref().map_or(Prep::Reading, |seat| seat.prep());
-                let (icon, tint, description) = match seat.as_ref().map(|seat| &seat.slot) {
-                    Some(Slot::Ready(view)) => {
-                        (view.icon.clone(), view.tint, view.description.clone())
-                    }
-                    Some(Slot::Compiled(view)) => {
-                        (view.icon.clone(), view.tint, view.description.clone())
-                    }
-                    Some(Slot::Listed(listing) | Slot::Compiling(listing)) => (
-                        listing.icon.clone(),
-                        listing.tint,
-                        listing.description.clone(),
-                    ),
-                    _ => Default::default(),
-                };
-                let group = match seat.as_ref().map(|seat| &seat.slot) {
-                    Some(Slot::Ready(view)) => view.group.clone(),
-                    Some(Slot::Compiled(view)) => view.group.clone(),
-                    Some(Slot::Listed(listing) | Slot::Compiling(listing)) => listing.group.clone(),
-                    _ => None,
-                };
+                let (icon, tint, description) =
+                    manifest.as_ref().map_or_else(Default::default, |manifest| {
+                        let description = manifest.description.to_owned();
+                        (manifest.icon.to_owned(), manifest.tint, description)
+                    });
                 let group = match Some(program) == account {
                     true => Some(SETTINGS_GROUP.to_owned()),
-                    false => group,
+                    false => {
+                        (manifest.as_ref()).and_then(|manifest| manifest.group.map(str::to_owned))
+                    }
                 };
-                let order = match seat.as_ref().map(|seat| &seat.slot) {
-                    Some(Slot::Ready(view)) => view.order,
-                    Some(Slot::Compiled(view)) => view.order,
-                    Some(Slot::Listed(listing) | Slot::Compiling(listing)) => listing.order,
-                    _ => None,
-                };
+                let order = manifest.as_ref().and_then(|manifest| manifest.order);
                 let place = (group.clone(), order.unwrap_or(u32::MAX));
                 let row = RailRow {
                     program,
@@ -893,8 +927,7 @@ impl Roster {
                     group,
                     description,
                     note,
-                    empty,
-                    pending,
+                    ships,
                     prep,
                 };
                 (place, row)
@@ -1199,21 +1232,24 @@ fn local_seat(link: &str, rows: &[RailRow]) -> Option<&'static str> {
     {
         return None;
     }
-    if let Some(row) = rows.iter().find(|row| row.program == name && !row.empty) {
+    if let Some(row) = rows
+        .iter()
+        .find(|row| row.program == name && row.ships != Ships::Nothing)
+    {
         return Some(row.program);
     }
     let mut owned = rows
         .iter()
-        .filter(|row| !row.empty && named(row.program) == name);
+        .filter(|row| row.ships != Ships::Nothing && named(row.program) == name);
     if let Some(first) = owned.next() {
         let alone = owned.next().is_none();
         if alone {
             return Some(first.program);
         }
     }
-    let mut matches = rows
-        .iter()
-        .filter(|row| !row.empty && row.note.is_none() && row.label.to_lowercase() == name);
+    let mut matches = rows.iter().filter(|row| {
+        row.ships != Ships::Nothing && row.note.is_none() && row.label.to_lowercase() == name
+    });
     let first = matches.next()?;
     matches.next().is_none().then_some(first.program)
 }
@@ -1232,8 +1268,7 @@ mod local_link_tests {
             group: None,
             description: String::new(),
             note: None,
-            empty: false,
-            pending: false,
+            ships: Ships::View,
             prep: Prep::Settled,
         }];
         assert_eq!(local_seat("duck://catalog", &rows), Some("catalog"));
@@ -1274,12 +1309,11 @@ mod local_link_tests {
             group: None,
             description: String::new(),
             note: None,
-            empty: false,
-            pending: false,
+            ships: Ships::View,
             prep: Prep::Settled,
         });
         assert_eq!(local_seat("duck://preferences", &rows), None);
-        rows[1].empty = true;
+        rows[1].ships = Ships::Nothing;
         assert_eq!(local_seat("duck://preferences", &rows), Some("catalog"));
         rows[0].note = Some("Loading");
         assert_eq!(local_seat("duck://preferences", &rows), None);
@@ -1295,8 +1329,7 @@ mod local_link_tests {
             group: None,
             description: String::new(),
             note: Some("Loading"),
-            empty: false,
-            pending: false,
+            ships: Ships::View,
             prep: Prep::Reading,
         };
         let mut rows = vec![shown("owner/named")];
@@ -1342,8 +1375,7 @@ mod local_link_tests {
             group: None,
             description: String::new(),
             note: None,
-            empty: false,
-            pending: false,
+            ships: Ships::View,
             prep: Prep::Settled,
         }];
         let view = |route: Option<&str>| Link::View {
@@ -1379,8 +1411,7 @@ mod local_link_tests {
             group: None,
             description: String::new(),
             note: None,
-            empty: false,
-            pending: false,
+            ships: Ships::View,
             prep: Prep::Settled,
         }];
         for name in ["forge:web:3", "보고서 #1", "a b"] {
@@ -1438,8 +1469,11 @@ mod rail_tests {
             .expect("listed program appears in the rail");
         assert_eq!(row.label, program);
         assert_eq!(row.note, Some("Loading"));
-        assert!(!row.empty);
-        assert!(row.pending, "whether it ships a view is not known yet");
+        assert_eq!(
+            row.ships,
+            Ships::Unknown,
+            "whether it ships a view is not known yet"
+        );
         assert_eq!(row.prep, Prep::Reading, "no seat yet: its bytes not read");
     }
 
@@ -1497,11 +1531,11 @@ mod rail_tests {
             .find(|row| row.program == program)
             .expect("listed program appears in the rail");
         assert_eq!((row.label.as_str(), row.note), ("Compiled view", None));
-        assert!(!row.empty && !row.pending);
+        assert_eq!(row.ships, Ships::View);
     }
 
     #[test]
-    fn a_program_is_pending_until_its_code_is_read() {
+    fn a_program_ships_a_view_once_its_manifest_is_read_and_still_after_it_fails() {
         let program = "rail-tests-pending";
         let seat = Mounted::seat();
         let network = Network::new();
@@ -1509,19 +1543,42 @@ mod rail_tests {
         let row = |seat: &Arc<Mutex<Mounted>>, slot| {
             lock(seat).slot = slot;
             let row = network.rail(&Roster::listing(&[program])).remove(0);
-            (row.empty, row.pending, row.prep)
+            (row.ships, row.note, row.prep)
         };
         let fetching = Slot::Fetching {
             received: 1,
             total: Some(2),
         };
-        assert_eq!(row(&seat, fetching), (false, true, Prep::Reading));
+        let loading = Some("Loading");
+        assert_eq!(
+            row(&seat, fetching),
+            (Ships::Unknown, loading, Prep::Reading)
+        );
         let read = Slot::Fetching {
             received: 2,
             total: Some(2),
         };
-        assert_eq!(row(&seat, read), (false, true, Prep::Waiting));
-        assert_eq!(row(&seat, Slot::Empty), (true, false, Prep::Settled));
+        assert_eq!(row(&seat, read), (Ships::Unknown, loading, Prep::Waiting));
+        assert_eq!(
+            row(&seat, Slot::Empty),
+            (Ships::Nothing, None, Prep::Settled)
+        );
+        let unread = Slot::Failed(Failure::Refused("x".into()), None);
+        let failed = Some("Failed");
+        assert_eq!(row(&seat, unread), (Ships::Unknown, failed, Prep::Settled));
+        let listing = Listing {
+            name: "Forge".into(),
+            ..Default::default()
+        };
+        let listed = Slot::Listed(Box::new(listing.clone()));
+        assert_eq!(row(&seat, listed), (Ships::View, loading, Prep::Waiting));
+        let since = Slot::Failed(Failure::Refused("x".into()), Some(Box::new(listing)));
+        assert_eq!(row(&seat, since), (Ships::View, failed, Prep::Settled));
+        let label = network.rail(&Roster::listing(&[program])).remove(0).label;
+        assert_eq!(
+            label, "Forge",
+            "a view failed since keeps its manifest's name"
+        );
     }
 
     #[test]

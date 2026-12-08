@@ -16,8 +16,9 @@
 //! Also the scrim and card every dialog on it is dressed in (`scrim`).
 
 use super::super::entities::{
-    Account, Entities, Net, Notifications, Observed, Overlay, Overlays, Prefs, Rail, Screen,
-    Session, Slice, Spot, Spotlight, Teardown, WindowEntities,
+    Account, Entities, Net, Notifications, Observed, Overlay, Overlays, Picked, Prefs, Rail,
+    Reached, Screen, Session, Slice, Spot, SpotNetwork, SpotRow, Spotlight, Teardown,
+    WindowEntities, Windows, listed,
 };
 use super::super::{WindowKey, theme};
 use super::fields::NativeInput;
@@ -86,6 +87,7 @@ impl OverlayLayer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let spotlight = app.windows.read(cx).spotlight().clone();
         let (rail, notifications, session, account, prefs) = (
             app.rail.clone(),
             app.notifications.clone(),
@@ -173,7 +175,7 @@ impl OverlayLayer {
         cx.defer_in(window, |this, window, cx| this.moved(window, cx));
         Self {
             overlays: Observed::new(&own.overlays, cx),
-            spotlight: Observed::new(&own.spotlight, cx),
+            spotlight: Observed::new(&spotlight, cx),
             rail: Observed::new(&rail, cx),
             notifications: Observed::new(&notifications, cx),
             session: Observed::new(&session, cx),
@@ -317,31 +319,67 @@ impl OverlayLayer {
         run(self.overlays.entity(), &self.app, picked, cx);
     }
 
-    pub(in crate::shell) fn rows(
-        &self,
-        cx: &gpui_kit::App,
-    ) -> Vec<super::super::entities::SpotRow> {
+    pub(in crate::shell) fn rows(&self, cx: &gpui_kit::App) -> Vec<SpotRow> {
         let windows = self.app.windows.read(cx);
+        let headless = windows.headless();
         let on_top = super::super::windows::can_keep_above(cx)
             .then(|| windows.console().is_some_and(|key| windows.on_top(key)));
-        let held = windows.headless().then(|| windows.held(&self.net, cx));
-        let session = self.session.read(cx).get();
-        let spotlight = self.spotlight.read(cx).get();
-        let listed = spotlight.listed(
-            self.rail.read(cx),
-            session,
-            self.account.read(cx).get(),
-            self.framed,
-            on_top,
-            held.as_deref(),
-        );
-        let recent = self
-            .prefs
-            .read(cx)
-            .get()
-            .spotlight_recent
-            .of(&session.chain);
-        spotlight.found(listed, recent)
+        let endpoints = &windows.home().session.read(cx).get().recent_endpoints;
+        let known = ducktape_host::session::known_networks(endpoints);
+        let mut held: Vec<(String, Net)> = Vec::new();
+        for net in windows.nets() {
+            let chain = net.session.read(cx).get().chain.clone();
+            let unheld = held.iter().all(|(other, _)| *other != chain);
+            if unheld & !chain.is_empty() {
+                held.push((chain, net));
+            }
+        }
+        let mut networks: Vec<SpotNetwork<'_>> = Vec::new();
+        for network in &known {
+            let at = (network.chain())
+                .and_then(|chain| held.iter().position(|(other, _)| *other == chain));
+            let net = at.map(|at| held.remove(at));
+            networks.push(SpotNetwork {
+                label: network.label(),
+                host: network.node_in_use().host().to_owned(),
+                node: network.node().to_owned(),
+                reached: net.map(|(chain, net)| reached(windows, chain, &net, headless, cx)),
+            });
+        }
+        for (chain, net) in held {
+            let state = net.session.read(cx).get();
+            networks.push(SpotNetwork {
+                label: state.network.clone(),
+                host: state.connected_rpc.clone(),
+                node: state.connected_rpc.clone(),
+                reached: Some(reached(windows, chain, &net, headless, cx)),
+            });
+        }
+        let offered = listed(&networks, headless, self.framed, on_top);
+        let recent = &self.prefs.read(cx).get().spotlight_recent;
+        self.spotlight.read(cx).get().found(offered, recent)
+    }
+}
+
+fn reached<'a>(
+    windows: &Windows,
+    chain: String,
+    net: &Net,
+    headless: bool,
+    cx: &'a gpui_kit::App,
+) -> Reached<'a> {
+    let account = net.account.read(cx).get();
+    let held = match headless {
+        true => windows.held(net, cx),
+        false => Vec::new(),
+    };
+    Reached {
+        chain,
+        connected: net.session.read(cx).get().connected,
+        rail: net.rail.read(cx).rows(),
+        keyed: !account.signer_key().is_empty(),
+        without_an_account: matches!(account.account, Some(None)),
+        held,
     }
 }
 
@@ -362,9 +400,10 @@ fn framed(layout: &crate::ui::layout::Layout) -> bool {
 pub(super) fn run(
     overlays: &Entity<Overlays>,
     app: &Entities,
-    picked: Option<Spot>,
+    picked: Option<Picked>,
     cx: &mut gpui_kit::App,
 ) {
+    use ducktape_host::session::NetworkAction;
     let framed_pane = |cx: &gpui_kit::App| {
         let windows = app.windows.read(cx);
         let desk = windows
@@ -377,63 +416,76 @@ pub(super) fn run(
         layout.panes.get(index)?.frame.map(|_| (desk, index))
     };
     let ran = overlays.update(cx, |overlays, cx| overlays.submit(picked, cx));
-    if let Some(spot) = &ran {
-        let chain = overlays.read(cx).chain(cx);
-        app.prefs.update(cx, |prefs, cx| {
-            prefs.note_spotlight(&chain, &spot.key(), cx)
-        });
+    let Some(Picked { chain, spot }) = ran else {
+        return;
+    };
+    app.prefs.update(cx, |prefs, cx| {
+        prefs.note_spotlight(chain.as_deref(), &spot.key(), cx)
+    });
+    let net = match chain.as_deref() {
+        Some(chain) => app.windows.read(cx).net_of_chain(chain, cx),
+        None => None,
+    };
+    if let Some(net) = &net {
+        app.windows.update(cx, |windows, cx| windows.bring(net, cx));
     }
-    match ran {
-        Some(Spot::Settings) => app
-            .windows
-            .update(cx, |windows, cx| windows.open_settings(None, cx)),
-        Some(Spot::Network(action)) => {
-            let from = app.session.clone();
-            app.windows
-                .update(cx, |windows, cx| windows.act(action, &from, cx))
+    let windows = &app.windows;
+    match (spot, net) {
+        (Spot::Settings, _) => windows.update(cx, |windows, cx| windows.open_settings(None, cx)),
+        (Spot::Network(NetworkAction::Switch(node)), _) => {
+            windows.update(cx, |windows, cx| windows.front_network(node, cx))
         }
-        Some(Spot::CreateAccount) => app
-            .account
-            .update(cx, |account, cx| account.create_account(cx)),
-        Some(Spot::Lock) => app.account.update(cx, |account, cx| account.lock(cx)),
-        Some(Spot::Open(program)) => app
-            .windows
-            .update(cx, |windows, cx| windows.select_view(program, &app.net, cx)),
-        Some(Spot::Appearance(mode)) => app
+        (Spot::Network(action), _) => {
+            let from = app.session.clone();
+            windows.update(cx, |windows, cx| windows.act(action, &from, cx))
+        }
+        (Spot::Lock, _) => {
+            let nets = windows.read(cx).nets();
+            for net in nets {
+                net.account.update(cx, |account, cx| account.lock(cx));
+            }
+        }
+        (Spot::Appearance(mode), _) => app
             .prefs
             .update(cx, |prefs, cx| prefs.set_appearance(mode, cx)),
-        Some(Spot::Help) => app.windows.update(cx, |windows, cx| windows.help_asked(cx)),
-        Some(Spot::Another(program)) => app.windows.update(cx, |windows, cx| {
-            windows.open_another(program, &app.net, None, cx)
-        }),
-        Some(Spot::Account) => app
-            .windows
-            .update(cx, |windows, cx| windows.show_account(cx)),
-        Some(Spot::Link(link)) => app
-            .windows
-            .update(cx, |windows, cx| windows.open_link(&link, None, cx)),
+        (Spot::Help, _) => windows.update(cx, |windows, cx| windows.help_asked(cx)),
+        (Spot::Link(link), _) => {
+            windows.update(cx, |windows, cx| windows.open_link(&link, None, cx))
+        }
         #[cfg(not(target_arch = "wasm32"))]
-        Some(Spot::Notifications) => app
-            .windows
-            .update(cx, |windows, cx| windows.show_notifications(cx)),
+        (Spot::Notifications, _) => {
+            windows.update(cx, |windows, cx| windows.show_notifications(cx))
+        }
         #[cfg(target_arch = "wasm32")]
-        Some(Spot::Notifications) => {}
-        Some(Spot::FillWindow) => {
+        (Spot::Notifications, _) => {}
+        (Spot::FillWindow, _) => {
             if let Some((desk, _)) = framed_pane(cx) {
                 desk.update(cx, |desk, cx| desk.fill(cx));
             }
         }
-        Some(Spot::HoldWindow) => {
+        (Spot::HoldWindow, _) => {
             if let Some((desk, index)) = framed_pane(cx) {
                 desk.update(cx, |desk, cx| desk.hold(index, cx));
             }
         }
-        Some(Spot::KeepOnTop) => app.windows.update(cx, |windows, cx| {
+        (Spot::KeepOnTop, _) => windows.update(cx, |windows, cx| {
             if let Some(key) = windows.console() {
                 windows.toggle_on_top(key, cx);
             }
         }),
-        None => {}
+        (Spot::Open(program), Some(net)) => {
+            windows.update(cx, |windows, cx| windows.select_view(program, &net, cx))
+        }
+        (Spot::Another(program), Some(net)) => windows.update(cx, |windows, cx| {
+            windows.open_another(program, &net, None, cx)
+        }),
+        (Spot::Account, Some(net)) => {
+            windows.update(cx, |windows, cx| windows.show_account_of(&net, cx))
+        }
+        (Spot::CreateAccount, Some(net)) => net
+            .account
+            .update(cx, |account, cx| account.create_account(cx)),
+        (Spot::Open(_) | Spot::Another(_) | Spot::Account | Spot::CreateAccount, None) => {}
     }
 }
 

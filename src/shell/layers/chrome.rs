@@ -995,7 +995,7 @@ impl Chrome {
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
             bar.network.hash(&mut hasher);
             for row in &bar.rows {
-                (row.program, &row.label, row.note, row.empty, &row.group).hash(&mut hasher);
+                (row.program, &row.label, row.note, row.ships, &row.group).hash(&mut hasher);
             }
             (bar.unlocked, &bar.account).hash(&mut hasher);
             hasher.finish()
@@ -1025,8 +1025,9 @@ impl Chrome {
         self.bar_drawn = drawn;
 
         let stop = self.stop.clone();
-        let rows: Vec<&crate::runtime::RailRow> =
-            bar.rows.iter().filter(|row| !row.empty).collect();
+        let rows: Vec<&crate::runtime::RailRow> = (bar.rows.iter())
+            .filter(|row| row.ships != crate::runtime::Ships::Nothing)
+            .collect();
         let shelf = shelf(&rows);
         let listed: Vec<Row> = shelf.iter().map(Tab::row).collect();
         let active = self
@@ -1386,8 +1387,7 @@ mod tests {
             group: group.map(Into::into),
             description: String::new(),
             note: None,
-            empty: false,
-            pending: false,
+            ships: crate::runtime::Ships::View,
             prep: crate::runtime::Prep::Settled,
         };
         let rows = [
@@ -1433,8 +1433,7 @@ mod tests {
                 group: None,
                 description: String::new(),
                 note: None,
-                empty: false,
-                pending: false,
+                ships: crate::runtime::Ships::View,
                 prep: crate::runtime::Prep::Settled,
             };
             super::folded_icon(&row, &gpui_kit::assets::AllAssets)

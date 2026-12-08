@@ -225,9 +225,9 @@ fn typing_in_spotlight_renders_the_overlay_layer_only(cx: &mut TestAppContext) {
     );
     native.simulate_input("l");
     frame(&mut native);
-    let spotlight = app.windows.read_with(&native, |windows, _| {
-        windows.own(key).unwrap().spotlight.clone()
-    });
+    let spotlight = app
+        .windows
+        .read_with(&native, |windows, _| windows.spotlight().clone());
     let query = native.update(|_, cx| spotlight.read(cx).get().query.clone());
     assert_eq!(query, "al", "the keystrokes never reached the slice");
     assert!(

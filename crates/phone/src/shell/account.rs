@@ -229,7 +229,10 @@ pub fn tab(
         }
     }
     let grouped: Vec<_> = (shared.rail.read(cx).rows().iter())
-        .filter(|row| row.in_settings() && !row.empty && Some(row.program) != account_program)
+        .filter(|row| {
+            let ships_a_view = row.ships == ducktape_host::runtime::Ships::View;
+            row.in_settings() && ships_a_view && Some(row.program) != account_program
+        })
         .map(|row| (row.program, ducktape_host::runtime::intern(&row.label)))
         .collect();
     for (view, title) in grouped {

@@ -210,7 +210,7 @@ impl Slice<Prefs> {
         self.edit(|prefs| prefs.layout = Some(layout), cx);
     }
 
-    pub fn note_spotlight(&mut self, chain: &str, key: &str, cx: &mut Context<Self>) {
+    pub fn note_spotlight(&mut self, chain: Option<&str>, key: &str, cx: &mut Context<Self>) {
         let _timed = timed();
         let recent = self.get().spotlight_recent.noted(chain, key);
         backend::save_spotlight_recent(&recent);

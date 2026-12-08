@@ -57,7 +57,7 @@ fn a_seat_is_prepared_by_its_stage_and_by_new_code_on_its_way() {
     for slot in [
         compiled(),
         Slot::Empty,
-        Slot::Failed(Failure::Refused("x".into())),
+        Slot::Failed(Failure::Refused("x".into()), None),
     ] {
         assert_eq!(prep(slot), Prep::Settled);
     }
@@ -225,7 +225,7 @@ fn a_roster_read_reads_every_program_before_it_prepares_any() {
     }
     assert!(matches!(&lock(&view).slot, Slot::Compiled(code) if code.name == "Alpha"));
     assert!(matches!(lock(&none).slot, Slot::Empty));
-    assert!(matches!(lock(&held).slot, Slot::Failed(_)));
+    assert!(matches!(lock(&held).slot, Slot::Failed(..)));
 }
 
 /// Claim: a pane that claims a seat whose preload is still in a read ahead
@@ -267,7 +267,7 @@ fn a_seat_claimed_mid_read_is_loaded_while_another_read_hangs() {
     lock(&network.seats).insert((PROGRAM, 0), seat);
     let opened = mounted(&network, PROGRAM, 7401);
     // with no node in a test, the pane's own load fails, offering Retry
-    wait_for_seat(&opened, |seat| matches!(seat.slot, Slot::Failed(_)));
+    wait_for_seat(&opened, |seat| matches!(seat.slot, Slot::Failed(..)));
     lock(&network.seats).remove(&(PROGRAM, 7401));
     network
         .roster
@@ -299,7 +299,7 @@ fn a_read_that_panics_lands_failed_and_the_batch_flips() {
         wait_for_seat(seat, |seat| !seat.slot.loading());
     }
     assert!(
-        matches!(&lock(&panics).slot, Slot::Failed(failure) if failure.to_string().contains("stopped reading")),
+        matches!(&lock(&panics).slot, Slot::Failed(failure, _) if failure.to_string().contains("stopped reading")),
         "the panic not its failure"
     );
     assert!(matches!(&lock(&beside).slot, Slot::Compiled(code) if code.name == "Beside"));
@@ -376,7 +376,7 @@ fn a_failed_view_is_held_off_under_the_code_the_roster_names() {
             failure: Failure::Refused("not a view".into()),
         },
     );
-    assert!(matches!(locked.slot, Slot::Failed(_)));
+    assert!(matches!(locked.slot, Slot::Failed(..)));
     assert!(
         !locked.reload_due(true, true, code),
         "held off: the same code is not asked again"
@@ -403,7 +403,7 @@ fn a_failed_view_is_held_off_under_the_code_the_roster_names() {
 /// window thread runs it (`start_in`): at once, on the wasmtime runner.
 fn start_parked(seat: &Arc<Mutex<Mounted>>, program: &'static str) {
     wait_for_seat(seat, |seat| {
-        seat.to_start.is_some() || matches!(seat.slot, Slot::Failed(_) | Slot::Empty)
+        seat.to_start.is_some() || matches!(seat.slot, Slot::Failed(..) | Slot::Empty)
     });
     assert!(lock(seat).to_start.is_some(), "no start was parked");
     futures::executor::block_on(start_in(seat.clone(), program));
@@ -419,7 +419,7 @@ fn landed(seat: &Mounted) -> String {
         Slot::Compiled(code) => format!("compiled {}", code.name),
         Slot::Ready(_) => "ready".into(),
         Slot::Empty => "empty".into(),
-        Slot::Failed(failure) => format!("failed: {failure}"),
+        Slot::Failed(failure, _) => format!("failed: {failure}"),
     }
 }
 
@@ -1412,7 +1412,7 @@ fn an_unopened_program_runs_no_init() {
     });
     start_parked(&seat, "lazy-view");
     assert!(
-        matches!(&lock(&seat).slot, Slot::Failed(failure) if failure.to_string().contains("init trapped")),
+        matches!(&lock(&seat).slot, Slot::Failed(failure, _) if failure.to_string().contains("init trapped")),
         "the claiming pane's load ran init"
     );
     // the fetch kept the blob in the developer's own cache: it goes
@@ -1811,7 +1811,11 @@ fn a_seat_let_go_steps_back_to_its_code_and_stays_listed() {
     );
     assert_eq!(stepped, Some((true, 0)), "not stepped back to its code");
     let row = row.expect("the program left the rail");
-    assert!(!row.pending, "the program let go reads pending");
+    assert_ne!(
+        row.ships,
+        crate::runtime::Ships::Unknown,
+        "the program let go reads as unread"
+    );
 }
 
 /// Only a compiled seat out of the very blob a pane asks for is started as
@@ -1866,7 +1870,7 @@ fn a_pane_starts_the_view_its_seat_compiled() {
     lock(&preloaded).slot = Slot::Compiled(ViewCode::for_test("Claimed", "", 320));
     lock(&network.seats).insert((PROGRAM, 0), preloaded);
     let seat = mounted(&network, PROGRAM, 7001);
-    wait_for_seat(&seat, |seat| matches!(seat.slot, Slot::Failed(_)));
+    wait_for_seat(&seat, |seat| matches!(seat.slot, Slot::Failed(..)));
     lock(&network.seats).remove(&(PROGRAM, 7001));
     network
         .roster
@@ -1893,7 +1897,7 @@ fn a_seat_claimed_during_its_preload_is_started() {
         code: None,
     };
     preload.land(|_, _| Ok(Loaded::Compiled(ViewCode::for_test("Claimed", "", 320))));
-    wait_for_seat(&seat, |seat| matches!(seat.slot, Slot::Failed(_)));
+    wait_for_seat(&seat, |seat| matches!(seat.slot, Slot::Failed(..)));
 }
 
 /// A seat preloaded as compiled and reloading (a new deployment, a
@@ -2021,7 +2025,7 @@ fn a_pane_mounted_before_its_networks_roster_is_read_is_loaded_by_the_read() {
         )
     });
     assert!(
-        !matches!(lock(&seat).slot, Slot::Failed(_)),
+        !matches!(lock(&seat).slot, Slot::Failed(..)),
         "{}",
         landed(&lock(&seat))
     );
@@ -2053,7 +2057,7 @@ fn a_view_the_read_roster_leaves_out_is_not_listed() {
         .relist_from(&Roster::listing(&["seat-tests-listed-instead"]));
     let seat = mounted(&network, PROGRAM, 8);
     wait_for_seat(&seat, |seat| {
-        matches!(seat.slot, Slot::Failed(Failure::NotListed(_)))
+        matches!(seat.slot, Slot::Failed(Failure::NotListed(_), _))
     });
 }
 
@@ -2085,7 +2089,7 @@ fn a_view_started_on_another_networks_seat_is_on_that_network() {
     let locked = lock(&seat);
     let view = match &locked.slot {
         Slot::Ready(view) => view,
-        Slot::Failed(failure) => panic!("the view did not start: {failure}"),
+        Slot::Failed(failure, _) => panic!("the view did not start: {failure}"),
         _ => panic!("the view did not start"),
     };
     assert_eq!(

@@ -355,7 +355,7 @@ impl OverlayLayer {
             let program = crate::runtime::intern(roles.as_ref()?.bound(role).ok()?);
             let row = rows
                 .iter()
-                .find(|row| row.program == program && !row.empty)?;
+                .find(|row| row.program == program && row.ships == crate::runtime::Ships::View)?;
             Some(row.program)
         };
         let (account, node) = (bound(abi::role::PROGRAMS), bound(abi::role::VALIDATORS));
@@ -396,9 +396,10 @@ impl OverlayLayer {
                 ));
             }
         }
-        let grouped = rows
-            .iter()
-            .filter(|row| row.in_settings() && !row.empty && Some(row.program) != account);
+        let grouped = rows.iter().filter(|row| {
+            let ships_a_view = row.ships == crate::runtime::Ships::View;
+            row.in_settings() && ships_a_view && Some(row.program) != account
+        });
         for row in grouped {
             let id = format!("settings/view/{}", crate::runtime::slug(row.program));
             let label = row.label.clone().into();
@@ -948,7 +949,7 @@ impl OverlayLayer {
             .read(cx)
             .rows()
             .iter()
-            .filter(|row| !row.empty)
+            .filter(|row| row.ships == crate::runtime::Ships::View)
             .cloned()
             .collect();
         let views: Vec<_> = listed

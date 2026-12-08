@@ -5,7 +5,7 @@ use super::tests::{desk_of, entities, source, status};
 use super::{Entities, Net, Screen, Windows};
 use crate::runtime::WindowKey;
 use crate::shell::WindowKind;
-use gpui_kit::{Bounds, TestAppContext, point, px, size};
+use gpui_kit::{Bounds, TestAppContext, VisualTestContext, point, px, size};
 
 const A: &str = "http://127.0.0.1:1";
 const B: &str = "http://127.0.0.1:2";
@@ -99,6 +99,52 @@ fn two(program: &'static str, cx: &mut TestAppContext) -> Two {
         a,
         b,
     }
+}
+
+#[gpui_kit::test]
+fn spotlight_lists_each_networks_view_by_its_name_and_a_pick_runs_on_its_own_network(
+    cx: &mut TestAppContext,
+) {
+    const VIEW: &str = "nets-spotlight-view";
+    let two = two("nets-spotlight-seed", cx);
+    for net in [&two.a, &two.b] {
+        crate::runtime::seat_compiled_for_test(&net.network, VIEW, "Shared view", "");
+        let roster = crate::runtime::Roster::listing(&[VIEW]);
+        net.rail.update(cx, |rail, cx| rail.read_off(roster, cx));
+    }
+    cx.run_until_parked();
+    let (view, handle) = two.app.windows.read_with(cx, |windows, _| {
+        let view = windows.views()[&two.console].clone();
+        (view, windows.handles()[&two.console])
+    });
+    let root = view.upgrade().expect("the console's root");
+    let mut native = VisualTestContext::from_window(handle, cx);
+    let rows = native.update(|_, cx| {
+        let layer = root.read(cx).overlay_layer.clone().expect("its dialogs");
+        layer.read(cx).rows(cx)
+    });
+    let (on_a, on_b) = (chain_of(&two.a, cx), chain_of(&two.b, cx));
+    let shared: Vec<_> = (rows.iter())
+        .filter(|row| row.spot == super::Spot::Open(VIEW))
+        .collect();
+    let chains: Vec<Option<&str>> = shared.iter().map(|row| row.chain()).collect();
+    assert_eq!(chains.len(), 2, "the view once per network: {rows:?}");
+    assert!(chains.contains(&Some(on_a.as_str())), "A's view: {rows:?}");
+    assert!(chains.contains(&Some(on_b.as_str())), "B's view: {rows:?}");
+    let picked = (shared.iter())
+        .find(|row| row.chain() == Some(on_a.as_str()))
+        .map(|row| row.picked())
+        .expect("A's row");
+    crate::shell::layers::tests::run_picked(&root, picked, &mut native);
+    native.run_until_parked();
+    let (home, shown) = two.app.windows.read_with(cx, |windows, cx| {
+        let shown = (windows.by_window().values())
+            .filter(|own| own.net == two.a)
+            .any(|own| (own.desk.read(cx).get().panes.iter()).any(|pane| pane.program == VIEW));
+        (windows.home().clone(), shown)
+    });
+    assert!(home == two.a, "A's console came forward for A's row");
+    assert!(shown, "A's view opened on A");
 }
 
 #[gpui_kit::test]

@@ -1032,7 +1032,7 @@ impl Seat {
                 );
                 return self.show_standin(words.into(), cx);
             }
-            Slot::Failed(failure) => {
+            Slot::Failed(failure, _) => {
                 let standin = Standin::from(&*failure);
                 drop(locked);
                 return self.show_standin(standin, cx);

@@ -62,7 +62,7 @@ pub use kernel::slot;
 pub use roster::{
     Guest, Network, OtherChain, Roster, chain_named, chain_of, changes_channel, named, slug, visit,
 };
-pub use roster::{Link, Prep, RailRow, key_props, props, valid_route};
+pub use roster::{Link, Prep, RailRow, Ships, key_props, props, valid_route};
 pub use seat::{Back, Failure};
 #[cfg(feature = "ui")]
 pub use seat::{Backgrounded, Framed, MOST_NESTED, Opener, Placed, Seat, serve_starts};

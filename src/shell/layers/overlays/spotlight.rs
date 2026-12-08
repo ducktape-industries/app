@@ -4,7 +4,7 @@ use super::super::super::ink::*;
 use super::super::fields;
 use super::{OverlayLayer, card_edge, dialog_fit, run, scrim};
 use crate::a11y::Control as _;
-use crate::shell::entities::{Overlay, Spot};
+use crate::shell::entities::{Overlay, Picked, Spot};
 use gpui_kit::assets::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -40,7 +40,10 @@ impl OverlayLayer {
         let another = rows
             .get(pick)
             .and_then(|row| match row.spot {
-                Spot::Open(program) => Some(Spot::Another(program)),
+                Spot::Open(program) => Some(Picked {
+                    spot: Spot::Another(program),
+                    ..row.picked()
+                }),
                 _ => None,
             })
             .filter(|_| headless);
@@ -55,7 +58,9 @@ impl OverlayLayer {
         if another.is_some() {
             verbs.push(("New window", vec![SECONDARY, "↵"]));
         }
-        let network = self.session.read(cx).get().network.clone();
+        let network = (rows.get(pick))
+            .and_then(|row| row.network.as_ref())
+            .map(|network| (network.label.clone(), network.connected));
         let query = self.spotlight.read(cx).get().query.trim().to_owned();
         let (runner, entities) = (self.overlays.entity().clone(), self.app.clone());
         let alone = self.inset(window, cx).alone;
@@ -87,7 +92,7 @@ impl OverlayLayer {
                 }
             }
             let (overlays, app) = (self.overlays.entity().clone(), self.app.clone());
-            let spot = row.spot.clone();
+            let ran = row.picked();
             let held = row.held;
             let picked = nth == pick;
             let chord = chords
@@ -115,7 +120,7 @@ impl OverlayLayer {
                     ))
                     .cursor_pointer()
                     .when(picked, |row| row.bg(ink.raised))
-                    .on_click(move |_, _, cx| run(&overlays, &app, Some(spot.clone()), cx))
+                    .on_click(move |_, _, cx| run(&overlays, &app, Some(ran.clone()), cx))
                     .child(
                         div()
                             .flex_none()
@@ -161,6 +166,9 @@ impl OverlayLayer {
                         )
                     })
                     .when_some(chord, |line, chord| line.child(keycap(&ink, chord)))
+                    .when_some(row.network, |line, network| {
+                        line.child(chip(&ink, network.label))
+                    })
                     .child(
                         sans(400, design::type_scale::CAPTION as f32)
                             .flex_none()
@@ -325,7 +333,11 @@ fn keycap(ink: &Ink, label: impl Into<SharedString>) -> Div {
         .child(label.into())
 }
 
-fn footer(ink: &Ink, network: String, verbs: Vec<(&'static str, Vec<&'static str>)>) -> Div {
+fn footer(
+    ink: &Ink,
+    network: Option<(String, bool)>,
+    verbs: Vec<(&'static str, Vec<&'static str>)>,
+) -> Div {
     let mut does = div()
         .flex()
         .items_center()
@@ -366,8 +378,45 @@ fn footer(ink: &Ink, network: String, verbs: Vec<(&'static str, Vec<&'static str
         .border_color(ink.line)
         .bg(ink.surface)
         .text_color(ink.muted)
-        .child(network)
+        .child(connection(ink, network))
         .child(does)
+}
+
+fn connection(ink: &Ink, network: Option<(String, bool)>) -> Div {
+    let named = div()
+        .flex()
+        .items_center()
+        .gap(px(design::spacing::XS as f32));
+    let Some((label, connected)) = network else {
+        return named;
+    };
+    let dot = match connected {
+        true => ink.ok,
+        false => ink.danger,
+    };
+    named
+        .child(
+            div()
+                .flex_none()
+                .size(px(design::spacing::SM as f32))
+                .rounded_full()
+                .bg(dot),
+        )
+        .child(label)
+}
+
+fn chip(ink: &Ink, label: String) -> Div {
+    sans(400, design::type_scale::CAPTION as f32)
+        .flex_none()
+        .h(px(design::height::AVATAR as f32))
+        .px(px(design::spacing::XS as f32))
+        .flex()
+        .items_center()
+        .border_1()
+        .border_color(ink.line)
+        .bg(ink.bg)
+        .text_color(ink.muted)
+        .child(label)
 }
 
 fn lead(spot: &Spot) -> IconName {
