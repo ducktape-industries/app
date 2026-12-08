@@ -61,6 +61,29 @@ when what it shows does. A view's own cache is in
 `a_pane_wake_re_renders_its_tree_and_not_the_siblings`
 (`src/shell/panes_tests.rs`) hold the rule on the counters.
 
+### Each layer draws one slice
+
+A layer or a pane body never reads a whole entity in its render. Each
+draws one slice of the top's state: a `Derived`
+(`crates/host/src/session/slice.rs`) that `Windows::make_own`
+(`src/shell/entities/windows.rs`) makes once per window. Its derive reads
+entities only through `Reads`, and the slice follows exactly the entities
+its last derive read, so what it reads and what it follows are one list
+(the networks Spotlight lists come and go with it). It derives again
+whenever one of them moves, and notifies only when its value differs. The slices are in `src/shell/entities`
+(`chrome_drawn.rs`, `pane_drawn.rs`, `overlay_drawn.rs`, `root_drawn.rs`,
+`toast_drawn.rs`, `programs_drawn.rs`, `help_drawn.rs`, `dot.rs`). A view
+touches an entity only in a handler, to write it: an entity read in a
+render redraws the whole window on its every notify. What a closed menu
+or dialog would show is no slice at all, so its states moving draws
+nothing.
+
+`a_notice_draws_the_footer_and_no_other_cached_layer` and
+`a_pref_no_layer_draws_draws_nothing` (`src/shell/layers/chrome_tests.rs`)
+and `a_derived_slice_notifies_only_when_what_it_derives_moves` and
+`a_derived_slice_follows_exactly_what_its_last_derive_read`
+(`crates/host/src/session/slice.rs`) hold it.
+
 ### A still window draws nothing
 
 No clock beats for the whole app. Each timer belongs to the entity whose
@@ -68,8 +91,8 @@ value it moves, and a layer draws only for the entities it observes:
 
 - The node's status poll is `Session`'s own
   (`crates/host/src/session/node.rs`). Its answer writes `Chain` only when
-  it changed, so a still chain draws nothing, a moved height draws only the
-  layers reading `Chain`, and `heard` restamps without a notify.
+  it changed, so a still chain draws nothing, a moved height draws only an
+  open node menu, and `heard` restamps without a notify.
 - A toast takes itself down on its own timer (`Toast::show`,
   `crates/host/src/session/toast.rs`).
 - An open node or bell menu ages its rows on its own timer, alive only
@@ -91,6 +114,7 @@ moves.
 These tests hold it, all on counters: `an_idle_window_takes_no_frames`,
 `a_window_in_front_takes_no_frames_while_its_node_answers` and
 `a_still_chain_draws_no_frame` (`src/shell/layers/root_tests.rs`);
+`a_block_draws_nothing` (`src/shell/layers/chrome_tests.rs`);
 `a_moved_height_notifies_the_chain_and_not_the_session` and
 `heard_moves_without_a_notify` (`crates/host/src/session/node_tests.rs`);
 `a_still_desk_draws_no_frame` and `the_breath_and_the_figure_share_frames`

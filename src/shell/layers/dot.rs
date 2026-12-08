@@ -3,31 +3,25 @@
 //! window's root, never the bar. `status_bar::pulse` says when it breathes.
 
 use super::super::WindowKey;
-use super::super::entities::{DotSlot, Entities, Observed, Prefs, Session, Slice, WindowEntities};
+use super::super::entities::{Derived, DotDrawn, Observed, WindowEntities};
 use super::super::ink::Ink;
 use super::super::status_bar::pulse;
-use ducktape_host::session::Link;
 use gpui_kit::{Context, IntoElement, ParentElement as _, Render, Styled as _, Window, div};
 
 pub(in crate::shell) struct StatusDot {
     key: WindowKey,
-    slot: Observed<DotSlot>,
-    session: Observed<Session>,
-    prefs: Observed<Slice<Prefs>>,
+    drawn: Observed<Derived<DotDrawn>>,
 }
 
 impl StatusDot {
     pub(in crate::shell) fn new(
-        app: &Entities,
         key: WindowKey,
         own: &WindowEntities,
         cx: &mut Context<Self>,
     ) -> Self {
         Self {
             key,
-            slot: Observed::new(&own.dot, cx),
-            session: Observed::new(&app.session, cx),
-            prefs: Observed::new(&app.prefs, cx),
+            drawn: Observed::new(&own.dot_drawn, cx),
         }
     }
 }
@@ -35,14 +29,9 @@ impl StatusDot {
 impl Render for StatusDot {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::perf::count(crate::perf::Key::Window(self.key), "renders.dot", 1);
-        let Some(slot) = *self.slot.read(cx).get() else {
+        let drawn = self.drawn.read(cx).get().clone();
+        let Some(slot) = drawn.slot else {
             return div();
-        };
-        let session = self.session.read(cx).get();
-        let prefs = self.prefs.read(cx).get();
-        let link = match session.connecting {
-            true => Link::Connected,
-            false => session.link.clone(),
         };
         div()
             .absolute()
@@ -50,9 +39,9 @@ impl Render for StatusDot {
             .top(slot.origin.y)
             .size(slot.size.width)
             .child(pulse(
-                &link,
-                prefs.motion,
-                &Ink::of(ducktape_host::theme::chosen(cx), prefs.dark()),
+                &drawn.link,
+                drawn.motion,
+                &Ink::of(ducktape_host::theme::chosen(cx), drawn.dark),
                 window,
                 cx,
             ))

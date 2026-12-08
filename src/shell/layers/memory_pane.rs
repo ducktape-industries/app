@@ -1,9 +1,9 @@
 //! Debug mode's Memory window: the app's memory by owner
 //! (`ducktape_host::memory`), read on each frame the window draws, and the
-//! OS's regions as it opens and on "Read regions again".
+//! app's windows and the OS's regions as it opens and on "Read regions again".
 
 use super::super::WindowKey;
-use super::super::entities::{Entities, Prefs, Slice, Windows};
+use super::super::entities::{Derived, Entities, Observed, Windows};
 use super::super::ink::{Ink, Kind, button, h1, mono, sans, words};
 use crate::a11y::Control as _;
 use ducktape_host::memory::{self, Figure, Group, OsMemory, Owned, Region};
@@ -35,24 +35,38 @@ const GROUPS: &[(Group, &str, &str)] = &[
 pub(in crate::shell) struct MemoryPane {
     key: WindowKey,
     windows: Entity<Windows>,
-    prefs: Entity<Slice<Prefs>>,
+    dark: Observed<Derived<bool>>,
+    handles: Vec<(String, AnyWindowHandle)>,
     regions: Option<Vec<Region>>,
 }
 
 impl MemoryPane {
-    pub(in crate::shell) fn new(app: &Entities, key: WindowKey) -> Self {
+    pub(in crate::shell) fn new(
+        app: &Entities,
+        dark: &Entity<Derived<bool>>,
+        key: WindowKey,
+        cx: &mut Context<Self>,
+    ) -> Self {
         Self {
             key,
             windows: app.windows.clone(),
-            prefs: app.prefs.clone(),
+            dark: Observed::new(dark, cx),
+            handles: handles(&app.windows, cx),
             regions: regions(),
         }
     }
 
     fn read_regions(&mut self, cx: &mut Context<Self>) {
+        self.handles = handles(&self.windows, cx);
         self.regions = regions();
         cx.notify();
     }
+}
+
+fn handles(windows: &Entity<Windows>, cx: &App) -> Vec<(String, AnyWindowHandle)> {
+    (windows.read(cx).handles().iter())
+        .map(|(key, handle)| (format!("window {}", key.0), *handle))
+        .collect()
 }
 
 fn regions() -> Option<Vec<Region>> {
@@ -64,15 +78,9 @@ fn regions() -> Option<Vec<Region>> {
 impl Render for MemoryPane {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::perf::count(crate::perf::Key::Window(self.key), "renders.memory", 1);
-        let ink = Ink::of(
-            ducktape_host::theme::chosen(cx),
-            self.prefs.read(cx).get().dark(),
-        );
-        let windows: Vec<_> = (self.windows.read(cx).handles().iter())
-            .map(|(key, handle)| (format!("window {}", key.0), *handle))
-            .collect();
+        let ink = Ink::of(ducktape_host::theme::chosen(cx), *self.dark.read(cx).get());
         let mut reading = memory::read(false);
-        memory::drawn(&mut reading, &windows, cx);
+        memory::drawn(&mut reading, &self.handles, cx);
         let pane = cx.entity().downgrade();
         let again = move |cx: &mut App| {
             let _ = pane.update(cx, |pane, cx| pane.read_regions(cx));

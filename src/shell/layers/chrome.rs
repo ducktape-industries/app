@@ -21,8 +21,8 @@
 //! 2026-09-28).
 
 use super::super::entities::{
-    Account, Chain, DotSlot, Entities, Founding, Front, Listed, Notifications, Observed, Overlay,
-    Overlays, Popover, Popped, Prefs, Rail, Session, Slice, WindowEntities, Windows,
+    Account, Bar, ChromeDrawn, Derived, DotSlot, Entities, Founding, Notifications, Observed,
+    Overlay, Overlays, Popover, Prefs, Session, SidebarSlot, Slice, WindowEntities, Windows,
 };
 use super::super::ink::{Ink, mono, sans};
 use super::super::{
@@ -53,10 +53,12 @@ pub(in crate::shell) struct Inset {
 }
 
 pub(in crate::shell) fn sidebar_width(prefs: &Prefs, window: &Window) -> f32 {
+    sidebar_width_of(prefs.sidebar_width, window)
+}
+
+pub(in crate::shell) fn sidebar_width_of(chosen: Option<f32>, window: &Window) -> f32 {
     let room = f32::from(window.viewport_size().width);
-    prefs
-        .sidebar_width
-        .map_or(SIDEBAR, |width| sidebar_fitted(width, room))
+    chosen.map_or(SIDEBAR, |width| sidebar_fitted(width, room))
 }
 
 pub(in crate::shell) fn sidebar_fitted(width: f32, room: f32) -> f32 {
@@ -89,18 +91,17 @@ enum Row {
 pub(in crate::shell) struct Chrome {
     windows: Entity<Windows>,
     key: WindowKey,
+    kind: crate::shell::WindowKind,
+    sidebar: Entity<SidebarSlot>,
     window: WeakEntity<WindowRoot>,
-    session: Observed<Session>,
-    chain: Observed<Chain>,
-    account: Observed<Account>,
+    drawn: Observed<Derived<ChromeDrawn>>,
+    session: Entity<Session>,
+    account: Entity<Account>,
     founding: Entity<Founding>,
-    rail: Observed<Rail>,
-    notifications: Observed<Notifications>,
-    overlays: Observed<Overlays>,
-    front: Observed<Slice<Front>>,
-    popped: Observed<Slice<Popped>>,
-    prefs: Observed<Slice<Prefs>>,
-    dot: Observed<DotSlot>,
+    notifications: Entity<Notifications>,
+    overlays: Entity<Overlays>,
+    prefs: Entity<Slice<Prefs>>,
+    dot: Entity<DotSlot>,
     pub(in crate::shell) menu: FocusHandle,
     stop: FocusHandle,
     rail_cursor: Option<Row>,
@@ -113,7 +114,7 @@ pub(in crate::shell) struct Chrome {
     slot_seat: Option<(u64, Subscription)>,
     ages: Option<Task<()>>,
     bell_rows: Option<bell::BellRows>,
-    _subscriptions: [Subscription; 5],
+    _subscriptions: [Subscription; 4],
 }
 
 impl Chrome {
@@ -125,16 +126,13 @@ impl Chrome {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let (session, chain, account, rail, notifications, prefs) = (
+        let (session, account, notifications, prefs) = (
             app.session.clone(),
-            app.chain.clone(),
             app.account.clone(),
-            app.rail.clone(),
             app.notifications.clone(),
             app.prefs.clone(),
         );
         let founding = app.net.founding.clone();
-        let popped = app.windows.read(cx).popped().clone();
         let (stop, menu) = (cx.focus_handle().tab_stop(true), cx.focus_handle());
         let subscriptions = [
             cx.on_blur(&stop, window, |this, _, cx| {
@@ -151,22 +149,20 @@ impl Chrome {
                 this.bell_follows(&open, window, cx);
             }),
             cx.observe(&notifications, |this, _, cx| this.bell_rows_moved(cx)),
-            cx.observe(&own.sidebar, |_, _, cx| cx.notify()),
         ];
         let mut this = Self {
             key,
             window: desk_window,
-            session: Observed::new(&session, cx),
-            chain: Observed::new(&chain, cx),
-            account: Observed::new(&account, cx),
+            drawn: Observed::new(&own.chrome, cx),
+            kind: own.kind,
+            sidebar: own.sidebar.clone(),
+            session,
+            account,
             founding,
-            rail: Observed::new(&rail, cx),
-            notifications: Observed::new(&notifications, cx),
-            overlays: Observed::new(&own.overlays, cx),
-            front: Observed::new(&own.front, cx),
-            popped: Observed::new(&popped, cx),
-            prefs: Observed::new(&prefs, cx),
-            dot: Observed::new(&own.dot, cx),
+            notifications,
+            overlays: own.overlays.clone(),
+            prefs,
+            dot: own.dot.clone(),
             windows: app.windows,
             menu,
             stop,
@@ -197,7 +193,6 @@ impl Chrome {
             _ => return,
         };
         self.overlays
-            .entity()
             .update(cx, |overlays, cx| overlays.close_by_keys(open, cx));
     }
 
@@ -213,7 +208,8 @@ impl Chrome {
                         cx.background_executor()
                             .timer(std::time::Duration::from_secs(1))
                             .await;
-                        if this.update(cx, |_, cx| cx.notify()).is_err() {
+                        let ticked = this.update(cx, |_, cx| cx.notify());
+                        if ticked.is_err() {
                             break;
                         }
                     }
@@ -228,7 +224,7 @@ impl Chrome {
         &self,
         call: impl Fn(&mut Notifications, &mut Context<Notifications>) + 'static,
     ) -> impl Fn(&mut App) + 'static {
-        let notifications = self.notifications.entity().clone();
+        let notifications = self.notifications.clone();
         move |cx| notifications.update(cx, |notifications, cx| call(notifications, cx))
     }
 
@@ -244,7 +240,7 @@ impl Chrome {
         &self,
         action: ducktape_host::session::NetworkAction,
     ) -> impl Fn(&mut App) + 'static {
-        let from = self.session.entity().clone();
+        let from = self.session.clone();
         self.on_windows(move |windows, cx| windows.act(action.clone(), &from, cx))
     }
 
@@ -253,7 +249,7 @@ impl Chrome {
         menu: Overlay,
         run: impl Fn(&mut App) + 'static,
     ) -> impl Fn(&mut App) + 'static {
-        let overlays = self.overlays.entity().clone();
+        let overlays = self.overlays.clone();
         move |cx| {
             overlays.update(cx, |overlays, cx| overlays.close(menu, cx));
             run(cx)
@@ -264,7 +260,7 @@ impl Chrome {
         &self,
         call: impl Fn(&mut Session, &mut Context<Session>) + 'static,
     ) -> impl Fn(&mut App) + 'static {
-        let session = self.session.entity().clone();
+        let session = self.session.clone();
         move |cx| session.update(cx, |session, cx| call(session, cx))
     }
 
@@ -272,7 +268,7 @@ impl Chrome {
         &self,
         call: impl Fn(&mut Account, &mut Context<Account>) + 'static,
     ) -> impl Fn(&mut App) + 'static {
-        let account = self.account.entity().clone();
+        let account = self.account.clone();
         move |cx| account.update(cx, |account, cx| call(account, cx))
     }
 
@@ -280,7 +276,7 @@ impl Chrome {
         &self,
         change: impl Fn(&mut Overlays, &mut Context<Overlays>) + 'static,
     ) -> impl Fn(&mut App) + 'static {
-        let overlays = self.overlays.entity().clone();
+        let overlays = self.overlays.clone();
         move |cx| overlays.update(cx, &change)
     }
 
@@ -322,15 +318,12 @@ impl Chrome {
                 alone: false,
             };
         }
-        let prefs = self.prefs.read(cx).get();
-        chrome_inset(prefs.layout_or_default(), sidebar_width(prefs, window))
+        let bar = &self.drawn.read(cx).get().bar;
+        chrome_inset(bar.layout, sidebar_width_of(bar.sidebar_width, window))
     }
 
-    fn alone(&self, cx: &App) -> bool {
-        self.windows
-            .read(cx)
-            .own(self.key)
-            .is_some_and(|own| matches!(own.kind, crate::shell::WindowKind::Dialog(_)))
+    fn alone(&self, _: &App) -> bool {
+        matches!(self.kind, crate::shell::WindowKind::Dialog(_))
     }
 
     fn alone_card(
@@ -362,15 +355,12 @@ impl Chrome {
             .into_any_element()
     }
 
-    fn in_a_view(&self, cx: &App) -> bool {
-        self.windows
-            .read(cx)
-            .own(self.key)
-            .is_some_and(|own| matches!(own.kind, crate::shell::WindowKind::View { .. }))
+    fn in_a_view(&self, _: &App) -> bool {
+        matches!(self.kind, crate::shell::WindowKind::View { .. })
     }
 
     fn menu_room(&self, window: &Window, cx: &App) -> f32 {
-        let clear = match self.prefs.read(cx).get().layout_or_default() {
+        let clear = match self.drawn.read(cx).get().bar.layout {
             crate::backend::Layout::MenuBar | crate::backend::Layout::Headless => 8.,
             crate::backend::Layout::Sidebar => 4. + BAR + 4.,
         };
@@ -463,7 +453,7 @@ impl Chrome {
                 this.keys_left(window, cx);
             }));
         use crate::backend::Layout;
-        let (anchor, corner) = match (self.prefs.read(cx).get().layout_or_default(), anchor) {
+        let (anchor, corner) = match (self.drawn.read(cx).get().bar.layout, anchor) {
             (Layout::MenuBar | Layout::Headless, Anchor::TopLeft) => {
                 (anchor, corner.bottom(px(-5.)).left_0())
             }
@@ -536,22 +526,6 @@ impl Chrome {
             cx,
         )
     }
-}
-
-struct Bar {
-    layout: crate::backend::Layout,
-    dark: bool,
-    network: String,
-    connecting: bool,
-    link: Link,
-    height: i64,
-    unread: usize,
-    unlocked: bool,
-    account: Option<Option<(u64, String)>>,
-    open: Option<Overlay>,
-    focused: Option<&'static str>,
-    listed: Vec<Listed>,
-    rows: Vec<crate::runtime::RailRow>,
 }
 
 fn item(
@@ -752,7 +726,7 @@ impl Chrome {
         };
         let open = bar.open == Some(Overlay::Menu(Popover::Node));
         let well = {
-            let dot = self.dot.entity().clone();
+            let dot = self.dot.clone();
             div().size(px(12.)).flex_shrink_0().relative().child(
                 canvas(
                     move |bounds, window, cx| {
@@ -778,7 +752,6 @@ impl Chrome {
             self.toggle(Overlay::Menu(Popover::Node)),
             ink,
         )
-        .aria_description(format!("Block {}", bar.height))
         .aria_expanded(open)
         .px(px(12.))
         .child(well);
@@ -907,12 +880,10 @@ impl Chrome {
 impl Render for Chrome {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::perf::count(crate::perf::Key::Window(self.key), "renders.chrome", 1);
+        let bar = self.drawn.read(cx).get().bar.clone();
         if self.alone(cx) {
-            let ink = Ink::of(
-                ducktape_host::theme::chosen(cx),
-                self.prefs.read(cx).get().dark(),
-            );
-            return match *self.overlays.read(cx).get() {
+            let ink = Ink::of(ducktape_host::theme::chosen(cx), bar.dark);
+            return match bar.open {
                 Some(Overlay::Menu(Popover::Account)) => self.account_menu(&ink, window, cx),
                 Some(Overlay::Menu(Popover::Notifications)) => match &self.bell_rows {
                     Some(rows) => self.bell_menu(rows, &ink, window, cx),
@@ -922,30 +893,6 @@ impl Render for Chrome {
                 _ => div().into_any_element(),
             };
         }
-        let bar = {
-            let (session, account, prefs, front, popped) = (
-                self.session.read(cx).get(),
-                self.account.read(cx).get(),
-                self.prefs.read(cx).get(),
-                self.front.read(cx).get(),
-                self.popped.read(cx).get(),
-            );
-            Bar {
-                layout: prefs.layout_or_default(),
-                dark: prefs.dark(),
-                network: session.network.clone(),
-                connecting: session.connecting,
-                link: session.link.clone(),
-                height: self.chain.read(cx).height,
-                unread: self.notifications.read(cx).unread(),
-                unlocked: !account.signer_key().is_empty(),
-                account: account.account.clone(),
-                open: *self.overlays.read(cx).get(),
-                focused: front.focused,
-                listed: [&front.open[..], &popped.open[..]].concat(),
-                rows: self.rail.read(cx).rows().to_vec(),
-            }
-        };
         let ink = Ink::of(ducktape_host::theme::chosen(cx), bar.dark);
         if self.in_a_view(cx) {
             return self.header(bar, &ink, window, cx);
@@ -1049,7 +996,7 @@ impl Chrome {
                 };
                 let program = row.program;
                 let selected = bar.focused == Some(program);
-                let badge = self.rail.read(cx).badge(program);
+                let badge = bar.badge(program);
                 let shown = tab_label(row);
                 let name = accessible_program_name_with_status_and_unread(row, badge);
                 let icon = narrow
@@ -1206,10 +1153,7 @@ impl Chrome {
     ) -> AnyElement {
         let menu = Overlay::Menu(Popover::Group(group));
         let open = bar.open == Some(menu);
-        let badge: i64 = members
-            .iter()
-            .map(|row| self.rail.read(cx).badge(row.program))
-            .sum();
+        let badge: i64 = members.iter().map(|row| bar.badge(row.program)).sum();
         let selected = members.iter().any(|row| bar.focused == Some(row.program));
         let has_window = members
             .iter()
@@ -1277,7 +1221,7 @@ impl Chrome {
             .map(|row| {
                 let program = row.program;
                 let label = tab_label(row);
-                let overlays = self.overlays.entity().clone();
+                let overlays = self.overlays.clone();
                 let desk = self.window.clone();
                 crate::a11y::keyboard(
                     sans(400, 14.)

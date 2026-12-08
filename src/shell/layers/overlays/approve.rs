@@ -10,12 +10,12 @@ use gpui_kit::*;
 
 impl OverlayLayer {
     pub(super) fn approve(&self, window: &mut Window, cx: &App) -> AnyElement {
-        let entity = self.account.entity().clone();
-        let account = self.account.read(cx).get();
-        let ink = Ink::of(
-            ducktape_host::theme::chosen(cx),
-            self.prefs.read(cx).get().dark(),
-        );
+        let entity = self.account.clone();
+        let Some(states) = self.states(cx) else {
+            return div().into_any_element();
+        };
+        let account = &states.account;
+        let ink = Ink::of(ducktape_host::theme::chosen(cx), states.prefs.dark());
         let failed = (!account.error.is_empty()).then(|| account.error.clone());
         let error = failed
             .clone()
@@ -88,7 +88,7 @@ impl OverlayLayer {
             ),
         };
         let cancel = {
-            let overlays = self.overlays.entity().clone();
+            let overlays = self.overlays.clone();
             link_running(
                 "approve-cancel",
                 "Cancel",
@@ -103,7 +103,7 @@ impl OverlayLayer {
             Role::Dialog,
             "Add a device",
             Overlay::Approve,
-            self.overlays.entity(),
+            &self.overlays,
             &self.modal,
             inset,
             &ink,

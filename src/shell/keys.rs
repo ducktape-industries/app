@@ -270,7 +270,7 @@ impl WindowRoot {
 
     pub(super) fn key_context(&self, cx: &gpui_kit::App) -> KeyContext {
         let on_desk = self.kind == WindowKind::Console && self.on_desk(cx);
-        context_of(self.kind, on_desk, self.overlays.read(cx).get().is_some())
+        context_of(self.kind, on_desk, self.drawn.read(cx).get().overlaid)
     }
 
     fn another_window(&self, window: &gpui_kit::Window, cx: &mut Context<Self>) {
@@ -376,7 +376,7 @@ impl WindowRoot {
                 });
             }))
             .on_action(cx.listener(|this, _: &OpenHelp, _, cx| {
-                this.overlays.entity().update(cx, |overlays, cx| {
+                this.overlays.update(cx, |overlays, cx| {
                     overlays.close(Overlay::Menu(Popover::Node), cx)
                 });
                 this.app
@@ -384,7 +384,7 @@ impl WindowRoot {
                     .update(cx, |windows, cx| windows.help_asked(cx));
             }))
             .on_action(cx.listener(|this, _: &CloseOverlay, _, cx| {
-                this.overlays.entity().update(cx, |overlays, cx| {
+                this.overlays.update(cx, |overlays, cx| {
                     if let Some(open) = *overlays.get() {
                         overlays.close(open, cx);
                     }

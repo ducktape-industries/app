@@ -119,6 +119,11 @@ fn spotlight_lists_each_networks_view_by_its_name_and_a_pick_runs_on_its_own_net
     });
     let root = view.upgrade().expect("the console's root");
     let mut native = VisualTestContext::from_window(handle, cx);
+    let overlays = native.update(|_, cx| root.read(cx).overlays());
+    overlays.update(&mut native, |overlays, cx| {
+        overlays.open(super::Overlay::Spotlight, cx)
+    });
+    native.run_until_parked();
     let rows = native.update(|_, cx| {
         let layer = root.read(cx).overlay_layer.clone().expect("its dialogs");
         layer.read(cx).rows(cx)

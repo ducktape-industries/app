@@ -20,7 +20,7 @@
 //! (`on_session`, `on_account`), a typed secret going in the call.
 
 use super::super::entities::{
-    Account, Entities, Founding, Observed, Prefs, Progress, Screen, Secret, Session, Slice,
+    Account, Entities, Founding, Observed, Prefs, Progress, Screen, Session, Slice,
 };
 use super::super::figure::Figure;
 use super::super::ink::{self, *};
@@ -264,7 +264,6 @@ pub(in crate::shell) struct LauncherLayer {
     pub(in crate::shell) spin: Entity<Spin>,
     pub(in crate::shell) fields: Fields,
     endpoint: String,
-    phrase: Option<Secret>,
     shown: Screen,
     layout: crate::backend::Layout,
     layout_stop: FocusHandle,
@@ -425,7 +424,7 @@ impl LauncherLayer {
                 this.founding_moved(&founding, window, cx)
             }),
         ];
-        let mut this = Self {
+        Self {
             screen: Observed::new(&screen, cx),
             session: Observed::new(&session, cx),
             account: Observed::new(&account, cx),
@@ -435,16 +434,13 @@ impl LauncherLayer {
             spin,
             fields,
             endpoint,
-            phrase: None,
             shown,
             layout: Default::default(),
             layout_stop: cx.focus_handle().tab_stop(true),
             others: Default::default(),
             asked: None,
             _subscriptions: subscriptions,
-        };
-        this.phrase = this.phrase_words(cx);
-        this
+        }
     }
 
     fn on_session(
@@ -524,7 +520,6 @@ impl LauncherLayer {
         if !matches!(now, Screen::Account { .. } | Screen::Recover) {
             fields.name.wipe(window, cx);
         }
-        self.phrase = self.phrase_words(cx);
     }
 
     fn session_moved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -577,10 +572,6 @@ impl LauncherLayer {
                 field.wipe(window, cx);
             }
         }
-    }
-
-    fn phrase_words(&self, cx: &App) -> Option<Secret> {
-        self.account.read(cx).phrase().cloned()
     }
 
     fn frame(&self, screen: LauncherScreen, window: &mut Window, cx: &App) -> AnyElement {

@@ -1,12 +1,14 @@
 //! The bar at the window's foot, launcher and desk alike: the node
 //! disconnected (until it answers) and a passing toast. A cached layer of its
-//! own over `Toast`, `Session` and `Prefs`, laid over the whole window and
+//! own over its slice (`ToastDrawn`), laid over the whole window and
 //! transparent to the pointer outside its boxes (no `occlude`, no listener
 //! outside them); the root draws it deferred over an open menu, as it
 //! painted before it was a layer.
 
 use super::super::WindowKey;
-use super::super::entities::{Entities, Observed, Prefs, Screen, Session, Slice, Toast};
+use super::super::entities::{
+    Derived, Entities, Observed, Session, Toast, ToastDrawn, WindowEntities,
+};
 use super::super::ink::{Ink, Kind, Press, button, sans, tall};
 use super::super::status_bar::pulse;
 use ducktape_host::session::Link;
@@ -14,19 +16,22 @@ use gpui_kit::*;
 
 pub(in crate::shell) struct ToastView {
     key: WindowKey,
-    toast: Observed<Toast>,
-    session: Observed<Session>,
-    screen: Observed<Slice<Screen>>,
-    prefs: Observed<Slice<Prefs>>,
+    drawn: Observed<Derived<ToastDrawn>>,
+    toast: Entity<Toast>,
+    session: Entity<Session>,
 }
 
 impl ToastView {
-    pub(in crate::shell) fn new(app: &Entities, key: WindowKey, cx: &mut Context<Self>) -> Self {
+    pub(in crate::shell) fn new(
+        app: &Entities,
+        key: WindowKey,
+        own: &WindowEntities,
+        cx: &mut Context<Self>,
+    ) -> Self {
         Self {
-            toast: Observed::new(&app.toast, cx),
-            session: Observed::new(&app.session, cx),
-            screen: Observed::new(&app.screen, cx),
-            prefs: Observed::new(&app.prefs, cx),
+            drawn: Observed::new(&own.toast, cx),
+            toast: app.toast.clone(),
+            session: app.session.clone(),
             key,
         }
     }
@@ -35,22 +40,14 @@ impl ToastView {
 impl Render for ToastView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::perf::count(crate::perf::Key::Window(self.key), "renders.toast", 1);
-        let (link, network) = {
-            let session = self.session.read(cx).get();
-            (session.link.clone(), session.network.clone())
-        };
-        let (dark, motion) = {
-            let prefs = self.prefs.read(cx).get();
-            (prefs.dark(), prefs.motion)
-        };
-        let shown = *self.screen.read(cx).get() != Screen::Connect;
-        let why = match link {
-            Link::Disconnected(why) if shown => Some(why),
-            _ => None,
-        };
-        let toast = self.toast.read(cx).get().clone();
+        let ToastDrawn {
+            lost,
+            toast,
+            dark,
+            motion,
+        } = self.drawn.read(cx).get().clone();
         let layer = div().absolute().inset_0().size_full();
-        let quiet = why.is_none() && toast.is_empty();
+        let quiet = lost.is_none() && toast.is_empty();
         if quiet {
             return layer;
         }
@@ -73,7 +70,7 @@ impl Render for ToastView {
                 .shadow_lg()
         };
         let text = |said: String| sans(400, 14.).flex_1().min_w_0().child(said);
-        let lost = why.map(|why| {
+        let lost = lost.map(|(network, why)| {
             let said = format!("{network} is disconnected: {why}. What you write stays here.");
             crate::a11y::live(
                 bar("disconnected"),
@@ -88,7 +85,7 @@ impl Render for ToastView {
                 "Retry now",
                 Kind::Small,
                 {
-                    let session = self.session.entity().clone();
+                    let session = self.session.clone();
                     move |cx| session.update(cx, |session, cx| session.poll_now(cx))
                 },
                 Press::Ready,
@@ -108,7 +105,7 @@ impl Render for ToastView {
                 "Dismiss",
                 Kind::Small,
                 {
-                    let toast = self.toast.entity().clone();
+                    let toast = self.toast.clone();
                     move |cx| toast.update(cx, |toast, cx| toast.dismiss(cx))
                 },
                 Press::Ready,

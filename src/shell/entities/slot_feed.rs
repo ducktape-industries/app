@@ -1,17 +1,18 @@
-//! What the sidebar slots hear from the shell: each network's windows with their panes' items and
-//! titles, its rail, and its notices that name an item, published to `runtime::slot` as they move;
-//! and the program each console's slot seats: the network's `sidebar` role, in the Sidebar layout.
-use super::{Prefs, Slice, Windows};
+//! What the sidebar slots hear from the shell: each window's panes' items and titles, each network's
+//! rail and notices that name an item, published to `runtime::slot` as their slices move (never a
+//! block); and what each console's slot seats: the network's `sidebar` role, in the Sidebar layout.
+use super::{Derived, Prefs, Slice, Windows};
 use crate::runtime::{WindowKey, slot};
 use crate::shell::WindowKind;
 use crate::ui::layout::Layout;
-use gpui_kit::{Context, Entity, Subscription, WeakEntity};
+use gpui_kit::{AnyEntity, AppContext as _, Context, Entity, Subscription, WeakEntity};
 use view_wire::methods::{SlotNotice, SlotNotices, SlotPane, SlotRail, SlotRow, SlotWindow};
 
 pub(crate) struct SlotFeed {
     windows: WeakEntity<Windows>,
     prefs: Entity<Slice<Prefs>>,
     heard: Vec<Subscription>,
+    slices: Vec<AnyEntity>,
     _observing: [Subscription; 2],
 }
 
@@ -25,6 +26,7 @@ impl SlotFeed {
             windows: windows.downgrade(),
             prefs: prefs.clone(),
             heard: Vec::new(),
+            slices: Vec::new(),
             _observing: [
                 cx.observe(windows, |this, _, cx| this.rewire(cx)),
                 cx.observe(prefs, |this, _, cx| this.publish(cx)),
@@ -40,24 +42,33 @@ impl SlotFeed {
         };
         let (desks, nets) = {
             let windows = windows.read(cx);
-            let desks: Vec<_> = windows
-                .by_window()
-                .values()
-                .map(|own| own.desk.clone())
+            let desks: Vec<_> = (windows.by_window().iter())
+                .map(|(key, own)| (*key, own.desk.clone()))
                 .collect();
             (desks, windows.nets())
         };
-        let mut heard = Vec::new();
-        for desk in desks {
-            heard.push(cx.observe(&desk, |this, _, cx| this.publish(cx)));
+        let (mut heard, mut slices) = (Vec::new(), Vec::new());
+        for (key, desk) in desks {
+            let listed = desk.clone();
+            let listing = cx
+                .new(|cx| Derived::new(move |reads| window_of(key, reads.read(&listed).get()), cx));
+            heard.push(cx.observe(&listing, |this, _, cx| this.publish(cx)));
+            slices.push(listing.into_any());
         }
         for net in nets {
+            let session = net.session.clone();
+            let chain_id = cx
+                .new(|cx| Derived::new(move |reads| reads.read(&session).get().chain.clone(), cx));
+            let chain = net.chain.clone();
+            let role = cx.new(|cx| Derived::new(move |reads| sidebar_of(reads.read(&chain)), cx));
+            heard.push(cx.observe(&chain_id, |this, _, cx| this.publish(cx)));
+            heard.push(cx.observe(&role, |this, _, cx| this.publish(cx)));
             heard.push(cx.observe(&net.rail, |this, _, cx| this.publish(cx)));
             heard.push(cx.observe(&net.notifications, |this, _, cx| this.publish(cx)));
-            heard.push(cx.observe(&net.chain, |this, _, cx| this.publish(cx)));
-            heard.push(cx.observe(&net.session, |this, _, cx| this.publish(cx)));
+            slices.extend([chain_id.into_any(), role.into_any()]);
         }
         self.heard = heard;
+        self.slices = slices;
         self.publish(cx);
     }
 
@@ -78,13 +89,7 @@ impl SlotFeed {
         };
         for net in nets {
             let chain = net.session.read(cx).get().chain.clone();
-            let sidebar = net
-                .chain
-                .read(cx)
-                .node
-                .as_ref()
-                .and_then(|node| node.roles.bound(slot::ROLE).ok())
-                .map(|program| crate::runtime::intern(program));
+            let sidebar = sidebar_of(net.chain.read(cx));
             let mut shown = Vec::new();
             for (key, own) in owned.iter().filter(|(_, own)| own.net == net) {
                 let console = own.kind == WindowKind::Console;
@@ -121,6 +126,12 @@ impl SlotFeed {
             slot::publish_notices(&chain, SlotNotices { rows });
         }
     }
+}
+
+fn sidebar_of(chain: &super::Chain) -> Option<&'static str> {
+    (chain.node.as_ref())
+        .and_then(|node| node.roles.bound(slot::ROLE).ok())
+        .map(|program| crate::runtime::intern(program))
 }
 
 fn number(key: WindowKey) -> u32 {

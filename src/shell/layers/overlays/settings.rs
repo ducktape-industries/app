@@ -91,10 +91,7 @@ impl OverlayLayer {
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
         use gpui_kit::*;
-        let ink = Ink::of(
-            ducktape_host::theme::chosen(cx),
-            self.prefs.read(cx).get().dark(),
-        );
+        let ink = Ink::of(ducktape_host::theme::chosen(cx), self.dark(cx));
         let pages = self.pages(cx);
         let at = pages
             .iter()
@@ -125,7 +122,7 @@ impl OverlayLayer {
                         .into_any_element(),
                 });
             }
-            let (overlays, net) = (self.overlays.entity().clone(), self.net.clone());
+            let (overlays, net) = (self.overlays.clone(), self.net.clone());
             let on = shown == page;
             nav.push(
                 crate::a11y::roving_item(
@@ -208,7 +205,7 @@ impl OverlayLayer {
                 .track_focus(handle)
                 .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
         });
-        let (picked, picked_net) = (self.overlays.entity().clone(), self.net.clone());
+        let (picked, picked_net) = (self.overlays.clone(), self.net.clone());
         let body = div()
             .id("settings-body")
             .flex_1()
@@ -254,7 +251,7 @@ impl OverlayLayer {
                     .children(rows)
                     .into_any_element(),
             });
-        let shut = self.overlays.entity().clone();
+        let shut = self.overlays.clone();
         let surface = ink.surface;
         let inset = self.inset(window, cx);
         let (top, tall, by) = placed(size_of(window), inset, self.settings_moved.by);
@@ -318,7 +315,7 @@ impl OverlayLayer {
             Role::Dialog,
             "Settings",
             Overlay::Settings(shown),
-            self.overlays.entity(),
+            &self.overlays,
             &self.modal,
             inset,
             &ink,
@@ -349,8 +346,9 @@ impl OverlayLayer {
         SettingsPage,
         &'static str,
     )> {
-        let roles = (self.net.chain.read(cx).node.as_ref()).map(|node| node.roles.clone());
-        let rows = self.rail.read(cx).rows();
+        let states = self.states(cx);
+        let roles = states.as_ref().and_then(|states| states.roles.clone());
+        let rows = states.map(|states| states.rows).unwrap_or_default();
         let bound = |role| {
             let program = crate::runtime::intern(roles.as_ref()?.bound(role).ok()?);
             let row = rows
@@ -437,8 +435,7 @@ impl OverlayLayer {
         if !matches!(shown, SettingsPage::View { .. }) {
             return None;
         }
-        let hosted = self.overlays.read(cx).hosted()?;
-        let seat = self.net.seats.read(cx).seat(hosted.instance);
+        let (hosted, seat) = self.drawn.read(cx).get().hosted.clone()?;
         let followed = self.hosted_seat.as_ref().map(|(instance, _)| *instance);
         if let Some(seat) = &seat
             && followed != Some(hosted.instance)
@@ -447,7 +444,7 @@ impl OverlayLayer {
             let following = cx.observe(seat, |_, _, cx| cx.notify());
             self.hosted_seat = Some((hosted.instance, following));
         }
-        let overlays = self.overlays.entity().clone();
+        let overlays = self.overlays.clone();
         let measure = canvas(
             move |bounds, window, cx| {
                 let body = (f32::from(bounds.size.width), f32::from(bounds.size.height));
@@ -480,7 +477,7 @@ impl OverlayLayer {
         &self,
         call: impl Fn(&mut Slice<Prefs>, &mut Context<Slice<Prefs>>) + 'static,
     ) -> Pick {
-        let prefs = self.prefs.entity().clone();
+        let prefs = self.prefs.clone();
         Rc::new(move |cx| prefs.update(cx, |prefs, cx| call(prefs, cx)))
     }
 
@@ -655,7 +652,6 @@ impl OverlayLayer {
         if self.launcher_shortcut_refused.is_none() {
             let chosen = crate::shell::launcher_shortcut::chosen(chord.as_deref());
             self.prefs
-                .entity()
                 .update(cx, |prefs, cx| prefs.set_launcher_shortcut(chosen, cx));
         }
         cx.notify();
@@ -667,7 +663,6 @@ impl OverlayLayer {
             Ok(bytes) => {
                 self.view_memory_refused = None;
                 self.prefs
-                    .entity()
                     .update(cx, |prefs, cx| prefs.set_view_bytes(bytes, cx));
             }
             Err(refused) => self.view_memory_refused = Some(refused),
@@ -749,8 +744,11 @@ impl OverlayLayer {
         cx: &gpui_kit::App,
     ) -> Vec<gpui_kit::Div> {
         use crate::backend::{Appearance, Layout};
+        let Some(states) = self.states(cx) else {
+            return Vec::new();
+        };
         let (appearance, layout, motion, look, every_window) = {
-            let prefs = self.prefs.read(cx).get();
+            let prefs = &states.prefs;
             (
                 prefs.appearance,
                 prefs.layout_or_default(),
@@ -866,8 +864,8 @@ impl OverlayLayer {
                 ink,
             ),
         ]);
-        if !cfg!(target_arch = "wasm32") {
-            let chosen = self.prefs.read(cx).get().web_links;
+        let shown_web_links = self.states(cx).map(|states| states.prefs.web_links);
+        if let Some(chosen) = shown_web_links.filter(|_| !cfg!(target_arch = "wasm32")) {
             let web_links = self.web_links_choice(chosen, ink, cx);
             page.push(setting(
                 "Open web links in",
@@ -919,7 +917,10 @@ impl OverlayLayer {
         use crate::runtime::notify::{self, Permission};
         use gpui_kit::*;
         let ink = *ink;
-        let settings = self.prefs.read(cx).get().notify.clone();
+        let Some(states) = self.states(cx) else {
+            return Vec::new();
+        };
+        let settings = states.prefs.notify.clone();
         let banners = self.switch(
             "notify/banners",
             "Desktop banners",
@@ -944,10 +945,8 @@ impl OverlayLayer {
             cx,
         );
         let now = notify::wall();
-        let listed: Vec<_> = self
-            .rail
-            .read(cx)
-            .rows()
+        let listed: Vec<_> = states
+            .rows
             .iter()
             .filter(|row| row.ships == crate::runtime::Ships::View)
             .cloned()
@@ -968,10 +967,8 @@ impl OverlayLayer {
                     &format!("notify/view/{at}"),
                     &format!("{name} notifications"),
                     Permission::ALL.map(|permission| {
-                        let (notifications, prefs) = (
-                            self.notifications.entity().clone(),
-                            self.prefs.entity().clone(),
-                        );
+                        let (notifications, prefs) =
+                            (self.notifications.clone(), self.prefs.clone());
                         let pick: Pick = Rc::new(move |cx| {
                             crate::shell::entities::permission(
                                 &notifications,
@@ -1321,11 +1318,13 @@ impl OverlayLayer {
 
     fn quickchat_agent_field(&mut self, ink: &Ink, cx: &gpui_kit::App) -> gpui_kit::Div {
         use gpui_kit::*;
-        let chain = self.session.read(cx).get().chain.clone();
-        let chosen = self.prefs.read(cx).get().quickchat_agents.of(&chain);
-        let account = self.account.read(cx);
-        let answering = (account.get().answering_agents.clone())
-            .filter(|answering| answering.network == account.network())
+        let Some(states) = self.states(cx) else {
+            return div();
+        };
+        let chain = states.session.chain.clone();
+        let chosen = states.prefs.quickchat_agents.of(&chain);
+        let answering = (states.account.answering_agents.clone())
+            .filter(|answering| answering.network == states.account_network)
             .map(|answering| answering.read);
         let control = match answering {
             None => ink::note(
@@ -1427,18 +1426,21 @@ impl OverlayLayer {
         use ducktape_host::session::{NetworkAction, Surface, networks_of};
         use gpui_kit::*;
         let ink = *ink;
-        let teardown = self.teardown.read(cx).get();
+        let Some(states) = self.states(cx) else {
+            return Vec::new();
+        };
+        let teardown = &states.teardown;
         let ending_here = teardown.phase != Phase::Closed;
         if ending_here {
-            let sheet = super::super::teardown::sheet(teardown, self.teardown.entity(), &ink);
+            let sheet = super::super::teardown::sheet(teardown, &self.teardown, &ink);
             return vec![div().child(sheet)];
         }
         let mut quickchat_agent = Some(self.quickchat_agent_field(&ink, cx));
         let can_end = ducktape_host::contract::os().computer().is_some();
         let (muted, danger) = (ink.muted, ink.danger);
-        let session = self.session.read(cx).get();
+        let session = &states.session;
         let windows = self.app.windows.clone();
-        let from = self.session.entity().clone();
+        let from = self.session.clone();
         let act = move |action: NetworkAction| {
             let (windows, from) = (windows.clone(), from.clone());
             move |cx: &mut App| {
@@ -1491,7 +1493,7 @@ impl OverlayLayer {
                     _ => None,
                 });
                 let end = network.in_hand.clone().filter(|_| can_end).map(|url| {
-                    let teardown = self.teardown.entity().clone();
+                    let teardown = self.teardown.clone();
                     let chain = ducktape_teardown::Chain {
                         name: network.name.clone(),
                         founded: network.founded,
@@ -1766,7 +1768,7 @@ impl OverlayLayer {
             ),
             line("Log", log, ink),
         ];
-        let debug = self.prefs.read(cx).get().debug;
+        let debug = self.states(cx).is_some_and(|states| states.prefs.debug);
         let switch = self.switch(
             "about/debug",
             "Debug mode",

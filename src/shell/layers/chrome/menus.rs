@@ -18,9 +18,12 @@ impl Chrome {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let link = self.session.read(cx).get().link.clone();
-        let breath = pulse(&link, self.prefs.read(cx).get().motion, ink, window, cx);
-        let (session, chain) = (self.session.read(cx).get(), self.chain.read(cx));
+        let drawn = self.drawn.read(cx).get().clone();
+        let Some(states) = drawn.menu else {
+            return div().into_any_element();
+        };
+        let breath = pulse(&states.session.link, drawn.bar.motion, ink, window, cx);
+        let (session, chain) = (&states.session, &states.chain);
         let ok = session.link == Link::Connected;
         let host = noded_client::endpoint::host_of(&session.connected_rpc).to_owned();
         let now = crate::runtime::notify::wall();
@@ -146,7 +149,10 @@ impl Chrome {
     }
 
     fn other_nodes(&self, ink: &Ink, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
-        let networks = networks_of(self.session.read(cx).get());
+        let Some(states) = self.drawn.read(cx).get().menu.clone() else {
+            return Vec::new();
+        };
+        let networks = networks_of(&states.session);
         let Some(current) = networks.into_iter().find(|network| network.current()) else {
             return Vec::new();
         };
@@ -169,10 +175,8 @@ impl Chrome {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (account, network) = (
-            self.account.read(cx).get().account.clone(),
-            self.session.read(cx).get().network.clone(),
-        );
+        let bar = self.drawn.read(cx).get().bar.clone();
+        let (account, network) = (bar.account, bar.network);
         let (name, number) = match &account {
             Some(Some((number, name))) => (name.clone(), Some(*number)),
             _ => ("Signed in".to_owned(), None),
@@ -183,10 +187,12 @@ impl Chrome {
         };
         let menu = Overlay::Menu(Popover::Account);
         let account_view = self
-            .chain
+            .drawn
             .read(cx)
-            .node
+            .get()
+            .menu
             .as_ref()
+            .and_then(|states| states.chain.node.as_ref())
             .and_then(|node| node.roles.bound(abi::role::PROGRAMS).ok())
             .map(|program| crate::runtime::intern(program));
         let mut rows = div().flex().flex_col().children(account_view.map(|view| {
@@ -206,7 +212,7 @@ impl Chrome {
                 ink,
             )
         }));
-        if self.prefs.read(cx).get().debug {
+        if bar.debug {
             rows = rows.child(self.menu_row(
                 "account-memory",
                 "Memory",
@@ -294,9 +300,12 @@ impl Chrome {
         ink: &Ink,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let session = self.session.read(cx).get();
+        let Some(states) = self.drawn.read(cx).get().menu.clone() else {
+            return div().into_any_element();
+        };
+        let session = &states.session;
         let surface = ink.surface;
-        let overlays = self.overlays.entity().clone();
+        let overlays = self.overlays.clone();
         let item = |id: SharedString, role: Role, name: String, run: Box<dyn Fn(&mut App)>| {
             let overlays = overlays.clone();
             let run = std::cell::Cell::new(Some(run));

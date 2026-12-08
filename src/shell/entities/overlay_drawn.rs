@@ -1,0 +1,203 @@
+//! What one window's overlay layer draws, derived at the top: the dialog open over its desk
+//! (Spotlight, Settings, Add a device, a consent card), and while one is open the states it reads,
+//! and Spotlight's rows, best fit first. With none open it holds nothing, so nothing moves it.
+use super::spotlight::SpotlightState;
+use super::{
+    Account, Chain, Desk, Hosted, Net, Notifications, Overlay, Overlays, Prefs, Rail, Reached,
+    Screen, Seats, Session, Slice, SpotNetwork, SpotRow, Spotlight, Teardown, Windows, listed,
+};
+use crate::runtime::{RailRow, Seat};
+use ducktape_host::session::{AccountState, Derived, Reads, SessionState, TeardownState};
+use gpui_kit::{App, AppContext as _, Entity, WeakEntity};
+use std::collections::BTreeMap;
+
+/// The states an open dialog reads, held only while one is open.
+#[derive(Clone, PartialEq)]
+pub(crate) struct DialogStates {
+    pub(crate) session: SessionState,
+    pub(crate) account: AccountState,
+    pub(crate) prefs: Prefs,
+    pub(crate) screen: Screen,
+    pub(crate) teardown: TeardownState,
+    pub(crate) rows: Vec<RailRow>,
+    pub(crate) badges: BTreeMap<&'static str, i64>,
+    pub(crate) notices: (usize, u64, usize),
+    pub(crate) spotlight: SpotlightState,
+    pub(crate) roles: Option<abi::Roles>,
+    pub(crate) account_network: String,
+}
+
+/// How the overlay layer frames whatever is open: the chrome it leaves room for, and its ink.
+#[derive(Clone, PartialEq)]
+pub(crate) struct Framing {
+    pub(crate) on_desk: bool,
+    pub(crate) layout: crate::backend::Layout,
+    pub(crate) sidebar_width: Option<f32>,
+    pub(crate) dark: bool,
+}
+
+/// Everything one window's overlay layer draws.
+#[derive(Clone, Default, PartialEq)]
+pub(crate) struct OverlayDrawn {
+    pub(crate) open: Option<Overlay>,
+    pub(crate) framing: Option<Framing>,
+    pub(crate) states: Option<DialogStates>,
+    pub(crate) spotlight: Option<Vec<SpotRow>>,
+    pub(crate) hosted: Option<(Hosted, Option<Entity<Seat>>)>,
+}
+
+/// The entities a window's overlay layer is derived from.
+#[derive(Clone)]
+pub(crate) struct OverlaySources {
+    pub(crate) windows: WeakEntity<Windows>,
+    pub(crate) spotlight: Entity<Spotlight>,
+    pub(crate) overlays: Entity<Overlays>,
+    pub(crate) desk: Entity<Desk>,
+    pub(crate) session: Entity<Session>,
+    pub(crate) account: Entity<Account>,
+    pub(crate) prefs: Entity<Slice<Prefs>>,
+    pub(crate) screen: Entity<Slice<Screen>>,
+    pub(crate) teardown: Entity<Teardown>,
+    pub(crate) rail: Entity<Rail>,
+    pub(crate) notifications: Entity<Notifications>,
+    pub(crate) chain: Entity<Chain>,
+    pub(crate) seats: Entity<Seats>,
+    pub(crate) keeps_above: bool,
+}
+
+impl OverlaySources {
+    fn drawn(&self, reads: &Reads) -> OverlayDrawn {
+        let Some(open) = *reads.read(&self.overlays).get() else {
+            return OverlayDrawn::default();
+        };
+        let prefs = reads.read(&self.prefs).get();
+        let framing = Some(Framing {
+            on_desk: *reads.read(&self.screen).get() == Screen::Desk,
+            layout: prefs.layout_or_default(),
+            sidebar_width: prefs.sidebar_width,
+            dark: prefs.dark(),
+        });
+        let a_menu = matches!(open, Overlay::Network | Overlay::Menu(_));
+        if a_menu {
+            return OverlayDrawn {
+                open: Some(open),
+                framing,
+                ..OverlayDrawn::default()
+            };
+        }
+        let (rail, notifications) = (reads.read(&self.rail), reads.read(&self.notifications));
+        let spotlight = reads.read(&self.spotlight).get().clone();
+        let rows = match open {
+            Overlay::Spotlight => self.spotlight_rows(&spotlight, prefs, reads),
+            _ => None,
+        };
+        OverlayDrawn {
+            open: Some(open),
+            framing,
+            states: Some(DialogStates {
+                session: reads.read(&self.session).get().clone(),
+                account: reads.read(&self.account).get().clone(),
+                prefs: prefs.clone(),
+                screen: *reads.read(&self.screen).get(),
+                teardown: reads.read(&self.teardown).get().clone(),
+                rows: rail.rows().to_vec(),
+                badges: rail.badges().clone(),
+                notices: (
+                    notifications.unread(),
+                    notifications.entries_rev(),
+                    notifications.row_count(),
+                ),
+                spotlight: spotlight.clone(),
+                roles: (reads.read(&self.chain).node.as_ref()).map(|node| node.roles.clone()),
+                account_network: reads.read(&self.account).network().to_owned(),
+            }),
+            spotlight: rows,
+            hosted: reads.read(&self.overlays).hosted().map(|hosted| {
+                let seat = reads.read(&self.seats).seat(hosted.instance);
+                (hosted, seat)
+            }),
+        }
+    }
+
+    fn spotlight_rows(
+        &self,
+        spotlight: &SpotlightState,
+        prefs: &Prefs,
+        reads: &Reads,
+    ) -> Option<Vec<SpotRow>> {
+        let windows = reads.read(&self.windows.upgrade()?);
+        let headless = prefs.layout_or_default() == crate::backend::Layout::Headless;
+        let on_top =
+            (self.keeps_above).then(|| windows.console().is_some_and(|key| windows.on_top(key)));
+        let endpoints = &reads.read(&windows.home().session).get().recent_endpoints;
+        let known = ducktape_host::session::known_networks(endpoints);
+        let mut held: Vec<(String, Net)> = Vec::new();
+        for net in windows.nets() {
+            let chain = reads.read(&net.session).get().chain.clone();
+            let unheld = held.iter().all(|(other, _)| *other != chain);
+            if unheld & !chain.is_empty() {
+                held.push((chain, net));
+            }
+        }
+        let mut networks: Vec<SpotNetwork<'_>> = Vec::new();
+        for network in &known {
+            let at = (network.chain())
+                .and_then(|chain| held.iter().position(|(other, _)| *other == chain));
+            let net = at.map(|at| held.remove(at));
+            networks.push(SpotNetwork {
+                label: network.label(),
+                host: network.node_in_use().host().to_owned(),
+                node: network.node().to_owned(),
+                reached: net.map(|(chain, net)| reached(windows, chain, &net, headless, reads)),
+            });
+        }
+        for (chain, net) in held {
+            let state = reads.read(&net.session).get();
+            networks.push(SpotNetwork {
+                label: state.network.clone(),
+                host: state.connected_rpc.clone(),
+                node: state.connected_rpc.clone(),
+                reached: Some(reached(windows, chain, &net, headless, reads)),
+            });
+        }
+        let framed = framed(reads.read(&self.desk).get());
+        let offered = listed(&networks, headless, framed, on_top);
+        Some(spotlight.found(offered, &prefs.spotlight_recent))
+    }
+
+    pub(crate) fn derive(self, cx: &mut App) -> Entity<Derived<OverlayDrawn>> {
+        cx.new(|cx| {
+            let read = self.clone();
+            Derived::new(move |reads| read.drawn(reads), cx)
+        })
+    }
+}
+
+fn reached<'a>(
+    windows: &Windows,
+    chain: String,
+    net: &Net,
+    headless: bool,
+    reads: &Reads<'a>,
+) -> Reached<'a> {
+    let account = reads.read(&net.account).get();
+    let held = match headless {
+        true => windows.held(net, reads),
+        false => Vec::new(),
+    };
+    Reached {
+        chain,
+        connected: reads.read(&net.session).get().connected,
+        rail: reads.read(&net.rail).rows(),
+        keyed: !account.signer_key().is_empty(),
+        without_an_account: matches!(account.account, Some(None)),
+        held,
+    }
+}
+
+pub(crate) fn framed(layout: &crate::ui::layout::Layout) -> bool {
+    layout
+        .panes
+        .get(layout.focused)
+        .is_some_and(|pane| pane.frame.is_some())
+}

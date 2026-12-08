@@ -16,13 +16,12 @@
 //! Also the scrim and card every dialog on it is dressed in (`scrim`).
 
 use super::super::entities::{
-    Account, Entities, Net, Notifications, Observed, Overlay, Overlays, Picked, Prefs, Rail,
-    Reached, Screen, Session, Slice, Spot, SpotNetwork, SpotRow, Spotlight, Teardown,
-    WindowEntities, Windows, listed,
+    Account, Derived, DialogStates, Entities, Net, Notifications, Observed, Overlay, OverlayDrawn,
+    Overlays, Picked, Prefs, Session, Slice, Spot, SpotRow, Spotlight, Teardown, WindowEntities,
 };
 use super::super::{WindowKey, theme};
 use super::fields::NativeInput;
-use super::{BAR, Inset, chrome_inset, sidebar_width};
+use super::{BAR, Inset, chrome_inset, sidebar_width_of};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{
     AppContext as _, Context, Entity, EventEmitter, FocusHandle, IntoElement, ParentElement as _,
@@ -43,16 +42,15 @@ struct Shown;
 pub(in crate::shell) struct OverlayLayer {
     app: Entities,
     key: WindowKey,
-    overlays: Observed<Overlays>,
-    spotlight: Observed<Spotlight>,
-    rail: Observed<Rail>,
-    notifications: Observed<Notifications>,
-    session: Observed<Session>,
-    account: Observed<Account>,
-    prefs: Observed<Slice<Prefs>>,
-    screen: Observed<Slice<Screen>>,
-    teardown: Observed<Teardown>,
-    framed: bool,
+    drawn: Observed<Derived<OverlayDrawn>>,
+    overlays: Entity<Overlays>,
+    spotlight: Entity<Spotlight>,
+    notifications: Entity<Notifications>,
+    session: Entity<Session>,
+    account: Entity<Account>,
+    prefs: Entity<Slice<Prefs>>,
+    teardown: Entity<Teardown>,
+    dialog: bool,
     field: Entity<InputState>,
     approve_code: NativeInput,
     launcher_shortcut: NativeInput,
@@ -73,7 +71,7 @@ pub(in crate::shell) struct OverlayLayer {
     menu: FocusHandle,
     card: FocusHandle,
     alone: bool,
-    _subscriptions: [Subscription; 5],
+    _subscriptions: [Subscription; 3],
 }
 
 impl EventEmitter<Shown> for OverlayLayer {}
@@ -88,8 +86,7 @@ impl OverlayLayer {
         cx: &mut Context<Self>,
     ) -> Self {
         let spotlight = app.windows.read(cx).spotlight().clone();
-        let (rail, notifications, session, account, prefs) = (
-            app.rail.clone(),
+        let (notifications, session, account, prefs) = (
             app.notifications.clone(),
             app.session.clone(),
             app.account.clone(),
@@ -103,13 +100,11 @@ impl OverlayLayer {
             false,
             |this: &mut Self, _, cx| {
                 this.account
-                    .entity()
                     .update(cx, |account, cx| account.clear_error(cx));
             },
             |this: &mut Self, cx| {
                 let code = this.approve_code.state.read(cx).value().to_string();
                 this.account
-                    .entity()
                     .update(cx, |account, cx| account.approve_find(code, cx));
             },
             window,
@@ -146,19 +141,11 @@ impl OverlayLayer {
             cx.observe_in(&own.overlays, window, |this, _, window, cx| {
                 this.moved(window, cx)
             }),
-            cx.observe(&own.desk, |this, desk, cx| {
-                let framed = framed(desk.read(cx).get());
-                if framed != this.framed {
-                    this.framed = framed;
-                    cx.notify();
-                }
-            }),
             cx.subscribe(&field, |this, field, event: &InputEvent, cx| match event {
                 InputEvent::PressEnter { .. } => this.submit(cx),
                 InputEvent::Change => {
                     let query = field.read(cx).value().to_string();
                     this.spotlight
-                        .entity()
                         .update(cx, |spotlight, cx| spotlight.set_query(query, cx));
                 }
                 _ => {}
@@ -166,24 +153,18 @@ impl OverlayLayer {
             cx.subscribe_in(&cx.entity(), window, |this, _, _: &Shown, window, cx| {
                 this.entered(window, cx)
             }),
-            cx.observe(&own.net.seats, |this, _, cx| {
-                if this.overlays.read(cx).hosted().is_some() {
-                    cx.notify();
-                }
-            }),
         ];
         cx.defer_in(window, |this, window, cx| this.moved(window, cx));
         Self {
-            overlays: Observed::new(&own.overlays, cx),
-            spotlight: Observed::new(&spotlight, cx),
-            rail: Observed::new(&rail, cx),
-            notifications: Observed::new(&notifications, cx),
-            session: Observed::new(&session, cx),
-            account: Observed::new(&account, cx),
-            prefs: Observed::new(&prefs, cx),
-            screen: Observed::new(&app.screen, cx),
-            teardown: Observed::new(&own.net.teardown, cx),
-            framed: framed(own.desk.read(cx).get()),
+            drawn: Observed::new(&own.overlay, cx),
+            overlays: own.overlays.clone(),
+            spotlight,
+            notifications,
+            session,
+            account,
+            prefs,
+            teardown: own.net.teardown.clone(),
+            dialog: matches!(own.kind, crate::shell::WindowKind::Dialog(_)),
             app,
             key,
             field,
@@ -211,13 +192,7 @@ impl OverlayLayer {
     }
 
     fn inset(&self, window: &Window, cx: &gpui_kit::App) -> Inset {
-        let alone = self.alone
-            || self
-                .app
-                .windows
-                .read(cx)
-                .own(self.key)
-                .is_some_and(|own| matches!(own.kind, crate::shell::WindowKind::Dialog(_)));
+        let alone = self.alone | self.dialog;
         if alone {
             return Inset {
                 top: 0.,
@@ -226,12 +201,13 @@ impl OverlayLayer {
                 alone: true,
             };
         }
-        match *self.screen.read(cx).get() == Screen::Desk {
-            true => {
-                let prefs = self.prefs.read(cx).get();
-                chrome_inset(prefs.layout_or_default(), sidebar_width(prefs, window))
-            }
-            false => Inset {
+        let framing = self.drawn.read(cx).get().framing.as_ref();
+        match framing.filter(|framing| framing.on_desk) {
+            Some(framing) => chrome_inset(
+                framing.layout,
+                sidebar_width_of(framing.sidebar_width, window),
+            ),
+            None => Inset {
                 top: theme::traffic_lights(window).map_or(0., |_| BAR),
                 left: 0.,
                 menus: 0.,
@@ -268,7 +244,6 @@ impl OverlayLayer {
             (Some(_), None) => {
                 let left = self
                     .overlays
-                    .entity()
                     .update(cx, |overlays, _| overlays.take_left_by_keys());
                 self.entering = None;
                 if let Some(back) = self.refocus.take().filter(|_| !left) {
@@ -289,7 +264,6 @@ impl OverlayLayer {
                 field.focus(window, cx);
             });
             self.spotlight
-                .entity()
                 .update(cx, |spotlight, cx| spotlight.set_query(String::new(), cx));
         }
         self.entering = Some(match open {
@@ -316,70 +290,25 @@ impl OverlayLayer {
             let spotlight = self.spotlight.read(cx).get();
             spotlight.picked(&self.rows(cx))
         };
-        run(self.overlays.entity(), &self.app, picked, cx);
+        run(&self.overlays, &self.app, picked, cx);
+    }
+
+    fn dark(&self, cx: &gpui_kit::App) -> bool {
+        let framing = self.drawn.read(cx).get().framing.as_ref();
+        framing.is_some_and(|framing| framing.dark)
+    }
+
+    fn states(&self, cx: &gpui_kit::App) -> Option<DialogStates> {
+        self.drawn.read(cx).get().states.clone()
     }
 
     pub(in crate::shell) fn rows(&self, cx: &gpui_kit::App) -> Vec<SpotRow> {
-        let windows = self.app.windows.read(cx);
-        let headless = windows.headless();
-        let on_top = super::super::windows::can_keep_above(cx)
-            .then(|| windows.console().is_some_and(|key| windows.on_top(key)));
-        let endpoints = &windows.home().session.read(cx).get().recent_endpoints;
-        let known = ducktape_host::session::known_networks(endpoints);
-        let mut held: Vec<(String, Net)> = Vec::new();
-        for net in windows.nets() {
-            let chain = net.session.read(cx).get().chain.clone();
-            let unheld = held.iter().all(|(other, _)| *other != chain);
-            if unheld & !chain.is_empty() {
-                held.push((chain, net));
-            }
-        }
-        let mut networks: Vec<SpotNetwork<'_>> = Vec::new();
-        for network in &known {
-            let at = (network.chain())
-                .and_then(|chain| held.iter().position(|(other, _)| *other == chain));
-            let net = at.map(|at| held.remove(at));
-            networks.push(SpotNetwork {
-                label: network.label(),
-                host: network.node_in_use().host().to_owned(),
-                node: network.node().to_owned(),
-                reached: net.map(|(chain, net)| reached(windows, chain, &net, headless, cx)),
-            });
-        }
-        for (chain, net) in held {
-            let state = net.session.read(cx).get();
-            networks.push(SpotNetwork {
-                label: state.network.clone(),
-                host: state.connected_rpc.clone(),
-                node: state.connected_rpc.clone(),
-                reached: Some(reached(windows, chain, &net, headless, cx)),
-            });
-        }
-        let offered = listed(&networks, headless, self.framed, on_top);
-        let recent = &self.prefs.read(cx).get().spotlight_recent;
-        self.spotlight.read(cx).get().found(offered, recent)
-    }
-}
-
-fn reached<'a>(
-    windows: &Windows,
-    chain: String,
-    net: &Net,
-    headless: bool,
-    cx: &'a gpui_kit::App,
-) -> Reached<'a> {
-    let account = net.account.read(cx).get();
-    let held = match headless {
-        true => windows.held(net, cx),
-        false => Vec::new(),
-    };
-    Reached {
-        chain,
-        connected: net.session.read(cx).get().connected,
-        rail: net.rail.read(cx).rows(),
-        keyed: !account.signer_key().is_empty(),
-        without_an_account: matches!(account.account, Some(None)),
-        held,
+        self.drawn
+            .read(cx)
+            .get()
+            .spotlight
+            .clone()
+            .unwrap_or_default()
     }
 }
 
@@ -388,13 +317,6 @@ fn kind(open: Option<Overlay>) -> Option<Overlay> {
         Overlay::Settings(_) => Overlay::Settings(Default::default()),
         open => open,
     })
-}
-
-fn framed(layout: &crate::ui::layout::Layout) -> bool {
-    layout
-        .panes
-        .get(layout.focused)
-        .is_some_and(|pane| pane.frame.is_some())
 }
 
 pub(super) fn run(
@@ -495,7 +417,7 @@ impl Render for OverlayLayer {
         if self.entering.is_some() {
             cx.emit(Shown);
         }
-        let dialog = match *self.overlays.read(cx).get() {
+        let dialog = match self.drawn.read(cx).get().open {
             Some(Overlay::Spotlight) => Some(self.spotlight(window, cx)),
             Some(Overlay::Settings(page)) => Some(self.settings(page, window, cx)),
             Some(Overlay::Approve) => Some(self.approve(window, cx)),

@@ -14,12 +14,12 @@
 //! the window (`WindowRoot::pane_message`).
 
 use super::super::entities::{
-    Desk, Entities, Notifications, Observed, Overlays, Prefs, Rail, Seats, Slice, WindowEntities,
-    Windows,
+    Derived, Desk, Entities, HelpDrawn, Notifications, Observed, Overlays, PaneDrawn, Panes, Prefs,
+    Seats, Slice, StripDrawn, WindowEntities, Windows,
 };
 use super::super::{
     PaneMessage, WindowKey, WindowKind, WindowRoot, chord_label, layout, pane_drag, pane_hold,
-    panes, theme,
+    theme,
 };
 use super::{ArtifactPane, EmptyPane, HelpPane, MemoryPane, OverlayLayer};
 use crate::a11y::Control as _;
@@ -88,8 +88,11 @@ pub(in crate::shell) struct PaneLayer {
     pub(in crate::shell) key: WindowKey,
     pub(in crate::shell) kind: WindowKind,
     pub(in crate::shell) desk: Entity<Desk>,
-    pub(in crate::shell) overlays: Observed<Overlays>,
+    pub(in crate::shell) overlays: Entity<Overlays>,
     seats: Entity<Seats>,
+    panes: Entity<Panes>,
+    help: Entity<Derived<HelpDrawn>>,
+    dark: Entity<Derived<bool>>,
     pub(in crate::shell) window: WeakEntity<WindowRoot>,
     empty_desk: Entity<EmptyPane>,
     views: HashMap<u64, Entity<PaneView>>,
@@ -115,7 +118,14 @@ impl PaneLayer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let WindowEntities { desk, overlays, .. } = own;
+        let WindowEntities {
+            desk,
+            overlays,
+            panes,
+            help,
+            dark,
+            ..
+        } = own;
         let seats = app.seats.clone();
         let empty_desk = cx.new(|cx| EmptyPane::desk(&app, key, kind, root, window, cx));
         let subscriptions = [
@@ -139,8 +149,11 @@ impl PaneLayer {
             key,
             kind,
             desk,
-            overlays: Observed::new(&overlays, cx),
+            overlays,
             seats,
+            panes,
+            help,
+            dark,
             window: desk_window,
             empty_desk,
             views: HashMap::new(),
@@ -163,7 +176,9 @@ impl PaneLayer {
         let layout = self.layout(cx);
         let here = |instance: &u64| layout.panes.iter().any(|pane| pane.instance == *instance);
         self.pane_keys.retain(|instance, _| here(instance));
+        let views_before = self.views.len();
         self.views.retain(|instance, _| here(instance));
+        let mut views_moved = views_before != self.views.len();
         let desk_keys = self.overlays.read(cx).get().is_none() && layout.held.is_none();
         for (index, pane) in layout.panes.iter().enumerate() {
             let seat = self.seats.read(cx).seat(pane.instance);
@@ -185,24 +200,17 @@ impl PaneLayer {
                 .0
                 .clone();
             let (app, key, kind, desk) = (self.app.clone(), self.key, self.kind, self.desk.clone());
-            let (rail, notifications, prefs, account) = (
-                app.rail.clone(),
-                app.notifications.clone(),
-                app.prefs.clone(),
-                app.account.clone(),
-            );
+            let (help, dark) = (self.help.clone(), self.dark.clone());
             let (layer, desk_window) = (cx.weak_entity(), self.window.clone());
             let (program, instance) = (pane.program, pane.instance);
+            let slices = self.panes.update(cx, |panes, cx| panes.of(instance, cx));
             let view = cx.new(|cx| {
                 let strip = cx.new(|cx| {
                     Strip::new(
                         key,
                         kind,
-                        instance,
-                        &desk,
-                        &rail,
-                        &notifications,
-                        &prefs,
+                        &app,
+                        &slices.strip,
                         layer.clone(),
                         desk_window.clone(),
                         cx,
@@ -211,10 +219,10 @@ impl PaneLayer {
                 let body = match seat {
                     Some(seat) => Body::Seat(Observed::new(&seat, cx)),
                     None if program == layout::HELP => {
-                        Body::Help(cx.new(|cx| HelpPane::new(&account, &prefs, key, cx)))
+                        Body::Help(cx.new(|cx| HelpPane::new(&help, key, cx)))
                     }
                     None if program == layout::MEMORY => {
-                        Body::Memory(cx.new(|_| MemoryPane::new(&app, key)))
+                        Body::Memory(cx.new(|cx| MemoryPane::new(&app, &dark, key, cx)))
                     }
                     None if program == layout::SETTINGS => {
                         let own = app.windows.read(cx).settings_entities(key);
@@ -226,9 +234,9 @@ impl PaneLayer {
                             None => Body::Missing,
                         }
                     }
-                    None if program == layout::ARTIFACT => Body::Artifact(
-                        cx.new(|cx| ArtifactPane::new(&app, &desk, key, instance, cx)),
-                    ),
+                    None if program == layout::ARTIFACT => Body::Artifact(cx.new(|cx| {
+                        ArtifactPane::new(&app, &desk, &slices.showing, &dark, key, instance, cx)
+                    })),
                     None if pane.is_view() => Body::Missing,
                     None => Body::Empty(cx.new(|cx| {
                         EmptyPane::window(
@@ -237,28 +245,28 @@ impl PaneLayer {
                             instance,
                             desk_window.clone(),
                             &own,
+                            &slices.strip,
                             window,
                             cx,
                         )
                     })),
                 };
                 PaneView {
-                    rail: Observed::new(&rail, cx),
-                    notifications: Observed::new(&notifications, cx),
-                    prefs: Observed::new(&prefs, cx),
+                    drawn: Observed::new(&slices.pane, cx),
                     strip,
                     key,
                     kind,
-                    instance,
-                    desk,
                     layer,
                     own,
                     body,
                 }
             });
             self.views.insert(pane.instance, view);
+            views_moved = true;
         }
-        cx.notify();
+        if views_moved {
+            cx.notify();
+        }
     }
 
     fn drawn(&mut self, shown: &layout::Layout, window: &mut Window, cx: &mut Context<Self>) {
@@ -468,11 +476,7 @@ impl Body {
 pub(in crate::shell) struct PaneView {
     key: WindowKey,
     kind: WindowKind,
-    instance: u64,
-    desk: Entity<Desk>,
-    rail: Observed<Rail>,
-    notifications: Observed<Notifications>,
-    prefs: Observed<Slice<Prefs>>,
+    drawn: Observed<Derived<PaneDrawn>>,
     strip: Entity<Strip>,
     layer: WeakEntity<PaneLayer>,
     own: FocusHandle,
@@ -514,21 +518,21 @@ impl PaneView {
 
     fn place(
         &self,
-        index: usize,
-        layout: &layout::Layout,
+        drawn: &PaneDrawn,
         contents: Vec<AnyElement>,
         ink: &super::super::ink::Ink,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let pane = &layout.panes[index];
-        let focused = index == layout.focused;
-        let multi = layout.panes.len() > 1;
-        let on_desk = self.kind == WindowKind::Console && pane.frame.is_some();
-        let filled = on_desk && layout.fills(index);
-        let held = on_desk
-            && layout
-                .held
-                .is_some_and(|held| held.instance == pane.instance);
+        let PaneDrawn {
+            index,
+            frame,
+            focused,
+            multi,
+            on_desk,
+            filled,
+            ..
+        } = *drawn;
+        let held = on_desk && drawn.held;
         let body = crate::a11y::inspected(
             div()
                 .id(SharedString::from(format!("pane/{index}")))
@@ -543,7 +547,7 @@ impl PaneView {
                 ..Default::default()
             },
         );
-        match pane.frame.filter(|_| on_desk) {
+        match frame.filter(|_| on_desk) {
             None => body.size_full().children(contents).into_any_element(),
             Some(_) if filled => body
                 .occlude()
@@ -594,14 +598,11 @@ impl PaneView {
 
 impl Render for PaneView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let layout = self.desk.read(cx).get().clone();
-        let Some(index) = layout
-            .panes
-            .iter()
-            .position(|pane| pane.instance == self.instance)
-        else {
+        let drawn = self.drawn.read(cx).get().clone();
+        if !drawn.here {
             return div().into_any_element();
-        };
+        }
+        let index = drawn.index;
         if crate::perf::on() {
             crate::perf::count(
                 crate::perf::Key::Window(self.key),
@@ -609,16 +610,8 @@ impl Render for PaneView {
                 1,
             );
         }
-        let ink = super::super::ink::Ink::of(
-            ducktape_host::theme::chosen(cx),
-            self.prefs.read(cx).get().dark(),
-        );
-        let pane = &layout.panes[index];
-        let held = layout
-            .held
-            .is_some_and(|held| held.instance == pane.instance)
-            && self.kind == WindowKind::Console;
-        let rail = self.rail.read(cx).rows().to_vec();
+        let ink = super::super::ink::Ink::of(ducktape_host::theme::chosen(cx), drawn.dark);
+        let held = drawn.held && self.kind == WindowKind::Console;
         let view = self.body(cx);
         let view = crate::a11y::Patch::default()
             .keys_fallback()
@@ -626,9 +619,9 @@ impl Render for PaneView {
                 .id(SharedString::from(format!("pane/{index}/view")))
                 .control(
                     Role::Group,
-                    match &pane.title {
-                        Some(title) => format!("{}, {title}", panes::label(&rail, pane.program)),
-                        None => panes::label(&rail, pane.program),
+                    match &drawn.title {
+                        Some(title) => format!("{}, {title}", drawn.label),
+                        None => drawn.label.clone(),
                     },
                 )
                 .when(self.kind == WindowKind::Console, |view| {
@@ -646,7 +639,7 @@ impl Render for PaneView {
                                 div().id("hold-say"),
                                 Role::Status,
                                 accesskit::Live::Polite,
-                                pane_hold::hold_words(&rail, pane.program),
+                                drawn.hold_words.clone(),
                             )
                             .absolute()
                             .size(px(1.))
@@ -658,11 +651,8 @@ impl Render for PaneView {
             .min_h_0()
             .w_full()
             .child(view);
-        let notifications = self.notifications.read(cx);
-        let strip_grows = pane.is_view() && notifications.asking(pane.program);
-        let filled =
-            self.kind == WindowKind::Console && pane.frame.is_some() && layout.fills(index);
-        let strip = match strip_grows {
+        let filled = drawn.filled;
+        let strip = match drawn.strip_grows {
             true => self.strip.clone().into_any_element(),
             false => AnyView::from(self.strip.clone())
                 .cached(
@@ -673,53 +663,7 @@ impl Render for PaneView {
                 )
                 .into_any_element(),
         };
-        self.place(
-            index,
-            &layout,
-            vec![strip, view.into_any_element()],
-            &ink,
-            cx,
-        )
-    }
-}
-
-#[derive(Clone, Default, PartialEq)]
-struct Shown {
-    here: bool,
-    index: usize,
-    focused: bool,
-    on_desk: bool,
-    filled: bool,
-    title: Option<String>,
-    program: &'static str,
-    is_view: bool,
-    pops_out: bool,
-    links: bool,
-}
-
-impl Shown {
-    fn of(layout: &layout::Layout, instance: u64, kind: WindowKind) -> Self {
-        let Some(index) = layout
-            .panes
-            .iter()
-            .position(|pane| pane.instance == instance)
-        else {
-            return Self::default();
-        };
-        let pane = &layout.panes[index];
-        let on_desk = kind == WindowKind::Console && pane.frame.is_some();
-        Self {
-            here: true,
-            index,
-            focused: index == layout.focused,
-            on_desk,
-            filled: on_desk && layout.fills(index),
-            title: pane.title.clone(),
-            program: pane.program,
-            is_view: pane.is_view(),
-            pops_out: pane.pops_out(),
-            links: pane.links(),
-        }
+        self.place(&drawn, vec![strip, view.into_any_element()], &ink, cx)
     }
 }
 
@@ -728,12 +672,10 @@ pub(in crate::shell) struct Strip {
     kind: WindowKind,
     layer: WeakEntity<PaneLayer>,
     window: WeakEntity<WindowRoot>,
-    rail: Observed<Rail>,
-    notifications: Observed<Notifications>,
-    prefs: Observed<Slice<Prefs>>,
-    shown: Shown,
+    drawn: Observed<Derived<StripDrawn>>,
+    notifications: Entity<Notifications>,
+    prefs: Entity<Slice<Prefs>>,
     os_title: String,
-    _desk: Subscription,
 }
 
 #[derive(Clone, Copy)]
@@ -749,11 +691,10 @@ enum PaneAction {
 impl PaneAction {
     fn parts(
         self,
-        rail: &[crate::runtime::RailRow],
+        label: &str,
         program: &str,
     ) -> (&'static str, String, gpui_kit::assets::IconName) {
         use gpui_kit::assets::IconName;
-        let label = panes::label(rail, program);
         let window = match program {
             layout::EMPTY => "empty window".to_owned(),
             _ => format!("{label} window"),
@@ -782,37 +723,24 @@ impl PaneAction {
 }
 
 impl Strip {
-    #[allow(clippy::too_many_arguments, reason = "one strip, one pane")]
     fn new(
         key: WindowKey,
         kind: WindowKind,
-        instance: u64,
-        desk: &Entity<Desk>,
-        rail: &Entity<Rail>,
-        notifications: &Entity<Notifications>,
-        prefs: &Entity<Slice<Prefs>>,
+        app: &Entities,
+        drawn: &Entity<Derived<StripDrawn>>,
         layer: WeakEntity<PaneLayer>,
         window: WeakEntity<WindowRoot>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let observing = cx.observe(desk, move |this, desk, cx| {
-            let shown = Shown::of(desk.read(cx).get(), instance, kind);
-            if shown != this.shown {
-                this.shown = shown;
-                cx.notify();
-            }
-        });
         Self {
-            shown: Shown::of(desk.read(cx).get(), instance, kind),
             key,
             kind,
             layer,
             window,
-            rail: Observed::new(rail, cx),
-            notifications: Observed::new(notifications, cx),
-            prefs: Observed::new(prefs, cx),
+            drawn: Observed::new(drawn, cx),
+            notifications: app.notifications.clone(),
+            prefs: app.prefs.clone(),
             os_title: String::new(),
-            _desk: observing,
         }
     }
 
@@ -856,7 +784,7 @@ impl Strip {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let hover = ink.surface;
-        let (id, name, glyph) = action.parts(self.rail.read(cx).rows(), program);
+        let (id, name, glyph) = action.parts(&self.drawn.read(cx).get().label, program);
         let tip = SharedString::from(name.clone());
         crate::a11y::keyboard(
             div()
@@ -896,7 +824,8 @@ impl Strip {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let Shown {
+        let shown = self.drawn.read(cx).get().clone();
+        let StripDrawn {
             index,
             focused,
             on_desk,
@@ -904,8 +833,9 @@ impl Strip {
             program,
             pops_out,
             links,
+            headless,
             ..
-        } = self.shown;
+        } = shown;
         let console = self.kind == WindowKind::Console;
         let controls = div()
             .flex()
@@ -928,8 +858,6 @@ impl Strip {
             })
             .child(self.pane_button(index, program, PaneAction::Close, ink, cx));
         let lights = theme::traffic_lights(window).filter(|_| !on_desk);
-        let headless =
-            self.prefs.read(cx).get().layout_or_default() == crate::backend::Layout::Headless;
         let tools = (!console && headless && index == 0)
             .then(|| self.window.upgrade())
             .flatten()
@@ -970,8 +898,8 @@ impl Strip {
             )
             .when(on_desk || handle, |title| {
                 title.child(strip_name(
-                    &panes::label(self.rail.read(cx).rows(), program),
-                    self.shown.title.as_deref(),
+                    &shown.label,
+                    shown.title.as_deref(),
                     filled,
                     ink,
                 ))
@@ -990,12 +918,9 @@ impl Strip {
     ) -> AnyElement {
         use super::super::ink::*;
         use crate::runtime::notify::Permission;
-        let name = panes::label(self.rail.read(cx).rows(), program);
+        let name = self.drawn.read(cx).get().label.clone();
         let at = crate::runtime::slug(program);
-        let (notifications, prefs) = (
-            self.notifications.entity().clone(),
-            self.prefs.entity().clone(),
-        );
+        let (notifications, prefs) = (self.notifications.clone(), self.prefs.clone());
         let button = |id: &str, text: &'static str, filled: bool, answer: Box<dyn Fn(&mut App)>| {
             bar_button(format!("notify-ask/{at}/{id}"), text, filled, ink, answer)
         };
@@ -1098,13 +1023,15 @@ fn bar_button(
 
 impl Render for Strip {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Shown {
+        let shown = self.drawn.read(cx).get().clone();
+        let StripDrawn {
             here,
             index,
             program,
-            is_view,
+            asking,
+            dark,
             ..
-        } = self.shown;
+        } = shown;
         if !here {
             return div().into_any_element();
         }
@@ -1116,23 +1043,18 @@ impl Render for Strip {
             );
         }
         if self.kind != WindowKind::Console {
-            let label = panes::label(self.rail.read(cx).rows(), program);
-            let name = match &self.shown.title {
-                Some(title) => format!("{label} — {title}"),
-                None => label,
+            let name = match &shown.title {
+                Some(title) => format!("{} — {title}", shown.label),
+                None => shown.label.clone(),
             };
             if name != self.os_title {
                 window.set_window_title(&name);
                 self.os_title = name;
             }
         }
-        let ink = super::super::ink::Ink::of(
-            ducktape_host::theme::chosen(cx),
-            self.prefs.read(cx).get().dark(),
-        );
+        let ink = super::super::ink::Ink::of(ducktape_host::theme::chosen(cx), dark);
         let title = self.title_bar(&ink, window, cx);
-        let asking = (is_view && self.notifications.read(cx).asking(program))
-            .then(|| self.permission_bar(program, &ink, cx));
+        let asking = asking.then(|| self.permission_bar(program, &ink, cx));
         div()
             .w_full()
             .flex_shrink_0()

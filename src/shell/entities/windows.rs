@@ -317,15 +317,12 @@ impl Windows {
                     this.open_held(cx);
                 }
             }),
-            cx.observe(&net.session, |this, _, cx| this.spotlight_moved(cx)),
-            cx.observe(&net.rail, |this, _, cx| this.spotlight_moved(cx)),
-            cx.observe(&net.account, |this, _, cx| this.spotlight_moved(cx)),
             cx.observe(&net.teardown, move |this, teardown, cx| {
                 this.teardown_moved(id, &teardown, cx)
             }),
         ];
         self.nets.push((net.clone(), heard));
-        self.spotlight_moved(cx);
+        cx.notify();
     }
 
     fn teardown_moved(
@@ -893,10 +890,6 @@ impl Windows {
         &self.by_window
     }
 
-    pub(crate) fn popped(&self) -> &Entity<Slice<Popped>> {
-        &self.popped
-    }
-
     pub(crate) fn handles(&self) -> &BTreeMap<WindowKey, AnyWindowHandle> {
         &self.handles
     }
@@ -998,13 +991,111 @@ impl Windows {
         let network = net.network.clone();
         let desk = cx.new(|_| Desk::new(Layout::default(), network));
         let session = net.session.clone();
+        let (front, overlays) = (
+            Front::of_desk(&desk, cx),
+            cx.new(|cx| Overlays::new(&session, cx)),
+        );
+        let sidebar = cx.new(|_| super::SidebarSlot::default());
+        let is_settings = kind
+            == WindowKind::View {
+                program: layout::SETTINGS,
+            };
+        let chrome = super::ChromeSources {
+            session: net.session.clone(),
+            chain: net.chain.clone(),
+            account: net.account.clone(),
+            rail: net.rail.clone(),
+            notifications: net.notifications.clone(),
+            prefs: self.common.prefs.clone(),
+            overlays: match is_settings {
+                true => self.settings.clone(),
+                false => overlays.clone(),
+            },
+            front: front.clone(),
+            popped: self.popped.clone(),
+            sidebar: sidebar.clone(),
+            seats: net.seats.clone(),
+        }
+        .derive(cx);
+        let overlay = super::OverlaySources {
+            windows: cx.weak_entity(),
+            spotlight: self.spotlight.clone(),
+            overlays: match is_settings {
+                true => self.settings.clone(),
+                false => overlays.clone(),
+            },
+            desk: desk.clone(),
+            session: net.session.clone(),
+            account: net.account.clone(),
+            prefs: self.common.prefs.clone(),
+            screen: net.screen.clone(),
+            teardown: net.teardown.clone(),
+            rail: net.rail.clone(),
+            notifications: net.notifications.clone(),
+            chain: net.chain.clone(),
+            seats: net.seats.clone(),
+            keeps_above: crate::shell::windows::can_keep_above(cx),
+        }
+        .derive(cx);
+        let panes = {
+            let sources = super::PaneSources {
+                kind,
+                desk: desk.clone(),
+                rail: net.rail.clone(),
+                notifications: net.notifications.clone(),
+                prefs: self.common.prefs.clone(),
+            };
+            cx.new(|cx| super::Panes::new(sources, cx))
+        };
+        let root = super::RootSources {
+            screen: net.screen.clone(),
+            overlays: overlays.clone(),
+            prefs: self.common.prefs.clone(),
+            account: net.account.clone(),
+        }
+        .derive(cx);
+        let dot = cx.new(|_| Slice::new(None));
+        let dot_drawn = super::DotSources {
+            slot: dot.clone(),
+            session: net.session.clone(),
+            prefs: self.common.prefs.clone(),
+        }
+        .derive(cx);
         let own = WindowEntities {
             kind,
             net: net.clone(),
-            front: Front::of_desk(&desk, cx),
-            overlays: cx.new(|cx| Overlays::new(&session, cx)),
-            dot: cx.new(|_| Slice::new(None)),
-            sidebar: cx.new(|_| super::SidebarSlot::default()),
+            overlays,
+            root,
+            dot,
+            dot_drawn,
+            toast: super::ToastSources {
+                toast: self.common.toast.clone(),
+                session: net.session.clone(),
+                screen: net.screen.clone(),
+                prefs: self.common.prefs.clone(),
+            }
+            .derive(cx),
+            programs: super::ProgramsSources {
+                rail: net.rail.clone(),
+                prefs: self.common.prefs.clone(),
+            }
+            .derive(cx),
+            help: super::HelpSources {
+                account: net.account.clone(),
+                prefs: self.common.prefs.clone(),
+            }
+            .derive(cx),
+            dark: {
+                let prefs = self.common.prefs.clone();
+                cx.new(|cx| {
+                    let read = prefs.clone();
+                    super::Derived::new(move |reads| reads.read(&read).get().dark(), cx)
+                })
+            },
+            sidebar,
+            chrome,
+            panes,
+            overlay,
             desk,
         };
         self.subscriptions
@@ -1576,12 +1667,12 @@ impl Windows {
             .collect()
     }
 
-    pub(crate) fn held(&self, on: &Net, cx: &App) -> Vec<&'static str> {
+    pub(crate) fn held(&self, on: &Net, reads: &super::Reads) -> Vec<&'static str> {
         self.by_window
             .iter()
             .filter(|(key, own)| !self.is_console(**key) && own.net == *on)
             .flat_map(|(_, own)| {
-                let layout = own.desk.read(cx).get();
+                let layout = reads.read(&own.desk).get();
                 layout
                     .panes
                     .iter()
@@ -1593,10 +1684,6 @@ impl Windows {
 
     pub(crate) fn spotlight(&self) -> &Entity<Spotlight> {
         &self.spotlight
-    }
-
-    fn spotlight_moved(&mut self, cx: &mut Context<Self>) {
-        self.spotlight.update(cx, |_, cx| cx.notify());
     }
 
     pub(crate) fn show_spotlight(&mut self, cx: &mut Context<Self>) {
@@ -3120,7 +3207,7 @@ impl Windows {
             .into_iter()
             .partition(|(net, _)| self.live(net));
         self.nets = kept;
-        self.spotlight_moved(cx);
+        cx.notify();
         for (net, heard) in gone {
             drop(heard);
             net.seats

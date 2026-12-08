@@ -7,36 +7,50 @@
 //! shared `Seats` which panes the windows' desks hold.
 
 mod arrangement;
+mod chrome_drawn;
 mod desk;
 mod dot;
 mod front;
+mod help_drawn;
+mod overlay_drawn;
 mod overlays;
+mod pane_drawn;
+mod programs_drawn;
+mod root_drawn;
 mod seats;
 mod sidebar_slot;
 mod slot_feed;
 mod spotlight;
+mod toast_drawn;
 mod windows;
 
+pub(crate) use chrome_drawn::{Bar, ChromeDrawn, ChromeSources};
 pub(crate) use desk::Desk;
-pub(crate) use dot::DotSlot;
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) use ducktape_host::session::AccountState;
+pub(crate) use dot::{DotDrawn, DotSlot, DotSources};
 #[cfg(test)]
 pub(crate) use ducktape_host::session::AccountStep;
 pub(crate) use ducktape_host::session::{
-    Account, AccountEvent, Adding, Chain, Common, Founding, FoundingState, Net, NodeAt,
-    Notifications, Observed, Phase, Prefs, Progress, Provider, Rail, Screen, Seats, Secret,
-    Session, SessionEvent, SessionState, Shared, Slice, Teardown, TeardownRow, TeardownState,
-    TeardownStep, Toast, Way, permission, spawn_on_runtime,
+    Account, AccountEvent, Adding, Chain, Common, Derived, Founding, FoundingState, Net, NodeAt,
+    Notifications, Observed, Phase, Prefs, Progress, Provider, Rail, Reads, Screen, Seats, Session,
+    SessionEvent, SessionState, Shared, Slice, Teardown, TeardownRow, TeardownState, TeardownStep,
+    Toast, Way, permission, spawn_on_runtime,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use ducktape_host::session::{AccountState, Secret};
 pub(crate) use front::{Front, Listed, Popped};
+pub(crate) use help_drawn::{HelpDrawn, HelpSources};
+pub(crate) use overlay_drawn::{DialogStates, OverlayDrawn, OverlaySources};
 pub(crate) use overlays::{
     Hosted, Overlay, Overlays, Picked, Popover, RowNetwork, SettingsPage, Spot, SpotRow,
 };
+pub(crate) use pane_drawn::{PaneDrawn, PaneSources, Panes, StripDrawn};
+pub(crate) use programs_drawn::{ProgramsDrawn, ProgramsSources};
+pub(crate) use root_drawn::{RootDrawn, RootSources};
 pub(crate) use seats::DeskSeats;
 pub(crate) use sidebar_slot::SidebarSlot;
 pub(crate) use slot_feed::SlotFeed;
 pub(crate) use spotlight::{Reached, SpotNetwork, Spotlight, listed};
+pub(crate) use toast_drawn::{ToastDrawn, ToastSources};
 pub(crate) use windows::{Posted, Windows, open_banner, posted};
 #[cfg(test)]
 mod account_tests;
@@ -91,9 +105,17 @@ pub(crate) struct WindowEntities {
     pub(crate) net: Net,
     pub(crate) desk: Entity<Desk>,
     pub(crate) overlays: Entity<Overlays>,
-    pub(crate) front: Entity<Slice<Front>>,
     pub(crate) dot: Entity<DotSlot>,
     pub(crate) sidebar: Entity<SidebarSlot>,
+    pub(crate) chrome: Entity<Derived<ChromeDrawn>>,
+    pub(crate) panes: Entity<Panes>,
+    pub(crate) overlay: Entity<Derived<OverlayDrawn>>,
+    pub(crate) root: Entity<Derived<RootDrawn>>,
+    pub(crate) dot_drawn: Entity<Derived<DotDrawn>>,
+    pub(crate) toast: Entity<Derived<ToastDrawn>>,
+    pub(crate) programs: Entity<Derived<ProgramsDrawn>>,
+    pub(crate) help: Entity<Derived<HelpDrawn>>,
+    pub(crate) dark: Entity<Derived<bool>>,
 }
 
 #[cfg(test)]

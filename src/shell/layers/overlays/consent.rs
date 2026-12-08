@@ -27,14 +27,11 @@ impl OverlayLayer {
     /// a press that began on another card is not one on it. In a short
     /// window the description scrolls and Approve stays on screen.
     pub(super) fn consent(&self, ask: u64, window: &Window, cx: &App) -> AnyElement {
-        let ink = Ink::of(
-            ducktape_host::theme::chosen(cx),
-            self.prefs.read(cx).get().dark(),
-        );
+        let ink = Ink::of(ducktape_host::theme::chosen(cx), self.dark(cx));
         let Some((_, words)) = consent::front().filter(|(front, _)| *front == ask) else {
             return div().into_any_element();
         };
-        let overlays = self.overlays.entity().clone();
+        let overlays = self.overlays.clone();
         let answer = move |yes: bool, cx: &mut App| {
             consent::answer(ask, yes);
             let front = consent::front_asker();
@@ -116,7 +113,7 @@ impl OverlayLayer {
             Role::Dialog,
             title,
             Overlay::Consent(ask),
-            self.overlays.entity(),
+            &self.overlays,
             &self.modal,
             inset,
             &ink,
@@ -167,7 +164,7 @@ impl OverlayLayer {
         cx: &App,
     ) -> AnyElement {
         use gpui_kit::component::FocusTrapElement as _;
-        let dark = self.prefs.read(cx).get().dark();
+        let dark = self.dark(cx);
         let palette = ducktape_host::theme::chosen(cx).palette(dark);
         let color = ducktape_host::theme::hsla;
         let title = asked.title;
@@ -203,7 +200,7 @@ impl OverlayLayer {
             .child(handle)
             .child(body);
         let backdrop_id = SharedString::from(format!("consent-{ask}-backdrop"));
-        let overlays = self.overlays.entity().clone();
+        let overlays = self.overlays.clone();
         div()
             .id(backdrop_id.clone())
             .absolute()

@@ -100,7 +100,11 @@ impl LauncherLayer {
             ducktape_host::theme::chosen(cx),
             self.prefs.read(cx).get().dark(),
         );
-        let phrase = self.phrase.as_deref().map_or("", String::as_str);
+        let phrase = self
+            .account
+            .read(cx)
+            .phrase()
+            .map_or("", |phrase| phrase.as_str());
         let words: Vec<&str> = phrase.split_whitespace().collect();
         let per_column = words.len().div_ceil(3).max(1);
         let columns = words.chunks(per_column).enumerate().map(|(column, chunk)| {

@@ -1,7 +1,8 @@
 //! What every shell entity is built from: a value whose one write compares
-//! first, the handle a view reads an entity through, and how an entity runs
-//! work that needs the kernel's tokio runtime.
-use gpui_kit::{App, Context, Entity, Subscription};
+//! first, a value the top derives from exactly the entities its derive reads,
+//! the handle a view reads an entity through, and how an entity runs work on the kernel's runtime.
+use gpui_kit::{App, Context, Entity, EntityId, Subscription};
+use std::cell::RefCell;
 use std::future::Future;
 
 /// A shared value. Its one write compares first: setting an equal value
@@ -55,6 +56,93 @@ pub fn edit_compared<T: Clone + PartialEq, E: 'static>(
     *value = next;
     cx.notify();
     true
+}
+
+type Follow = Box<dyn FnOnce(&mut App, Box<dyn Fn(&mut App)>) -> Subscription>;
+
+/// What a derive reads entities through: each entity it reads is one its slice follows, so what a
+/// slice reads and what it follows are one list, made again by every derive.
+pub struct Reads<'a> {
+    app: &'a App,
+    read: RefCell<Vec<(EntityId, Follow)>>,
+}
+
+impl<'a> Reads<'a> {
+    pub fn read<E: 'static>(&self, entity: &Entity<E>) -> &'a E {
+        let id = entity.entity_id();
+        let mut read = self.read.borrow_mut();
+        let unread = read.iter().all(|(seen, _)| *seen != id);
+        if unread {
+            let followed = entity.clone();
+            let follow: Follow =
+                Box::new(move |cx, moved| cx.observe(&followed, move |_, cx| moved(cx)));
+            read.push((id, follow));
+        }
+        entity.read(self.app)
+    }
+}
+
+/// A slice of the top's state that one view draws: derived again whenever an entity its last
+/// derive read moves, following exactly those, and notifying only when it differs.
+pub struct Derived<T: PartialEq + 'static> {
+    value: T,
+    derive: Box<dyn Fn(&Reads) -> T>,
+    following: Vec<(EntityId, Subscription)>,
+}
+
+impl<T: PartialEq + 'static> Derived<T> {
+    pub fn new(derive: impl Fn(&Reads) -> T + 'static, cx: &mut Context<Self>) -> Self {
+        let (value, read) = derived(&derive, cx);
+        let mut this = Self {
+            value,
+            derive: Box::new(derive),
+            following: Vec::new(),
+        };
+        this.follow(read, cx);
+        this
+    }
+
+    pub fn get(&self) -> &T {
+        &self.value
+    }
+
+    pub fn derive_again(&mut self, cx: &mut Context<Self>) -> bool {
+        let (next, read) = derived(&self.derive, cx);
+        self.follow(read, cx);
+        if next == self.value {
+            return false;
+        }
+        self.value = next;
+        cx.notify();
+        true
+    }
+
+    fn follow(&mut self, read: Vec<(EntityId, Follow)>, cx: &mut Context<Self>) {
+        let this = cx.weak_entity();
+        let mut was = std::mem::take(&mut self.following);
+        for (id, follow) in read {
+            let following = match was.iter().position(|(followed, _)| *followed == id) {
+                Some(at) => was.swap_remove(at).1,
+                None => {
+                    let this = this.clone();
+                    let moved: Box<dyn Fn(&mut App)> = Box::new(move |cx| {
+                        let _ = this.update(cx, |derived, cx| derived.derive_again(cx));
+                    });
+                    follow(cx, moved)
+                }
+            };
+            self.following.push((id, following));
+        }
+    }
+}
+
+fn derived<T>(derive: &dyn Fn(&Reads) -> T, cx: &App) -> (T, Vec<(EntityId, Follow)>) {
+    let reads = Reads {
+        app: cx,
+        read: RefCell::new(Vec::new()),
+    };
+    let value = derive(&reads);
+    (value, reads.read.into_inner())
 }
 
 /// A view's handle on an entity it reads. Making one subscribes the view,
@@ -129,6 +217,77 @@ mod tests {
             "an edit that changed the value did not notify once"
         );
         assert_eq!(slice.read_with(cx, |slice, _| *slice.get()), 3);
+    }
+
+    #[gpui_kit::test]
+    fn a_derived_slice_notifies_only_when_what_it_derives_moves(cx: &mut TestAppContext) {
+        let (tens, ones) = (cx.new(|_| Slice::new(1u32)), cx.new(|_| Slice::new(7u32)));
+        let derived = {
+            let (tens, ones) = (tens.clone(), ones.clone());
+            cx.new(|cx| {
+                Derived::new(
+                    move |reads| (*reads.read(&tens).get() > 0, *reads.read(&ones).get() % 2),
+                    cx,
+                )
+            })
+        };
+        let (seen, _observing) = notifies(&derived, cx);
+        tens.update(cx, |tens, cx| tens.set(5, cx));
+        ones.update(cx, |ones, cx| ones.set(9, cx));
+        assert_eq!(
+            seen.get(),
+            0,
+            "a source moved and the derived value did not, yet it notified"
+        );
+        ones.update(cx, |ones, cx| ones.set(4, cx));
+        assert_eq!(
+            seen.get(),
+            1,
+            "the derived value moved and did not notify once"
+        );
+        assert_eq!(
+            derived.read_with(cx, |derived, _| *derived.get()),
+            (true, 0)
+        );
+        tens.update(cx, |tens, cx| tens.set(0, cx));
+        assert_eq!(seen.get(), 2);
+        assert_eq!(
+            derived.read_with(cx, |derived, _| *derived.get()),
+            (false, 0)
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_derived_slice_follows_exactly_what_its_last_derive_read(cx: &mut TestAppContext) {
+        let which = cx.new(|_| Slice::new(true));
+        let (left, right) = (cx.new(|_| Slice::new(1u32)), cx.new(|_| Slice::new(2u32)));
+        let derived = {
+            let (which, left, right) = (which.clone(), left.clone(), right.clone());
+            cx.new(|cx| {
+                Derived::new(
+                    move |reads| match *reads.read(&which).get() {
+                        true => *reads.read(&left).get(),
+                        false => *reads.read(&right).get(),
+                    },
+                    cx,
+                )
+            })
+        };
+        let (seen, _observing) = notifies(&derived, cx);
+        right.update(cx, |right, cx| right.set(3, cx));
+        assert_eq!(seen.get(), 0, "a source the derive did not read moved it");
+        which.update(cx, |which, cx| which.set(false, cx));
+        assert_eq!(seen.get(), 1, "what it reads moved and it did not notify");
+        assert_eq!(derived.read_with(cx, |derived, _| *derived.get()), 3);
+        right.update(cx, |right, cx| right.set(4, cx));
+        assert_eq!(seen.get(), 2, "a source it began to read is not followed");
+        left.update(cx, |left, cx| left.set(9, cx));
+        assert_eq!(
+            seen.get(),
+            2,
+            "a source it no longer reads is still followed"
+        );
+        assert_eq!(derived.read_with(cx, |derived, _| *derived.get()), 4);
     }
 
     struct Reader(Observed<Slice<u8>>);

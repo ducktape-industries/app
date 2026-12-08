@@ -15,11 +15,11 @@
 //! it (`panes.rs`, `pane_hold.rs`), and the switch timer.
 
 use super::super::entities::{
-    Account, Desk, Entities, Observed, Overlay, Overlays, Prefs, Screen, Slice,
+    Account, Derived, Desk, Entities, Observed, Overlay, Overlays, RootDrawn,
 };
 use super::super::{WindowKey, WindowKind, ink, layout, theme};
 use super::{
-    BAR, Chrome, LauncherLayer, OverlayLayer, PaneLayer, StatusDot, ToastView, sidebar_width,
+    BAR, Chrome, LauncherLayer, OverlayLayer, PaneLayer, StatusDot, ToastView, sidebar_width_of,
 };
 use crate::a11y::Named as _;
 use crate::render::deferred::HOST_BAND;
@@ -37,12 +37,11 @@ pub(in crate::shell) struct WindowRoot {
     pub(in crate::shell) kind: WindowKind,
     /// This window's panes (`Windows::own`).
     pub(in crate::shell) desk: Entity<Desk>,
-    /// Which screen the console shows: the launcher's, or the desk.
-    screen: Observed<Slice<Screen>>,
-    /// What is open over the desk: the key context says so.
-    pub(in crate::shell) overlays: Observed<Overlays>,
-    prefs: Observed<Slice<Prefs>>,
-    account: Observed<Account>,
+    /// What the root lays out and keys by: the screen, an open dialog, the ink, the chrome's side.
+    pub(in crate::shell) drawn: Observed<Derived<RootDrawn>>,
+    /// What is open over the desk, for the keys to open and close.
+    pub(in crate::shell) overlays: Entity<Overlays>,
+    account: Entity<Account>,
     /// The menu bar or the sidebar, and its menus (the console only).
     pub(in crate::shell) chrome: Option<Entity<Chrome>>,
     /// The panes, drawn: one `PaneView` per pane, the keys' handoff between
@@ -86,8 +85,8 @@ impl WindowRoot {
             .own(key)
             .expect("a window's entities are made as it is asked for")
             .clone();
-        let (screen, prefs) = (app.screen.clone(), app.prefs.clone());
         let (desk, overlays) = (own.desk.clone(), own.overlays.clone());
+        let drawn = Observed::new(&own.root, cx);
         let console = kind == WindowKind::Console;
         let alone = matches!(kind, WindowKind::Dialog(_));
         let view = matches!(kind, WindowKind::View { .. });
@@ -114,8 +113,8 @@ impl WindowRoot {
             cx.new(|cx| OverlayLayer::new(app, key, &own, menu, window, cx))
         });
         let launcher = console.then(|| cx.new(|cx| LauncherLayer::new(&app, key, window, cx)));
-        let dot = (console || view).then(|| cx.new(|cx| StatusDot::new(&app, key, &own, cx)));
-        let toast = cx.new(|cx| ToastView::new(&app, key, cx));
+        let dot = (console || view).then(|| cx.new(|cx| StatusDot::new(key, &own, cx)));
+        let toast = cx.new(|cx| ToastView::new(&app, key, &own, cx));
         let panes = {
             let (app, root, this) = (app.clone(), focus.clone(), cx.weak_entity());
             cx.new(|cx| PaneLayer::new(app, key, kind, own, root, this, window, cx))
@@ -134,10 +133,9 @@ impl WindowRoot {
             key,
             kind,
             desk,
-            screen: Observed::new(&screen, cx),
-            overlays: Observed::new(&overlays, cx),
-            prefs: Observed::new(&prefs, cx),
-            account: Observed::new(&app.account, cx),
+            drawn,
+            overlays,
+            account: app.account.clone(),
             chrome,
             panes,
             overlay_layer,
@@ -173,15 +171,13 @@ impl WindowRoot {
 
     /// On the desk: connected, and past the key and account steps.
     pub(in crate::shell) fn on_desk(&self, cx: &gpui_kit::App) -> bool {
-        *self.screen.read(cx).get() == Screen::Desk
+        self.drawn.read(cx).get().on_desk
     }
 
     /// The desk's own keys reach its windows: the console, on the desk,
     /// with no overlay (Spotlight, a menu, Settings) keeping its keys.
     pub(in crate::shell) fn desk_keys(&self, cx: &gpui_kit::App) -> bool {
-        self.kind == WindowKind::Console
-            && self.on_desk(cx)
-            && self.overlays.read(cx).get().is_none()
+        self.kind == WindowKind::Console && self.on_desk(cx) && !self.drawn.read(cx).get().overlaid
     }
 
     /// What ⌘W closes: the focused desk window, when the desk's keys reach
@@ -246,7 +242,7 @@ impl WindowRoot {
     /// it as the bar and the keys do.
     #[cfg(test)]
     pub(in crate::shell) fn overlays(&self) -> Entity<Overlays> {
-        self.overlays.entity().clone()
+        self.overlays.clone()
     }
 
     /// This window's panes (the `Desk` slice).
@@ -277,10 +273,8 @@ impl Render for WindowRoot {
         let overlays = self.overlay_layer.clone().map(|layer_view| {
             deferred(AnyView::from(layer_view).cached(layer())).with_priority(HOST_BAND)
         });
-        let ink = ink::Ink::of(
-            ducktape_host::theme::chosen(cx),
-            self.prefs.read(cx).get().dark(),
-        );
+        let drawn = self.drawn.read(cx).get().clone();
+        let ink = ink::Ink::of(ducktape_host::theme::chosen(cx), drawn.dark);
         let content = match (launcher, &self.launcher) {
             _ if matches!(self.kind, WindowKind::Dialog(_)) => div()
                 .size_full()
@@ -308,15 +302,9 @@ impl Render for WindowRoot {
             _ => {
                 // the chrome: a cached view of its own, its menus hanging
                 // from it; across the top, or down the left beside the desk
-                let (side, wide) = {
-                    let prefs = self.prefs.read(cx).get();
-                    (
-                        prefs.layout_or_default() == crate::backend::Layout::Sidebar,
-                        sidebar_width(prefs, window),
-                    )
-                };
-                let headless = self.prefs.read(cx).get().layout_or_default()
-                    == crate::backend::Layout::Headless;
+                let side = drawn.layout == crate::backend::Layout::Sidebar;
+                let wide = sidebar_width_of(drawn.sidebar_width, window);
+                let headless = drawn.layout == crate::backend::Layout::Headless;
                 let console_chrome = self.kind == WindowKind::Console;
                 let chrome = self
                     .chrome
@@ -329,8 +317,8 @@ impl Render for WindowRoot {
                             true => style.w(px(wide)).h_full(),
                         })
                     });
-                let desk = match self.account.read(cx).get().desk_waits_on_key() {
-                    true => key_opening(&ink, self.account.entity().clone()),
+                let desk = match drawn.waits_on_key {
+                    true => key_opening(&ink, self.account.clone()),
                     false => self.panes.clone().into_any_element(),
                 };
                 let console = div().id("console").size_full().flex().on_action(

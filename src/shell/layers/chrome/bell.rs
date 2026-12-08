@@ -85,8 +85,11 @@ impl Chrome {
         let wide = f32::from(viewport.width);
         let width = WIDTH.min(wide - 16.).max(0.);
         let now = crate::runtime::notify::wall();
-        let notifications = self.notifications.read(cx);
-        let (unread, count) = (notifications.unread(), notifications.row_count());
+        let drawn = self.drawn.read(cx).get();
+        let (unread, count) = (
+            drawn.bar.unread,
+            drawn.menu.as_ref().map_or(0, |states| states.notices),
+        );
         let small_link = |id: &'static str, text: &'static str, run: Box<dyn Fn(&mut App)>| {
             let hover = ink.ink;
             crate::a11y::keyboard(
@@ -157,8 +160,8 @@ impl Chrome {
                     midnight: local_midnight(now),
                     stays: self.alone(cx),
                     windows: self.windows.clone(),
-                    notifications: self.notifications.entity().clone(),
-                    overlays: self.overlays.entity().clone(),
+                    notifications: self.notifications.clone(),
+                    overlays: self.overlays.clone(),
                 };
                 list(rows.list.clone(), move |ix, _, cx| row(ix, &drawn, cx))
                     .with_sizing_behavior(ListSizingBehavior::Infer)

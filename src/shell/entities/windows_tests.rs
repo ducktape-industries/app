@@ -843,32 +843,32 @@ fn an_appearance_change_syncs_the_theme(cx: &mut TestAppContext) {
     }
 }
 
-/// A drag frame moves the desk and leaves the front still; a focus that
-/// brings another program forward moves it once.
+/// A drag frame moves the desk and leaves the chrome's slice still; a focus
+/// that brings another program forward moves it once.
 #[gpui_kit::test]
-fn the_front_follows_focus_and_not_frames(cx: &mut TestAppContext) {
+fn the_chrome_follows_focus_and_not_frames(cx: &mut TestAppContext) {
     let (app, key) = console(cx);
     let desk = desk_of(&app, key, cx);
     desk.update(cx, |desk, cx| {
         desk.open("front-test-view", crate::ui::layout::Seat::Any, cx)
     });
-    let front = app
+    let chrome = app
         .windows
-        .read_with(cx, |windows, _| windows.own(key).unwrap().front.clone());
+        .read_with(cx, |windows, _| windows.own(key).unwrap().chrome.clone());
     let layout = desk.read_with(cx, |desk, _| desk.get().clone());
     assert_eq!(programs(&app, key, cx), ["chat", "front-test-view"]);
     assert_eq!(layout.focused, 1);
     let (desks, _desks) = notifies(&desk, cx);
-    let (fronts, _fronts) = notifies(&front, cx);
+    let (chromes, _chromes) = notifies(&chrome, cx);
     let mut frame: Frame = layout.panes[1].frame.expect("a pane on the desk");
     frame.x += 10.;
     desk.update(cx, |desk, cx| desk.set_frame(1, frame, cx));
     assert_eq!(desks.get(), 1, "the frame did not move the desk");
-    assert_eq!(fronts.get(), 0, "a drag frame moved the front");
+    assert_eq!(chromes.get(), 0, "a drag frame moved the chrome");
     desk.update(cx, |desk, cx| desk.focus(0, cx));
-    assert_eq!(fronts.get(), 1, "the focus moved and the front did not");
+    assert_eq!(chromes.get(), 1, "the focus moved and the chrome did not");
     assert_eq!(
-        front.read_with(cx, |front, _| front.get().focused),
+        chrome.read_with(cx, |chrome, _| chrome.get().bar.focused),
         Some("chat")
     );
     assert_eq!(active(&app, cx), Some("chat"));

@@ -6,7 +6,9 @@
 //! with a switch beside it for what the field searches, Program | Chat;
 //! until agent chat is built, [`CHAT_READY`], Tab there moves focus).
 
-use super::super::entities::{Desk, Entities, Overlays, Prefs, Rail, Slice};
+use super::super::entities::{
+    Derived, Desk, Entities, Observed, Overlays, Prefs, ProgramsDrawn, Slice, StripDrawn,
+};
 use super::super::figure::Figure;
 use super::super::ink::{self, Ink};
 use super::super::spin::{self, Spin};
@@ -16,7 +18,6 @@ use crate::runtime::{RailRow, Ships};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use std::collections::BTreeMap;
 
 pub(in crate::shell) const CONTEXT: &str = "EmptyWindow";
 
@@ -72,23 +73,15 @@ enum Place {
     },
 }
 
-#[derive(Default, PartialEq)]
-struct Shown {
-    dark: bool,
-    rail: Vec<RailRow>,
-    badges: BTreeMap<&'static str, i64>,
-    at: Option<(usize, bool)>,
-}
-
 pub(in crate::shell) struct EmptyPane {
     key: WindowKey,
     desk: Entity<Desk>,
     overlays: Entity<Overlays>,
-    rail: Entity<Rail>,
     prefs: Entity<Slice<Prefs>>,
+    programs: Observed<Derived<ProgramsDrawn>>,
+    pane: Option<Observed<Derived<StripDrawn>>>,
     place: Place,
-    shown: Shown,
-    _observing: [Subscription; 3],
+    _observing: [Subscription; 2],
 }
 
 impl EmptyPane {
@@ -127,15 +120,17 @@ impl EmptyPane {
             console,
             bare,
         };
-        Self::made(app, key, place, window, cx)
+        Self::made(app, key, place, None, window, cx)
     }
 
+    #[allow(clippy::too_many_arguments, reason = "one pane, its slice")]
     pub(in crate::shell) fn window(
         app: &Entities,
         key: WindowKey,
         instance: u64,
         desk: WeakEntity<WindowRoot>,
         own: &FocusHandle,
+        pane: &Entity<Derived<StripDrawn>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -163,58 +158,34 @@ impl EmptyPane {
             desk,
             command,
         };
-        Self::made(app, key, place, window, cx)
+        let pane = Observed::new(pane, cx);
+        Self::made(app, key, place, Some(pane), window, cx)
     }
 
     fn made(
         app: &Entities,
         key: WindowKey,
         place: Place,
+        pane: Option<Observed<Derived<StripDrawn>>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let own = app.windows.read(cx).own(key).expect("its window").clone();
-        let (desk, overlays) = (own.desk.clone(), own.overlays);
-        let (rail, prefs) = (app.rail.clone(), app.prefs.clone());
+        let (desk, overlays, prefs) = (own.desk.clone(), own.overlays, app.prefs.clone());
         let observing = [
             cx.observe_in(&desk, window, |this, _, window, cx| this.moved(window, cx)),
-            cx.observe_in(&rail, window, |this, _, window, cx| this.moved(window, cx)),
             cx.observe_in(&prefs, window, |this, _, window, cx| this.moved(window, cx)),
         ];
-        let mut this = Self {
+        Self {
             key,
             desk,
             overlays,
-            rail,
             prefs,
+            programs: Observed::new(&own.programs, cx),
+            pane,
             place,
-            shown: Shown::default(),
             _observing: observing,
-        };
-        this.shown = this.shown(cx);
-        this
-    }
-
-    fn shown(&self, cx: &App) -> Shown {
-        let rail = self.rail.read(cx);
-        Shown {
-            dark: self.prefs.read(cx).get().dark(),
-            rail: rail.rows().to_vec(),
-            badges: rail.badges().clone(),
-            at: self.at(cx),
         }
-    }
-
-    fn at(&self, cx: &App) -> Option<(usize, bool)> {
-        let Place::Window { instance, .. } = &self.place else {
-            return None;
-        };
-        let layout = self.desk.read(cx).get();
-        let index = layout
-            .panes
-            .iter()
-            .position(|pane| pane.instance == *instance)?;
-        Some((index, index == layout.focused))
     }
 
     fn moved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -246,14 +217,6 @@ impl EmptyPane {
                 root.focus(window, cx);
             }
             *bare = now_bare;
-            if !now_bare {
-                return;
-            }
-        }
-        let shown = self.shown(cx);
-        if shown != self.shown {
-            self.shown = shown;
-            cx.notify();
         }
     }
 
@@ -337,14 +300,14 @@ impl EmptyPane {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         use ink::*;
-        let rail: Vec<RailRow> = self
-            .shown
-            .rail
-            .iter()
-            .filter(|row| row.ships == Ships::View)
-            .cloned()
-            .collect();
-        let badges = self.shown.badges.clone();
+        let (rail, badges) = {
+            let programs = self.programs.read(cx).get();
+            let rail: Vec<RailRow> = (programs.rows.iter())
+                .filter(|row| row.ships == Ships::View)
+                .cloned()
+                .collect();
+            (rail, programs.badges.clone())
+        };
         let Some(command) = self.command() else {
             return div().into_any_element();
         };
@@ -540,12 +503,16 @@ impl EmptyPane {
 impl Render for EmptyPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::perf::count(crate::perf::Key::Window(self.key), "renders.empty", 1);
-        self.shown = self.shown(cx);
-        let ink = Ink::of(ducktape_host::theme::chosen(cx), self.shown.dark);
+        let programs = self.programs.read(cx).get().clone();
+        let ink = Ink::of(ducktape_host::theme::chosen(cx), programs.dark);
         if let Place::Desk { spin, .. } = &self.place {
-            return Self::desk_body(spin, &self.shown.rail, &ink);
+            return Self::desk_body(spin, &programs.rows, &ink);
         }
-        match self.shown.at {
+        let at = (self.pane.as_ref())
+            .map(|pane| pane.read(cx).get())
+            .filter(|pane| pane.here)
+            .map(|pane| (pane.index, pane.focused));
+        match at {
             Some((index, focused)) => self.command_view(index, focused, &ink, window, cx),
             None => div().into_any_element(),
         }

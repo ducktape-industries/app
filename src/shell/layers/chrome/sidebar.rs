@@ -84,21 +84,17 @@ impl Chrome {
             .w_full()
             .relative()
             .overflow_hidden();
-        let Some(own) = self.windows.read(cx).own(self.key).cloned() else {
+        let Some((instance, seat)) = self.drawn.read(cx).get().hosted.clone() else {
             return column;
         };
-        let Some(hosted) = own.sidebar.read(cx).hosted() else {
-            return column;
-        };
-        let seat = own.net.seats.read(cx).seat(hosted.instance);
         if let Some(seat) = &seat {
             let followed = self.slot_seat.as_ref().map(|(instance, _)| *instance);
-            if followed != Some(hosted.instance) {
+            if followed != Some(instance) {
                 let following = cx.observe(seat, |_, _, cx| cx.notify());
-                self.slot_seat = Some((hosted.instance, following));
+                self.slot_seat = Some((instance, following));
             }
         }
-        let sidebar = own.sidebar.clone();
+        let sidebar = self.sidebar.clone();
         let measure = canvas(
             move |bounds, window, cx| {
                 let body = (f32::from(bounds.size.width), f32::from(bounds.size.height));
@@ -132,7 +128,7 @@ impl Chrome {
                         let Some((from, start)) = this.sidebar_held else {
                             return;
                         };
-                        let prefs = this.prefs.entity().clone();
+                        let prefs = this.prefs.clone();
                         match to {
                             Some((x, _)) => {
                                 let room = f32::from(window.viewport_size().width);

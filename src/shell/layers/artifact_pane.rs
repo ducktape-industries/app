@@ -7,7 +7,7 @@ mod explorer;
 mod explorer_tests;
 
 use super::super::WindowKey;
-use super::super::entities::{Desk, Entities, Prefs, Slice, Windows};
+use super::super::entities::{Derived, Desk, Entities, Net, Observed, Windows};
 use super::super::ink::{Ink, mono, sans};
 use super::fields::{NativeInput, TextField};
 use crate::a11y::Control as _;
@@ -30,9 +30,10 @@ pub(in crate::shell) struct ArtifactPane {
     instance: u64,
     desk: Entity<Desk>,
     windows: Entity<Windows>,
-    prefs: Entity<Slice<Prefs>>,
+    net: Option<Net>,
+    showing: Observed<Derived<Option<String>>>,
+    dark: Observed<Derived<bool>>,
     explorer: Explorer,
-    shown: Option<String>,
     files_shown: bool,
     code: Option<(String, Option<Result<String, String>>)>,
     find: Option<NativeInput>,
@@ -41,13 +42,15 @@ pub(in crate::shell) struct ArtifactPane {
         Entity<ducktape_host::render::web::ArtifactPage>,
         Subscription,
     )>,
-    _observing: Subscription,
+    _observing: [Subscription; 2],
 }
 
 impl ArtifactPane {
     pub(in crate::shell) fn new(
         app: &Entities,
         desk: &Entity<Desk>,
+        showing: &Entity<Derived<Option<String>>>,
+        dark: &Entity<Derived<bool>>,
         key: WindowKey,
         instance: u64,
         cx: &mut Context<Self>,
@@ -57,40 +60,32 @@ impl ArtifactPane {
             instance,
             desk: desk.clone(),
             windows: app.windows.clone(),
-            prefs: app.prefs.clone(),
+            net: app.windows.read(cx).net_of(key),
+            showing: Observed::new(showing, cx),
+            dark: Observed::new(dark, cx),
             explorer: Explorer::default(),
-            shown: None,
             files_shown: true,
             code: None,
             find: None,
             page: None,
-            _observing: cx.observe(desk, |pane, _, cx| {
-                pane.follow_showing(cx);
-                pane.tell_page(cx);
-                cx.notify();
-            }),
+            _observing: [
+                cx.observe(showing, |pane, _, cx| {
+                    pane.follow_showing(cx);
+                    pane.tell_page(cx);
+                }),
+                cx.observe(desk, |pane, _, cx| pane.tell_page(cx)),
+            ],
         };
         pane.follow_showing(cx);
         pane
     }
 
-    fn showing(&self, cx: &App) -> Option<String> {
-        self.desk
-            .read(cx)
-            .get()
-            .panes
-            .iter()
-            .find(|pane| pane.instance == self.instance)
-            .and_then(|pane| pane.showing.clone())
+    fn shown(&self, cx: &App) -> Option<String> {
+        self.showing.read(cx).get().clone()
     }
 
     fn follow_showing(&mut self, cx: &mut Context<Self>) {
-        let showing = self.showing(cx);
-        if showing == self.shown {
-            return;
-        }
-        self.shown = showing.clone();
-        let Some(link) = showing else {
+        let Some(link) = self.shown(cx) else {
             return;
         };
         for ask in self.explorer.showed(&link, artifact::folder(&link)) {
@@ -144,7 +139,7 @@ impl ArtifactPane {
     }
 
     fn show_code(&mut self, code: bool, cx: &mut Context<Self>) {
-        match (code, self.shown.clone()) {
+        match (code, self.shown(cx)) {
             (true, Some(link)) => self.read_code(link, cx),
             _ => self.code = None,
         }
@@ -321,9 +316,10 @@ impl ArtifactPane {
                 cx,
             )
         });
+        let shown = self.shown(cx);
         let rows: Vec<AnyElement> = self
             .explorer
-            .rows(self.shown.as_deref())
+            .rows(shown.as_deref())
             .into_iter()
             .map(|row| self.row(row, ink, cx))
             .collect();
@@ -472,7 +468,7 @@ impl ArtifactPane {
     fn page(&mut self, link: &str, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let holds_this_link = self.page.as_ref().is_some_and(|(held, _, _)| held == link);
         if !holds_this_link {
-            let Some(net) = self.windows.read(cx).net_of(self.key) else {
+            let Some(net) = self.net.clone() else {
                 return quiet(link);
             };
             let page = cx.new(|cx| {
@@ -536,13 +532,10 @@ fn quiet(words: &str) -> AnyElement {
 impl Render for ArtifactPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::perf::count(crate::perf::Key::Window(self.key), "renders.artifact", 1);
-        let Some(link) = self.shown.clone() else {
+        let Some(link) = self.shown(cx) else {
             return quiet("No artifact is open.");
         };
-        let ink = Ink::of(
-            ducktape_host::theme::chosen(cx),
-            self.prefs.read(cx).get().dark(),
-        );
+        let ink = Ink::of(ducktape_host::theme::chosen(cx), *self.dark.read(cx).get());
         let files = self.files_shown.then(|| self.files(&ink, window, cx));
         let bar = self.bar(&link, &ink, cx);
         let body = match self.code(&ink) {

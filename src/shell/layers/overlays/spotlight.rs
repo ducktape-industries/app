@@ -16,10 +16,7 @@ const SECONDARY: &str = "ctrl";
 
 impl OverlayLayer {
     pub(super) fn spotlight(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let ink = Ink::of(
-            ducktape_host::theme::chosen(cx),
-            self.prefs.read(cx).get().dark(),
-        );
+        let ink = Ink::of(ducktape_host::theme::chosen(cx), self.dark(cx));
         let input = self.field.clone();
         let field = fields::bare(
             "spotlight",
@@ -36,7 +33,8 @@ impl OverlayLayer {
             .get()
             .pick
             .min(count.saturating_sub(1));
-        let headless = self.app.windows.read(cx).headless();
+        let headless = (self.drawn.read(cx).get().framing.as_ref())
+            .is_some_and(|framing| framing.layout == crate::backend::Layout::Headless);
         let another = rows
             .get(pick)
             .and_then(|row| match row.spot {
@@ -61,8 +59,11 @@ impl OverlayLayer {
         let network = (rows.get(pick))
             .and_then(|row| row.network.as_ref())
             .map(|network| (network.label.clone(), network.connected));
-        let query = self.spotlight.read(cx).get().query.trim().to_owned();
-        let (runner, entities) = (self.overlays.entity().clone(), self.app.clone());
+        let query = self
+            .states(cx)
+            .map(|states| states.spotlight.query.trim().to_owned())
+            .unwrap_or_default();
+        let (runner, entities) = (self.overlays.clone(), self.app.clone());
         let alone = self.inset(window, cx).alone;
         let mut list = div()
             .id("spotlight-rows")
@@ -91,7 +92,7 @@ impl OverlayLayer {
                     );
                 }
             }
-            let (overlays, app) = (self.overlays.entity().clone(), self.app.clone());
+            let (overlays, app) = (self.overlays.clone(), self.app.clone());
             let ran = row.picked();
             let held = row.held;
             let picked = nth == pick;
@@ -227,7 +228,7 @@ impl OverlayLayer {
             .child(div().flex_1().child(field))
             .child(keycap(&ink, "esc"));
         let header = crate::a11y::around_field(header, focused && !popped, ink.ring(false));
-        let spotlight = self.spotlight.entity().clone();
+        let spotlight = self.spotlight.clone();
         let scroll = self.spotlight_rows.clone();
         let (top, tall) = dialog_fit(
             f32::from(window.viewport_size().height),
@@ -240,7 +241,7 @@ impl OverlayLayer {
             Role::Dialog,
             "Search",
             Overlay::Spotlight,
-            self.overlays.entity(),
+            &self.overlays,
             &self.modal,
             self.inset(window, cx),
             &ink,

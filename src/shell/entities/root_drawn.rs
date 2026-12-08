@@ -1,0 +1,46 @@
+//! What one window's root lays out and keys by, derived at the top: the screen, whether a dialog
+//! holds the keys, the ink, the chrome's side and width, and whether the desk waits on the key.
+use super::{Account, Overlays, Prefs, Screen, Slice};
+use ducktape_host::session::{Derived, Reads};
+use gpui_kit::{App, AppContext as _, Entity};
+
+/// What one window's root draws.
+#[derive(Clone, PartialEq)]
+pub(crate) struct RootDrawn {
+    pub(crate) on_desk: bool,
+    pub(crate) overlaid: bool,
+    pub(crate) layout: crate::backend::Layout,
+    pub(crate) dark: bool,
+    pub(crate) sidebar_width: Option<f32>,
+    pub(crate) waits_on_key: bool,
+}
+
+/// The entities a window's root is derived from.
+#[derive(Clone)]
+pub(crate) struct RootSources {
+    pub(crate) screen: Entity<Slice<Screen>>,
+    pub(crate) overlays: Entity<Overlays>,
+    pub(crate) prefs: Entity<Slice<Prefs>>,
+    pub(crate) account: Entity<Account>,
+}
+
+impl RootSources {
+    fn drawn(&self, reads: &Reads) -> RootDrawn {
+        let prefs = reads.read(&self.prefs).get();
+        RootDrawn {
+            on_desk: *reads.read(&self.screen).get() == Screen::Desk,
+            overlaid: reads.read(&self.overlays).get().is_some(),
+            layout: prefs.layout_or_default(),
+            dark: prefs.dark(),
+            sidebar_width: prefs.sidebar_width,
+            waits_on_key: reads.read(&self.account).get().desk_waits_on_key(),
+        }
+    }
+
+    pub(crate) fn derive(self, cx: &mut App) -> Entity<Derived<RootDrawn>> {
+        cx.new(|cx| {
+            let read = self.clone();
+            Derived::new(move |reads| read.drawn(reads), cx)
+        })
+    }
+}
