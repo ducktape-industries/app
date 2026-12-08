@@ -32,8 +32,7 @@ pub mod route {
     pub const SUBMIT: &str = "/v1/submit";
     pub const QUERY: &str = "/v1/query";
     pub const BLOB_GET: &str = "/v1/blob/get";
-    /// A blob upload: a signed blobs-role `Put` and the bytes it names.
-    pub const BLOB_PUT: &str = "/v1/blob/put";
+    pub const BLOB_PUT_PART: &str = "/v1/blob/put/part";
     /// `/v1/changes/<program>[?keys]`: a websocket of each block's writes
     /// to the program (`?keys`: the keys alone), a ping carrying the block's
     /// height for a block that wrote nothing there and for each epoch's last
@@ -493,6 +492,13 @@ pub struct Submit {
 pub enum Submitted {
     Pooled,
     Preconfirmed(Receipt),
+}
+
+/// A put part's answer: the put's framed bytes the node holds, or its submission once it holds all.
+#[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+pub enum PartPut {
+    Held(u64),
+    Submitted(Submitted),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]

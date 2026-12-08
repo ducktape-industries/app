@@ -1259,11 +1259,13 @@ async fn guest_frame(
 
 /// One blob of an `op.put`, checked at the ask: its kind, and its bytes,
 /// read where they are each time they are needed.
+#[derive(Clone)]
 pub(super) struct Blob {
     kind: String,
     body: Body,
 }
 
+#[derive(Clone)]
 enum Body {
     Bytes(Vec<u8>),
     /// a slice of a file the view holds, within its size as held
@@ -1283,18 +1285,25 @@ impl Blob {
         }
     }
 
-    fn framed(&self) -> rt::BoxStream<'static, Result<Vec<u8>, wire::Error>> {
+    fn framed_from(&self, skipped: u64) -> rt::BoxStream<'static, Result<Vec<u8>, wire::Error>> {
         use futures::StreamExt as _;
-        let header =
-            futures::stream::once(std::future::ready(Ok(blob::header(&self.kind, self.len()))));
+        let header = blob::header(&self.kind, self.len());
+        let body_skipped = skipped.saturating_sub(header.len() as u64);
+        let header_left = usize::try_from(skipped)
+            .ok()
+            .and_then(|at| header.get(at..))
+            .unwrap_or_default()
+            .to_vec();
+        let header = futures::stream::once(std::future::ready(Ok(header_left)));
         match &self.body {
             Body::Bytes(bytes) => {
-                let body = futures::stream::once(std::future::ready(Ok(bytes.clone())));
+                let left = bytes[body_skipped as usize..].to_vec();
+                let body = futures::stream::once(std::future::ready(Ok(left)));
                 Box::pin(header.chain(body))
             }
             Body::Picked { file, offset, len } => {
                 let body = file
-                    .read(*offset, *len)
+                    .read(offset + body_skipped, len - body_skipped)
                     .map(|part| part.map_err(picker::fault));
                 Box::pin(header.chain(body))
             }
@@ -1679,7 +1688,7 @@ pub(super) async fn put(
     let (mut ids, mut entries) = (Vec::with_capacity(blobs.len()), Vec::new());
     for blob in &blobs {
         let (mut hasher, mut framed) = (sha2::Sha256::new(), 0);
-        let mut parts = blob.framed();
+        let mut parts = blob.framed_from(0);
         while let Some(part) = parts.next().await {
             let part = part?;
             framed += part.len() as u64;
@@ -1698,37 +1707,19 @@ pub(super) async fn put(
         .bound(abi::role::BLOBS)
         .map_err(|refusal| wire::Error::new(refusal.reason, refusal.sentence))?
         .clone();
+    let framed_lens: Vec<u64> = entries.iter().map(|entry| entry.len).collect();
     let op = blob::contract::Op::Put { blobs: entries };
     let frame =
         backend::seated_frame(&node.client, &node.network, &target, abi::encode(&op)).await?;
     // both followed from before the upload, so nothing between is missed
     let mut blocks = node.client.changes(noded::RECENT).await.map_err(refused)?;
     let mut bundles = node.client.changes(&target).await.map_err(refused)?;
-    let unread = std::sync::Arc::new(std::sync::Mutex::new(None));
     let total: u64 = blobs.iter().map(Blob::len).sum();
-    let sent = std::sync::Arc::new(sent);
-    let stream = futures::stream::iter(blobs).flat_map({
-        let (unread, sent) = (unread.clone(), sent.clone());
-        let mut before = 0;
-        move |blob| {
-            // asked for the next blob: the upload took the ones before
-            if before > 0 {
-                sent(before);
-            }
-            before += blob.len();
-            let unread = unread.clone();
-            blob.framed().map(move |part| {
-                part.map_err(|refusal| {
-                    let error = std::io::Error::other(refusal.message.clone());
-                    *unread.lock().expect("an unread blob") = Some(refusal);
-                    error
-                })
-            })
-        }
-    });
+    let sent: SentBytes = std::sync::Arc::new(sent);
     let mut heard = None;
-    let uploaded = {
-        let upload = std::pin::pin!(node.client.put_blobs(frame.encode(), stream));
+    {
+        let encoded = frame.encode();
+        let parts = std::pin::pin!(upload(&node, &encoded, &blobs, &framed_lens, &sent));
         let lapse = std::pin::pin!(lapsed(
             &node,
             &mut blocks,
@@ -1736,15 +1727,10 @@ pub(super) async fn put(
             frame.body.until(),
             &mut heard
         ));
-        match futures::future::select(upload, lapse).await {
-            futures::future::Either::Left((uploaded, _)) => uploaded,
+        match futures::future::select(parts, lapse).await {
+            futures::future::Either::Left((uploaded, _)) => uploaded?,
             futures::future::Either::Right((lapsed, _)) => return Err(lapsed),
         }
-    };
-    if let Err(error) = uploaded {
-        // a blob that could not be read again ended the upload: its refusal
-        let unread = unread.lock().expect("an unread blob").take();
-        return Err(unread.unwrap_or_else(|| refused(error)));
     }
     sent(total);
     let bundle = landed(
@@ -1758,6 +1744,110 @@ pub(super) async fn put(
     drop(blocks);
     bundle_held(&mut bundles, bundle).await?;
     Ok(methods::encode(&methods::Putting::Held(ids)))
+}
+
+type SentBytes = std::sync::Arc<dyn Fn(u64) + Send + Sync>;
+
+async fn upload(
+    node: &Node,
+    frame: &[u8],
+    blobs: &[Blob],
+    framed_lens: &[u64],
+    sent: &SentBytes,
+) -> Result<(), wire::Error> {
+    let mut held = 0;
+    loop {
+        let unread = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let part = from_held(blobs, framed_lens, held, &unread, sent);
+        let (answered, cut) = match node.client.put_part(frame, held, part).await {
+            Ok(answer) => (Ok(answer), None),
+            Err(error) => {
+                let unread_blob = unread.lock().expect("an unread blob").take();
+                if let Some(refusal) = unread_blob {
+                    return Err(refusal);
+                }
+                match error {
+                    noded_client::Error::Transport(cut) => {
+                        let nothing = futures::stream::empty::<std::io::Result<Vec<u8>>>();
+                        (node.client.put_part(frame, held, nothing).await, Some(cut))
+                    }
+                    error => (Err(error), None),
+                }
+            }
+        };
+        let now = match answered {
+            Ok(noded::PartPut::Submitted(_)) => return Ok(()),
+            Ok(noded::PartPut::Held(now)) => now,
+            Err(noded_client::Error::Refused(refusal))
+                if refusal.reason == abi::reason::DUPLICATE =>
+            {
+                return Ok(());
+            }
+            Err(error) => return Err(refused(error)),
+        };
+        let node_moved_on = now != held;
+        if !node_moved_on {
+            return Err(stalled(held, cut));
+        }
+        sent(body_held(blobs, framed_lens, now));
+        held = now;
+    }
+}
+
+fn stalled(held: u64, cut: Option<String>) -> wire::Error {
+    match cut {
+        Some(cut) => refused(noded_client::Error::Transport(cut)),
+        None => wire::Error::new(
+            refusal::NODE_FAILED,
+            format!("the node took no more of the upload past byte {held}"),
+        ),
+    }
+}
+
+fn from_held(
+    blobs: &[Blob],
+    framed_lens: &[u64],
+    held: u64,
+    unread: &std::sync::Arc<std::sync::Mutex<Option<wire::Error>>>,
+    sent: &SentBytes,
+) -> impl futures::Stream<Item = std::io::Result<Vec<u8>>> + rt::MaybeSend + 'static {
+    use futures::StreamExt as _;
+    let mut unsent = Vec::new();
+    let (mut start, mut body_before) = (0, 0);
+    for (blob, framed_len) in blobs.iter().zip(framed_lens) {
+        let end = start + framed_len;
+        let left_to_send = end > held;
+        if left_to_send {
+            unsent.push((blob.clone(), held.saturating_sub(start), body_before));
+        }
+        start = end;
+        body_before += blob.len();
+    }
+    let (unread, sent) = (unread.clone(), sent.clone());
+    futures::stream::iter(unsent).flat_map(move |(blob, skipped, body_before)| {
+        if body_before > 0 {
+            sent(body_before);
+        }
+        let unread = unread.clone();
+        blob.framed_from(skipped).map(move |part| {
+            part.map_err(|refusal| {
+                let error = std::io::Error::other(refusal.message.clone());
+                *unread.lock().expect("an unread blob") = Some(refusal);
+                error
+            })
+        })
+    })
+}
+
+fn body_held(blobs: &[Blob], framed_lens: &[u64], held: u64) -> u64 {
+    let mut start = 0;
+    let mut body = 0;
+    for (blob, framed_len) in blobs.iter().zip(framed_lens) {
+        let header = framed_len - blob.len();
+        body += held.saturating_sub(start + header).min(blob.len());
+        start += framed_len;
+    }
+    body
 }
 
 async fn bundle_held(

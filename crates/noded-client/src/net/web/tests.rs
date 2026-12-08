@@ -2,7 +2,7 @@
 //! through wasm-bindgen-test-runner: `cargo test --target wasm32-unknown-unknown -p noded-client --lib`.
 //! Every wasm32 build of these tests, a `clippy --tests` included, needs `NODED_FAKE` set; any address does for clippy.
 
-use crate::wire::Submitted;
+use crate::wire::{PartPut, Submitted};
 use crate::{Client, Error, hex::hex_encode, net::Net};
 use abi::BlobId;
 use futures::StreamExt as _;
@@ -118,17 +118,18 @@ async fn a_failure_a_redirect_and_no_node_read_as_the_native_half_reads_them() {
 }
 
 #[wasm_bindgen_test]
-async fn an_upload_is_one_request_the_frame_by_its_length_then_each_blob_in_order() {
-    let pooled = abi::encode(&Submitted::Pooled);
+async fn an_upload_part_is_one_request_the_frame_by_its_length_where_it_starts_then_each_blob() {
+    let pooled = abi::encode(&PartPut::Submitted(Submitted::Pooled));
     let client = Client::new(format!("{NODE}/keep/upload/{}", hex_encode(&pooled)));
     let blobs = [b"chunk 3\0abc".to_vec(), b"chunk 0\0".to_vec()];
     let parts = futures::stream::iter(blobs.clone().map(Ok));
-    let submitted = client.put_blobs(vec![7; 300], parts).await.unwrap();
-    assert_eq!(submitted, Submitted::Pooled);
+    let submitted = client.put_part(&[7; 300], 0, parts).await.unwrap();
+    assert_eq!(submitted, PartPut::Submitted(Submitted::Pooled));
     let seen = client.http().get(&format!("{NODE}/seen/upload")).await;
     let seen = seen.unwrap().bytes().await.unwrap();
     let mut sent = 300u32.to_le_bytes().to_vec();
     sent.extend([7; 300]);
+    sent.extend(0u64.to_le_bytes());
     sent.extend(blobs.concat());
     assert_eq!(&seen[..], &sent[..]);
 }

@@ -34,8 +34,8 @@ use std::time::Duration;
 
 use wire::{
     Ask, BlockAsk, Blocks, Change, FactsAsk, FactsPage, Finalized, Frame, Head, Layer, Located,
-    Network, Page, Preconfirm, Pushed, Query, Receipt, Status, Submit, Submitted, Tip, TxAsk,
-    TxPage, TxRange, Watch, route,
+    Network, Page, PartPut, Preconfirm, Pushed, Query, Receipt, Status, Submit, Submitted, Tip,
+    TxAsk, TxPage, TxRange, Watch, route,
 };
 
 /// What signs a frame or a consent: an ed25519 key, wherever it is kept.
@@ -416,20 +416,20 @@ impl Client {
         BlobsStream::with_lengths(answer.await?.pieces(), Some(lengths)).await
     }
 
-    /// A blob upload: `frame`, a signed blobs-role `Put` naming each blob's
-    /// id, length and kind, then each blob it names, framed
-    /// (`kind len\0body`), in its order, sent as `blobs` yields them, so
-    /// neither side holds the bundle whole. The node stages the bytes and
-    /// pools the frame unpredicted ([`Submitted::Pooled`]): the bundle is put
-    /// once a block carries the frame.
-    pub async fn put_blobs(
+    pub async fn put_part(
         &self,
-        frame: Vec<u8>,
+        frame: &[u8],
+        from: u64,
         blobs: impl Stream<Item = std::io::Result<Vec<u8>>> + rt::MaybeSend + 'static,
-    ) -> Result<Submitted> {
-        let opening = [&(frame.len() as u32).to_le_bytes()[..], &frame].concat();
+    ) -> Result<PartPut> {
+        let opening = [
+            &(frame.len() as u32).to_le_bytes()[..],
+            frame,
+            &from.to_le_bytes(),
+        ]
+        .concat();
         let body = futures::stream::once(async { Ok(opening) }).chain(blobs);
-        answered(self.http.post_stream(&self.url(route::BLOB_PUT), body)).await
+        answered(self.http.post_stream(&self.url(route::BLOB_PUT_PART), body)).await
     }
 
     pub async fn prove<B: BorshSerialize, T: BorshDeserialize>(&self, asked: &B) -> Result<T> {
@@ -1142,24 +1142,24 @@ mod tests {
         assert_eq!(anchor_of(&asked[2]), fresh.anchor());
     }
 
-    /// An upload is the frame's length (u32 LE), the frame, then each blob
-    /// as it came, in order, to `/v1/blob/put`; the node's `Submitted` is
-    /// the answer.
     #[tokio::test]
-    async fn a_blob_upload_is_the_frame_by_its_length_then_each_blob_in_order() {
+    async fn a_blob_upload_part_is_the_frame_by_its_length_where_it_starts_then_each_blob_in_order()
+    {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let client = Client::new(format!("http://{}", listener.local_addr().unwrap()));
-        let served = tokio::spawn(served_once(listener, abi::encode(&Submitted::Pooled)));
+        let held = abi::encode(&PartPut::Held(23));
+        let served = tokio::spawn(served_once(listener, held));
         let blobs = [b"chunk 3\0abc".to_vec(), b"chunk 0\0".to_vec()];
-        let submitted = client
-            .put_blobs(vec![7; 300], futures::stream::iter(blobs.clone().map(Ok)))
+        let answer = client
+            .put_part(&[7; 300], 4, futures::stream::iter(blobs.clone().map(Ok)))
             .await
             .unwrap();
-        assert_eq!(submitted, Submitted::Pooled);
+        assert_eq!(answer, PartPut::Held(23));
         let (head, body) = served.await.unwrap();
-        assert!(head.starts_with("POST /v1/blob/put "), "{head}");
+        assert!(head.starts_with("POST /v1/blob/put/part "), "{head}");
         let mut sent = 300u32.to_le_bytes().to_vec();
         sent.extend([7; 300]);
+        sent.extend(4u64.to_le_bytes());
         sent.extend(blobs.concat());
         assert_eq!(body, sent);
     }

@@ -1145,10 +1145,10 @@ async fn serve_put(stream: tokio::net::TcpStream, mut put: Put) {
                 .collect();
             abi::encode(&status)
         }
-        noded::route::BLOB_PUT => {
+        noded::route::BLOB_PUT_PART => {
             *put.upload.lock().unwrap() = Some(body);
             put.landed.send_replace(true);
-            abi::encode(&noded::Submitted::Pooled)
+            abi::encode(&noded::PartPut::Submitted(noded::Submitted::Pooled))
         }
         // block 8 carried the uploaded frame, and only that one
         noded::route::TX => {
@@ -1301,9 +1301,156 @@ async fn a_put_answers_each_framed_blobs_sha256_once_the_bundle_is_held() {
         "the op names ids, lengths and kinds, never bytes"
     );
     assert_eq!(
-        upload[4 + len..],
+        upload[4 + len..4 + len + 8],
+        0u64.to_le_bytes(),
+        "one part, from the start"
+    );
+    assert_eq!(
+        upload[4 + len + 8..],
         framed.concat(),
         "each blob framed, in order"
+    );
+}
+
+struct Parted {
+    kept: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+    starts: std::sync::Arc<std::sync::Mutex<Vec<u64>>>,
+}
+
+fn parted_node(total: u64, first_part_keeps: usize) -> (Node, Parted) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let node = Node {
+        client: RpcClient::new(format!("http://{}", listener.local_addr().unwrap())),
+        network: "test-network".into(),
+        on: crate::runtime::roster::On::none(),
+    };
+    let parted = Parted {
+        kept: Default::default(),
+        starts: Default::default(),
+    };
+    let (kept, starts) = (parted.kept.clone(), parted.starts.clone());
+    handle().spawn(async move {
+        use tokio::io::AsyncWriteExt as _;
+        let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+        let mut first_part_cut = false;
+        while let Ok((stream, _)) = listener.accept().await {
+            let mut stream = tokio::io::BufReader::new(stream);
+            let (line, body) = read_http(&mut stream).await;
+            let route = format!("POST {} ", noded::route::BLOB_PUT_PART);
+            assert!(line.starts_with(&route), "{line}");
+            let frame_len = u32::from_le_bytes(body[..4].try_into().unwrap()) as usize;
+            let at = 4 + frame_len;
+            let from = u64::from_le_bytes(body[at..at + 8].try_into().unwrap());
+            let carried = &body[at + 8..];
+            starts.lock().unwrap().push(from);
+            if !first_part_cut {
+                first_part_cut = true;
+                kept.lock()
+                    .unwrap()
+                    .extend_from_slice(&carried[..first_part_keeps]);
+                continue;
+            }
+            let held = kept.lock().unwrap().len() as u64;
+            let carried_by_a_block = held == total;
+            let starts_where_held = from == held;
+            if starts_where_held {
+                kept.lock().unwrap().extend_from_slice(carried);
+            }
+            let now = kept.lock().unwrap().len() as u64;
+            let (status, answer) = match (carried_by_a_block, now == total) {
+                (true, _) => (
+                    "400 Bad Request",
+                    abi::encode(&abi::Refusal::new(
+                        abi::reason::DUPLICATE,
+                        "a block already carried this frame",
+                    )),
+                ),
+                (false, true) => (
+                    "200 OK",
+                    abi::encode(&noded::PartPut::Submitted(noded::Submitted::Pooled)),
+                ),
+                (false, false) => ("200 OK", abi::encode(&noded::PartPut::Held(now))),
+            };
+            let reply = format!(
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                answer.len()
+            );
+            stream.write_all(reply.as_bytes()).await.unwrap();
+            stream.write_all(&answer).await.unwrap();
+        }
+    });
+    (node, parted)
+}
+
+#[tokio::test]
+async fn an_upload_cut_short_goes_on_from_what_the_node_holds() {
+    let body = b"tape and more tape".to_vec();
+    let blobs = put_of(&view(), vec![bytes("chunk", &body)]);
+    let framed = blob::frame("chunk", &body).unwrap();
+    let header = framed.len() - body.len();
+    let (node, parted) = parted_node(framed.len() as u64, header + 3);
+    let told = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sent: SentBytes = {
+        let told = told.clone();
+        std::sync::Arc::new(move |bytes| told.lock().unwrap().push(bytes))
+    };
+    let framed_lens = [framed.len() as u64];
+    upload(&node, &[7; 30], &blobs, &framed_lens, &sent)
+        .await
+        .unwrap();
+    assert_eq!(
+        *parted.kept.lock().unwrap(),
+        framed,
+        "every framed byte, once, in order"
+    );
+    let after_the_cut = (header + 3) as u64;
+    assert_eq!(
+        *parted.starts.lock().unwrap(),
+        [0, 0, after_the_cut],
+        "the put, the ask where the node stands, then the rest from there"
+    );
+    assert_eq!(
+        *told.lock().unwrap(),
+        [3],
+        "the body bytes the node held after the cut"
+    );
+}
+
+#[tokio::test]
+async fn an_upload_cut_with_nothing_held_answers_the_cut() {
+    let body = b"tape".to_vec();
+    let blobs = put_of(&view(), vec![bytes("chunk", &body)]);
+    let framed = blob::frame("chunk", &body).unwrap();
+    let (node, parted) = parted_node(framed.len() as u64, 0);
+    let sent: SentBytes = std::sync::Arc::new(|_| {});
+    let framed_lens = [framed.len() as u64];
+    let refusal = upload(&node, &[7; 30], &blobs, &framed_lens, &sent)
+        .await
+        .unwrap_err();
+    assert!(
+        refusal.message.starts_with("no answer came back"),
+        "{}",
+        refusal.message
+    );
+    assert_eq!(*parted.starts.lock().unwrap(), [0, 0]);
+}
+
+#[tokio::test]
+async fn an_upload_a_block_carried_before_its_answer_came_back_is_done() {
+    let body = b"tape".to_vec();
+    let blobs = put_of(&view(), vec![bytes("chunk", &body)]);
+    let framed = blob::frame("chunk", &body).unwrap();
+    let (node, parted) = parted_node(framed.len() as u64, framed.len());
+    let sent: SentBytes = std::sync::Arc::new(|_| {});
+    let framed_lens = [framed.len() as u64];
+    upload(&node, &[7; 30], &blobs, &framed_lens, &sent)
+        .await
+        .unwrap();
+    assert_eq!(
+        *parted.starts.lock().unwrap(),
+        [0, 0],
+        "the whole put, then the ask the node refuses as carried"
     );
 }
 
@@ -1475,7 +1622,7 @@ async fn serve_unanswered_put(
             abi::encode(&status)
         }
         noded::route::TX => abi::encode(&None::<noded::Located>),
-        noded::route::BLOB_PUT => {
+        noded::route::BLOB_PUT_PART => {
             began.send_replace(true);
             let mut rest = [0; 4096];
             while matches!(stream.read(&mut rest).await, Ok(read) if read > 0) {}
