@@ -1469,10 +1469,9 @@ impl OverlayLayer {
             .iter()
             .map(|network| {
                 let offers = network.offers(Surface::Manager, separable);
-                let mark = match (network.current(), network.other_chain) {
-                    (true, _) => "Current",
-                    (false, true) => "Other chain",
-                    (false, false) => "",
+                let mark = match network.current() {
+                    true => "Current",
+                    false => "",
                 };
                 let buttons = offers.iter().filter_map(|action| match action {
                     NetworkAction::Switch(url) => Some(text_button(
@@ -1524,7 +1523,7 @@ impl OverlayLayer {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .child(network.name.clone()),
+                            .child(network.label()),
                     )
                     .child(mono(400, 12.).text_color(muted).child(mark))
                     .children(buttons)

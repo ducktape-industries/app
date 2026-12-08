@@ -552,21 +552,18 @@ fn the_network_switcher_names_the_network_and_its_menu_marks_the_current_one(
             url: "http://127.0.0.1:1".into(),
             network: "testkit".into(),
             founded: 1,
-            other_chain: false,
             ..Default::default()
         },
         crate::backend::RecentEndpoint {
             url: "http://127.0.0.1:2".into(),
             network: "testkit".into(),
             founded: 2,
-            other_chain: true,
             ..Default::default()
         },
         crate::backend::RecentEndpoint {
             url: "http://127.0.0.1:3".into(),
             network: "testkit".into(),
             founded: 1,
-            other_chain: false,
             ..Default::default()
         },
     ];
@@ -575,8 +572,8 @@ fn the_network_switcher_names_the_network_and_its_menu_marks_the_current_one(
     let switcher = find(&nodes, "Button", "Network: testkit");
     assert_eq!(switcher["id"], "shell:network-switcher");
     find(&nodes, "Menu", "Networks");
-    find(&nodes, "MenuItemRadio", "testkit (current)");
-    find(&nodes, "MenuItemRadio", "testkit · different network");
+    find(&nodes, "MenuItemRadio", "testkit · 127.0.0.1:1 (current)");
+    find(&nodes, "MenuItemRadio", "testkit · 127.0.0.1:2");
     let rows = nodes
         .as_array()
         .unwrap()

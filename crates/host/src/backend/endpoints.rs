@@ -13,9 +13,6 @@ pub struct RecentEndpoint {
     /// The network's founding time, which tells two chains with one name
     /// apart.
     pub founded: u64,
-    /// This node's chain is not the one this device first met under its
-    /// name ([`Keyring::other_chain`](noded_client::keyring::Keyring::other_chain)).
-    pub other_chain: bool,
     pub genesis: Option<[u8; 32]>,
     pub signed_in: bool,
 }
@@ -31,14 +28,10 @@ impl RecentEndpoint {
         self.network.clone()
     }
 
-    /// How a list names this node: its network and host, and — when two
-    /// chains share the name — which one is the other chain. Two rows
-    /// never read the same: the list holds one row per URL.
+    /// How a list names this node: its network and host. Two rows never
+    /// read the same: the list holds one row per URL.
     pub fn label(&self) -> String {
-        match self.other_chain {
-            false => format!("{} · {}", self.network, self.host()),
-            true => format!("{} · {} · different network", self.network, self.host()),
-        }
+        format!("{} · {}", self.network, self.host())
     }
 }
 
@@ -76,7 +69,6 @@ fn endpoint_of_json(value: &serde_json::Value) -> Option<RecentEndpoint> {
         url: value.get("url")?.as_str()?.to_owned(),
         network: value.get("network")?.as_str()?.to_owned(),
         founded: value["founded"].as_u64().unwrap_or_default(),
-        other_chain: value["other_chain"].as_bool().unwrap_or_default(),
         genesis: value["genesis"].as_str().and_then(genesis_of),
         signed_in: value["signed_in"].as_bool().unwrap_or_default(),
     })
@@ -136,7 +128,6 @@ fn entries_of(recent: &[RecentEndpoint]) -> Vec<serde_json::Value> {
                 "url": entry.url,
                 "network": entry.network,
                 "founded": entry.founded,
-                "other_chain": entry.other_chain,
                 "genesis": entry.genesis.map(|genesis| noded_client::hex::hex_encode(&genesis)),
                 "signed_in": entry.signed_in,
             })
@@ -208,28 +199,24 @@ mod tests {
     }
 
     #[test]
-    fn recent_rows_name_the_host_and_mark_the_other_chain() {
-        let row = |url: &str, other_chain| RecentEndpoint {
-            url: url.into(),
+    fn recent_rows_name_their_network_and_host() {
+        let row = RecentEndpoint {
+            url: "http://127.0.0.1:36817".into(),
             network: "testkit".into(),
             founded: 1,
-            other_chain,
             ..RecentEndpoint::default()
         };
-        assert_eq!(
-            row("http://127.0.0.1:36817", false).label(),
-            "testkit · 127.0.0.1:36817"
-        );
-        assert_eq!(
-            row("http://127.0.0.1:34329", true).label(),
-            "testkit · 127.0.0.1:34329 · different network"
-        );
+        assert_eq!(row.label(), "testkit · 127.0.0.1:36817");
         let saved = serde_json::json!({"url": "http://c", "network": "testkit", "founded": 9, "other_chain": true});
-        assert_eq!(endpoint_of_json(&saved).unwrap(), {
-            let mut c = row("http://c", true);
-            c.founded = 9;
-            c
-        });
+        assert_eq!(
+            endpoint_of_json(&saved).unwrap(),
+            RecentEndpoint {
+                url: "http://c".into(),
+                network: "testkit".into(),
+                founded: 9,
+                ..RecentEndpoint::default()
+            }
+        );
     }
 
     #[test]
@@ -240,7 +227,6 @@ mod tests {
             founded: 3,
             genesis: Some([7; 32]),
             signed_in: true,
-            ..RecentEndpoint::default()
         };
         let saved = entries_of(std::slice::from_ref(&entry));
         assert_eq!(endpoint_of_json(&saved[0]).as_ref(), Some(&entry));

@@ -14,8 +14,8 @@ pub struct KnownNetwork {
     pub founded: u64,
     /// Its genesis, once one of its nodes reported it.
     pub genesis: Option<[u8; 32]>,
-    /// It shares its name with another chain this device met first.
-    pub other_chain: bool,
+    /// Another network this device knows carries the same name.
+    pub shares_its_name: bool,
     /// Its nodes, most recent first; never empty.
     pub nodes: Vec<RecentEndpoint>,
     /// The node of it in hand, when one is.
@@ -51,26 +51,34 @@ pub enum Surface {
 }
 
 /// The networks `recent` names, in the order their newest node was reached. Nodes share a row
-/// when they report one name and founding time, unless both reported a genesis and the two differ.
+/// when they report one name and founding time, unless both reported a genesis and the two differ;
+/// a row shares its name when another row carries it.
 pub fn known_networks(recent: &[RecentEndpoint]) -> Vec<KnownNetwork> {
     let mut networks: Vec<KnownNetwork> = Vec::new();
     for node in recent {
         match networks.iter_mut().find(|network| network.holds(node)) {
             Some(network) => {
                 network.genesis = network.genesis.or(node.genesis);
-                network.other_chain |= node.other_chain;
                 network.nodes.push(node.clone());
             }
             None => networks.push(KnownNetwork {
                 name: node.network.clone(),
                 founded: node.founded,
                 genesis: node.genesis,
-                other_chain: node.other_chain,
+                shares_its_name: false,
                 nodes: vec![node.clone()],
                 in_hand: None,
                 verifying: None,
             }),
         }
+    }
+    let names: Vec<String> = networks
+        .iter()
+        .map(|network| network.name.clone())
+        .collect();
+    for network in &mut networks {
+        let rows_named_so = names.iter().filter(|name| **name == network.name).count();
+        network.shares_its_name = rows_named_so > 1;
     }
     networks
 }
@@ -141,12 +149,18 @@ impl KnownNetwork {
         ducklink::ChainId::of(&self.name, &genesis).map(|chain| chain.to_string())
     }
 
-    /// How a list names it: its name, and which one it is when another chain shares the name.
+    /// How a list names it: its name, or which chain it is when another row shares the name.
     pub fn label(&self) -> String {
-        match self.other_chain {
-            false => self.name.clone(),
-            true => format!("{} · different network", self.name),
+        match (self.shares_its_name, self.chain()) {
+            (false, _) => self.name.clone(),
+            (true, Some(chain)) => chain,
+            (true, None) => format!("{} · {}", self.name, self.node_in_use().host()),
         }
+    }
+
+    /// The chain id that tells it apart from another row of its name, when one shares it.
+    pub fn chain_told_apart(&self) -> Option<String> {
+        self.shares_its_name.then(|| self.chain()).flatten()
     }
 
     /// What its row offers on `surface`. `separable` says the shell opens a network apart.
@@ -309,6 +323,25 @@ mod tests {
             networks[1].offers(Surface::Manager, true),
             [NetworkAction::Switch("http://there".into())]
         );
+    }
+
+    #[test]
+    fn a_name_one_row_carries_is_its_label_and_a_shared_name_names_each_chain() {
+        let recent = [
+            node("http://here", "home", 1, Some(1)),
+            node("http://a", "twin", 1, Some(1)),
+            node("http://b", "twin", 2, Some(2)),
+            node("http://c", "twin", 3, None),
+        ];
+        let networks = known_networks(&recent);
+        assert_eq!(networks[0].label(), "home");
+        assert_eq!(networks[0].chain_told_apart(), None);
+        let first = networks[1].chain().unwrap();
+        assert_eq!(networks[1].label(), first);
+        assert_eq!(networks[1].chain_told_apart(), Some(first));
+        assert_ne!(networks[1].label(), networks[2].label());
+        assert_eq!(networks[3].label(), "twin · c");
+        assert_eq!(networks[3].chain_told_apart(), None);
     }
 
     #[test]

@@ -21,7 +21,6 @@ fn recent(url: &str, network: &str, founded: u64) -> RecentEndpoint {
         url: url.into(),
         network: network.into(),
         founded,
-        other_chain: false,
         ..Default::default()
     }
 }

@@ -634,7 +634,6 @@ impl Session {
             url: origin,
             network: status.network.clone(),
             founded: status.time,
-            other_chain: self.state.other_chain,
             genesis: Some(status.genesis),
             signed_in: false,
         });
@@ -726,7 +725,6 @@ impl Session {
             url: origin.clone(),
             network: network.clone(),
             founded: status.time,
-            other_chain,
             genesis: Some(status.genesis),
             signed_in: false,
         });

@@ -359,8 +359,9 @@ impl Chrome {
                                 .truncate()
                                 .child(network.name.clone()),
                         )
-                        .when(network.other_chain, |column| {
-                            column.child(sans(400, 12.).text_color(ink.muted).child("Other chain"))
+                        .when_some(network.chain_told_apart(), |column, chain| {
+                            column
+                                .child(sans(400, 12.).text_color(ink.muted).truncate().child(chain))
                         }),
                 )
                 .child(

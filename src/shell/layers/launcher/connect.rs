@@ -97,8 +97,8 @@ impl LauncherLayer {
                         .flex_col()
                         .gap(px(2.))
                         .child(sans(500, 15.).truncate().child(name))
-                        .when(network.other_chain, |cell| {
-                            cell.child(sans(400, 12.).text_color(ink.muted).child("Other chain"))
+                        .when_some(network.chain_told_apart(), |cell, chain| {
+                            cell.child(sans(400, 12.).text_color(ink.muted).truncate().child(chain))
                         }),
                 )
                 .child(

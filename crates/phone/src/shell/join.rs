@@ -535,11 +535,7 @@ impl Join {
         } else {
             node.network.clone()
         };
-        let caption = if node.other_chain {
-            format!("Other chain · {}", node.url)
-        } else {
-            node.url.clone()
-        };
+        let caption = node.url.clone();
         let tail = if node.url == current {
             look::text(look::CAPTION, FontWeight::NORMAL, palette.muted())
                 .child("Current")

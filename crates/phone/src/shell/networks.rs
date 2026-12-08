@@ -269,9 +269,9 @@ fn network_row(
         true => node.host().to_owned(),
         false => network.name.clone(),
     };
-    let caption = match network.other_chain {
-        true => format!("Other chain · {}", node.host()),
-        false => node.host().to_owned(),
+    let caption = match network.chain_told_apart() {
+        Some(chain) => format!("{chain} · {}", node.host()),
+        None => node.host().to_owned(),
     };
     let initial: String = name.chars().take(1).flat_map(char::to_uppercase).collect();
     let id = SharedString::from(format!("networks/{at}"));
