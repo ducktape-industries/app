@@ -3,7 +3,7 @@
 //! ducktape home (`local` holds one founded before); taken off the service manager when it ends.
 use std::path::{Path, PathBuf};
 
-use ducktape_host::contract::{Installed, LocalNode};
+use ducktape_host::contract::{Fetched, Installed, LocalNode};
 use sha2::Digest as _;
 
 const INSTALLED: i32 = 0;
@@ -52,12 +52,16 @@ impl LocalNode for Released {
         })
     }
 
-    fn fetch(&self, workspace: PathBuf) -> rt::Fut<'static, Result<PathBuf, String>> {
+    fn fetch(
+        &self,
+        workspace: PathBuf,
+        fetching: Fetched,
+    ) -> rt::Fut<'static, Result<PathBuf, String>> {
         let (platform, release) = (self.platform, self.release);
         Box::pin(async move {
             let (home, ducktape_home) = (home()?, ducktape_home::root()?);
             retired_halo(&home, &local_workspace(&ducktape_home)).await?;
-            current(release, platform, &home, &workspace).await
+            current(release, platform, &home, &workspace, &fetching).await
         })
     }
 
@@ -75,6 +79,7 @@ async fn current(
     platform: &str,
     home: &Path,
     workspace: &Path,
+    fetching: &Fetched,
 ) -> Result<PathBuf, String> {
     let path = installed_at(home);
     let client = reqwest::Client::new();
@@ -82,7 +87,7 @@ async fn current(
     let (url, sha256) = published(&named, release, NODES, platform)?;
     let workspace = workspace.display().to_string();
     let stop = ["--workspace", workspace.as_str(), "service", "stop"];
-    placed(&client, &url, &sha256, &path, &stop, home).await?;
+    placed(&client, (&url, &sha256), &path, &stop, home, fetching).await?;
     Ok(path)
 }
 
@@ -104,11 +109,11 @@ async fn retired_halo(home: &Path, workspace: &Path) -> Result<(), String> {
 
 async fn placed(
     client: &reqwest::Client,
-    url: &str,
-    sha256: &str,
+    (url, sha256): (&str, &str),
     path: &Path,
     stop: &[&str],
     home: &Path,
+    fetching: &Fetched,
 ) -> Result<(), String> {
     let named = path.display().to_string();
     let reading = path.to_path_buf();
@@ -119,7 +124,7 @@ async fn placed(
     if held_is_the_release {
         return Ok(());
     }
-    let binary = fetched(client, url).await?;
+    let binary = downloaded(client, url, fetching).await?;
     let fetched_sha256 = hex_of(&sha2::Sha256::digest(&binary));
     let checked = fetched_sha256 == sha256;
     if !checked {
@@ -217,6 +222,36 @@ async fn fetched(client: &reqwest::Client, url: &str) -> Result<Vec<u8>, String>
         .await
         .map_err(|error| format!("{url}: {error}"))?;
     Ok(body.to_vec())
+}
+
+async fn downloaded(
+    client: &reqwest::Client,
+    url: &str,
+    fetching: &Fetched,
+) -> Result<Vec<u8>, String> {
+    let unread = |error: reqwest::Error| format!("{url}: {error}");
+    let mut answer = client
+        .get(url)
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(unread)?;
+    let length = answer.content_length().filter(|length| *length > 0);
+    let mut body = Vec::new();
+    let mut told = None;
+    while let Some(chunk) = answer.chunk().await.map_err(unread)? {
+        body.extend_from_slice(&chunk);
+        let Some(length) = length else {
+            continue;
+        };
+        let percent = (body.len() as u64).saturating_mul(100) / length;
+        let percent = percent.min(100) as u8;
+        if told != Some(percent) {
+            told = Some(percent);
+            fetching(percent);
+        }
+    }
+    Ok(body)
 }
 
 fn published(
@@ -333,11 +368,13 @@ fn written(binary: &[u8], part: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use abi::founding::{Input, InputKind, Reply};
     use commonware_cryptography::{Signer as _, ed25519};
-    use ducktape_founding as founding;
-    use ducktape_founding::sign_in::{Keyed, Wire};
+    use ducktape_founding::sign_in::{self, Keyed, Wire};
+    use ducktape_founding::{self as founding, Consent, Heard, Next, Said};
     use ducktape_host::backend::{self, founding::Seat};
-    use noded_client::wire::Found;
+    use noded_client::wire::Watching;
+    use view_wire::methods::ModelTo;
 
     const NETWORK: &str = "rehearsal";
 
@@ -531,8 +568,9 @@ mod tests {
     ) -> Result<(), String> {
         let release = option_env!("DUCKTAPE_NODE_RELEASE")
             .ok_or("integration.toml builds this test with DUCKTAPE_CHANNEL")?;
-        let binary = current(release, platform, &home, &workspace).await?;
-        let kept = current(release, platform, &home, &workspace).await?;
+        let unwatched: Fetched = std::sync::Arc::new(|_| {});
+        let binary = current(release, platform, &home, &workspace, &unwatched).await?;
+        let kept = current(release, platform, &home, &workspace, &unwatched).await?;
         assert_eq!(kept, binary);
         let installed = installed(&binary, &workspace, &home).await?;
         let served = served_at(&workspace)?;
@@ -548,35 +586,78 @@ mod tests {
         founded(&installed.address, &code).await
     }
 
+    fn rehearsed_reply(input: &Input) -> Result<Reply, String> {
+        match &input.kind {
+            InputKind::Text { .. } if input.title == "Your name" => {
+                Ok(Reply::Text("Rehearsal".to_owned()))
+            }
+            InputKind::Text { .. } => Ok(Reply::Text(NETWORK.to_owned())),
+            InputKind::Choose { choices, .. } => {
+                let chosen = choices.iter().filter(|choice| choice.chosen);
+                let chosen: Vec<String> = chosen.map(|choice| choice.id.clone()).collect();
+                let first = choices.iter().take(1).map(|choice| choice.id.clone());
+                match chosen.is_empty() {
+                    true => Ok(Reply::Chosen(first.collect())),
+                    false => Ok(Reply::Chosen(chosen)),
+                }
+            }
+            InputKind::ModelAccount { node } => {
+                let keyed = Keyed {
+                    wire: Wire::Anthropic,
+                    base: "https://api.anthropic.com".to_owned(),
+                    key: String::new(),
+                };
+                let to = ModelTo {
+                    provider: "anthropic".to_owned(),
+                    name: NETWORK.to_owned(),
+                    node: node.clone(),
+                };
+                let made = sign_in::key(keyed, to).map_err(founding::said)?;
+                let account =
+                    founding::founding_account("anthropic".to_owned(), NETWORK.to_owned(), made);
+                Ok(Reply::ModelAccount(account))
+            }
+        }
+    }
+
     async fn founded(address: &str, code: &str) -> Result<(), String> {
         let code = founding::code(code)?;
         let endpoint = noded_client::endpoint::endpoint_origin(address)
             .ok_or("the node answers at no origin")?;
         let setup = backend::rpc_client(&endpoint);
-        let facts = founding::facts(&setup, &code).await?;
-        let catalog = founding::catalog(&setup, &code).await?;
-        let onboarding = founding::onboarding(&setup, &code).await?;
-        let picked = catalog
-            .into_iter()
-            .filter(|offered| offered.founded || offered.id == "compute")
-            .map(|offered| offered.id)
-            .collect();
         let founder = ed25519::PrivateKey::from_seed(41);
-        let since_epoch = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_err(|error| error.to_string())?;
-        let found = Found {
-            network: NETWORK.to_owned(),
-            time: since_epoch.as_millis() as u64,
-            founder: founder.public_key().as_ref().to_vec(),
-            halo: facts
-                .halo
-                .first()
-                .cloned()
-                .ok_or("the node names no halo address")?,
-            picked,
+        let key = founder.public_key().as_ref().to_vec();
+        let mut consent = None;
+        let mut watching = Watching {
+            founding: 0,
+            seen: 0,
         };
-        let founded = founding::found(&setup, &code, found).await?;
+        loop {
+            let Heard::State(state) = founding::watch(&setup, &code, watching).await? else {
+                return Err("the node ended its founding before it said it was done".to_owned());
+            };
+            watching = Watching {
+                founding: state.founding,
+                seen: state.seen,
+            };
+            let said = match founding::next(&state.waiting, consent.as_ref()) {
+                Next::Wait => continue,
+                Next::Ask(input) => Said::Reply(rehearsed_reply(input)?),
+                Next::Key { network, founded } => {
+                    consent = Some(Consent {
+                        network: network.to_owned(),
+                        founded,
+                        key: key.clone(),
+                    });
+                    Said::Keyed(key.clone())
+                }
+                Next::Sign(shown) => founding::signed(&founder, shown).await?,
+                Next::Refuse(why) => return Err(why),
+                Next::Done => break,
+                Next::Failed(why) => return Err(why.to_owned()),
+            };
+            founding::tell(&setup, &code, said).await?;
+        }
         backend::seat_key(NETWORK, std::sync::Arc::new(founder)).await;
         let client = backend::rpc_client(&endpoint);
         client
@@ -584,40 +665,12 @@ mod tests {
             .await
             .map_err(|error| error.to_string())?;
         let seat = Seat::new(client, NETWORK.to_owned())?;
-        let node = seat.node();
-        let (account, named) = founding::account(&node, "Rehearsal").await?;
-        if named != "Rehearsal" {
-            return Err(format!("the founder's account is named {named}"));
-        }
-        founding::vote(&node, account, &founded.node).await?;
-        founding::hold_codes(&node).await?;
-        founding::place(&node, &founded.halo, "model", None).await?;
-        let keyed = Keyed {
-            wire: Wire::Anthropic,
-            base: "https://api.anthropic.com".to_owned(),
-            key: String::new(),
-        };
-        let to = ("anthropic".to_owned(), NETWORK.to_owned());
-        founding::keyed(&node, account, keyed, to).await?;
-        let (accounts, _) = founding::model_accounts(&node, None).await?;
+        let (accounts, _) = founding::model_accounts(&seat.node(), None).await?;
         let added = (accounts.iter())
             .any(|account| account.provider == "anthropic" && account.name == NETWORK);
-        if !added {
-            return Err("model lists no account the founder added".to_owned());
+        match added {
+            true => Ok(()),
+            false => Err("model lists no account the founding added".to_owned()),
         }
-        let at = founding::Where {
-            network: NETWORK,
-            node: &founded.halo,
-            reached: "",
-            read: &founded.read,
-        };
-        let team = founding::team_accounts(&node, account, &onboarding).await?;
-        let wanted = founding::team_files(&onboarding, &team, ("anthropic", NETWORK), &at);
-        founding::configure_team(&node, account, &team, &wanted).await?;
-        founding::open_rooms(&node, &onboarding.rooms).await?;
-        let greeter = team.first().ok_or("the team has no members")?;
-        founding::greet(&node, account, greeter, &onboarding.room)
-            .await
-            .map(drop)
     }
 }

@@ -1,0 +1,317 @@
+use super::{
+    Attached, FOUNDED_ALREADY, Founder, Founding, Heard as Drawn, Link, Progress, Screen,
+    SessionState, Stage, install_steps, reach, step_of, unreached,
+};
+use abi::founding::{Choice, Input, InputKind};
+use ducktape_founding::{Consent, Heard};
+use gpui_kit::{AppContext as _, Entity, TestAppContext};
+use noded_client::wire::{Setup, Waiting};
+
+#[test]
+fn opening_says_when_the_node_cannot_be_reached() {
+    let answering = SessionState {
+        connected: true,
+        ..SessionState::default()
+    };
+    assert_eq!(unreached(&answering), None);
+    let reaching = SessionState {
+        connecting: true,
+        ..SessionState::default()
+    };
+    assert_eq!(unreached(&reaching), None);
+    let refused = SessionState {
+        error: "127.0.0.1:8545 refused the connection".into(),
+        ..SessionState::default()
+    };
+    assert_eq!(
+        unreached(&refused).as_deref(),
+        Some("127.0.0.1:8545 refused the connection")
+    );
+    let gone = SessionState {
+        connected: true,
+        link: Link::Disconnected("it stopped answering".into()),
+        ..SessionState::default()
+    };
+    assert_eq!(
+        unreached(&gone).as_deref(),
+        Some("Your node can't be reached: it stopped answering.")
+    );
+}
+
+#[test]
+fn installing_runs_each_step_in_turn() {
+    use Progress::{Done, Running, Waiting};
+    let progress = |reached: usize| -> Vec<Progress> {
+        let steps = install_steps(reached);
+        steps.into_iter().map(|step| step.progress).collect()
+    };
+    assert_eq!(progress(0), [Running, Waiting, Waiting]);
+    assert_eq!(progress(1), [Done, Running, Waiting]);
+    assert_eq!(progress(3), [Done, Done, Done]);
+    let mut steps = install_steps(0);
+    reach(&mut steps, 2);
+    assert_eq!(steps[2].progress, Running);
+}
+
+#[test]
+fn each_step_the_node_shows_is_drawn_as_it_stands() {
+    let shown = abi::founding::Step {
+        title: "Program code".to_owned(),
+        caption: "Held".to_owned(),
+        progress: abi::founding::Progress::Failed,
+    };
+    let drawn = step_of(&shown);
+    assert_eq!(drawn.title, "Program code");
+    assert_eq!(drawn.progress, Progress::Failed);
+}
+
+struct Attaching {
+    founding: Entity<Founding>,
+    account: Entity<super::Account>,
+    screen: Entity<super::Slice<Screen>>,
+    network: String,
+    node: String,
+    key: String,
+}
+
+impl Attaching {
+    fn new(cx: &mut TestAppContext) -> Self {
+        let session = cx.update(super::super::tests::session);
+        let (_, account, screen) = session.read_with(cx, |session, _| session.parts());
+        let founding =
+            cx.new(|cx| Founding::new(screen.clone(), session.clone(), account.clone(), cx));
+        let (node, key, network) = account.read_with(cx, |account, _| {
+            let key = account.get().signer_key().to_owned();
+            let node = account.client().endpoint().to_owned();
+            (node, key, account.network().to_owned())
+        });
+        let attached = Attached {
+            endpoint: node.clone(),
+            network: None,
+            heard: None,
+            chosen: Vec::new(),
+            stopped: None,
+            refused: None,
+        };
+        founding.update(cx, |founding, cx| {
+            founding.stage(Stage::Attached(attached), cx);
+            founding.show(Screen::Founding, cx);
+        });
+        Self {
+            founding,
+            account,
+            screen,
+            network,
+            node,
+            key,
+        }
+    }
+
+    fn hear(&self, seen: u64, waiting: Waiting, cx: &mut TestAppContext) {
+        let setup = Setup {
+            founding: 9,
+            seen,
+            progress: Vec::new(),
+            waiting,
+        };
+        self.founding.update(cx, |founding, cx| {
+            founding.heard(Heard::State(setup), cx);
+        });
+    }
+
+    fn consent(&self, cx: &mut TestAppContext) {
+        let network = self.network.clone();
+        self.founding.update(cx, |founding, _| {
+            let signer = crate::contract::testing::FakeKey([5; 32]);
+            let consent = Consent {
+                network,
+                founded: 7,
+                key: vec![5; 32],
+            };
+            founding.founder = Some(Founder {
+                consent,
+                signer: std::sync::Arc::new(signer),
+            });
+        });
+    }
+
+    fn stage(&self, cx: &mut TestAppContext) -> Stage {
+        self.founding
+            .read_with(cx, |founding, _| founding.get().stage.clone())
+    }
+
+    fn drawn(&self, cx: &mut TestAppContext) -> Option<Drawn> {
+        match self.stage(cx) {
+            Stage::Attached(attached) => attached.heard,
+            _ => None,
+        }
+    }
+
+    fn attached(&self, cx: &mut TestAppContext) -> Attached {
+        match self.stage(cx) {
+            Stage::Attached(attached) => attached,
+            other => panic!("not attached: {other:?}"),
+        }
+    }
+}
+
+fn text(title: &str) -> Waiting {
+    Waiting::Input(Input {
+        title: title.to_owned(),
+        caption: String::new(),
+        kind: InputKind::Text {
+            default: String::new(),
+        },
+    })
+}
+
+fn choose(many: bool) -> Waiting {
+    let choice = |id: &str, chosen| Choice {
+        id: id.to_owned(),
+        title: id.to_owned(),
+        caption: String::new(),
+        chosen,
+    };
+    Waiting::Input(Input {
+        title: "Programs".to_owned(),
+        caption: String::new(),
+        kind: InputKind::Choose {
+            choices: vec![
+                choice("chat", true),
+                choice("forge", true),
+                choice("arcade", false),
+            ],
+            many,
+        },
+    })
+}
+
+#[gpui_kit::test]
+fn each_state_the_node_shows_is_drawn_once_and_an_older_one_is_passed_over(
+    cx: &mut TestAppContext,
+) {
+    let at = Attaching::new(cx);
+    at.hear(3, text("Name your network"), cx);
+    assert_eq!(at.drawn(cx).map(|drawn| drawn.seen), Some(3));
+    at.hear(2, Waiting::Working, cx);
+    let drawn = at.drawn(cx).expect("a state");
+    assert_eq!((drawn.seen, drawn.waiting), (3, text("Name your network")));
+    let shown = at.screen.read_with(cx, |screen, _| *screen.get());
+    assert_eq!(shown, Screen::Founding);
+}
+
+#[gpui_kit::test]
+fn a_choice_starts_from_what_the_node_chose_and_many_toggle_while_one_replaces(
+    cx: &mut TestAppContext,
+) {
+    let at = Attaching::new(cx);
+    at.hear(1, choose(true), cx);
+    assert_eq!(at.attached(cx).chosen, ["chat", "forge"]);
+    let toggle = |id: &str, cx: &mut TestAppContext| {
+        let id = id.to_owned();
+        at.founding
+            .update(cx, |founding, cx| founding.toggle(id, cx));
+    };
+    toggle("forge", cx);
+    toggle("arcade", cx);
+    assert_eq!(at.attached(cx).chosen, ["chat", "arcade"]);
+    at.hear(2, choose(false), cx);
+    toggle("arcade", cx);
+    assert_eq!(at.attached(cx).chosen, ["arcade"]);
+}
+
+#[gpui_kit::test]
+fn a_frame_to_sign_before_the_founder_pressed_found_stops_the_founding_on_screen(
+    cx: &mut TestAppContext,
+) {
+    let at = Attaching::new(cx);
+    at.hear(4, Waiting::Sign { body: vec![1, 2] }, cx);
+    let refused = at.attached(cx).refused.expect("a refusal");
+    assert!(refused.contains("before you pressed Found"), "{refused}");
+    assert_eq!(at.attached(cx).stopped, None);
+    at.hear(5, Waiting::Working, cx);
+    assert_eq!(at.attached(cx).refused, None);
+}
+
+#[gpui_kit::test]
+fn back_leaves_a_founding_only_before_the_founder_pressed_found(cx: &mut TestAppContext) {
+    let at = Attaching::new(cx);
+    at.hear(1, text("Name your network"), cx);
+    at.founding.update(cx, |founding, cx| {
+        let mut attached = match founding.get().stage.clone() {
+            Stage::Attached(attached) => attached,
+            other => panic!("not attached: {other:?}"),
+        };
+        attached.network = Some("pond".to_owned());
+        founding.stage(Stage::Attached(attached), cx);
+        founding.back(cx);
+    });
+    assert!(matches!(at.stage(cx), Stage::Attached(_)));
+    at.founding.update(cx, |founding, cx| {
+        let mut attached = match founding.get().stage.clone() {
+            Stage::Attached(attached) => attached,
+            other => panic!("not attached: {other:?}"),
+        };
+        attached.network = None;
+        founding.stage(Stage::Attached(attached), cx);
+        founding.back(cx);
+    });
+    let left = at.stage(cx);
+    assert!(matches!(left, Stage::Where | Stage::Closed), "{left:?}");
+}
+
+#[gpui_kit::test]
+fn a_founding_the_node_ended_without_the_founders_press_says_the_node_is_founded(
+    cx: &mut TestAppContext,
+) {
+    let at = Attaching::new(cx);
+    at.founding.update(cx, |founding, cx| {
+        founding.heard(Heard::Over, cx);
+    });
+    let error = at
+        .founding
+        .read_with(cx, |founding, _| founding.get().error.clone());
+    assert_eq!(error, FOUNDED_ALREADY);
+}
+
+#[gpui_kit::test]
+fn a_done_founding_opens_its_network_and_the_founders_account_leads_to_the_desk(
+    cx: &mut TestAppContext,
+) {
+    let at = Attaching::new(cx);
+    at.consent(cx);
+    at.hear(8, Waiting::Done, cx);
+    let opening = match at.stage(cx) {
+        Stage::Opening(opening) => opening,
+        other => panic!("not opening: {other:?}"),
+    };
+    assert_eq!(opening.network, at.network);
+    assert_eq!(opening.endpoint, at.node);
+    let (node, key) = (at.node.clone(), at.key.clone());
+    at.account.update(cx, |account, cx| {
+        account.resolved(&node, &key, Some((4, "eddy".to_owned())), cx)
+    });
+    assert_eq!(at.stage(cx), Stage::Closed);
+    let shown = at.screen.read_with(cx, |screen, _| *screen.get());
+    assert!(matches!(shown, Screen::Layout | Screen::Desk), "{shown:?}");
+}
+
+#[gpui_kit::test]
+fn a_model_account_the_founding_asks_for_is_sealed_to_the_node_it_names(cx: &mut TestAppContext) {
+    let at = Attaching::new(cx);
+    let asked = Waiting::Input(Input {
+        title: "Model account".to_owned(),
+        caption: String::new(),
+        kind: InputKind::ModelAccount { node: vec![3; 32] },
+    });
+    at.hear(5, asked, cx);
+    let sealing = at
+        .founding
+        .read_with(cx, |founding, _| founding.sealing_for());
+    assert_eq!(sealing, Some((vec![3; 32], at.node.clone())));
+    at.hear(6, Waiting::Working, cx);
+    let sealing = at
+        .founding
+        .read_with(cx, |founding, _| founding.sealing_for());
+    assert_eq!(sealing, None);
+}

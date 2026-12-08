@@ -63,11 +63,6 @@ pub fn step(screen: Screen) -> Option<Step> {
         Screen::Phrase { .. } | Screen::Recover => Some(Step::Node),
         Screen::Connect
         | Screen::Unlock { .. }
-        | Screen::Where
-        | Screen::Installing
-        | Screen::Setup
-        | Screen::Found
-        | Screen::Start
         | Screen::Founding
         | Screen::Models
         | Screen::Layout => Some(Step::Node),

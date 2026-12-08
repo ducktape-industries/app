@@ -1,5 +1,5 @@
-//! The app's side of founding: the founder's key this device keeps, and the seat each founding
-//! step acts through, its programs read by the interfaces their code publishes.
+//! The app's side of founding: the founder's key this device keeps, and the seat model accounts
+//! are read and added through, its programs read by the interfaces their code publishes.
 
 use std::sync::Arc;
 
@@ -23,7 +23,7 @@ pub async fn founder_key(network: &str, founded: u64) -> Result<Arc<dyn Signer>,
     }
 }
 
-/// The network a founding step acts on, through the key seated for it.
+/// A network the app acts on, through the key seated for it.
 pub struct Seat {
     client: RpcClient,
     network: String,
@@ -125,24 +125,5 @@ impl Host for Seat {
             let payload = self.encode(program, op).await?;
             ducktape_founding::submit(&self.node(), program, payload).await
         })
-    }
-
-    fn hold<'a>(&'a self, codes: Vec<blob::contract::Entry>) -> rt::Fut<'a, Result<(), String>> {
-        Box::pin(crate::runtime::hold_codes(
-            self.client.clone(),
-            self.network.clone(),
-            codes,
-        ))
-    }
-
-    fn put<'a>(
-        &'a self,
-        blobs: Vec<(String, Vec<u8>)>,
-    ) -> rt::Fut<'a, Result<Vec<[u8; 32]>, String>> {
-        Box::pin(crate::runtime::put_bytes(
-            self.client.clone(),
-            self.network.clone(),
-            blobs,
-        ))
     }
 }

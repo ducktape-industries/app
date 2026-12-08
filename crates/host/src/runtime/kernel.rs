@@ -93,7 +93,7 @@ mod voice_items;
 mod voice_room;
 #[cfg(feature = "call")]
 mod voice_seal;
-pub use node::{Answered, artifact, hold_codes, put_bytes};
+pub use node::{Answered, artifact};
 pub(super) use node::{Reads, spawn_reads};
 #[cfg(feature = "ui")]
 pub(crate) use node::{Writes, writes};

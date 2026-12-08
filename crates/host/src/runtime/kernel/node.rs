@@ -19,7 +19,7 @@ mod model_seal;
 mod processing;
 mod storage;
 mod traffic;
-pub(super) use catalog::{catalog, catalog_put, hold_codes as held_codes};
+pub(super) use catalog::{catalog, catalog_put};
 pub(super) use lane::{lane_call, own_lane};
 pub(super) use link::{link_read, link_write};
 pub(super) use model_seal::model_seal;
@@ -1874,48 +1874,6 @@ async fn bundle_held(
             "the node stopped telling the blobs program's changes before bundle {bundle} was held"
         ),
     ))
-}
-
-pub async fn hold_codes(
-    client: RpcClient,
-    network: String,
-    codes: Vec<blob::contract::Entry>,
-) -> Result<(), String> {
-    let node = Node {
-        client,
-        network,
-        on: super::super::roster::On::none(),
-    };
-    held_codes(&node, codes)
-        .await
-        .map_err(|refusal| refusal.message)
-}
-
-pub async fn put_bytes(
-    client: RpcClient,
-    network: String,
-    blobs: Vec<(String, Vec<u8>)>,
-) -> Result<Vec<[u8; 32]>, String> {
-    let node = Node {
-        client,
-        network,
-        on: super::super::roster::On::none(),
-    };
-    let blobs = (blobs.into_iter())
-        .map(|(kind, bytes)| Blob {
-            kind,
-            body: Body::Bytes(bytes),
-        })
-        .collect();
-    let held = put(node, blobs, |_| {})
-        .await
-        .map_err(|refusal| refusal.message)?;
-    match methods::decode(&held)? {
-        methods::Putting::Held(ids) => Ok(ids),
-        methods::Putting::Sent(bytes) => Err(format!(
-            "the upload answered {bytes} bytes sent where it holds the blobs"
-        )),
-    }
 }
 
 async fn lapsed(

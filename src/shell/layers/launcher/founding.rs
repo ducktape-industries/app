@@ -1,24 +1,21 @@
-//! The founding screens: a new node set up by the code it printed, the network founded, its models
-//! connected while the node sets up (or, from the desk, the models screen alone), and the team
-//! that Start makes.
+//! The founding screens, drawn from the founding's stage: where the node runs, its install, the
+//! founding the node shows with what it waits on, the network opening, and from the desk the models
+//! screen alone.
 
 use super::super::super::entities::{
-    Adding, Founding, FoundingState, ModelsNext, NodeAt, Progress, Provider, Way,
+    Adding, Founding, FoundingState, NodeAt, Progress, Provider, Way,
 };
 use super::super::super::ink::{self, *};
 use super::super::super::theme;
 use super::super::fields::{NativeInput, TextField};
-use super::{Footer, LauncherLayer, LauncherScreen, buttons, progress, row, running, step_rows};
+use super::{Back, Footer, LauncherLayer, LauncherScreen, progress, running, step_rows};
 use crate::a11y::Control as _;
-use ducktape_host::session::{PROVIDERS, model_name, newest, provider_named, providers_matching};
+use ducktape_host::session::{
+    Attached, Founded, Input, InputKind, PROVIDERS, Stage, Step, Waiting, model_name, newest,
+    provider_named, providers_matching,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-
-const CHAT: &str = "chat";
-
-fn room_link(chain: &str, room: &str) -> Option<String> {
-    ducklink::mint(chain, CHAT, &[room])
-}
 
 struct Typed {
     key: &'static str,
@@ -109,274 +106,6 @@ impl LauncherLayer {
     fn founding_error(&self, cx: &App, ink: &Ink) -> Option<AnyElement> {
         let error = &self.founding.read(cx).get().error;
         (!error.is_empty()).then(|| alert("founding-error", error.clone(), ink))
-    }
-
-    pub(super) fn setup(&self, window: &mut Window, cx: &App) -> AnyElement {
-        let ink = Ink::of(
-            ducktape_host::theme::chosen(cx),
-            self.prefs.read(cx).get().dark(),
-        );
-        let busy = self.founding.read(cx).get().busy;
-        let fields = &self.fields;
-        let reaching = fields
-            .setup_endpoint
-            .state
-            .read(cx)
-            .value()
-            .trim()
-            .to_owned();
-        let asking = Vec::from_iter(busy.then(|| {
-            row(
-                format!("Asking the node at {reaching}"),
-                "It checks the setup code and says what it is",
-                Progress::Running,
-            )
-        }));
-        let address = Typed {
-            key: "setup-endpoint",
-            label: "Node address",
-            mono: true,
-            caption: None,
-        };
-        let code = Typed {
-            key: "setup-code",
-            label: "Setup code",
-            mono: true,
-            caption: Some("Only someone holding this code can found the network."),
-        };
-        let ask = self.with_typed(
-            [&fields.setup_endpoint, &fields.setup_code],
-            |founding, [endpoint, code], cx| founding.ask(endpoint, code, cx),
-        );
-        let go = ink::button(
-            "setup-continue",
-            match busy {
-                true => "Checking…",
-                false => "Continue",
-            },
-            Kind::Primary,
-            ask,
-            Press::busy(busy),
-            &ink,
-        );
-        let body = [
-            Some(self.typed_field(&fields.setup_endpoint, address, window, cx, &ink)),
-            Some(self.typed_field(&fields.setup_code, code, window, cx, &ink)),
-            self.founding_error(cx, &ink),
-        ]
-        .into_iter()
-        .flatten()
-        .chain(step_rows(&asking, &ink));
-        self.frame(
-            LauncherScreen {
-                id: "setup",
-                caption: "A node of your own.".into(),
-                now: running(&asking),
-                footer: Footer {
-                    back: Some(("setup-back", "Back", Box::new(self.on_founding(Founding::back)))),
-                    actions: vec![go],
-                    ..Footer::default()
-                },
-                label: "Node".into(),
-                headline: "Set up a new node".into(),
-                lead: Some("Run ducktape run on the computer that will host your network. It prints a setup code and the address it answers at.".into()),
-                body: body.collect(),
-            },
-            window,
-            cx,
-        )
-    }
-
-    pub(super) fn found(&self, window: &mut Window, cx: &App) -> AnyElement {
-        let ink = Ink::of(
-            ducktape_host::theme::chosen(cx),
-            self.prefs.read(cx).get().dark(),
-        );
-        let state = self.founding.read(cx).get();
-        let fields = &self.fields;
-        let node = noded_client::hex::hex_encode(&state.node);
-        let fingerprint = match (node.get(..8), node.get(node.len().saturating_sub(4)..)) {
-            (Some(head), Some(tail)) => format!("ed25519:{head}…{tail}"),
-            _ => format!("ed25519:{node}"),
-        };
-        let facts = div()
-            .flex()
-            .items_baseline()
-            .justify_between()
-            .gap(px(16.))
-            .py(px(12.))
-            .border_b_1()
-            .border_color(ink.line)
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .child(sans(400, 12.).text_color(ink.muted).child("This node"))
-                    .child(mono(400, 13.).child(fingerprint)),
-            )
-            .child(sans(500, 13.).text_color(ink.ink).child("Code matched"));
-        let typed_name = fields.network_name.state.read(cx).value().trim().to_owned();
-        let name_refused = match typed_name.is_empty() {
-            true => None,
-            false => ducklink::network_label(&typed_name)
-                .err()
-                .map(|refused| refused.sentence),
-        };
-        let named = Typed {
-            key: "found-network",
-            label: "Network name",
-            mono: false,
-            caption: Some("Every member and every signed message carries it."),
-        };
-        let picks = state
-            .halo
-            .iter()
-            .enumerate()
-            .map(|(nth, halo)| (Some(nth), halo.clone()))
-            .chain(std::iter::once((None, "Other…".to_owned())))
-            .map(|(picked, text)| {
-                let kind = match picked == state.halo_picked {
-                    true => Kind::Primary,
-                    false => Kind::Secondary,
-                };
-                let id = SharedString::from(format!("halo/{text}"));
-                let pick = self.on_founding(move |founding, cx| founding.pick_halo(picked, cx));
-                ink::button(id, text, kind, pick, false, &ink)
-            });
-        let halo = field(
-            "found-halo-label",
-            "Where members reach this node",
-            buttons(picks).into_any_element(),
-            Some(
-                note(
-                    "found-halo-caption",
-                    "The address this node saw for itself. Pick Other for a public name or a forwarded port.",
-                    ink.muted,
-                )
-                .into_any_element(),
-            ),
-            &ink,
-        );
-        let other = state.halo_picked.is_none().then(|| {
-            let other = Typed {
-                key: "found-halo-other",
-                label: "Halo address",
-                mono: true,
-                caption: None,
-            };
-            self.typed_field(&fields.halo_other, other, window, cx, &ink)
-        });
-        let found = self.with_typed(
-            [&fields.network_name, &fields.halo_other],
-            |founding, [network, other], cx| founding.name(network, other, cx),
-        );
-        let go = ink::button(
-            "found-next",
-            "Next",
-            Kind::Primary,
-            found,
-            Press::busy(state.busy),
-            &ink,
-        );
-        let body = [
-            Some(facts.into_any_element()),
-            Some(self.refusable_field(&fields.network_name, named, name_refused, window, cx, &ink)),
-            Some(halo.into_any_element()),
-            other,
-            Some(
-                lead(
-                    "found-founder",
-                    "Your key on this device founds the network and manages its models.",
-                    &ink,
-                )
-                .into_any_element(),
-            ),
-            self.founding_error(cx, &ink),
-            (!state.found.is_empty()).then(|| progress("Founding", &state.found, &ink)),
-        ]
-        .into_iter()
-        .flatten()
-        .chain(step_rows(&state.found, &ink));
-        self.frame(
-            LauncherScreen {
-                id: "found",
-                caption: "A node of your own.".into(),
-                now: running(&state.found),
-                footer: Footer {
-                    back: Some((
-                        "found-back",
-                        "Back",
-                        Box::new(self.on_founding(Founding::back)),
-                    )),
-                    nudge: (!state.found.is_empty())
-                        .then(|| "Each step ticks as the node answers.".into()),
-                    actions: vec![go],
-                    ..Footer::default()
-                },
-                label: "Network".into(),
-                headline: "Found your network".into(),
-                lead: None,
-                body: body.collect(),
-            },
-            window,
-            cx,
-        )
-    }
-
-    pub(super) fn founding_steps(&self, window: &mut Window, cx: &App) -> AnyElement {
-        let ink = Ink::of(
-            ducktape_host::theme::chosen(cx),
-            self.prefs.read(cx).get().dark(),
-        );
-        let founding = self.founding.read(cx);
-        let state = founding.get();
-        let rows = step_rows(&state.steps, &ink);
-        let failed = state
-            .steps
-            .iter()
-            .any(|step| step.progress == Progress::Failed);
-        let retry = failed.then(|| {
-            ink::button(
-                "founding-retry",
-                "Try again",
-                Kind::Secondary,
-                self.on_founding(Founding::retry),
-                false,
-                &ink,
-            )
-        });
-        let connect = ink::button(
-            "founding-next",
-            "Next",
-            Kind::Primary,
-            self.on_founding(Founding::finish_setting_up),
-            !founding.set_up_done(),
-            &ink,
-        );
-        let body = std::iter::once(progress(&state.network, &state.steps, &ink))
-            .chain(rows)
-            .chain(self.founding_error(cx, &ink))
-            .collect();
-        let waiting = !founding.set_up_done();
-        self.frame(
-            LauncherScreen {
-                id: "founding",
-                caption: "A node of your own.".into(),
-                now: running(&state.steps),
-                footer: Footer {
-                    nudge: waiting.then(|| "Each step ticks as the node answers.".into()),
-                    actions: retry.into_iter().chain(std::iter::once(connect)).collect(),
-                    ..Footer::default()
-                },
-                label: "Setting up".into(),
-                headline: format!("Setting up {}", state.network),
-                lead: None,
-                body,
-            },
-            window,
-            cx,
-        )
     }
 
     fn account_rows(&self, state: &FoundingState, provider: &str, ink: &Ink) -> Vec<AnyElement> {
@@ -666,13 +395,7 @@ impl LauncherLayer {
         shown
     }
 
-    fn providers(
-        &self,
-        state: &FoundingState,
-        pick: bool,
-        cx: &Context<Self>,
-        ink: &Ink,
-    ) -> Vec<AnyElement> {
+    fn providers(&self, state: &FoundingState, cx: &Context<Self>, ink: &Ink) -> Vec<AnyElement> {
         let mut providers: Vec<&str> = Vec::new();
         let named = state
             .accounts
@@ -706,18 +429,7 @@ impl LauncherLayer {
                 let model = &state.models[nth];
                 let id = SharedString::from(format!("model/{}/{}", model.provider, model.id));
                 let name = model_name(&state.models, nth).to_owned();
-                let kind = match state.model == Some(nth) {
-                    true => Kind::Primary,
-                    false => Kind::Secondary,
-                };
-                match pick {
-                    true => {
-                        let choose =
-                            self.on_founding(move |founding, cx| founding.pick_model(nth, cx));
-                        ink::button(id, name, kind, choose, false, ink)
-                    }
-                    false => mono(400, 13.).id(id).child(name).into_any_element(),
-                }
+                mono(400, 13.).id(id).child(name).into_any_element()
             };
             let models: Vec<AnyElement> = shown.map(|&nth| chip(nth)).collect();
             let this = this.clone();
@@ -758,11 +470,34 @@ impl LauncherLayer {
         providers.into_iter().map(group).collect()
     }
 
-    pub(super) fn place(&self, window: &mut Window, cx: &App) -> AnyElement {
-        let ink = Ink::of(
+    pub(super) fn founding_screen(&self, window: &mut Window, cx: &App) -> AnyElement {
+        let stage = self.founding.read(cx).get().stage.clone();
+        match stage {
+            Stage::Closed | Stage::Where => self.place(window, cx),
+            Stage::Installing(steps) => self.installing(&steps, window, cx),
+            Stage::Address => self.address(window, cx),
+            Stage::Attached(attached) => self.attached(&attached, window, cx),
+            Stage::Opening(opening) => self.opening(&opening, window, cx),
+        }
+    }
+
+    fn ink(&self, cx: &App) -> Ink {
+        Ink::of(
             ducktape_host::theme::chosen(cx),
             self.prefs.read(cx).get().dark(),
-        );
+        )
+    }
+
+    fn back(&self) -> Back {
+        (
+            "founding-back",
+            "Back",
+            Box::new(self.on_founding(Founding::back)),
+        )
+    }
+
+    fn place(&self, window: &mut Window, cx: &App) -> AnyElement {
+        let ink = self.ink(cx);
         let state = self.founding.read(cx).get();
         let card = |place: NodeAt, title: &'static str, words: &'static str| {
             let pick = self.on_founding(move |founding, cx| founding.pick_place(place, cx));
@@ -781,38 +516,33 @@ impl LauncherLayer {
             false,
             &ink,
         );
-        let here = state.place == NodeAt::Here;
+        let body = std::iter::once(cards.into_any_element())
+            .chain(self.founding_error(cx, &ink))
+            .collect();
         self.frame(
             LauncherScreen {
                 id: "place",
                 caption: "A node of your own.".into(),
                 now: None,
                 footer: Footer {
-                    back: Some(("place-back", "Back", Box::new(self.on_founding(Founding::back)))),
-                    nudge: here.then(|| "Next: download and start the node here.".into()),
+                    back: Some(self.back()),
                     actions: vec![go],
                     ..Footer::default()
                 },
                 label: "Node".into(),
                 headline: "Where will your network run?".into(),
                 lead: Some("On a node: a small program that keeps your network and keeps running when the app is closed.".into()),
-                body: vec![cards.into_any_element()],
+                body,
             },
             window,
             cx,
         )
     }
 
-    pub(super) fn installing(&self, window: &mut Window, cx: &App) -> AnyElement {
-        let ink = Ink::of(
-            ducktape_host::theme::chosen(cx),
-            self.prefs.read(cx).get().dark(),
-        );
-        let state = self.founding.read(cx).get();
-        let failed = state
-            .install
-            .iter()
-            .any(|step| step.progress == Progress::Failed);
+    fn installing(&self, steps: &[Step], window: &mut Window, cx: &App) -> AnyElement {
+        let ink = self.ink(cx);
+        let busy = self.founding.read(cx).get().busy;
+        let failed = steps.iter().any(|step| step.progress == Progress::Failed);
         let again = failed.then(|| {
             ink::button(
                 "installing-again",
@@ -823,36 +553,23 @@ impl LauncherLayer {
                 &ink,
             )
         });
-        let same_node = state.node_workspace.as_ref().map(|workspace| {
-            let reached = format!(
-                "A terminal reaches this node with ducktape --workspace {} service stop, or service uninstall.",
-                workspace.display()
-            );
-            note(SharedString::from("installing-same-node"), reached, ink.muted)
-        });
-        let body = std::iter::once(progress("Node", &state.install, &ink))
-            .chain(step_rows(&state.install, &ink))
+        let body = std::iter::once(progress("Node", steps, &ink))
+            .chain(step_rows(steps, &ink))
             .chain(self.founding_error(cx, &ink))
-            .chain(same_node.map(|note| note.into_any_element()))
             .collect();
         self.frame(
             LauncherScreen {
                 id: "installing",
                 caption: "A node of your own.".into(),
-                now: running(&state.install),
+                now: running(steps),
                 footer: Footer {
-                    back: Some((
-                        "installing-back",
-                        "Back",
-                        Box::new(self.on_founding(Founding::back)),
-                    )),
-                    nudge: (!failed).then(|| "Founding opens by itself.".into()),
+                    back: (!busy).then(|| self.back()),
                     actions: again.into_iter().collect(),
                     ..Footer::default()
                 },
                 label: "Node".into(),
                 headline: "Starting your node".into(),
-                lead: Some("On this computer, in the background. Founding opens by itself when it answers.".into()),
+                lead: Some("On this computer, in the background.".into()),
                 body,
             },
             window,
@@ -860,170 +577,349 @@ impl LauncherLayer {
         )
     }
 
-    pub(super) fn start(&self, window: &mut Window, cx: &App) -> AnyElement {
-        let ink = Ink::of(
-            ducktape_host::theme::chosen(cx),
-            self.prefs.read(cx).get().dark(),
+    fn address(&self, window: &mut Window, cx: &App) -> AnyElement {
+        let ink = self.ink(cx);
+        let busy = self.founding.read(cx).get().busy;
+        let fields = &self.fields;
+        let address = Typed {
+            key: "setup-endpoint",
+            label: "Node address",
+            mono: true,
+            caption: None,
+        };
+        let code = Typed {
+            key: "setup-code",
+            label: "Setup code",
+            mono: true,
+            caption: Some("Only someone holding this code can found the network."),
+        };
+        let attach = self.with_typed(
+            [&fields.setup_endpoint, &fields.setup_code],
+            |founding, [endpoint, code], cx| founding.attach(endpoint, code, cx),
         );
+        let go = ink::button(
+            "setup-continue",
+            "Continue",
+            Kind::Primary,
+            attach,
+            Press::busy(busy),
+            &ink,
+        );
+        let body = [
+            Some(self.typed_field(&fields.setup_endpoint, address, window, cx, &ink)),
+            Some(self.typed_field(&fields.setup_code, code, window, cx, &ink)),
+            self.founding_error(cx, &ink),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        self.frame(
+            LauncherScreen {
+                id: "setup",
+                caption: "A node of your own.".into(),
+                now: None,
+                footer: Footer {
+                    back: Some(self.back()),
+                    actions: vec![go],
+                    ..Footer::default()
+                },
+                label: "Node".into(),
+                headline: "Set up a new node".into(),
+                lead: Some("Run ducktape run on the computer that will host your network. It prints a setup code and the address it answers at.".into()),
+                body,
+            },
+            window,
+            cx,
+        )
+    }
+
+    fn attached(&self, attached: &Attached, window: &mut Window, cx: &App) -> AnyElement {
+        let ink = self.ink(cx);
         let state = self.founding.read(cx).get();
-        let mut body = Vec::new();
-        let member = |name: &str, about: &str| {
+        let stopped = attached.stopped.clone().map(|why| {
+            let again = ink::button(
+                "founding-again",
+                "Try again",
+                Kind::Secondary,
+                self.on_founding(Founding::watch_again),
+                false,
+                &ink,
+            );
             div()
                 .flex()
                 .flex_col()
-                .gap(px(2.))
-                .py(px(8.))
-                .border_b_1()
-                .border_color(ink.line)
-                .child(sans(500, 15.).child(SharedString::from(name.to_owned())))
-                .child(
-                    sans(400, 13.)
-                        .text_color(ink.muted)
-                        .child(SharedString::from(about.to_owned())),
-                )
+                .gap(px(12.))
+                .child(alert("founding-stopped", why, &ink))
+                .child(div().flex().child(again))
                 .into_any_element()
+        });
+        let Some(heard) = &attached.heard else {
+            let body = stopped
+                .into_iter()
+                .chain(self.founding_error(cx, &ink))
+                .collect();
+            return self.frame(
+                LauncherScreen {
+                    id: "founding-reaching",
+                    caption: "A node of your own.".into(),
+                    now: None,
+                    footer: Footer {
+                        back: Some(self.back()),
+                        ..Footer::default()
+                    },
+                    label: "Network".into(),
+                    headline: "Reaching your node".into(),
+                    lead: Some(format!(
+                        "The node at {} shows its founding here.",
+                        attached.endpoint
+                    )),
+                    body,
+                },
+                window,
+                cx,
+            );
         };
-        let team: Vec<AnyElement> = match &state.onboarding {
-            Some(Ok(onboarding)) => (onboarding.members.iter())
-                .map(|seeded| member(&seeded.name, &seeded.about))
-                .collect(),
-            Some(Err(why)) => vec![
-                sans(400, 13.)
-                    .text_color(ink.muted)
-                    .child(SharedString::from(why.clone()))
-                    .into_any_element(),
-            ],
-            None => Vec::new(),
-        };
-        body.push(
-            field(
-                "start-team-label",
-                "Your team",
-                div().flex().flex_col().children(team).into_any_element(),
-                None,
-                &ink,
-            )
-            .into_any_element(),
-        );
-        let picked = state
-            .model
-            .and_then(|nth| state.models.get(nth).map(|model| (nth, model)));
-        let their_model = match picked {
-            Some((nth, model)) => {
-                let provider = provider_named(&model.provider);
-                let provider = provider.map_or(model.provider.as_str(), |known| known.name);
-                format!("{} · {provider}", model_name(&state.models, nth))
+        let founding_rail = attached
+            .network
+            .as_ref()
+            .map(|network| founding_rail(network, &heard.steps, &ink));
+        let (headline, lead, mut body, actions) = match &heard.waiting {
+            Waiting::Input(input) => {
+                let (body, next) = self.question(input, attached, state.busy, window, cx, &ink);
+                (
+                    input.title.clone(),
+                    Some(input.caption.clone()),
+                    body,
+                    next.into_iter().collect(),
+                )
             }
-            None => "None picked yet: go back to Models.".to_owned(),
-        };
-        body.push(
-            field(
-                "start-model-label",
-                "Their model",
-                sans(400, 15.).child(their_model).into_any_element(),
-                Some(
-                    note(
-                        "start-model-caption",
-                        "Change any agent's model later.",
-                        ink.muted,
-                    )
-                    .into_any_element(),
-                ),
-                &ink,
-            )
-            .into_any_element(),
-        );
-        body.extend(self.founding_error(cx, &ink));
-        let room = match &state.onboarding {
-            Some(Ok(onboarding)) => format!(" in #{}", onboarding.room),
-            _ => String::new(),
-        };
-        let words = format!(
-            "They work with you on {}. Start makes their accounts, writes their prompts and opens their rooms; then they say hello{room}, and help opens in front.",
-            state.network
-        );
-        let back = (!state.busy).then(|| -> super::Back {
-            (
-                "start-back",
-                "Models",
-                Box::new(self.on_founding(Founding::back)),
-            )
-        });
-        let windows = self.windows.clone();
-        let session = self.session.entity().clone();
-        let begin = self.on_founding(move |founding, cx| {
-            let (windows, session) = (windows.clone(), session.clone());
-            let open = move |room: String, cx: &mut App| {
-                let chain = session.read(cx).get().chain.clone();
-                if let Some(link) = room_link(&chain, &room) {
-                    windows.update(cx, |windows, cx| windows.open_link(&link, None, cx));
+            Waiting::Key { network, .. } => {
+                let found = ink::button(
+                    "founding-found",
+                    format!("Found {network}"),
+                    Kind::Primary,
+                    self.on_founding(Founding::found),
+                    Press::busy(state.busy),
+                    &ink,
+                );
+                let lead = "This device makes the founder's key and signs the network's first steps. You press once; the node does the rest.";
+                (
+                    format!("Found {network}"),
+                    Some(lead.to_owned()),
+                    Vec::new(),
+                    vec![found],
+                )
+            }
+            Waiting::Failed(why) => {
+                let restart = ink::button(
+                    "founding-restart",
+                    "Start over from here",
+                    Kind::Primary,
+                    self.on_founding(Founding::restart),
+                    Press::busy(state.busy),
+                    &ink,
+                );
+                let reason = alert("founding-failed", why.clone(), &ink);
+                (
+                    "Founding stopped".to_owned(),
+                    None,
+                    vec![reason],
+                    vec![restart],
+                )
+            }
+            Waiting::Working | Waiting::Sign { .. } | Waiting::Done => {
+                let now = heard
+                    .steps
+                    .iter()
+                    .find(|step| step.progress == Progress::Running);
+                match now {
+                    Some(step) => (
+                        step.title.clone(),
+                        Some(step.caption.clone()),
+                        Vec::new(),
+                        Vec::new(),
+                    ),
+                    None => (
+                        "Your node is working".to_owned(),
+                        None,
+                        Vec::new(),
+                        Vec::new(),
+                    ),
                 }
-            };
-            founding.start(open, cx)
-        });
-        let onboarded = matches!(state.onboarding, Some(Ok(_)));
-        let unready = state.model.is_none() || !onboarded;
-        let start = ink::button(
-            "start-begin",
-            match state.busy {
-                true => "Starting…",
-                false => "Start",
-            },
-            Kind::Primary,
-            begin,
-            Press::busy(state.busy || unready),
-            &ink,
-        );
-        body.extend((!state.team.is_empty()).then(|| progress("Team", &state.team, &ink)));
-        body.extend(step_rows(&state.team, &ink));
-        self.frame(
+            }
+        };
+        body.extend(stopped);
+        body.extend((attached.refused.clone()).map(|why| alert("founding-refused", why, &ink)));
+        body.extend(self.founding_error(cx, &ink));
+        let back = attached.network.is_none().then(|| self.back());
+        let label = match attached.network {
+            Some(_) => step_of(&heard.steps),
+            None => "Network".to_owned(),
+        };
+        let screen = self.framed(
             LauncherScreen {
-                id: "start",
+                id: "founding",
                 caption: "A node of your own.".into(),
-                now: running(&state.team),
+                now: None,
                 footer: Footer {
                     back,
-                    actions: vec![start],
+                    actions,
                     ..Footer::default()
                 },
-                label: "Team".into(),
-                headline: "Meet your team".into(),
-                lead: Some(words),
+                label,
+                headline,
+                lead: lead.filter(|lead| !lead.is_empty()),
                 body,
             },
+            founding_rail,
+            window,
+            cx,
+        );
+        let Some(adding) = state.adding else {
+            return screen;
+        };
+        let sheet = self.adding_sheet(adding, state, window, cx, &ink);
+        div()
+            .id("founding-adding")
+            .relative()
+            .size_full()
+            .child(screen)
+            .child(sheet)
+            .into_any_element()
+    }
+
+    fn question(
+        &self,
+        input: &Input,
+        attached: &Attached,
+        busy: bool,
+        window: &mut Window,
+        cx: &App,
+        ink: &Ink,
+    ) -> (Vec<AnyElement>, Option<AnyElement>) {
+        match &input.kind {
+            InputKind::Text { .. } => {
+                let typed = Typed {
+                    key: "founding-answer",
+                    label: "Answer",
+                    mono: false,
+                    caption: None,
+                };
+                let answer = self.typed_field(&self.fields.answer, typed, window, cx, ink);
+                let next = self.with_typed([&self.fields.answer], |founding, [text], cx| {
+                    founding.answer_text(text, cx)
+                });
+                let next = ink::button(
+                    "founding-next",
+                    "Next",
+                    Kind::Primary,
+                    next,
+                    Press::busy(busy),
+                    ink,
+                );
+                (vec![answer], Some(next))
+            }
+            InputKind::Choose { choices, many } => {
+                let rows = choices.iter().map(|offered| {
+                    let id = offered.id.clone();
+                    let pick =
+                        self.on_founding(move |founding, cx| founding.toggle(id.clone(), cx));
+                    let picked = attached.chosen.contains(&offered.id);
+                    option(
+                        &offered.id,
+                        &offered.title,
+                        &offered.caption,
+                        picked,
+                        *many,
+                        pick,
+                        ink,
+                    )
+                });
+                let options = match many {
+                    true => div().flex().flex_wrap().gap(px(8.)).children(rows),
+                    false => div().flex().flex_col().gap(px(8.)).children(rows),
+                };
+                let unchosen = attached.chosen.is_empty();
+                let press = match (busy, unchosen) {
+                    (true, _) => Press::Busy,
+                    (false, off) => Press::from(off),
+                };
+                let next = ink::button(
+                    "founding-next",
+                    "Next",
+                    Kind::Primary,
+                    self.on_founding(Founding::answer_chosen),
+                    press,
+                    ink,
+                );
+                (vec![options.into_any_element()], Some(next))
+            }
+            InputKind::ModelAccount { .. } => {
+                let add = div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(16.))
+                    .child(ink::button(
+                        "founding-add-account",
+                        "+ Add a model account",
+                        Kind::Primary,
+                        self.on_founding(Founding::add_account),
+                        Press::busy(busy),
+                        ink,
+                    ))
+                    .child(note(
+                        "founding-offered",
+                        offered_caption(&PROVIDERS),
+                        ink.muted,
+                    ));
+                (vec![add.into_any_element()], None)
+            }
+        }
+    }
+
+    fn opening(&self, opening: &Founded, window: &mut Window, cx: &App) -> AnyElement {
+        let ink = self.ink(cx);
+        let again = opening.stopped.as_ref().map(|_| {
+            ink::button(
+                "opening-again",
+                "Try again",
+                Kind::Primary,
+                self.on_founding(Founding::open_again),
+                false,
+                &ink,
+            )
+        });
+        let body = opening
+            .stopped
+            .clone()
+            .map(|why| alert("opening-stopped", why, &ink))
+            .into_iter()
+            .collect();
+        self.framed(
+            LauncherScreen {
+                id: "opening",
+                caption: "A node of your own.".into(),
+                now: None,
+                footer: Footer {
+                    actions: again.into_iter().collect(),
+                    ..Footer::default()
+                },
+                label: "Done".into(),
+                headline: format!("{} is founded", opening.network),
+                lead: Some("Opening it with your account.".into()),
+                body,
+            },
+            Some(founding_rail(&opening.network, &opening.steps, &ink)),
             window,
             cx,
         )
     }
 
     pub(super) fn models(&self, window: &mut Window, cx: &Context<Self>) -> AnyElement {
-        let ink = Ink::of(
-            ducktape_host::theme::chosen(cx),
-            self.prefs.read(cx).get().dark(),
-        );
+        let ink = self.ink(cx);
         let founding = self.founding.read(cx);
         let state = founding.get();
-        let to_team = state.models_next == ModelsNext::Team;
-        let ready = founding.set_up_done();
-        let failed = (state.steps.iter()).any(|step| step.progress == Progress::Failed);
-        let retry = failed.then(|| {
-            ink::button(
-                "models-retry",
-                "Try again",
-                Kind::Secondary,
-                self.on_founding(Founding::retry),
-                false,
-                &ink,
-            )
-        });
-        let setting_up = (!ready).then(|| {
-            std::iter::once(progress(&state.network, &state.steps, &ink))
-                .chain(step_rows(&state.steps, &ink))
-        });
-        let opens = match ready {
-            true => Press::busy(state.busy),
-            false => Press::Off,
-        };
         let add = div()
             .flex()
             .flex_wrap()
@@ -1034,7 +930,7 @@ impl LauncherLayer {
                 "+ Add an account",
                 Kind::Secondary,
                 self.on_founding(Founding::add_account),
-                opens,
+                Press::busy(state.busy),
                 &ink,
             ))
             .child(note(
@@ -1042,70 +938,40 @@ impl LauncherLayer {
                 offered_caption(&PROVIDERS),
                 ink.muted,
             ));
-        let unpicked = !ready || state.model.is_none();
-        let next = match (state.busy, unpicked) {
-            (true, _) => Press::Busy,
-            (false, off) => Press::from(off),
-        };
-        let go = match to_team {
-            true => ink::button(
-                "models-next",
-                "Next",
-                Kind::Primary,
-                self.on_founding(Founding::meet_team),
-                next,
-                &ink,
-            ),
-            false => ink::button(
-                "models-done",
-                "Done",
-                Kind::Secondary,
-                self.on_founding(Founding::leave_models),
-                false,
-                &ink,
-            ),
-        };
+        let done = ink::button(
+            "models-done",
+            "Done",
+            Kind::Secondary,
+            self.on_founding(Founding::leave_models),
+            false,
+            &ink,
+        );
         let sheet_closed = state.adding.is_none();
         let error = sheet_closed
             .then(|| self.founding_error(cx, &ink))
             .flatten();
-        let body = (setting_up.into_iter().flatten())
-            .chain(self.providers(state, to_team, cx, &ink))
+        let body = self
+            .providers(state, cx, &ink)
+            .into_iter()
             .chain(std::iter::once(add.into_any_element()))
             .chain(error)
             .collect();
-        let nudge = match (to_team, ready) {
-            (false, _) => None,
-            (true, false) => Some(format!(
-                "Sign-in opens once {} holds model accounts.",
-                state.network
-            )),
-            (true, true) => Some("Next: meet your team.".to_owned()),
-        };
-        let (headline, words) = match to_team {
-            true => (
-                "Connect your models",
-                "Each subscription you sign in to brings its models. Pick the one your agents start on.",
-            ),
-            false => (
-                "Models",
-                "Each subscription this network signs in with, and the models it brings.",
-            ),
-        };
         let screen = self.frame(
             LauncherScreen {
                 id: "models",
                 caption: "The models this network reaches, and the sign-ins it reaches them with."
                     .into(),
-                now: (!ready).then(|| running(&state.steps)).flatten(),
+                now: None,
                 footer: Footer {
-                    nudge,
-                    actions: retry.into_iter().chain(std::iter::once(go)).collect(),
+                    actions: vec![done],
                     ..Footer::default()
                 },
                 label: "Models".into(),
-                headline: headline.into(),
-                lead: Some(words.into()),
+                headline: "Models".into(),
+                lead: Some(
+                    "Each subscription this network signs in with, and the models it brings."
+                        .into(),
+                ),
                 body,
             },
             window,
@@ -1123,6 +989,99 @@ impl LauncherLayer {
             .child(sheet)
             .into_any_element()
     }
+}
+
+fn founding_rail(network: &str, steps: &[Step], ink: &Ink) -> AnyElement {
+    let rows = steps.iter().enumerate().map(|(nth, step)| {
+        let (mark, color, weight) = match step.progress {
+            Progress::Done => ("✓", ink.ink, 400),
+            Progress::Running => ("…", ink.ink, 600),
+            Progress::Waiting => ("○", ink.muted, 400),
+            Progress::Failed => ("×", ink.danger, 600),
+        };
+        div()
+            .id(SharedString::from(format!("founding-step/{nth}")))
+            .flex()
+            .items_baseline()
+            .gap(px(12.))
+            .child(sans(500, 13.).text_color(color).child(mark))
+            .child(
+                sans(weight, 14.)
+                    .text_color(color)
+                    .child(step.title.clone()),
+            )
+    });
+    div()
+        .id("founding-rail")
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .child(tag("founding-rail-tag", "Founding", ink))
+        .child(sans(600, 22.).child(network.to_owned()))
+        .child(progress("Done", steps, ink))
+        .children(rows)
+        .into_any_element()
+}
+
+fn step_of(steps: &[Step]) -> String {
+    let now = steps
+        .iter()
+        .position(|step| step.progress != Progress::Done);
+    match now {
+        Some(at) => format!("Step {} of {}", at + 1, steps.len()),
+        None => "Done".to_owned(),
+    }
+}
+
+fn option(
+    id: &str,
+    title: &str,
+    caption: &str,
+    picked: bool,
+    many: bool,
+    pick: impl Fn(&mut App) + 'static,
+    ink: &Ink,
+) -> AnyElement {
+    let border = match picked {
+        true => ink.ink,
+        false => ink.line,
+    };
+    let mark = match (many, picked) {
+        (true, true) => "☑",
+        (true, false) => "☐",
+        (false, true) => "◉",
+        (false, false) => "○",
+    };
+    let words = (!caption.is_empty()).then(|| {
+        sans(400, 12.)
+            .text_color(ink.muted)
+            .child(caption.to_owned())
+    });
+    div()
+        .id(SharedString::from(format!("founding-option/{id}")))
+        .when(many, |row| row.w(px(200.)))
+        .px(px(12.))
+        .py(px(8.))
+        .flex()
+        .items_baseline()
+        .gap(px(10.))
+        .border_1()
+        .border_color(border)
+        .cursor_pointer()
+        .on_click(move |_, _, cx| pick(cx))
+        .child(sans(500, 14.).child(mark))
+        .child(
+            div()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(sans(500, 14.).child(title.to_owned()))
+                .children(words.filter(|_| !many)),
+        )
+        .into_any_element()
 }
 
 fn way_short(way: Way) -> &'static str {
@@ -1271,13 +1230,6 @@ fn choice(
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn the_founders_room_mints_a_chat_link_to_it() {
-        let link = super::room_link("halving#9a3b4797", "founders").expect("a link");
-        let parsed = ducklink::Link::parse(&link).expect("it parses");
-        assert_eq!(parsed.tail.join("/"), "founders");
-    }
-
     #[test]
     fn the_add_buttons_caption_counts_the_providers_and_names_each_way_once() {
         use super::{PROVIDERS, Provider, Way, offered_caption};

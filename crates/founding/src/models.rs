@@ -65,17 +65,30 @@ pub async fn model_accounts(
     Ok((rows.into_iter().flatten().filter_map(held).collect(), next))
 }
 
-async fn add_model(node: &Node<'_>, name: &str, made: Made) -> Result<(), String> {
-    let kind = match made.kind {
+fn kind_word(kind: model::Kind) -> &'static str {
+    match kind {
         model::Kind::None => "none",
         model::Kind::Key => "key",
         model::Kind::Grant => "grant",
-    };
+    }
+}
+
+pub fn founding_account(provider: String, name: String, made: Made) -> abi::founding::ModelAccount {
+    abi::founding::ModelAccount {
+        provider,
+        name,
+        base: made.base,
+        kind: kind_word(made.kind).to_owned(),
+        sealed: made.sealed,
+    }
+}
+
+async fn add_model(node: &Node<'_>, name: &str, made: Made) -> Result<(), String> {
     let add = json!({"add": {
         "node": hex(&made.node),
         "name": name,
         "base": made.base,
-        "kind": kind,
+        "kind": kind_word(made.kind),
         "sealed": hex(&made.sealed),
     }});
     sent(node, MODEL, add).await

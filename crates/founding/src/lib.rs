@@ -1,15 +1,14 @@
-//! Founding a network as stateless steps: each takes what it acts on and answers once its step
-//! is done, or the reason it is not, and the app's founding screens call them in order.
+//! The app's side of founding a network: the setup channel a founding node answers under its setup
+//! code, what the app does for each thing the founding waits on, and the model accounts a node holds.
 
 mod account;
 #[cfg(test)]
 mod fake;
 mod halo;
 mod models;
-mod onboarding;
+mod next;
 mod setup;
 pub mod sign_in;
-mod team;
 
 use abi::Refusal;
 use noded_client::wire::{Frame, salt};
@@ -17,14 +16,12 @@ use noded_client::{Client, Signer};
 use serde_json::Value;
 
 pub use account::account;
-pub use halo::{hold_codes, place, vote};
 pub use models::{
-    ModelAccount, came_back, keyed, listed, model_accounts, models, ready_providers, remove_model,
-    said, signed_in,
+    ModelAccount, came_back, founding_account, keyed, listed, model_accounts, models,
+    ready_providers, remove_model, said, signed_in,
 };
-pub use onboarding::Onboarding;
-pub use setup::{Facts, Founded, catalog, code, facts, found, onboarding};
-pub use team::{Member, Where, configure_team, greet, open_rooms, team_accounts, team_files};
+pub use next::{Consent, Next, next, signed};
+pub use setup::{Heard, Said, code, tell, watch};
 
 /// The network a step acts on, the key that signs for it and the app's services it reads through.
 pub struct Node<'a> {
@@ -35,16 +32,11 @@ pub struct Node<'a> {
 }
 
 /// What the app does for a step: a program asked and sent ops in its own JSON, by the interface
-/// its code publishes, and blobs held or put on the network.
+/// its code publishes.
 pub trait Host: Send + Sync {
     fn ask<'a>(&'a self, program: &'a str, query: Value) -> rt::Fut<'a, Result<Value, Refusal>>;
     fn encode<'a>(&'a self, program: &'a str, op: Value) -> rt::Fut<'a, Result<Vec<u8>, Refusal>>;
     fn send<'a>(&'a self, program: &'a str, op: Value) -> rt::Fut<'a, Result<Vec<u8>, Refusal>>;
-    fn hold<'a>(&'a self, codes: Vec<blob::contract::Entry>) -> rt::Fut<'a, Result<(), String>>;
-    fn put<'a>(
-        &'a self,
-        blobs: Vec<(String, Vec<u8>)>,
-    ) -> rt::Fut<'a, Result<Vec<[u8; 32]>, String>>;
 }
 
 pub async fn submit(node: &Node<'_>, target: &str, payload: Vec<u8>) -> Result<Vec<u8>, Refusal> {
@@ -61,11 +53,7 @@ pub async fn submit(node: &Node<'_>, target: &str, payload: Vec<u8>) -> Result<V
     }
 }
 
-pub(crate) async fn framed(
-    node: &Node<'_>,
-    target: &str,
-    payload: Vec<u8>,
-) -> Result<Frame, String> {
+async fn framed(node: &Node<'_>, target: &str, payload: Vec<u8>) -> Result<Frame, String> {
     let status = node
         .client
         .status()
@@ -99,22 +87,8 @@ pub(crate) async fn sent(node: &Node<'_>, program: &str, op: Value) -> Result<()
         .map_err(|refusal| refusal.sentence)
 }
 
-pub(crate) async fn bound(node: &Node<'_>, role: &str) -> Result<String, String> {
-    node.client
-        .bound(role)
-        .await
-        .map_err(|error| error.to_string())
-}
-
 pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-pub(crate) fn unhex(text: &str) -> Option<Vec<u8>> {
-    let pairs = (0..text.len()).step_by(2);
-    pairs
-        .map(|at| u8::from_str_radix(text.get(at..at + 2)?, 16).ok())
-        .collect()
 }
 
 #[cfg(test)]
@@ -123,10 +97,6 @@ mod tests {
 
     #[test]
     fn bytes_go_out_as_the_hex_they_come_back_as() {
-        let bytes = vec![0, 15, 16, 255];
-        assert_eq!(hex(&bytes), "000f10ff");
-        assert_eq!(unhex("000f10ff"), Some(bytes));
-        assert_eq!(unhex("0g"), None);
-        assert_eq!(unhex("abc"), None);
+        assert_eq!(hex(&[0, 15, 16, 255]), "000f10ff");
     }
 }

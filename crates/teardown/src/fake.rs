@@ -94,14 +94,6 @@ impl Host for Fake {
             }
         })
     }
-
-    fn hold<'a>(&'a self, _: Vec<blob::contract::Entry>) -> rt::Fut<'a, Result<(), String>> {
-        Box::pin(async { Ok(()) })
-    }
-
-    fn put<'a>(&'a self, _: Vec<(String, Vec<u8>)>) -> rt::Fut<'a, Result<Vec<[u8; 32]>, String>> {
-        Box::pin(async { Ok(Vec::new()) })
-    }
 }
 
 pub struct Keyless;

@@ -20,15 +20,14 @@
 //! (`on_session`, `on_account`), a typed secret going in the call.
 
 use super::super::entities::{
-    Account, Entities, Founding, ModelsNext, Observed, Prefs, Progress, Screen, Secret, Session,
-    Slice, Windows,
+    Account, Entities, Founding, Observed, Prefs, Progress, Screen, Secret, Session, Slice,
 };
 use super::super::figure::Figure;
 use super::super::ink::{self, *};
 use super::super::spin::{self, Spin};
 use super::super::{WindowKey, theme};
 use super::fields::NativeInput;
-use ducktape_host::session::Step;
+use ducktape_host::session::{Stage, Step, Waiting};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -49,19 +48,13 @@ const _: () = assert!(LAUNCHER_SIZE.0 >= FIGURE_W + COLUMN_MIN);
 
 type Back = (&'static str, &'static str, Box<dyn Fn(&mut App)>);
 
-const FOUNDING: [&str; 5] = ["Node", "Network", "Models", "Team", "Screen layout"];
+const FOUNDING: [&str; 2] = ["Node", "Network"];
 
-fn flow(screen: Screen, founding: bool, signed_in_before: bool) -> Option<usize> {
-    match screen {
-        Screen::Where | Screen::Installing | Screen::Setup => Some(0),
-        Screen::Found | Screen::Founding => Some(1),
-        Screen::Start => Some(3),
-        Screen::Connect | Screen::Phrase { .. } | Screen::Desk => None,
-        _ if !founding => None,
-        Screen::Unlock { .. } if signed_in_before => None,
-        Screen::Unlock { .. } | Screen::Account { .. } | Screen::Recover => Some(1),
-        Screen::Models => Some(2),
-        Screen::Layout => Some(FOUNDING.len() - 1),
+fn phase(stage: &Stage) -> Option<usize> {
+    match stage {
+        Stage::Where | Stage::Installing(_) | Stage::Address => Some(0),
+        Stage::Attached(_) | Stage::Opening(_) => Some(1),
+        Stage::Closed => None,
     }
 }
 
@@ -237,16 +230,9 @@ struct LauncherScreen {
 
 fn figure(screen: Screen) -> Figure {
     match screen {
-        Screen::Connect
-        | Screen::Where
-        | Screen::Installing
-        | Screen::Setup
-        | Screen::Found
-        | Screen::Start
-        | Screen::Founding
-        | Screen::Models
-        | Screen::Layout
-        | Screen::Desk => Figure::Roll,
+        Screen::Connect | Screen::Founding | Screen::Models | Screen::Layout | Screen::Desk => {
+            Figure::Roll
+        }
         Screen::Unlock { .. } => Figure::Ring,
         Screen::Phrase { .. } | Screen::Recover => Figure::Card,
         Screen::Account { .. } => Figure::Pair,
@@ -261,8 +247,7 @@ pub(in crate::shell) struct Fields {
     pub(in crate::shell) name: NativeInput,
     pub(in crate::shell) setup_endpoint: NativeInput,
     pub(in crate::shell) setup_code: NativeInput,
-    pub(in crate::shell) network_name: NativeInput,
-    pub(in crate::shell) halo_other: NativeInput,
+    pub(in crate::shell) answer: NativeInput,
     pub(in crate::shell) model_name: NativeInput,
     pub(in crate::shell) model_search: NativeInput,
     pub(in crate::shell) model_key: NativeInput,
@@ -275,7 +260,6 @@ pub(in crate::shell) struct LauncherLayer {
     session: Observed<Session>,
     account: Observed<Account>,
     founding: Observed<Founding>,
-    windows: Entity<Windows>,
     prefs: Observed<Slice<Prefs>>,
     pub(in crate::shell) spin: Entity<Spin>,
     pub(in crate::shell) fields: Fields,
@@ -285,6 +269,7 @@ pub(in crate::shell) struct LauncherLayer {
     layout: crate::backend::Layout,
     layout_stop: FocusHandle,
     others: std::collections::BTreeSet<String>,
+    asked: Option<u64>,
     _subscriptions: [Subscription; 4],
 }
 
@@ -406,8 +391,7 @@ impl LauncherLayer {
                 window,
                 cx,
             ),
-            network_name: NativeInput::new("", false, founding_typed, unentered, window, cx),
-            halo_other: NativeInput::new("host:port", false, founding_typed, unentered, window, cx),
+            answer: NativeInput::new("", false, founding_typed, unentered, window, cx),
             model_name: NativeInput::new("", false, founding_typed, unentered, window, cx),
             model_search: NativeInput::new(
                 "Search providers",
@@ -446,7 +430,6 @@ impl LauncherLayer {
             session: Observed::new(&session, cx),
             account: Observed::new(&account, cx),
             founding: Observed::new(&founding, cx),
-            windows: entities.windows.clone(),
             prefs: Observed::new(&prefs, cx),
             key,
             spin,
@@ -457,6 +440,7 @@ impl LauncherLayer {
             layout: Default::default(),
             layout_stop: cx.focus_handle().tab_stop(true),
             others: Default::default(),
+            asked: None,
             _subscriptions: subscriptions,
         };
         this.phrase = this.phrase_words(cx);
@@ -552,11 +536,34 @@ impl LauncherLayer {
     }
 
     fn founding_moved(
-        &self,
+        &mut self,
         founding: &Entity<Founding>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let asked = match &founding.read(cx).get().stage {
+            Stage::Attached(attached) => attached
+                .heard
+                .as_ref()
+                .map(|heard| (heard.seen, heard.waiting.clone())),
+            _ => None,
+        };
+        if let Some((seen, waiting)) = asked {
+            let new_question = self.asked != Some(seen);
+            if new_question {
+                self.asked = Some(seen);
+                let default = match waiting {
+                    Waiting::Input(input) => match input.kind {
+                        ducktape_host::session::InputKind::Text { default } => Some(default),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if let Some(default) = default {
+                    self.fields.answer.set(default, window, cx);
+                }
+            }
+        }
         let sheet_closed = founding.read(cx).get().adding.is_none();
         if sheet_closed {
             let fields = &self.fields;
@@ -577,6 +584,16 @@ impl LauncherLayer {
     }
 
     fn frame(&self, screen: LauncherScreen, window: &mut Window, cx: &App) -> AnyElement {
+        self.framed(screen, None, window, cx)
+    }
+
+    fn framed(
+        &self,
+        screen: LauncherScreen,
+        steps: Option<AnyElement>,
+        window: &mut Window,
+        cx: &App,
+    ) -> AnyElement {
         let LauncherScreen {
             id,
             caption,
@@ -591,12 +608,10 @@ impl LauncherLayer {
             ducktape_host::theme::chosen(cx),
             self.prefs.read(cx).get().dark(),
         );
-        let signed_in_before = self.account.read(cx).get().presumed_signed_in;
-        let walked = flow(
-            *self.screen.read(cx).get(),
-            self.founding_here(cx),
-            signed_in_before,
-        );
+        let walked = match *self.screen.read(cx).get() {
+            Screen::Founding => phase(&self.founding.read(cx).get().stage),
+            _ => None,
+        };
         let label = walked.map_or(label, step_tag);
         let walked = walked.map(|at| rail(at, now, &ink));
         let titlebar = theme::traffic_lights(window).map(|lights| {
@@ -626,19 +641,23 @@ impl LauncherLayer {
             .flex_col()
             .gap(px(12.))
             .border_r_1()
-            .border_color(ink.line)
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(ink.surface)
-                    .child(spin::drawing(&self.spin)),
-            )
-            .children(walked)
-            .child(tag("caption", caption, &ink));
+            .border_color(ink.line);
+        let picture = match steps {
+            Some(steps) => picture.child(steps),
+            None => picture
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(ink.surface)
+                        .child(spin::drawing(&self.spin)),
+                )
+                .children(walked)
+                .child(tag("caption", caption, &ink)),
+        };
         let column = div()
             .flex_shrink_0()
             .pt(px(28.))
@@ -694,14 +713,6 @@ impl LauncherLayer {
             .into_any_element()
     }
 
-    fn founding_here(&self, cx: &App) -> bool {
-        let founding = self.founding.read(cx).get();
-        let founded_from_here = !founding.steps.is_empty();
-        let on_that_network = founding.network == self.account.read(cx).network();
-        let onboarding = founding.models_next == ModelsNext::Team;
-        founded_from_here && on_that_network && onboarding
-    }
-
     fn node_caption(&self, cx: &App) -> String {
         let session = self.session.read(cx).get();
         let host = noded_client::endpoint::host_of(&session.connected_rpc);
@@ -720,12 +731,7 @@ impl Render for LauncherLayer {
             Screen::Phrase { quiz: Some(asked) } => self.phrase_check(asked, window, cx),
             Screen::Recover => self.recover(window, cx),
             Screen::Account { .. } => self.account_step(window, cx),
-            Screen::Setup => self.setup(window, cx),
-            Screen::Where => self.place(window, cx),
-            Screen::Installing => self.installing(window, cx),
-            Screen::Found => self.found(window, cx),
-            Screen::Start => self.start(window, cx),
-            Screen::Founding => self.founding_steps(window, cx),
+            Screen::Founding => self.founding_screen(window, cx),
             Screen::Models => self.models(window, cx),
             Screen::Layout => self.layout_step(window, cx),
             Screen::Desk => return div(),
@@ -738,15 +744,6 @@ impl Render for LauncherLayer {
         }
         div().size_full().child(screen)
     }
-}
-
-fn buttons(children: impl IntoIterator<Item = AnyElement>) -> Div {
-    div()
-        .flex()
-        .flex_wrap()
-        .gap(px(12.))
-        .mt(px(4.))
-        .children(children)
 }
 
 fn closing(children: impl IntoIterator<Item = AnyElement>, ink: &Ink) -> Div {
@@ -763,55 +760,19 @@ fn closing(children: impl IntoIterator<Item = AnyElement>, ink: &Ink) -> Div {
 
 #[cfg(test)]
 mod flow_tests {
-    use super::{Screen, flow, step_tag};
+    use super::{Stage, phase, step_tag};
 
     #[test]
-    fn each_founding_screen_names_its_step() {
-        let awaiting = Screen::Unlock { awaiting: true };
-        assert_eq!(flow(awaiting, true, false), Some(1));
-        assert_eq!(flow(Screen::Found, false, false), Some(1));
-        assert_eq!(flow(Screen::Founding, true, false), Some(1));
-        assert_eq!(flow(Screen::Recover, true, false), Some(1));
-        assert_eq!(flow(Screen::Models, true, false), Some(2));
-        assert_eq!(flow(Screen::Start, true, false), Some(3));
-        assert_eq!(flow(Screen::Layout, true, false), Some(4));
+    fn each_founding_stage_names_its_step() {
+        assert_eq!(phase(&Stage::Closed), None);
+        assert_eq!(phase(&Stage::Where), Some(0));
+        assert_eq!(phase(&Stage::Installing(Vec::new())), Some(0));
+        assert_eq!(phase(&Stage::Address), Some(0));
     }
 
     #[test]
     fn the_step_tag_names_the_step_and_where_it_falls_on_the_founding_path() {
-        assert_eq!(step_tag(0), "Node · 1 of 5");
-        assert_eq!(step_tag(2), "Models · 3 of 5");
-        assert_eq!(step_tag(4), "Screen layout · 5 of 5");
-    }
-
-    #[test]
-    fn joining_a_network_shows_no_path() {
-        let joining = [
-            Screen::Connect,
-            Screen::Unlock { awaiting: false },
-            Screen::Unlock { awaiting: true },
-            Screen::Recover,
-            Screen::Models,
-            Screen::Phrase { quiz: None },
-            Screen::Layout,
-            Screen::Desk,
-        ];
-        for screen in joining {
-            for signed_in_before in [false, true] {
-                assert_eq!(flow(screen, false, signed_in_before), None);
-            }
-        }
-    }
-
-    #[test]
-    fn the_desk_connect_and_a_returning_sign_in_show_no_path_when_founding() {
-        let quiz = Screen::Phrase {
-            quiz: Some([1, 2, 3]),
-        };
-        assert_eq!(flow(quiz, true, true), None);
-        assert_eq!(flow(Screen::Connect, true, false), None);
-        assert_eq!(flow(Screen::Desk, true, false), None);
-        let opening = Screen::Unlock { awaiting: false };
-        assert_eq!(flow(opening, true, true), None);
+        assert_eq!(step_tag(0), "Node · 1 of 2");
+        assert_eq!(step_tag(1), "Network · 2 of 2");
     }
 }

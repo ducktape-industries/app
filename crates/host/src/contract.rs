@@ -202,7 +202,11 @@ pub trait LocalNode: Send + Sync {
     /// sha256 and placed where the services run it from: answers that path. One placed there
     /// before is kept when it is the release's; another is replaced once the node the service
     /// manager runs in `workspace` is stopped, so install starts the release's there.
-    fn fetch(&self, workspace: PathBuf) -> rt::Fut<'static, Result<PathBuf, String>>;
+    fn fetch(
+        &self,
+        workspace: PathBuf,
+        fetching: Fetched,
+    ) -> rt::Fut<'static, Result<PathBuf, String>>;
     /// `ducktape service install` run once in `workspace` by the binary at `binary`: what it
     /// printed.
     fn install(
@@ -211,6 +215,10 @@ pub trait LocalNode: Send + Sync {
         workspace: PathBuf,
     ) -> rt::Fut<'static, Result<Installed, String>>;
 }
+
+/// Told how much of the release's `ducktape` a fetch holds, in percent of its published length,
+/// each time that moves.
+pub type Fetched = std::sync::Arc<dyn Fn(u8) + Send + Sync>;
 
 /// What `ducktape service install` printed.
 #[derive(Clone, Debug, PartialEq, Eq)]

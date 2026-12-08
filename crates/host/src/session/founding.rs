@@ -1,23 +1,25 @@
-//! Founding a network from this app and the model accounts its node holds: the setup code's
-//! channel to an unfounded node, the founding, the halo code placed once the founder's account is
-//! made, and the accounts the model program keeps for that node.
+//! Founding a network from this app, drawn from the founding its node runs and shows, and the model
+//! accounts a node holds: where the node runs, its install, the setup channel watched, and each thing
+//! the founding waits on answered.
 
-use std::collections::BTreeSet;
 use std::future::Future;
 use std::sync::Arc;
 
-use super::{
-    Account, AccountStep, Link, Screen, Session, SessionState, Slice, on_runtime, spawn_on_runtime,
-};
+use super::{Account, Link, Screen, Session, SessionState, Slice, on_runtime, spawn_on_runtime};
 use crate::backend::founding::{Seat, founder_key};
 use crate::backend::rpc_client;
-use crate::contract::{Installed, LocalNode};
+use crate::contract::{Fetched, Installed, LocalNode};
+pub use abi::founding::{Choice, Input, InputKind};
+use abi::founding::{ModelAccount as SealedAccount, Reply};
 use ducktape_founding::sign_in::{self, Keyed, Wire};
-use ducktape_founding::{self as founding, Facts, Founded, Member, ModelAccount, Onboarding};
-use gpui_kit::{App, Context, Entity, Subscription, Task};
+use ducktape_founding::{self as founding, Consent, ModelAccount, Next, Said};
+use gpui_kit::{Context, Entity, Subscription, Task};
+use node_seal::SetupCode;
 use noded_client::Signer;
-use noded_client::wire::{Found, Offered as Offering};
-use view_wire::methods::ModelPlan;
+pub use noded_client::wire::Waiting;
+use noded_client::wire::{Setup, Watching};
+use serde::{Deserialize, Serialize};
+use view_wire::methods::{ModelPlan, ModelTo};
 
 pub static PROVIDERS: [Provider; 2] = [
     Provider {
@@ -35,54 +37,81 @@ pub static PROVIDERS: [Provider; 2] = [
 ];
 pub const HARNESS: &str = "harness";
 const MODEL: &str = "model";
-const CROSSPOND: &str = "crosspond";
-const ACCOUNT_STEP: usize = 1;
-const VOTE_STEP: usize = 2;
-const CODES_STEP: usize = 3;
-const MODEL_STEP: usize = 4;
+const RECORD: &str = "ducktape founding";
 const INSTALL: [(&str, &str); 3] = [
+    ("A folder for the node", "One of its own, for this network"),
     (
         "Download ducktape",
-        "The latest release, checked against its published sha256.",
+        "The latest release, checked against its published sha256",
     ),
     (
-        "Start it in the background",
-        "Starts again when you log in.",
+        "Run it in the background",
+        "It starts again when you log in",
     ),
-    ("Wait for it to answer", "Then founding opens by itself."),
 ];
-const STARTING_STEP: usize = 1;
-const ANSWERING_STEP: usize = 2;
-const FOUNDING_STEP: usize = 1;
+const DOWNLOAD_STEP: usize = 1;
+const RUN_STEP: usize = 2;
+const FOUNDED_ALREADY: &str = "This node is founded already. Connect to it instead.";
 
 /// What the founding and models screens draw.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FoundingState {
-    pub endpoint: String,
-    pub node: Vec<u8>,
-    pub halo_key: Vec<u8>,
-    pub read: Vec<String>,
-    pub halo: Vec<String>,
-    pub halo_picked: Option<usize>,
-    pub network: String,
+    pub stage: Stage,
+    pub place: NodeAt,
     pub busy: bool,
     pub error: String,
-    pub steps: Vec<Step>,
     pub accounts: Vec<ModelAccount>,
     pub adding: Option<Adding>,
     pub login: Option<Login>,
-    pub catalog: Option<Vec<Offering>>,
-    pub picked: Vec<String>,
     pub models: Vec<Offered>,
     pub asking: bool,
-    pub model: Option<usize>,
-    pub onboarding: Option<Result<Onboarding, String>>,
-    pub models_next: ModelsNext,
-    pub place: NodeAt,
-    pub install: Vec<Step>,
-    pub found: Vec<Step>,
-    pub team: Vec<Step>,
-    pub node_workspace: Option<std::path::PathBuf>,
+}
+
+/// Where a founding from this app stands; the one place the founding screens are drawn from.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Stage {
+    /// No founding is shown.
+    #[default]
+    Closed,
+    /// Where the new network's node runs, to choose.
+    Where,
+    /// The node being installed on this computer, step by step.
+    Installing(Vec<Step>),
+    /// Another computer's node, reached by the address and code it printed.
+    Address,
+    /// The founding the node runs, as it shows it.
+    Attached(Attached),
+    /// The founded network being opened with the founder's account.
+    Opening(Founded),
+}
+
+/// The founding a node runs, as the app last heard it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Attached {
+    pub endpoint: String,
+    pub network: Option<String>,
+    pub heard: Option<Heard>,
+    pub chosen: Vec<String>,
+    pub stopped: Option<String>,
+    pub refused: Option<String>,
+}
+
+/// The founding's state as the app draws it: its steps and what it waits on.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Heard {
+    pub founding: u64,
+    pub seen: u64,
+    pub steps: Vec<Step>,
+    pub waiting: Waiting,
+}
+
+/// The founded network being opened: its name, the node, and why it is not open yet.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Founded {
+    pub network: String,
+    pub endpoint: String,
+    pub steps: Vec<Step>,
+    pub stopped: Option<String>,
 }
 
 /// Where a new network's node runs.
@@ -95,52 +124,12 @@ pub enum NodeAt {
     Elsewhere,
 }
 
-/// Where the models screen goes on: a new network's team, or back to the desk it was opened from.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum ModelsNext {
-    #[default]
-    Team,
-    Desk,
-}
-
+/// A model a provider lists.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Offered {
     pub provider: String,
     pub id: String,
     pub name: String,
-}
-
-impl FoundingState {
-    pub fn offered(&self) -> &[Offering] {
-        self.catalog.as_deref().unwrap_or_default()
-    }
-
-    pub fn runs(&self, program: &str) -> bool {
-        self.running().contains(program)
-    }
-
-    fn running(&self) -> BTreeSet<&str> {
-        let picked = |offered: &&Offering| offered.required || self.picked.contains(&offered.id);
-        let mut open: Vec<&str> = self
-            .offered()
-            .iter()
-            .filter(picked)
-            .map(|offered| offered.id.as_str())
-            .collect();
-        let mut running = BTreeSet::new();
-        while let Some(id) = open.pop() {
-            if !running.insert(id) {
-                continue;
-            }
-            let needs = self.offered().iter().find(|offered| offered.id == id);
-            open.extend(
-                needs
-                    .into_iter()
-                    .flat_map(|offered| offered.needs.iter().map(String::as_str)),
-            );
-        }
-        running
-    }
 }
 
 /// A browser sign-in begun: its id, the page to sign in at, and the account it makes.
@@ -201,7 +190,7 @@ fn matching<'a>(providers: &'a [Provider], typed: &str) -> Vec<&'a Provider> {
     providers.iter().filter(holds).collect()
 }
 
-/// One setting-up step as the progress screen lists it.
+/// One step as a progress list shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Step {
     pub title: String,
@@ -209,7 +198,7 @@ pub struct Step {
     pub progress: Progress,
 }
 
-/// Where a setting-up step stands.
+/// Where a step stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Progress {
     /// Not started.
@@ -222,79 +211,18 @@ pub enum Progress {
     Failed,
 }
 
-/// What is left to set up on the founded network.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Work {
-    /// The founder's account made.
-    Account,
-    Vote,
-    Codes,
-    /// model's halo code placed on the founder's node.
-    Model,
-    Link,
+/// What this device keeps of a founding until it is done, so a founding left is taken up again.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Record {
+    endpoint: String,
+    code: String,
+    consent: Option<(String, u64)>,
 }
 
-/// What the founded network sets up after the founder's account.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Setup {
-    models: bool,
-    links: bool,
-}
-
-impl Work {
-    fn step(self, setup: Setup) -> usize {
-        match self {
-            Work::Account => ACCOUNT_STEP,
-            Work::Vote => VOTE_STEP,
-            Work::Codes => CODES_STEP,
-            Work::Model => MODEL_STEP,
-            Work::Link => CODES_STEP + 1 + usize::from(setup.models),
-        }
-    }
-
-    fn next(self, setup: Setup) -> Option<Work> {
-        match self {
-            Work::Account => Some(Work::Vote),
-            Work::Vote => Some(Work::Codes),
-            Work::Codes if setup.models => Some(Work::Model),
-            Work::Codes | Work::Model if setup.links => Some(Work::Link),
-            Work::Codes | Work::Model | Work::Link => None,
-        }
-    }
-}
-
-/// A step of the team Start makes, in the order `FoundingState::team` lists them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Team {
-    Accounts,
-    Files,
-    Rooms,
-    Hello,
-}
-
-/// What a team step answers: the members it made, the step after it, or the room the team greets in.
-enum Teamed {
-    Members(Vec<Member>),
-    Next(Team),
-    Greeted(String),
-}
-
-/// What Start carries from one team step to the next.
-struct Starting {
-    founder: u64,
-    onboarding: Onboarding,
-    model: (String, String),
-    members: Vec<Member>,
-    open: OpenRoom,
-}
-
-type OpenRoom = Box<dyn FnOnce(String, &mut App)>;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Seen {
-    Nothing,
-    NoAccount,
-    Genesis,
+/// The founder's consent and the key it made.
+struct Founder {
+    consent: Consent,
+    signer: Arc<dyn Signer>,
 }
 
 pub struct Founding {
@@ -302,19 +230,15 @@ pub struct Founding {
     screen: Entity<Slice<Screen>>,
     session: Entity<Session>,
     account: Entity<Account>,
-    code: Option<node_seal::SetupCode>,
-    chosen: Option<(String, u64)>,
-    pending: Option<Work>,
-    founder: Option<u64>,
-    seen: Seen,
+    record: Option<Record>,
+    code: Option<SetupCode>,
+    founder: Option<Founder>,
+    watching: Option<Task<()>>,
     call: Option<Task<()>>,
-    found_call: Option<Task<()>>,
-    cataloging: Option<Task<()>>,
+    fetching: Option<Task<()>>,
     catching: Option<Task<()>>,
     listing: Option<Task<()>>,
-    naming: Option<(String, String)>,
     _account: Subscription,
-    _screen: Subscription,
     _session: Subscription,
 }
 
@@ -328,7 +252,6 @@ impl Founding {
         let observing = cx.observe(&account, |this, account, cx| {
             this.account_moved(&account, cx)
         });
-        let showing = cx.observe(&screen, |this, screen, cx| this.screen_moved(&screen, cx));
         let hearing = cx.observe(&session, |this, session, cx| {
             this.session_moved(&session, cx)
         });
@@ -337,29 +260,21 @@ impl Founding {
             screen,
             session,
             account,
+            record: None,
             code: None,
-            chosen: None,
-            pending: None,
             founder: None,
-            seen: Seen::Nothing,
+            watching: None,
             call: None,
-            found_call: None,
-            cataloging: None,
+            fetching: None,
             catching: None,
             listing: None,
-            naming: None,
             _account: observing,
-            _screen: showing,
             _session: hearing,
         }
     }
 
     pub fn get(&self) -> &FoundingState {
         &self.state
-    }
-
-    pub fn found_in_flight(&self) -> bool {
-        self.found_call.is_some()
     }
 
     fn edit(&mut self, edit: impl FnOnce(&mut FoundingState), cx: &mut Context<Self>) -> bool {
@@ -378,9 +293,11 @@ impl Founding {
             |state| {
                 state.busy = false;
                 state.error = error;
-                let running = state.install.iter_mut();
-                let running = running.filter(|step| step.progress == Progress::Running);
-                running.for_each(|step| step.progress = Progress::Failed);
+                if let Stage::Installing(steps) = &mut state.stage {
+                    let running = steps.iter_mut();
+                    let running = running.filter(|step| step.progress == Progress::Running);
+                    running.for_each(|step| step.progress = Progress::Failed);
+                }
             },
             cx,
         );
@@ -396,52 +313,60 @@ impl Founding {
         );
     }
 
-    pub fn clear_error(&mut self, cx: &mut Context<Self>) {
-        self.edit(|state| state.error.clear(), cx);
-    }
-
-    pub fn open(&mut self, cx: &mut Context<Self>) {
-        self.call = None;
-        self.found_call = None;
-        self.code = None;
+    fn stage(&mut self, stage: Stage, cx: &mut Context<Self>) {
         self.edit(
             |state| {
+                state.stage = stage;
                 state.busy = false;
                 state.error.clear();
             },
             cx,
         );
-        self.show(node_screen(), cx);
+    }
+
+    pub fn clear_error(&mut self, cx: &mut Context<Self>) {
+        self.edit(|state| state.error.clear(), cx);
+    }
+
+    pub fn open(&mut self, cx: &mut Context<Self>) {
+        self.call = Some(spawn_on_runtime(cx, kept(), Self::opened));
+    }
+
+    fn opened(&mut self, kept: Result<Option<Record>, String>, cx: &mut Context<Self>) {
+        self.call = None;
+        self.show(Screen::Founding, cx);
+        match kept {
+            Ok(Some(record)) => self.resume(record, cx),
+            Ok(None) => self.stage(first_stage(), cx),
+            Err(error) => {
+                self.stage(first_stage(), cx);
+                self.fail(error, cx);
+            }
+        }
     }
 
     pub fn back(&mut self, cx: &mut Context<Self>) {
-        if !self.found_in_flight() {
-            self.call = None;
-            self.edit(
-                |state| {
-                    state.busy = false;
-                    state.error.clear();
-                    state.found.clear();
-                },
-                cx,
-            );
+        let leaves = match &self.state.stage {
+            Stage::Where | Stage::Closed => None,
+            Stage::Installing(_) if self.state.busy => return,
+            Stage::Installing(_) | Stage::Address => Some(Stage::Where),
+            Stage::Attached(attached) if attached.network.is_none() => Some(Stage::Where),
+            Stage::Attached(_) | Stage::Opening(_) => return,
+        };
+        self.watching = None;
+        self.call = None;
+        self.fetching = None;
+        let no_local_node = crate::contract::os().local_node().is_none();
+        match leaves {
+            Some(Stage::Where) if no_local_node => self.leave(cx),
+            Some(stage) => self.stage(stage, cx),
+            None => self.leave(cx),
         }
-        match *self.screen.read(cx).get() {
-            Screen::Found => {
-                self.code = None;
-                self.show(node_screen(), cx)
-            }
-            Screen::Setup | Screen::Installing => {
-                self.code = None;
-                self.edit(|state| state.install.clear(), cx);
-                self.show(before_setup(), cx)
-            }
-            Screen::Start => self.show(Screen::Models, cx),
-            _ => {
-                self.code = None;
-                self.show(Screen::Connect, cx)
-            }
-        }
+    }
+
+    fn leave(&mut self, cx: &mut Context<Self>) {
+        self.stage(Stage::Closed, cx);
+        self.show(Screen::Connect, cx);
     }
 
     pub fn pick_place(&mut self, place: NodeAt, cx: &mut Context<Self>) {
@@ -451,26 +376,19 @@ impl Founding {
     pub fn place(&mut self, cx: &mut Context<Self>) {
         match self.state.place {
             NodeAt::Here => self.install(cx),
-            NodeAt::Elsewhere => self.show(Screen::Setup, cx),
+            NodeAt::Elsewhere => self.stage(Stage::Address, cx),
         }
     }
 
     fn install(&mut self, cx: &mut Context<Self>) {
         let Some(local) = crate::contract::os().local_node() else {
-            return self.show(Screen::Setup, cx);
+            return self.stage(Stage::Address, cx);
         };
         if self.state.busy {
             return;
         }
+        self.stage(Stage::Installing(install_steps(0)), cx);
         self.begin(cx);
-        self.edit(
-            |state| {
-                state.install = install_steps(0);
-                state.node_workspace = None;
-            },
-            cx,
-        );
-        self.show(Screen::Installing, cx);
         self.call = Some(spawn_on_runtime(
             cx,
             local.workspace(),
@@ -489,12 +407,47 @@ impl Founding {
             Ok(workspace) => workspace,
             Err(error) => return self.fail(error, cx),
         };
-        self.edit(|state| state.node_workspace = Some(workspace.clone()), cx);
+        self.installed_to(DOWNLOAD_STEP, cx);
+        let (told, mut heard) = futures::channel::mpsc::unbounded();
+        let fetching: Fetched = Arc::new(move |percent| {
+            let _ = told.unbounded_send(percent);
+        });
+        self.fetching = Some(cx.spawn(async move |this, cx| {
+            use futures::StreamExt as _;
+            while let Some(percent) = heard.next().await {
+                let _ = this.update(cx, |this, cx| this.downloaded(percent, cx));
+            }
+        }));
         self.call = Some(spawn_on_runtime(
             cx,
-            local.fetch(workspace.clone()),
+            local.fetch(workspace.clone(), fetching),
             move |this, fetched, cx| this.fetched(local, workspace, fetched, cx),
         ));
+    }
+
+    fn downloaded(&mut self, percent: u8, cx: &mut Context<Self>) {
+        self.edit(
+            |state| {
+                let Stage::Installing(steps) = &mut state.stage else {
+                    return;
+                };
+                if let Some(step) = steps.get_mut(DOWNLOAD_STEP) {
+                    step.caption = format!("{percent}%");
+                }
+            },
+            cx,
+        );
+    }
+
+    fn installed_to(&mut self, reached: usize, cx: &mut Context<Self>) {
+        self.edit(
+            |state| {
+                if let Stage::Installing(steps) = &mut state.stage {
+                    reach(steps, reached);
+                }
+            },
+            cx,
+        );
     }
 
     fn fetched(
@@ -505,11 +458,12 @@ impl Founding {
         cx: &mut Context<Self>,
     ) {
         self.call = None;
+        self.fetching = None;
         let binary = match fetched {
             Ok(binary) => binary,
             Err(error) => return self.fail(error, cx),
         };
-        self.edit(|state| state.install = install_steps(STARTING_STEP), cx);
+        self.installed_to(RUN_STEP, cx);
         let installing = local.install(binary, workspace);
         self.call = Some(spawn_on_runtime(cx, installing, Self::installed));
     }
@@ -524,93 +478,463 @@ impl Founding {
             let founded = "The node installed for this founding holds a network already.";
             return self.fail(founded, cx);
         };
-        self.edit(
-            |state| {
-                state.busy = false;
-                state.install = install_steps(ANSWERING_STEP);
-            },
-            cx,
-        );
-        self.ask(installed.address, code, cx);
+        self.installed_to(INSTALL.len(), cx);
+        self.attach(installed.address, code, cx);
     }
 
-    pub fn ask(&mut self, endpoint: String, code: String, cx: &mut Context<Self>) {
-        if self.state.busy {
-            return;
-        }
+    pub fn attach(&mut self, endpoint: String, code: String, cx: &mut Context<Self>) {
         let Some(origin) = noded_client::endpoint::endpoint_origin(&endpoint) else {
             return self.fail(noded_client::endpoint::ENDPOINT_REFUSAL, cx);
         };
-        let code = match founding::code(&code) {
+        if let Err(error) = founding::code(&code) {
+            return self.fail(error, cx);
+        }
+        let same_founding = self.record.as_ref().is_some_and(|record| {
+            let same_node = record.endpoint == origin;
+            same_node & (record.code == code)
+        });
+        let consent = match (&self.record, same_founding) {
+            (Some(record), true) => record.consent.clone(),
+            _ => None,
+        };
+        let record = Record {
+            endpoint: origin,
+            code,
+            consent,
+        };
+        self.resume(record, cx);
+    }
+
+    fn resume(&mut self, record: Record, cx: &mut Context<Self>) {
+        let code = match founding::code(&record.code) {
             Ok(code) => code,
             Err(error) => return self.fail(error, cx),
         };
-        self.code = Some(code.clone());
-        self.begin(cx);
-        let asked = origin.clone();
-        let work = async move { founding::facts(&rpc_client(&asked), &code).await };
-        self.call = Some(spawn_on_runtime(cx, work, move |this, answer, cx| {
-            this.facts(origin, answer, cx)
-        }));
-    }
-
-    fn facts(&mut self, origin: String, answer: Result<Facts, String>, cx: &mut Context<Self>) {
-        self.call = None;
-        match answer {
-            Ok(Facts { node, halo }) => {
-                self.edit(
-                    |state| {
-                        state.busy = false;
-                        state.endpoint = origin;
-                        state.node = node;
-                        state.halo_picked = (!halo.is_empty()).then_some(0);
-                        state.halo = halo;
-                        state.install.clear();
-                    },
-                    cx,
-                );
-                self.show(Screen::Found, cx);
-                self.load_catalog(cx);
-            }
-            Err(error) => self.fail(error, cx),
+        self.code = Some(code);
+        self.founder = None;
+        let attached = Attached {
+            endpoint: record.endpoint.clone(),
+            network: record.consent.as_ref().map(|(network, _)| network.clone()),
+            heard: None,
+            chosen: Vec::new(),
+            stopped: None,
+            refused: None,
+        };
+        self.stage(Stage::Attached(attached), cx);
+        self.keep(Some(record.clone()), cx);
+        match record.consent {
+            Some((network, founded)) => self.make_key(network, founded, false, cx),
+            None => self.watch(first_watch(), cx),
         }
     }
 
-    fn load_catalog(&mut self, cx: &mut Context<Self>) {
-        let Some(code) = self.code.clone() else {
+    fn keep(&mut self, record: Option<Record>, cx: &mut Context<Self>) {
+        let nothing_kept_or_to_keep = record.is_none() & self.record.is_none();
+        if nothing_kept_or_to_keep {
+            return;
+        }
+        self.record = record.clone();
+        cx.spawn(async move |this, cx| {
+            let kept = on_runtime(keep(record)).await;
+            if let Err(error) = kept {
+                let _ = this.update(cx, |this, cx| this.fail(error, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn watch(&mut self, watching: Watching, cx: &mut Context<Self>) {
+        let (Some(code), Stage::Attached(attached)) = (self.code.clone(), &self.state.stage) else {
             return;
         };
-        let endpoint = self.state.endpoint.clone();
-        let work = async move {
-            let setup = rpc_client(&endpoint);
-            let catalog = founding::catalog(&setup, &code).await?;
-            let onboarding = founding::onboarding(&setup, &code).await;
-            Ok::<_, String>((catalog, onboarding))
-        };
-        self.cataloging = Some(spawn_on_runtime(cx, work, |this, answer, cx| {
-            this.catalogued(answer, cx)
+        let client = rpc_client(&attached.endpoint);
+        let asked = async move { founding::watch(&client, &code, watching).await };
+        self.watching = Some(spawn_on_runtime(cx, asked, |this, heard, cx| {
+            this.watching = None;
+            match heard {
+                Ok(heard) => {
+                    let next = this.heard(heard, cx);
+                    if let Some(next) = next {
+                        this.watch(next, cx);
+                    }
+                }
+                Err(error) => this.stop(error, cx),
+            }
         }));
     }
 
-    fn catalogued(
-        &mut self,
-        answer: Result<(Vec<Offering>, Result<Onboarding, String>), String>,
-        cx: &mut Context<Self>,
-    ) {
-        self.cataloging = None;
+    fn stop(&mut self, error: String, cx: &mut Context<Self>) {
+        self.edit(
+            |state| {
+                if let Stage::Attached(attached) = &mut state.stage {
+                    attached.stopped = Some(error);
+                }
+            },
+            cx,
+        );
+    }
+
+    fn refuse(&mut self, why: String, cx: &mut Context<Self>) {
+        self.edit(
+            |state| {
+                if let Stage::Attached(attached) = &mut state.stage {
+                    attached.refused = Some(why);
+                }
+            },
+            cx,
+        );
+    }
+
+    pub fn watch_again(&mut self, cx: &mut Context<Self>) {
+        let Stage::Attached(attached) = &self.state.stage else {
+            return;
+        };
+        let watching = attached
+            .heard
+            .as_ref()
+            .map_or(first_watch(), |heard| Watching {
+                founding: heard.founding,
+                seen: heard.seen,
+            });
+        self.edit(
+            |state| {
+                if let Stage::Attached(attached) = &mut state.stage {
+                    attached.stopped = None;
+                }
+            },
+            cx,
+        );
+        self.watch(watching, cx);
+    }
+
+    fn heard(&mut self, heard: founding::Heard, cx: &mut Context<Self>) -> Option<Watching> {
+        let setup = match heard {
+            founding::Heard::State(setup) => setup,
+            founding::Heard::Over => {
+                self.over(cx);
+                return None;
+            }
+        };
+        let watching = Watching {
+            founding: setup.founding,
+            seen: setup.seen,
+        };
+        let newer = self.newer(&setup);
+        if !newer {
+            return Some(watching);
+        }
+        self.show_setup(setup, cx);
+        let done = self.act(cx);
+        (!done).then_some(watching)
+    }
+
+    fn newer(&self, setup: &Setup) -> bool {
+        let Stage::Attached(attached) = &self.state.stage else {
+            return false;
+        };
+        match &attached.heard {
+            None => true,
+            Some(heard) if heard.founding != setup.founding => true,
+            Some(heard) => setup.seen > heard.seen,
+        }
+    }
+
+    fn show_setup(&mut self, setup: Setup, cx: &mut Context<Self>) {
+        let chosen = match &setup.waiting {
+            Waiting::Input(input) => match &input.kind {
+                InputKind::Choose { choices, .. } => choices
+                    .iter()
+                    .filter(|choice| choice.chosen)
+                    .map(|choice| choice.id.clone())
+                    .collect(),
+                InputKind::Text { .. } | InputKind::ModelAccount { .. } => Vec::new(),
+            },
+            _ => Vec::new(),
+        };
+        let heard = Heard {
+            founding: setup.founding,
+            seen: setup.seen,
+            steps: setup.progress.iter().map(step_of).collect(),
+            waiting: setup.waiting,
+        };
+        self.edit(
+            |state| {
+                if let Stage::Attached(attached) = &mut state.stage {
+                    attached.heard = Some(heard);
+                    attached.chosen = chosen;
+                    attached.stopped = None;
+                    attached.refused = None;
+                }
+                state.busy = false;
+            },
+            cx,
+        );
+    }
+
+    fn act(&mut self, cx: &mut Context<Self>) -> bool {
+        let Stage::Attached(attached) = &self.state.stage else {
+            return true;
+        };
+        let Some(heard) = &attached.heard else {
+            return false;
+        };
+        let consent = self.founder.as_ref().map(|founder| &founder.consent);
+        match founding::next(&heard.waiting, consent) {
+            Next::Sign(shown) => {
+                let shown = shown.to_vec();
+                self.sign(shown, cx);
+                false
+            }
+            Next::Refuse(why) => {
+                self.refuse(why, cx);
+                false
+            }
+            Next::Done => {
+                self.done(cx);
+                true
+            }
+            Next::Wait | Next::Ask(_) | Next::Key { .. } | Next::Failed(_) => false,
+        }
+    }
+
+    fn sign(&mut self, shown: Vec<u8>, cx: &mut Context<Self>) {
+        let Some(founder) = &self.founder else {
+            return;
+        };
+        let signer = founder.signer.clone();
+        let saying = async move { founding::signed(signer.as_ref(), &shown).await };
+        self.call = Some(cx.spawn(async move |this, cx| {
+            let said = on_runtime(saying).await;
+            let _ = this.update(cx, |this, cx| match said {
+                Ok(said) => this.tell(said, cx),
+                Err(error) => this.stop(error, cx),
+            });
+        }));
+    }
+
+    fn tell(&mut self, said: Said, cx: &mut Context<Self>) {
+        let (Some(code), Stage::Attached(attached)) = (self.code.clone(), &self.state.stage) else {
+            return;
+        };
+        let client = rpc_client(&attached.endpoint);
+        self.begin(cx);
+        let telling = async move { founding::tell(&client, &code, said).await };
+        self.call = Some(spawn_on_runtime(cx, telling, |this, heard, cx| {
+            this.call = None;
+            match heard {
+                Ok(heard) => {
+                    this.heard(heard, cx);
+                }
+                Err(error) => this.fail(error, cx),
+            }
+        }));
+    }
+
+    pub fn answer_text(&mut self, text: String, cx: &mut Context<Self>) {
+        let text = text.trim().to_owned();
+        if text.is_empty() {
+            return self.fail("Write an answer first.", cx);
+        }
+        self.tell(Said::Reply(Reply::Text(text)), cx);
+    }
+
+    pub fn toggle(&mut self, id: String, cx: &mut Context<Self>) {
+        self.edit(
+            |state| {
+                let Stage::Attached(attached) = &mut state.stage else {
+                    return;
+                };
+                let many = attached.heard.as_ref().is_some_and(|heard| {
+                    matches!(&heard.waiting, Waiting::Input(input)
+                        if matches!(input.kind, InputKind::Choose { many: true, .. }))
+                });
+                let held = attached.chosen.iter().position(|chosen| *chosen == id);
+                match (many, held) {
+                    (true, Some(at)) => {
+                        attached.chosen.remove(at);
+                    }
+                    (true, None) => attached.chosen.push(id),
+                    (false, _) => attached.chosen = vec![id],
+                }
+            },
+            cx,
+        );
+    }
+
+    pub fn answer_chosen(&mut self, cx: &mut Context<Self>) {
+        let Stage::Attached(attached) = &self.state.stage else {
+            return;
+        };
+        let chosen = attached.chosen.clone();
+        self.tell(Said::Reply(Reply::Chosen(chosen)), cx);
+    }
+
+    pub fn found(&mut self, cx: &mut Context<Self>) {
+        let Stage::Attached(attached) = &self.state.stage else {
+            return;
+        };
+        let Some(Waiting::Key { network, founded }) =
+            attached.heard.as_ref().map(|heard| &heard.waiting)
+        else {
+            return;
+        };
+        let (network, founded) = (network.clone(), *founded);
+        if let Some(record) = self.record.clone() {
+            let consent = Some((network.clone(), founded));
+            self.keep(Some(Record { consent, ..record }), cx);
+        }
+        self.edit(
+            |state| {
+                if let Stage::Attached(attached) = &mut state.stage {
+                    attached.network = Some(network.clone());
+                }
+            },
+            cx,
+        );
+        self.make_key(network, founded, true, cx);
+    }
+
+    fn make_key(&mut self, network: String, founded: u64, tell: bool, cx: &mut Context<Self>) {
+        self.begin(cx);
+        let named = network.clone();
+        let making = async move { founder_key(&named, founded).await };
+        self.call = Some(spawn_on_runtime(cx, making, move |this, made, cx| {
+            this.call = None;
+            let signer = match made {
+                Ok(signer) => signer,
+                Err(error) => return this.fail(error, cx),
+            };
+            let key = signer.public_key().to_vec();
+            let consent = Consent {
+                network,
+                founded,
+                key: key.clone(),
+            };
+            this.founder = Some(Founder { consent, signer });
+            match tell {
+                true => this.tell(Said::Keyed(key), cx),
+                false => this.watch(first_watch(), cx),
+            }
+        }));
+    }
+
+    pub fn restart(&mut self, cx: &mut Context<Self>) {
+        self.tell(Said::Restart, cx);
+    }
+
+    fn over(&mut self, cx: &mut Context<Self>) {
+        let Stage::Attached(_) = &self.state.stage else {
+            return;
+        };
+        match &self.founder {
+            Some(_) => self.done(cx),
+            None => {
+                self.keep(None, cx);
+                self.fail(FOUNDED_ALREADY, cx);
+            }
+        }
+    }
+
+    fn done(&mut self, cx: &mut Context<Self>) {
+        self.watching = None;
+        let Stage::Attached(attached) = &self.state.stage else {
+            return;
+        };
+        let Some(founder) = &self.founder else {
+            return;
+        };
+        let steps = attached
+            .heard
+            .as_ref()
+            .map(|heard| heard.steps.clone())
+            .unwrap_or_default();
+        let opening = Founded {
+            network: founder.consent.network.clone(),
+            endpoint: attached.endpoint.clone(),
+            steps,
+            stopped: None,
+        };
+        self.keep(None, cx);
+        self.code = None;
+        self.connect(&opening.endpoint, cx);
+        self.stage(Stage::Opening(opening), cx);
+    }
+
+    fn connect(&self, endpoint: &str, cx: &mut Context<Self>) {
+        let endpoint = endpoint.to_owned();
+        self.session
+            .update(cx, |session, cx| session.connect(endpoint, cx));
+    }
+
+    pub fn open_again(&mut self, cx: &mut Context<Self>) {
+        let Stage::Opening(opening) = &self.state.stage else {
+            return;
+        };
+        let endpoint = opening.endpoint.clone();
+        let session = self.session.read(cx).get();
+        let stopped = session.connected && matches!(session.link, Link::Disconnected(_));
+        match stopped {
+            true => self.session.update(cx, |session, cx| session.poll_now(cx)),
+            false => self.connect(&endpoint, cx),
+        }
+    }
+
+    fn session_moved(&mut self, session: &Entity<Session>, cx: &mut Context<Self>) {
+        let Stage::Opening(_) = &self.state.stage else {
+            return;
+        };
+        let unreached = unreached(session.read(cx).get());
+        self.edit(
+            |state| {
+                if let Stage::Opening(opening) = &mut state.stage {
+                    opening.stopped = unreached;
+                }
+            },
+            cx,
+        );
+    }
+
+    fn account_moved(&mut self, account: &Entity<Account>, cx: &mut Context<Self>) {
+        let Stage::Opening(opening) = &self.state.stage else {
+            return;
+        };
+        let answer = {
+            let account = account.read(cx);
+            let on_this_network = account.network() == opening.network;
+            account.get().account.clone().filter(|_| on_this_network)
+        };
         match answer {
-            Ok((catalog, onboarding)) => {
+            Some(Some(_)) => {
+                self.founder = None;
+                self.stage(Stage::Closed, cx);
+                self.account.update(cx, |account, cx| account.show_desk(cx));
+            }
+            Some(None) => {
+                let unknown = "The network knows no account for this device's founder key.";
                 self.edit(
                     |state| {
-                        let founded = catalog.iter().filter(|offered| offered.founded);
-                        state.picked = founded.map(|offered| offered.id.clone()).collect();
-                        state.catalog = Some(catalog);
-                        state.onboarding = Some(onboarding);
+                        if let Stage::Opening(opening) = &mut state.stage {
+                            opening.stopped = Some(unknown.to_owned());
+                        }
                     },
                     cx,
                 );
             }
-            Err(error) => self.fail(error, cx),
+            None => {}
+        }
+    }
+
+    fn sealing_for(&self) -> Option<(Vec<u8>, String)> {
+        let Stage::Attached(attached) = &self.state.stage else {
+            return None;
+        };
+        let heard = attached.heard.as_ref()?;
+        match &heard.waiting {
+            Waiting::Input(input) => match &input.kind {
+                InputKind::ModelAccount { node } => Some((node.clone(), attached.endpoint.clone())),
+                InputKind::Text { .. } | InputKind::Choose { .. } => None,
+            },
+            _ => None,
         }
     }
 
@@ -677,637 +1001,6 @@ impl Founding {
         true
     }
 
-    pub fn pick_halo(&mut self, picked: Option<usize>, cx: &mut Context<Self>) {
-        self.edit(|state| state.halo_picked = picked, cx);
-    }
-
-    pub fn name(&mut self, network: String, other_halo: String, cx: &mut Context<Self>) {
-        let network = network.trim().to_owned();
-        if network.is_empty() {
-            return self.fail("Name the network first.", cx);
-        }
-        if let Err(refused) = ducklink::network_label(&network) {
-            return self.fail(refused.sentence, cx);
-        }
-        let halo = match self.state.halo_picked {
-            Some(nth) => self.state.halo.get(nth).cloned().unwrap_or_default(),
-            None => other_halo.trim().to_owned(),
-        };
-        if halo.is_empty() {
-            return self.fail("Say where members reach this node.", cx);
-        }
-        self.naming = Some((network, halo));
-        self.clear_error(cx);
-        self.found(cx);
-    }
-
-    pub fn found(&mut self, cx: &mut Context<Self>) {
-        if self.state.busy {
-            return;
-        }
-        let Some((network, halo)) = self.naming.clone() else {
-            return self.show(Screen::Found, cx);
-        };
-        let Some(code) = self.code.clone() else {
-            return self.show(node_screen(), cx);
-        };
-        if self.state.catalog.is_none() {
-            if self.cataloging.is_none() {
-                self.load_catalog(cx);
-            }
-            return self.fail(
-                "The node's apps aren't listed yet: found once they are.",
-                cx,
-            );
-        }
-        let time = match &self.chosen {
-            Some((chosen, time)) if *chosen == network => *time,
-            _ => now_ms(),
-        };
-        self.chosen = Some((network.clone(), time));
-        self.begin(cx);
-        let steps = found_steps(&network, &self.state.endpoint);
-        self.edit(|state| state.found = steps, cx);
-        let named = network.clone();
-        let key = async move { founder_key(&named, time).await };
-        self.found_call = Some(spawn_on_runtime(cx, key, move |this, key, cx| {
-            this.keyed(code, (network, halo, time), key, cx)
-        }));
-    }
-
-    fn keyed(
-        &mut self,
-        code: node_seal::SetupCode,
-        (network, halo, time): (String, String, u64),
-        key: Result<Arc<dyn Signer>, String>,
-        cx: &mut Context<Self>,
-    ) {
-        let founder = match key {
-            Ok(founder) => founder,
-            Err(error) => {
-                self.found_call = None;
-                self.edit(
-                    |state| {
-                        state.busy = false;
-                        fail_at(&mut state.found, 0, error);
-                    },
-                    cx,
-                );
-                return;
-            }
-        };
-        self.edit(|state| reach(&mut state.found, FOUNDING_STEP), cx);
-        let found = Found {
-            network: network.clone(),
-            time,
-            founder: founder.public_key().to_vec(),
-            halo: halo.clone(),
-            picked: self.state.picked.clone(),
-        };
-        let endpoint = self.state.endpoint.clone();
-        let work = async move { founding::found(&rpc_client(&endpoint), &code, found).await };
-        self.found_call = Some(spawn_on_runtime(cx, work, move |this, answer, cx| {
-            this.founded(network, halo, answer, cx)
-        }));
-    }
-
-    fn founded(
-        &mut self,
-        network: String,
-        halo: String,
-        answer: Result<Founded, String>,
-        cx: &mut Context<Self>,
-    ) {
-        self.found_call = None;
-        match answer {
-            Ok(Founded {
-                node,
-                halo: key,
-                read,
-            }) => {
-                self.code = None;
-                self.chosen = None;
-                self.pending = Some(Work::Account);
-                self.founder = None;
-                self.seen = Seen::Nothing;
-                self.naming = None;
-                let mut steps = vec![
-                    step(
-                        "Network founded",
-                        format!("Reached at {halo}"),
-                        Progress::Done,
-                    ),
-                    step(
-                        "Your account",
-                        "Signed by this device".to_owned(),
-                        Progress::Running,
-                    ),
-                    step(
-                        "Your validator vote",
-                        "This node's vote, held by your account".to_owned(),
-                        Progress::Waiting,
-                    ),
-                    step(
-                        "Program code",
-                        "Held for each program a node of this network can run".to_owned(),
-                        Progress::Waiting,
-                    ),
-                ];
-                if self.state.runs(MODEL) {
-                    steps.push(step(
-                        "Models",
-                        "This node holds the model accounts you add".to_owned(),
-                        Progress::Waiting,
-                    ));
-                }
-                if self.state.runs(CROSSPOND) {
-                    steps.push(step(
-                        "Links to other networks",
-                        "This node carries the links you approve".to_owned(),
-                        Progress::Waiting,
-                    ));
-                }
-                self.edit(
-                    |state| {
-                        state.busy = false;
-                        state.network = network;
-                        state.node = node;
-                        state.halo_key = key;
-                        state.read = read;
-                        state.steps = steps;
-                        state.found.clear();
-                    },
-                    cx,
-                );
-                let endpoint = self.state.endpoint.clone();
-                self.session
-                    .update(cx, |session, cx| session.connect(endpoint, cx));
-            }
-            Err(error) => {
-                self.edit(
-                    |state| {
-                        state.busy = false;
-                        fail_at(&mut state.found, FOUNDING_STEP, error);
-                    },
-                    cx,
-                );
-            }
-        }
-    }
-
-    pub fn finish_setting_up(&mut self, cx: &mut Context<Self>) {
-        self.account.update(cx, |account, cx| account.show_desk(cx));
-    }
-
-    pub fn meet_team(&mut self, cx: &mut Context<Self>) {
-        if self.state.model.is_none() {
-            return self.fail("Pick the agents' model first.", cx);
-        }
-        self.clear_error(cx);
-        self.show(Screen::Start, cx);
-    }
-
-    fn list_models(&mut self, cx: &mut Context<Self>) {
-        let (client, network) = self.reached(cx);
-        self.edit(|state| state.asking = true, cx);
-        self.listing = Some(cx.spawn(async move |this, cx| {
-            let listing = async {
-                use futures::StreamExt as _;
-                let seat = Seat::new(client.clone(), network.clone())?;
-                let unheard = |error: noded_client::Error| error.to_string();
-                let model_wrote = client.changed_keys(MODEL).await.map_err(unheard)?;
-                let model_wrote = model_wrote.map(|wrote| wrote.map(drop).map_err(unheard));
-                let seen = |accounts: Vec<ModelAccount>| {
-                    let shown = |state: &mut FoundingState| {
-                        state.busy = false;
-                        state.accounts = accounts;
-                    };
-                    let _ = this.update(cx, |this, cx| this.edit(shown, cx));
-                };
-                let pool = founding::ready_providers(&seat.node(), model_wrote, seen).await?;
-                harness_lists(&client, &network, pool).await
-            };
-            let listed = on_runtime(listing).await;
-            let _ = this.update(cx, |this, cx| this.listed(listed, cx));
-        }));
-    }
-
-    fn listed(&mut self, listed: Result<Vec<Offered>, String>, cx: &mut Context<Self>) {
-        self.listing = None;
-        self.edit(|state| state.asking = false, cx);
-        match listed {
-            Ok(models) => {
-                self.edit(
-                    |state| {
-                        state.busy = false;
-                        state.model = newest(&models).first().copied();
-                        state.models = models;
-                    },
-                    cx,
-                );
-            }
-            Err(error) => self.fail(error, cx),
-        }
-    }
-
-    pub fn pick_model(&mut self, nth: usize, cx: &mut Context<Self>) {
-        self.edit(|state| state.model = Some(nth), cx);
-    }
-
-    pub fn start(&mut self, open: impl FnOnce(String, &mut App) + 'static, cx: &mut Context<Self>) {
-        let state = &self.state;
-        let Some(picked) = state.model.and_then(|nth| state.models.get(nth)) else {
-            return self.fail(
-                "Connect a model account and pick the team's model first.",
-                cx,
-            );
-        };
-        let (provider, model) = (picked.provider.clone(), picked.id.clone());
-        let founder = match self.account.read(cx).get().account {
-            Some(Some((number, _))) => number,
-            _ => return self.fail("Your account is not made yet.", cx),
-        };
-        let onboarding = match self.state.onboarding.clone() {
-            Some(Ok(onboarding)) => onboarding,
-            Some(Err(why)) => return self.fail(why, cx),
-            None => return self.fail("The node gave nothing to start the team with.", cx),
-        };
-        let steps = team_steps(&onboarding.names(), &onboarding.rooms, &onboarding.room);
-        let starting = Starting {
-            founder,
-            onboarding,
-            model: (provider, model),
-            members: Vec::new(),
-            open: Box::new(open),
-        };
-        self.begin(cx);
-        self.edit(|state| state.team = steps, cx);
-        self.team(Team::Accounts, starting, cx);
-    }
-
-    fn team(&mut self, step: Team, starting: Starting, cx: &mut Context<Self>) {
-        self.edit(|state| reach(&mut state.team, step as usize), cx);
-        let (client, network) = {
-            let account = self.account.read(cx);
-            (account.client(), account.network().to_owned())
-        };
-        let (founder, onboarding) = (starting.founder, starting.onboarding.clone());
-        let members = starting.members.clone();
-        let wanted = match step {
-            Team::Files => {
-                let at = founding::Where {
-                    network: &self.state.network,
-                    node: &self.state.halo_key,
-                    reached: &self.state.endpoint,
-                    read: &self.state.read,
-                };
-                let model = (starting.model.0.as_str(), starting.model.1.as_str());
-                founding::team_files(&onboarding, &members, model, &at)
-            }
-            Team::Accounts | Team::Rooms | Team::Hello => Vec::new(),
-        };
-        let job = async move {
-            let seat = Seat::new(client, network)?;
-            let node = seat.node();
-            match step {
-                Team::Accounts => founding::team_accounts(&node, founder, &onboarding)
-                    .await
-                    .map(Teamed::Members),
-                Team::Files => founding::configure_team(&node, founder, &members, &wanted)
-                    .await
-                    .map(|()| Teamed::Next(Team::Rooms)),
-                Team::Rooms => founding::open_rooms(&node, &onboarding.rooms)
-                    .await
-                    .map(|()| Teamed::Next(Team::Hello)),
-                Team::Hello => {
-                    let greeter = members
-                        .first()
-                        .ok_or_else(|| "the team has no members".to_owned())?;
-                    founding::greet(&node, founder, greeter, &onboarding.room)
-                        .await
-                        .map(Teamed::Greeted)
-                }
-            }
-        };
-        self.call = Some(spawn_on_runtime(cx, job, move |this, teamed, cx| {
-            this.teamed(step, starting, teamed, cx)
-        }));
-    }
-
-    fn teamed(
-        &mut self,
-        step: Team,
-        mut starting: Starting,
-        teamed: Result<Teamed, String>,
-        cx: &mut Context<Self>,
-    ) {
-        self.call = None;
-        match teamed {
-            Err(error) => {
-                self.edit(
-                    |state| {
-                        state.busy = false;
-                        fail_at(&mut state.team, step as usize, error);
-                    },
-                    cx,
-                );
-            }
-            Ok(Teamed::Members(members)) => {
-                starting.members = members;
-                self.team(Team::Files, starting, cx);
-            }
-            Ok(Teamed::Next(next)) => self.team(next, starting, cx),
-            Ok(Teamed::Greeted(room)) => {
-                self.listing = None;
-                self.edit(
-                    |state| {
-                        state.busy = false;
-                        state.asking = false;
-                        let every_step = state.team.len();
-                        reach(&mut state.team, every_step);
-                    },
-                    cx,
-                );
-                self.account.update(cx, |account, cx| account.show_desk(cx));
-                (starting.open)(room, cx);
-                self.account.update(cx, |account, cx| account.welcome(cx));
-            }
-        }
-    }
-
-    fn session_moved(&mut self, session: &Entity<Session>, cx: &mut Context<Self>) {
-        if self.pending != Some(Work::Account) {
-            return;
-        }
-        let unreached = unreached(session.read(cx).get());
-        self.edit(
-            |state| {
-                let Some(step) = state.steps.get_mut(ACCOUNT_STEP) else {
-                    return;
-                };
-                match unreached {
-                    Some(error) => {
-                        step.progress = Progress::Failed;
-                        state.error = error;
-                    }
-                    None if step.progress == Progress::Failed => {
-                        step.progress = Progress::Running;
-                        state.error.clear();
-                    }
-                    None => {}
-                }
-            },
-            cx,
-        );
-    }
-
-    fn account_moved(&mut self, account: &Entity<Account>, cx: &mut Context<Self>) {
-        if self.pending != Some(Work::Account) {
-            return;
-        }
-        let answer = {
-            let account = account.read(cx);
-            let on_this_network = account.network() == self.state.network;
-            account.get().account.clone().filter(|_| on_this_network)
-        };
-        match (self.seen, answer) {
-            (Seen::Nothing, Some(None)) => self.seen = Seen::NoAccount,
-            (Seen::Nothing, Some(Some((number, _)))) => {
-                self.seen = Seen::Genesis;
-                self.founder = Some(number);
-                self.show(
-                    Screen::Account {
-                        step: AccountStep::Name,
-                    },
-                    cx,
-                );
-            }
-            (Seen::NoAccount, Some(Some((number, _)))) => self.account_done(number, cx),
-            _ => {}
-        }
-    }
-
-    fn screen_moved(&mut self, screen: &Entity<Slice<Screen>>, cx: &mut Context<Self>) {
-        let renaming = self.pending == Some(Work::Account) && self.seen == Seen::Genesis;
-        if !renaming || matches!(screen.read(cx).get(), Screen::Account { .. }) {
-            return;
-        }
-        let held = {
-            let account = self.account.read(cx);
-            match (
-                account.network() == self.state.network,
-                &account.get().account,
-            ) {
-                (true, Some(Some((number, _)))) => Some(*number),
-                _ => self.founder,
-            }
-        };
-        if let Some(number) = held {
-            self.account_done(number, cx);
-        }
-    }
-
-    fn account_done(&mut self, number: u64, cx: &mut Context<Self>) {
-        self.founder = Some(number);
-        self.edit(
-            |state| {
-                if let Some(step) = state.steps.get_mut(ACCOUNT_STEP) {
-                    step.caption = format!("Account {number}, signed by this device");
-                    step.progress = Progress::Done;
-                }
-            },
-            cx,
-        );
-        self.edit(|state| state.models_next = ModelsNext::Team, cx);
-        match self.state.runs(HARNESS) {
-            true => self.show(Screen::Models, cx),
-            false => self.show(Screen::Founding, cx),
-        }
-        self.pending = Work::Account.next(self.setup());
-        if let Some(work) = self.pending {
-            self.work(work, cx);
-        }
-    }
-
-    fn work(&mut self, work: Work, cx: &mut Context<Self>) {
-        let Some(founder) = self.founder else {
-            return;
-        };
-        let (client, network) = self.reached(cx);
-        let node = self.state.node.clone();
-        let halo = self.state.halo_key.clone();
-        let setup = self.setup();
-        if work == Work::Account {
-            return;
-        }
-        self.edit(
-            |state| {
-                state.error.clear();
-                if let Some(step) = state.steps.get_mut(work.step(setup)) {
-                    step.progress = Progress::Running;
-                }
-            },
-            cx,
-        );
-        let job = async move {
-            let seat = Seat::new(client, network)?;
-            let on = seat.node();
-            match work {
-                Work::Vote => founding::vote(&on, founder, &node).await,
-                Work::Codes => founding::hold_codes(&on).await,
-                Work::Model => founding::place(&on, &halo, MODEL, None).await,
-                Work::Link => founding::place(&on, &halo, CROSSPOND, None).await,
-                Work::Account => Ok(()),
-            }
-        };
-        self.call = Some(spawn_on_runtime(cx, job, move |this, done, cx| {
-            this.worked(work, done, cx)
-        }));
-    }
-
-    fn worked(&mut self, work: Work, done: Result<(), String>, cx: &mut Context<Self>) {
-        self.call = None;
-        let setup = self.setup();
-        if let Err(error) = done {
-            self.edit(
-                |state| {
-                    state.error = error;
-                    if let Some(step) = state.steps.get_mut(work.step(setup)) {
-                        step.progress = Progress::Failed;
-                    }
-                },
-                cx,
-            );
-            return;
-        }
-        let next = work.next(setup);
-        let step_finished = next.is_none_or(|next| next.step(setup) != work.step(setup));
-        self.pending = next;
-        self.edit(
-            |state| {
-                let finished = state
-                    .steps
-                    .get_mut(work.step(setup))
-                    .filter(|_| step_finished);
-                if let Some(step) = finished {
-                    step.progress = Progress::Done;
-                }
-            },
-            cx,
-        );
-        match next {
-            Some(next) => self.work(next, cx),
-            None if self.state.runs(HARNESS) => self.list_models(cx),
-            None => {}
-        }
-    }
-
-    fn setup(&self) -> Setup {
-        Setup {
-            models: self.state.runs(MODEL),
-            links: self.state.runs(CROSSPOND),
-        }
-    }
-
-    pub fn set_up_done(&self) -> bool {
-        let steps_done = self
-            .state
-            .steps
-            .iter()
-            .all(|step| step.progress == Progress::Done);
-        self.pending.is_none() && steps_done
-    }
-
-    pub fn retry(&mut self, cx: &mut Context<Self>) {
-        match self.pending {
-            Some(Work::Account) => {
-                let session = self.session.read(cx).get();
-                let stopped = session.connected && matches!(session.link, Link::Disconnected(_));
-                let unreached = !session.connected && !session.connecting;
-                if stopped {
-                    self.session.update(cx, |session, cx| session.poll_now(cx));
-                } else if unreached {
-                    let endpoint = self.state.endpoint.clone();
-                    self.session
-                        .update(cx, |session, cx| session.connect(endpoint, cx));
-                }
-            }
-            Some(work) if self.call.is_none() => self.work(work, cx),
-            _ => {}
-        }
-    }
-
-    pub fn open_models(&mut self, cx: &mut Context<Self>) {
-        self.edit(
-            |state| {
-                state.login = None;
-                state.adding = None;
-                state.error.clear();
-                state.models_next = ModelsNext::Desk;
-            },
-            cx,
-        );
-        self.show(Screen::Models, cx);
-        self.list_models(cx);
-    }
-
-    pub fn leave_models(&mut self, cx: &mut Context<Self>) {
-        self.call = None;
-        self.listing = None;
-        self.catching = None;
-        self.edit(
-            |state| {
-                state.busy = false;
-                state.asking = false;
-                state.login = None;
-                state.adding = None;
-                state.error.clear();
-            },
-            cx,
-        );
-        self.account.update(cx, |account, cx| account.show_desk(cx));
-    }
-
-    fn reached(&self, cx: &Context<Self>) -> (noded_client::Client, String) {
-        let account = self.account.read(cx);
-        (account.client(), account.network().to_owned())
-    }
-
-    fn owner(&self, cx: &Context<Self>) -> Option<u64> {
-        match self.account.read(cx).get().account {
-            Some(Some((number, _))) => Some(number),
-            _ => None,
-        }
-    }
-
-    fn changed(
-        &mut self,
-        job: impl Future<Output = Result<(), String>> + 'static,
-        cx: &mut Context<Self>,
-    ) {
-        self.begin(cx);
-        self.call = Some(spawn_on_runtime(cx, job, Self::change_done));
-    }
-
-    fn change_done(&mut self, done: Result<(), String>, cx: &mut Context<Self>) {
-        self.call = None;
-        self.catching = None;
-        let added = done.is_ok();
-        self.edit(
-            |state| {
-                state.login = None;
-                if added {
-                    state.adding = None;
-                }
-            },
-            cx,
-        );
-        match done {
-            Ok(()) => self.list_models(cx),
-            Err(error) => self.fail(error, cx),
-        }
-    }
-
     fn begin_login(
         &mut self,
         provider: &'static Provider,
@@ -1352,13 +1045,27 @@ impl Founding {
         if pasted.is_empty() {
             return self.fail("Paste the code, or the address the browser ended on.", cx);
         }
+        let Login {
+            id, provider, name, ..
+        } = login;
+        if let Some((node, endpoint)) = self.sealing_for() {
+            let client = rpc_client(&endpoint);
+            let to = ModelTo {
+                provider: provider.clone(),
+                name: name.clone(),
+                node,
+            };
+            let sealing = async move {
+                let made = sign_in::finish(&client, &id, &pasted, to).await;
+                made.map(|made| founding::founding_account(provider, name, made))
+                    .map_err(founding::said)
+            };
+            return self.sealed(sealing, cx);
+        }
         let Some(owner) = self.owner(cx) else {
             return self.fail("Your account is not made yet.", cx);
         };
         let (client, network) = self.reached(cx);
-        let Login {
-            id, provider, name, ..
-        } = login;
         let to = (provider, name);
         let job = async move {
             let seat = Seat::new(client, network)?;
@@ -1383,21 +1090,57 @@ impl Founding {
         if key.is_empty() {
             return self.fail("Paste the API key.", cx);
         }
-        let Some(owner) = self.owner(cx) else {
-            return self.fail("Your account is not made yet.", cx);
-        };
-        let (client, network) = self.reached(cx);
         let keyed = Keyed {
             wire,
             base: wire.base().to_owned(),
             key,
         };
+        if let Some((node, _)) = self.sealing_for() {
+            let to = ModelTo {
+                provider: provider.id.to_owned(),
+                name: name.clone(),
+                node,
+            };
+            let made = sign_in::key(keyed, to).map_err(founding::said);
+            let sealed =
+                made.map(|made| founding::founding_account(provider.id.to_owned(), name, made));
+            return self.sealed(async move { sealed }, cx);
+        }
+        let Some(owner) = self.owner(cx) else {
+            return self.fail("Your account is not made yet.", cx);
+        };
+        let (client, network) = self.reached(cx);
         let to = (provider.id.to_owned(), name);
         let job = async move {
             let seat = Seat::new(client, network)?;
             founding::keyed(&seat.node(), owner, keyed, to).await
         };
         self.changed(job, cx);
+    }
+
+    fn sealed(
+        &mut self,
+        sealing: impl Future<Output = Result<SealedAccount, String>> + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.begin(cx);
+        self.call = Some(spawn_on_runtime(cx, sealing, |this, sealed, cx| {
+            this.call = None;
+            this.catching = None;
+            match sealed {
+                Ok(sealed) => {
+                    this.edit(
+                        |state| {
+                            state.login = None;
+                            state.adding = None;
+                        },
+                        cx,
+                    );
+                    this.tell(Said::Reply(Reply::ModelAccount(sealed)), cx);
+                }
+                Err(error) => this.fail(error, cx),
+            }
+        }));
     }
 
     pub fn remove(&mut self, provider: String, name: String, cx: &mut Context<Self>) {
@@ -1408,6 +1151,148 @@ impl Founding {
         };
         self.changed(job, cx);
     }
+
+    pub fn open_models(&mut self, cx: &mut Context<Self>) {
+        self.edit(
+            |state| {
+                state.login = None;
+                state.adding = None;
+                state.error.clear();
+            },
+            cx,
+        );
+        self.show(Screen::Models, cx);
+        self.list_models(cx);
+    }
+
+    pub fn leave_models(&mut self, cx: &mut Context<Self>) {
+        self.call = None;
+        self.listing = None;
+        self.catching = None;
+        self.edit(
+            |state| {
+                state.busy = false;
+                state.asking = false;
+                state.login = None;
+                state.adding = None;
+                state.error.clear();
+            },
+            cx,
+        );
+        self.account.update(cx, |account, cx| account.show_desk(cx));
+    }
+
+    fn list_models(&mut self, cx: &mut Context<Self>) {
+        let (client, network) = self.reached(cx);
+        self.edit(|state| state.asking = true, cx);
+        self.listing = Some(cx.spawn(async move |this, cx| {
+            let listing = async {
+                use futures::StreamExt as _;
+                let seat = Seat::new(client.clone(), network.clone())?;
+                let unheard = |error: noded_client::Error| error.to_string();
+                let model_wrote = client.changed_keys(MODEL).await.map_err(unheard)?;
+                let model_wrote = model_wrote.map(|wrote| wrote.map(drop).map_err(unheard));
+                let seen = |accounts: Vec<ModelAccount>| {
+                    let shown = |state: &mut FoundingState| {
+                        state.busy = false;
+                        state.accounts = accounts;
+                    };
+                    let _ = this.update(cx, |this, cx| this.edit(shown, cx));
+                };
+                let pool = founding::ready_providers(&seat.node(), model_wrote, seen).await?;
+                harness_lists(&client, &network, pool).await
+            };
+            let listed = on_runtime(listing).await;
+            let _ = this.update(cx, |this, cx| this.listed(listed, cx));
+        }));
+    }
+
+    fn listed(&mut self, listed: Result<Vec<Offered>, String>, cx: &mut Context<Self>) {
+        self.listing = None;
+        self.edit(|state| state.asking = false, cx);
+        match listed {
+            Ok(models) => self.edit(
+                |state| {
+                    state.busy = false;
+                    state.models = models;
+                },
+                cx,
+            ),
+            Err(error) => {
+                self.fail(error, cx);
+                false
+            }
+        };
+    }
+
+    fn reached(&self, cx: &Context<Self>) -> (noded_client::Client, String) {
+        let account = self.account.read(cx);
+        (account.client(), account.network().to_owned())
+    }
+
+    fn owner(&self, cx: &Context<Self>) -> Option<u64> {
+        match self.account.read(cx).get().account {
+            Some(Some((number, _))) => Some(number),
+            _ => None,
+        }
+    }
+
+    fn changed(
+        &mut self,
+        job: impl Future<Output = Result<(), String>> + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.begin(cx);
+        self.call = Some(spawn_on_runtime(cx, job, Self::change_done));
+    }
+
+    fn change_done(&mut self, done: Result<(), String>, cx: &mut Context<Self>) {
+        self.call = None;
+        self.catching = None;
+        let added = done.is_ok();
+        self.edit(
+            |state| {
+                state.login = None;
+                if added {
+                    state.adding = None;
+                }
+            },
+            cx,
+        );
+        match done {
+            Ok(()) => self.list_models(cx),
+            Err(error) => self.fail(error, cx),
+        }
+    }
+}
+
+async fn kept() -> Result<Option<Record>, String> {
+    let read = rt::task::blocking(|| match crate::contract::os().secrets() {
+        Some(store) => store.get(RECORD),
+        None => Ok(None),
+    })
+    .await;
+    let read =
+        read.map_err(|_| "reading the founding this device keeps did not finish".to_owned())?;
+    let Some(bytes) = read.map_err(|refused| refused.sentence())? else {
+        return Ok(None);
+    };
+    let record = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+    Ok(Some(record))
+}
+
+async fn keep(record: Option<Record>) -> Result<(), String> {
+    let bytes = match &record {
+        Some(record) => Some(serde_json::to_vec(record).map_err(|error| error.to_string())?),
+        None => None,
+    };
+    let kept = rt::task::blocking(move || match crate::contract::os().secrets() {
+        Some(store) => store.set(RECORD, bytes.as_deref()),
+        None => Ok(()),
+    })
+    .await;
+    let kept = kept.map_err(|_| "keeping the founding on this device did not finish".to_owned())?;
+    kept.map_err(|refused| refused.sentence())
 }
 
 async fn harness_lists(
@@ -1420,7 +1305,12 @@ async fn harness_lists(
     let unheard = |error: noded_client::Error| error.to_string();
     let mut wrote = client.changed_keys(HARNESS).await.map_err(unheard)?;
     let (_, mut offered) = offered_by(client, network, &providers, true).await?;
-    while offered.is_empty() && !providers.is_empty() {
+    loop {
+        let unlisted = offered.is_empty();
+        let listing = !providers.is_empty();
+        if !(unlisted & listing) {
+            return Ok(offered);
+        }
         let Some(change) = wrote.next().await else {
             return Err(
                 "The node stopped telling harness's writes before any model was listed.".to_owned(),
@@ -1429,7 +1319,6 @@ async fn harness_lists(
         change.map_err(unheard)?;
         offered = offered_by(client, network, &providers, false).await?.1;
     }
-    Ok(offered)
 }
 
 async fn offered_by(
@@ -1531,66 +1420,53 @@ fn free_name(provider: &Provider, accounts: &[ModelAccount]) -> String {
 }
 
 fn unreached(session: &SessionState) -> Option<String> {
+    let given_up = !session.connected & !session.connecting;
     match &session.link {
         Link::Disconnected(why) => Some(format!("Your node can't be reached: {why}.")),
         Link::Reconnecting => {
             Some("Your node stopped answering. ducktape keeps reaching for it.".to_owned())
         }
-        Link::Connected
-            if !session.connected && !session.connecting && !session.error.is_empty() =>
-        {
-            Some(session.error.clone())
-        }
+        Link::Connected if given_up & !session.error.is_empty() => Some(session.error.clone()),
         Link::Connected => None,
     }
 }
 
+fn first_stage() -> Stage {
+    match crate::contract::os().local_node() {
+        Some(_) => Stage::Where,
+        None => Stage::Address,
+    }
+}
+
+fn first_watch() -> Watching {
+    Watching {
+        founding: 0,
+        seen: 0,
+    }
+}
+
+fn step_of(step: &abi::founding::Step) -> Step {
+    let progress = match step.progress {
+        abi::founding::Progress::Waiting => Progress::Waiting,
+        abi::founding::Progress::Running => Progress::Running,
+        abi::founding::Progress::Done => Progress::Done,
+        abi::founding::Progress::Failed => Progress::Failed,
+    };
+    Step {
+        title: step.title.clone(),
+        caption: step.caption.clone(),
+        progress,
+    }
+}
+
 fn install_steps(reached: usize) -> Vec<Step> {
-    let steps = INSTALL.iter();
-    let steps = steps.map(|(title, caption)| step(title, *caption, Progress::Waiting));
+    let steps = INSTALL.iter().map(|(title, caption)| Step {
+        title: (*title).to_owned(),
+        caption: (*caption).to_owned(),
+        progress: Progress::Waiting,
+    });
     let mut steps: Vec<Step> = steps.collect();
     reach(&mut steps, reached);
-    steps
-}
-
-fn found_steps(network: &str, endpoint: &str) -> Vec<Step> {
-    let mut steps = vec![
-        step(
-            "Founder key",
-            format!("Made on this device for {network}"),
-            Progress::Waiting,
-        ),
-        step(
-            &format!("Founding {network}"),
-            format!("The node at {endpoint} makes the genesis and starts the chain"),
-            Progress::Waiting,
-        ),
-    ];
-    reach(&mut steps, 0);
-    steps
-}
-
-fn team_steps(names: &[&str], rooms: &[String], room: &str) -> Vec<Step> {
-    let hello = match names.first() {
-        Some(first) => format!("{first} says hello"),
-        None => "Hello".to_owned(),
-    };
-    let rooms: Vec<String> = rooms.iter().map(|room| format!("#{room}")).collect();
-    let mut steps = vec![
-        step(
-            "Team accounts",
-            format!("{}, managed by your account", names.join(", ")),
-            Progress::Waiting,
-        ),
-        step(
-            "Prompts and tools",
-            "Each member's prompt and where it listens, written to files".to_owned(),
-            Progress::Waiting,
-        ),
-        step("Rooms", rooms.join(", "), Progress::Waiting),
-        step(&hello, format!("In #{room}"), Progress::Waiting),
-    ];
-    reach(&mut steps, 0);
     steps
 }
 
@@ -1604,671 +1480,6 @@ fn reach(steps: &mut [Step], reached: usize) {
     }
 }
 
-fn fail_at(steps: &mut [Step], nth: usize, reason: String) {
-    if let Some(step) = steps.get_mut(nth) {
-        step.progress = Progress::Failed;
-        step.caption = reason;
-    }
-}
-
-fn node_screen() -> Screen {
-    match crate::contract::os().local_node() {
-        Some(_) => Screen::Where,
-        None => Screen::Setup,
-    }
-}
-
-fn before_setup() -> Screen {
-    match crate::contract::os().local_node() {
-        Some(_) => Screen::Where,
-        None => Screen::Connect,
-    }
-}
-
-fn step(title: &str, caption: impl Into<String>, progress: Progress) -> Step {
-    Step {
-        title: title.to_owned(),
-        caption: caption.into(),
-        progress,
-    }
-}
-
-fn now_ms() -> u64 {
-    rt::time::SystemTime::now()
-        .duration_since(rt::time::UNIX_EPOCH)
-        .map(|since| since.as_millis() as u64)
-        .unwrap_or_default()
-}
-
 #[cfg(test)]
-mod tests {
-    use super::{Link, SessionState, Setup, Work, unreached};
-
-    #[test]
-    fn setting_up_says_when_the_node_cannot_be_reached() {
-        let answering = SessionState {
-            connected: true,
-            ..SessionState::default()
-        };
-        assert_eq!(unreached(&answering), None);
-        let reaching = SessionState {
-            connecting: true,
-            ..SessionState::default()
-        };
-        assert_eq!(unreached(&reaching), None);
-        let refused = SessionState {
-            error: "127.0.0.1:8545 refused the connection".into(),
-            ..SessionState::default()
-        };
-        assert_eq!(
-            unreached(&refused).as_deref(),
-            Some("127.0.0.1:8545 refused the connection")
-        );
-        let stopped = SessionState {
-            connected: true,
-            link: Link::Reconnecting,
-            ..SessionState::default()
-        };
-        assert!(unreached(&stopped).is_some());
-        let gone = SessionState {
-            connected: true,
-            link: Link::Disconnected("it stopped answering".into()),
-            ..SessionState::default()
-        };
-        assert_eq!(
-            unreached(&gone).as_deref(),
-            Some("Your node can't be reached: it stopped answering.")
-        );
-    }
-
-    #[test]
-    fn installing_runs_each_step_in_turn() {
-        let progress = |reached: usize| -> Vec<super::Progress> {
-            let steps = super::install_steps(reached);
-            steps.into_iter().map(|step| step.progress).collect()
-        };
-        use super::Progress::{Done, Running, Waiting};
-        assert_eq!(progress(0), [Running, Waiting, Waiting]);
-        assert_eq!(progress(super::STARTING_STEP), [Done, Running, Waiting]);
-        assert_eq!(progress(super::ANSWERING_STEP), [Done, Done, Running]);
-    }
-
-    fn progress_of(steps: &[super::Step]) -> Vec<super::Progress> {
-        steps.iter().map(|step| step.progress).collect()
-    }
-
-    #[test]
-    fn founding_walks_the_key_then_the_node_and_a_refusal_names_its_reason_on_its_step() {
-        use super::Progress::{Done, Failed, Running, Waiting};
-        let progress = progress_of;
-        let mut steps = super::found_steps("halving", "http://127.0.0.1:8545");
-        assert_eq!(progress(&steps), [Running, Waiting]);
-        assert_eq!(steps[1].title, "Founding halving");
-        super::reach(&mut steps, super::FOUNDING_STEP);
-        assert_eq!(progress(&steps), [Done, Running]);
-        let refused = "This node is founded already. Connect to it instead.";
-        super::fail_at(&mut steps, super::FOUNDING_STEP, refused.to_owned());
-        assert_eq!(progress(&steps), [Done, Failed]);
-        assert_eq!(steps[1].caption, refused);
-    }
-
-    #[test]
-    fn the_team_lists_its_members_rooms_and_greeting_and_walks_each_step_in_turn() {
-        use super::Progress::{Done, Failed, Running, Waiting};
-        use super::Team;
-        let progress = progress_of;
-        let rooms = ["qa".to_owned()];
-        let names = ["chief", "tech", "reviewer"];
-        let mut steps = super::team_steps(&names, &rooms, "founders");
-        assert_eq!(progress(&steps), [Running, Waiting, Waiting, Waiting]);
-        let made = "chief, tech, reviewer, managed by your account";
-        assert_eq!(steps[0].caption, made);
-        assert_eq!(steps[2].caption, "#qa");
-        assert_eq!(steps[3].title, "chief says hello");
-        assert_eq!(steps[3].caption, "In #founders");
-        super::reach(&mut steps, Team::Rooms as usize);
-        assert_eq!(progress(&steps), [Done, Done, Running, Waiting]);
-        let refused = "chat refused it";
-        super::fail_at(&mut steps, Team::Rooms as usize, refused.to_owned());
-        assert_eq!(progress(&steps), [Done, Done, Failed, Waiting]);
-        assert_eq!(steps[2].caption, refused);
-        let every_step = steps.len();
-        super::reach(&mut steps, every_step);
-        assert_eq!(progress(&steps), [Done, Done, Done, Done]);
-    }
-
-    #[test]
-    fn install_reads_the_address_and_the_code_the_node_waits_under() {
-        use crate::contract::Installed;
-        let printed = "{\"address\":\"http://127.0.0.1:8545\",\"setup_code\":\"ABCD\"}\n";
-        let installed = Installed::read(printed).unwrap();
-        assert_eq!(installed.address, "http://127.0.0.1:8545");
-        assert_eq!(installed.setup_code.as_deref(), Some("ABCD"));
-        let founded = "{\"address\":\"http://127.0.0.1:8545\",\"setup_code\":null}";
-        assert_eq!(Installed::read(founded).unwrap().setup_code, None);
-        assert!(Installed::read("ducktape: refused").is_err());
-    }
-
-    #[gpui_kit::test]
-    fn back_during_a_found_leaves_the_screen_and_keeps_waiting_for_the_node(
-        cx: &mut gpui_kit::TestAppContext,
-    ) {
-        use super::{Founding, Screen};
-        use gpui_kit::AppContext as _;
-        let session = cx.update(super::super::tests::session);
-        let (_, account, screen) = session.read_with(cx, |session, _| session.parts());
-        let founding = cx.new(|cx| Founding::new(screen.clone(), session.clone(), account, cx));
-        founding.update(cx, |founding, cx| {
-            founding.show(Screen::Found, cx);
-            founding.begin(cx);
-            founding.found_call = Some(gpui_kit::Task::ready(()));
-            founding.back(cx);
-        });
-        assert_eq!(
-            screen.read_with(cx, |screen, _| *screen.get()),
-            Screen::Setup
-        );
-        founding.read_with(cx, |founding, _| {
-            assert!(founding.found_in_flight());
-            assert!(founding.get().busy);
-        });
-        founding.update(cx, |founding, cx| founding.open(cx));
-        founding.read_with(cx, |founding, _| {
-            assert!(!founding.found_in_flight());
-            assert!(!founding.get().busy);
-        });
-    }
-
-    #[gpui_kit::test]
-    fn a_refused_found_fails_the_founding_step_with_the_nodes_reason(
-        cx: &mut gpui_kit::TestAppContext,
-    ) {
-        use super::Progress::{Done, Failed};
-        use super::{Founding, Screen};
-        use gpui_kit::AppContext as _;
-        let session = cx.update(super::super::tests::session);
-        let (_, account, screen) = session.read_with(cx, |session, _| session.parts());
-        let founding = cx.new(|cx| Founding::new(screen, session.clone(), account, cx));
-        let refused = "This node is founded already. Connect to it instead.";
-        founding.update(cx, |founding, cx| {
-            founding.show(Screen::Found, cx);
-            founding.begin(cx);
-            let steps = super::found_steps("halving", "http://127.0.0.1:8545");
-            founding.edit(|state| state.found = steps, cx);
-            founding.edit(
-                |state| super::reach(&mut state.found, super::FOUNDING_STEP),
-                cx,
-            );
-            let (network, halo) = ("halving".to_owned(), "127.0.0.1:4101".to_owned());
-            founding.founded(network, halo, Err(refused.to_owned()), cx);
-        });
-        founding.read_with(cx, |founding, _| {
-            let state = founding.get();
-            assert!(!state.busy);
-            assert_eq!(progress_of(&state.found), [Done, Failed]);
-            assert_eq!(state.found[1].caption, refused);
-            assert!(state.error.is_empty());
-        });
-    }
-
-    #[gpui_kit::test]
-    fn a_refused_team_step_fails_that_step_and_leaves_the_later_ones_waiting(
-        cx: &mut gpui_kit::TestAppContext,
-    ) {
-        use super::Progress::{Done, Failed, Waiting};
-        use super::{Founding, Starting, Team};
-        use gpui_kit::AppContext as _;
-        let session = cx.update(super::super::tests::session);
-        let (_, account, screen) = session.read_with(cx, |session, _| session.parts());
-        let founding = cx.new(|cx| Founding::new(screen, session.clone(), account, cx));
-        let refused = "files refused the write";
-        founding.update(cx, |founding, cx| {
-            founding.begin(cx);
-            let rooms = ["qa".to_owned()];
-            let steps = super::team_steps(&["chief"], &rooms, "founders");
-            founding.edit(|state| state.team = steps, cx);
-            founding.edit(
-                |state| super::reach(&mut state.team, Team::Files as usize),
-                cx,
-            );
-            let starting = Starting {
-                founder: 1,
-                onboarding: ducktape_founding::Onboarding {
-                    room: "founders".to_owned(),
-                    rooms: rooms.to_vec(),
-                    max_tokens: 1,
-                    members: Vec::new(),
-                    tools: Vec::new(),
-                },
-                model: ("anthropic".to_owned(), "a model".to_owned()),
-                members: Vec::new(),
-                open: Box::new(|_, _| {}),
-            };
-            founding.teamed(Team::Files, starting, Err(refused.to_owned()), cx);
-        });
-        founding.read_with(cx, |founding, _| {
-            let state = founding.get();
-            assert!(!state.busy);
-            assert_eq!(progress_of(&state.team), [Done, Failed, Waiting, Waiting]);
-            assert_eq!(state.team[1].caption, refused);
-        });
-    }
-
-    #[gpui_kit::test]
-    fn a_network_is_named_only_by_a_label(cx: &mut gpui_kit::TestAppContext) {
-        use super::{Founding, Screen};
-        use gpui_kit::AppContext as _;
-        let session = cx.update(super::super::tests::session);
-        let (_, account, screen) = session.read_with(cx, |session, _| session.parts());
-        let founding = cx.new(|cx| Founding::new(screen.clone(), session.clone(), account, cx));
-        let halo = "n0.example.org:9100";
-        founding.update(cx, |founding, cx| {
-            founding.show(Screen::Found, cx);
-            founding.name("Dachshund".into(), halo.into(), cx);
-        });
-        founding.read_with(cx, |founding, _| {
-            let error = &founding.get().error;
-            assert!(error.contains("lowercase"), "{error}");
-        });
-        assert_eq!(
-            screen.read_with(cx, |screen, _| *screen.get()),
-            Screen::Found
-        );
-        founding.update(cx, |founding, cx| {
-            founding.name("dachshund".into(), halo.into(), cx)
-        });
-        founding.read_with(cx, |founding, _| {
-            let named = ("dachshund".to_owned(), halo.to_owned());
-            assert_eq!(founding.naming, Some(named));
-        });
-    }
-
-    fn walked(setup: Setup) -> Vec<Work> {
-        std::iter::successors(Some(Work::Account), |work| work.next(setup)).collect()
-    }
-
-    struct AtAccount {
-        founding: gpui_kit::Entity<super::Founding>,
-        account: gpui_kit::Entity<super::Account>,
-        screen: gpui_kit::Entity<super::Slice<super::Screen>>,
-        node: String,
-        key: String,
-    }
-
-    impl AtAccount {
-        fn new(cx: &mut gpui_kit::TestAppContext) -> Self {
-            use super::{Founding, Progress, Screen, step};
-            use gpui_kit::AppContext as _;
-            let session = cx.update(super::super::tests::session);
-            let (_, account, screen) = session.read_with(cx, |session, _| session.parts());
-            let founding =
-                cx.new(|cx| Founding::new(screen.clone(), session.clone(), account.clone(), cx));
-            let (node, key, network) = account.read_with(cx, |account, _| {
-                let key = account.get().signer_key().to_owned();
-                let node = account.client().endpoint().to_owned();
-                (node, key, account.network().to_owned())
-            });
-            founding.update(cx, |founding, cx| {
-                founding.state.network = network;
-                founding.state.steps = vec![
-                    step("Network founded", String::new(), Progress::Done),
-                    step("Your account", String::new(), Progress::Running),
-                ];
-                founding.pending = Some(Work::Account);
-                founding.show(Screen::Founding, cx);
-            });
-            Self {
-                founding,
-                account,
-                screen,
-                node,
-                key,
-            }
-        }
-
-        fn resolve(&self, held: Option<(u64, String)>, cx: &mut gpui_kit::TestAppContext) {
-            let (node, key) = (&self.node, &self.key);
-            self.account
-                .update(cx, |account, cx| account.resolved(node, key, held, cx));
-        }
-
-        fn shown(&self, cx: &mut gpui_kit::TestAppContext) -> super::Screen {
-            self.screen.read_with(cx, |screen, _| *screen.get())
-        }
-
-        fn progress(&self, cx: &mut gpui_kit::TestAppContext) -> (Option<Work>, bool) {
-            self.founding.read_with(cx, |founding, _| {
-                let done =
-                    founding.get().steps[super::ACCOUNT_STEP].progress == super::Progress::Done;
-                (founding.pending, done)
-            })
-        }
-    }
-
-    #[gpui_kit::test]
-    fn the_founded_account_is_named_on_the_account_screen_before_the_vote(
-        cx: &mut gpui_kit::TestAppContext,
-    ) {
-        use super::{AccountStep, Screen};
-        let at = AtAccount::new(cx);
-        at.resolve(Some((7, "founder".to_owned())), cx);
-        let naming = Screen::Account {
-            step: AccountStep::Name,
-        };
-        assert_eq!(at.shown(cx), naming);
-        assert_eq!(at.progress(cx), (Some(Work::Account), false));
-        at.account.update(cx, |account, cx| {
-            account.account_created(Ok((7, "ada".to_owned())), cx)
-        });
-        assert_eq!(at.shown(cx), Screen::Founding);
-        assert_eq!(at.progress(cx), (Some(Work::Vote), true));
-    }
-
-    #[gpui_kit::test]
-    fn not_now_on_the_founded_accounts_name_screen_keeps_its_name_and_goes_on_to_the_vote(
-        cx: &mut gpui_kit::TestAppContext,
-    ) {
-        let at = AtAccount::new(cx);
-        at.resolve(Some((7, "founder".to_owned())), cx);
-        at.account
-            .update(cx, |account, cx| account.create_later(cx));
-        assert_eq!(at.shown(cx), super::Screen::Founding);
-        assert_eq!(at.progress(cx), (Some(Work::Vote), true));
-    }
-
-    #[gpui_kit::test]
-    fn a_key_with_no_account_goes_on_once_the_account_screen_makes_one(
-        cx: &mut gpui_kit::TestAppContext,
-    ) {
-        let at = AtAccount::new(cx);
-        at.resolve(None, cx);
-        assert_eq!(at.shown(cx), super::Screen::Founding);
-        assert_eq!(at.progress(cx), (Some(Work::Account), false));
-        at.account.update(cx, |account, cx| {
-            account.account_created(Ok((8, "bo".to_owned())), cx)
-        });
-        assert_eq!(at.shown(cx), super::Screen::Founding);
-        assert_eq!(at.progress(cx), (Some(Work::Vote), true));
-    }
-
-    #[test]
-    fn the_set_up_places_model_then_the_link_guest_each_only_where_the_network_runs_it() {
-        let both = Setup {
-            models: true,
-            links: true,
-        };
-        let all = [
-            Work::Account,
-            Work::Vote,
-            Work::Codes,
-            Work::Model,
-            Work::Link,
-        ];
-        assert_eq!(walked(both), all);
-        let steps = (Work::Codes.step(both), Work::Model.step(both));
-        assert_eq!((steps, Work::Link.step(both)), ((3, 4), 5));
-        let links = Setup {
-            models: false,
-            links: true,
-        };
-        let without_models = [Work::Account, Work::Vote, Work::Codes, Work::Link];
-        assert_eq!(walked(links), without_models);
-        assert_eq!(Work::Link.step(links), 4);
-        let models = Setup {
-            models: true,
-            links: false,
-        };
-        let without_links = [Work::Account, Work::Vote, Work::Codes, Work::Model];
-        assert_eq!(walked(models), without_links);
-        let neither = Setup {
-            models: false,
-            links: false,
-        };
-        assert_eq!(walked(neither), [Work::Account, Work::Vote, Work::Codes]);
-    }
-
-    #[test]
-    fn the_picker_leads_with_the_newest_of_each_family_by_the_version_its_name_ends_in() {
-        let listed = |provider: &str, names: &[&str]| -> Vec<super::Offered> {
-            let each = names.iter().map(|name| super::Offered {
-                provider: provider.to_owned(),
-                id: name.to_lowercase().replace(' ', "-"),
-                name: (*name).to_owned(),
-            });
-            each.collect()
-        };
-        let mut models = listed(
-            "anthropic",
-            &[
-                "Claude Fable 5",
-                "Claude Fable 5.2",
-                "Claude Haiku 4.5",
-                "Claude Haiku 5.5",
-                "Claude Opus 4.10",
-                "Claude Opus 4.8",
-                "Claude Opus Preview",
-            ],
-        );
-        assert_eq!(super::newest(&models), [1, 3, 4, 6]);
-        assert_eq!(super::model_name(&models, 4), "Opus 4.10");
-        models.extend(listed("openai", &["GPT-5", "Luna 2"]));
-        assert_eq!(super::newest(&models), [1, 3, 4, 6, 7, 8]);
-        assert_eq!(super::model_name(&models, 7), "GPT-5");
-        assert_eq!(super::model_name(&models, 8), "Luna 2");
-        assert_eq!(super::model_name(&models, 1), "Fable 5.2");
-    }
-
-    #[gpui_kit::test]
-    fn a_network_with_a_team_goes_from_the_founders_name_to_its_models_while_it_sets_up(
-        cx: &mut gpui_kit::TestAppContext,
-    ) {
-        let at = AtAccount::new(cx);
-        let harness = noded_client::wire::Offered {
-            id: super::HARNESS.to_owned(),
-            title: String::new(),
-            summary: String::new(),
-            roles: Vec::new(),
-            view: false,
-            founded: false,
-            required: true,
-            needs: Vec::new(),
-            needed_by: Vec::new(),
-            code: abi::BlobId::Sha256([0; 32]),
-            code_len: 0,
-            params: Vec::new(),
-        };
-        at.founding.update(cx, |founding, _| {
-            founding.state.catalog = Some(vec![harness]);
-            founding.state.models_next = super::ModelsNext::Desk;
-        });
-        at.resolve(Some((7, "founder".to_owned())), cx);
-        at.account.update(cx, |account, cx| {
-            account.account_created(Ok((7, "ada".to_owned())), cx)
-        });
-        assert_eq!(at.shown(cx), super::Screen::Models);
-        assert_eq!(at.progress(cx), (Some(Work::Vote), true));
-        let next = at
-            .founding
-            .read_with(cx, |founding, _| founding.get().models_next);
-        assert_eq!(next, super::ModelsNext::Team);
-    }
-
-    #[test]
-    fn each_providers_key_calls_the_base_the_model_program_knows_it_by() {
-        let served_by = |base: &str| {
-            let host = base.strip_prefix("https://")?.split('/').next()?;
-            match host {
-                "api.anthropic.com" => Some("anthropic"),
-                "api.openai.com" | "chatgpt.com" => Some("openai"),
-                _ => None,
-            }
-        };
-        for provider in &super::PROVIDERS {
-            let keys = provider.ways.iter().filter_map(|way| match way {
-                super::Way::Key(wire) => Some(wire.base()),
-                super::Way::Plan(_) => None,
-            });
-            for base in keys {
-                assert_eq!(served_by(base), Some(provider.id), "{provider:?}");
-            }
-        }
-    }
-
-    #[test]
-    fn a_search_keeps_the_providers_whose_name_or_company_holds_it() {
-        let named = |typed: &str| -> Vec<&str> {
-            let found = super::providers_matching(typed);
-            found.iter().map(|provider| provider.name).collect()
-        };
-        let every: Vec<&str> = super::PROVIDERS
-            .iter()
-            .map(|provider| provider.name)
-            .collect();
-        assert_eq!(named(""), every);
-        assert_eq!(named("  openai "), ["ChatGPT"]);
-        assert_eq!(named("CLAU"), ["Claude"]);
-        assert!(named("no such provider").is_empty());
-    }
-
-    static KEYS_ONLY: super::Provider = super::Provider {
-        id: "anthropic",
-        name: "Keys",
-        company: "Keys only",
-        ways: &[super::Way::Key(ducktape_founding::sign_in::Wire::Anthropic)],
-    };
-
-    fn at_models(cx: &mut gpui_kit::TestAppContext) -> gpui_kit::Entity<super::Founding> {
-        use gpui_kit::AppContext as _;
-        let session = cx.update(super::super::tests::session);
-        let (_, account, screen) = session.read_with(cx, |session, _| session.parts());
-        cx.new(|cx| super::Founding::new(screen, session.clone(), account, cx))
-    }
-
-    fn adding(
-        founding: &gpui_kit::Entity<super::Founding>,
-        cx: &mut gpui_kit::TestAppContext,
-    ) -> Option<super::Adding> {
-        founding.read_with(cx, |founding, _| founding.get().adding)
-    }
-
-    #[gpui_kit::test]
-    fn the_sheet_goes_from_the_providers_to_one_providers_ways_and_back_and_cancel_closes_it(
-        cx: &mut gpui_kit::TestAppContext,
-    ) {
-        use super::{Adding, Way};
-        use ducktape_founding::sign_in::Wire;
-        let founding = at_models(cx);
-        founding.update(cx, |founding, cx| founding.add_account(cx));
-        assert_eq!(adding(&founding, cx), Some(Adding::Providers));
-        let claude = super::provider_named("anthropic").expect("Claude is offered");
-        founding.update(cx, |founding, cx| founding.pick_provider(claude, cx));
-        let ways = Adding::Ways {
-            provider: claude,
-            way: None,
-        };
-        assert_eq!(adding(&founding, cx), Some(ways));
-        let key = Way::Key(Wire::Anthropic);
-        founding.update(cx, |founding, cx| founding.pick_way(key, cx));
-        let keyed = Adding::Ways {
-            provider: claude,
-            way: Some(key),
-        };
-        assert_eq!(adding(&founding, cx), Some(keyed));
-        founding.update(cx, |founding, cx| founding.back_to_providers(cx));
-        assert_eq!(adding(&founding, cx), Some(Adding::Providers));
-        founding.update(cx, |founding, cx| founding.cancel_adding(cx));
-        assert_eq!(adding(&founding, cx), None);
-    }
-
-    #[gpui_kit::test]
-    fn while_an_add_is_pending_the_sheet_stays_on_the_way_it_began_from(
-        cx: &mut gpui_kit::TestAppContext,
-    ) {
-        use super::{Adding, Way};
-        use ducktape_founding::sign_in::Wire;
-        use view_wire::methods::ModelPlan;
-        let founding = at_models(cx);
-        let claude = super::provider_named("anthropic").expect("Claude is offered");
-        let chatgpt = super::provider_named("openai").expect("ChatGPT is offered");
-        let key = Way::Key(Wire::Anthropic);
-        founding.update(cx, |founding, cx| {
-            founding.add_account(cx);
-            founding.pick_provider(claude, cx);
-            founding.pick_way(key, cx);
-            founding.begin(cx);
-            founding.call = Some(gpui_kit::Task::ready(()));
-        });
-        let began = Some(Adding::Ways {
-            provider: claude,
-            way: Some(key),
-        });
-        founding.update(cx, |founding, cx| {
-            founding.back_to_providers(cx);
-            founding.pick_provider(chatgpt, cx);
-            founding.pick_way(Way::Plan(ModelPlan::Claude), cx);
-            founding.cancel_adding(cx);
-            founding.add_account(cx);
-        });
-        assert_eq!(adding(&founding, cx), began);
-        founding.read_with(cx, |founding, _| {
-            assert!(founding.get().login.is_none(), "a plan's login began");
-            assert!(founding.get().busy, "the pending add stopped being busy");
-        });
-        founding.update(cx, |founding, cx| {
-            founding.change_done(Err("refused".to_owned()), cx)
-        });
-        assert_eq!(adding(&founding, cx), began);
-        founding.update(cx, |founding, cx| founding.back_to_providers(cx));
-        assert_eq!(adding(&founding, cx), Some(Adding::Providers));
-    }
-
-    #[gpui_kit::test]
-    fn a_provider_with_one_way_opens_that_ways_form_at_once(cx: &mut gpui_kit::TestAppContext) {
-        use super::{Adding, Way};
-        use ducktape_founding::sign_in::Wire;
-        let founding = at_models(cx);
-        founding.update(cx, |founding, cx| {
-            founding.add_account(cx);
-            founding.pick_provider(&KEYS_ONLY, cx);
-        });
-        let only = Adding::Ways {
-            provider: &KEYS_ONLY,
-            way: Some(Way::Key(Wire::Anthropic)),
-        };
-        assert_eq!(adding(&founding, cx), Some(only));
-    }
-
-    #[gpui_kit::test]
-    fn a_key_needs_a_name_and_the_key_and_only_an_added_account_closes_the_sheet(
-        cx: &mut gpui_kit::TestAppContext,
-    ) {
-        use super::Way;
-        use ducktape_founding::sign_in::Wire;
-        let founding = at_models(cx);
-        let claude = super::provider_named("anthropic").expect("Claude is offered");
-        founding.update(cx, |founding, cx| {
-            founding.add_account(cx);
-            founding.pick_provider(claude, cx);
-            founding.pick_way(Way::Key(Wire::Anthropic), cx);
-            founding.add_key(" ".to_owned(), "sk-ant".to_owned(), cx);
-        });
-        let said = |cx: &mut gpui_kit::TestAppContext| {
-            founding.read_with(cx, |founding, _| founding.get().error.clone())
-        };
-        assert_eq!(said(cx), "Name the model first.");
-        founding.update(cx, |founding, cx| {
-            founding.add_key("team".to_owned(), String::new(), cx)
-        });
-        assert_eq!(said(cx), "Paste the API key.");
-        founding.update(cx, |founding, cx| {
-            founding.change_done(Err("refused".to_owned()), cx)
-        });
-        assert!(
-            adding(&founding, cx).is_some(),
-            "a refused add closed the sheet"
-        );
-        assert_eq!(said(cx), "refused");
-        founding.update(cx, |founding, cx| founding.change_done(Ok(()), cx));
-        assert_eq!(adding(&founding, cx), None);
-    }
-}
+#[path = "founding_tests.rs"]
+mod tests;

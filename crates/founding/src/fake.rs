@@ -12,7 +12,6 @@ use crate::{Host, Node};
 #[derive(Default)]
 pub struct Fake {
     answers: Mutex<Vec<(String, Value)>>,
-    refusals: Vec<(String, Refusal)>,
     sent: Mutex<Vec<(String, Value)>>,
 }
 
@@ -25,11 +24,6 @@ impl Fake {
             answers: Mutex::new(answers.collect()),
             ..Fake::default()
         }
-    }
-
-    pub fn refusing(mut self, called: &str, refusal: Refusal) -> Fake {
-        self.refusals.push((called.to_owned(), refusal));
-        self
     }
 
     pub fn sent(&self) -> Vec<(String, Value)> {
@@ -70,32 +64,11 @@ impl Host for Fake {
     }
 
     fn send<'a>(&'a self, program: &'a str, op: Value) -> rt::Fut<'a, Result<Vec<u8>, Refusal>> {
-        let called = Fake::called(program, &op);
         self.sent
             .lock()
             .expect("the ops sent")
             .push((program.to_owned(), op));
-        let refused = (self.refusals.iter())
-            .find(|(refused, _)| *refused == called)
-            .map(|(_, refusal)| refusal.clone());
-        Box::pin(async move {
-            match refused {
-                Some(refusal) => Err(refusal),
-                None => Ok(Vec::new()),
-            }
-        })
-    }
-
-    fn hold<'a>(&'a self, _: Vec<blob::contract::Entry>) -> rt::Fut<'a, Result<(), String>> {
-        Box::pin(async { Ok(()) })
-    }
-
-    fn put<'a>(
-        &'a self,
-        blobs: Vec<(String, Vec<u8>)>,
-    ) -> rt::Fut<'a, Result<Vec<[u8; 32]>, String>> {
-        let ids = (0..blobs.len()).map(|at| [at as u8; 32]).collect();
-        Box::pin(async move { Ok(ids) })
+        Box::pin(async { Ok(Vec::new()) })
     }
 }
 

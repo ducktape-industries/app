@@ -24,7 +24,7 @@ pub(crate) use ducktape_host::session::AccountState;
 #[cfg(test)]
 pub(crate) use ducktape_host::session::AccountStep;
 pub(crate) use ducktape_host::session::{
-    Account, AccountEvent, Adding, Chain, Common, Founding, FoundingState, ModelsNext, Net, NodeAt,
+    Account, AccountEvent, Adding, Chain, Common, Founding, FoundingState, Net, NodeAt,
     Notifications, Observed, Phase, Prefs, Progress, Provider, Rail, Screen, Seats, Secret,
     Session, SessionEvent, SessionState, Shared, Slice, Teardown, TeardownRow, TeardownState,
     TeardownStep, Toast, Way, permission, spawn_on_runtime,

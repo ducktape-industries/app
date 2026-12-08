@@ -156,6 +156,61 @@ pub struct OnboardingFile {
     pub bytes: Vec<u8>,
 }
 
+/// The programs whose shapes a node's pack declares.
+#[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+pub struct ShapesAsk {
+    pub programs: Vec<String>,
+}
+
+/// A program's op, query and reply as the pack's code declares them.
+#[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+pub struct Shape {
+    pub id: String,
+    pub op: Vec<u8>,
+    pub query: Vec<u8>,
+    pub reply: Vec<u8>,
+}
+
+/// The founding a watch follows and the last of its states the watcher saw.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+pub struct Watching {
+    pub founding: u64,
+    pub seen: u64,
+}
+
+/// A frame's body and the founder's signature over it.
+#[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+pub struct Signed {
+    pub body: Vec<u8>,
+    pub proof: Vec<u8>,
+}
+
+/// A founding's state: which founding, how many states it has had, its steps and what it waits on.
+#[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+pub struct Setup {
+    pub founding: u64,
+    pub seen: u64,
+    pub progress: Vec<abi::founding::Step>,
+    pub waiting: Waiting,
+}
+
+/// What a founding waits on.
+#[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+pub enum Waiting {
+    /// Nothing: the node works.
+    Working,
+    /// The person's answer.
+    Input(abi::founding::Input),
+    /// The founder's key, made for this network and founding time.
+    Key { network: String, founded: u64 },
+    /// The founder's signature over this frame's body.
+    Sign { body: Vec<u8> },
+    /// Nothing more: the founding is done.
+    Done,
+    /// A restart: the founding stopped, and the sentence says why.
+    Failed(String),
+}
+
 /// An ask on an unfounded node's setup channel.
 #[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 pub enum SetupAsk {
@@ -168,6 +223,18 @@ pub enum SetupAsk {
     Catalog,
     /// A page of what Start seeds a new network with.
     Onboarding(OnboardingAsk),
+    /// The shapes of the pack's programs.
+    Shapes(ShapesAsk),
+    /// The founding's state once it moves past the one seen.
+    Watch(Watching),
+    /// The person's answer to the input the founding waits on.
+    Answer(abi::founding::Reply),
+    /// The founder's public key the founding waits on.
+    Keyed(Vec<u8>),
+    /// The founder's signature the founding waits on.
+    Signed(Signed),
+    /// Found again from where a stopped founding stopped.
+    Restart,
 }
 
 /// What the setup channel answers.
@@ -192,6 +259,10 @@ pub enum SetupAnswer {
     },
     Catalog(Vec<Offered>),
     Onboarding(OnboardingPage),
+    /// The shapes of the pack's programs.
+    Shapes(Vec<Shape>),
+    /// The founding's state.
+    State(Setup),
 }
 
 /// A secret as an age file sealed to the one-time recipient the node handed out for it.
