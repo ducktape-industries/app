@@ -224,11 +224,22 @@ pub fn keyboard<E: StatefulInteractiveElement>(element: E, color: Hsla) -> E {
 /// on an ink fill the ink's opposite (`Ink::ring` in the shell) — which reads
 /// over a filled button as over a bare word, and moves nothing.
 pub fn ring(color: Hsla) -> gpui_kit::BoxShadow {
+    inset(color, 2.)
+}
+
+pub const FIELD_MARK: f32 = 1.;
+
+/// What a focused field wears inside its edge: [`FIELD_MARK`] pixels in `color`.
+pub fn field_mark(color: Hsla) -> gpui_kit::BoxShadow {
+    inset(color, FIELD_MARK)
+}
+
+fn inset(color: Hsla, spread: f32) -> gpui_kit::BoxShadow {
     gpui_kit::BoxShadow {
         color,
         offset: gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(0.)),
         blur_radius: gpui_kit::px(0.),
-        spread_radius: gpui_kit::px(2.),
+        spread_radius: gpui_kit::px(spread),
         inset: true,
     }
 }
@@ -522,11 +533,11 @@ fn focusing(element: Stateful<Div>, focus: &FocusHandle) -> Stateful<Div> {
 
 /// The box of a [`text_field`] while the field is focused (`focused`),
 /// however it got there — a caret alone is too faint a mark for where typing
-/// goes: it wears the [`ring`] in `color`, and the border too (see
-/// [`focus_shown`]).
+/// goes: [`FIELD_MARK`] pixels inside its edge in `color`, and the border
+/// too, so a field with a 1px border shows exactly its border in `color`.
 pub fn around_field<E: Styled>(element: E, focused: bool, color: Hsla) -> E {
     match focused {
-        true => element.shadow(vec![ring(color)]).border_color(color),
+        true => element.shadow(vec![field_mark(color)]).border_color(color),
         false => element,
     }
 }

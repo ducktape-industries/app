@@ -424,6 +424,48 @@ fn a_focused_editor_wears_the_ring_on_the_views_box(cx: &mut gpui_kit::TestAppCo
 }
 
 #[gpui_kit::test]
+fn a_focused_editor_is_marked_by_one_pixel_in_the_chosen_accent(cx: &mut gpui_kit::TestAppContext) {
+    let grey: gpui_kit::Hsla = gpui_kit::rgb(0x808080).into();
+    let style = div()
+        .w(px(240.))
+        .h(px(60.))
+        .px_2()
+        .border_1()
+        .border_color(grey)
+        .style()
+        .clone();
+    let (tree, mut native) = mounted(area("document", None, "", style), cx);
+    let blue = design::Look {
+        accent: design::look::Accent::Blue,
+        ..design::Look::default()
+    };
+    let accent = native.update(|_, cx| {
+        crate::theme::configure_native_theme(cx);
+        crate::theme::choose(blue, cx);
+        crate::theme::hsla(crate::theme::palette(cx).accent)
+    });
+    focus(&tree, &mut native, &[named_id("document")]);
+    let (width, color) = native.update(|window, cx| {
+        crate::render::draw_frame(window, cx);
+        let scale = window.scale_factor();
+        let field = window
+            .painted_quads()
+            .into_iter()
+            .find(|quad| quad.bounds.size.width.as_f32() == 240. * scale)
+            .expect("the view's box is drawn");
+        (
+            field.border_widths.left.as_f32() / scale,
+            field.border_color,
+        )
+    });
+    assert_eq!((width, color), (1., accent));
+    let mut marked = crate::a11y::around_field(div(), true, accent);
+    let mark = crate::a11y::field_mark(accent);
+    assert_eq!(marked.style().box_shadow, Some(vec![mark.clone()]));
+    assert_eq!((mark.spread_radius, mark.inset), (px(1.), true));
+}
+
+#[gpui_kit::test]
 fn a_cursor_command_moves_the_caret_without_taking_the_keys(cx: &mut gpui_kit::TestAppContext) {
     let style = div().w(px(240.)).h(px(80.)).style().clone();
     let (tree, mut native) = mounted(area("document", None, "some words", style), cx);

@@ -406,16 +406,16 @@ mod tests {
     use super::Ink;
     use gpui_kit::{Hsla, IntoElement as _, Rgba, Styled as _};
 
-    /// A focused field's box wears the ring, its border in the ring's ink
-    /// over an error's danger; unfocused, the box keeps its border colour.
+    /// A focused field's box wears the field mark, its border in the ring's
+    /// ink over an error's danger; unfocused, the box keeps its border colour.
     #[test]
-    fn a_focused_fields_box_wears_the_ring() {
+    fn a_focused_fields_box_wears_the_field_mark() {
         let ink = Ink::of(design::Look::default(), false);
         let field = || gpui_kit::div().into_any_element();
         let mut on = super::field_box(field(), true, ink.danger, 44., &ink);
         assert_eq!(
             on.style().box_shadow,
-            Some(vec![crate::a11y::ring(ink.ring(false))])
+            Some(vec![crate::a11y::field_mark(ink.ring(false))])
         );
         assert_eq!(on.style().border_color, Some(ink.ring(false)));
         let mut off = super::field_box(field(), false, ink.danger, 44., &ink);
