@@ -6,6 +6,7 @@
 //!   "release": { "sha256_id": "…", "display": "0.1.0+9d71b254",
 //!                "notes_url": "…" },
 //!   "artifacts": { "macos-aarch64": { "sha256": "…", "size": 0, "url": "…" } },
+//!   "installers": { "macos-aarch64": { "sha256": "…", "size": 0, "url": "…" } },
 //!   "successor_key": null }
 //! ```
 //!
@@ -16,8 +17,9 @@
 //! monotonic downgrade guard: the committer time (unix seconds) of the commit
 //! the release was built from, so both channels share one order and a switch
 //! between them compares like with like. An artifact's `url` is where it is
-//! published: signed, but outside `sha256_id`, so an app that predates it
-//! computes the same id.
+//! published, and `installers` names what a person downloads to install the
+//! app (the macOS disk image): both are signed, but outside `sha256_id`, so an
+//! app that predates them computes the same id.
 
 use std::collections::BTreeMap;
 
@@ -41,6 +43,10 @@ pub struct Manifest {
     /// Keyed by [`Platform::key`] (`"<os>-<arch>"`); a `BTreeMap` so the
     /// canonical bytes do not depend on the publisher's key order.
     pub artifacts: BTreeMap<String, Artifact>,
+    /// Keyed like `artifacts`: the file a person installs from on that
+    /// platform, which the updater never reads.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub installers: BTreeMap<String, Artifact>,
     pub successor_key: Option<SuccessorKey>,
 }
 
@@ -71,14 +77,16 @@ pub struct SuccessorKey {
 
 impl Manifest {
     /// The bytes `release.sha256_id` hashes: this document, compact JSON,
-    /// fields in declaration order, artifacts sorted by key, and
-    /// `release.sha256_id` set to [`Sha::ZERO`] (it cannot contain itself).
+    /// fields in declaration order, artifacts sorted by key, without urls or
+    /// installers, and `release.sha256_id` set to [`Sha::ZERO`] (it cannot
+    /// contain itself).
     pub fn canonical_bytes(&self) -> Vec<u8> {
         let mut canonical = self.clone();
         canonical.release.sha256_id = Sha::ZERO;
         for artifact in canonical.artifacts.values_mut() {
             artifact.url = None;
         }
+        canonical.installers.clear();
         serde_json::to_vec(&canonical).expect("a Manifest always serializes")
     }
 
@@ -148,6 +156,7 @@ pub(crate) mod testkit {
                     url: None,
                 },
             )]),
+            installers: BTreeMap::new(),
             successor_key: None,
         }
         .sealed()
@@ -205,6 +214,50 @@ mod tests {
         let back: Manifest = serde_json::from_str(&json).unwrap();
         assert_eq!(back, manifest);
         assert!(back.sha256_id_is_consistent());
+    }
+
+    #[derive(Serialize, Deserialize)]
+    struct ShippedManifest {
+        schema: u32,
+        channel: String,
+        sequence: u64,
+        published_at: String,
+        release: Release,
+        artifacts: BTreeMap<String, Artifact>,
+        successor_key: Option<SuccessorKey>,
+    }
+
+    #[test]
+    fn installers_are_signed_but_left_out_of_the_id_an_installed_app_computes() {
+        let without = sample(1, "macos-aarch64", Sha::digest(b"archive"));
+        let mut manifest = without.clone();
+        manifest.installers.insert(
+            "macos-aarch64".into(),
+            Artifact {
+                sha256: Sha::digest(b"image"),
+                size: 7,
+                url: Some("https://dl.ducktape.industries/app/a.dmg".into()),
+            },
+        );
+        let manifest = manifest.sealed();
+        assert_eq!(manifest.release.sha256_id, without.release.sha256_id);
+        let json = serde_json::to_string(&manifest).unwrap();
+        assert!(json.contains("\"installers\""));
+        assert!(
+            !serde_json::to_string(&without)
+                .unwrap()
+                .contains("installers")
+        );
+        let back: Manifest = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, manifest);
+
+        let mut shipped: ShippedManifest = serde_json::from_str(&json).unwrap();
+        shipped.release.sha256_id = Sha::ZERO;
+        for artifact in shipped.artifacts.values_mut() {
+            artifact.url = None;
+        }
+        let shipped_id = Sha::digest(&serde_json::to_vec(&shipped).unwrap());
+        assert_eq!(shipped_id, manifest.release.sha256_id);
     }
 
     #[test]

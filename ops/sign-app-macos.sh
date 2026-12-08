@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# Sign a staged Ducktape.app inside-out, image it as a DMG, sign the DMG and —
-# with all three DUCKTAPE_NOTARY_* set — notarize it and staple the DMG and the
-# bundle. bundle-app-macos.sh's local path signs through here, and so does
-# the release workflows' macos-sign job, over the build job's bundle: nothing is
-# built beside the certificate.
+# Sign a staged Ducktape.app inside-out, image it as a DMG that opens to the
+# drag-to-Applications window packaging/dmg/settings.py lays out (dmgbuild,
+# installed from ops/signer/dmgbuild-requirements.txt for python3), sign the
+# DMG and — with all three DUCKTAPE_NOTARY_* set — notarize it and staple the
+# DMG and the bundle. bundle-app-macos.sh's local path signs through here, and
+# so does the release workflows' macos-sign job, over the build job's bundle:
+# nothing is built beside the certificate.
 #
 #   ops/sign-app-macos.sh <Ducktape.app> <out.dmg>
 #
@@ -37,6 +39,8 @@ case "$notary_count" in
 esac
 [[ -z "$profile" || "$identity" != - ]] || { echo "a provisioning profile requires DUCKTAPE_CODESIGN_IDENTITY" >&2; exit 1; }
 [[ -d "$app/Contents/MacOS" ]] || { echo "$app is not an app bundle" >&2; exit 1; }
+python3 -c 'import dmgbuild' 2> /dev/null \
+  || { echo "python3 has no dmgbuild: pip3 install --user --require-hashes -r $repo/ops/signer/dmgbuild-requirements.txt" >&2; exit 1; }
 contents="$app/Contents"
 work=$(mktemp -d "${TMPDIR:-/tmp}/ducktape-sign.XXXXXX")
 trap 'rm -rf "$work"' EXIT
@@ -110,11 +114,8 @@ fi
 # holds the signing certificate too) here, not on a user's Mac.
 "$contents/MacOS/ducktape-app" --version > /dev/null \
   || { echo "$app does not launch as signed (AMFI kills a signature its profile does not authorize)" >&2; exit 1; }
-image="$work/image"
-mkdir "$image"
-ditto "$app" "$image/Ducktape.app"
-ln -s /Applications "$image/Applications"
-hdiutil create -volname Ducktape -srcfolder "$image" -ov -format UDZO "$dmg"
+python3 -c 'import sys, dmgbuild; dmgbuild.build_dmg(sys.argv[1], "Ducktape", sys.argv[2], defines={"app": sys.argv[3], "background": sys.argv[4]})' \
+  "$dmg" "$repo/packaging/dmg/settings.py" "$app" "$repo/packaging/dmg/background.png"
 codesign "${sign[@]}" "$dmg"
 if [[ "$notary_count" == 3 ]]; then
   xcrun notarytool submit "$dmg" --key "$DUCKTAPE_NOTARY_KEY" \

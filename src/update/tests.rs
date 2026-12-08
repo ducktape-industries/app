@@ -228,6 +228,7 @@ fn publish_at(
                 url,
             },
         )]),
+        installers: BTreeMap::new(),
         successor_key: None,
     }
     .sealed();
@@ -1807,6 +1808,7 @@ mod macos {
                     url: None,
                 },
             )]),
+            installers: BTreeMap::new(),
             successor_key: None,
         }
         .sealed();

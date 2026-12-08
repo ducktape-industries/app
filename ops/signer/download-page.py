@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# The mirror's download page: `download-page.py <staged> <key>=<file>` writes `index.html` in <staged>, in ducktape.industries' look, listing the app's stable, nightly and development channel files and the node's release, nightly and development release.json by the urls each names.
+# The mirror's download page: `download-page.py <staged> <key>=<file>` writes `index.html` in <staged>, in ducktape.industries' look, listing the app's stable, nightly and development channel files (each platform's archive, and its installer where one is signed) and the node's release, nightly and development release.json by the urls each names.
 # <key> is the document the calling mirror is about to publish, read from <file>; the others are read from the mirror, each left out while one of its links doesn't answer.
 import html
 import json
@@ -33,9 +33,14 @@ def app_release(key, text):
     rows = []
     for platform, label in APP.items():
         artifact = released.get("artifacts", {}).get(platform)
+        installer = released.get("installers", {}).get(platform)
+        if installer:
+            sha = str(installer.get("sha256", ""))
+            rows.append((f"{label} · .dmg", installer["url"], installer.get("size"), sha))
         if artifact:
             sha = str(artifact.get("sha256", ""))
-            rows.append((label, artifact.get("url") or f"{MIRROR}app/Ducktape-{sha}-{platform}.tar.gz", artifact.get("size"), sha))
+            rows.append((f"{label} · .tar.gz" if installer else label,
+                         artifact.get("url") or f"{MIRROR}app/Ducktape-{sha}-{platform}.tar.gz", artifact.get("size"), sha))
     display = released.get("release", {}).get("display", released.get("sequence", ""))
     published_at = released.get("published_at")
     published = time.strftime(WHEN, time.strptime(published_at, "%Y-%m-%dT%H:%M:%SZ")) if published_at else ""

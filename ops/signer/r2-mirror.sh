@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The signer's r2-mirror tool: `r2-mirror.sh <inputs> <out>` uploads a published release to the R2 mirror once publish has recorded and tagged it: the archives, then on the contract job's `live N` (inputs/contract/contract.txt) the download page (download-page.py) and the channel file installed apps read after them.
+# The signer's r2-mirror tool: `r2-mirror.sh <inputs> <out>` uploads a published release to the R2 mirror once publish has recorded and tagged it: the archives and installers, then on the contract job's `live N` (inputs/contract/contract.txt) the download page (download-page.py) and the channel file installed apps read after them.
 # On `held N` the channel file goes to app/contract/N/ instead, for the switch tool to offer at the roll; either way the record a roll onto N waits on (r2.sh) follows it. It mirrors only over an older sequence at the same place, writes only the record over the same one, and reads the R2 credentials from the keychain (ops/signer/README.md).
 set -euo pipefail
 inputs=${1:?the inputs folder the signer hands over}
@@ -17,31 +17,39 @@ channel_file="$inputs/publish/$channel.json"
 staged="$(dirname "$out")/mirrored"
 mkdir -p "$staged" "$out"
 sequence=$(python3 - "$channel_file" "$inputs/publish/upload-order" "$staged" \
-  linux-x86_64="$inputs/linux/ducktape-app-x86_64-unknown-linux-gnu.tar.gz" \
-  macos-aarch64="$inputs/macos-sign/ducktape-app-aarch64-apple-darwin.app.tar.gz" <<'PY'
+  artifacts:linux-x86_64="$inputs/linux/ducktape-app-x86_64-unknown-linux-gnu.tar.gz" \
+  artifacts:macos-aarch64="$inputs/macos-sign/ducktape-app-aarch64-apple-darwin.app.tar.gz" \
+  installers:macos-aarch64="$inputs/macos-sign/ducktape-app-aarch64-apple-darwin.dmg" <<'PY'
 import hashlib, json, shutil, sys
 from pathlib import Path
 channel_file, order, staged = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3])
 manifest = json.loads(json.loads(channel_file.read_text())["manifest"])
-archives = dict(given.split("=", 1) for given in sys.argv[4:])
-if set(archives) != set(manifest["artifacts"]):
-    sys.exit(f"r2-mirror: the channel file names {sorted(manifest['artifacts'])}, not the archives handed over, {sorted(archives)}")
+handed = {"artifacts": {}, "installers": {}}
+kinds = {"artifacts": "archive", "installers": "installer"}
+for given in sys.argv[4:]:
+    field, rest = given.split(":", 1)
+    platform, path = rest.split("=", 1)
+    handed[field][platform] = path
 by_sha = {}
-for platform, path in archives.items():
-    sha = hashlib.sha256(Path(path).read_bytes()).hexdigest()
-    if manifest["artifacts"][platform]["sha256"] != sha:
-        sys.exit(f"r2-mirror: the channel file's {platform} archive is not the one handed over ({sha})")
-    by_sha[sha] = path
+for field, files in handed.items():
+    signed = manifest.get(field, {})
+    if set(files) != set(signed):
+        sys.exit(f"r2-mirror: the channel file's {field} name {sorted(signed)}, not the files handed over, {sorted(files)}")
+    for platform, path in files.items():
+        sha = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+        if signed[platform]["sha256"] != sha:
+            sys.exit(f"r2-mirror: the channel file's {platform} {kinds[field]} is not the one handed over ({sha})")
+        by_sha[sha] = path
 *names, last = order.read_text().split()
 if last != channel_file.name:
     sys.exit(f"r2-mirror: publish-release's upload order ends with {last}, not the channel file {channel_file.name}")
 for name in names:
     named = [sha for sha in by_sha if sha in name]
     if len(named) != 1:
-        sys.exit(f"r2-mirror: the upload order's {name} names no one archive handed over")
+        sys.exit(f"r2-mirror: the upload order's {name} names no one file handed over")
     shutil.copy(by_sha.pop(named[0]), staged / name)
 if by_sha:
-    sys.exit(f"r2-mirror: the upload order names no archive of sha256 {', '.join(sorted(by_sha))}")
+    sys.exit(f"r2-mirror: the upload order names no file of sha256 {', '.join(sorted(by_sha))}")
 shutil.copy(channel_file, staged / channel_file.name)
 shutil.copy(order, staged / "order")
 print(manifest["sequence"])
@@ -62,7 +70,7 @@ r2_open
 if [[ "$mirrored" -lt "$sequence" ]]; then
   while read -r name; do
     case "$name" in
-      *.tar.gz) cache="public, max-age=31536000, immutable" ;;
+      *.tar.gz|*.dmg) cache="public, max-age=31536000, immutable" ;;
       *) cache="public, max-age=60" ;;
     esac
     r2 s3 cp "$staged/$name" "s3://$bucket/app/$name" --cache-control "$cache"

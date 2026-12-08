@@ -4,10 +4,11 @@
 //! ([`ducktape_updater::layout::archive_name`]), seals the manifest of
 //! `--channel`, signs it with the seed in `RELEASE_SIGNING_KEY`, writes both
 //! into the channel's one file (`stable.json` or `nightly.json`) and checks
-//! that file the way the app does before it says done. Everything lands in
-//! `--out`, ready to upload: the archives first, then the channel file.
-//! `--sequence` is the built commit's committer time (unix seconds), the
-//! order both channels share.
+//! that file the way the app does before it says done. An `--installer` (the
+//! macOS disk image) is named the same way and signed into the manifest's
+//! `installers`. Everything lands in `--out`, ready to upload: the archives
+//! first, then the installers, then the channel file. `--sequence` is the
+//! built commit's committer time (unix seconds), the order both channels share.
 //!
 //! The seed was stored without a round trip, so BEFORE anything is signed its
 //! public half is derived and compared with the key the app pins
@@ -15,7 +16,7 @@
 //! for a dry run with a throwaway seed only: the release job never passes it.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use ducktape_updater::layout::Channel;
@@ -28,7 +29,8 @@ use ducktape_updater::{
 
 const USAGE: &str = "usage: RELEASE_SIGNING_KEY=<64 hex> publish-release --channel stable|nightly|development \
 --sequence <committer time> --display TEXT \
---published-at TIME --out DIR --archive <os>-<arch>=PATH [--archive ...] [--notes-url URL] \
+--published-at TIME --out DIR --archive <os>-<arch>=PATH [--archive ...] \
+[--installer <os>-<arch>=PATH.EXT ...] [--notes-url URL] \
 [--expect-key HEX] [--record FILES_ROOT, as the signer's release-manifest tool: SIGNER_INPUTS, \
 SIGNER_REPO, SIGNER_COMMIT and SIGNER_CHECK set, and --published-at the commit's time]";
 
@@ -41,6 +43,7 @@ struct Args {
     notes_url: String,
     out: PathBuf,
     archives: Vec<(String, PathBuf)>,
+    installers: Vec<(String, PathBuf)>,
     expect: PublicKey,
     record: Option<String>,
 }
@@ -93,11 +96,15 @@ fn handed() -> Result<Handed, String> {
     })
 }
 
+fn extension(path: &Path) -> Option<&str> {
+    path.extension().and_then(|extension| extension.to_str())
+}
+
 fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     let (mut channel, mut sequence, mut display, mut published_at, mut out) =
         (None, None, None, None, None);
     let (mut notes_url, mut archives, mut expect) = (String::new(), Vec::new(), RELEASE_KEY);
-    let mut record = None;
+    let (mut installers, mut record) = (Vec::new(), None);
     let mut args = args.into_iter();
     while let Some(flag) = args.next() {
         let value = args.next().ok_or(format!("{flag} needs a value"))?;
@@ -120,6 +127,15 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                     .ok_or("--archive takes <os>-<arch>=PATH")?;
                 archives.push((platform.to_string(), PathBuf::from(path)));
             }
+            "--installer" => {
+                let (platform, path) = value
+                    .split_once('=')
+                    .filter(|(platform, path)| {
+                        platform.matches('-').count() == 1 && extension(Path::new(path)).is_some()
+                    })
+                    .ok_or("--installer takes <os>-<arch>=PATH.EXT")?;
+                installers.push((platform.to_string(), PathBuf::from(path)));
+            }
             "--expect-key" => {
                 expect = value.parse().map_err(|_| "--expect-key takes 64 hex")?;
             }
@@ -138,6 +154,7 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
         notes_url,
         out: out.ok_or("--out is required")?,
         archives,
+        installers,
         expect,
         record,
     })
@@ -172,6 +189,29 @@ fn publish(args: &Args, seed: &str, handed: Option<&Handed>) -> Result<String, S
             return Err(format!("two archives for {platform}"));
         }
     }
+    let mut installers = BTreeMap::new();
+    for (platform, path) in &args.installers {
+        let shown = path.display().to_string();
+        let extension = extension(path).ok_or(format!("{shown} has no extension"))?;
+        let bytes = std::fs::read(path).map_err(|error| io(&shown, error))?;
+        let sha = Sha::digest(&bytes);
+        let name = layout::installer_name(&sha, platform, extension);
+        std::fs::write(args.out.join(&name), &bytes).map_err(|error| io(&name, error))?;
+        summary.push_str(&format!("{name}\n"));
+        let installer = Artifact {
+            sha256: sha,
+            size: bytes.len() as u64,
+            url: Some(layout::installer_url(
+                layout::BASE_URL,
+                &sha,
+                platform,
+                extension,
+            )),
+        };
+        if installers.insert(platform.clone(), installer).is_some() {
+            return Err(format!("two installers for {platform}"));
+        }
+    }
     let manifest = Manifest {
         schema: SCHEMA,
         channel: args.channel.name().into(),
@@ -183,6 +223,7 @@ fn publish(args: &Args, seed: &str, handed: Option<&Handed>) -> Result<String, S
             notes_url: args.notes_url.clone(),
         },
         artifacts,
+        installers,
         successor_key: None,
     }
     .sealed();
@@ -294,6 +335,7 @@ mod tests {
             notes_url: String::new(),
             out,
             archives: vec![(Platform::HOST.key(), archive)],
+            installers: Vec::new(),
             expect,
             record: None,
         }
@@ -315,6 +357,8 @@ mod tests {
                 "/o",
                 "--archive",
                 "linux-x86_64=/a.tar.gz",
+                "--installer",
+                "macos-aarch64=/d/a.dmg",
             ]
             .map(String::from),
         )
@@ -325,10 +369,16 @@ mod tests {
             parsed.archives,
             vec![("linux-x86_64".into(), PathBuf::from("/a.tar.gz"))]
         );
+        assert_eq!(
+            parsed.installers,
+            vec![("macos-aarch64".into(), PathBuf::from("/d/a.dmg"))]
+        );
         let missing = parse(["--sequence", "7"].map(String::from)).unwrap_err();
         assert_eq!(missing, "no --archive");
         let bad = parse(["--archive", "linux=/a"].map(String::from)).unwrap_err();
         assert!(bad.contains("<os>-<arch>"), "{bad}");
+        let bad = parse(["--installer", "macos-aarch64=/d/image"].map(String::from)).unwrap_err();
+        assert!(bad.contains("PATH.EXT"), "{bad}");
         let bad = parse(["--channel", "beta"].map(String::from)).unwrap_err();
         assert!(bad.contains("stable, nightly or development"), "{bad}");
         let unnamed = parse(["--archive", "linux-x86_64=/a"].map(String::from)).unwrap_err();
@@ -380,6 +430,59 @@ mod tests {
         );
         assert_eq!(artifact.url, Some(format!("{}{name}", layout::BASE_URL)));
         assert_eq!(verified.manifest.sequence, 7);
+        assert!(verified.manifest.installers.is_empty());
+    }
+
+    #[test]
+    fn an_installer_is_staged_by_its_sha_and_signed_into_the_manifest() {
+        let root = tempfile::tempdir().unwrap();
+        let archive = root.path().join("a.tar.gz");
+        std::fs::write(&archive, b"archive").unwrap();
+        let image = root.path().join("ducktape-app-aarch64-apple-darwin.dmg");
+        std::fs::write(&image, b"image").unwrap();
+        let out = root.path().join("out");
+        let seed = "07".repeat(32);
+        let key = PublicKey::of(&signing_key_from_hex(&seed).unwrap());
+        let mut asked = args(out.clone(), archive, key);
+        asked.installers = vec![("macos-aarch64".into(), image.clone())];
+        let summary = publish(&asked, &seed, None).unwrap();
+        let archive_name = layout::archive_name(&Sha::digest(b"archive"), &Platform::HOST.key());
+        let image_sha = Sha::digest(b"image");
+        let image_name = layout::installer_name(&image_sha, "macos-aarch64", "dmg");
+        assert_eq!(
+            summary,
+            format!("{archive_name}\n{image_name}\nnightly.json\n"),
+            "archives, then installers, then the channel file"
+        );
+        assert_eq!(std::fs::read(out.join(&image_name)).unwrap(), b"image");
+        let file = std::fs::read_to_string(out.join("nightly.json")).unwrap();
+        let keys = TrustedKeys {
+            pinned: key,
+            successor: None,
+        };
+        let verified = verify_manifest(
+            &SignedManifest::from_file(file.as_bytes()).unwrap(),
+            "nightly",
+            &keys,
+        )
+        .unwrap();
+        let installer = &verified.manifest.installers["macos-aarch64"];
+        assert_eq!((installer.sha256, installer.size), (image_sha, 5));
+        assert_eq!(
+            installer.url,
+            Some(format!("{}{image_name}", layout::BASE_URL))
+        );
+        let tampered = file.replace(&image_sha.to_string(), &Sha::digest(b"evil").to_string());
+        assert_ne!(tampered, file);
+        assert!(
+            SignedManifest::from_file(tampered.as_bytes())
+                .and_then(|signed| verify_manifest(&signed, "nightly", &keys))
+                .is_err(),
+            "an installer is under the signature"
+        );
+        asked.installers.push(("macos-aarch64".into(), image));
+        let twice = publish(&asked, &seed, None).unwrap_err();
+        assert_eq!(twice, "two installers for macos-aarch64");
     }
 
     #[test]

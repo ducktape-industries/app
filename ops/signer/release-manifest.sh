@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The signer's release-manifest tool: `release-manifest.sh <inputs> <out>` signs the channel file over the linux and macos-sign archives, and writes the release record, the publish.json the signer tags and files with, and publish-release's upload order for r2-mirror.
+# The signer's release-manifest tool: `release-manifest.sh <inputs> <out>` signs the channel file over the linux and macos-sign archives and the macos-sign disk image, and writes the release record, the publish.json the signer tags and files with, and publish-release's upload order for r2-mirror.
 # It builds publish-release from the signer's pinned checkout before any key is read, and reads its key from the keychain (ops/signer/README.md).
 set -euo pipefail
 inputs=${1:?the inputs folder the signer hands over}
@@ -26,6 +26,7 @@ RELEASE_SIGNING_KEY="$signing_key" "$publish_release" \
   --notes-url duck://duckpond-725bcad1/forge/app \
   --archive linux-x86_64="$inputs/linux/ducktape-app-x86_64-unknown-linux-gnu.tar.gz" \
   --archive macos-aarch64="$inputs/macos-sign/ducktape-app-aarch64-apple-darwin.app.tar.gz" \
+  --installer macos-aarch64="$inputs/macos-sign/ducktape-app-aarch64-apple-darwin.dmg" \
   --out "$staged" \
   --record /shared/releases/app/ > "$(dirname "$out")/upload-order"
 unset signing_key
