@@ -273,9 +273,29 @@ impl Glyphs {
     }
 }
 
-/// Where each inked cell's glyph goes, from the drawing's top left, and
-/// its ramp step.
-fn stamps(cells: &[u8]) -> Vec<(Point<Pixels>, usize)> {
+const DRAWN_WIDTH: f32 = figure::COLS as f32 * figure::ADVANCE;
+const DRAWN_HEIGHT: f32 = figure::ROWS as f32 * figure::SIZE;
+
+/// The drawing in a room: scaled to fit it whole, in its middle.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Fitted {
+    offset: Point<Pixels>,
+    scale: f32,
+}
+
+fn fitted_into(room: Size<Pixels>) -> Fitted {
+    let (width, height) = (f32::from(room.width), f32::from(room.height));
+    let scale = (width / DRAWN_WIDTH).min(height / DRAWN_HEIGHT);
+    Fitted {
+        offset: point(
+            px((width - DRAWN_WIDTH * scale) / 2.),
+            px((height - DRAWN_HEIGHT * scale) / 2.),
+        ),
+        scale,
+    }
+}
+
+fn stamps(cells: &[u8], fitted: Fitted) -> Vec<(Point<Pixels>, usize)> {
     cells
         .iter()
         .enumerate()
@@ -283,10 +303,11 @@ fn stamps(cells: &[u8]) -> Vec<(Point<Pixels>, usize)> {
         .map(|(cell, &step)| {
             let (col, row) = (cell % figure::COLS, cell / figure::COLS);
             (
-                point(
-                    px(col as f32 * figure::ADVANCE),
-                    px(row as f32 * figure::SIZE),
-                ),
+                fitted.offset
+                    + point(
+                        px(col as f32 * figure::ADVANCE * fitted.scale),
+                        px(row as f32 * figure::SIZE * fitted.scale),
+                    ),
                 step as usize,
             )
         })
@@ -305,7 +326,7 @@ impl Render for Spin {
             }
             self.last_drawn = Some(timed.started());
         }
-        let stamps = stamps(&self.figure.frame(self.turn, self.t()));
+        let cells = self.figure.frame(self.turn, self.t());
         #[cfg(test)]
         {
             self.drawn = Some(self.figure);
@@ -316,20 +337,22 @@ impl Render for Spin {
         let holding = self.drag.is_some();
         div()
             .relative()
-            .w(px(figure::COLS as f32 * figure::ADVANCE))
-            .h(px(figure::ROWS as f32 * figure::SIZE))
+            .size_full()
             .child(
                 canvas(
                     |_, _, _| {},
                     // one layer, as a line of text paints: a thousand glyphs
                     // take one draw order, not one bounds-tree insert each
                     move |bounds, _, window, _| {
+                        let fitted = fitted_into(bounds.size);
+                        let size = px(f32::from(glyphs.size) * fitted.scale);
+                        let baseline = px(f32::from(glyphs.baseline) * fitted.scale);
                         window.paint_layer(bounds, |window| {
-                            for (at, step) in stamps {
+                            for (at, step) in stamps(&cells, fitted) {
                                 let (face, glyph) = glyphs.ids[step];
-                                let origin = bounds.origin + at + point(px(0.), glyphs.baseline);
+                                let origin = bounds.origin + at + point(px(0.), baseline);
                                 // a glyph the atlas can't take is left out, not fatal
-                                let _ = window.paint_glyph(origin, face, glyph, glyphs.size, ink);
+                                let _ = window.paint_glyph(origin, face, glyph, size, ink);
                             }
                         })
                     },
@@ -405,15 +428,19 @@ pub(super) fn drawing(spin: &Entity<Spin>) -> AnyElement {
     AnyView::from(spin.clone())
         .cached(
             StyleRefinement::default()
-                .w(px(figure::COLS as f32 * figure::ADVANCE))
-                .h(px(figure::ROWS as f32 * figure::SIZE)),
+                .size_full()
+                .max_w(px(DRAWN_WIDTH))
+                .max_h(px(DRAWN_HEIGHT)),
         )
         .into_any_element()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{FRAME, Figure, LONGEST_TICK, Spin, figure, stamps};
+    use super::{
+        DRAWN_HEIGHT, DRAWN_WIDTH, FRAME, Figure, Fitted, LONGEST_TICK, Spin, figure, fitted_into,
+        stamps,
+    };
     use gpui_kit::{Hsla, point, px, size};
     use std::time::Duration;
 
@@ -653,8 +680,12 @@ mod tests {
         cells[0] = 1;
         cells[figure::COLS + 2] = 11;
         cells[figure::COLS * figure::ROWS - 1] = 5;
+        let as_drawn = Fitted {
+            offset: point(px(0.), px(0.)),
+            scale: 1.,
+        };
         assert_eq!(
-            stamps(&cells),
+            stamps(&cells, as_drawn),
             [
                 (point(px(0.), px(0.)), 1),
                 (point(px(2. * figure::ADVANCE), px(figure::SIZE)), 11),
@@ -667,5 +698,51 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn a_room_its_own_size_draws_it_as_designed() {
+        assert_eq!(
+            fitted_into(size(px(DRAWN_WIDTH), px(DRAWN_HEIGHT))),
+            Fitted {
+                offset: point(px(0.), px(0.)),
+                scale: 1.,
+            }
+        );
+    }
+
+    #[test]
+    fn a_narrower_room_shrinks_it_to_its_width_in_its_middle() {
+        let room = size(px(260.), px(400.));
+        let fitted = fitted_into(room);
+        let drawn = size(DRAWN_WIDTH * fitted.scale, DRAWN_HEIGHT * fitted.scale);
+        assert!((drawn.width - 260.).abs() < 1e-3);
+        assert!(f32::from(fitted.offset.x).abs() < 1e-3);
+        assert!((f32::from(fitted.offset.y) - (400. - drawn.height) / 2.).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_shorter_room_shrinks_it_to_its_height_in_its_middle() {
+        let room = size(px(400.), px(200.));
+        let fitted = fitted_into(room);
+        let drawn = size(DRAWN_WIDTH * fitted.scale, DRAWN_HEIGHT * fitted.scale);
+        assert!((drawn.height - 200.).abs() < 1e-3);
+        assert!(f32::from(fitted.offset.y).abs() < 1e-3);
+        assert!((f32::from(fitted.offset.x) - (400. - drawn.width) / 2.).abs() < 1e-3);
+    }
+
+    #[test]
+    fn every_stamp_lands_inside_a_room_narrower_than_the_drawing() {
+        let room = size(px(260.), px(520.));
+        let fitted = fitted_into(room);
+        let cells = vec![1u8; figure::COLS * figure::ROWS];
+        for (at, _) in stamps(&cells, fitted) {
+            let right = f32::from(at.x) + figure::ADVANCE * fitted.scale;
+            let bottom = f32::from(at.y) + figure::SIZE * fitted.scale;
+            assert!(f32::from(at.x) >= 0.);
+            assert!(f32::from(at.y) >= 0.);
+            assert!(right <= 260. + 1e-3);
+            assert!(bottom <= 520. + 1e-3);
+        }
     }
 }
