@@ -483,6 +483,7 @@ impl Founding {
     }
 
     pub fn attach(&mut self, endpoint: String, code: String, cx: &mut Context<Self>) {
+        self.show(Screen::Founding, cx);
         let Some(origin) = noded_client::endpoint::endpoint_origin(&endpoint) else {
             return self.fail(noded_client::endpoint::ENDPOINT_REFUSAL, cx);
         };

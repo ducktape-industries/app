@@ -315,3 +315,19 @@ fn a_model_account_the_founding_asks_for_is_sealed_to_the_node_it_names(cx: &mut
         .read_with(cx, |founding, _| founding.sealing_for());
     assert_eq!(sealing, None);
 }
+
+#[gpui_kit::test]
+fn a_node_and_code_a_link_carries_open_the_founding_screen(cx: &mut TestAppContext) {
+    let session = cx.update(super::super::tests::session);
+    let (_, account, screen) = session.read_with(cx, |session, _| session.parts());
+    let founding = cx.new(|cx| Founding::new(screen.clone(), session.clone(), account.clone(), cx));
+    founding.update(cx, |founding, cx| {
+        founding.attach(
+            "http://127.0.0.1:8545".to_owned(),
+            "not a code".to_owned(),
+            cx,
+        )
+    });
+    let shown = screen.read_with(cx, |screen, _| *screen.get());
+    assert!(matches!(shown, Screen::Founding), "{shown:?}");
+}

@@ -195,10 +195,10 @@ struct Registered {
 impl gpui_kit::Global for Registered {}
 
 fn set_up_by_the_link(shared: &Shared, node: String, code: String, cx: &mut App) {
-    shared.net.founding.update(cx, |founding, cx| {
-        founding.open(cx);
-        founding.ask(node, code, cx);
-    });
+    shared
+        .net
+        .founding
+        .update(cx, |founding, cx| founding.attach(node, code, cx));
 }
 
 fn opened_by(path: &str) -> Vec<String> {
