@@ -49,60 +49,29 @@ const _: () = assert!(LAUNCHER_SIZE.0 >= FIGURE_W + COLUMN_MIN);
 
 type Back = (&'static str, &'static str, Box<dyn Fn(&mut App)>);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Path {
-    Founding,
-    Joining,
-}
+const FOUNDING: [&str; 5] = ["Node", "Network", "Models", "Team", "Screen layout"];
 
-impl Path {
-    fn title(self) -> &'static str {
-        match self {
-            Path::Founding => "Founding a network",
-            Path::Joining => "Joining a network",
-        }
-    }
-
-    fn steps(self) -> &'static [&'static str] {
-        match self {
-            Path::Founding => &["Node", "Network", "Models", "Team", "Screen layout"],
-            Path::Joining => &["Network", "Key", "Account", "Screen layout"],
-        }
-    }
-}
-
-fn flow(screen: Screen, founding: bool, signed_in_before: bool) -> Option<(Path, usize)> {
-    let shared = match founding {
-        true => Path::Founding,
-        false => Path::Joining,
-    };
+fn flow(screen: Screen, founding: bool, signed_in_before: bool) -> Option<usize> {
     match screen {
-        Screen::Models if founding => Some((Path::Founding, 2)),
-        Screen::Models | Screen::Phrase { .. } | Screen::Desk => None,
+        Screen::Where | Screen::Installing | Screen::Setup => Some(0),
+        Screen::Found | Screen::Founding => Some(1),
+        Screen::Start => Some(3),
+        Screen::Connect | Screen::Phrase { .. } | Screen::Desk => None,
+        _ if !founding => None,
         Screen::Unlock { .. } if signed_in_before => None,
-        Screen::Where | Screen::Installing | Screen::Setup => Some((Path::Founding, 0)),
-        Screen::Found | Screen::Founding => Some((Path::Founding, 1)),
-        Screen::Start => Some((Path::Founding, 3)),
-        Screen::Connect => Some((Path::Joining, 0)),
-        Screen::Unlock { .. } if !founding => Some((Path::Joining, 1)),
-        Screen::Unlock { .. } | Screen::Account { .. } | Screen::Recover if founding => {
-            Some((Path::Founding, 1))
-        }
-        Screen::Unlock { .. } | Screen::Account { .. } | Screen::Recover => {
-            Some((Path::Joining, 2))
-        }
-        Screen::Layout => Some((shared, shared.steps().len().saturating_sub(1))),
+        Screen::Unlock { .. } | Screen::Account { .. } | Screen::Recover => Some(1),
+        Screen::Models => Some(2),
+        Screen::Layout => Some(FOUNDING.len() - 1),
     }
 }
 
-fn step_tag(path: Path, at: usize) -> String {
-    let steps = path.steps();
-    format!("{} · {} of {}", steps[at], at + 1, steps.len())
+fn step_tag(at: usize) -> String {
+    format!("{} · {} of {}", FOUNDING[at], at + 1, FOUNDING.len())
 }
 
-fn rail(path: Path, at: usize, now: Option<String>, ink: &Ink) -> Stateful<Div> {
+fn rail(at: usize, now: Option<String>, ink: &Ink) -> Stateful<Div> {
     let now = &now;
-    let steps = path.steps().iter().enumerate().map(|(nth, name)| {
+    let steps = FOUNDING.iter().enumerate().map(|(nth, name)| {
         let (mark, color, weight) = match nth.cmp(&at) {
             std::cmp::Ordering::Less => ("✓", ink.ink, 400),
             std::cmp::Ordering::Equal => ("●", ink.ink, 600),
@@ -129,7 +98,7 @@ fn rail(path: Path, at: usize, now: Option<String>, ink: &Ink) -> Stateful<Div> 
         .flex()
         .flex_col()
         .gap(px(10.))
-        .child(tag("flow-path", path.title(), ink))
+        .child(tag("flow-path", "Founding a network", ink))
         .children(steps)
 }
 
@@ -628,8 +597,8 @@ impl LauncherLayer {
             self.founding_here(cx),
             signed_in_before,
         );
-        let label = walked.map_or(label, |(path, at)| step_tag(path, at));
-        let walked = walked.map(|(path, at)| rail(path, at, now, &ink));
+        let label = walked.map_or(label, step_tag);
+        let walked = walked.map(|at| rail(at, now, &ink));
         let titlebar = theme::traffic_lights(window).map(|lights| {
             div()
                 .id("launcher-titlebar")
@@ -794,45 +763,55 @@ fn closing(children: impl IntoIterator<Item = AnyElement>, ink: &Ink) -> Div {
 
 #[cfg(test)]
 mod flow_tests {
-    use super::{Path, Screen, flow, step_tag};
+    use super::{Screen, flow, step_tag};
 
     #[test]
-    fn each_screen_names_its_step_on_the_path_it_is_walked_on() {
-        let connect = flow(Screen::Connect, false, false);
-        assert_eq!(connect, Some((Path::Joining, 0)));
-        let opening = Screen::Unlock { awaiting: false };
-        assert_eq!(flow(opening, false, false), Some((Path::Joining, 1)));
+    fn each_founding_screen_names_its_step() {
         let awaiting = Screen::Unlock { awaiting: true };
-        assert_eq!(flow(awaiting, true, false), Some((Path::Founding, 1)));
-        assert_eq!(flow(Screen::Found, false, false), Some((Path::Founding, 1)));
-        let founding = flow(Screen::Founding, true, false);
-        assert_eq!(founding, Some((Path::Founding, 1)));
-        assert_eq!(flow(Screen::Models, true, false), Some((Path::Founding, 2)));
-        assert_eq!(flow(Screen::Start, true, false), Some((Path::Founding, 3)));
-        let recover = flow(Screen::Recover, false, false);
-        assert_eq!(recover, Some((Path::Joining, 2)));
-        assert_eq!(flow(Screen::Layout, true, false), Some((Path::Founding, 4)));
-        assert_eq!(flow(Screen::Layout, false, false), Some((Path::Joining, 3)));
-        assert_eq!(flow(Screen::Desk, true, false), None);
+        assert_eq!(flow(awaiting, true, false), Some(1));
+        assert_eq!(flow(Screen::Found, false, false), Some(1));
+        assert_eq!(flow(Screen::Founding, true, false), Some(1));
+        assert_eq!(flow(Screen::Recover, true, false), Some(1));
+        assert_eq!(flow(Screen::Models, true, false), Some(2));
+        assert_eq!(flow(Screen::Start, true, false), Some(3));
+        assert_eq!(flow(Screen::Layout, true, false), Some(4));
     }
 
     #[test]
-    fn the_step_tag_names_the_step_and_where_it_falls_on_its_path() {
-        assert_eq!(step_tag(Path::Founding, 2), "Models · 3 of 5");
-        assert_eq!(step_tag(Path::Joining, 0), "Network · 1 of 4");
-        assert_eq!(step_tag(Path::Founding, 4), "Screen layout · 5 of 5");
+    fn the_step_tag_names_the_step_and_where_it_falls_on_the_founding_path() {
+        assert_eq!(step_tag(0), "Node · 1 of 5");
+        assert_eq!(step_tag(2), "Models · 3 of 5");
+        assert_eq!(step_tag(4), "Screen layout · 5 of 5");
     }
 
     #[test]
-    fn a_screen_the_desk_opens_or_a_returning_sign_in_shows_no_path() {
-        assert_eq!(flow(Screen::Models, false, false), None);
-        assert_eq!(flow(Screen::Models, false, true), None);
-        assert_eq!(flow(Screen::Phrase { quiz: None }, false, false), None);
-        let asked = Some([1, 2, 3]);
-        let quiz = Screen::Phrase { quiz: asked };
+    fn joining_a_network_shows_no_path() {
+        let joining = [
+            Screen::Connect,
+            Screen::Unlock { awaiting: false },
+            Screen::Unlock { awaiting: true },
+            Screen::Recover,
+            Screen::Models,
+            Screen::Phrase { quiz: None },
+            Screen::Layout,
+            Screen::Desk,
+        ];
+        for screen in joining {
+            for signed_in_before in [false, true] {
+                assert_eq!(flow(screen, false, signed_in_before), None);
+            }
+        }
+    }
+
+    #[test]
+    fn the_desk_connect_and_a_returning_sign_in_show_no_path_when_founding() {
+        let quiz = Screen::Phrase {
+            quiz: Some([1, 2, 3]),
+        };
         assert_eq!(flow(quiz, true, true), None);
+        assert_eq!(flow(Screen::Connect, true, false), None);
+        assert_eq!(flow(Screen::Desk, true, false), None);
         let opening = Screen::Unlock { awaiting: false };
-        assert_eq!(flow(opening, false, true), None);
         assert_eq!(flow(opening, true, true), None);
     }
 }

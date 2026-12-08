@@ -176,14 +176,11 @@ impl LauncherLayer {
             Press::busy(session.connecting),
             &ink,
         );
-        let reaching = session
-            .connecting
-            .then(|| format!("Reaching {}", session.reaching));
         self.frame(
             LauncherScreen {
                 id: "connect",
                 caption: caption.into(),
-                now: reaching,
+                now: None,
                 footer: Footer {
                     nudge: session
                         .connecting
