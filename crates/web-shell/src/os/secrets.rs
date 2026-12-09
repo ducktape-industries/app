@@ -1,7 +1,8 @@
-//! This browser's secrets (`contract::Secrets`): IndexedDB's secrets database, each value sealed with an AES-GCM key WebCrypto
-//! made not extractable and kept beside them; unsealed whole before the host starts, written and re-read in one order, and
-//! each landed write told to the page's other tabs, which re-read that name.
+//! This browser's secrets (`contract::Secrets`): IndexedDB's secrets database, each value sealed with a WebCrypto AES-GCM key
+//! not extractable kept beside them; unsealed whole before the host starts, held as `crate::held` says, written and re-read
+//! in one order, and each landed write told to the page's other tabs, which re-read that name.
 
+use crate::held::Held;
 use crate::idb;
 use ducktape_host::contract::{KeyRefusal, Secrets};
 use js_sys::{Array, Object, Promise, Reflect, Uint8Array};
@@ -18,7 +19,7 @@ const SEALING_KEY: &str = "secrets";
 const CHANNEL: &str = "ducktape-secrets";
 const NONCE: usize = 12;
 
-type Kept = Arc<Mutex<HashMap<String, Vec<u8>>>>;
+type Kept = Arc<Mutex<Held>>;
 
 thread_local! {
     static SEALING: RefCell<Option<CryptoKey>> = const { RefCell::new(None) };
@@ -65,7 +66,7 @@ impl WebSecrets {
             };
         }
         SEALING.with(|sealing| *sealing.borrow_mut() = Some(key));
-        let kept = Arc::new(Mutex::new(kept));
+        let kept = Arc::new(Mutex::new(Held::loaded(kept)));
         heard(kept.clone())?;
         Ok(Self(kept))
     }
@@ -73,23 +74,27 @@ impl WebSecrets {
 
 impl Secrets for WebSecrets {
     fn get(&self, name: &str) -> Result<Option<Vec<u8>>, KeyRefusal> {
-        Ok(locked(&self.0).get(name).cloned())
+        Ok(locked(&self.0).get(name))
     }
 
     fn set(&self, name: &str, value: Option<&[u8]>) -> Result<(), KeyRefusal> {
-        match value {
-            Some(value) => locked(&self.0).insert(name.to_owned(), value.to_vec()),
-            None => locked(&self.0).remove(name),
-        };
-        let (name, value) = (name.to_owned(), value.map(<[u8]>::to_vec));
+        let value = value.map(<[u8]>::to_vec);
+        let set = locked(&self.0).set(name, value.clone());
+        let (kept, name) = (self.0.clone(), name.to_owned());
         in_order(format!("the secret `{name}` was not kept"), async move {
-            written(&name, value.as_deref()).await
+            let landing = written(&name, value.as_deref()).await;
+            match &landing {
+                Ok(()) => locked(&kept).landed(&name, set, value),
+                Err(_) => locked(&kept).done(&name, set),
+            }
+            landing?;
+            told_others(&name)
         });
         Ok(())
     }
 }
 
-fn locked(kept: &Kept) -> MutexGuard<'_, HashMap<String, Vec<u8>>> {
+fn locked(kept: &Kept) -> MutexGuard<'_, Held> {
     kept.lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
@@ -143,9 +148,12 @@ async fn written(name: &str, value: Option<&[u8]>) -> Result<(), JsValue> {
         }
         None => idb::store(idb::SEALED, IdbTransactionMode::Readwrite)?.delete(&key)?,
     };
-    idb::answered(request).await?;
+    idb::answered(request).await.map(drop)
+}
+
+fn told_others(name: &str) -> Result<(), JsValue> {
     HEARD.with_borrow(|heard| match heard {
-        Some(heard) => heard.channel.post_message(&key),
+        Some(heard) => heard.channel.post_message(&JsValue::from_str(name)),
         None => Ok(()),
     })
 }
@@ -154,12 +162,12 @@ async fn reread(kept: &Kept, name: String) -> Result<(), JsValue> {
     let store = idb::store(idb::SEALED, IdbTransactionMode::Readonly)?;
     let found = idb::answered(store.get(&JsValue::from_str(&name))?).await?;
     if found.is_undefined() {
-        locked(kept).remove(&name);
+        locked(kept).read(&name, None);
         return Ok(());
     }
     let key = opened_key()?;
     let value = unsealed(&key, &found.dyn_into::<Uint8Array>()?.to_vec()).await?;
-    locked(kept).insert(name, value);
+    locked(kept).read(&name, Some(value));
     Ok(())
 }
 
@@ -281,6 +289,7 @@ mod tests {
             .expect("put");
         idb::answered(put).await.expect("written as the other tab");
         told(name).await;
+        super::settled().await.expect("re-read");
         assert_eq!(secrets.get(name).unwrap(), Some(b"theirs".to_vec()));
         let store = idb::store(idb::SEALED, IdbTransactionMode::Readwrite).expect("the store");
         let removed = store.delete(&JsValue::from_str(name)).expect("delete");
@@ -288,7 +297,29 @@ mod tests {
             .await
             .expect("removed as the other tab");
         told(name).await;
+        super::settled().await.expect("re-read");
         assert_eq!(secrets.get(name).unwrap(), None);
+    }
+
+    #[wasm_bindgen_test]
+    async fn a_set_after_a_queued_re_read_of_its_name_is_what_this_tab_and_indexeddb_end_on() {
+        idb::open().await.expect("IndexedDB opens");
+        let secrets = WebSecrets::load().await.expect("the secrets load");
+        let name = "view-secret:t:aa01:chat:seal_2fdevice";
+        let sealed = Uint8Array::from(super::sealed(b"theirs").await.expect("sealed").as_slice());
+        let store = idb::store(idb::SEALED, IdbTransactionMode::Readwrite).expect("the store");
+        let put = store
+            .put_with_key(&sealed, &JsValue::from_str(name))
+            .expect("put");
+        idb::answered(put).await.expect("written as the other tab");
+        told(name).await;
+        secrets
+            .set(name, Some(b"ours"))
+            .expect("set after the re-read was queued");
+        super::settled().await.expect("re-read, then written");
+        assert_eq!(secrets.get(name).unwrap(), Some(b"ours".to_vec()));
+        let reloaded = WebSecrets::load().await.expect("the secrets load again");
+        assert_eq!(reloaded.get(name).unwrap(), Some(b"ours".to_vec()));
     }
 
     async fn told(name: &str) {
@@ -302,7 +333,6 @@ mod tests {
             .post_message(&JsValue::from_str(name))
             .expect("told");
         delivered.await.expect("delivered");
-        super::settled().await.expect("re-read");
         other_tab.close();
         behind_this_tab.close();
     }

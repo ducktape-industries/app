@@ -1,6 +1,8 @@
 //! ducktape in a browser: the desk on gpui's web platform, as the desktop starts it, in the page's own WebAssembly.
 //! The browser's own services keep its files in IndexedDB and its device key in WebCrypto, so the page signs in and posts.
 
+#[cfg(any(test, target_family = "wasm"))]
+mod held;
 #[cfg(target_family = "wasm")]
 mod icons;
 #[cfg(target_family = "wasm")]
