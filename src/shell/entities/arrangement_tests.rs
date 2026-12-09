@@ -1,9 +1,9 @@
 //! The arrangement kept across launches: the windows an app had as it quit, or restarted to update,
 //! are the ones the next launch on that network opens, each at its bounds with its panes and routes.
 //! A network stays open across a quit and closes with its last window; an old copy keeps its own.
-use super::arrangement::{Arrangement, Open, on_a_display};
+use super::arrangement::{Arrangement, Open, Seen};
 use super::tests::{desk_of, entities};
-use super::{Entities, Screen, SessionState, Windows};
+use super::{Entities, Screen, SessionEvent, SessionState, Windows};
 use crate::runtime::WindowKey;
 use crate::ui::layout::{Frame, Layout};
 use gpui_kit::{Bounds, Pixels, TestAppContext, WindowBounds, point, px, size};
@@ -316,18 +316,27 @@ fn full_size_and_a_float_read_back_as_they_were_kept() {
     let mut files = Layout::default();
     files.split("files");
     let empty = Layout::default();
-    let open = |console, floated, bounds, layout| Open {
+    let seen = |bounds| Seen {
+        display: Some("primary".into()),
+        bounds,
+    };
+    let seen = [
+        seen(WindowBounds::Fullscreen(frame)),
+        seen(WindowBounds::Windowed(frame)),
+        seen(WindowBounds::Maximized(frame)),
+    ];
+    let open = |console, floated, seen, layout| Open {
         console,
         floated,
         on_top: console,
-        bounds,
+        seen,
         layout,
     };
     let arrangement = Arrangement::of([
-        open(true, false, WindowBounds::Fullscreen(frame), &console),
-        open(false, true, WindowBounds::Windowed(frame), &call),
-        open(false, false, WindowBounds::Maximized(frame), &files),
-        open(false, false, WindowBounds::Windowed(frame), &empty),
+        open(true, false, &seen[0], &console),
+        open(false, true, &seen[1], &call),
+        open(false, false, &seen[2], &files),
+        open(false, false, &seen[1], &empty),
     ]);
     let bytes = serde_json::to_vec(&arrangement).unwrap();
     let read: Arrangement = serde_json::from_slice(&bytes).unwrap();
@@ -353,10 +362,13 @@ fn full_size_and_a_float_read_back_as_they_were_kept() {
     older.as_object_mut().unwrap().remove("on_top");
     let older: super::arrangement::KeptWindow = serde_json::from_value(older).unwrap();
     assert!(!older.on_top, "a record kept before it is among the others");
-    let display = at(0., 0., 1920., 1080.);
-    assert!(on_a_display(frame, &[display]));
-    assert!(!on_a_display(at(4000., 0., 800., 600.), &[display]));
-    assert!(on_a_display(frame, &[]), "no display known: kept as it was");
+    let displays: Vec<_> = read.windows.iter().map(|window| &window.display).collect();
+    assert!(
+        displays
+            .iter()
+            .all(|display| display.as_deref() == Some("primary")),
+        "each window's display is kept: {displays:?}"
+    );
 }
 
 const OPEN: &str = "open-flag#0c0c0c0c";
@@ -521,4 +533,163 @@ fn a_launch_leaves_the_network_an_old_copy_holds_to_it(cx: &mut TestAppContext) 
         .session
         .read_with(cx, |session, _| session.get().connecting);
     assert!(!connecting, "home connected the copy's network");
+}
+
+fn started(
+    chain: &str,
+    layout: crate::backend::Layout,
+    node_first: bool,
+    cx: &mut TestAppContext,
+) -> Entities {
+    let app = cx.update(|cx| {
+        gpui_kit::init(cx);
+        let app = Entities::for_test(Default::default(), Default::default(), cx);
+        Windows::forget_closed(&app.windows, cx);
+        app
+    });
+    app.prefs
+        .update(cx, |prefs, cx| prefs.set_layout(layout, cx));
+    cx.run_until_parked();
+    if node_first {
+        reached(&app, chain, cx);
+    }
+    app.screen.update(cx, |screen, cx| {
+        screen.set(Screen::Desk, cx);
+    });
+    cx.run_until_parked();
+    if !node_first {
+        reached(&app, chain, cx);
+    }
+    app
+}
+
+fn reached(app: &Entities, chain: &str, cx: &mut TestAppContext) {
+    let state = SessionState {
+        connected: true,
+        chain: chain.into(),
+        ..SessionState::default()
+    };
+    app.session.update(cx, |session, cx| {
+        session.seed(state, cx);
+        cx.emit(SessionEvent::Connected);
+    });
+    cx.run_until_parked();
+}
+
+fn pick(app: &Entities, program: &'static str, cx: &mut TestAppContext) {
+    app.windows.update(cx, |windows, cx| {
+        windows.select_view(program, &windows.home().clone(), cx)
+    });
+    cx.run_until_parked();
+}
+
+fn window_of(app: &Entities, program: &str, cx: &TestAppContext) -> WindowKey {
+    let holds = |key: &WindowKey| {
+        desk_of(app, *key, cx).read_with(cx, |desk, _| {
+            desk.get().panes.iter().any(|pane| pane.program == program)
+        })
+    };
+    keys(app, cx)
+        .into_iter()
+        .find(holds)
+        .unwrap_or_else(|| panic!("no window shows {program}"))
+}
+
+const WINDOW_MODE: &str = "window-mode#0d0d0d0d";
+
+fn came_back(node_first: bool, kept: [(&str, Bounds<Pixels>); 2], cx: &mut TestAppContext) {
+    let after = started(
+        WINDOW_MODE,
+        crate::backend::Layout::Headless,
+        node_first,
+        cx,
+    );
+    assert_eq!(
+        keys(&after, cx).len(),
+        2,
+        "node first: {node_first}: each kept window came back, and no other"
+    );
+    for (program, kept) in kept {
+        let window = window_of(&after, program, cx);
+        assert_eq!(
+            bounds_of(&after, window, cx).size,
+            kept.size,
+            "node first: {node_first}: {program}"
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn window_mode_windows_come_back_at_their_sizes_whichever_of_desk_and_node_comes_first(
+    cx_a: &mut TestAppContext,
+    cx_b: &mut TestAppContext,
+    cx_c: &mut TestAppContext,
+) {
+    let before = started(WINDOW_MODE, crate::backend::Layout::Headless, true, cx_a);
+    pick(&before, "files", cx_a);
+    pick(&before, "calendar", cx_a);
+    let files = window_of(&before, "files", cx_a);
+    let files = place(&before, files, size(px(700.), px(560.)), cx_a);
+    let calendar = window_of(&before, "calendar", cx_a);
+    let calendar = place(&before, calendar, size(px(1100.), px(640.)), cx_a);
+    before.windows.update(cx_a, |windows, cx| windows.quit(cx));
+    for key in keys(&before, cx_a) {
+        close(&before, key, cx_a);
+    }
+    let kept = [("files", files), ("calendar", calendar)];
+    came_back(true, kept, cx_b);
+    came_back(false, kept, cx_c);
+}
+
+const LAST_SIZE: &str = "last-size#0e0e0e0e";
+
+#[gpui_kit::test]
+fn a_programs_window_opens_at_the_size_it_last_had(
+    cx_a: &mut TestAppContext,
+    cx_b: &mut TestAppContext,
+) {
+    let before = started(LAST_SIZE, crate::backend::Layout::Headless, true, cx_a);
+    pick(&before, "files", cx_a);
+    let files = window_of(&before, "files", cx_a);
+    let left = place(&before, files, size(px(760.), px(590.)), cx_a);
+    close(&before, files, cx_a);
+    pick(&before, "files", cx_a);
+    let again = window_of(&before, "files", cx_a);
+    assert_eq!(
+        bounds_of(&before, again, cx_a).size,
+        left.size,
+        "opened again in the same run"
+    );
+    close(&before, again, cx_a);
+    before.windows.update(cx_a, |windows, cx| windows.quit(cx));
+
+    let after = started(LAST_SIZE, crate::backend::Layout::Headless, true, cx_b);
+    pick(&after, "files", cx_b);
+    let files = window_of(&after, "files", cx_b);
+    assert_eq!(
+        bounds_of(&after, files, cx_b).size,
+        left.size,
+        "opened after a restart"
+    );
+}
+
+const LATE: &str = "late-node#0f0f0f0f";
+
+#[gpui_kit::test]
+fn the_desk_takes_its_kept_place_when_the_node_answers_after_it_shows(
+    cx_a: &mut TestAppContext,
+    cx_b: &mut TestAppContext,
+) {
+    let (before, console) = launched(LATE, cx_a);
+    seeded(&before, console, cx_a);
+    let kept = bounds_of(&before, console, cx_a);
+    before.windows.update(cx_a, |windows, cx| windows.quit(cx));
+    close(&before, console, cx_a);
+
+    let after = started(LATE, crate::backend::Layout::MenuBar, false, cx_b);
+    let console = after
+        .windows
+        .read_with(cx_b, |windows, _| windows.console())
+        .expect("the desk's console");
+    assert_eq!(bounds_of(&after, console, cx_b).size, kept.size);
 }

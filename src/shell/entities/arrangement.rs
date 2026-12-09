@@ -1,10 +1,13 @@
 //! The windows each network last had, as `windows.json` beside the prefs keeps them: every window's
-//! bounds and full size, its panes, each pane's route and its text size. Layout only, no view's
-//! state; `Windows` keeps it as the windows move and takes it up once a network's desk first shows.
+//! display, bounds and full size, its panes, each pane's route and its text size. `Windows` keeps it
+//! as each window reports where it is, and takes it up once a network's desk first shows.
 use crate::ui::layout::{self, Frame, Layout, Pane};
 use ducktape_host::session::TextSize;
-use gpui_kit::{Bounds, Pixels, WindowBounds, point, px, size};
+use gpui_kit::{
+    App, Bounds, DisplayId, Pixels, PlatformDisplay, Window, WindowBounds, point, px, size,
+};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Arrangement {
@@ -13,6 +16,8 @@ pub(crate) struct Arrangement {
     pub(crate) open: bool,
     #[serde(default)]
     pub(crate) node: Option<String>,
+    #[serde(default)]
+    pub(crate) sizes: BTreeMap<String, (f32, f32)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -20,6 +25,8 @@ pub(crate) struct KeptWindow {
     pub(crate) console: bool,
     pub(crate) state: State,
     pub(crate) frame: Frame,
+    #[serde(default)]
+    pub(crate) display: Option<String>,
     pub(crate) desk: KeptDesk,
     #[serde(default)]
     pub(crate) on_top: bool,
@@ -52,11 +59,33 @@ pub(crate) struct KeptPane {
     pub(crate) text_size: Option<u64>,
 }
 
+/// Where a window says it is: the lasting id of the display it is on, and its bounds on that display.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Seen {
+    pub(crate) display: Option<String>,
+    pub(crate) bounds: WindowBounds,
+}
+
+/// A display a kept window can open on: its lasting id, its id in this run, and its bounds.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Display {
+    pub(crate) uuid: Option<String>,
+    pub(crate) id: DisplayId,
+    pub(crate) bounds: Bounds<Pixels>,
+}
+
+/// Where a window opens: on `display` (the primary one when none), at `bounds` on it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Placement {
+    pub(crate) display: Option<DisplayId>,
+    pub(crate) bounds: WindowBounds,
+}
+
 pub(crate) struct Open<'a> {
     pub(crate) console: bool,
     pub(crate) floated: bool,
     pub(crate) on_top: bool,
-    pub(crate) bounds: WindowBounds,
+    pub(crate) seen: &'a Seen,
     pub(crate) layout: &'a Layout,
 }
 
@@ -70,11 +99,12 @@ impl Arrangement {
                 (_, true) => floated.extend(desk.panes),
                 (false, false) if desk.panes.len() != 1 => {}
                 (console, false) => {
-                    let (state, frame) = kept_bounds(open.bounds);
+                    let (state, frame) = kept_bounds(open.seen.bounds);
                     windows.push(KeptWindow {
                         console,
                         state,
                         frame,
+                        display: open.seen.display.clone(),
                         desk,
                         on_top: open.on_top,
                     });
@@ -90,10 +120,39 @@ impl Arrangement {
                 console.desk.panes.push(pane);
             }
         }
+        let sizes = (windows.iter())
+            .filter(|window| !window.console)
+            .filter_map(|window| {
+                let pane = window.desk.panes.first()?;
+                Some((pane.program.clone(), (window.frame.w, window.frame.h)))
+            })
+            .collect();
         Self {
             open: !windows.is_empty(),
             windows,
             node: None,
+            sizes,
+        }
+    }
+
+    pub(crate) fn keep_sizes_of(&mut self, before: Option<&Self>) {
+        let mut sizes = before.map_or_else(BTreeMap::new, |before| before.sizes.clone());
+        sizes.append(&mut self.sizes);
+        self.sizes = sizes;
+    }
+
+    pub(crate) fn last_size(&self, program: &str) -> Option<gpui_kit::Size<Pixels>> {
+        let (w, h) = *self.sizes.get(program)?;
+        let finite = w.is_finite() && h.is_finite();
+        finite.then(|| size(px(w), px(h)))
+    }
+}
+
+impl Placement {
+    pub(crate) fn windowed(at: Bounds<Pixels>) -> Self {
+        Self {
+            display: None,
+            bounds: WindowBounds::Windowed(at),
         }
     }
 }
@@ -108,6 +167,62 @@ impl KeptWindow {
             State::Fullscreen => WindowBounds::Fullscreen(at),
         }
     }
+
+    pub(crate) fn placement(&self, displays: &[Display], primary: Option<&Display>) -> Placement {
+        let kept = self.bounds();
+        let its_own = displays
+            .iter()
+            .find(|display| self.display.is_some() && display.uuid == self.display);
+        if let Some(display) = its_own {
+            return Placement {
+                display: Some(display.id),
+                bounds: kept,
+            };
+        }
+        let Some(primary) = primary else {
+            return Placement {
+                display: None,
+                bounds: kept,
+            };
+        };
+        let at = kept.get_bounds();
+        let bounds = match primary.bounds.intersects(&at) {
+            true => kept,
+            false => moved(
+                kept,
+                crate::shell::windows::centered(at.size, primary.bounds),
+            ),
+        };
+        Placement {
+            display: Some(primary.id),
+            bounds,
+        }
+    }
+}
+
+impl Seen {
+    pub(crate) fn of(window: &Window, cx: &App) -> Self {
+        Self {
+            display: window
+                .display(cx)
+                .and_then(|display| lasting_id(display.as_ref())),
+            bounds: window.window_bounds(),
+        }
+    }
+}
+
+impl Display {
+    pub(crate) fn of(display: &dyn PlatformDisplay) -> Self {
+        Self {
+            uuid: lasting_id(display),
+            id: display.id(),
+            bounds: display.bounds(),
+        }
+    }
+}
+
+fn lasting_id(display: &dyn PlatformDisplay) -> Option<String> {
+    display.uuid().ok().map(|uuid| uuid.to_string())
 }
 
 fn kept_bounds(bounds: WindowBounds) -> (State, Frame) {
@@ -125,21 +240,19 @@ fn kept_bounds(bounds: WindowBounds) -> (State, Frame) {
     (state, frame)
 }
 
-pub(crate) fn at_least(bounds: WindowBounds, min: gpui_kit::Size<Pixels>) -> WindowBounds {
-    let grown = |at: Bounds<Pixels>| {
-        let width = f32::from(at.size.width).max(f32::from(min.width));
-        let height = f32::from(at.size.height).max(f32::from(min.height));
-        Bounds::new(at.origin, size(px(width), px(height)))
-    };
+fn moved(bounds: WindowBounds, to: Bounds<Pixels>) -> WindowBounds {
     match bounds {
-        WindowBounds::Windowed(at) => WindowBounds::Windowed(grown(at)),
-        WindowBounds::Maximized(at) => WindowBounds::Maximized(grown(at)),
-        WindowBounds::Fullscreen(at) => WindowBounds::Fullscreen(grown(at)),
+        WindowBounds::Windowed(_) => WindowBounds::Windowed(to),
+        WindowBounds::Maximized(_) => WindowBounds::Maximized(to),
+        WindowBounds::Fullscreen(_) => WindowBounds::Fullscreen(to),
     }
 }
 
-pub(crate) fn on_a_display(at: Bounds<Pixels>, displays: &[Bounds<Pixels>]) -> bool {
-    displays.is_empty() || displays.iter().any(|display| display.intersects(&at))
+pub(crate) fn at_least(bounds: WindowBounds, min: gpui_kit::Size<Pixels>) -> WindowBounds {
+    let at = bounds.get_bounds();
+    let width = f32::from(at.size.width).max(f32::from(min.width));
+    let height = f32::from(at.size.height).max(f32::from(min.height));
+    moved(bounds, Bounds::new(at.origin, size(px(width), px(height))))
 }
 
 impl KeptDesk {
@@ -225,5 +338,112 @@ mod tests {
         let before = r#"{"program":"chat","frame":null,"z":0,"by_hand":false,"showing":null}"#;
         let before: KeptPane = serde_json::from_str(before).unwrap();
         assert_eq!(before.pane().text_size, None);
+    }
+
+    fn at(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
+        Bounds::new(point(px(x), px(y)), size(px(w), px(h)))
+    }
+
+    fn kept(display: Option<&str>, bounds: WindowBounds) -> KeptWindow {
+        let (state, frame) = kept_bounds(bounds);
+        KeptWindow {
+            console: false,
+            state,
+            frame,
+            display: display.map(str::to_owned),
+            desk: KeptDesk::default(),
+            on_top: false,
+        }
+    }
+
+    #[test]
+    fn a_kept_window_opens_on_its_own_display_else_on_the_primary_one() {
+        let laptop = Display {
+            uuid: Some("laptop".into()),
+            id: DisplayId::new(1),
+            bounds: at(0., 0., 1512., 982.),
+        };
+        let wide = Display {
+            uuid: Some("wide".into()),
+            id: DisplayId::new(2),
+            bounds: at(0., 0., 3440., 1440.),
+        };
+        let displays = [laptop.clone(), wide.clone()];
+        let on_wide = WindowBounds::Windowed(at(1800., 100., 1400., 1200.));
+        assert_eq!(
+            kept(Some("wide"), on_wide).placement(&displays, Some(&laptop)),
+            Placement {
+                display: Some(wide.id),
+                bounds: on_wide
+            },
+            "on its own display, at its own bounds there"
+        );
+        assert_eq!(
+            kept(Some("gone"), on_wide).placement(std::slice::from_ref(&laptop), Some(&laptop)),
+            Placement {
+                display: Some(laptop.id),
+                bounds: WindowBounds::Windowed(at(56., 0., 1400., 1200.))
+            },
+            "its display gone and off the primary one: centred there at its size"
+        );
+        let on_laptop = WindowBounds::Maximized(at(40., 30., 900., 700.));
+        assert_eq!(
+            kept(None, on_laptop).placement(&displays, Some(&laptop)),
+            Placement {
+                display: Some(laptop.id),
+                bounds: on_laptop
+            },
+            "a record from before displays were kept stays where it was on the primary one"
+        );
+        assert_eq!(
+            kept(None, on_laptop).placement(&[], None),
+            Placement {
+                display: None,
+                bounds: on_laptop
+            },
+            "no display known: as it was kept"
+        );
+    }
+
+    #[test]
+    fn a_programs_last_size_outlasts_its_window_and_a_record_from_before_has_none() {
+        let mut files = Layout::default();
+        files.split("files");
+        let seen = Seen {
+            display: None,
+            bounds: WindowBounds::Windowed(at(10., 20., 900., 700.)),
+        };
+        let open = |layout| Open {
+            console: false,
+            floated: false,
+            on_top: false,
+            seen: &seen,
+            layout,
+        };
+        let with_files = Arrangement::of([open(&files)]);
+        assert_eq!(
+            with_files.last_size("files"),
+            Some(size(px(900.), px(700.)))
+        );
+        let mut closed = Arrangement::default();
+        closed.keep_sizes_of(Some(&with_files));
+        assert_eq!(
+            closed.last_size("files"),
+            Some(size(px(900.), px(700.))),
+            "its window closed, its size stays"
+        );
+        let before: Arrangement = serde_json::from_str(r#"{"windows":[]}"#).unwrap();
+        assert_eq!(before.last_size("files"), None);
+    }
+
+    #[test]
+    fn a_windows_display_is_kept_and_a_record_from_before_reads_as_none() {
+        let window = kept(Some("wide"), WindowBounds::Windowed(at(1., 2., 3., 4.)));
+        let value = serde_json::to_value(&window).unwrap();
+        assert_eq!(value["display"], "wide");
+        let mut before = value;
+        before.as_object_mut().unwrap().remove("display");
+        let before: KeptWindow = serde_json::from_value(before).unwrap();
+        assert_eq!(before.display, None);
     }
 }

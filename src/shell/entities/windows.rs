@@ -26,7 +26,7 @@
 //! forward or opened, never the one in front switched (`front_console`).
 //! Every Recent network has its Net, connected whether a window shows it
 //! or not (`sync_recent`).
-use super::arrangement::{self, Arrangement};
+use super::arrangement::{self, Arrangement, Placement, Seen};
 use super::{
     AccountEvent, Common, Desk, DeskSeats, Entities, Front, Listed, Net, Overlay, Overlays, Popped,
     Screen, Session, SessionEvent, SettingsPage, Shared, Slice, Spotlight, Teardown,
@@ -96,8 +96,8 @@ pub(crate) struct Windows {
     /// The program in front: the focused pane's, wherever it is, or the
     /// one just opened. An untouched console desk opens it.
     active: Option<&'static str>,
-    /// Where the desk window was when it last gave way to the launcher:
-    /// it comes back there.
+    /// Where the desk window goes, opened or back from the launcher: its
+    /// kept place, or where it was when it last gave way to the launcher.
     desk_bounds: Option<WindowBounds>,
     /// The console shows the launcher (else the desk), as last seen.
     launcher: bool,
@@ -130,7 +130,7 @@ pub(crate) struct Windows {
     retry: Option<gpui_kit::Task<()>>,
     kept: ducktape_host::kept::Keeper<Arrangement>,
     keeping: Option<String>,
-    placed: BTreeMap<WindowKey, WindowBounds>,
+    placed: BTreeMap<WindowKey, Seen>,
     moves: BTreeMap<WindowKey, Subscription>,
     hidden: BTreeSet<WindowKey>,
     asked: Option<Size<Pixels>>,
@@ -365,8 +365,9 @@ impl Windows {
         match event {
             SessionEvent::LeftNetwork => self.left_network(id, cx),
             SessionEvent::Connected if home => {
-                if !self.launcher {
-                    self.take_up(cx);
+                let console_placed = !self.launcher && self.take_up(cx);
+                if console_placed {
+                    self.swap_console(cx);
                 }
                 let headless_desk = self.headless() && !self.launcher;
                 match headless_desk {
@@ -760,8 +761,9 @@ impl Windows {
             }
         }
         self.raise_console(cx);
-        if !self.launcher {
-            self.take_up(cx);
+        let console_placed = !self.launcher && self.take_up(cx);
+        if console_placed {
+            self.swap_console(cx);
         }
         cx.notify();
     }
@@ -949,14 +951,14 @@ impl Windows {
         cx: &mut Context<Self>,
     ) -> WindowKey {
         let home = self.home.clone();
-        self.open_at(&home, kind, at.map(WindowBounds::Windowed), min, cx)
+        self.open_at(&home, kind, at.map(Placement::windowed), min, cx)
     }
 
     fn open_at(
         &mut self,
         net: &Net,
         kind: WindowKind,
-        at: Option<WindowBounds>,
+        at: Option<Placement>,
         min: Option<Size<Pixels>>,
         cx: &mut Context<Self>,
     ) -> WindowKey {
@@ -1182,7 +1184,7 @@ impl Windows {
         &mut self,
         key: WindowKey,
         kind: WindowKind,
-        at: Option<WindowBounds>,
+        at: Option<Placement>,
         min: Option<Size<Pixels>>,
         cx: &mut Context<Self>,
     ) {
@@ -1208,7 +1210,10 @@ impl Windows {
                 size(px(layers::LAUNCHER_SIZE.0), px(layers::LAUNCHER_SIZE.1))
             }
             WindowKind::Console => size(px(windows::WINDOW_SIZE.0), px(windows::WINDOW_SIZE.1)),
-            WindowKind::View { program } => windows::popout_extent(&net.network, Some(program)),
+            WindowKind::View { program } => match self.last_size(&net, program, cx) {
+                Some(last) => last.max(&windows::min_size(&net.network, kind)),
+                None => windows::popout_extent(&net.network, Some(program)),
+            },
             WindowKind::Dialog(overlay) => {
                 let (wide, tall) = layers::dialog_size(overlay);
                 size(px(wide), px(tall))
@@ -1217,15 +1222,19 @@ impl Windows {
         let spotlight = kind == WindowKind::Dialog(Overlay::Spotlight);
         let dialog = matches!(kind, WindowKind::Dialog(_));
         let desk = kind == WindowKind::Console && !launcher;
+        let desk_place = desk.then_some(self.desk_bounds).flatten();
         let filled = desk
             .then(|| cx.primary_display())
             .flatten()
             .map(|display| WindowBounds::Windowed(display.visible_bounds()));
         let options = WindowOptions {
             window_bounds: Some(
-                at.or(filled)
+                at.map(|at| at.bounds)
+                    .or(desk_place)
+                    .or(filled)
                     .unwrap_or_else(|| WindowBounds::Windowed(Bounds::centered(None, extent, cx))),
             ),
+            display_id: at.and_then(|at| at.display),
             titlebar: (!spotlight).then(|| TitlebarOptions {
                 title: Some(title.into()),
                 appears_transparent: cfg!(target_os = "macos") && !dialog,
@@ -1251,9 +1260,6 @@ impl Windows {
             .map(std::sync::Arc::new),
             ..Default::default()
         };
-        if let Some(at) = at {
-            self.placed.insert(key, at);
-        }
         if kind == WindowKind::Console {
             self.asked = options
                 .window_bounds
@@ -1386,10 +1392,10 @@ impl Windows {
 
     fn watch_bounds(&mut self, key: WindowKey, window: &mut Window, cx: &mut Context<Self>) {
         let moves = cx.observe_window_bounds(window, move |this, window, cx| {
-            this.placed.insert(key, window.window_bounds());
+            this.placed.insert(key, Seen::of(window, cx));
             this.keep(cx);
         });
-        self.placed.insert(key, window.window_bounds());
+        self.placed.insert(key, Seen::of(window, cx));
         self.moves.insert(key, moves);
     }
 
@@ -1982,7 +1988,7 @@ impl Windows {
         let kind = WindowKind::View {
             program: pane.program,
         };
-        let key = self.open_at(&net, kind, at.map(WindowBounds::Windowed), min, cx);
+        let key = self.open_at(&net, kind, at.map(Placement::windowed), min, cx);
         self.by_window[&key]
             .desk
             .update(cx, |desk, cx| desk.popin(pane, cx));
@@ -2301,7 +2307,7 @@ impl Windows {
                 let pane = Pane::new(program);
                 let instance = pane.instance;
                 let kind = WindowKind::View { program };
-                let key = self.open_at(on, kind, at.map(WindowBounds::Windowed), None, cx);
+                let key = self.open_at(on, kind, at.map(Placement::windowed), None, cx);
                 self.by_window[&key]
                     .desk
                     .update(cx, |desk, cx| desk.popin(pane, cx));
@@ -3154,12 +3160,12 @@ impl Windows {
             }
         }
         let launcher = *net.screen.read(cx).get() != Screen::Desk;
-        if launcher != self.launcher {
-            self.launcher = launcher;
+        let launcher_moved = launcher != self.launcher;
+        self.launcher = launcher;
+        let console_placed = !self.launcher && self.take_up(cx);
+        let console_moves = launcher_moved || console_placed;
+        if console_moves {
             self.swap_console(cx);
-        }
-        if !self.launcher {
-            self.take_up(cx);
         }
         self.drop_unshown(cx);
         self.open_held(cx);
@@ -3361,29 +3367,26 @@ impl Windows {
         .detach();
     }
 
-    fn take_up(&mut self, cx: &mut Context<Self>) {
+    fn take_up(&mut self, cx: &mut Context<Self>) -> bool {
         let chain = self.home.session.read(cx).get().chain.clone();
-        if chain.is_empty() || self.keeping.as_ref() == Some(&chain) {
-            return;
-        }
-        if self
-            .console_own()
-            .is_none_or(|own| own.kind != WindowKind::Console)
-        {
-            return;
+        let unknown_or_taken_up = chain.is_empty() || self.keeping.as_ref() == Some(&chain);
+        let live = (self.console_own()).is_some_and(|own| own.kind != WindowKind::Console);
+        let nothing_to_take_up = unknown_or_taken_up || live;
+        if nothing_to_take_up {
+            return false;
         }
         self.keeping = Some(chain.clone());
         let Some(arrangement) = self.kept.of(&chain).cloned() else {
-            return;
+            return false;
         };
-        let displays: Vec<Bounds<Pixels>> = cx
-            .displays()
-            .iter()
-            .map(|display| display.bounds())
+        let displays: Vec<arrangement::Display> = (cx.displays().iter())
+            .map(|display| arrangement::Display::of(display.as_ref()))
             .collect();
+        let primary =
+            (cx.primary_display()).map(|display| arrangement::Display::of(display.as_ref()));
+        let mut console_placed = false;
         for window in arrangement.windows {
-            let bounds = Some(window.bounds())
-                .filter(|bounds| arrangement::on_a_display(bounds.get_bounds(), &displays));
+            let placement = window.placement(&displays, primary.as_ref());
             let on_top = window.on_top && windows::can_keep_above(cx);
             let layout = window.desk.layout();
             let routes: Vec<(&'static str, u64, String)> = layout
@@ -3393,17 +3396,10 @@ impl Windows {
                 .collect();
             let desk = match window.console {
                 true => {
-                    let bounds = bounds.map(|at| {
-                        arrangement::at_least(
-                            at,
-                            windows::min_size(&self.home.network, WindowKind::Console),
-                        )
-                    });
                     if self.desk_bounds.is_none() {
-                        self.desk_bounds = bounds;
-                        if let (Some(console), Some(bounds)) = (self.console, bounds) {
-                            self.placed.insert(console, bounds);
-                        }
+                        let min = windows::min_size(&self.home.network, WindowKind::Console);
+                        self.desk_bounds = Some(arrangement::at_least(placement.bounds, min));
+                        console_placed = self.console.is_some();
                     }
                     if let Some(console) = self.console.filter(|_| on_top) {
                         self.set_on_top(console, true, cx);
@@ -3422,11 +3418,13 @@ impl Windows {
                         continue;
                     }
                     let kind = WindowKind::View { program };
-                    let bounds = bounds.map(|at| {
-                        arrangement::at_least(at, windows::min_size(&self.home.network, kind))
-                    });
+                    let min = windows::min_size(&self.home.network, kind);
+                    let placement = Placement {
+                        bounds: arrangement::at_least(placement.bounds, min),
+                        ..placement
+                    };
                     let home = self.home.clone();
-                    let key = self.open_at(&home, kind, bounds, None, cx);
+                    let key = self.open_at(&home, kind, Some(placement), None, cx);
                     if on_top {
                         self.set_on_top(key, true, cx);
                     }
@@ -3440,6 +3438,7 @@ impl Windows {
                 }
             }
         }
+        console_placed
     }
 
     fn keep(&mut self, cx: &mut Context<Self>) {
@@ -3470,7 +3469,7 @@ impl Windows {
                 console: self.is_console(*key),
                 floated: self.floats.contains_key(key),
                 on_top: self.on_top.contains(key),
-                bounds: *self.placed.get(key)?,
+                seen: self.placed.get(key)?,
                 layout: own.desk.read(cx).get(),
             })
         });
@@ -3482,11 +3481,17 @@ impl Windows {
             };
             arrangement = before;
         } else {
+            arrangement.keep_sizes_of(before);
             let node = net.session.read(cx).get().connected_rpc.clone();
             let node = Some(node).filter(|node| !node.is_empty());
             arrangement.node = node.or_else(|| before.and_then(|before| before.node.clone()));
         }
         self.kept.keep(chain, arrangement, cx);
+    }
+
+    fn last_size(&self, net: &Net, program: &str, cx: &App) -> Option<Size<Pixels>> {
+        let chain = &net.session.read(cx).get().chain;
+        self.kept.of(chain)?.last_size(program)
     }
 
     /// A person closed `chain`'s last window: it stays closed as the app
