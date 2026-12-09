@@ -1,6 +1,6 @@
 //! Two networks at once, each on its own Net: the console switching to B leaves a pop-out on A
 //! with A's network, a notice of A's opens A's own console beside B's, whose window stays on B
-//! (D2), and the console seats each network's sidebar on that network, there and back.
+//! (D2), the console seats each network's sidebar on it, and each network keeps its own windows.
 use super::tests::{desk_of, entities, source, status};
 use super::{Entities, Net, Screen, Windows};
 use crate::runtime::{WindowKey, slot};
@@ -253,5 +253,91 @@ fn another_networks_notice_opens_its_own_console_and_the_front_one_stays(cx: &mu
     assert!(
         net_of(&two.app, two.console, cx) == two.b,
         "B's window left B"
+    );
+}
+
+fn resize(app: &Entities, key: WindowKey, w: f32, h: f32, cx: &mut TestAppContext) -> (f32, f32) {
+    let handle = app
+        .windows
+        .read_with(cx, |windows, _| windows.handles()[&key]);
+    let bounds = cx
+        .update(|cx| {
+            handle.update(cx, |_, window, cx| {
+                window.resize(size(px(w), px(h)));
+                window.bounds_changed(cx);
+                window.bounds()
+            })
+        })
+        .unwrap();
+    cx.run_until_parked();
+    (f32::from(bounds.size.width), f32::from(bounds.size.height))
+}
+
+fn kept_size(
+    app: &Entities,
+    chain: &str,
+    console: bool,
+    cx: &TestAppContext,
+) -> Option<(f32, f32)> {
+    let kept = app
+        .windows
+        .read_with(cx, |windows, _| windows.kept(chain))?;
+    let window = kept
+        .windows
+        .iter()
+        .find(|window| window.console == console)?;
+    Some((window.frame.w, window.frame.h))
+}
+
+#[gpui_kit::test]
+fn a_popout_left_on_a_network_the_console_switched_away_from_keeps_its_place(
+    cx: &mut TestAppContext,
+) {
+    let two = two("nets-keep-popout", cx);
+    let chain_a = chain_of(&two.a, cx);
+    let console = kept_size(&two.app, &chain_a, true, cx);
+    assert!(console.is_some(), "A's console was never kept");
+    let moved = resize(&two.app, two.popped, 613., 419., cx);
+    assert_eq!(
+        kept_size(&two.app, &chain_a, false, cx),
+        Some(moved),
+        "the pop-out on A, with B's console in front, was not kept under A"
+    );
+    assert_eq!(
+        kept_size(&two.app, &chain_a, true, cx),
+        console,
+        "A's kept console went as its pop-out was kept"
+    );
+}
+
+#[gpui_kit::test]
+fn a_parked_networks_console_keeps_its_place_as_it_moves(cx: &mut TestAppContext) {
+    let two = two("nets-keep-parked", cx);
+    two.b
+        .screen
+        .update(cx, |screen, cx| _ = screen.set(Screen::Desk, cx));
+    cx.run_until_parked();
+    let opened = crate::runtime::notify::Opened::Link {
+        chain: Some(chain_of(&two.a, cx)),
+        link: "duck://nets-a/room/1".into(),
+    };
+    let posted = super::windows::Posted::Banner(opened, None);
+    two.app
+        .windows
+        .update(cx, |windows, cx| windows.posted(posted, cx));
+    cx.run_until_parked();
+    let front = (two.app.windows)
+        .read_with(cx, |windows, _| windows.console())
+        .expect("a console in front");
+    assert_ne!(front, two.console, "A's console is not in front");
+    assert!(
+        net_of(&two.app, two.console, cx) == two.b,
+        "B's console left B"
+    );
+    let moved = resize(&two.app, two.console, 1111., 777., cx);
+    assert_eq!(
+        kept_size(&two.app, &chain_of(&two.b, cx), true, cx),
+        Some(moved),
+        "B's console, parked behind A's, was not kept under B"
     );
 }

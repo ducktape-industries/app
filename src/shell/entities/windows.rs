@@ -129,7 +129,8 @@ pub(crate) struct Windows {
     copies: BTreeMap<String, Option<std::path::PathBuf>>,
     retry: Option<gpui_kit::Task<()>>,
     kept: ducktape_host::kept::Keeper<Arrangement>,
-    keeping: Option<String>,
+    taken_up: Option<String>,
+    keeping: Vec<(Net, String)>,
     placed: BTreeMap<WindowKey, Seen>,
     moves: BTreeMap<WindowKey, Subscription>,
     hidden: BTreeSet<WindowKey>,
@@ -158,13 +159,13 @@ enum Opens {
 }
 
 /// A network's console behind the one in front: its Net, its window, and
-/// what that console keeps.
+/// the chain it took its kept windows up under.
 struct Console {
     net: Net,
     key: Option<WindowKey>,
     launcher: bool,
     desk_bounds: Option<WindowBounds>,
-    keeping: Option<String>,
+    taken_up: Option<String>,
 }
 
 fn console_of(net: &Net, cx: &App) -> Console {
@@ -173,7 +174,7 @@ fn console_of(net: &Net, cx: &App) -> Console {
         key: None,
         launcher: *net.screen.read(cx).get() != Screen::Desk,
         desk_bounds: None,
-        keeping: None,
+        taken_up: None,
     }
 }
 
@@ -267,7 +268,8 @@ impl Windows {
             copies: BTreeMap::new(),
             retry: None,
             kept: ducktape_host::kept::Keeper::load("windows.json"),
-            keeping: None,
+            taken_up: None,
+            keeping: Vec::new(),
             placed: BTreeMap::new(),
             moves: BTreeMap::new(),
             hidden: BTreeSet::new(),
@@ -754,7 +756,6 @@ impl Windows {
                 Some(at) => self.parked.remove(at),
                 None => console_of(net, cx),
             };
-            self.keep(cx);
             let was = self.swap_in(next);
             if was.key.is_some() {
                 self.parked.push(was);
@@ -774,7 +775,7 @@ impl Windows {
             key: std::mem::replace(&mut self.console, console.key),
             launcher: std::mem::replace(&mut self.launcher, console.launcher),
             desk_bounds: std::mem::replace(&mut self.desk_bounds, console.desk_bounds),
-            keeping: std::mem::replace(&mut self.keeping, console.keeping),
+            taken_up: std::mem::replace(&mut self.taken_up, console.taken_up),
         }
     }
 
@@ -1114,7 +1115,7 @@ impl Windows {
                 if !this.is_console(key) {
                     this.popped_moved(cx);
                 }
-                this.keep(cx);
+                this.keep(key, cx);
             }));
         let dialog = matches!(kind, WindowKind::Dialog(_));
         let (desk, account) = (own.desk.clone(), net.account.clone());
@@ -1324,7 +1325,7 @@ impl Windows {
                         // `Seats` hears the list move: a popped-out pane's
                         // seat moves into its window now
                         cx.notify();
-                        this.keep(cx);
+                        this.keep(key, cx);
                     });
                 }
                 Err(error) => {
@@ -1393,7 +1394,7 @@ impl Windows {
     fn watch_bounds(&mut self, key: WindowKey, window: &mut Window, cx: &mut Context<Self>) {
         let moves = cx.observe_window_bounds(window, move |this, window, cx| {
             this.placed.insert(key, Seen::of(window, cx));
-            this.keep(cx);
+            this.keep(key, cx);
         });
         self.placed.insert(key, Seen::of(window, cx));
         self.moves.insert(key, moves);
@@ -1543,7 +1544,7 @@ impl Windows {
             false => self.on_top.remove(&key),
         };
         self.sync_menu(cx);
-        self.keep(cx);
+        self.keep(key, cx);
         // `DeskSeats` hears it: a floated view's pin follows
         cx.notify();
     }
@@ -1835,9 +1836,8 @@ impl Windows {
 
     fn closed(&mut self, key: WindowKey, cx: &mut Context<Self>) {
         let _timed = timed();
-        let closing = (self.by_window.get(&key))
-            .map(|own| own.net.clone())
-            .and_then(|net| Some((self.keeping_of(&net)?, net)));
+        let net = self.net_of(key);
+        let closing = (net.clone()).and_then(|net| Some((self.keeping_of(&net)?, net)));
         if self.is_spotlight(key) {
             self.spotlight_hands_back_to = None;
         }
@@ -1885,7 +1885,9 @@ impl Windows {
         self.drop_unshown(cx);
         self.popped_moved(cx);
         self.sync_menu(cx);
-        self.keep(cx);
+        if let Some(net) = net {
+            self.keep_of(&net, cx);
+        }
         cx.notify();
     }
 
@@ -2080,7 +2082,7 @@ impl Windows {
         if on_top && above {
             self.set_on_top(key, true, cx);
         }
-        self.keep(cx);
+        self.keep(key, cx);
     }
 
     /// A view's unfloat (`host.unfloat`) of the pane with this `instance`:
@@ -2149,7 +2151,7 @@ impl Windows {
                 });
             });
         }
-        self.keep(cx);
+        self.keep(key, cx);
         cx.notify();
     }
 
@@ -2961,8 +2963,10 @@ impl Windows {
 
     fn left_network(&mut self, id: EntityId, cx: &mut Context<Self>) {
         let _timed = timed();
+        self.keeping
+            .retain(|(net, _)| net.session.entity_id() != id);
         if self.home.session.entity_id() == id {
-            self.keeping = None;
+            self.taken_up = None;
             if self.active.take().is_some() {
                 cx.notify();
             }
@@ -3138,8 +3142,7 @@ impl Windows {
 
     fn move_console(&mut self, net: Net, cx: &mut Context<Self>) {
         let _timed = timed();
-        self.keep(cx);
-        self.keeping = None;
+        self.taken_up = None;
         self.active = None;
         self.home = net.clone();
         if let Some(console) = self.console {
@@ -3213,6 +3216,8 @@ impl Windows {
             .into_iter()
             .partition(|(net, _)| self.live(net));
         self.nets = kept;
+        self.keeping
+            .retain(|(net, _)| !gone.iter().any(|(gone, _)| gone == net));
         cx.notify();
         for (net, heard) in gone {
             drop(heard);
@@ -3369,13 +3374,16 @@ impl Windows {
 
     fn take_up(&mut self, cx: &mut Context<Self>) -> bool {
         let chain = self.home.session.read(cx).get().chain.clone();
-        let unknown_or_taken_up = chain.is_empty() || self.keeping.as_ref() == Some(&chain);
+        let unknown_or_taken_up = chain.is_empty() || self.taken_up.as_ref() == Some(&chain);
         let live = (self.console_own()).is_some_and(|own| own.kind != WindowKind::Console);
         let nothing_to_take_up = unknown_or_taken_up || live;
         if nothing_to_take_up {
             return false;
         }
-        self.keeping = Some(chain.clone());
+        self.taken_up = Some(chain.clone());
+        let home = self.home.clone();
+        self.keeping.retain(|(net, _)| *net != home);
+        self.keeping.push((home, chain.clone()));
         let Some(arrangement) = self.kept.of(&chain).cloned() else {
             return false;
         };
@@ -3441,30 +3449,59 @@ impl Windows {
         console_placed
     }
 
-    fn keep(&mut self, cx: &mut Context<Self>) {
-        let Some(chain) = self.keeping.clone().filter(|_| !self.launcher) else {
-            return;
-        };
-        let home = self.home.clone();
-        self.keep_net(&home, &chain, cx);
-    }
-
-    /// The chain `net`'s console keeps its windows under, while it keeps.
-    fn keeping_of(&self, net: &Net) -> Option<String> {
-        match *net == self.home {
-            true => self.keeping.clone().filter(|_| !self.launcher),
-            false => (self.parked.iter())
-                .find(|console| console.net == *net)
-                .and_then(|console| console.keeping.clone().filter(|_| !console.launcher)),
+    fn keep(&mut self, key: WindowKey, cx: &mut Context<Self>) {
+        if let Some(net) = self.net_of(key) {
+            self.keep_of(&net, cx);
         }
     }
 
+    fn keep_of(&mut self, net: &Net, cx: &mut Context<Self>) {
+        if let Some(chain) = self.keeping_of(net) {
+            self.keep_net(net, &chain, cx);
+        }
+    }
+
+    /// The chain `net` keeps its windows under, while it keeps and no
+    /// console of its shows the launcher.
+    fn keeping_of(&self, net: &Net) -> Option<String> {
+        let launcher = match *net == self.home {
+            true => self.launcher,
+            false => (self.parked.iter())
+                .find(|console| console.net == *net)
+                .is_some_and(|console| console.launcher),
+        };
+        let kept = self.keeping.iter().find(|(held, _)| held == net);
+        kept.map(|(_, chain)| chain.clone()).filter(|_| !launcher)
+    }
+
     /// `net`'s windows kept under `chain`, with the node it is on; with none
-    /// shown, what was kept stays.
+    /// shown, what was kept stays, and with no console shown, its kept
+    /// console stays.
     fn keep_net(&mut self, net: &Net, chain: &str, cx: &mut Context<Self>) {
-        let shown = (self.by_window.iter())
-            .filter(|(_, own)| (own.net == *net) & !matches!(own.kind, WindowKind::Dialog(_)));
-        let open = shown.filter_map(|(key, own)| {
+        let shown: Vec<(WindowKey, &WindowEntities)> = (self.by_window.iter())
+            .filter(|(_, own)| (own.net == *net) & !matches!(own.kind, WindowKind::Dialog(_)))
+            .map(|(key, own)| (*key, own))
+            .collect();
+        let consoleless = !shown.is_empty() & !shown.iter().any(|(key, _)| self.is_console(*key));
+        let carried = (self.kept.of(chain).filter(|_| consoleless))
+            .and_then(|before| before.windows.iter().find(|window| window.console))
+            .map(|window| {
+                let seen = Seen {
+                    display: window.display.clone(),
+                    bounds: window.bounds(),
+                };
+                (seen, window.desk.layout(), window.on_top)
+            });
+        let carried = carried
+            .as_ref()
+            .map(|(seen, layout, on_top)| arrangement::Open {
+                console: true,
+                floated: false,
+                on_top: *on_top,
+                seen,
+                layout,
+            });
+        let open = shown.iter().filter_map(|(key, own)| {
             Some(arrangement::Open {
                 console: self.is_console(*key),
                 floated: self.floats.contains_key(key),
@@ -3473,7 +3510,7 @@ impl Windows {
                 layout: own.desk.read(cx).get(),
             })
         });
-        let mut arrangement = Arrangement::of(open);
+        let mut arrangement = Arrangement::of(carried.into_iter().chain(open));
         let before = self.kept.of(chain);
         if !arrangement.open {
             let Some(before) = before.cloned() else {
@@ -3504,11 +3541,11 @@ impl Windows {
     }
 
     fn stop_keeping(&mut self, cx: &mut Context<Self>) {
-        self.keep(cx);
-        self.keeping = None;
-        for console in &mut self.parked {
-            console.keeping = None;
+        let keeping: Vec<Net> = self.keeping.iter().map(|(net, _)| net.clone()).collect();
+        for net in keeping {
+            self.keep_of(&net, cx);
         }
+        self.keeping.clear();
         self.kept.flush();
     }
 
@@ -3517,6 +3554,11 @@ impl Windows {
     #[cfg(test)]
     pub(in crate::shell) fn kept_open(&self, chain: &str) -> Option<bool> {
         self.kept.of(chain).map(|kept| kept.open)
+    }
+
+    #[cfg(test)]
+    pub(in crate::shell) fn kept(&self, chain: &str) -> Option<Arrangement> {
+        self.kept.of(chain).cloned()
     }
 
     #[cfg(test)]
