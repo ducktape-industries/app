@@ -127,6 +127,56 @@ fn kept_folders(cache: &Path) -> usize {
     std::fs::read_dir(cache.join("kept")).map_or(0, Iterator::count)
 }
 
+/// Parts the writer first finds missing, then finds there with no wake of their own.
+struct Held {
+    polled: tokio::sync::oneshot::Receiver<()>,
+    there: Arc<std::sync::atomic::AtomicBool>,
+    taken: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+fn held(pieces: Vec<Result<Vec<u8>, String>>) -> (Parts, Held) {
+    let (told, polled) = tokio::sync::oneshot::channel();
+    let mut told = Some(told);
+    let there = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let taken = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (are_they_there, counting) = (there.clone(), taken.clone());
+    let mut pieces = pieces.into_iter();
+    let parts = futures::stream::poll_fn(move |_| {
+        let are_there = are_they_there.load(std::sync::atomic::Ordering::SeqCst);
+        if let Some(told) = told.take() {
+            let _ = told.send(());
+        }
+        if !are_there {
+            return std::task::Poll::Pending;
+        }
+        let piece = pieces.next();
+        if piece.is_some() {
+            counting.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+        std::task::Poll::Ready(piece)
+    });
+    (
+        Box::pin(parts),
+        Held {
+            polled,
+            there,
+            taken,
+        },
+    )
+}
+
+impl Held {
+    async fn let_go_once_they_are_there(
+        self,
+        unkeep: Unkeep,
+    ) -> Arc<std::sync::atomic::AtomicUsize> {
+        self.polled.await.unwrap();
+        self.there.store(true, std::sync::atomic::Ordering::SeqCst);
+        unkeep();
+        self.taken
+    }
+}
+
 #[test]
 fn a_keep_is_written_whole_then_shown_and_its_folder_goes_once_the_os_answers() {
     let dir = tempfile::tempdir().unwrap();
@@ -158,18 +208,19 @@ fn a_keep_is_written_whole_then_shown_and_its_folder_goes_once_the_os_answers() 
 fn a_keep_let_go_before_the_hand_off_is_never_shown_and_takes_its_folder_with_it() {
     let dir = tempfile::tempdir().unwrap();
     let (show, shown) = showing(Default::default());
+    let (parts, held) = held(vec![Ok(b"tape".to_vec())]);
     let (answer, answered) = tokio::sync::oneshot::channel();
     run(async {
         let unkeep = keep_in_cache(
             dir.path(),
             "tape.txt",
-            parts_of(&[b"tape"]),
+            parts,
             Box::new(move |kept| {
                 let _ = answer.send(kept);
             }),
             show,
         );
-        unkeep();
+        held.let_go_once_they_are_there(unkeep).await;
         assert_eq!(answered.await.unwrap(), Ok(false));
     });
     assert!(run(shown).is_err(), "shown after it was let go");
@@ -277,15 +328,6 @@ fn a_keep_let_go_while_a_part_is_still_coming_stops_waiting_cleans_up_and_answer
     assert!(run(shown).is_err(), "shown after it was let go");
 }
 
-fn counted(pieces: Vec<Result<Vec<u8>, String>>) -> (Parts, Arc<std::sync::atomic::AtomicUsize>) {
-    let taken = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let counting = taken.clone();
-    let parts = futures::stream::iter(pieces).inspect(move |_| {
-        counting.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    });
-    (Box::pin(parts), taken)
-}
-
 #[test]
 fn an_unkeep_comes_before_parts_already_there_and_before_a_failed_one() {
     let dir = tempfile::tempdir().unwrap();
@@ -293,9 +335,9 @@ fn an_unkeep_comes_before_parts_already_there_and_before_a_failed_one() {
     let failing = vec![Err("failed part".to_owned())];
     for pieces in [ready, failing] {
         let (show, shown) = showing(Default::default());
-        let (parts, taken) = counted(pieces);
+        let (parts, held) = held(pieces);
         let (answer, answered) = tokio::sync::oneshot::channel();
-        run(async {
+        let taken = run(async {
             let unkeep = keep_in_cache(
                 dir.path(),
                 "tape.txt",
@@ -305,8 +347,9 @@ fn an_unkeep_comes_before_parts_already_there_and_before_a_failed_one() {
                 }),
                 show,
             );
-            unkeep();
+            let taken = held.let_go_once_they_are_there(unkeep).await;
             assert_eq!(answered.await.unwrap(), Ok(false));
+            taken
         });
         assert_eq!(
             taken.load(std::sync::atomic::Ordering::SeqCst),
@@ -322,13 +365,11 @@ fn an_unkeep_comes_before_parts_already_there_and_before_a_failed_one() {
 fn an_unkeep_made_while_a_part_fails_answers_false() {
     let dir = tempfile::tempdir().unwrap();
     let (show, shown) = showing(Default::default());
-    let unkeep_slot: Arc<Mutex<Option<Unkeep>>> = Arc::default();
-    let unkeeping = unkeep_slot.clone();
-    let parts: Parts = Box::pin(futures::stream::poll_fn(move |_| {
-        if let Some(unkeep) = unkeeping.lock().unwrap().take() {
-            unkeep();
-        }
-        std::task::Poll::Ready(Some(Err("failed part".to_owned())))
+    let (hand, handed) = tokio::sync::oneshot::channel::<Unkeep>();
+    let parts: Parts = Box::pin(futures::stream::once(async move {
+        let unkeep = handed.await.unwrap();
+        unkeep();
+        Err("failed part".to_owned())
     }));
     let (answer, answered) = tokio::sync::oneshot::channel();
     run(async {
@@ -341,7 +382,7 @@ fn an_unkeep_made_while_a_part_fails_answers_false() {
             }),
             show,
         );
-        *unkeep_slot.lock().unwrap() = Some(unkeep);
+        hand.send(unkeep).ok().unwrap();
         assert_eq!(answered.await.unwrap(), Ok(false));
     });
     assert_eq!(kept_folders(dir.path()), 0);
