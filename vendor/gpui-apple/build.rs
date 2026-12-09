@@ -165,9 +165,7 @@ mod apple_build {
                 "-sdk",
                 sdk,
                 "metal",
-                "-gline-tables-only",
                 minimum_version_argument,
-                "-MO",
                 "-c",
             ])
             .arg(format!(

@@ -30,6 +30,11 @@ Published sources and the Apache-2.0 license retained.
   for a frame's surfaces, and the surfaces' buffers, are held until that frame's command buffer
   completes, where the published renderer let them go once the draw was encoded, so a buffer a pool
   hands out again is never one the GPU still reads.
+- **A shader library that names no build path.** `build.rs` compiles `shaders.metal` without
+  `-gline-tables-only` and `-MO`. With them the metallib recorded the absolute paths of the staged
+  shader and its `.air` under `OUT_DIR`, and the app embeds the metallib, so a shipped iOS app named
+  the build machine's home folder; `-ffile-prefix-map` and `-fdebug-prefix-map` do not reach those
+  records. The library carries no shader line tables for a GPU frame capture.
 
 `vendor/` is outside the app's workspace.
 

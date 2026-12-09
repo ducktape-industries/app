@@ -396,6 +396,12 @@ README) sign the Mac app, sign the channel file, publish the release record as
 the forge tag `release/<channel>/<sequence>` with the archives under
 `/shared/releases/app/<sha256>/` in files, and only then mirror to R2. Nothing
 is signed there until the signer serves the `sign:dev.ducktape.app` label.
+Every release build (`ops/release-linux.sh`, `ops/release-macos.sh` and the
+TestFlight `ops/testflight-archive.sh`) sources `ops/neutral-paths.sh`, so the
+compilers write the cargo home, the checkout, the target dir and `$HOME` as
+`/cargo`, `/app`, `/target` and `/home`, and fails when a built binary still
+holds one of the build machine's own paths: a panic location or backtrace
+names no one's home folder.
 The phone's TestFlight builds take the same mac relay and signer
 (`.forge/workflows/testflight.toml`, `phone/README.md`).
 
