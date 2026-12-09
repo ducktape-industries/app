@@ -1,5 +1,5 @@
 # The development release: a `development` dispatch at dev's head builds Linux in a pod and macOS on the mac relay, the signer Developer ID signs the Mac app and publishes the release record as tag release/development/<sequence>, then mirrors it to R2 as app/development.json.
-# A newer dispatch supersedes a run no runner has taken yet and a taken run goes on to its end; publish and mirror wait on the contract job as release-nightly.toml's do, and ops/signer/README.md has the signer's half.
+# A newer dispatch supersedes a run no runner has taken yet and a taken run goes on to its end unless a newer run of this file passes whole first; publish and mirror wait on the contract job as release-nightly.toml's do, and ops/signer/README.md has the signer's half.
 name = "release-development"
 
 [on]
