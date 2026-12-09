@@ -12,7 +12,7 @@ delivery = { git = "duck://duckpond-725bcad1/forge/core", rev = "49720e85d7811f0
 futures.workspace = true
 halo-contract.workspace = true
 identity.workspace = true
-model = { git = "duck://duckpond-725bcad1/forge/programs", rev = "8901cb58c5a96fd43a09a22b4287d4e4384b5b77", package = "halo-extension-model-contract" }
+model = { git = "duck://duckpond-725bcad1/forge/programs", rev = "20bdac6b64278b7774f2262b02a9b98d0a9336e3", package = "halo-extension-model-contract" }
 node-seal = { git = "duck://duckpond-725bcad1/forge/core", rev = "49720e85d7811f0ce8263ea57fc9102f416292f0", package = "node-seal" }
 noded-client = { path = "../noded-client" }
 rand.workspace = true

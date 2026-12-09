@@ -622,6 +622,7 @@ pub(super) fn answer(
         (Capability::Slot, "folder_list") => lists::list::<lists::Levels>(view, id, payload),
         (Capability::Slot, "titled") => lists::follow_listed::<lists::Titled>(view, id),
         (Capability::Slot, "titles") => lists::list::<lists::Titled>(view, id, payload),
+        (Capability::Slot, "endings") => lists::list::<lists::Ending>(view, id, payload),
         (Capability::Slot, "opened") => slot::follow_opened(view, id),
         (Capability::Slot, "showing") => slot::follow_showing(view, id),
         (Capability::Slot, "close") => slot::close(view, id, payload),
@@ -633,6 +634,8 @@ pub(super) fn answer(
         (Capability::Notify, "folder_list") => lists::answered::<lists::Levels>(view, id, payload),
         (Capability::Notify, "titles") => lists::follow_asks::<lists::Titled>(view, id, payload),
         (Capability::Notify, "title") => lists::answered::<lists::Titled>(view, id, payload),
+        (Capability::Notify, "endings") => lists::follow_asks::<lists::Ending>(view, id, payload),
+        (Capability::Notify, "ended") => lists::answered::<lists::Ending>(view, id, payload),
         (Capability::Host, "title") => match methods::decode::<String>(payload) {
             Ok(title) => {
                 view.intents.push(Intent::Title(shown_title(&title)));

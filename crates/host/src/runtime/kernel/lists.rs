@@ -1,6 +1,6 @@
 //! The sidebar slot's asks of program notifiers: flat lists (`slot.list`), a level at a time
-//! (`slot.folder_list`) and row titles (`slot.titles`). A notifier running for the person here that
-//! follows `notify.lists`, `notify.folder_lists` or `notify.titles` answers that kind on its network.
+//! (`slot.folder_list`), row titles (`slot.titles`) and ended rows (`slot.endings`). A notifier here
+//! that follows `notify.lists`, `.folder_lists`, `.titles` or `.endings` answers that kind.
 use super::*;
 use std::collections::BTreeMap;
 use std::marker::PhantomData;
@@ -29,6 +29,7 @@ pub(super) trait Kind: Sized + 'static {
 pub(super) struct Flat;
 pub(super) struct Levels;
 pub(super) struct Titled;
+pub(super) struct Ending;
 
 fn guarded<K: Kind>(
     lists: &'static OnceLock<Mutex<Lists<K>>>,
@@ -147,6 +148,57 @@ impl Kind for Titled {
     }
     fn encode_answered() -> Vec<u8> {
         methods::AnswerTitles::encode_reply(&())
+    }
+    fn program(ask: &Self::Ask) -> &str {
+        &ask.program
+    }
+    fn opened(ask: u64, asked: &Self::Ask) -> Self::Asked {
+        methods::TitleAsked::Open {
+            ask,
+            items: asked.items.clone(),
+        }
+    }
+    fn closed(ask: u64) -> Self::Asked {
+        methods::TitleAsked::Closed { ask }
+    }
+    fn encode_asked(asked: &Self::Asked) -> Vec<u8> {
+        methods::encode(asked)
+    }
+    fn encode_listing(listing: &Self::Listing) -> Vec<u8> {
+        methods::encode(listing)
+    }
+    fn unlisted() -> Option<Self::Listing> {
+        None
+    }
+    fn gone() -> Option<Self::Listing> {
+        None
+    }
+}
+
+impl Kind for Ending {
+    const HELD: bool = true;
+    type Ask = methods::TitleAsk;
+    type Asked = methods::TitleAsked;
+    type Listing = methods::Endings;
+    fn lists() -> std::sync::MutexGuard<'static, Lists<Self>> {
+        static LISTS: OnceLock<Mutex<Lists<Ending>>> = OnceLock::new();
+        guarded(&LISTS)
+    }
+    fn decode_ask(payload: &[u8]) -> Result<Self::Ask, String> {
+        methods::SlotEndings::decode_request(payload)
+    }
+    fn decode_answer(payload: &[u8]) -> Result<(u64, Self::Listing), String> {
+        (methods::AnswerEnded::decode_request(payload)).map(|answer| {
+            (
+                answer.ask,
+                methods::Endings {
+                    items: answer.items,
+                },
+            )
+        })
+    }
+    fn encode_answered() -> Vec<u8> {
+        methods::AnswerEnded::encode_reply(&())
     }
     fn program(ask: &Self::Ask) -> &str {
         &ask.program
@@ -686,5 +738,47 @@ mod tests {
             Some(methods::TitleAsked::Closed { ask })
         );
         Titled::lists().listers.remove(&key);
+    }
+
+    #[test]
+    fn an_ending_ask_reaches_its_programs_notifier_and_takes_its_ended_items_alone() {
+        let key = ("endings-net".to_owned(), "lists-tests-endings".to_owned());
+        let items = vec!["jobs".to_owned(), "lobby".to_owned()];
+        let mut asking = ask::<Ending>(
+            "endings-net",
+            methods::TitleAsk {
+                program: "lists-tests-endings".into(),
+                items: items.clone(),
+            },
+        )
+        .expect("an ending ask is held");
+        let ask = asking.ask;
+        let mut asked = lister::<Ending>(&key);
+        assert_eq!(
+            asked.try_recv().ok(),
+            Some(methods::TitleAsked::Open { ask, items })
+        );
+        assert!(
+            listed::<Titled>("endings-net").is_empty(),
+            "an ending lister is no title lister"
+        );
+        let mut view = notifier("lists-tests-endings", "endings-net");
+        let answer = methods::AnswerEnded::encode_request(&methods::EndedAnswer {
+            ask,
+            items: vec!["jobs".into()],
+        });
+        answered::<Ending>(&mut view, 9, &answer);
+        assert_eq!(
+            asking.answers.try_recv().ok(),
+            Some(methods::Endings {
+                items: vec!["jobs".into()],
+            })
+        );
+        drop(asking);
+        assert_eq!(
+            asked.try_recv().ok(),
+            Some(methods::TitleAsked::Closed { ask })
+        );
+        Ending::lists().listers.remove(&key);
     }
 }

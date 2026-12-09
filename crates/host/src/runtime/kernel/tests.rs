@@ -301,7 +301,7 @@ fn a_method_is_reached_only_through_its_declared_capability() {
         }
         if matches!(
             *kind,
-            "notify.lists" | "notify.folder_lists" | "notify.titles"
+            "notify.lists" | "notify.folder_lists" | "notify.titles" | "notify.endings"
         ) {
             assert_eq!(
                 refused_with(&[family], kind).as_deref(),
