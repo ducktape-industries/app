@@ -46,9 +46,11 @@ impl ViewTree {
             // that starts or stops setting something moves no number after
             // it, and gpui keeps what it files under those ids
             self.render_index += 1;
-            for child in children {
+            for (index, child) in children.iter().enumerate() {
+                self.sizing = self.held_beside(children, index);
                 element = element.child(self.node(child, window, cx));
             }
+            self.sizing = None;
             return element.into_any_element();
         }
         let interactivity = interactivity
@@ -105,9 +107,11 @@ impl ViewTree {
             };
             element = element.child(super::interactivity::long_press(handler, follows, cx));
         }
-        for child in children {
+        for (index, child) in children.iter().enumerate() {
+            self.sizing = self.held_beside(children, index);
             element = element.child(self.node(child, window, cx));
         }
+        self.sizing = None;
         // a view's scroller shows its vertical bar: the bar is absolute, over
         // the scroller's bounds, and the handle keeps the offset across frames.
         // The handle is kept at the scroller's own id: an id-less one would

@@ -26,6 +26,7 @@ fn split() -> wire::Node {
                     div().w(px(1.)).h_full().style().clone(),
                     [],
                 )),
+                hold: None,
             },
             right,
         ],
@@ -231,5 +232,100 @@ fn the_wheel_under_a_grip_scrolls_the_pane_beneath(cx: &mut gpui_kit::TestAppCon
         drag_from(97., cx),
         (30., false),
         "the press is still the divider's"
+    );
+}
+
+fn held_split() -> wire::Node {
+    let mut root = split();
+    let wire::Node::Container(view_wire::ContainerNode { children, .. }) = &mut root else {
+        unreachable!()
+    };
+    let wire::Node::ResizeHandle {
+        hold, on_release, ..
+    } = &mut children[1]
+    else {
+        unreachable!()
+    };
+    *on_release = Some(7);
+    *hold = Some(wire::ResizeHold {
+        side: wire::HoldSide::Before,
+        axis: wire::HoldAxis::Width,
+        size: 100.,
+        min: 50.,
+        max: 200.,
+    });
+    root
+}
+
+fn click_at(x: f32, native: &mut gpui_kit::VisualTestContext) {
+    native.update(crate::render::draw_frame);
+    native.update(|window, cx| _ = window.simulate_next_frame(cx));
+    let at = point(px(x), px(40.));
+    native.simulate_mouse_move(at, None, Default::default());
+    native.simulate_mouse_down(at, MouseButton::Left, Default::default());
+    native.simulate_mouse_up(at, MouseButton::Left, Default::default());
+}
+
+#[gpui_kit::test]
+fn a_held_divider_draws_its_pane_and_tells_the_view_once(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    let window = cx.open_window(size(px(300.), px(80.)), |_, _| ViewTree::new(held_split()));
+    let tree = window.root(cx).unwrap();
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    let (events, _subscription) = emitted(&tree, &mut native);
+    let right_clicked = |events: &[wire::Event]| {
+        events
+            .iter()
+            .any(|event| matches!(event, wire::Event::Click { handler: 9, .. }))
+    };
+    click_at(130., &mut native);
+    assert!(
+        right_clicked(&events.borrow()),
+        "before: 130 is the right pane"
+    );
+    events.borrow_mut().clear();
+    let at = point(px(100.5), px(40.));
+    native.simulate_mouse_move(at, None, Default::default());
+    native.simulate_mouse_down(at, MouseButton::Left, Default::default());
+    for x in [120., 140., 150.5] {
+        let to = point(px(x), px(40.));
+        native.simulate_mouse_move(to, Some(MouseButton::Left), Default::default());
+    }
+    native.run_until_parked();
+    let told = |events: &[wire::Event]| -> Vec<(f64, f64, Option<u32>)> {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                wire::Event::Drag {
+                    handler: 5, dx, dy, ..
+                } => Some((*dx, *dy, None)),
+                wire::Event::Message(message) => Some((0., 0., Some(*message))),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(told(&events.borrow()), [], "a held drag ticks no view");
+    native.simulate_mouse_up(
+        point(px(150.5), px(40.)),
+        MouseButton::Left,
+        Default::default(),
+    );
+    assert_eq!(
+        told(&events.borrow()),
+        [(50., 0., None), (0., 0., Some(7))],
+        "one drag of the whole move, then the release"
+    );
+    events.borrow_mut().clear();
+    click_at(130., &mut native);
+    assert!(
+        !right_clicked(&events.borrow()),
+        "held: the left pane is drawn 150 wide until the view's next frame"
+    );
+    tree.update(&mut native, |tree, cx| tree.replace(held_split(), &[], cx));
+    events.borrow_mut().clear();
+    click_at(130., &mut native);
+    assert!(
+        right_clicked(&events.borrow()),
+        "the view's next frame draws its own width again"
     );
 }

@@ -239,6 +239,7 @@ impl ViewTree {
         self.tooltips
             .retain(|request, _| tooltip_routes.contains(request));
         self.drags.retain(|key, _| drags.contains(key));
+        self.holding = self.holding.take().filter(|holding| holding.lasts(&drags));
         let opener = &mut self.opener;
         self.dialogs.retain(|key, (entry, was)| {
             let open = dialogs.contains(key);

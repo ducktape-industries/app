@@ -53,10 +53,12 @@ impl ViewTree {
             cursor,
             style,
             interactivity,
+            hold,
         } = node
         else {
             unreachable!()
         };
+        let held = hold.is_some();
         let path = self.authored_path.clone();
         let press_key = path.clone();
         let move_key = path.clone();
@@ -80,10 +82,16 @@ impl ViewTree {
                         };
                         if event.pressed_button != Some(MouseButton::Left) {
                             this.drags.remove(&move_key);
+                            this.let_go(&move_key, drag, cx);
                             return;
                         }
                         let delta = event.position - *previous;
                         *previous = event.position;
+                        if let Some(holding) = this.held(&move_key) {
+                            holding.moved += delta;
+                            this.touch(&move_key, cx);
+                            return;
+                        }
                         if let Some(handler) = drag {
                             cx.emit(wire::Event::Drag {
                                 handler,
@@ -103,6 +111,7 @@ impl ViewTree {
                     }
                     let _ = releasing.update(cx, |this, cx| {
                         let was_dragging = this.drags.remove(&release_key).is_some();
+                        this.let_go(&release_key, drag, cx);
                         if was_dragging && let Some(message) = release {
                             cx.emit(wire::Event::Message(message));
                         }
@@ -120,6 +129,9 @@ impl ViewTree {
                 }
                 cx.stop_propagation();
                 this.drags.insert(press_key.clone(), event.position);
+                if held {
+                    this.holding = Some(Holding::at(press_key.clone()));
+                }
                 if let Some(message) = press {
                     cx.emit(wire::Event::Message(message));
                 }
@@ -206,5 +218,100 @@ impl ViewTree {
             .child(self.node(child, window, cx))
             .child(measure)
             .into_any_element()
+    }
+}
+
+pub(super) struct Holding {
+    path: AuthoredPath,
+    moved: Point<Pixels>,
+    released: bool,
+}
+
+impl Holding {
+    fn at(path: AuthoredPath) -> Self {
+        Self {
+            path,
+            moved: Point::default(),
+            released: false,
+        }
+    }
+
+    pub(super) fn lasts(&self, drags: &std::collections::HashSet<AuthoredPath>) -> bool {
+        !self.released && drags.contains(&self.path)
+    }
+
+    fn names(&self, handle: &wire::Node, scope: &AuthoredPath) -> bool {
+        let mut path = scope.clone();
+        enter_scope(handle, None, &mut path);
+        path == self.path
+    }
+}
+
+pub(super) fn sized(
+    style: Arc<gpui_kit::StyleRefinement>,
+    axis: wire::HoldAxis,
+    size: f32,
+) -> Arc<gpui_kit::StyleRefinement> {
+    let mut sized = (*style).clone();
+    let length = Some(px(size).into());
+    match axis {
+        wire::HoldAxis::Width => sized.size.width = length,
+        wire::HoldAxis::Height => sized.size.height = length,
+    }
+    Arc::new(sized)
+}
+
+impl ViewTree {
+    fn held(&mut self, key: &AuthoredPath) -> Option<&mut Holding> {
+        self.holding
+            .as_mut()
+            .filter(|holding| holding.path == *key && !holding.released)
+    }
+
+    fn let_go(&mut self, key: &AuthoredPath, drag: Option<u32>, cx: &mut Context<Self>) {
+        let Some(holding) = self.held(key) else {
+            return;
+        };
+        holding.released = true;
+        let moved = holding.moved;
+        if let Some(handler) = drag
+            && moved != Point::default()
+        {
+            cx.emit(wire::Event::Drag {
+                handler,
+                dx: f32::from(moved.x) as f64,
+                dy: f32::from(moved.y) as f64,
+            });
+        }
+    }
+
+    pub(super) fn held_beside(
+        &self,
+        children: &[wire::Node],
+        index: usize,
+    ) -> Option<(u64, wire::HoldAxis, f32)> {
+        let holding = self.holding.as_ref()?;
+        let before = Some((index + 1, wire::HoldSide::Before));
+        let after = index.checked_sub(1).map(|at| (at, wire::HoldSide::After));
+        [before, after]
+            .into_iter()
+            .flatten()
+            .find_map(|(at, side)| {
+                let handle = children.get(at)?;
+                let wire::Node::ResizeHandle {
+                    hold: Some(hold), ..
+                } = handle
+                else {
+                    return None;
+                };
+                if hold.side != side || !holding.names(handle, &self.authored_path) {
+                    return None;
+                }
+                let along = match hold.axis {
+                    wire::HoldAxis::Width => holding.moved.x,
+                    wire::HoldAxis::Height => holding.moved.y,
+                };
+                Some((self.walked + 1, hold.axis, hold.moved(f32::from(along))))
+            })
     }
 }

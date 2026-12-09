@@ -43,6 +43,7 @@ fn child(site: &Site, interactivity: wire::Interactivity) -> wire::Node {
             on_drag: None,
             cursor: None,
             content: Box::new(text("child-text")),
+            hold: None,
         },
         Site::List => wire::Node::List {
             id: key("rows"),
@@ -642,6 +643,7 @@ mod phase_two {
                 on_press: None,
                 on_release: None,
                 on_drag: None,
+                hold: None,
                 cursor: None,
                 content: Box::new(wire::Node::Container(view_wire::ContainerNode {
                     id: Some(key("list-rule")),

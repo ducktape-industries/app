@@ -919,6 +919,7 @@ mod tests {
                 on_drag: None,
                 cursor: None,
                 content: Box::new(wire::Node::empty()),
+                hold: None,
             },
         ];
         let tree = cx.new(|_| {

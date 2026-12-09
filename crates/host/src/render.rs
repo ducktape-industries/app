@@ -374,6 +374,8 @@ pub struct ViewTree {
     live: Option<crate::runtime::HostLive>,
     /// A resize handle's press position while its drag lasts.
     drags: HashMap<AuthoredPath, Point<Pixels>>,
+    holding: Option<sensors::Holding>,
+    sizing: Option<(u64, wire::HoldAxis, f32)>,
     /// The page the frame shows on top of the view's stack, and the change
     /// from the page before it while that moves (`page_motion.rs`).
     page: Option<page_motion::Shown>,
@@ -527,6 +529,8 @@ impl ViewTree {
             variable_lists: HashMap::new(),
             inferred_epoch: 0,
             drags: HashMap::new(),
+            holding: None,
+            sizing: None,
             sheets: HashMap::new(),
             sheet_layer: None,
             page,
@@ -672,7 +676,12 @@ impl ViewTree {
     /// The style `id` names in the table of the tree being drawn, shared:
     /// the walk borrows the tree for everything else.
     fn style(&self, id: wire::StyleId) -> Arc<gpui_kit::StyleRefinement> {
-        scaled(self.styles.share(id), self.text_scale)
+        let style = self.styles.share(id);
+        let style = match self.sizing {
+            Some((walk, axis, size)) if walk == self.walked => sensors::sized(style, axis, size),
+            _ => style,
+        };
+        scaled(style, self.text_scale)
     }
 
     fn node(
