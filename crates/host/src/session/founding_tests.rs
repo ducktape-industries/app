@@ -275,6 +275,18 @@ fn a_founding_the_node_ended_without_the_founders_press_says_the_node_is_founded
 }
 
 #[gpui_kit::test]
+fn a_founding_the_node_says_is_done_without_the_founders_press_says_the_node_is_founded(
+    cx: &mut TestAppContext,
+) {
+    let at = Attaching::new(cx);
+    at.hear(8, Waiting::Done, cx);
+    let error = at
+        .founding
+        .read_with(cx, |founding, _| founding.get().error.clone());
+    assert_eq!(error, FOUNDED_ALREADY);
+}
+
+#[gpui_kit::test]
 fn a_done_founding_opens_its_network_and_the_founders_account_leads_to_the_desk(
     cx: &mut TestAppContext,
 ) {

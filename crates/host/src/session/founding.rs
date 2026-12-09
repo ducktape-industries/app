@@ -654,7 +654,7 @@ impl Founding {
         let setup = match heard {
             founding::Heard::State(setup) => setup,
             founding::Heard::Over => {
-                self.over(cx);
+                self.done(cx);
                 return None;
             }
         };
@@ -857,26 +857,14 @@ impl Founding {
         self.tell(Said::Restart, cx);
     }
 
-    fn over(&mut self, cx: &mut Context<Self>) {
-        let Stage::Attached(_) = &self.state.stage else {
-            return;
-        };
-        match &self.founder {
-            Some(_) => self.done(cx),
-            None => {
-                self.forget(cx);
-                self.fail(FOUNDED_ALREADY, cx);
-            }
-        }
-    }
-
     fn done(&mut self, cx: &mut Context<Self>) {
         self.watching = None;
         let Stage::Attached(attached) = &self.state.stage else {
             return;
         };
         let Some(founder) = &self.founder else {
-            return;
+            self.forget(cx);
+            return self.fail(FOUNDED_ALREADY, cx);
         };
         let steps = attached
             .heard
