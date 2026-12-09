@@ -532,15 +532,6 @@ node answers from a service its machine marks shared, and the view gets the
 bytes from the asked offset, the status, type and total, and where the next
 read starts. Any other link is refused `malformed_request`.
 
-`link.write` (`kernel/node/link.rs`) puts a body as the whole of what an
-`http(s)` link holds: one `PUT` from this machine, with no credentials and no
-proxy, to a public address only (a private literal is refused before it is
-sent, a name resolves through the same address rule, and every redirect hop
-is held to it, as `link.read`'s `http(s)` fetch is), the body bounded by the
-host's `view_bytes`. The view gets the server's status. Any other link is
-refused `malformed_request`. The browser's sync keeps each device's sealed
-state at its relay so.
-
 An egress link a person opens is a service's own page: `Rail::opening` seats
 the view that declares `browse` on it, as an https link would be, and its web
 pane loads it through the `duck` scheme, whose `artifact::read` asks the same

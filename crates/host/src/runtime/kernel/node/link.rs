@@ -1,6 +1,6 @@
 //! `link.read`: what a link holds, a range at a time: a `duck://` file or blob off the node its
-//! chain names (`artifact::range`), or an `http(s)` link fetched from this machine. `link.write`: a
-//! body put to an `http(s)` link. Both reach public addresses only, at every name and redirect hop.
+//! chain names (`artifact::range`), or an `http(s)` link fetched from this machine, from a public
+//! address only, at every name and redirect hop.
 use super::*;
 use futures::StreamExt as _;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -27,37 +27,6 @@ pub(in crate::runtime::kernel) fn link_read(_node: Node, ask: Vec<u8>) -> Answer
         }
         fetched(url, ask.offset, limit).await
     })
-}
-
-pub(in crate::runtime::kernel) fn link_write(_node: Node, ask: Vec<u8>) -> Answered {
-    Box::pin(async move {
-        let put: methods::LinkPut =
-            methods::decode(&ask).map_err(|_| malformed("link.write takes a LinkPut"))?;
-        let url = written_to(&put.link).map_err(malformed)?;
-        let most = crate::backend::view_bytes();
-        if put.body.len() as u64 > most {
-            return Err(malformed(format!("link.write puts at most {most} bytes")));
-        }
-        let response = rt::http::client(public)
-            .map_err(host_fault)?
-            .put(url)
-            .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
-            .body(put.body)
-            .send()
-            .await
-            .map_err(host_fault)?;
-        Ok(methods::encode(&methods::LinkWritten {
-            status: response.status().as_u16(),
-        }))
-    })
-}
-
-fn written_to(link: &str) -> Result<url::Url, String> {
-    let url = web(link).ok_or("only an http(s) link is written")?;
-    match reachable(&url) {
-        true => Ok(url),
-        false => Err(format!("{url} is not a public address")),
-    }
 }
 
 fn web(link: &str) -> Option<url::Url> {
@@ -171,13 +140,13 @@ mod tests {
     }
 
     #[test]
-    fn only_an_http_or_https_link_at_a_public_address_is_written() {
-        assert!(written_to("https://example.com/v1/slot").is_ok());
-        assert!(written_to("http://1.1.1.1/slot").is_ok());
-        assert!(written_to("duck://duckpond-725bcad1/files/home/eddy/.browser/sync").is_err());
-        assert!(written_to("http://127.0.0.1:8848/v1/status").is_err());
-        assert!(written_to("https://192.168.75.48/slot").is_err());
-        assert!(written_to("http://[::1]/slot").is_err());
+    fn only_a_public_address_is_reached() {
+        let reached = |link: &str| web(link).is_some_and(|url| reachable(&url));
+        assert!(reached("https://example.com/v1/slot"));
+        assert!(reached("http://1.1.1.1/slot"));
+        assert!(!reached("http://127.0.0.1:8848/v1/status"));
+        assert!(!reached("https://192.168.75.48/slot"));
+        assert!(!reached("http://[::1]/slot"));
     }
 
     #[test]

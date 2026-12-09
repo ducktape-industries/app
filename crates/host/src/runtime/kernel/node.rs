@@ -21,7 +21,7 @@ mod storage;
 mod traffic;
 pub(super) use catalog::{catalog, catalog_put};
 pub(super) use lane::{lane_call, own_lane};
-pub(super) use link::{link_read, link_write};
+pub(super) use link::link_read;
 pub(super) use model_seal::model_seal;
 pub(super) use processing::slow_blocks;
 pub(super) use storage::storage;

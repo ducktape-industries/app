@@ -225,7 +225,7 @@ newest Linux archive of each channel.
   `program.query`/`op.submit`/`program.watch` `Call{target, body}` (`program.watch`: a standing
   query the node answers again with each block that moves it), `program.changes <program>`,
   `program.describe`, `chain.status`/`block`/`blocks`/`heads`, `invite.create`,
-  `blob.get`, `blob.manifest`, `blob.section` (one custom section of a blob, read through the seats' code cache), `link.open`, `link.window`, `link.pane` (a new pane beside the view, a window of its own in the headless layout; a phone's goes over it), `link.read` (an egress link's content, read off chain from a shared service), `link.write` (a body put to an `http(s)` link at a public address, from this machine), `host.widget` (the one MessagePack method: a tree
+  `blob.get`, `blob.manifest`, `blob.section` (one custom section of a blob, read through the seats' code cache), `link.open`, `link.window`, `link.pane` (a new pane beside the view, a window of its own in the headless layout; a phone's goes over it), `link.read` (an egress link's content, read off chain from a shared service), `host.widget` (the one MessagePack method: a tree
   command), `live.*` (`publish`/`send`/`subscribe`/`tracks`: a view's live
   tracks through the node's relay, off consensus, on one QUIC or websocket
   session per connection, `src/backend/live.rs`), and the app's own

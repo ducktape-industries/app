@@ -112,7 +112,7 @@ pub(super) use node::{
 };
 use node::{
     blob_get, blob_manifest, blob_section, block, blocks, changes, facts, heads, invite, link_read,
-    link_write, network, query, spawn_asked, spawn_put, spawn_submit, status, tx, txs, watch,
+    network, query, spawn_asked, spawn_put, spawn_submit, status, tx, txs, watch,
 };
 #[cfg(feature = "ui")]
 pub(super) use node::{
@@ -474,9 +474,6 @@ pub(super) fn answer(
         (Capability::Blob, "get") => spawn_asked(view, id, payload, blob_get, "host_call.blob.get"),
         (Capability::Link, "read") => {
             spawn_asked(view, id, payload, link_read, "host_call.link.read")
-        }
-        (Capability::Link, "write") => {
-            spawn_asked(view, id, payload, link_write, "host_call.link.write")
         }
         (Capability::Blob, "manifest") => {
             spawn_asked(view, id, payload, blob_manifest, "host_call.blob.manifest")
