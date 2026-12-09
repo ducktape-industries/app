@@ -34,6 +34,8 @@ mod served;
 mod socket;
 mod state;
 #[cfg(feature = "cef")]
+mod wheel;
+#[cfg(feature = "cef")]
 mod zoom;
 
 #[cfg(feature = "cef")]

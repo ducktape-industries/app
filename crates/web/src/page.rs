@@ -489,6 +489,8 @@ pub struct Page {
     new_windows_out: bool,
     dragging: bool,
     opened: Option<Opened>,
+    pinched: crate::wheel::Carry,
+    scrolled: crate::wheel::Carry,
     _focus_events: [Subscription; 2],
     _window_events: [Subscription; 2],
 }
@@ -588,6 +590,8 @@ impl Page {
             new_windows_out: false,
             dragging: false,
             opened: None,
+            pinched: crate::wheel::Carry::default(),
+            scrolled: crate::wheel::Carry::default(),
             _focus_events,
             _window_events,
         }
@@ -778,7 +782,7 @@ impl Page {
         }
     }
 
-    fn pinch(&self, event: &PinchEvent) {
+    fn pinch(&mut self, event: &PinchEvent) {
         let Some(host) = self.shared.host() else {
             return;
         };
@@ -787,8 +791,10 @@ impl Page {
             ..Default::default()
         };
         let mouse = self.mouse(event.position, flags(&control, None));
-        let delta = crate::zoom::wheel(event.delta) as f32 * self.shared.density().view;
-        host.send_mouse_wheel_event(Some(&mouse), 0, delta.round() as i32);
+        let delta = crate::zoom::wheel(event.delta) * f64::from(self.shared.density().view);
+        let started = matches!(event.phase, TouchPhase::Started);
+        let (_, delta) = self.pinched.whole(started, 0., delta);
+        host.send_mouse_wheel_event(Some(&mouse), 0, delta);
     }
 
     /// Where the page is, as last emitted.
@@ -953,15 +959,16 @@ impl Page {
         );
     }
 
-    fn wheel(&self, event: &ScrollEvent) {
+    fn wheel(&mut self, event: &ScrollEvent) {
         if let Some(host) = self.shared.host() {
             let delta = event.delta.pixel_delta(px(40.)) * self.shared.density().view;
             let mouse = self.mouse(event.position, flags(&event.modifiers, None));
-            host.send_mouse_wheel_event(
-                Some(&mouse),
-                delta.x.as_f32() as i32,
-                delta.y.as_f32() as i32,
+            let (x, y) = self.scrolled.whole(
+                matches!(event.touch_phase, TouchPhase::Started),
+                f64::from(delta.x.as_f32()),
+                f64::from(delta.y.as_f32()),
             );
+            host.send_mouse_wheel_event(Some(&mouse), x, y);
         }
     }
 

@@ -1,5 +1,5 @@
 //! The app's zoom on a page: CEF's level for the app's scale, the scale told to the page as
-//! `--ducktape-zoom` on its root element, and a trackpad pinch as the ctrl+wheel a page reads.
+//! `--ducktape-zoom` on its root element, and a trackpad pinch as the ctrl+wheel Chromium makes of one.
 
 pub(crate) fn level(factor: f64) -> f64 {
     factor.ln() / 1.2f64.ln()
@@ -19,10 +19,10 @@ pub(crate) fn tell(frame: &cef::Frame, factor: f64) {
     frame.execute_java_script(Some(&told(factor).as_str().into()), None, 0);
 }
 
-const WHEEL: f64 = 200.;
+const WHEEL: f64 = 100.;
 
-pub(crate) fn wheel(magnification: f32) -> i32 {
-    (WHEEL * f64::from(magnification).ln_1p()).round() as i32
+pub(crate) fn wheel(magnification: f32) -> f64 {
+    WHEEL * f64::from(magnification).ln_1p()
 }
 
 #[cfg(test)]
@@ -55,12 +55,27 @@ mod tests {
     }
 
     #[test]
-    fn a_pinch_goes_to_the_page_as_a_wheel_of_its_magnification() {
-        assert_eq!(wheel(0.), 0);
-        assert_eq!(wheel(0.1), 19);
-        assert_eq!(wheel(-0.1), -21);
-        let back = |delta: i32| (f64::from(delta) / WHEEL).exp() - 1.;
-        assert!((back(wheel(0.1)) - 0.1).abs() < 0.005);
-        assert!((back(wheel(-0.1)) + 0.1).abs() < 0.005);
+    fn a_pinch_goes_to_the_page_as_chromiums_wheel_of_its_magnification() {
+        assert!(wheel(0.).abs() < NEAR);
+        assert!((wheel(0.1) - 100. * 1.1f64.ln()).abs() < NEAR);
+        assert!((wheel(-0.1) - 100. * 0.9f64.ln()).abs() < NEAR);
+    }
+
+    #[test]
+    fn a_whole_pinch_scales_the_page_as_the_fingers_scaled() {
+        let steps = [
+            -0.013f32, -0.021, -0.008, -0.034, -0.002, -0.017, -0.026, -0.011,
+        ];
+        for repeat in [1, 10, 40] {
+            let mut carry = crate::wheel::Carry::default();
+            let mut fingers = 1f64;
+            let mut sent = 0;
+            for (at, &step) in steps.iter().cycle().take(steps.len() * repeat).enumerate() {
+                fingers *= 1. + f64::from(step);
+                sent += carry.whole(at == 0, 0., wheel(step)).1;
+            }
+            let page = (f64::from(sent) / WHEEL).exp();
+            assert!((page / fingers - 1.).abs() < 0.006);
+        }
     }
 }
