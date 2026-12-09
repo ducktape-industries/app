@@ -719,7 +719,9 @@ draws nothing.
   launcher), each pop-out's header carries the network button, the bell, the node's status and
   the account (`Chrome::header`, their menus hanging in that window), ⌘N
   opens another window of the program in front, ⌘` steps through the
-  app's windows (`Windows::cycle`), the app outlives its last window
+  app's windows (`Windows::cycle`), ⌘K in any of its windows opens the
+  Spotlight dialog and closes it again (`Windows::toggle_spotlight`, which
+  toggles it over the console in the other layouts), the app outlives its last window
   (`QuitMode::Explicit` while headless), and
   `native::dock` keeps a Dock icon only while a window is open; adding a
   network ("Add a network…" in the Networks menu, Settings › Networks, the tray or

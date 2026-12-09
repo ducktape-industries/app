@@ -1856,6 +1856,60 @@ fn headless_spotlight_called_over_another_app_hands_it_back_unless_ours_came_for
 }
 
 #[gpui_kit::test]
+fn search_twice_over_the_console_opens_spotlight_then_closes_it(cx: &mut TestAppContext) {
+    let (app, _) = console(cx);
+    let overlays = app.windows.read_with(cx, |windows, _| {
+        let console = windows.console().expect("a console");
+        windows.own(console).unwrap().overlays.clone()
+    });
+    app.windows
+        .update(cx, |windows, cx| windows.toggle_spotlight(cx));
+    cx.run_until_parked();
+    assert_eq!(
+        overlays.read_with(cx, |it, _| *it.get()),
+        Some(Overlay::Spotlight)
+    );
+    app.windows
+        .update(cx, |windows, cx| windows.toggle_spotlight(cx));
+    cx.run_until_parked();
+    assert_eq!(overlays.read_with(cx, |it, _| *it.get()), None);
+}
+
+#[gpui_kit::test]
+fn search_twice_in_headless_opens_the_spotlight_dialog_then_closes_it(cx: &mut TestAppContext) {
+    let (app, _) = console(cx);
+    app.screen
+        .update(cx, |screen, cx| screen.set(super::Screen::Desk, cx));
+    app.prefs.update(cx, |prefs, cx| {
+        prefs.set_layout(crate::backend::Layout::Headless, cx)
+    });
+    cx.run_until_parked();
+    app.windows
+        .update(cx, |windows, cx| windows.toggle_spotlight(cx));
+    cx.run_until_parked();
+    let spotlight = WindowKind::Dialog(Overlay::Spotlight);
+    let overlays = app
+        .windows
+        .read_with(cx, |windows, _| {
+            (windows.by_window().values())
+                .find(|own| own.kind == spotlight)
+                .map(|own| own.overlays.clone())
+        })
+        .expect("a Spotlight dialog");
+    assert_eq!(
+        overlays.read_with(cx, |it, _| *it.get()),
+        Some(Overlay::Spotlight)
+    );
+    app.windows
+        .update(cx, |windows, cx| windows.toggle_spotlight(cx));
+    cx.run_until_parked();
+    assert_eq!(overlays.read_with(cx, |it, _| *it.get()), None);
+    app.prefs.update(cx, |prefs, cx| {
+        prefs.set_layout(crate::backend::Layout::MenuBar, cx)
+    });
+}
+
+#[gpui_kit::test]
 fn spotlight_is_one_dialog_however_often_it_is_asked(cx: &mut TestAppContext) {
     let (app, _) = console(cx);
     app.screen

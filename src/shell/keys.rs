@@ -5,9 +5,9 @@
 //!
 //! What decides where a key goes is the key context of the focused element
 //! and its parents: a window's root says what it is (`Ducktape`, `console`),
-//! whether it is past the launcher (`on_desk`: ⌘K works here even with
-//! something open), whether the desk's keys reach it (`desk`: on the desk,
-//! nothing open over it), and whether something is open over it
+//! whether its network is past the launcher (`on_desk`, in every window: ⌘K
+//! works there even with something open), whether the desk's keys reach it
+//! (`desk`: the console on the desk, nothing open over it), and whether something is open over it
 //! (`overlay`). A view's text field takes its claimed keys, and a focused
 //! view node the keys it consumes, at the keystroke interceptor, before any binding. An empty window's ↑↓ and Enter are its field's
 //! (`layers::EmptyPane` takes them); Tab there is `SwitchMode` once agent chat is built
@@ -269,8 +269,11 @@ impl WindowRoot {
     }
 
     pub(super) fn key_context(&self, cx: &gpui_kit::App) -> KeyContext {
-        let on_desk = self.kind == WindowKind::Console && self.on_desk(cx);
-        context_of(self.kind, on_desk, self.drawn.read(cx).get().overlaid)
+        context_of(
+            self.kind,
+            self.on_desk(cx),
+            self.drawn.read(cx).get().overlaid,
+        )
     }
 
     fn another_window(&self, window: &gpui_kit::Window, cx: &mut Context<Self>) {
@@ -354,20 +357,8 @@ impl WindowRoot {
                 }),
             )
             .on_action(cx.listener(|this, _: &ToggleSpotlight, _, cx| {
-                if this.app.windows.read(cx).headless() {
-                    let windows = this.app.windows.clone();
-                    cx.defer(move |cx| {
-                        windows.update(cx, |windows, cx| windows.show_spotlight(cx))
-                    });
-                    return;
-                }
-                let windows = this.app.windows.read(cx);
-                let Some(own) = windows.console().and_then(|key| windows.own(key)) else {
-                    return;
-                };
-                own.overlays
-                    .clone()
-                    .update(cx, |overlays, cx| overlays.toggle(Overlay::Spotlight, cx));
+                let windows = this.app.windows.clone();
+                cx.defer(move |cx| windows.update(cx, |windows, cx| windows.toggle_spotlight(cx)));
             }))
             .on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
                 let windows = this.app.windows.clone();
@@ -406,7 +397,7 @@ fn context_of(kind: WindowKind, on_desk: bool, open: bool) -> KeyContext {
     if overlay {
         context.add("overlay");
     }
-    if on_desk && !overlay {
+    if kind == WindowKind::Console && on_desk && !overlay {
         context.add("desk");
     }
     context
@@ -474,6 +465,36 @@ mod tests {
             Some("desk::CloseOverlay")
         );
         assert_eq!(resolve("escape", &[desk], cx), None);
+    }
+
+    #[gpui_kit::test]
+    fn search_answers_in_every_window_past_the_launcher(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(bind);
+        let windows = [
+            WindowKind::Console,
+            WindowKind::View { program: "chat" },
+            WindowKind::Dialog(Overlay::Spotlight),
+        ];
+        for kind in windows {
+            for open in [false, true] {
+                assert_eq!(
+                    resolve_in("secondary-k", vec![context_of(kind, true, open)], cx).as_deref(),
+                    Some("desk::ToggleSpotlight"),
+                    "{kind:?}, something open over it: {open}"
+                );
+            }
+            assert_eq!(
+                resolve_in("secondary-k", vec![context_of(kind, false, false)], cx),
+                None,
+                "{kind:?} on the launcher"
+            );
+        }
+        let popped = context_of(WindowKind::View { program: "chat" }, true, false);
+        assert_eq!(
+            resolve_in("secondary-shift-enter", vec![popped], cx),
+            None,
+            "the desk's own keys stay the console's"
+        );
     }
 
     #[gpui_kit::test]

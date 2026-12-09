@@ -1694,8 +1694,7 @@ impl Windows {
     }
 
     pub(crate) fn show_spotlight(&mut self, cx: &mut Context<Self>) {
-        let over_the_console = !self.headless() & self.console.is_some();
-        if over_the_console {
+        if self.spotlight_over_the_console() {
             self.raise_console(cx);
             if let Some(own) = self.console_own() {
                 own.overlays
@@ -1725,6 +1724,24 @@ impl Windows {
         self.by_window[&key]
             .overlays
             .update(cx, |overlays, cx| overlays.open(Overlay::Spotlight, cx));
+    }
+
+    pub(crate) fn toggle_spotlight(&mut self, cx: &mut Context<Self>) {
+        let dialog = WindowKind::Dialog(Overlay::Spotlight);
+        let home = match self.spotlight_over_the_console() {
+            true => self.console_own(),
+            false => self.by_window.values().find(|own| own.kind == dialog),
+        };
+        let shown = (home.map(|own| own.overlays.clone()))
+            .filter(|overlays| *overlays.read(cx).get() == Some(Overlay::Spotlight));
+        match shown {
+            Some(overlays) => overlays.update(cx, |it, cx| it.close(Overlay::Spotlight, cx)),
+            None => self.show_spotlight(cx),
+        }
+    }
+
+    fn spotlight_over_the_console(&self) -> bool {
+        !self.headless() & self.console.is_some()
     }
 
     pub(crate) fn bring(&mut self, net: &Net, cx: &mut Context<Self>) {
