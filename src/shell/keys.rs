@@ -317,6 +317,9 @@ impl WindowRoot {
     ) -> gpui_kit::Stateful<gpui_kit::Div> {
         use gpui_kit::InteractiveElement as _;
         root.key_context(self.key_context(cx))
+            .on_action(|_: &gpui_kit::base::input::Copy, window, cx| {
+                crate::render::pointer::copy(window, cx)
+            })
             .on_action(cx.listener(
                 |this, _: &CloseWindow, window, cx| match this.command_w_pane(cx) {
                     Some(index) => this.pane_message(PaneMessage::Close(index), window, cx),

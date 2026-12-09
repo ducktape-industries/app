@@ -1543,3 +1543,76 @@ fn a_window_in_front_takes_no_frames_while_its_node_answers(cx: &mut TestAppCont
         "reconnecting, the dot held still"
     );
 }
+
+#[gpui_kit::test]
+fn copy_takes_a_views_selection_wherever_the_window_holds_the_keys(cx: &mut TestAppContext) {
+    use gpui_kit::Styled as _;
+    use view_wire as wire;
+    const MAGENTA: u32 = 0xff00ff;
+    const PROGRAM: &str = "root-copy-view";
+    const POISON: &str = "not copied";
+    let copy_key = match cfg!(target_os = "macos") {
+        true => "cmd-c",
+        false => "ctrl-c",
+    };
+    let mut style = gpui_kit::div()
+        .w(gpui_kit::px(200.))
+        .h(gpui_kit::px(20.))
+        .bg(gpui_kit::rgb(MAGENTA));
+    let root = wire::Node::Container(view_wire::ContainerNode {
+        id: Some(wire::ElementIdWire::Name("copied".into())),
+        style: crate::render::test_style(style.style().clone()),
+        interactivity: Default::default(),
+        children: vec![line("copy me")],
+    });
+    let (app, _, view, mut native) = console(cx);
+    crate::runtime::seat_drawing_for_test(&app.net.network, PROGRAM, 400, root);
+    set_motion(&app, false, &mut native);
+    pane(&view, PaneMessage::Select(PROGRAM), &mut native);
+    for _ in 0..4 {
+        frame(&mut native);
+    }
+    let scale = native.update(|window, _| window.scale_factor());
+    let drawn = cached_frame_quads_without_reader(&mut native)
+        .into_iter()
+        .find(|quad| quad.background.as_solid() == Some(gpui_kit::rgb(MAGENTA).into()))
+        .expect("the view's line paints");
+    let middle = (drawn.bounds.origin.y.0 + drawn.bounds.size.height.0 / 2.) / scale;
+    let at = |x: f32| gpui_kit::point(gpui_kit::px(x / scale), gpui_kit::px(middle));
+    let from = at(drawn.bounds.origin.x.0 + 1.);
+    let to = at(drawn.bounds.origin.x.0 + drawn.bounds.size.width.0 - 1.);
+    let (left, none) = (gpui_kit::MouseButton::Left, gpui_kit::Modifiers::none());
+    native.simulate_mouse_move(from, None, none);
+    native.simulate_mouse_down(from, left, none);
+    native.simulate_mouse_move(to, Some(left), none);
+    frame(&mut native);
+    native.simulate_mouse_up(to, left, none);
+    frame(&mut native);
+    let selected = native.update(crate::render::pointer::selected_text);
+    assert_eq!(selected, "copy me", "the drag selects the view's line");
+    let copied = |native: &mut VisualTestContext| {
+        native.update(|_, cx| {
+            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(POISON.into()))
+        });
+        native.simulate_keystrokes(copy_key);
+        native.run_until_parked();
+        native.update(|_, cx| {
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .unwrap_or_default()
+        })
+    };
+    native.update(|window, cx| view.read(cx).focus.clone().focus(window, cx));
+    frame(&mut native);
+    let on_root = native.update(|window, cx| view.read(cx).focus.is_focused(window));
+    assert!(on_root, "the window root holds the keys");
+    assert_eq!(copied(&mut native), "copy me", "keys on the window root");
+    native.update(|window, cx| window.focus_next(cx));
+    frame(&mut native);
+    let inside = native.update(|window, cx| {
+        let root = &view.read(cx).focus;
+        root.contains_focused(window, cx) && !root.is_focused(window)
+    });
+    assert!(inside, "a control inside the window holds the keys");
+    assert_eq!(copied(&mut native), "copy me", "keys inside the window");
+}

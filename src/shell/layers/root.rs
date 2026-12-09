@@ -321,11 +321,7 @@ impl Render for WindowRoot {
                     true => key_opening(&ink, self.account.clone()),
                     false => self.panes.clone().into_any_element(),
                 };
-                let console = div().id("console").size_full().flex().on_action(
-                    |_: &gpui_kit::base::input::Copy, window, cx| {
-                        crate::render::pointer::copy(window, cx)
-                    },
-                );
+                let console = div().id("console").size_full().flex();
                 let seat = div().id("seat").flex_1();
                 let (console, seat) = match side {
                     false => (console.flex_col(), seat.min_h_0().w_full()),
