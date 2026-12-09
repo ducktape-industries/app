@@ -42,8 +42,8 @@ blob is successfully held. no local."
   The workflow invokes Cargo fmt, clippy and tests directly, including its named feature and platform checks,
   as four jobs that run at once (`gates`, `host-features`, `wasm` on pods, and `macos`, a `cargo check`
   of `ducktape-host` and `ducktape-av`, a `cargo clippy` of `ducktape-app` with CEF's tools from
-  `ops/cef-tools-macos.sh`, and a `cargo check` of `ducktape-phone` for `aarch64-apple-ios`, on the Mac runner
-  labelled `mac-cargo`). Android's Rust is checked by no job: its C dependencies need the NDK, which no runner holds.
+  `ops/cef-tools-macos.sh`, and a `cargo check` of `ducktape-phone` for `aarch64-apple-ios`, as a halo
+  compute run wanting `mac-check`, the Mac push-check slot, confined by Seatbelt). Android's Rust is checked by no job: its C dependencies need the NDK, which no runner holds.
   It does not clone tools or invoke a shared execution wrapper.
   Failed or errored checks are posted to #ci.
   No job states a time limit: a check ends when its run passes, fails or is lost.

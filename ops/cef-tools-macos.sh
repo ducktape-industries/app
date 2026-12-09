@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # CEF's build tools for a macOS build, `ops/cef-tools-macos.sh <dir>`: cmake and ninja at pinned versions from our mirror, checked by sha256, fetched only when <dir> doesn't already hold the pinned file.
-# Prints each tool's bin folder on a line of its own, for PATH; every other word goes to stderr.
+# Prints each tool's absolute bin folder on a line of its own, for PATH; every other word goes to stderr.
 set -euo pipefail
 dir=${1:?the folder the tools go in}
 mirror=https://dl.ducktape.industries/tools
 mkdir -p "$dir/ninja"
+dir=$(cd "$dir" && pwd)
 fetch_pinned() {
   local name=$1 sha256=$2
   if echo "$sha256  $dir/$name" | shasum -a 256 -c - > /dev/null 2>&1; then
