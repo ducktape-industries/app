@@ -15,7 +15,7 @@ id = "contract"
 runs-on = ["pods"]
 needs = ["linux", "macos-sign"]
 image = "rust-1.96.1"
-steps = ["git config --global --add safe.directory '*'", "python3 ops/contract-gate.py \"$NODE\" > \"$OUT/contract.txt\"", "cat \"$OUT/contract.txt\""]
+steps = ["git config --global --add safe.directory '*'", "bash -o pipefail -c 'python3 ops/contract-gate.py \"$NODE\" | tee \"$OUT/contract.txt\"'"]
 
 [jobs.env]
 NODE = "https://duckpond.ducktape.industries"
@@ -49,7 +49,7 @@ steps = ["developer-id"]
 id = "setup-wire"
 runs-on = ["pods"]
 image = "rust-1.96.1"
-steps = ["git config --global --add safe.directory '*'", "ops/setup-wire-check.sh > \"$OUT/setup-wire.txt\"", "cat \"$OUT/setup-wire.txt\""]
+steps = ["git config --global --add safe.directory '*'", "bash -o pipefail -c 'ops/setup-wire-check.sh | tee \"$OUT/setup-wire.txt\"'"]
 
 [jobs.env]
 DUCKTAPE_CHANNEL = "development"

@@ -431,7 +431,7 @@ mod tests {
         assert_eq!(stamped(&integration, "node"), Some("nightly"));
     }
 
-    const OUTPUT: &str = "> \"$OUT/";
+    const OUTPUT: &str = "| tee \"$OUT/";
 
     fn jobs_of(workflow: &str) -> Vec<toml::Value> {
         let workflow: toml::Table = workflow.parse().unwrap();

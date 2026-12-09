@@ -12,7 +12,9 @@ also wait on the workflows' `contract` job, which runs `ops/contract-gate.py` on
 before the roll and held, not offered, until the `switch` workflow offers it at the roll
 (`python3 ops/contract-gate-test.py` tests the gate). The gate's line is that job's
 output, `contract.txt`: the signer takes a need only with the outputs its builder recorded, so a
-job that kept nothing would refuse `publish`. The three signing jobs name `signer-eddy`
+job that kept nothing would refuse `publish`, and `publish` also needs `setup-wire`, which keeps
+`setup-wire.txt`. Both jobs pipe their check through `tee` under `bash -o pipefail`, so its output
+reaches the check's log even when it fails, and the job ends with the check's status. The three signing jobs name `signer-eddy`
 (account 63) as their only runner, so no other account can claim or report them. The fourth tool,
 `testflight.sh`, signs and uploads the phone's TestFlight builds for `testflight.toml`'s `upload`
 job (a `testflight` dispatch), which names signer-eddy too. One more serves a contract roll:
