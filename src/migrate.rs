@@ -1,21 +1,27 @@
 //! The data an earlier release kept for the networks it opened separately, moved once into the one
-//! data folder: each profile's files, the newer kept where both hold one, and the networks it and
-//! `apart.json` named opened again. A profile whose copy still runs is that copy's until it quits.
+//! data folder, and the networks it and `apart.json` named opened again. A file the folder holds
+//! too is never replaced: what of a profile did not wholly move stays, under `profiles-kept`.
+use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 
 const TARGET: &str = "ducktape::app";
 const APART: &str = "apart.json";
 const LOCK: &str = "lock";
-const LEFT: [&str; 7] = [
+const PREFS: &str = "prefs.json";
+const STORE: &str = "store";
+const KEPT: &str = "profiles-kept";
+const LEFT: [&str; 6] = [
     LOCK,
     APART,
-    "prefs.json",
     "windows.json",
     "sockets",
     "app.log",
     "app.previous.log",
 ];
+
+type StoreMap = BTreeMap<String, Vec<u8>>;
 
 /// What the app takes up from the move.
 #[derive(Debug, PartialEq)]
@@ -37,6 +43,54 @@ pub(crate) struct Open {
     pub(crate) chain: String,
     pub(crate) node: Option<String>,
     pub(crate) windows: Option<serde_json::Value>,
+}
+
+/// Where in a profile folder an entry sits, which says how a file there is taken in.
+#[derive(Clone, Copy, PartialEq)]
+enum Place {
+    /// The profile folder itself.
+    Top,
+    /// Under the views' `store`.
+    Store,
+    /// Anywhere else.
+    Other,
+}
+
+/// How a profile's file the one folder holds too is taken in.
+#[derive(Clone, Copy)]
+enum Fold {
+    /// Whole: the profile's copy goes only when the folder's is the same.
+    Whole,
+    /// A JSON value: the object keys the folder's lacks are added, at every depth.
+    Json,
+    /// A view's store map: the entries the folder's lacks are added.
+    Store,
+}
+
+/// The folder's copy of a file both hold, with what the profile's adds to it.
+struct Folded {
+    bytes: Option<Vec<u8>>,
+    whole: bool,
+}
+
+impl Place {
+    fn within(self, name: &OsStr) -> Place {
+        match (self, name == STORE) {
+            (Place::Top, true) | (Place::Store, _) => Place::Store,
+            _ => Place::Other,
+        }
+    }
+
+    fn fold(self, name: &OsStr) -> Fold {
+        let borsh = Path::new(name)
+            .extension()
+            .is_some_and(|extension| extension == "borsh");
+        match (self, name == PREFS, borsh) {
+            (Place::Top, true, _) => Fold::Json,
+            (Place::Store, _, true) => Fold::Store,
+            _ => Fold::Whole,
+        }
+    }
 }
 
 /// Every profile and `apart.json`, as they stand now: a profile whose copy runs is said held, and
@@ -109,7 +163,7 @@ fn apart(path: &Path) -> Vec<Open> {
 
 fn freed(profile: &str, dirs: &[PathBuf]) -> Moved {
     let config = &dirs[0];
-    let recent = read_json(&config.join("prefs.json"))
+    let recent = read_json(&config.join(PREFS))
         .map(|prefs| ducktape_host::backend::endpoints_in(&prefs))
         .unwrap_or_default();
     let node = recent.first().map(|endpoint| endpoint.url.clone());
@@ -137,64 +191,163 @@ fn freed(profile: &str, dirs: &[PathBuf]) -> Moved {
 }
 
 fn move_in(dir: &Path, install: Option<&Path>) {
-    let stays = install.is_some_and(|install| !move_newer(dir, install, true));
-    if stays {
-        tracing::warn!(target: TARGET, event = "profile_unremoved", path = %dir.display(), "a profile's folder stays: a file in it did not move");
+    let Some(install) = install else {
+        if let Err(error) = std::fs::remove_dir_all(dir) {
+            tracing::warn!(target: TARGET, event = "profile_unremoved", path = %dir.display(), %error, "a profile's cache stays");
+        }
+        return;
+    };
+    take(dir, install, Place::Top);
+    let emptied = match std::fs::remove_dir(dir) {
+        Ok(()) => true,
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+    };
+    if emptied {
         return;
     }
-    if let Err(error) = std::fs::remove_dir_all(dir) {
-        tracing::warn!(target: TARGET, event = "profile_unremoved", path = %dir.display(), %error, "a profile's folder stays");
+    let kept = install.join(KEPT).join(dir.file_name().unwrap_or_default());
+    let set_aside =
+        std::fs::create_dir_all(install.join(KEPT)).and_then(|()| std::fs::rename(dir, &kept));
+    match set_aside {
+        Ok(()) => {
+            tracing::info!(target: TARGET, event = "profile_kept", path = %kept.display(), "what of a profile did not move stays here");
+        }
+        Err(error) => {
+            tracing::warn!(target: TARGET, event = "profile_unremoved", path = %dir.display(), %error, "a profile's folder stays");
+        }
     }
 }
 
-fn move_newer(from: &Path, into: &Path, top: bool) -> bool {
+fn take(from: &Path, into: &Path, place: Place) {
     let entries = match std::fs::read_dir(from) {
         Ok(entries) => entries,
-        Err(error) => return error.kind() == std::io::ErrorKind::NotFound,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+        Err(error) => return unmoved(from, &error),
     };
-    let mut moved = true;
     for entry in entries {
-        let Ok(entry) = entry else {
-            moved = false;
-            continue;
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                unmoved(from, &error);
+                continue;
+            }
         };
         let name = entry.file_name();
-        if top & LEFT.iter().any(|left| name == *left) {
+        let left = (place == Place::Top) & LEFT.iter().any(|left| name == *left);
+        if left {
             continue;
         }
         let (from, into) = (entry.path(), into.join(&name));
-        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-            moved &= match std::fs::create_dir_all(&into) {
-                Ok(()) => move_newer(&from, &into, false),
-                Err(error) => {
-                    tracing::warn!(target: TARGET, event = "profile_file_unmoved", path = %from.display(), %error, "a profile's folder stays");
-                    false
-                }
-            };
-            continue;
-        }
-        if !newer(&from, &into) {
-            continue;
-        }
-        if let Err(error) = std::fs::rename(&from, &into) {
-            tracing::warn!(target: TARGET, event = "profile_file_unmoved", path = %from.display(), %error, "a profile's file stays");
-            moved = false;
+        match entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            true => take_dir(&from, &into, place.within(&name)),
+            false => take_file(&from, &into, place.fold(&name)),
         }
     }
-    moved
 }
 
-fn newer(from: &Path, into: &Path) -> bool {
-    let modified = |path: &Path| {
-        std::fs::metadata(path)
-            .and_then(|meta| meta.modified())
-            .ok()
-    };
-    match (modified(from), modified(into)) {
-        (_, None) => true,
-        (Some(from), Some(into)) => from > into,
-        (None, Some(_)) => false,
+fn take_dir(from: &Path, into: &Path, place: Place) {
+    if let Err(error) = std::fs::create_dir_all(into) {
+        return unmoved(from, &error);
     }
+    take(from, into, place);
+    let _ = std::fs::remove_dir(from);
+}
+
+fn take_file(from: &Path, into: &Path, fold: Fold) {
+    let taken = match std::fs::symlink_metadata(into) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            std::fs::rename(from, into).map(|()| true)
+        }
+        Err(error) => Err(error),
+        Ok(_) => fold_in(from, into, fold),
+    };
+    match taken {
+        Ok(true) => {}
+        Ok(false) => {
+            tracing::info!(target: TARGET, event = "profile_file_kept", path = %from.display(), "a profile's file stays: the one data folder holds another");
+        }
+        Err(error) => unmoved(from, &error),
+    }
+}
+
+fn fold_in(from: &Path, into: &Path, fold: Fold) -> std::io::Result<bool> {
+    let (theirs, ours) = (std::fs::read(from)?, std::fs::read(into)?);
+    let folded = match fold {
+        Fold::Whole => None,
+        Fold::Json => json_folded(&ours, &theirs),
+        Fold::Store => store_folded(&ours, &theirs),
+    };
+    let whole = match folded {
+        None => ours == theirs,
+        Some(Folded {
+            bytes: Some(bytes),
+            whole,
+        }) => {
+            noded_client::fs::atomic_write(into, &bytes, false)?;
+            whole
+        }
+        Some(Folded { bytes: None, whole }) => whole,
+    };
+    if whole {
+        std::fs::remove_file(from)?;
+    }
+    Ok(whole)
+}
+
+fn json_folded(ours: &[u8], theirs: &[u8]) -> Option<Folded> {
+    let mut folded: serde_json::Value = serde_json::from_slice(ours).ok()?;
+    let theirs = serde_json::from_slice(theirs).ok()?;
+    let before = folded.clone();
+    let whole = json_fill(&mut folded, theirs);
+    let bytes = match folded == before {
+        true => None,
+        false => Some(serde_json::to_vec_pretty(&folded).ok()?),
+    };
+    Some(Folded { bytes, whole })
+}
+
+fn json_fill(ours: &mut serde_json::Value, theirs: serde_json::Value) -> bool {
+    use serde_json::{Value, map::Entry};
+    match (ours, theirs) {
+        (Value::Object(ours), Value::Object(theirs)) => {
+            let mut whole = true;
+            for (key, value) in theirs {
+                match ours.entry(key) {
+                    Entry::Vacant(vacant) => {
+                        vacant.insert(value);
+                    }
+                    Entry::Occupied(mut held) => whole &= json_fill(held.get_mut(), value),
+                }
+            }
+            whole
+        }
+        (ours, theirs) => *ours == theirs,
+    }
+}
+
+fn store_folded(ours: &[u8], theirs: &[u8]) -> Option<Folded> {
+    use std::collections::btree_map::Entry;
+    let mut folded: StoreMap = borsh::from_slice(ours).ok()?;
+    let theirs: StoreMap = borsh::from_slice(theirs).ok()?;
+    let before = folded.clone();
+    let mut whole = true;
+    for (key, value) in theirs {
+        match folded.entry(key) {
+            Entry::Vacant(vacant) => {
+                vacant.insert(value);
+            }
+            Entry::Occupied(held) => whole &= *held.get() == value,
+        }
+    }
+    let bytes = match folded == before {
+        true => None,
+        false => Some(borsh::to_vec(&folded).ok()?),
+    };
+    Some(Folded { bytes, whole })
+}
+
+fn unmoved(path: &Path, error: &std::io::Error) {
+    tracing::warn!(target: TARGET, event = "profile_file_unmoved", path = %path.display(), %error, "a profile's file stays where it is");
 }
 
 fn read_json(path: &Path) -> Option<serde_json::Value> {
@@ -205,67 +358,176 @@ fn read_json(path: &Path) -> Option<serde_json::Value> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_profiles_files_move_in_the_newer_kept_and_its_own_files_stay_behind() {
+    struct Folders {
+        _root: tempfile::TempDir,
+        install: PathBuf,
+        profile: PathBuf,
+        kept: PathBuf,
+    }
+
+    fn folders() -> Folders {
         let root = tempfile::tempdir().unwrap();
-        let (from, into) = (root.path().join("profile"), root.path().join("default"));
-        std::fs::create_dir_all(from.join("notifications")).unwrap();
-        std::fs::create_dir_all(into.join("notifications")).unwrap();
-        std::fs::write(into.join("notifications/older.json"), "default").unwrap();
-        std::fs::write(into.join("notifications/newer.json"), "default").unwrap();
-        std::fs::write(from.join("notifications/only.json"), "profile").unwrap();
-        std::fs::write(from.join("notifications/older.json"), "profile").unwrap();
-        std::fs::write(from.join("prefs.json"), "profile").unwrap();
-        let earlier = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
-        File::options()
-            .write(true)
-            .open(from.join("notifications/older.json"))
-            .unwrap()
-            .set_modified(earlier + std::time::Duration::from_secs(120))
-            .unwrap();
-        std::fs::write(from.join("notifications/newer.json"), "profile").unwrap();
-        File::options()
-            .write(true)
-            .open(from.join("notifications/newer.json"))
-            .unwrap()
-            .set_modified(earlier)
-            .unwrap();
-        assert!(move_newer(&from, &into, true), "every file moved");
-        let read = |name: &str| std::fs::read_to_string(into.join(name)).unwrap();
-        assert_eq!(read("notifications/only.json"), "profile");
-        assert_eq!(read("notifications/older.json"), "profile");
-        assert_eq!(read("notifications/newer.json"), "default");
-        assert!(!into.join("prefs.json").exists());
+        let install = root.path().to_path_buf();
+        Folders {
+            profile: install.join("profiles/other"),
+            kept: install.join(KEPT).join("other"),
+            install,
+            _root: root,
+        }
+    }
+
+    fn put(path: &Path, bytes: impl AsRef<[u8]>) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    fn read(path: &Path) -> String {
+        std::fs::read_to_string(path).unwrap()
+    }
+
+    fn json(path: &Path) -> serde_json::Value {
+        serde_json::from_str(&read(path)).unwrap()
+    }
+
+    fn map(entries: &[(&str, &str)]) -> Vec<u8> {
+        let map: StoreMap = (entries.iter())
+            .map(|(key, value)| (key.to_string(), value.as_bytes().to_vec()))
+            .collect();
+        borsh::to_vec(&map).unwrap()
+    }
+
+    fn stored(path: &Path) -> StoreMap {
+        borsh::from_slice(&std::fs::read(path).unwrap()).unwrap()
+    }
+
+    fn newer(path: &Path) {
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+        let file = File::options().write(true).open(path).unwrap();
+        file.set_modified(later).unwrap();
     }
 
     #[test]
-    fn a_profile_folder_stays_until_every_file_in_it_moved() {
-        let root = tempfile::tempdir().unwrap();
-        let (from, into) = (root.path().join("profile"), root.path().join("default"));
-        std::fs::create_dir_all(into.join("held.json")).unwrap();
-        std::fs::create_dir_all(&from).unwrap();
-        std::fs::write(from.join("held.json"), "profile").unwrap();
-        std::fs::write(from.join("moves.json"), "profile").unwrap();
-        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
-        File::options()
-            .write(true)
-            .open(from.join("held.json"))
-            .unwrap()
-            .set_modified(later)
-            .unwrap();
-        move_in(&from, Some(&into));
-        let read = |path: PathBuf| std::fs::read_to_string(path).unwrap();
+    fn a_profile_whose_files_all_moved_in_leaves_no_folder() {
+        let at = folders();
+        let sidebar = "store/one_2300000001/aa/sidebar.borsh";
+        put(&at.profile.join("notifications/only.json"), "profile");
+        put(&at.profile.join(sidebar), map(&[("rows", "1")]));
+        put(&at.profile.join("notifications/same.json"), "same");
+        put(&at.install.join("notifications/same.json"), "same");
+        move_in(&at.profile, Some(&at.install));
+        assert_eq!(read(&at.install.join("notifications/only.json")), "profile");
+        assert_eq!(read(&at.install.join("notifications/same.json")), "same");
         assert_eq!(
-            read(from.join("held.json")),
-            "profile",
-            "a file that did not move was removed"
+            stored(&at.install.join(sidebar)),
+            StoreMap::from([("rows".into(), b"1".to_vec())])
         );
-        assert_eq!(read(into.join("moves.json")), "profile");
+        assert!(!at.profile.exists(), "an emptied profile folder stays");
+        assert!(!at.kept.exists(), "nothing was left to keep");
+    }
 
-        std::fs::remove_dir(into.join("held.json")).unwrap();
-        move_in(&from, Some(&into));
-        assert_eq!(read(into.join("held.json")), "profile");
-        assert!(!from.exists(), "a folder whose files all moved stays");
+    #[test]
+    fn a_file_the_folder_holds_too_stays_and_the_profiles_copy_is_kept() {
+        let at = folders();
+        put(&at.install.join("notifications/differs.json"), "default");
+        put(&at.profile.join("notifications/differs.json"), "profile");
+        newer(&at.profile.join("notifications/differs.json"));
+        put(&at.profile.join("notifications/only.json"), "profile");
+        std::fs::create_dir_all(at.install.join("held.json")).unwrap();
+        put(&at.profile.join("held.json"), "profile");
+        move_in(&at.profile, Some(&at.install));
+        assert_eq!(
+            read(&at.install.join("notifications/differs.json")),
+            "default"
+        );
+        assert_eq!(read(&at.install.join("notifications/only.json")), "profile");
+        assert_eq!(read(&at.kept.join("notifications/differs.json")), "profile");
+        assert_eq!(read(&at.kept.join("held.json")), "profile");
+        assert!(!at.kept.join("notifications/only.json").exists());
+        assert!(!at.profile.exists(), "the kept folder left its profile");
+    }
+
+    #[test]
+    fn the_copys_own_files_never_move_in_and_stay_kept() {
+        let at = folders();
+        put(&at.install.join("windows.json"), "default");
+        for own in [LOCK, APART, "windows.json", "app.log", "sockets/one"] {
+            put(&at.profile.join(own), "profile");
+        }
+        move_in(&at.profile, Some(&at.install));
+        assert_eq!(read(&at.install.join("windows.json")), "default");
+        assert!(!at.install.join(APART).exists());
+        assert!(!at.install.join("app.log").exists());
+        for own in [LOCK, APART, "windows.json", "app.log", "sockets/one"] {
+            assert_eq!(read(&at.kept.join(own)), "profile", "{own} was not kept");
+        }
+    }
+
+    #[test]
+    fn prefs_take_the_keys_the_folder_lacks_at_every_depth() {
+        let at = folders();
+        let (ours, theirs) = (at.install.join(PREFS), at.profile.join(PREFS));
+        put(
+            &ours,
+            r#"{"appearance":"dark","device_keys":{"one":"a"},"endpoints":[{"url":"https://one"}]}"#,
+        );
+        put(
+            &theirs,
+            r#"{"appearance":"light","sidebar_width":320,"open_groups":["dm"],"device_keys":{"two":"b"}}"#,
+        );
+        move_in(&at.profile, Some(&at.install));
+        assert_eq!(
+            json(&ours),
+            serde_json::json!({
+                "appearance": "dark",
+                "sidebar_width": 320,
+                "open_groups": ["dm"],
+                "device_keys": {"one": "a", "two": "b"},
+                "endpoints": [{"url": "https://one"}],
+            })
+        );
+        assert_eq!(json(&at.kept.join(PREFS))["appearance"], "light");
+
+        put(
+            &theirs,
+            r#"{"sidebar_width":320,"device_keys":{"one":"a"}}"#,
+        );
+        assert!(fold_in(&theirs, &ours, Fold::Json).unwrap());
+        assert!(!theirs.exists(), "prefs wholly in the folder's stayed");
+    }
+
+    #[test]
+    fn a_store_map_takes_the_entries_the_folder_lacks() {
+        let root = tempfile::tempdir().unwrap();
+        let (ours, theirs) = (root.path().join("ours"), root.path().join("theirs"));
+        put(&ours, map(&[("rows", "1")]));
+        put(&theirs, map(&[("rows", "1"), ("starred", "2")]));
+        assert!(fold_in(&theirs, &ours, Fold::Store).unwrap());
+        assert!(!theirs.exists());
+        put(&theirs, map(&[("rows", "9"), ("open", "3")]));
+        assert!(!fold_in(&theirs, &ours, Fold::Store).unwrap());
+        assert!(theirs.exists(), "a store whose entry differs went");
+        assert_eq!(
+            stored(&ours),
+            StoreMap::from([
+                ("open".into(), b"3".to_vec()),
+                ("rows".into(), b"1".to_vec()),
+                ("starred".into(), b"2".to_vec()),
+            ])
+        );
+    }
+
+    #[test]
+    fn a_store_file_that_is_no_map_is_kept_whole() {
+        let at = folders();
+        let path = "store/one_2300000001/aa/sidebar.borsh";
+        put(&at.install.join(path), "not borsh");
+        put(&at.profile.join(path), map(&[("rows", "1")]));
+        move_in(&at.profile, Some(&at.install));
+        assert_eq!(read(&at.install.join(path)), "not borsh");
+        assert_eq!(
+            stored(&at.kept.join(path)),
+            StoreMap::from([("rows".into(), b"1".to_vec())])
+        );
     }
 
     #[test]
