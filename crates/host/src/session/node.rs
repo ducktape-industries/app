@@ -27,6 +27,7 @@ pub struct SessionState {
     pub verify_everything: bool,
     pub join_verify: bool,
     pub network: String,
+    pub founded: u64,
     /// The chain id `duck://` links carry, `<network>#<salt>`
     /// ([`ducklink::ChainId`]); the network's name alone when its genesis
     /// yields none.
@@ -589,6 +590,7 @@ impl Session {
             |state| {
                 state.connected_rpc = origin.to_owned();
                 state.network = network.clone();
+                state.founded = saved.founded;
                 state.chain = chain.clone();
                 state.other_chain = other_chain;
                 state.connected = true;
@@ -733,6 +735,7 @@ impl Session {
                 state.recent_endpoints = backend::recent_endpoints();
                 state.connected_rpc = origin.clone();
                 state.network = network.clone();
+                state.founded = status.time;
                 state.chain = chain.clone();
                 state.other_chain = other_chain;
                 state.connected = true;
@@ -1048,6 +1051,7 @@ impl Session {
                 state.link = Link::Connected;
                 state.connected_rpc.clear();
                 state.network.clear();
+                state.founded = 0;
                 state.chain.clear();
                 state.other_chain = false;
             },
@@ -1134,6 +1138,7 @@ impl Session {
                 state.join_verify = verified;
                 state.connected_rpc = origin.clone();
                 state.network = status.network.clone();
+                state.founded = status.time;
                 state.chain = chain.clone();
                 state.connected = true;
             },

@@ -1009,15 +1009,22 @@ pub mod testing {
         static TEST_COMPUTER: std::cell::Cell<Option<&'static TestComputer>> = const { std::cell::Cell::new(None) };
     }
 
-    /// A computer with no node workspace that holds the places a test names and deletes each.
+    /// A computer whose node workspace, for every chain, is the one a test names, holding the
+    /// places it names and deleting each.
     pub struct TestComputer {
+        node: Option<ducktape_teardown::Workspace>,
         places: Vec<ducktape_teardown::What>,
         removed: std::sync::Mutex<Vec<ducktape_teardown::What>>,
     }
 
-    /// This test thread's services answer `computer()` with one holding `places` from now on.
-    pub fn computer_for_test(places: Vec<ducktape_teardown::What>) -> &'static TestComputer {
+    /// This test thread's services answer `computer()` with one running `node` and holding
+    /// `places` from now on.
+    pub fn computer_for_test(
+        node: Option<ducktape_teardown::Workspace>,
+        places: Vec<ducktape_teardown::What>,
+    ) -> &'static TestComputer {
         let computer: &'static TestComputer = Box::leak(Box::new(TestComputer {
+            node,
             places,
             removed: std::sync::Mutex::new(Vec::new()),
         }));
@@ -1036,8 +1043,14 @@ pub mod testing {
         fn workspace(
             &self,
             _: &ducktape_teardown::Chain,
-        ) -> rt::Fut<'static, Result<Option<ducktape_teardown::Workspace>, String>> {
-            Box::pin(std::future::ready(Ok(None)))
+        ) -> rt::Fut<'static, Result<Option<std::path::PathBuf>, String>> {
+            let path = self.node.as_ref().map(|node| node.path.clone());
+            Box::pin(std::future::ready(Ok(path)))
+        }
+
+        fn size(&self, _: std::path::PathBuf) -> rt::Fut<'static, u64> {
+            let bytes = self.node.as_ref().map_or(0, |node| node.bytes);
+            Box::pin(std::future::ready(bytes))
         }
 
         fn places(

@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use borsh::BorshDeserialize;
-use ducktape_teardown::{Chain, Computer, Ended, Place, What, Workspace};
+use ducktape_teardown::{Chain, Computer, Ended, Place, What};
 
 use super::local_node::DESCRIPTOR;
 
@@ -21,13 +21,20 @@ struct Descriptor {
 }
 
 impl Computer for ThisComputer {
-    fn workspace(&self, chain: &Chain) -> rt::Fut<'static, Result<Option<Workspace>, String>> {
+    fn workspace(&self, chain: &Chain) -> rt::Fut<'static, Result<Option<PathBuf>, String>> {
         let chain = chain.clone();
         Box::pin(async move {
             let reading = move || workspace_of(super::local_node::workspaces()?, &chain);
             rt::task::blocking(reading)
                 .await
                 .map_err(|_| "reading the node workspaces did not finish".to_owned())?
+        })
+    }
+
+    fn size(&self, workspace: PathBuf) -> rt::Fut<'static, u64> {
+        Box::pin(async move {
+            let sizing = move || bytes_in(&workspace).unwrap_or_default();
+            rt::task::blocking(sizing).await.unwrap_or_default()
         })
     }
 
@@ -72,7 +79,7 @@ impl Computer for ThisComputer {
     }
 }
 
-fn workspace_of(workspaces: Vec<PathBuf>, chain: &Chain) -> Result<Option<Workspace>, String> {
+fn workspace_of(workspaces: Vec<PathBuf>, chain: &Chain) -> Result<Option<PathBuf>, String> {
     let mut unread = None;
     for path in workspaces {
         let names_it = match chain_in(&path) {
@@ -83,8 +90,7 @@ fn workspace_of(workspaces: Vec<PathBuf>, chain: &Chain) -> Result<Option<Worksp
             }
         };
         if names_it {
-            let bytes = bytes_in(&path).unwrap_or_default();
-            return Ok(Some(Workspace { path, bytes }));
+            return Ok(Some(path));
         }
     }
     match unread {
@@ -180,21 +186,13 @@ mod tests {
                 name: name.to_owned(),
                 founded,
             };
-            let workspace = workspace_of(workspaces.clone(), &chain).unwrap();
-            workspace.map(|workspace| workspace.path)
+            workspace_of(workspaces.clone(), &chain).unwrap()
         };
         assert_eq!(found("ending", 1), Some(local));
         assert_eq!(found("ending", 2), Some(first.clone()));
         assert_eq!(found("other", 2), Some(second));
         assert_eq!(found("other", 1), None);
-        let held = workspace_of(
-            vec![first.clone()],
-            &Chain {
-                name: "ending".to_owned(),
-                founded: 2,
-            },
-        );
-        assert!(held.unwrap().unwrap().bytes > 0);
+        assert!(bytes_in(&first).unwrap() > 0);
     }
 
     #[test]
@@ -210,7 +208,7 @@ mod tests {
             founded: 1,
         };
         let found = workspace_of(vec![broken.clone(), after.clone()], &chain).unwrap();
-        assert_eq!(found.map(|workspace| workspace.path), Some(after));
+        assert_eq!(found, Some(after));
         let refused = workspace_of(vec![broken.clone()], &chain).unwrap_err();
         assert!(
             refused.contains(&broken.join(DESCRIPTOR).display().to_string()),

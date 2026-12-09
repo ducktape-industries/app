@@ -1436,7 +1436,6 @@ impl OverlayLayer {
             return vec![div().child(sheet)];
         }
         let mut quickchat_agent = Some(self.quickchat_agent_field(&ink, cx));
-        let can_end = ducktape_host::contract::os().computer().is_some();
         let (muted, danger) = (ink.muted, ink.danger);
         let session = &states.session;
         let windows = self.app.windows.clone();
@@ -1492,19 +1491,18 @@ impl OverlayLayer {
                     )),
                     _ => None,
                 });
-                let end = network.in_hand.clone().filter(|_| can_end).map(|url| {
+                let chain = ducktape_teardown::Chain {
+                    name: network.name.clone(),
+                    founded: network.founded,
+                };
+                let end = teardown.offered_for(&chain).map(|ending| {
+                    let (name, label) = super::super::teardown::offered(ending, &network.name);
+                    let url = network.node_in_use().url.clone();
                     let teardown = self.teardown.clone();
-                    let chain = ducktape_teardown::Chain {
-                        name: network.name.clone(),
-                        founded: network.founded,
-                    };
                     crate::a11y::keyboard(
                         sans(400, 14.)
                             .id(SharedString::from(format!("settings/end/{url}")))
-                            .control(
-                                Role::Button,
-                                SharedString::from(format!("End {}", network.name)),
-                            )
+                            .control(Role::Button, SharedString::from(name))
                             .underline()
                             .cursor_pointer()
                             .text_color(danger)
@@ -1512,7 +1510,7 @@ impl OverlayLayer {
                                 let chain = chain.clone();
                                 teardown.update(cx, |teardown, cx| teardown.open(chain, cx))
                             })
-                            .child("End…"),
+                            .child(label),
                         ink.ink,
                     )
                 });

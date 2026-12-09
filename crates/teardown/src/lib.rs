@@ -3,6 +3,8 @@
 
 mod chain;
 #[cfg(test)]
+mod ending_tests;
+#[cfg(test)]
 mod fake;
 #[cfg(test)]
 mod tests;
@@ -58,11 +60,12 @@ pub struct Place {
     pub bytes: u64,
 }
 
-/// What this computer does for the steps: the node workspace whose descriptor names a chain, the
-/// network's places found, the node in a workspace taken out of the validators and off the
+/// What this computer does for the steps: the node workspace whose descriptor names a chain, found by
+/// its descriptor alone, that workspace sized, the network's places found, the node in a workspace taken out of the validators and off the
 /// service manager, and a place deleted.
 pub trait Computer: Send + Sync {
-    fn workspace(&self, chain: &Chain) -> rt::Fut<'static, Result<Option<Workspace>, String>>;
+    fn workspace(&self, chain: &Chain) -> rt::Fut<'static, Result<Option<PathBuf>, String>>;
+    fn size(&self, workspace: PathBuf) -> rt::Fut<'static, u64>;
     fn places(&self, chain: &Chain) -> rt::Fut<'static, Result<Vec<Place>, String>>;
     fn leave(&self, workspace: PathBuf) -> rt::Fut<'static, Result<(), String>>;
     fn stop_node(&self, workspace: PathBuf) -> rt::Fut<'static, Result<(), String>>;
@@ -116,6 +119,17 @@ pub enum OnChain {
     Read(Standing),
 }
 
+/// What ending a network here does, which names the action that does it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ending {
+    /// A node of this computer runs it: the node stops and goes, and a sole validator ends it.
+    Node,
+    /// A node of this computer is one of its several validators: it leaves, and the rest go on.
+    Validator,
+    /// No node of this computer runs it: only this computer's key folder and device key go.
+    Keys,
+}
+
 /// Everything ending a network here touches, read before anything changes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Plan {
@@ -123,6 +137,16 @@ pub struct Plan {
     pub chain: OnChain,
     pub node: Option<Workspace>,
     pub places: Vec<Place>,
+}
+
+impl Plan {
+    pub fn ending(&self) -> Ending {
+        match &self.chain {
+            OnChain::Elsewhere => Ending::Keys,
+            OnChain::Read(standing) if standing.leaves() => Ending::Validator,
+            OnChain::Read(_) | OnChain::Unreadable(_) => Ending::Node,
+        }
+    }
 }
 
 /// What the person confirmed: the plan, and with it, where the chain could not be read, that its
@@ -139,7 +163,13 @@ pub async fn plan(
     me: u64,
     chain: Chain,
 ) -> Result<Plan, String> {
-    let workspace = computer.workspace(&chain).await?;
+    let workspace = match computer.workspace(&chain).await? {
+        Some(path) => Some(Workspace {
+            bytes: computer.size(path.clone()).await,
+            path,
+        }),
+        None => None,
+    };
     let places = computer.places(&chain).await?;
     let on_chain = match (&workspace, node) {
         (None, _) => OnChain::Elsewhere,
@@ -163,6 +193,17 @@ pub async fn plan(
         node: workspace,
         places,
     })
+}
+
+pub async fn ending_as_this_computer_tells(
+    computer: &dyn Computer,
+    chain: &Chain,
+) -> Result<Ending, String> {
+    let ending = match computer.workspace(chain).await? {
+        Some(_) => Ending::Node,
+        None => Ending::Keys,
+    };
+    Ok(ending)
 }
 
 pub async fn leave(computer: &dyn Computer, plan: &Plan) -> Ended {

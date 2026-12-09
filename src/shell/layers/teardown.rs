@@ -4,21 +4,77 @@
 use super::super::entities::{Phase, Teardown, TeardownRow, TeardownState, TeardownStep};
 use super::super::ink::*;
 use crate::a11y::Control as _;
-use ducktape_teardown::{Ended, OnChain, Plan, What};
+use ducktape_teardown::{Ended, Ending, OnChain, Plan, What};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 const KEPT: &str = "Kept: ~/.ducktape and its other workspaces, ~/.local/bin/ducktape, the app, other profiles and keys.";
 const UNDONE: &str = "Delete the keys anyway; the network's steps stay undone";
 
+/// What the sheet and the network's row say for one ending.
+struct Words {
+    title: String,
+    lead: String,
+    act: &'static str,
+    under_way: String,
+    ended: String,
+    again: &'static str,
+    cannot: String,
+}
+
+impl Words {
+    fn of(ending: Ending, name: &str) -> Words {
+        match ending {
+            Ending::Node => Words {
+                title: format!("End {name}"),
+                lead: "Everything below goes, in this order. Nothing changes until you press End network.".to_owned(),
+                act: "End network",
+                under_way: format!("Ending {name}"),
+                ended: format!("Ended {name}"),
+                again: "End again",
+                cannot: format!("Can't end {name}"),
+            },
+            Ending::Validator => Words {
+                title: format!("Remove {name} from this computer"),
+                lead: "The network keeps running on its other validators. This computer's part goes, in this order.".to_owned(),
+                act: "Remove",
+                under_way: format!("Removing {name} from this computer"),
+                ended: format!("Removed {name} from this computer"),
+                again: "Remove again",
+                cannot: format!("Can't remove {name} from this computer"),
+            },
+            Ending::Keys => Words {
+                title: format!("Remove the key for {name} from this computer"),
+                lead: format!("Only this computer's key folder and device key for {name} go, in this order. Nothing on the network changes, and it keeps running on its own nodes."),
+                act: "Remove key",
+                under_way: format!("Removing the key for {name}"),
+                ended: format!("Removed the key for {name}"),
+                again: "Remove again",
+                cannot: format!("Can't remove the key for {name}"),
+            },
+        }
+    }
+}
+
+/// The name and the label of the action a network's row offers for `ending`.
+pub(super) fn offered(ending: Ending, name: &str) -> (String, &'static str) {
+    match ending {
+        Ending::Keys => (
+            Words::of(ending, name).title,
+            "Remove key from this computer…",
+        ),
+        Ending::Node | Ending::Validator => (format!("End {name}"), "End…"),
+    }
+}
+
 pub(super) fn sheet(state: &TeardownState, teardown: &Entity<Teardown>, ink: &Ink) -> AnyElement {
     let plan = match &state.plan {
         Some(Ok(plan)) => Some(plan),
         _ => None,
     };
-    let leaves = plan.is_some_and(leaves_validators);
     let name = plan.map_or_else(|| "this network".to_owned(), |plan| plan.ends.name.clone());
-    let (title, lead) = titled(state, leaves, &name);
+    let said = Words::of(state.ending(), &name);
+    let (title, lead) = titled(state, &said);
     let unread = plan.and_then(|plan| match &plan.chain {
         OnChain::Unreadable(why) => Some(why.clone()),
         _ => None,
@@ -74,52 +130,41 @@ pub(super) fn sheet(state: &TeardownState, teardown: &Entity<Teardown>, ink: &In
                 .flex()
                 .justify_end()
                 .gap(px(12.))
-                .children(verbs(state, leaves, teardown, ink)),
+                .children(verbs(state, &said, teardown, ink)),
         )
         .into_any_element()
 }
 
-fn leaves_validators(plan: &Plan) -> bool {
-    match &plan.chain {
-        OnChain::Read(standing) => standing.leaves(),
-        _ => false,
-    }
-}
-
-fn titled(state: &TeardownState, leaves: bool, name: &str) -> (String, String) {
+fn titled(state: &TeardownState, words: &Words) -> (String, String) {
     match (state.phase, &state.plan) {
         (Phase::Reading, _) | (_, None) => (
-            format!("End {name}"),
-            "Reading what ending it touches. Nothing changes yet.".to_owned(),
+            words.title.clone(),
+            "Reading what this touches. Nothing changes yet.".to_owned(),
         ),
-        (_, Some(Err(why))) => (format!("Can't end {name}"), why.clone()),
-        (Phase::Confirming, Some(Ok(plan))) => match (&plan.chain, leaves) {
-            (_, true) => (
-                format!("Remove {name} from this computer"),
-                "The network keeps running on its other validators. This computer's part goes, in this order.".to_owned(),
-            ),
-            (OnChain::Unreadable(_), false) => (
-                format!("End {name}"),
+        (_, Some(Err(why))) => (words.cannot.clone(), why.clone()),
+        (Phase::Confirming, Some(Ok(plan))) => match &plan.chain {
+            OnChain::Unreadable(_) => (
+                words.title.clone(),
                 "The node on this computer does not answer, so what the network holds is not known.".to_owned(),
             ),
-            (_, false) => (
-                format!("End {name}"),
-                "Everything below goes, in this order. Nothing changes until you press End network.".to_owned(),
-            ),
+            OnChain::Elsewhere | OnChain::Read(_) => (words.title.clone(), words.lead.clone()),
         },
         (Phase::Waiting, _) => (
-            format!("Ending {name}"),
+            words.under_way.clone(),
             "The next steps wait for the links: the node carries each request until the other network takes it.".to_owned(),
         ),
         (Phase::Running | Phase::Closed, _) => (
-            format!("Ending {name}"),
+            words.under_way.clone(),
             "Each step runs in this order.".to_owned(),
         ),
         (Phase::Ended, _) => match state.all_gone() {
-            true => (format!("Ended {name}"), "Everything below is gone.".to_owned()),
+            true => (words.ended.clone(), "Everything below is gone.".to_owned()),
             false => (
-                format!("Ending {name}"),
-                "A step was refused. End again once its reason is gone; only what is left comes back.".to_owned(),
+                words.under_way.clone(),
+                format!(
+                    "A step was refused. {} once its reason is gone; only what is left comes back.",
+                    words.again
+                ),
             ),
         },
     }
@@ -340,7 +385,7 @@ fn undone_check(on: bool, teardown: &Entity<Teardown>, ink: &Ink) -> AnyElement 
 
 fn verbs(
     state: &TeardownState,
-    leaves: bool,
+    words: &Words,
     teardown: &Entity<Teardown>,
     ink: &Ink,
 ) -> Vec<AnyElement> {
@@ -365,16 +410,12 @@ fn verbs(
         (_, true) => Press::Ready,
         (_, false) => Press::Off,
     };
-    let act = match leaves {
-        true => "Remove",
-        false => "End network",
-    };
     match state.phase {
         Phase::Reading | Phase::Confirming => vec![
             cancel("Cancel"),
             button(
                 "teardown-end",
-                act,
+                words.act,
                 Kind::Danger,
                 on(Teardown::end),
                 press,
@@ -387,7 +428,7 @@ fn verbs(
             let again = (!state.all_gone()).then(|| {
                 button(
                     "teardown-again",
-                    "End again",
+                    words.again,
                     Kind::Primary,
                     on(Teardown::again),
                     false,
@@ -401,21 +442,36 @@ fn verbs(
 
 #[cfg(test)]
 mod tests {
-    use super::sized;
+    use super::{Words, sized};
     use crate::shell::WindowKind;
-    use crate::shell::entities::{Phase, SettingsPage};
+    use crate::shell::entities::{Entities, Phase, SettingsPage};
     use crate::shell::layers::tests::{Seed, drawn, named, open_console, press};
-    use ducktape_teardown::{Chain, What};
+    use ducktape_host::backend::RecentEndpoint;
+    use ducktape_host::contract::testing::{TestComputer, computer_for_test};
+    use ducktape_teardown::{Ending, What, Workspace};
     use gpui_kit::{TestAppContext, VisualTestContext};
     use std::path::PathBuf;
 
-    #[gpui_kit::test]
-    fn the_sheet_shows_the_plan_and_once_confirmed_deletes_each_place_and_closes(
+    const NODE: &str = "http://127.0.0.1:8545";
+
+    fn networks_page(
+        node: Option<Workspace>,
+        keys: What,
         cx: &mut TestAppContext,
-    ) {
-        let keys = What::Keys(PathBuf::from("/remotes/home-net"));
-        let computer = ducktape_host::contract::testing::computer_for_test(vec![keys.clone()]);
-        let (app, _, _, mut console) = open_console(Seed::boot(), cx);
+    ) -> (Entities, &'static TestComputer, VisualTestContext) {
+        let computer = computer_for_test(node, vec![keys]);
+        let mut seed = Seed::boot();
+        seed.session.recent_endpoints = vec![RecentEndpoint {
+            url: NODE.to_owned(),
+            network: "home-net".to_owned(),
+            founded: 1,
+            genesis: None,
+            signed_in: false,
+        }];
+        seed.session.connected_rpc = NODE.to_owned();
+        seed.session.network = "home-net".to_owned();
+        seed.session.founded = 1;
+        let (app, _, _, mut console) = open_console(seed, cx);
         app.windows.update(&mut console, |windows, cx| {
             windows.open_settings(Some(SettingsPage::Networks), cx)
         });
@@ -429,29 +485,94 @@ mod tests {
                 .expect("Settings opens in a window of its own");
             windows.handles()[key]
         });
-        let mut native = VisualTestContext::from_window(handle, &console);
-        let chain = Chain {
-            name: "home-net".to_owned(),
-            founded: 1,
-        };
-        app.net
-            .teardown
-            .update(&mut native, |teardown, cx| teardown.open(chain, cx));
+        let native = VisualTestContext::from_window(handle, &console);
+        (app, computer, native)
+    }
+
+    #[gpui_kit::test]
+    fn a_network_no_node_here_runs_offers_removing_its_key_and_removes_only_this_computers_key(
+        cx: &mut TestAppContext,
+    ) {
+        let keys = What::Keys(PathBuf::from("/remotes/home-net"));
+        let (app, computer, mut native) = networks_page(None, keys.clone(), cx);
+        let page = drawn(&mut native);
+        let remove_key = "Remove the key for home-net from this computer";
+        assert!(named(&page, remove_key), "{page:?}");
+        assert!(!named(&page, "End home-net"), "{page:?}");
+        press(remove_key, &mut native);
         let confirming = drawn(&mut native);
-        assert!(named(&confirming, "End home-net"), "{confirming:?}");
+        assert!(named(&confirming, remove_key), "{confirming:?}");
+        assert!(
+            named(
+                &confirming,
+                "Only this computer's key folder and device key for home-net go, in this order. Nothing on the network changes, and it keeps running on its own nodes."
+            ),
+            "{confirming:?}"
+        );
         assert!(
             named(&confirming, "Delete the network's keys"),
             "{confirming:?}"
         );
+        assert!(!named(&confirming, "Stop the node"), "{confirming:?}");
         assert!(
             computer.removed().is_empty(),
             "something was deleted before the confirm"
         );
-        press("End network", &mut native);
+        press("Remove key", &mut native);
         assert_eq!(computer.removed(), vec![keys]);
         let closed = (app.net.teardown)
             .read_with(&native, |teardown, _| teardown.get().phase == Phase::Closed);
         assert!(closed, "a teardown that ended every place closes its sheet");
+    }
+
+    #[gpui_kit::test]
+    fn a_network_whose_node_runs_here_offers_end_and_its_sheet_stops_that_node(
+        cx: &mut TestAppContext,
+    ) {
+        let keys = What::Keys(PathBuf::from("/remotes/home-net"));
+        let node = Workspace {
+            path: PathBuf::from("/nodes/1a2b3c4d"),
+            bytes: 1,
+        };
+        let (_app, computer, mut native) = networks_page(Some(node), keys, cx);
+        let page = drawn(&mut native);
+        assert!(named(&page, "End home-net"), "{page:?}");
+        assert!(
+            !named(&page, "Remove the key for home-net from this computer"),
+            "{page:?}"
+        );
+        press("End home-net", &mut native);
+        let confirming = drawn(&mut native);
+        assert!(named(&confirming, "End home-net"), "{confirming:?}");
+        assert!(named(&confirming, "Stop the node"), "{confirming:?}");
+        assert!(named(&confirming, "End network"), "{confirming:?}");
+        assert!(
+            computer.removed().is_empty(),
+            "something was deleted before the confirm"
+        );
+    }
+
+    #[test]
+    fn each_ending_names_its_title_and_the_button_that_does_it() {
+        let shown = |ending| {
+            let words = Words::of(ending, "home-net");
+            (words.title, words.act)
+        };
+        assert_eq!(
+            shown(Ending::Node),
+            ("End home-net".to_owned(), "End network")
+        );
+        assert_eq!(
+            shown(Ending::Validator),
+            ("Remove home-net from this computer".to_owned(), "Remove")
+        );
+        assert_eq!(
+            shown(Ending::Keys),
+            (
+                "Remove the key for home-net from this computer".to_owned(),
+                "Remove key"
+            )
+        );
     }
 
     #[test]

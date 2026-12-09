@@ -1,10 +1,12 @@
 //! Ending a network here as one screen walks it: the plan read first, the person's confirm, then
 //! each step in order, the links waiting on the chain's new heights until their request lands.
 
-use ducktape_teardown::{self as teardown, Consent, Ended, Link, Model, OnChain, Plan, What};
+use ducktape_teardown::{
+    self as teardown, Consent, Ended, Ending, Link, Model, OnChain, Plan, What,
+};
 use gpui_kit::{Context, Entity, Subscription, Task};
 
-use super::{Account, Chain, spawn_on_runtime};
+use super::{Account, Chain, Session, spawn_on_runtime};
 use crate::backend::founding::Seat;
 
 /// One step the screen shows, and how it ended once it ran.
@@ -47,6 +49,14 @@ pub enum Phase {
     Ended,
 }
 
+/// What ending the network in hand here does, as this computer told it before any plan; no
+/// answer while it is read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Here {
+    pub chain: teardown::Chain,
+    pub answered: Option<Result<Ending, String>>,
+}
+
 /// What the teardown screen draws.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TeardownState {
@@ -54,6 +64,7 @@ pub struct TeardownState {
     pub plan: Option<Result<Plan, String>>,
     pub rows: Vec<Row>,
     pub undone_confirmed: bool,
+    pub here: Option<Here>,
 }
 
 /// How the steps after the links ended, each `None` where it did not run.
@@ -147,9 +158,40 @@ impl TeardownState {
         unread && !self.undone_confirmed
     }
 
+    pub fn ending(&self) -> Ending {
+        match &self.plan {
+            Some(Ok(plan)) => plan.ending(),
+            _ => self.here.as_ref().map_or(Ending::Node, Here::ending),
+        }
+    }
+
+    pub fn offered_for(&self, chain: &teardown::Chain) -> Option<Ending> {
+        let here = self.here.as_ref().filter(|here| here.chain == *chain)?;
+        let answered = here.answered.is_some();
+        answered.then(|| here.ending())
+    }
+
+    fn restarted(&mut self, phase: Phase) {
+        let here = self.here.take();
+        *self = TeardownState {
+            phase,
+            here,
+            ..TeardownState::default()
+        };
+    }
+
     fn link_row(&mut self, link: u64) -> Option<&mut Row> {
         let is_link = |row: &&mut Row| matches!(&row.step, Step::Link(at, _) if at.id == link);
         self.rows.iter_mut().find(is_link)
+    }
+}
+
+impl Here {
+    fn ending(&self) -> Ending {
+        match &self.answered {
+            Some(Ok(ending)) => *ending,
+            Some(Err(_)) | None => Ending::Node,
+        }
     }
 }
 
@@ -188,23 +230,72 @@ pub struct Teardown {
     asked: Option<teardown::Chain>,
     account: Entity<Account>,
     call: Option<Task<()>>,
+    offering: Option<Task<()>>,
     _chain: Subscription,
+    _session: Subscription,
 }
 
 impl Teardown {
-    pub fn new(chain: Entity<Chain>, account: Entity<Account>, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        chain: Entity<Chain>,
+        account: Entity<Account>,
+        session: &Entity<Session>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let heights = cx.observe(&chain, |this, _, cx| this.height_moved(cx));
+        let in_hand = cx.observe(session, |this, session, cx| {
+            this.in_hand_moved(&session, cx)
+        });
         Self {
             state: TeardownState::default(),
             asked: None,
             account,
             call: None,
+            offering: None,
             _chain: heights,
+            _session: in_hand,
         }
     }
 
     pub fn get(&self) -> &TeardownState {
         &self.state
+    }
+
+    fn in_hand_moved(&mut self, session: &Entity<Session>, cx: &mut Context<Self>) {
+        let Some(computer) = crate::contract::os().computer() else {
+            return;
+        };
+        let state = session.read(cx).get();
+        let in_hand = (!state.network.is_empty()).then(|| teardown::Chain {
+            name: state.network.clone(),
+            founded: state.founded,
+        });
+        let told_for = self.state.here.as_ref().map(|here| &here.chain);
+        if told_for == in_hand.as_ref() {
+            return;
+        }
+        self.offering = None;
+        let Some(chain) = in_hand else {
+            self.edit(|state| state.here = None, cx);
+            return;
+        };
+        let asked = Here {
+            chain: chain.clone(),
+            answered: None,
+        };
+        self.edit(|state| state.here = Some(asked), cx);
+        let job = async move { teardown::ending_as_this_computer_tells(computer, &chain).await };
+        self.offering = Some(spawn_on_runtime(cx, job, |this, answered, cx| {
+            this.offering = None;
+            this.edit(
+                |state| {
+                    if let Some(here) = state.here.as_mut() {
+                        here.answered = Some(answered);
+                    }
+                },
+                cx,
+            );
+        }));
     }
 
     fn edit(&mut self, edit: impl FnOnce(&mut TeardownState), cx: &mut Context<Self>) -> bool {
@@ -216,15 +307,7 @@ impl Teardown {
             return;
         };
         self.asked = Some(chain.clone());
-        self.edit(
-            |state| {
-                *state = TeardownState {
-                    phase: Phase::Reading,
-                    ..TeardownState::default()
-                }
-            },
-            cx,
-        );
+        self.edit(|state| state.restarted(Phase::Reading), cx);
         let (client, network, me) = self.reached(cx);
         let job = async move {
             let seat = me.and_then(|_| Seat::new(client, network).ok());
@@ -250,7 +333,7 @@ impl Teardown {
 
     pub fn close(&mut self, cx: &mut Context<Self>) {
         self.call = None;
-        self.edit(|state| *state = TeardownState::default(), cx);
+        self.edit(|state| state.restarted(Phase::Closed), cx);
     }
 
     pub fn end(&mut self, cx: &mut Context<Self>) {
@@ -462,10 +545,10 @@ mod tests {
     use std::path::PathBuf;
 
     use ducktape_teardown::{
-        Ended, Link, Model, OnChain, Plan, Reached, Standing, What, Workspace,
+        Ended, Ending, Link, Model, OnChain, Plan, Reached, Standing, What, Workspace,
     };
 
-    use super::{After, Phase, Step, TeardownState, rows_of};
+    use super::{After, Here, Phase, Step, TeardownState, rows_of};
 
     fn ending(validators: usize) -> Plan {
         let standing = Standing {
@@ -569,6 +652,42 @@ mod tests {
         let after_the_link = state.rows.iter().skip(1);
         assert!(after_the_link.into_iter().all(|row| row.ended.is_none()));
         assert!(!state.all_gone());
+    }
+
+    #[test]
+    fn the_sheet_names_the_plans_ending_and_before_it_what_this_computer_told() {
+        let chain = ducktape_teardown::Chain {
+            name: "ending".to_owned(),
+            founded: 1,
+        };
+        let mut state = TeardownState {
+            here: Some(Here {
+                chain: chain.clone(),
+                answered: None,
+            }),
+            ..TeardownState::default()
+        };
+        assert_eq!(
+            state.offered_for(&chain),
+            None,
+            "offered before it was read"
+        );
+        state.here = Some(Here {
+            chain: chain.clone(),
+            answered: Some(Ok(Ending::Keys)),
+        });
+        assert_eq!(state.offered_for(&chain), Some(Ending::Keys));
+        let other = ducktape_teardown::Chain {
+            name: "ending".to_owned(),
+            founded: 2,
+        };
+        assert_eq!(state.offered_for(&other), None, "offered on another chain");
+        assert_eq!(state.ending(), Ending::Keys);
+        state.planned(Ok(ending(3)));
+        assert_eq!(state.ending(), Ending::Validator, "the plan tells it apart");
+        state.restarted(Phase::Closed);
+        assert!(state.plan.is_none());
+        assert_eq!(state.offered_for(&chain), Some(Ending::Keys));
     }
 
     #[test]

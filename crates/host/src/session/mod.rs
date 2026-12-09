@@ -132,8 +132,8 @@ impl Net {
             cx.new(|cx| Founding::new(screen, session, account, cx))
         };
         let teardown = {
-            let (chain, account) = (chain.clone(), account.clone());
-            cx.new(|cx| Teardown::new(chain, account, cx))
+            let (chain, account, session) = (chain.clone(), account.clone(), session.clone());
+            cx.new(|cx| Teardown::new(chain, account, &session, cx))
         };
         let wake = common.wakes.update(cx, |wakes, _| wakes.wake());
         let rail = cx.new(|cx| Rail::new(network.clone(), roster, wake, &session, cx));

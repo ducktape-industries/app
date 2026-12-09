@@ -157,11 +157,18 @@ impl Desk {
 }
 
 impl Computer for Desk {
-    fn workspace(&self, chain: &Chain) -> rt::Fut<'static, Result<Option<Workspace>, String>> {
+    fn workspace(&self, chain: &Chain) -> rt::Fut<'static, Result<Option<PathBuf>, String>> {
         let named = (self.workspaces.iter())
             .find(|(held, _)| held == chain)
-            .map(|(_, workspace)| workspace.clone());
+            .map(|(_, workspace)| workspace.path.clone());
         Box::pin(async move { Ok(named) })
+    }
+
+    fn size(&self, path: PathBuf) -> rt::Fut<'static, u64> {
+        let sized = (self.workspaces.iter())
+            .find(|(_, workspace)| workspace.path == path)
+            .map_or(0, |(_, workspace)| workspace.bytes);
+        Box::pin(async move { sized })
     }
 
     fn places(&self, _: &Chain) -> rt::Fut<'static, Result<Vec<Place>, String>> {
