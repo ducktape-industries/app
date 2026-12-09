@@ -1,5 +1,5 @@
 use super::{
-    Attached, FOUNDED_ALREADY, Founder, Founding, Heard as Drawn, Link, Progress, Screen,
+    Attached, FOUNDED_ALREADY, Founder, Founding, Heard as Drawn, Link, Progress, Record, Screen,
     SessionState, Stage, install_steps, reach, step_of, unreached,
 };
 use abi::founding::{Choice, Input, InputKind};
@@ -330,4 +330,93 @@ fn a_node_and_code_a_link_carries_open_the_founding_screen(cx: &mut TestAppConte
     });
     let shown = screen.read_with(cx, |screen, _| *screen.get());
     assert!(matches!(shown, Screen::Founding), "{shown:?}");
+}
+
+fn record(endpoint: &str) -> Record {
+    Record {
+        endpoint: endpoint.to_owned(),
+        code: node_seal::SetupCode::mint().to_string(),
+        consent: None,
+    }
+}
+
+fn standing(founding: &Founding) -> (bool, Option<Record>, bool) {
+    let keeping = founding.keeping.is_some();
+    let watching = founding.watching.is_some();
+    (keeping, founding.record.clone(), watching)
+}
+
+#[gpui_kit::test]
+fn an_attached_founding_is_kept_on_this_device_before_its_node_is_watched(cx: &mut TestAppContext) {
+    let session = cx.update(super::super::tests::session);
+    let (_, account, screen) = session.read_with(cx, |session, _| session.parts());
+    let founding = cx.new(|cx| Founding::new(screen.clone(), session.clone(), account.clone(), cx));
+    let code = node_seal::SetupCode::mint().to_string();
+    founding.update(cx, |founding, cx| {
+        founding.attach("http://127.0.0.1:8545".to_owned(), code.clone(), cx)
+    });
+    let before = founding.read_with(cx, |founding, _| standing(founding));
+    assert_eq!(before, (true, None, false));
+    let stage = founding.read_with(cx, |founding, _| founding.get().stage.clone());
+    let Stage::Attached(attached) = stage else {
+        panic!("not attached: {stage:?}");
+    };
+    let kept = Record {
+        endpoint: attached.endpoint,
+        code,
+        consent: None,
+    };
+    founding.update(cx, |founding, cx| {
+        founding.saved(kept.clone(), false, Ok(()), cx)
+    });
+    let after = founding.read_with(cx, |founding, _| standing(founding));
+    assert_eq!(after, (false, Some(kept), true));
+}
+
+#[gpui_kit::test]
+fn a_founding_this_device_cannot_keep_says_why_and_is_not_watched(cx: &mut TestAppContext) {
+    let at = Attaching::new(cx);
+    let refused = "The keychain refused the founding.".to_owned();
+    let kept = record(&at.node);
+    at.founding.update(cx, |founding, cx| {
+        founding.saved(kept, false, Err(refused.clone()), cx)
+    });
+    let after = at.founding.read_with(cx, |founding, _| standing(founding));
+    assert_eq!(after, (false, None, false));
+    let error = at
+        .founding
+        .read_with(cx, |founding, _| founding.get().error.clone());
+    assert_eq!(error, refused);
+}
+
+#[gpui_kit::test]
+fn found_keeps_the_consent_before_the_founders_key_is_made(cx: &mut TestAppContext) {
+    let at = Attaching::new(cx);
+    let kept = record(&at.node);
+    at.founding
+        .update(cx, |founding, _| founding.record = Some(kept.clone()));
+    let key = Waiting::Key {
+        network: at.network.clone(),
+        founded: 7,
+    };
+    at.hear(4, key, cx);
+    at.founding.update(cx, |founding, cx| founding.found(cx));
+    let after = at.founding.read_with(cx, |founding, _| standing(founding));
+    assert_eq!(after, (true, Some(kept), false));
+    let making = at
+        .founding
+        .read_with(cx, |founding, _| founding.call.is_some());
+    assert!(!making, "the key is made before the consent is kept");
+    assert_eq!(at.attached(cx).network, None);
+}
+
+#[gpui_kit::test]
+fn a_founding_read_back_on_open_goes_on_without_writing_it_again(cx: &mut TestAppContext) {
+    let at = Attaching::new(cx);
+    let kept = record(&at.node);
+    at.founding.update(cx, |founding, cx| {
+        founding.opened(Ok(Some(kept.clone())), cx)
+    });
+    let after = at.founding.read_with(cx, |founding, _| standing(founding));
+    assert_eq!(after, (false, Some(kept), true));
 }

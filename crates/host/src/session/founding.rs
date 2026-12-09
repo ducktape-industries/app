@@ -233,6 +233,7 @@ pub struct Founding {
     record: Option<Record>,
     code: Option<SetupCode>,
     founder: Option<Founder>,
+    keeping: Option<Task<()>>,
     watching: Option<Task<()>>,
     call: Option<Task<()>>,
     fetching: Option<Task<()>>,
@@ -263,6 +264,7 @@ impl Founding {
             record: None,
             code: None,
             founder: None,
+            keeping: None,
             watching: None,
             call: None,
             fetching: None,
@@ -336,7 +338,10 @@ impl Founding {
         self.call = None;
         self.show(Screen::Founding, cx);
         match kept {
-            Ok(Some(record)) => self.resume(record, cx),
+            Ok(Some(record)) => {
+                self.record = Some(record.clone());
+                self.resume(record, cx);
+            }
             Ok(None) => self.stage(first_stage(), cx),
             Err(error) => {
                 self.stage(first_stage(), cx);
@@ -353,6 +358,7 @@ impl Founding {
             Stage::Attached(attached) if attached.network.is_none() => Some(Stage::Where),
             Stage::Attached(_) | Stage::Opening(_) => return,
         };
+        self.keeping = None;
         self.watching = None;
         self.call = None;
         self.fetching = None;
@@ -522,22 +528,58 @@ impl Founding {
             refused: None,
         };
         self.stage(Stage::Attached(attached), cx);
-        self.keep(Some(record.clone()), cx);
-        match record.consent {
-            Some((network, founded)) => self.make_key(network, founded, false, cx),
-            None => self.watch(first_watch(), cx),
+        let kept_already = self.record.as_ref() == Some(&record);
+        match kept_already {
+            true => self.go_on(record, false, cx),
+            false => self.keep(record, false, cx),
         }
     }
 
-    fn keep(&mut self, record: Option<Record>, cx: &mut Context<Self>) {
-        let nothing_kept_or_to_keep = record.is_none() & self.record.is_none();
-        if nothing_kept_or_to_keep {
+    fn keep(&mut self, record: Record, tell: bool, cx: &mut Context<Self>) {
+        let keeping = keep(Some(record.clone()));
+        self.keeping = Some(spawn_on_runtime(cx, keeping, move |this, kept, cx| {
+            this.saved(record, tell, kept, cx)
+        }));
+    }
+
+    fn saved(
+        &mut self,
+        record: Record,
+        tell: bool,
+        kept: Result<(), String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.keeping = None;
+        match kept {
+            Ok(()) => self.go_on(record, tell, cx),
+            Err(error) => self.fail(error, cx),
+        }
+    }
+
+    fn go_on(&mut self, record: Record, tell: bool, cx: &mut Context<Self>) {
+        self.record = Some(record.clone());
+        let Some((network, founded)) = record.consent else {
+            return self.watch(first_watch(), cx);
+        };
+        let named = network.clone();
+        self.edit(
+            |state| {
+                if let Stage::Attached(attached) = &mut state.stage {
+                    attached.network = Some(named);
+                }
+            },
+            cx,
+        );
+        self.make_key(network, founded, tell, cx);
+    }
+
+    fn forget(&mut self, cx: &mut Context<Self>) {
+        if self.record.take().is_none() {
             return;
         }
-        self.record = record.clone();
         cx.spawn(async move |this, cx| {
-            let kept = on_runtime(keep(record)).await;
-            if let Err(error) = kept {
+            let forgotten = on_runtime(keep(None)).await;
+            if let Err(error) = forgotten {
                 let _ = this.update(cx, |this, cx| this.fail(error, cx));
             }
         })
@@ -780,19 +822,11 @@ impl Founding {
             return;
         };
         let (network, founded) = (network.clone(), *founded);
-        if let Some(record) = self.record.clone() {
-            let consent = Some((network.clone(), founded));
-            self.keep(Some(Record { consent, ..record }), cx);
-        }
-        self.edit(
-            |state| {
-                if let Stage::Attached(attached) = &mut state.stage {
-                    attached.network = Some(network.clone());
-                }
-            },
-            cx,
-        );
-        self.make_key(network, founded, true, cx);
+        let Some(record) = self.record.clone() else {
+            return;
+        };
+        let consent = Some((network, founded));
+        self.keep(Record { consent, ..record }, true, cx);
     }
 
     fn make_key(&mut self, network: String, founded: u64, tell: bool, cx: &mut Context<Self>) {
@@ -830,7 +864,7 @@ impl Founding {
         match &self.founder {
             Some(_) => self.done(cx),
             None => {
-                self.keep(None, cx);
+                self.forget(cx);
                 self.fail(FOUNDED_ALREADY, cx);
             }
         }
@@ -855,7 +889,7 @@ impl Founding {
             steps,
             stopped: None,
         };
-        self.keep(None, cx);
+        self.forget(cx);
         self.code = None;
         self.connect(&opening.endpoint, cx);
         self.stage(Stage::Opening(opening), cx);
