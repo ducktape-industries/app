@@ -166,7 +166,11 @@ pub(super) async fn taken_off(workspace: PathBuf) -> Result<(), String> {
 
 async fn taken_off_at(home: &Path, workspace: &Path) -> Result<(), String> {
     retired_halo(home, workspace).await?;
-    uninstalled(&installed_at(home), workspace, home).await
+    let binary = installed_at(home);
+    if !binary.exists() {
+        return Ok(());
+    }
+    uninstalled(&binary, workspace, home).await
 }
 
 pub(super) async fn left(workspace: PathBuf) -> Result<(), String> {
@@ -494,6 +498,17 @@ mod tests {
         std::fs::create_dir_all(local_workspace(root)).unwrap();
         let listed = [vec![local_workspace(root)], sorted].concat();
         assert_eq!(workspaces_in(root), Ok(listed));
+    }
+
+    #[test]
+    fn a_node_no_release_was_placed_for_is_off_the_service_manager_already() {
+        let home = tempfile::tempdir().unwrap();
+        let workspace = home.path().join(".ducktape").join(WORKSPACES).join("a");
+        let handle = rt::task::handle();
+        assert_eq!(
+            handle.block_on(taken_off_at(home.path(), &workspace)),
+            Ok(())
+        );
     }
 
     #[test]

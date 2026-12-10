@@ -341,3 +341,39 @@ fn a_parked_networks_console_keeps_its_place_as_it_moves(cx: &mut TestAppContext
         "B's console, parked behind A's, was not kept under B"
     );
 }
+
+#[gpui_kit::test]
+fn connect_from_a_console_bound_to_another_network_opens_the_network_at_that_node(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    let app = cx.update(|cx| {
+        gpui_kit::init(cx);
+        let app = entities(cx);
+        Windows::forget_closed(&app.windows, cx);
+        app
+    });
+    let at = Bounds::new(point(px(0.), px(0.)), size(px(1280.), px(800.)));
+    let console = app.windows.update(cx, |windows, cx| {
+        windows.open(WindowKind::Console, Some(at), None, cx)
+    });
+    cx.run_until_parked();
+    let on_a = source(|_| Ok(node("nets-a", 1))).0;
+    app.session.update(cx, |session, cx| {
+        session.connect_through(A.into(), on_a, cx)
+    });
+    cx.run_until_parked();
+    let bound = net_of(&app, console, cx).session;
+    bound.update(cx, |session, cx| session.set_endpoint(B.into(), cx));
+    let on_b = source(|_| Ok(node("nets-b", 1))).0;
+    app.windows.update(cx, |windows, cx| {
+        windows.connect_typed_through(&bound, on_b, cx)
+    });
+    cx.run_until_parked();
+    let reached = net_of(&app, console, cx);
+    assert_eq!(
+        chain_of(&reached, cx),
+        crate::runtime::chain_of(&node("nets-b", 1)),
+        "Connect from a console on A did not open B"
+    );
+}

@@ -3039,6 +3039,37 @@ impl Windows {
         self.switch_by(node, |session, node, cx| session.connect(node, cx), cx);
     }
 
+    pub(crate) fn connect_typed(&mut self, typed: &Entity<Session>, cx: &mut Context<Self>) {
+        let connect =
+            |session: &mut Session, node, cx: &mut Context<Session>| session.connect(node, cx);
+        self.connect_typed_by(typed, connect, cx);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn connect_typed_through(
+        &mut self,
+        typed: &Entity<Session>,
+        source: ducktape_host::session::StatusSource,
+        cx: &mut Context<Self>,
+    ) {
+        let connect = move |session: &mut Session, node, cx: &mut Context<Session>| {
+            session.connect_through(node, source, cx)
+        };
+        self.connect_typed_by(typed, connect, cx);
+    }
+
+    fn connect_typed_by(
+        &mut self,
+        typed: &Entity<Session>,
+        connect: impl FnOnce(&mut Session, String, &mut Context<Session>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let origin = typed.update(cx, |session, cx| session.typed_origin(cx));
+        if let Some(node) = origin {
+            self.switch_by(node, connect, cx);
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn switch_through(
         &mut self,
@@ -3068,7 +3099,8 @@ impl Windows {
         }
         let here = {
             let state = self.home.session.read(cx).get();
-            node == state.connected_rpc && !state.connecting
+            let answering = matches!(state.link, ducktape_host::session::Link::Connected);
+            node == state.connected_rpc && !state.connecting && answering
         };
         if here {
             return;

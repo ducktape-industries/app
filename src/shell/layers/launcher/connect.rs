@@ -1,7 +1,7 @@
 //! The Connect screen, first in the launcher: a node address, the nodes
 //! reached before, and why the last try did not land.
 
-use super::super::super::entities::{Founding, Progress, Session};
+use super::super::super::entities::{Founding, Progress};
 use super::super::super::ink::{self, *};
 use super::super::super::theme;
 use super::super::fields::TextField;
@@ -69,7 +69,7 @@ impl LauncherLayer {
         let networks = ducktape_host::session::networks_of(session);
         let rows = networks.iter().map(|network| {
             let entry = network.node_in_use();
-            let pick_session = self.session.entity().clone();
+            let pick_windows = self.windows.clone();
             let pick_target = entry.url.clone();
             let forget_session = self.session.entity().clone();
             let forget_target = entry.url.clone();
@@ -87,7 +87,7 @@ impl LauncherLayer {
                 .hover(|style| style.opacity(0.7))
                 .on_click(move |_, _, cx| {
                     let target = pick_target.clone();
-                    pick_session.update(cx, |session, cx| session.connect(target, cx))
+                    pick_windows.update(cx, |windows, cx| windows.switch(target, cx))
                 })
                 .child(
                     div()
@@ -172,7 +172,10 @@ impl LauncherLayer {
                 false => "Connect",
             },
             Kind::Primary,
-            self.on_session(Session::submit),
+            {
+                let session = self.session.entity().clone();
+                self.on_windows(move |windows, cx| windows.connect_typed(&session, cx))
+            },
             Press::busy(session.connecting),
             &ink,
         );

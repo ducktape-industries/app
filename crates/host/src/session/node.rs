@@ -499,18 +499,23 @@ impl Session {
     /// Connect, with the address typed: reached when it is an address.
     pub fn submit(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
-        match noded_client::endpoint::endpoint_origin(&self.state.endpoint) {
-            Some(origin) => self.connect(origin, cx),
-            None => {
-                self.edit(
-                    |state| {
-                        state.error.clear();
-                        state.endpoint_error = noded_client::endpoint::ENDPOINT_REFUSAL.into();
-                    },
-                    cx,
-                );
-            }
+        if let Some(origin) = self.typed_origin(cx) {
+            self.connect(origin, cx);
         }
+    }
+
+    pub fn typed_origin(&mut self, cx: &mut Context<Self>) -> Option<String> {
+        let origin = noded_client::endpoint::endpoint_origin(&self.state.endpoint);
+        if origin.is_none() {
+            self.edit(
+                |state| {
+                    state.error.clear();
+                    state.endpoint_error = noded_client::endpoint::ENDPOINT_REFUSAL.into();
+                },
+                cx,
+            );
+        }
+        origin
     }
 
     /// Reaches the node at `origin`: its first status answers, and the

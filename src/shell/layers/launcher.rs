@@ -17,10 +17,11 @@
 //! its figure is written from its observers and, a frame after a screen
 //! change, from a next-frame callback; never from a draw. What a
 //! screen asks of the app is one call on `Session` or `Account`
-//! (`on_session`, `on_account`), a typed secret going in the call.
+//! (`on_session`, `on_account`), a typed secret going in the call; opening
+//! a network is one call on `Windows` (`on_windows`), its one owner.
 
 use super::super::entities::{
-    Account, Entities, Founding, Observed, Prefs, Progress, Screen, Session, Slice,
+    Account, Entities, Founding, Observed, Prefs, Progress, Screen, Session, Slice, Windows,
 };
 use super::super::figure::Figure;
 use super::super::ink::{self, *};
@@ -37,6 +38,7 @@ mod founding;
 mod key;
 mod layout;
 mod recovery;
+mod walk;
 
 pub(in crate::shell) const LAUNCHER_SIZE: (f32, f32) = (960., 640.);
 
@@ -48,43 +50,57 @@ const _: () = assert!(LAUNCHER_SIZE.0 >= FIGURE_W + COLUMN_MIN);
 
 type Back = (&'static str, &'static str, Box<dyn Fn(&mut App)>);
 
-const FOUNDING: [&str; 2] = ["Node", "Network"];
-
-fn phase(stage: &Stage) -> Option<usize> {
-    match stage {
-        Stage::Where | Stage::Installing(_) | Stage::Address => Some(0),
-        Stage::Attached(_) | Stage::Opening(_) => Some(1),
-        Stage::Closed => None,
-    }
-}
-
-fn step_tag(at: usize) -> String {
-    format!("{} · {} of {}", FOUNDING[at], at + 1, FOUNDING.len())
-}
-
-fn rail(at: usize, now: Option<String>, ink: &Ink) -> Stateful<Div> {
-    let now = &now;
-    let steps = FOUNDING.iter().enumerate().map(|(nth, name)| {
-        let (mark, color, weight) = match nth.cmp(&at) {
+fn rail(walked: &walk::Walk, now: Option<String>, ink: &Ink) -> Stateful<Div> {
+    let phases = walk::PHASES.iter().enumerate().map(|(nth, phase)| {
+        let here = nth == walked.at;
+        let (mark, color, weight) = match nth.cmp(&walked.at) {
             std::cmp::Ordering::Less => ("✓", ink.ink, 400),
             std::cmp::Ordering::Equal => ("●", ink.ink, 600),
             std::cmp::Ordering::Greater => ("○", ink.muted, 400),
         };
-        let here = now.clone().filter(|_| nth == at);
+        let name = match walked.network.filter(|_| here) {
+            Some(network) => format!("{phase} · {network}"),
+            None => (*phase).to_owned(),
+        };
+        let steps: &[Step] = match here {
+            true => walked.steps,
+            false => &[],
+        };
+        let rows = steps.iter().enumerate().map(|(row, step)| {
+            let color = match step.progress {
+                Progress::Waiting => ink.muted,
+                Progress::Failed => ink.danger,
+                Progress::Done | Progress::Running => ink.ink,
+            };
+            div()
+                .id(SharedString::from(format!("flow/{nth}/{row}")))
+                .flex()
+                .items_baseline()
+                .gap(px(10.))
+                .pl(px(25.))
+                .child(
+                    sans(500, 12.)
+                        .text_color(color)
+                        .child(walk::mark(step.progress)),
+                )
+                .child(sans(400, 13.).text_color(color).child(step.title.clone()))
+        });
+        let now = now.clone().filter(|_| here && steps.is_empty());
         div()
             .id(SharedString::from(format!("flow/{nth}")))
             .flex()
             .flex_col()
-            .gap(px(2.))
+            .gap(px(4.))
             .child(
                 div()
                     .flex()
                     .items_baseline()
                     .gap(px(12.))
                     .child(sans(500, 13.).text_color(color).child(mark))
-                    .child(sans(weight, 15.).text_color(color).child(*name)),
+                    .child(sans(weight, 15.).text_color(color).child(name)),
             )
-            .children(here.map(|now| sans(400, 13.).pl(px(25.)).text_color(ink.muted).child(now)))
+            .children(now.map(|now| sans(400, 13.).pl(px(25.)).text_color(ink.muted).child(now)))
+            .children(rows)
     });
     div()
         .id("flow")
@@ -92,7 +108,7 @@ fn rail(at: usize, now: Option<String>, ink: &Ink) -> Stateful<Div> {
         .flex_col()
         .gap(px(10.))
         .child(tag("flow-path", "Founding a network", ink))
-        .children(steps)
+        .children(phases)
 }
 
 fn row(title: impl Into<String>, caption: impl Into<String>, progress: Progress) -> Step {
@@ -117,7 +133,7 @@ fn progress(label: &str, steps: &[Step], ink: &Ink) -> AnyElement {
         .flex()
         .flex_col()
         .gap(px(10.))
-        .child(sans(500, 13.).child(format!("{label} · {done} of {}", steps.len())))
+        .child(sans(500, 13.).child(format!("{label} · {done} of {} done", steps.len())))
         .child(
             div()
                 .h(px(4.))
@@ -137,11 +153,11 @@ fn running(steps: &[Step]) -> Option<String> {
 
 fn step_rows<'a>(steps: &'a [Step], ink: &'a Ink) -> impl Iterator<Item = AnyElement> + 'a {
     steps.iter().enumerate().map(move |(nth, step)| {
-        let (mark, color) = match step.progress {
-            Progress::Done => ("✓", ink.ink),
-            Progress::Running => ("…", ink.ink),
-            Progress::Waiting => ("○", ink.muted),
-            Progress::Failed => ("×", ink.danger),
+        let mark = walk::mark(step.progress);
+        let color = match step.progress {
+            Progress::Waiting => ink.muted,
+            Progress::Failed => ink.danger,
+            Progress::Done | Progress::Running => ink.ink,
         };
         div()
             .id(SharedString::from(format!("step/{nth}")))
@@ -260,6 +276,7 @@ pub(in crate::shell) struct LauncherLayer {
     session: Observed<Session>,
     account: Observed<Account>,
     founding: Observed<Founding>,
+    windows: Entity<Windows>,
     prefs: Observed<Slice<Prefs>>,
     pub(in crate::shell) spin: Entity<Spin>,
     pub(in crate::shell) fields: Fields,
@@ -429,6 +446,7 @@ impl LauncherLayer {
             session: Observed::new(&session, cx),
             account: Observed::new(&account, cx),
             founding: Observed::new(&founding, cx),
+            windows: entities.windows.clone(),
             prefs: Observed::new(&prefs, cx),
             key,
             spin,
@@ -449,6 +467,14 @@ impl LauncherLayer {
     ) -> impl Fn(&mut App) + 'static {
         let session = self.session.entity().clone();
         move |cx| session.update(cx, |session, cx| call(session, cx))
+    }
+
+    fn on_windows(
+        &self,
+        call: impl Fn(&mut Windows, &mut Context<Windows>) + 'static,
+    ) -> impl Fn(&mut App) + 'static {
+        let windows = self.windows.clone();
+        move |cx| windows.update(cx, |windows, cx| call(windows, cx))
     }
 
     fn on_account(
@@ -575,16 +601,6 @@ impl LauncherLayer {
     }
 
     fn frame(&self, screen: LauncherScreen, window: &mut Window, cx: &App) -> AnyElement {
-        self.framed(screen, None, window, cx)
-    }
-
-    fn framed(
-        &self,
-        screen: LauncherScreen,
-        steps: Option<AnyElement>,
-        window: &mut Window,
-        cx: &App,
-    ) -> AnyElement {
         let LauncherScreen {
             id,
             caption,
@@ -599,12 +615,13 @@ impl LauncherLayer {
             ducktape_host::theme::chosen(cx),
             self.prefs.read(cx).get().dark(),
         );
+        let founding = self.founding.read(cx).get();
         let walked = match *self.screen.read(cx).get() {
-            Screen::Founding => phase(&self.founding.read(cx).get().stage),
+            Screen::Founding => walk::walk(&founding.stage),
             _ => None,
         };
-        let label = walked.map_or(label, step_tag);
-        let walked = walked.map(|at| rail(at, now, &ink));
+        let label = walked.as_ref().map_or(label, walk::Walk::tag);
+        let walked = walked.map(|walked| rail(&walked, now, &ink));
         let titlebar = theme::traffic_lights(window).map(|lights| {
             div()
                 .id("launcher-titlebar")
@@ -633,22 +650,19 @@ impl LauncherLayer {
             .gap(px(12.))
             .border_r_1()
             .border_color(ink.line);
-        let picture = match steps {
-            Some(steps) => picture.child(steps),
-            None => picture
-                .child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .bg(ink.surface)
-                        .child(spin::drawing(&self.spin)),
-                )
-                .children(walked)
-                .child(tag("caption", caption, &ink)),
-        };
+        let picture = picture
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(ink.surface)
+                    .child(spin::drawing(&self.spin)),
+            )
+            .children(walked)
+            .child(tag("caption", caption, &ink));
         let column = div()
             .flex_shrink_0()
             .pt(px(28.))
@@ -747,23 +761,4 @@ fn closing(children: impl IntoIterator<Item = AnyElement>, ink: &Ink) -> Div {
         .border_t_1()
         .border_color(ink.line)
         .children(children)
-}
-
-#[cfg(test)]
-mod flow_tests {
-    use super::{Stage, phase, step_tag};
-
-    #[test]
-    fn each_founding_stage_names_its_step() {
-        assert_eq!(phase(&Stage::Closed), None);
-        assert_eq!(phase(&Stage::Where), Some(0));
-        assert_eq!(phase(&Stage::Installing(Vec::new())), Some(0));
-        assert_eq!(phase(&Stage::Address), Some(0));
-    }
-
-    #[test]
-    fn the_step_tag_names_the_step_and_where_it_falls_on_the_founding_path() {
-        assert_eq!(step_tag(0), "Node · 1 of 2");
-        assert_eq!(step_tag(1), "Network · 2 of 2");
-    }
 }

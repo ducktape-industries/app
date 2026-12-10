@@ -26,9 +26,9 @@ mod wakes;
 pub use account::{Account, AccountEvent, AccountState, AnsweringAgents, Secret, Visit};
 pub use chain::Chain;
 pub use founding::{
-    Adding, Attached, Choice, Founded, Founding, FoundingState, HARNESS, Heard, Input, InputKind,
-    Login, NodeAt, Offered, PROVIDERS, Progress, Provider, Stage, Step, Waiting, Way, model_name,
-    newest, provider_named, providers_matching,
+    Adding, Attached, Choice, Course, Founded, Founding, FoundingState, HARNESS, Heard, Input,
+    InputKind, Login, NodeAt, Offered, PROVIDERS, Progress, Provider, Stage, Step, Waiting, Way,
+    courses, model_name, newest, provider_named, providers_matching,
 };
 pub use networks::{
     KnownNetwork, NetworkAction, SWITCHER_TAIL, Surface, chain_of_node, known_networks,

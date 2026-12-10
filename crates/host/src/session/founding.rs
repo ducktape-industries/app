@@ -53,6 +53,52 @@ const DOWNLOAD_STEP: usize = 1;
 const RUN_STEP: usize = 2;
 const FOUNDED_ALREADY: &str = "This node is founded already. Connect to it instead.";
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Course {
+    Back,
+    TryAgain,
+    StartOver,
+    Remove,
+}
+
+pub fn courses(state: &FoundingState) -> Vec<Course> {
+    let remove = state.node.is_some() && !state.busy;
+    let courses = match &state.stage {
+        Stage::Closed => Vec::new(),
+        Stage::Where | Stage::Address => vec![Some(Course::Back)],
+        Stage::Installing(steps) => {
+            let installing = steps
+                .get(RUN_STEP)
+                .is_some_and(|step| step.progress == Progress::Running);
+            let failed = steps.iter().any(|step| step.progress == Progress::Failed);
+            match state.busy && installing {
+                true => Vec::new(),
+                false => vec![
+                    (failed && !state.busy).then_some(Course::TryAgain),
+                    Some(Course::Back),
+                    remove.then_some(Course::Remove),
+                ],
+            }
+        }
+        Stage::Attached(attached) => {
+            let waiting = attached.heard.as_ref().map(|heard| &heard.waiting);
+            let failed = matches!(waiting, Some(Waiting::Failed(_)));
+            vec![
+                failed.then_some(Course::StartOver),
+                attached.stopped.is_some().then_some(Course::TryAgain),
+                Some(Course::Back),
+                Some(Course::Remove),
+            ]
+        }
+        Stage::Opening(opening) => vec![
+            opening.stopped.is_some().then_some(Course::TryAgain),
+            Some(Course::Back),
+            Some(Course::Remove),
+        ],
+    };
+    courses.into_iter().flatten().collect()
+}
+
 /// What the founding and models screens draw.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FoundingState {
@@ -65,6 +111,7 @@ pub struct FoundingState {
     pub login: Option<Login>,
     pub models: Vec<Offered>,
     pub asking: bool,
+    pub node: Option<std::path::PathBuf>,
 }
 
 /// Where a founding from this app stands; the one place the founding screens are drawn from.
@@ -217,6 +264,8 @@ struct Record {
     endpoint: String,
     code: String,
     consent: Option<(String, u64)>,
+    #[serde(default)]
+    workspace: Option<std::path::PathBuf>,
 }
 
 /// The founder's consent and the key it made.
@@ -239,6 +288,7 @@ pub struct Founding {
     fetching: Option<Task<()>>,
     catching: Option<Task<()>>,
     listing: Option<Task<()>>,
+    finding: Option<Task<()>>,
     _account: Subscription,
     _session: Subscription,
 }
@@ -270,6 +320,7 @@ impl Founding {
             fetching: None,
             catching: None,
             listing: None,
+            finding: None,
             _account: observing,
             _session: hearing,
         }
@@ -350,22 +401,86 @@ impl Founding {
         }
     }
 
+    pub fn take(&mut self, course: Course, cx: &mut Context<Self>) {
+        match course {
+            Course::Back => self.back(cx),
+            Course::TryAgain => self.try_again(cx),
+            Course::StartOver => self.restart(cx),
+            Course::Remove => self.remove_node(cx),
+        }
+    }
+
     pub fn back(&mut self, cx: &mut Context<Self>) {
-        let leaves = match &self.state.stage {
-            Stage::Where | Stage::Closed => None,
-            Stage::Installing(_) if self.state.busy => return,
-            Stage::Installing(_) | Stage::Address => Some(Stage::Where),
-            Stage::Attached(attached) if attached.network.is_none() => Some(Stage::Where),
-            Stage::Attached(_) | Stage::Opening(_) => return,
-        };
+        if !courses(&self.state).contains(&Course::Back) {
+            return;
+        }
         self.keeping = None;
         self.watching = None;
         self.call = None;
         self.fetching = None;
-        let no_local_node = crate::contract::os().local_node().is_none();
-        match leaves {
-            Some(Stage::Where) if no_local_node => self.leave(cx),
-            Some(stage) => self.stage(stage, cx),
+        match &self.state.stage {
+            Stage::Installing(_) | Stage::Address => self.begin_again(cx),
+            Stage::Closed | Stage::Where | Stage::Attached(_) | Stage::Opening(_) => self.leave(cx),
+        }
+    }
+
+    fn try_again(&mut self, cx: &mut Context<Self>) {
+        match &self.state.stage {
+            Stage::Installing(_) => self.install(cx),
+            Stage::Attached(_) => self.watch_again(cx),
+            Stage::Opening(_) => self.open_again(cx),
+            Stage::Closed | Stage::Where | Stage::Address => {}
+        }
+    }
+
+    fn remove_node(&mut self, cx: &mut Context<Self>) {
+        if !courses(&self.state).contains(&Course::Remove) {
+            return;
+        }
+        self.keeping = None;
+        self.watching = None;
+        self.fetching = None;
+        self.code = None;
+        self.founder = None;
+        let workspace = self.state.node.clone();
+        let chain = self.record.as_ref().and_then(chain_of);
+        self.begin(cx);
+        let removing = async move {
+            if let Some(computer) = crate::contract::os().computer() {
+                removed_here(computer, workspace, chain).await?;
+            }
+            keep(None).await
+        };
+        self.call = Some(spawn_on_runtime(cx, removing, Self::removed));
+    }
+
+    fn removed(&mut self, removed: Result<(), String>, cx: &mut Context<Self>) {
+        self.call = None;
+        if let Err(error) = removed {
+            return self.fail(error, cx);
+        }
+        self.record = None;
+        self.begin_again(cx);
+    }
+
+    fn found_workspace(
+        &mut self,
+        found: Result<Option<std::path::PathBuf>, String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.finding = None;
+        match found {
+            Ok(node) => {
+                self.edit(|state| state.node = node, cx);
+            }
+            Err(error) => self.fail(error, cx),
+        }
+    }
+
+    fn begin_again(&mut self, cx: &mut Context<Self>) {
+        self.edit(|state| state.node = None, cx);
+        match crate::contract::os().local_node() {
+            Some(_) => self.stage(Stage::Where, cx),
             None => self.leave(cx),
         }
     }
@@ -413,6 +528,8 @@ impl Founding {
             Ok(workspace) => workspace,
             Err(error) => return self.fail(error, cx),
         };
+        let chosen = workspace.clone();
+        self.edit(|state| state.node = Some(chosen), cx);
         self.installed_to(DOWNLOAD_STEP, cx);
         let (told, mut heard) = futures::channel::mpsc::unbounded();
         let fetching: Fetched = Arc::new(move |percent| {
@@ -508,6 +625,7 @@ impl Founding {
             endpoint: origin,
             code,
             consent,
+            workspace: self.state.node.clone(),
         };
         self.resume(record, cx);
     }
@@ -519,6 +637,13 @@ impl Founding {
         };
         self.code = Some(code);
         self.founder = None;
+        let node = record.workspace.clone();
+        self.edit(|state| state.node = node.clone(), cx);
+        let unplaced = node.is_none() && on_this_computer(&record.endpoint);
+        if unplaced {
+            let finding = held_workspace(chain_of(&record));
+            self.finding = Some(spawn_on_runtime(cx, finding, Self::found_workspace));
+        }
         let attached = Attached {
             endpoint: record.endpoint.clone(),
             network: record.consent.as_ref().map(|(network, _)| network.clone()),
@@ -864,6 +989,7 @@ impl Founding {
         };
         let Some(founder) = &self.founder else {
             self.forget(cx);
+            self.edit(|state| state.node = None, cx);
             return self.fail(FOUNDED_ALREADY, cx);
         };
         let steps = attached
@@ -877,7 +1003,6 @@ impl Founding {
             steps,
             stopped: None,
         };
-        self.forget(cx);
         self.code = None;
         self.connect(&opening.endpoint, cx);
         self.stage(Stage::Opening(opening), cx);
@@ -929,6 +1054,8 @@ impl Founding {
         match answer {
             Some(Some(_)) => {
                 self.founder = None;
+                self.forget(cx);
+                self.edit(|state| state.node = None, cx);
                 self.stage(Stage::Closed, cx);
                 self.account.update(cx, |account, cx| account.show_desk(cx));
             }
@@ -1286,6 +1413,59 @@ impl Founding {
             Ok(()) => self.list_models(cx),
             Err(error) => self.fail(error, cx),
         }
+    }
+}
+
+fn chain_of(record: &Record) -> Option<ducktape_teardown::Chain> {
+    let (name, founded) = record.consent.clone()?;
+    Some(ducktape_teardown::Chain { name, founded })
+}
+
+fn on_this_computer(endpoint: &str) -> bool {
+    let host = noded_client::endpoint::host_of(endpoint);
+    ["127.", "localhost", "[::1]"]
+        .iter()
+        .any(|local| host.starts_with(local))
+}
+
+async fn held_workspace(
+    chain: Option<ducktape_teardown::Chain>,
+) -> Result<Option<std::path::PathBuf>, String> {
+    let os = crate::contract::os();
+    match (chain, os.computer(), os.local_node()) {
+        (Some(chain), Some(computer), _) => computer.workspace(&chain).await,
+        (None, _, Some(local)) => {
+            let waiting = local.workspace().await?;
+            Ok(waiting.exists().then_some(waiting))
+        }
+        _ => Ok(None),
+    }
+}
+
+async fn removed_here(
+    computer: &dyn ducktape_teardown::Computer,
+    workspace: Option<std::path::PathBuf>,
+    chain: Option<ducktape_teardown::Chain>,
+) -> Result<(), String> {
+    if let Some(workspace) = workspace {
+        computer.stop_node(workspace.clone()).await?;
+        let deleting = ducktape_teardown::What::Workspace(workspace);
+        gone(computer.remove(deleting).await?)?;
+    }
+    let places = match &chain {
+        Some(chain) => computer.places(chain).await?,
+        None => Vec::new(),
+    };
+    for place in places {
+        gone(computer.remove(place.what).await?)?;
+    }
+    Ok(())
+}
+
+fn gone(ended: ducktape_teardown::Ended) -> Result<(), String> {
+    match ended {
+        ducktape_teardown::Ended::Done | ducktape_teardown::Ended::Gone => Ok(()),
+        ducktape_teardown::Ended::Refused(why) => Err(why),
     }
 }
 

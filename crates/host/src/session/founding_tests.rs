@@ -1,9 +1,11 @@
 use super::{
-    Attached, FOUNDED_ALREADY, Founder, Founding, Heard as Drawn, Link, Progress, Record, Screen,
-    SessionState, Stage, install_steps, reach, step_of, unreached,
+    Attached, Course, FOUNDED_ALREADY, Founded, Founder, Founding, FoundingState, Heard as Drawn,
+    Link, Progress, RUN_STEP, Record, Screen, SessionState, Stage, courses, install_steps,
+    on_this_computer, reach, removed_here, step_of, unreached,
 };
 use abi::founding::{Choice, Input, InputKind};
 use ducktape_founding::{Consent, Heard};
+use ducktape_teardown::{Chain, Ended, Place, What};
 use gpui_kit::{AppContext as _, Entity, TestAppContext};
 use noded_client::wire::{Setup, Waiting};
 
@@ -234,7 +236,7 @@ fn a_frame_to_sign_before_the_founder_pressed_found_stops_the_founding_on_screen
 }
 
 #[gpui_kit::test]
-fn back_leaves_a_founding_only_before_the_founder_pressed_found(cx: &mut TestAppContext) {
+fn back_leaves_a_founding_after_the_founder_pressed_found_too(cx: &mut TestAppContext) {
     let at = Attaching::new(cx);
     at.hear(1, text("Name your network"), cx);
     at.founding.update(cx, |founding, cx| {
@@ -246,18 +248,116 @@ fn back_leaves_a_founding_only_before_the_founder_pressed_found(cx: &mut TestApp
         founding.stage(Stage::Attached(attached), cx);
         founding.back(cx);
     });
-    assert!(matches!(at.stage(cx), Stage::Attached(_)));
-    at.founding.update(cx, |founding, cx| {
-        let mut attached = match founding.get().stage.clone() {
-            Stage::Attached(attached) => attached,
-            other => panic!("not attached: {other:?}"),
-        };
-        attached.network = None;
-        founding.stage(Stage::Attached(attached), cx);
-        founding.back(cx);
-    });
-    let left = at.stage(cx);
-    assert!(matches!(left, Stage::Where | Stage::Closed), "{left:?}");
+    assert_eq!(at.stage(cx), Stage::Closed);
+    let shown = at.screen.read_with(cx, |screen, _| *screen.get());
+    assert!(matches!(shown, Screen::Connect), "{shown:?}");
+}
+
+#[gpui_kit::test]
+fn a_founding_another_device_founded_still_leaves_by_back(cx: &mut TestAppContext) {
+    let at = Attaching::new(cx);
+    at.hear(8, Waiting::Done, cx);
+    let open = at
+        .founding
+        .read_with(cx, |founding, _| courses(founding.get()));
+    assert!(open.contains(&Course::Back), "{open:?}");
+    at.founding
+        .update(cx, |founding, cx| founding.take(Course::Back, cx));
+    assert_eq!(at.stage(cx), Stage::Closed);
+}
+
+#[test]
+fn every_founding_state_has_a_way_on_or_out() {
+    let mut failed = install_steps(1);
+    failed[1].progress = Progress::Failed;
+    let installs = [
+        install_steps(0),
+        install_steps(1),
+        install_steps(2),
+        install_steps(3),
+        failed,
+    ];
+    let waitings = [
+        Waiting::Working,
+        text("Name your network"),
+        Waiting::Key {
+            network: "pond".to_owned(),
+            founded: 7,
+        },
+        Waiting::Sign { body: vec![1] },
+        Waiting::Done,
+        Waiting::Failed("no".to_owned()),
+    ];
+    let endpoint = "http://127.0.0.1:8545".to_owned();
+    let stops = [None, Some("unreached".to_owned())];
+    let mut stages = vec![Stage::Where, Stage::Address];
+    stages.extend(installs.into_iter().map(Stage::Installing));
+    for network in [None, Some("pond".to_owned())] {
+        for stopped in &stops {
+            let heard = waitings.iter().map(|waiting| {
+                Some(Drawn {
+                    founding: 9,
+                    seen: 1,
+                    steps: Vec::new(),
+                    waiting: waiting.clone(),
+                })
+            });
+            for heard in std::iter::once(None).chain(heard) {
+                stages.push(Stage::Attached(Attached {
+                    endpoint: endpoint.clone(),
+                    network: network.clone(),
+                    heard,
+                    chosen: Vec::new(),
+                    stopped: stopped.clone(),
+                    refused: None,
+                }));
+            }
+        }
+    }
+    for stopped in stops {
+        stages.push(Stage::Opening(Founded {
+            network: "pond".to_owned(),
+            endpoint: endpoint.clone(),
+            steps: Vec::new(),
+            stopped,
+        }));
+    }
+    for stage in stages {
+        for busy in [false, true] {
+            for node in [None, Some(std::path::PathBuf::from("/nodes/a"))] {
+                let state = FoundingState {
+                    stage: stage.clone(),
+                    busy,
+                    node,
+                    ..FoundingState::default()
+                };
+                way_on_or_out(&state, &courses(&state));
+            }
+        }
+    }
+}
+
+fn way_on_or_out(state: &FoundingState, open: &[Course]) {
+    let leaves = open.contains(&Course::Back) || open.contains(&Course::Remove);
+    let installing = match &state.stage {
+        Stage::Installing(steps) => {
+            let running = steps.get(RUN_STEP).map(|step| step.progress);
+            state.busy && running == Some(Progress::Running)
+        }
+        _ => false,
+    };
+    assert!(leaves || installing, "{state:?} has no way on or out");
+    let (failed, stopped) = match &state.stage {
+        Stage::Attached(attached) => {
+            let waiting = attached.heard.as_ref().map(|heard| &heard.waiting);
+            let failed = matches!(waiting, Some(Waiting::Failed(_)));
+            (failed, attached.stopped.is_some())
+        }
+        Stage::Opening(opening) => (false, opening.stopped.is_some()),
+        _ => (false, false),
+    };
+    assert!(!failed || open.contains(&Course::StartOver), "{state:?}");
+    assert!(!stopped || open.contains(&Course::TryAgain), "{state:?}");
 }
 
 #[gpui_kit::test]
@@ -349,6 +449,7 @@ fn record(endpoint: &str) -> Record {
         endpoint: endpoint.to_owned(),
         code: node_seal::SetupCode::mint().to_string(),
         consent: None,
+        workspace: None,
     }
 }
 
@@ -377,6 +478,7 @@ fn an_attached_founding_is_kept_on_this_device_before_its_node_is_watched(cx: &m
         endpoint: attached.endpoint,
         code,
         consent: None,
+        workspace: None,
     };
     founding.update(cx, |founding, cx| {
         founding.saved(kept.clone(), false, Ok(()), cx)
@@ -431,4 +533,88 @@ fn a_founding_read_back_on_open_goes_on_without_writing_it_again(cx: &mut TestAp
     });
     let after = at.founding.read_with(cx, |founding, _| standing(founding));
     assert_eq!(after, (false, Some(kept), true));
+}
+
+#[derive(Default)]
+struct Held {
+    places: Vec<What>,
+    stopped: std::sync::Mutex<Vec<std::path::PathBuf>>,
+    removed: std::sync::Mutex<Vec<What>>,
+}
+
+impl ducktape_teardown::Computer for Held {
+    fn workspace(&self, _: &Chain) -> rt::Fut<'static, Result<Option<std::path::PathBuf>, String>> {
+        Box::pin(std::future::ready(Ok(None)))
+    }
+
+    fn size(&self, _: std::path::PathBuf) -> rt::Fut<'static, u64> {
+        Box::pin(std::future::ready(0))
+    }
+
+    fn places(&self, _: &Chain) -> rt::Fut<'static, Result<Vec<Place>, String>> {
+        let places = self.places.iter().cloned().map(|what| Place {
+            what,
+            present: true,
+            bytes: 0,
+        });
+        Box::pin(std::future::ready(Ok(places.collect())))
+    }
+
+    fn leave(&self, _: std::path::PathBuf) -> rt::Fut<'static, Result<(), String>> {
+        Box::pin(std::future::ready(Ok(())))
+    }
+
+    fn stop_node(&self, workspace: std::path::PathBuf) -> rt::Fut<'static, Result<(), String>> {
+        self.stopped.lock().unwrap().push(workspace);
+        Box::pin(std::future::ready(Ok(())))
+    }
+
+    fn remove(&self, what: What) -> rt::Fut<'static, Result<Ended, String>> {
+        self.removed.lock().unwrap().push(what);
+        Box::pin(std::future::ready(Ok(Ended::Done)))
+    }
+}
+
+#[test]
+fn removing_a_founded_node_ends_it_as_teardown_does_with_its_keys() {
+    let computer = Held {
+        places: vec![
+            What::Keys("/keys/pond".into()),
+            What::DeviceKey("pond".into()),
+        ],
+        ..Held::default()
+    };
+    let chain = Chain {
+        name: "pond".to_owned(),
+        founded: 7,
+    };
+    let removing = removed_here(&computer, Some("/nodes/a".into()), Some(chain));
+    assert_eq!(rt::task::handle().block_on(removing), Ok(()));
+    let stopped = vec![std::path::PathBuf::from("/nodes/a")];
+    assert_eq!(*computer.stopped.lock().unwrap(), stopped);
+    let removed = vec![
+        What::Workspace("/nodes/a".into()),
+        What::Keys("/keys/pond".into()),
+        What::DeviceKey("pond".into()),
+    ];
+    assert_eq!(*computer.removed.lock().unwrap(), removed);
+}
+
+#[test]
+fn removing_a_node_before_found_takes_its_service_and_workspace_only() {
+    let computer = Held {
+        places: vec![What::Keys("/keys/pond".into())],
+        ..Held::default()
+    };
+    let removing = removed_here(&computer, Some("/nodes/a".into()), None);
+    assert_eq!(rt::task::handle().block_on(removing), Ok(()));
+    let removed = vec![What::Workspace("/nodes/a".into())];
+    assert_eq!(*computer.removed.lock().unwrap(), removed);
+}
+
+#[test]
+fn a_founding_kept_by_an_older_build_looks_for_its_node_only_on_this_computer() {
+    assert!(on_this_computer("http://127.0.0.1:8844"));
+    assert!(on_this_computer("http://localhost:8844"));
+    assert!(!on_this_computer("https://example.org"));
 }

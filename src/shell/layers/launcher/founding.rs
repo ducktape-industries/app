@@ -2,17 +2,15 @@
 //! founding the node shows with what it waits on, the network opening, and from the desk the models
 //! screen alone.
 
-use super::super::super::entities::{
-    Adding, Founding, FoundingState, NodeAt, Progress, Provider, Way,
-};
+use super::super::super::entities::{Adding, Founding, FoundingState, NodeAt, Provider, Way};
 use super::super::super::ink::{self, *};
 use super::super::super::theme;
 use super::super::fields::{NativeInput, TextField};
-use super::{Back, Footer, LauncherLayer, LauncherScreen, progress, running, step_rows};
+use super::{Back, Footer, LauncherLayer, LauncherScreen, progress, running, step_rows, walk};
 use crate::a11y::Control as _;
 use ducktape_host::session::{
-    Attached, Founded, Input, InputKind, PROVIDERS, Stage, Step, Waiting, model_name, newest,
-    provider_named, providers_matching,
+    Attached, Course, Founded, Input, InputKind, PROVIDERS, Stage, Step, Waiting, courses,
+    model_name, newest, provider_named, providers_matching,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -496,6 +494,34 @@ impl LauncherLayer {
         )
     }
 
+    fn footer(&self, forward: Vec<AnyElement>, cx: &App, ink: &Ink) -> Footer {
+        let state = self.founding.read(cx).get();
+        let mut footer = Footer {
+            actions: forward,
+            ..Footer::default()
+        };
+        for course in courses(state) {
+            let (id, label, kind) = match course {
+                Course::Back => {
+                    footer.back = Some(self.back());
+                    continue;
+                }
+                Course::TryAgain => ("founding-try-again", "Try again", Kind::Primary),
+                Course::StartOver => ("founding-start-over", "Start over", Kind::Primary),
+                Course::Remove if state.node.is_some() => {
+                    ("founding-remove", "Remove this node", Kind::Secondary)
+                }
+                Course::Remove => ("founding-forget", "Forget this founding", Kind::Secondary),
+            };
+            let act = self.on_founding(move |founding, cx| founding.take(course, cx));
+            let pressed = Press::busy(state.busy);
+            footer
+                .actions
+                .push(ink::button(id, label, kind, act, pressed, ink));
+        }
+        footer
+    }
+
     fn place(&self, window: &mut Window, cx: &App) -> AnyElement {
         let ink = self.ink(cx);
         let state = self.founding.read(cx).get();
@@ -524,11 +550,7 @@ impl LauncherLayer {
                 id: "place",
                 caption: "A node of your own.".into(),
                 now: None,
-                footer: Footer {
-                    back: Some(self.back()),
-                    actions: vec![go],
-                    ..Footer::default()
-                },
+                footer: self.footer(vec![go], cx, &ink),
                 label: "Node".into(),
                 headline: "Where will your network run?".into(),
                 lead: Some("On a node: a small program that keeps your network and keeps running when the app is closed.".into()),
@@ -541,18 +563,6 @@ impl LauncherLayer {
 
     fn installing(&self, steps: &[Step], window: &mut Window, cx: &App) -> AnyElement {
         let ink = self.ink(cx);
-        let busy = self.founding.read(cx).get().busy;
-        let failed = steps.iter().any(|step| step.progress == Progress::Failed);
-        let again = failed.then(|| {
-            ink::button(
-                "installing-again",
-                "Try again",
-                Kind::Primary,
-                self.on_founding(Founding::place),
-                false,
-                &ink,
-            )
-        });
         let body = std::iter::once(progress("Node", steps, &ink))
             .chain(step_rows(steps, &ink))
             .chain(self.founding_error(cx, &ink))
@@ -562,13 +572,9 @@ impl LauncherLayer {
                 id: "installing",
                 caption: "A node of your own.".into(),
                 now: running(steps),
-                footer: Footer {
-                    back: (!busy).then(|| self.back()),
-                    actions: again.into_iter().collect(),
-                    ..Footer::default()
-                },
+                footer: self.footer(Vec::new(), cx, &ink),
                 label: "Node".into(),
-                headline: "Starting your node".into(),
+                headline: walk::installing(steps).into(),
                 lead: Some("On this computer, in the background.".into()),
                 body,
             },
@@ -618,11 +624,7 @@ impl LauncherLayer {
                 id: "setup",
                 caption: "A node of your own.".into(),
                 now: None,
-                footer: Footer {
-                    back: Some(self.back()),
-                    actions: vec![go],
-                    ..Footer::default()
-                },
+                footer: self.footer(vec![go], cx, &ink),
                 label: "Node".into(),
                 headline: "Set up a new node".into(),
                 lead: Some("Run ducktape run on the computer that will host your network. It prints a setup code and the address it answers at.".into()),
@@ -636,23 +638,7 @@ impl LauncherLayer {
     fn attached(&self, attached: &Attached, window: &mut Window, cx: &App) -> AnyElement {
         let ink = self.ink(cx);
         let state = self.founding.read(cx).get();
-        let stopped = attached.stopped.clone().map(|why| {
-            let again = ink::button(
-                "founding-again",
-                "Try again",
-                Kind::Secondary,
-                self.on_founding(Founding::watch_again),
-                false,
-                &ink,
-            );
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(12.))
-                .child(alert("founding-stopped", why, &ink))
-                .child(div().flex().child(again))
-                .into_any_element()
-        });
+        let stopped = (attached.stopped.clone()).map(|why| alert("founding-stopped", why, &ink));
         let Some(heard) = &attached.heard else {
             let body = stopped
                 .into_iter()
@@ -663,10 +649,7 @@ impl LauncherLayer {
                     id: "founding-reaching",
                     caption: "A node of your own.".into(),
                     now: None,
-                    footer: Footer {
-                        back: Some(self.back()),
-                        ..Footer::default()
-                    },
+                    footer: self.footer(Vec::new(), cx, &ink),
                     label: "Network".into(),
                     headline: "Reaching your node".into(),
                     lead: Some(format!(
@@ -679,10 +662,6 @@ impl LauncherLayer {
                 cx,
             );
         };
-        let founding_rail = attached
-            .network
-            .as_ref()
-            .map(|network| founding_rail(network, &heard.steps, &ink));
         let (headline, lead, mut body, actions) = match &heard.waiting {
             Waiting::Input(input) => {
                 let (body, next) = self.question(input, attached, state.busy, window, cx, &ink);
@@ -711,67 +690,34 @@ impl LauncherLayer {
                 )
             }
             Waiting::Failed(why) => {
-                let restart = ink::button(
-                    "founding-restart",
-                    "Start over from here",
-                    Kind::Primary,
-                    self.on_founding(Founding::restart),
-                    Press::busy(state.busy),
-                    &ink,
-                );
                 let reason = alert("founding-failed", why.clone(), &ink);
                 (
                     "Founding stopped".to_owned(),
                     None,
                     vec![reason],
-                    vec![restart],
+                    Vec::new(),
                 )
             }
             Waiting::Working | Waiting::Sign { .. } | Waiting::Done => {
-                let now = heard
-                    .steps
-                    .iter()
-                    .find(|step| step.progress == Progress::Running);
-                match now {
-                    Some(step) => (
-                        step.title.clone(),
-                        Some(step.caption.clone()),
-                        Vec::new(),
-                        Vec::new(),
-                    ),
-                    None => (
-                        "Your node is working".to_owned(),
-                        None,
-                        Vec::new(),
-                        Vec::new(),
-                    ),
-                }
+                let (headline, lead) = walk::working(&heard.steps, &heard.waiting);
+                (headline, lead, Vec::new(), Vec::new())
             }
         };
         body.extend(stopped);
         body.extend((attached.refused.clone()).map(|why| alert("founding-refused", why, &ink)));
         body.extend(self.founding_error(cx, &ink));
-        let back = attached.network.is_none().then(|| self.back());
-        let label = match attached.network {
-            Some(_) => step_of(&heard.steps),
-            None => "Network".to_owned(),
-        };
-        let screen = self.framed(
+        let label = "Network".to_owned();
+        let screen = self.frame(
             LauncherScreen {
                 id: "founding",
                 caption: "A node of your own.".into(),
                 now: None,
-                footer: Footer {
-                    back,
-                    actions,
-                    ..Footer::default()
-                },
+                footer: self.footer(actions, cx, &ink),
                 label,
                 headline,
                 lead: lead.filter(|lead| !lead.is_empty()),
                 body,
             },
-            founding_rail,
             window,
             cx,
         );
@@ -880,37 +826,23 @@ impl LauncherLayer {
 
     fn opening(&self, opening: &Founded, window: &mut Window, cx: &App) -> AnyElement {
         let ink = self.ink(cx);
-        let again = opening.stopped.as_ref().map(|_| {
-            ink::button(
-                "opening-again",
-                "Try again",
-                Kind::Primary,
-                self.on_founding(Founding::open_again),
-                false,
-                &ink,
-            )
-        });
         let body = opening
             .stopped
             .clone()
             .map(|why| alert("opening-stopped", why, &ink))
             .into_iter()
             .collect();
-        self.framed(
+        self.frame(
             LauncherScreen {
                 id: "opening",
                 caption: "A node of your own.".into(),
                 now: None,
-                footer: Footer {
-                    actions: again.into_iter().collect(),
-                    ..Footer::default()
-                },
+                footer: self.footer(Vec::new(), cx, &ink),
                 label: "Done".into(),
                 headline: format!("{} is founded", opening.network),
                 lead: Some("Opening it with your account.".into()),
                 body,
             },
-            Some(founding_rail(&opening.network, &opening.steps, &ink)),
             window,
             cx,
         )
@@ -988,50 +920,6 @@ impl LauncherLayer {
             .child(screen)
             .child(sheet)
             .into_any_element()
-    }
-}
-
-fn founding_rail(network: &str, steps: &[Step], ink: &Ink) -> AnyElement {
-    let rows = steps.iter().enumerate().map(|(nth, step)| {
-        let (mark, color, weight) = match step.progress {
-            Progress::Done => ("✓", ink.ink, 400),
-            Progress::Running => ("…", ink.ink, 600),
-            Progress::Waiting => ("○", ink.muted, 400),
-            Progress::Failed => ("×", ink.danger, 600),
-        };
-        div()
-            .id(SharedString::from(format!("founding-step/{nth}")))
-            .flex()
-            .items_baseline()
-            .gap(px(12.))
-            .child(sans(500, 13.).text_color(color).child(mark))
-            .child(
-                sans(weight, 14.)
-                    .text_color(color)
-                    .child(step.title.clone()),
-            )
-    });
-    div()
-        .id("founding-rail")
-        .flex_1()
-        .min_h_0()
-        .flex()
-        .flex_col()
-        .gap(px(10.))
-        .child(tag("founding-rail-tag", "Founding", ink))
-        .child(sans(600, 22.).child(network.to_owned()))
-        .child(progress("Done", steps, ink))
-        .children(rows)
-        .into_any_element()
-}
-
-fn step_of(steps: &[Step]) -> String {
-    let now = steps
-        .iter()
-        .position(|step| step.progress != Progress::Done);
-    match now {
-        Some(at) => format!("Step {} of {}", at + 1, steps.len()),
-        None => "Done".to_owned(),
     }
 }
 
