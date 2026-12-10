@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The signer's release-manifest tool: `release-manifest.sh <inputs> <out>` signs the channel file over the linux and macos-sign archives, the macos-sign disk image and, when the archive job ran, the phone's unsigned App Store archive as the ios-aarch64 installer testflight.sh fetches, and writes the release record, the publish.json the signer tags and files with, and publish-release's upload order for r2-mirror.
 # It builds publish-release from the signer's pinned checkout before any key is read, and reads its key from the keychain (ops/signer/README.md).
+((BASH_VERSINFO[0] >= 5)) || { echo "release-manifest: runs under bash 5 or later, as its tests do; this is bash $BASH_VERSION (ops/signer/README.md, Installing)" >&2; exit 1; }
 set -euo pipefail
 inputs=${1:?the inputs folder the signer hands over}
 out=${2:?the folder the signer keeps}

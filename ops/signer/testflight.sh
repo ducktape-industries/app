@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The signer's testflight tool: `testflight.sh <inputs> <out>` builds nothing: it takes the unsigned App Store archive FROM's release record for this commit signs as its ios-aarch64 installer (release-record.sh, record-installer), refusing other bytes, or the held archive switch hands over at inputs/archive. On the contract job's `live N` (inputs/contract/contract.txt) it signs it through the App Store Connect API key and uploads it to TestFlight, then writes the record a roll onto N waits on (r2.sh); on `held N` it holds it in the mirror with that record, for the switch tool to upload at the roll.
 # Either way it asks the signer for the tag testflight/<build> on the commit. It runs from the signer's pinned checkout, never the built commit, and reads its keys from the keychain (ops/signer/README.md).
+((BASH_VERSINFO[0] >= 5)) || { echo "testflight: runs under bash 5 or later, as its tests do; this is bash $BASH_VERSION (ops/signer/README.md, Installing)" >&2; exit 1; }
 set -euo pipefail
 inputs=${1:?the inputs folder the signer hands over}
 out=${2:?the folder the signer keeps}
@@ -12,11 +13,11 @@ case "$verdict" in
   live | held) ;;
   *) echo "testflight: the contract job says $verdict, not live or held: not uploaded" >&2; exit 1 ;;
 esac
+packed="$inputs/archive/Ducktape.xcarchive.tar.gz"
+[[ -f "$packed" ]] || from=${SIGNER_ENV_FROM:?the job names the channel whose archive it uploads in env FROM}
 work=$(mktemp -d "${TMPDIR:-/tmp}/testflight.XXXXXX")
 trap 'rm -rf "$work"' EXIT
-packed="$inputs/archive/Ducktape.xcarchive.tar.gz"
 if [[ ! -f "$packed" ]]; then
-  from=${SIGNER_ENV_FROM:?the job names the channel whose archive it uploads in env FROM}
   read -r sequence < "$inputs/contract/sequence"
   release_record "$from" "$SIGNER_COMMIT" "$sequence" "$work"
   repo=$(cd "$here/../.." && pwd -P)

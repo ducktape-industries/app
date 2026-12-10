@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The signer's r2-mirror tool: `r2-mirror.sh <inputs> <out>` uploads a published release to the R2 mirror once the needed job that wrote CHANNEL's channel file has recorded and tagged it: the archives and installers, the phone's App Store archive among them when the archive job ran, then on the contract job's `live N` (inputs/contract/contract.txt) the download page (download-page.py) and the channel file installed apps read after them.
 # On `held N` the channel file goes to app/contract/N/ instead, for the switch tool to offer at the roll; either way the record a roll onto N waits on (r2.sh) follows it. It mirrors only over an older sequence at the same place, writes only the record over the same one, and reads the R2 credentials from the keychain (ops/signer/README.md).
+((BASH_VERSINFO[0] >= 5)) || { echo "r2-mirror: runs under bash 5 or later, as its tests do; this is bash $BASH_VERSION (ops/signer/README.md, Installing)" >&2; exit 1; }
 set -euo pipefail
 inputs=${1:?the inputs folder the signer hands over}
 out=${2:?the folder the signer keeps}

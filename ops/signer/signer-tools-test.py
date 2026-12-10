@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Tests for the signer's tools (developer-id.sh, release-manifest.sh, r2-mirror.sh, ducktape-mirror.sh, testflight.sh, switch.sh, all over r2.sh): each runs in a copy of its repo over stubs of security, the signing scripts, cargo, curl, aws and xcodebuild, which log what they saw.
-# Run it with `python3 ops/signer/signer-tools-test.py`; it needs only python3, bash and tar.
+# Run it with `python3 ops/signer/signer-tools-test.py`; it needs only python3, tar and bash 5 or later first on PATH, which each tool runs under by its path as the signer runs it.
 import base64
 import hashlib
 import json
@@ -245,7 +245,7 @@ class Rig:
         return env
 
     def run(self, tool, **env):
-        return subprocess.run(["bash", str(self.repo / "ops" / "signer" / tool), str(self.inputs), str(self.out)],
+        return subprocess.run([str(self.repo / "ops" / "signer" / tool), str(self.inputs), str(self.out)],
                               capture_output=True, text=True, env=self.env(**env))
 
     def entries(self, tool=None):
@@ -902,7 +902,7 @@ class TestFlightFromStable(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def testflight(self, sha=None, **env):
+    def upload(self, sha=None, **env):
         sha = sha or hashlib.sha256(self.packed.read_bytes()).hexdigest()
         name = f"Ducktape-{sha}-ios-aarch64.gz"
         stable = {"SIGNER_ENV_FROM": "stable", "STUB_TAGS": json.dumps(self.records),
@@ -912,7 +912,7 @@ class TestFlightFromStable(unittest.TestCase):
         return self.rig.run("testflight.sh", **{**stable, **env})
 
     def test_it_uploads_the_archive_stables_record_of_the_commit_signs(self):
-        ran = self.testflight()
+        ran = self.upload()
         self.assertEqual(ran.returncode, 0, said(ran))
         [installer] = self.rig.entries("record-installer")
         self.assertEqual(json.loads(installer["record"])["source"]["commit"], COMMIT, "stable's record of this commit")
@@ -924,15 +924,23 @@ class TestFlightFromStable(unittest.TestCase):
         self.assertTrue(export["unpacked"], "the fetched archive is unpacked before the export")
 
     def test_bytes_that_are_not_the_signed_archive_are_not_uploaded(self):
-        ran = self.testflight(sha="00" * 32)
+        ran = self.upload(sha="00" * 32)
         self.assertNotEqual(ran.returncode, 0)
         self.assertIn("is not the archive the stable record signs", ran.stderr)
         self.assertEqual(self.rig.entries("security"), [])
         self.assertEqual(self.rig.entries("xcodebuild"), [])
 
+    def test_a_job_that_names_no_channel_uploads_nothing(self):
+        ran = self.upload(SIGNER_ENV_FROM="")
+        self.assertNotEqual(ran.returncode, 0)
+        self.assertIn("names the channel whose archive it uploads", ran.stderr)
+        self.assertEqual(self.rig.entries("record-installer"), [])
+        self.assertEqual(self.rig.entries("security"), [])
+        self.assertEqual(self.rig.entries("xcodebuild"), [])
+
     def test_a_commit_stable_has_not_published_is_not_uploaded(self):
         self.records = {}
-        ran = self.testflight()
+        ran = self.upload()
         self.assertNotEqual(ran.returncode, 0)
         self.assertIn("stable has not published it", ran.stderr)
         self.assertEqual(self.rig.entries("security"), [])

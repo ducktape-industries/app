@@ -103,8 +103,9 @@ each client (desktop-stable, phone) before it stamps N, after
 
 The tools run from a checkout of app at a fixed `main` commit, never the built one: its path in the
 signer's `config.json`, with `cargo`, `python3` (holding dmgbuild: `pip3 install --user --require-hashes -r
-ops/signer/dmgbuild-requirements.txt`), `swift`, `aws` and Xcode's tools on the
-LaunchAgent's `PATH`; `testflight` exports with `/usr/bin` first, since Xcode's export pairs
+ops/signer/dmgbuild-requirements.txt`), `swift`, `aws`, Xcode's tools and bash 5 or later (Homebrew's `bash`, ahead of macOS's
+`/bin/bash` 3.2) on the LaunchAgent's `PATH`. Each tool runs under the first `bash` on that
+`PATH`, as `signer-tools-test.py` runs them, by path, and refuses an older bash; `testflight` exports with `/usr/bin` first, since Xcode's export pairs
 `/usr/bin/rsync` with the first `rsync` on `PATH`. `r2-mirror` takes the channels' branches as `release-manifest` does:
 
 ```json

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The signer's developer-id tool: `developer-id.sh <inputs> <out>` Developer ID signs the macos job's bundle with that commit's entitlements and an embedded provisioning profile, images, notarizes and staples it.
 # It runs from the signer's pinned checkout, never the built commit, and reads its keys from the keychain (ops/signer/README.md).
+((BASH_VERSINFO[0] >= 5)) || { echo "developer-id: runs under bash 5 or later, as its tests do; this is bash $BASH_VERSION (ops/signer/README.md, Installing)" >&2; exit 1; }
 set -euo pipefail
 inputs=${1:?the inputs folder the signer hands over}
 out=${2:?the folder the signer keeps}
