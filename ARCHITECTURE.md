@@ -663,7 +663,7 @@ draws nothing.
   (`HaloTold`), hears the chain list it over the halo's own `/v1/listed`,
   claims the node for the account when its Register asks that account, and
   reads what the owner rules there (halo `node`, `hosting`, `placements`,
-  `codes`). Each switch in Settings › Networks sends the owner's op
+  and `grants_of` for the programs a node can host). Each switch in Settings › Networks sends the owner's op
   (`attach`, `allow`, `place_on`, `unplace`) and reads back; a refused op
   keeps the rows and says why. A process that ends on EndpointLost starts
   again; any other end is Stopped with its last line until the person

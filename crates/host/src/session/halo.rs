@@ -468,18 +468,18 @@ async fn ruled_of(seat: &Seat, key: &str, me: u64) -> Result<Ruled, String> {
             break;
         }
     }
-    let mut codes = Vec::new();
+    let mut granted = Vec::new();
     let mut after = Value::Null;
     loop {
-        let reply = asked(seat, json!({"codes": {"after": after, "limit": PAGE}})).await?;
-        let read = &reply["codes"];
-        codes.extend(read["codes"].as_array().cloned().unwrap_or_default());
+        let reply = asked(seat, json!({"grants_of": {"after": after, "limit": PAGE}})).await?;
+        let read = &reply["grants_of"];
+        granted.extend(read["grants"].as_array().cloned().unwrap_or_default());
         after = read["next"].clone();
         if after.is_null() {
             break;
         }
     }
-    Ok(ruled_from(&hosting["hosting"], &placements, &codes, me))
+    Ok(ruled_from(&hosting["hosting"], &placements, &granted, me))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -506,7 +506,7 @@ fn words(listed: &Value) -> Vec<String> {
         .collect()
 }
 
-fn ruled_from(hosting: &Value, placements: &[Value], codes: &[Value], me: u64) -> Ruled {
+fn ruled_from(hosting: &Value, placements: &[Value], granted: &[Value], me: u64) -> Ruled {
     let slot_of = |program: &str| {
         let placed = placements.iter().find(|it| it["program"] == program)?;
         Some(Slot {
@@ -514,8 +514,8 @@ fn ruled_from(hosting: &Value, placements: &[Value], codes: &[Value], me: u64) -
             by_owner: placed["by"].as_u64() == Some(me),
         })
     };
-    let programs = (codes.iter())
-        .filter_map(|approved| approved["program"].as_str())
+    let programs = (granted.iter())
+        .filter_map(|row| row["program"].as_str())
         .map(|program| Hosted {
             program: program.to_owned(),
             slot: slot_of(program),
@@ -630,18 +630,16 @@ mod tests {
     }
 
     #[test]
-    fn each_program_with_approved_code_is_a_row_marked_by_who_placed_its_slot() {
+    fn each_program_with_a_grants_row_is_a_row_marked_by_who_placed_its_slot() {
         let hosting = json!({"chain_places": true, "allowed": ["process", "shell"]});
         let placements = [
             json!({"id": 4, "program": "compute", "by": 21}),
             json!({"id": 9, "program": "model", "by": 17}),
         ];
-        let codes = [
-            json!({"program": "compute"}),
-            json!({"program": "model"}),
-            json!({"program": "rank"}),
-        ];
-        let ruled = ruled_from(&hosting, &placements, &codes, 21);
+        let row =
+            |program| json!({"program": program, "grants": {"grants": ["submit"], "targets": []}});
+        let granted = [row("compute"), row("model"), row("rank")];
+        let ruled = ruled_from(&hosting, &placements, &granted, 21);
         assert!(ruled.attached);
         assert!(ruled.shell());
         let slot = |id, by_owner| Some(Slot { id, by_owner });
