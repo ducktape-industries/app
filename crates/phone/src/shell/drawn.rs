@@ -3,6 +3,8 @@
 //! window only when what is on screen changes.
 use super::join;
 use ducktape_host::runtime::RailRow;
+#[cfg(not(target_arch = "wasm32"))]
+use ducktape_host::session::SyncShown;
 use ducktape_host::session::{
     AnsweringAgents, Derived, KnownState, Link, Reads, SessionState, Shared,
 };
@@ -46,6 +48,8 @@ pub(super) struct Drawn {
     joining: Entity<Derived<bool>>,
     debug: Entity<Derived<bool>>,
     account: Entity<Derived<AccountDrawn>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    sync: Entity<Derived<SyncShown>>,
 }
 
 impl Drawn {
@@ -78,6 +82,12 @@ impl Drawn {
                 cx,
             ),
             account: derive(shared, account, cx),
+            #[cfg(not(target_arch = "wasm32"))]
+            sync: derive(
+                shared,
+                |shared, reads| reads.read(&shared.common.device_sync).get().clone(),
+                cx,
+            ),
         }
     }
 
@@ -107,6 +117,11 @@ impl Drawn {
 
     pub(super) fn account<'a>(&self, cx: &'a App) -> &'a AccountDrawn {
         self.account.read(cx).get()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn sync<'a>(&self, cx: &'a App) -> &'a SyncShown {
+        self.sync.read(cx).get()
     }
 }
 

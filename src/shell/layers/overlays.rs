@@ -60,6 +60,8 @@ pub(in crate::shell) struct OverlayLayer {
     launcher_shortcut_refused: Option<String>,
     view_memory: NativeInput,
     view_memory_refused: Option<&'static str>,
+    #[cfg(not(target_arch = "wasm32"))]
+    sync: settings::SyncFields,
     spotlight_rows: gpui_kit::ScrollHandle,
     spotlight_fit: std::rc::Rc<std::cell::Cell<Option<gpui_kit::Pixels>>>,
     settings_rows: settings::Page,
@@ -141,6 +143,8 @@ impl OverlayLayer {
             .map(ducktape_host::session::view_mib)
             .unwrap_or_default();
         view_memory.set(held_view_memory, window, cx);
+        #[cfg(not(target_arch = "wasm32"))]
+        let sync = settings::SyncFields::new(&app.common.device_sync, window, cx);
         let subscriptions = [
             cx.observe_in(&own.overlays, window, |this, _, window, cx| {
                 this.moved(window, cx)
@@ -180,6 +184,8 @@ impl OverlayLayer {
             launcher_shortcut_refused: None,
             view_memory,
             view_memory_refused: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            sync,
             spotlight_rows: Default::default(),
             spotlight_fit: Default::default(),
             settings_rows: Default::default(),

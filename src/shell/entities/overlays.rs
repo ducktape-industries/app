@@ -62,6 +62,8 @@ pub(crate) enum SettingsPage {
     Appearance,
     Notifications,
     Networks,
+    #[cfg(not(target_arch = "wasm32"))]
+    DeviceSync,
     Updates,
     #[cfg(not(target_arch = "wasm32"))]
     Sessions,

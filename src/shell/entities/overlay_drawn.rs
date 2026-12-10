@@ -31,6 +31,8 @@ pub(crate) struct DialogStates {
     pub(crate) account_network: String,
     pub(crate) halo: ducktape_host::session::HaloState,
     pub(crate) nodes: ducktape_host::session::LocalNodesShown,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) device_sync: ducktape_host::session::SyncShown,
 }
 
 /// How the overlay layer frames whatever is open: the chrome it leaves room for, and its ink.
@@ -67,6 +69,8 @@ pub(crate) struct OverlaySources {
     pub(crate) teardown: Entity<Teardown>,
     pub(crate) halo: Entity<ducktape_host::session::Halo>,
     pub(crate) nodes: Entity<ducktape_host::session::LocalNodes>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) device_sync: Entity<ducktape_host::session::DeviceSync>,
     pub(crate) rail: Entity<Rail>,
     pub(crate) notifications: Entity<Notifications>,
     pub(crate) chain: Entity<Chain>,
@@ -130,6 +134,8 @@ impl OverlaySources {
                 account_network: reads.read(&self.account).network().to_owned(),
                 halo: reads.read(&self.halo).get().clone(),
                 nodes: reads.read(&self.nodes).shown(),
+                #[cfg(not(target_arch = "wasm32"))]
+                device_sync: reads.read(&self.device_sync).get().clone(),
             }),
             spotlight: rows,
             ask,

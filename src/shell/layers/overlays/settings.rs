@@ -12,8 +12,13 @@ use gpui_kit::{App, Context, Window};
 use std::cell::Cell;
 use std::rc::Rc;
 
+#[cfg(not(target_arch = "wasm32"))]
+mod device_sync;
 mod halo;
 mod node;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) use device_sync::Fields as SyncFields;
 
 type Pick = Rc<dyn Fn(&mut App)>;
 
@@ -131,6 +136,8 @@ impl OverlayLayer {
             SettingsPage::Appearance => self.appearance_page(&ink, window, cx),
             SettingsPage::Notifications => self.notifications_page(&ink, cx),
             SettingsPage::Networks => self.networks_page(&ink, cx),
+            #[cfg(not(target_arch = "wasm32"))]
+            SettingsPage::DeviceSync => self.device_sync_page(&ink, window, cx),
             #[cfg(not(target_arch = "wasm32"))]
             SettingsPage::Updates => self.updates_page(&ink, cx),
             #[cfg(target_arch = "wasm32")]
@@ -1397,6 +1404,12 @@ fn pages() -> Vec<(gpui_kit::SharedString, gpui_kit::SharedString, SettingsPage)
         "settings/networks".into(),
         "Networks".into(),
         SettingsPage::Networks,
+    ));
+    #[cfg(not(target_arch = "wasm32"))]
+    pages.push((
+        "settings/device-sync".into(),
+        "Device sync".into(),
+        SettingsPage::DeviceSync,
     ));
     pages.push(("settings/about".into(), "About".into(), SettingsPage::About));
     pages

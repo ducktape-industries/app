@@ -299,6 +299,33 @@ impl Slice<Prefs> {
         self.edit(|prefs| prefs.notify = notify, cx);
     }
 
+    #[cfg(feature = "device-sync")]
+    pub fn reload_following(&mut self, cx: &mut Context<Self>) {
+        let _timed = timed();
+        let loaded = Prefs::load();
+        for (program, permission) in &loaded.notify.views {
+            let moved = self.get().notify.views.get(program) != Some(permission);
+            if moved {
+                crate::runtime::notifier::permission_moved(program, *permission);
+            }
+        }
+        notify::restore_pause();
+        crate::theme::choose(loaded.look, cx);
+        cx.set_global(loaded.text_size);
+        cx.refresh_windows();
+        self.edit(
+            |prefs| {
+                prefs.appearance = loaded.appearance;
+                prefs.look = loaded.look;
+                prefs.motion = loaded.motion;
+                prefs.text_size = loaded.text_size;
+                prefs.notify = loaded.notify;
+                prefs.quickchat_agents = loaded.quickchat_agents;
+            },
+            cx,
+        );
+    }
+
     /// Everything read off disk again: the door's walk put the prefs file
     /// back (`layers::Kept::restore`).
     #[cfg(feature = "door")]
