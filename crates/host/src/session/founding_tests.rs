@@ -450,6 +450,7 @@ fn record(endpoint: &str) -> Record {
         code: node_seal::SetupCode::mint().to_string(),
         consent: None,
         workspace: None,
+        keyring: None,
     }
 }
 
@@ -479,6 +480,7 @@ fn an_attached_founding_is_kept_on_this_device_before_its_node_is_watched(cx: &m
         code,
         consent: None,
         workspace: None,
+        keyring: None,
     };
     founding.update(cx, |founding, cx| {
         founding.saved(kept.clone(), false, Ok(()), cx)
@@ -627,7 +629,8 @@ fn a_resumed_founding_whose_node_is_silent_can_try_again_or_be_forgotten(cx: &mu
         founding.begin(cx);
         let signer: std::sync::Arc<dyn noded_client::Signer> =
             std::sync::Arc::new(crate::contract::testing::FakeKey([5; 32]));
-        founding.keyed(network, 7, false, Ok(signer), cx);
+        let taken_up = super::Keying::ForAct;
+        founding.keyed(network, 7, taken_up, Ok(("silent".to_owned(), signer)), cx);
         let silent = "error sending request for url (http://127.0.0.1:61785/v1/setup)";
         founding.stop(silent.to_owned(), cx);
     });
@@ -653,7 +656,8 @@ fn a_resumed_founding_whose_key_cannot_be_read_says_why_and_can_be_forgotten(
     let lost = "The keychain refused the key.";
     at.founding.update(cx, |founding, cx| {
         founding.begin(cx);
-        founding.keyed(network, 7, false, Err(lost.to_owned()), cx);
+        let taken_up = super::Keying::ForAct;
+        founding.keyed(network, 7, taken_up, Err(lost.to_owned()), cx);
     });
     let (state, founder, watching) = at.founding.read_with(cx, |founding, _| {
         let state = founding.get().clone();
@@ -670,4 +674,95 @@ fn a_resumed_founding_whose_key_cannot_be_read_says_why_and_can_be_forgotten(
         "no key, so the node is not watched as its founder"
     );
     assert_eq!(courses(&state), [Course::Back, Course::Remove]);
+}
+
+#[test]
+fn a_resumed_founding_takes_up_the_key_found_made_under_the_keyring_it_kept() {
+    use crate::backend::founding::{founder_key, held_founder_key};
+    let found = futures::executor::block_on(founder_key("taken-up", 7));
+    let (keyring, made) = found.expect("found makes the founder's key");
+    let held = futures::executor::block_on(held_founder_key(Some(keyring.clone()), "taken-up", 7));
+    let (held_in, key) = held.expect("the key found made is held");
+    assert_eq!(held_in, keyring);
+    assert_eq!(
+        noded_client::Signer::public_key(&*key),
+        noded_client::Signer::public_key(&*made)
+    );
+}
+
+#[test]
+fn a_resumed_founding_whose_key_is_gone_says_so_and_makes_none() {
+    use crate::backend::founding::held_founder_key;
+    let lost =
+        futures::executor::block_on(held_founder_key(Some("lost-key".to_owned()), "lost-key", 7));
+    let Err(said) = lost else {
+        panic!("a key no store holds was taken up");
+    };
+    assert!(said.contains("no longer holds"), "{said}");
+    assert!(
+        !crate::contract::testing::held_key_for_test("lost-key"),
+        "looking for the key made one"
+    );
+}
+
+#[test]
+fn a_founding_kept_by_an_older_build_finds_its_keyring_by_its_mark_or_says_its_key_is_gone() {
+    use crate::backend::founding::{founder_key, held_founder_key};
+    let found = futures::executor::block_on(founder_key("older-build", 7));
+    let (keyring, _) = found.expect("found makes the founder's key");
+    let held = futures::executor::block_on(held_founder_key(None, "older-build", 7));
+    assert_eq!(held.map(|(held_in, _)| held_in), Ok(keyring));
+    let unmarked = futures::executor::block_on(held_founder_key(None, "mark-gone", 7));
+    assert!(unmarked.is_err_and(|said| said.contains("no longer holds")));
+}
+
+#[gpui_kit::test]
+fn a_resumed_founding_takes_up_no_key_while_its_node_still_asks_for_one(cx: &mut TestAppContext) {
+    let at = Attaching::new(cx);
+    let kept = Record {
+        consent: Some((at.network.clone(), 7)),
+        ..record(&at.node)
+    };
+    at.founding
+        .update(cx, |founding, cx| founding.go_on(kept, false, cx));
+    let key = Waiting::Key {
+        network: at.network.clone(),
+        founded: 7,
+    };
+    at.hear(4, key, cx);
+    let (asking, founder, error) = at.founding.read_with(cx, |founding, _| {
+        let error = founding.get().error.clone();
+        (founding.call.is_some(), founding.founder.is_some(), error)
+    });
+    assert!(
+        !asking && !founder,
+        "a key was taken up before the node was told one"
+    );
+    assert!(error.is_empty(), "{error}");
+}
+
+#[gpui_kit::test]
+fn a_resumed_founding_takes_up_its_held_key_once_its_node_asks_it_to_sign(cx: &mut TestAppContext) {
+    let at = Attaching::new(cx);
+    let kept = Record {
+        consent: Some((at.network.clone(), 7)),
+        keyring: Some("held".to_owned()),
+        ..record(&at.node)
+    };
+    at.founding
+        .update(cx, |founding, cx| founding.go_on(kept, false, cx));
+    let asking = at
+        .founding
+        .read_with(cx, |founding, _| founding.call.is_some());
+    assert!(
+        !asking,
+        "a key was taken up before the node asked for anything"
+    );
+    at.hear(4, Waiting::Sign { body: vec![1, 2] }, cx);
+    let (asking, founder) = at.founding.read_with(cx, |founding, _| {
+        (founding.call.is_some(), founding.founder.is_some())
+    });
+    assert!(asking || founder, "the held key was not asked for");
+    let refused = at.attached(cx).refused.unwrap_or_default();
+    assert!(!refused.contains("before you pressed Found"), "{refused}");
 }

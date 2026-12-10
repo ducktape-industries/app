@@ -152,6 +152,29 @@ impl ducktape_host::contract::Videos for Movies {
     }
 }
 
+fn opened(
+    keyring: &str,
+    make: bool,
+) -> rt::Fut<'static, Result<Option<Arc<dyn noded_client::Signer>>, KeyRefusal>> {
+    let keyring = keyring.to_owned();
+    let prompt = crate::backend::device_key::Prompt::new();
+    let asked = prompt.clone();
+    Box::pin(async move {
+        let _prompt_ends_with_this_open = prompt.ends_when_dropped();
+        let opened = rt::task::blocking(move || {
+            let held_only = !make || crate::backend::key_exists(&keyring);
+            crate::backend::device_key::open(&keyring, held_only, &asked)
+        });
+        match opened.await {
+            Ok(Ok(key)) => Ok(key.map(|key| Arc::new(key) as Arc<dyn noded_client::Signer>)),
+            Ok(Err(sentence)) => Err(KeyRefusal::Denied(sentence)),
+            Err(_) => Err(KeyRefusal::Broken(
+                "opening this device's key did not finish".into(),
+            )),
+        }
+    })
+}
+
 impl OsServices for DesktopOs {
     fn dirs(&self) -> &Dirs {
         &self.dirs
@@ -171,23 +194,14 @@ impl OsServices for DesktopOs {
         &self,
         keyring: &str,
     ) -> rt::Fut<'static, Result<Option<Arc<dyn noded_client::Signer>>, KeyRefusal>> {
-        let keyring = keyring.to_owned();
-        let prompt = crate::backend::device_key::Prompt::new();
-        let asked = prompt.clone();
-        Box::pin(async move {
-            let _prompt_ends_with_this_open = prompt.ends_when_dropped();
-            let opened = rt::task::blocking(move || {
-                let legacy = crate::backend::key_exists(&keyring);
-                crate::backend::device_key::open(&keyring, legacy, &asked)
-            });
-            match opened.await {
-                Ok(Ok(key)) => Ok(key.map(|key| Arc::new(key) as Arc<dyn noded_client::Signer>)),
-                Ok(Err(sentence)) => Err(KeyRefusal::Denied(sentence)),
-                Err(_) => Err(KeyRefusal::Broken(
-                    "opening this device's key did not finish".into(),
-                )),
-            }
-        })
+        opened(keyring, true)
+    }
+
+    fn held_key(
+        &self,
+        keyring: &str,
+    ) -> rt::Fut<'static, Result<Option<Arc<dyn noded_client::Signer>>, KeyRefusal>> {
+        opened(keyring, false)
     }
 
     /// Asked without Touch ID (`backend::device_key::level`).

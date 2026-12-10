@@ -27,6 +27,20 @@ pub async fn open(keyring: &str) -> Result<Arc<dyn noded_client::Signer>, KeyRef
         Some(pair) => pair,
         None => made(keyring).await?,
     };
+    seated(keyring, pair).await
+}
+
+pub async fn held(keyring: &str) -> Result<Option<Arc<dyn noded_client::Signer>>, KeyRefusal> {
+    match kept(keyring).await.map_err(store_refused)? {
+        Some(pair) => seated(keyring, pair).await.map(Some),
+        None => Ok(None),
+    }
+}
+
+async fn seated(
+    keyring: &str,
+    pair: CryptoKeyPair,
+) -> Result<Arc<dyn noded_client::Signer>, KeyRefusal> {
     let public = public_half(&pair).await.map_err(|error| {
         KeyRefusal::Broken(format!(
             "This browser's key has no public half it can read: {}",

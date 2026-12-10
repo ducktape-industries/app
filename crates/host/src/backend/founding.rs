@@ -10,15 +10,38 @@ use serde_json::Value;
 
 use super::{RpcClient, Seated, blobs, seated_signer, views};
 
-pub async fn founder_key(network: &str, founded: u64) -> Result<Arc<dyn Signer>, String> {
+pub async fn founder_key(network: &str, founded: u64) -> Result<(String, Arc<dyn Signer>), String> {
     let os = crate::contract::os();
     let keyring = noded_client::keyring::bind(os.disk(), &os.dirs().remotes, network, founded)?;
     match os.device_key(&keyring.dir).await {
-        Ok(Some(key)) => Ok(key),
+        Ok(Some(key)) => Ok((keyring.dir, key)),
         Ok(None) => Err(
             "This device keeps a password-locked key under that name. Name the network otherwise."
                 .to_owned(),
         ),
+        Err(refused) => Err(refused.sentence()),
+    }
+}
+
+pub async fn held_founder_key(
+    keyring: Option<String>,
+    network: &str,
+    founded: u64,
+) -> Result<(String, Arc<dyn Signer>), String> {
+    let os = crate::contract::os();
+    let gone = || {
+        format!(
+            "This device no longer holds the key it founded {network} with, so this founding can't go on here. Forget it to found again."
+        )
+    };
+    let keyring = match keyring {
+        Some(keyring) => keyring,
+        None => noded_client::keyring::bound(os.disk(), &os.dirs().remotes, network, founded)?
+            .ok_or_else(gone)?,
+    };
+    match os.held_key(&keyring).await {
+        Ok(Some(key)) => Ok((keyring, key)),
+        Ok(None) => Err(gone()),
         Err(refused) => Err(refused.sentence()),
     }
 }

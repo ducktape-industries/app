@@ -70,6 +70,16 @@ pub(crate) fn touch_is_the_primary_pointer() -> bool {
         .is_some_and(|query| query.matches())
 }
 
+impl WebOs {
+    fn chain_of(&self, keyring: &str) -> Result<String, KeyRefusal> {
+        noded_client::keyring::chain(&self.disk, &self.dirs.remotes, keyring).map_err(|error| {
+            KeyRefusal::Broken(format!(
+                "This browser can't tell which network its key is for: {error}"
+            ))
+        })
+    }
+}
+
 impl OsServices for WebOs {
     fn dirs(&self) -> &Dirs {
         &self.dirs
@@ -83,15 +93,16 @@ impl OsServices for WebOs {
         &self,
         keyring: &str,
     ) -> rt::Fut<'static, Result<Option<Arc<dyn noded_client::Signer>>, KeyRefusal>> {
-        let chain = noded_client::keyring::chain(&self.disk, &self.dirs.remotes, keyring);
-        Box::pin(async move {
-            let chain = chain.map_err(|error| {
-                KeyRefusal::Broken(format!(
-                    "This browser can't tell which network its key is for: {error}"
-                ))
-            })?;
-            key::open(&chain).await.map(Some)
-        })
+        let chain = self.chain_of(keyring);
+        Box::pin(async move { key::open(&chain?).await.map(Some) })
+    }
+
+    fn held_key(
+        &self,
+        keyring: &str,
+    ) -> rt::Fut<'static, Result<Option<Arc<dyn noded_client::Signer>>, KeyRefusal>> {
+        let chain = self.chain_of(keyring);
+        Box::pin(async move { key::held(&chain?).await })
     }
 
     fn key_storage(&self, _keyring: &str) -> Result<KeyStorage, KeyRefusal> {

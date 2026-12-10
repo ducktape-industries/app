@@ -60,6 +60,11 @@ pub trait OsServices: Send + Sync + 'static {
         &self,
         keyring: &str,
     ) -> rt::Fut<'static, Result<Option<Arc<dyn noded_client::Signer>>, KeyRefusal>>;
+    /// The key the store already holds for `keyring`, or `None`; never makes one.
+    fn held_key(
+        &self,
+        keyring: &str,
+    ) -> rt::Fut<'static, Result<Option<Arc<dyn noded_client::Signer>>, KeyRefusal>>;
     /// Where that key is kept, in the store's own words (the Settings row
     /// "Key storage").
     fn key_storage(&self, keyring: &str) -> Result<KeyStorage, KeyRefusal>;
@@ -1085,6 +1090,24 @@ pub mod testing {
     }
 
     thread_local! {
+        static HELD_KEYS: std::cell::RefCell<std::collections::BTreeSet<String>> =
+            const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
+    }
+
+    /// Whether this test thread's `device_key` made a key for `keyring`.
+    pub fn held_key_for_test(keyring: &str) -> bool {
+        HELD_KEYS.with_borrow(|held| held.contains(keyring))
+    }
+
+    fn fake_key(keyring: &str) -> Arc<dyn noded_client::Signer> {
+        let mut seed = [0u8; 32];
+        let name = keyring.as_bytes();
+        let n = name.len().min(32);
+        seed[..n].copy_from_slice(&name[..n]);
+        Arc::new(FakeKey(seed))
+    }
+
+    thread_local! {
         static TEST_COMPUTER: std::cell::Cell<Option<&'static TestComputer>> = const { std::cell::Cell::new(None) };
     }
 
@@ -1220,12 +1243,16 @@ pub mod testing {
             &self,
             keyring: &str,
         ) -> rt::Fut<'static, Result<Option<Arc<dyn noded_client::Signer>>, KeyRefusal>> {
-            let mut seed = [0u8; 32];
-            let name = keyring.as_bytes();
-            let n = name.len().min(32);
-            seed[..n].copy_from_slice(&name[..n]);
-            let key: Arc<dyn noded_client::Signer> = Arc::new(FakeKey(seed));
-            Box::pin(std::future::ready(Ok(Some(key))))
+            HELD_KEYS.with_borrow_mut(|held| held.insert(keyring.to_owned()));
+            Box::pin(std::future::ready(Ok(Some(fake_key(keyring)))))
+        }
+
+        fn held_key(
+            &self,
+            keyring: &str,
+        ) -> rt::Fut<'static, Result<Option<Arc<dyn noded_client::Signer>>, KeyRefusal>> {
+            let held = HELD_KEYS.with_borrow(|held| held.contains(keyring));
+            Box::pin(std::future::ready(Ok(held.then(|| fake_key(keyring)))))
         }
 
         fn key_storage(&self, _: &str) -> Result<KeyStorage, KeyRefusal> {

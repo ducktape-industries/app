@@ -783,6 +783,15 @@ impl OsServices for PhoneOs {
         }
     }
 
+    fn held_key(
+        &self,
+        _keyring: &str,
+    ) -> rt::Fut<'static, Result<Option<Arc<dyn noded_client::Signer>>, KeyRefusal>> {
+        Box::pin(std::future::ready(Err(KeyRefusal::NoStore(
+            "This phone's key store can't be asked for a key without making one.".into(),
+        ))))
+    }
+
     fn key_storage(&self, keyring: &str) -> Result<KeyStorage, KeyRefusal> {
         #[cfg(any(target_os = "ios", target_os = "android"))]
         {

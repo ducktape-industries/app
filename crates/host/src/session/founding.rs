@@ -6,7 +6,7 @@ use std::future::Future;
 use std::sync::Arc;
 
 use super::{Account, Link, Screen, Session, SessionState, Slice, on_runtime, spawn_on_runtime};
-use crate::backend::founding::{Seat, founder_key};
+use crate::backend::founding::{Seat, founder_key, held_founder_key};
 use crate::backend::rpc_client;
 use crate::contract::{Fetched, Installed, LocalNode};
 pub use abi::founding::{Choice, Input, InputKind};
@@ -230,6 +230,15 @@ struct Record {
     consent: Option<(String, u64)>,
     #[serde(default)]
     workspace: Option<std::path::PathBuf>,
+    #[serde(default)]
+    keyring: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Keying {
+    Found,
+    ForAct,
+    ForDone,
 }
 
 /// The founder's consent and the key it made.
@@ -581,15 +590,16 @@ impl Founding {
             let same_node = record.endpoint == origin;
             same_node & (record.code == code)
         });
-        let consent = match (&self.record, same_founding) {
-            (Some(record), true) => record.consent.clone(),
-            _ => None,
+        let (consent, keyring) = match (&self.record, same_founding) {
+            (Some(record), true) => (record.consent.clone(), record.keyring.clone()),
+            _ => (None, None),
         };
         let record = Record {
             endpoint: origin,
             code,
             consent,
             workspace: self.state.node.clone(),
+            keyring,
         };
         self.resume(record, cx);
     }
@@ -659,7 +669,10 @@ impl Founding {
             },
             cx,
         );
-        self.make_key(network, founded, tell, cx);
+        match tell {
+            true => self.make_key(network, founded, None, Keying::Found, cx),
+            false => self.watch(first_watch(), cx),
+        }
     }
 
     fn forget(&mut self, cx: &mut Context<Self>) {
@@ -803,7 +816,32 @@ impl Founding {
         );
     }
 
+    fn waits_on_founder(&self) -> bool {
+        let Stage::Attached(attached) = &self.state.stage else {
+            return false;
+        };
+        attached
+            .heard
+            .as_ref()
+            .is_some_and(|heard| matches!(heard.waiting, Waiting::Sign { .. } | Waiting::Done))
+    }
+
+    fn take_up(&mut self, after: Keying, cx: &mut Context<Self>) -> bool {
+        let Some(record) = &self.record else {
+            return false;
+        };
+        let Some((network, founded)) = record.consent.clone() else {
+            return false;
+        };
+        let keyring = record.keyring.clone();
+        self.make_key(network, founded, keyring, after, cx);
+        true
+    }
+
     fn act(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.founder.is_none() && self.waits_on_founder() && self.take_up(Keying::ForAct, cx) {
+            return false;
+        }
         let Stage::Attached(attached) = &self.state.stage else {
             return true;
         };
@@ -915,15 +953,34 @@ impl Founding {
             return;
         };
         let consent = Some((network, founded));
-        self.keep(Record { consent, ..record }, true, cx);
+        let record = Record {
+            consent,
+            keyring: None,
+            ..record
+        };
+        self.keep(record, true, cx);
     }
 
-    fn make_key(&mut self, network: String, founded: u64, tell: bool, cx: &mut Context<Self>) {
+    fn make_key(
+        &mut self,
+        network: String,
+        founded: u64,
+        keyring: Option<String>,
+        keying: Keying,
+        cx: &mut Context<Self>,
+    ) {
         self.begin(cx);
         let named = network.clone();
-        let making = async move { founder_key(&named, founded).await };
-        self.call = Some(spawn_on_runtime(cx, making, move |this, made, cx| {
-            this.keyed(network, founded, tell, made, cx)
+        let asking = async move {
+            match keying {
+                Keying::Found => founder_key(&named, founded).await,
+                Keying::ForAct | Keying::ForDone => {
+                    held_founder_key(keyring, &named, founded).await
+                }
+            }
+        };
+        self.call = Some(spawn_on_runtime(cx, asking, move |this, key, cx| {
+            this.keyed(network, founded, keying, key, cx)
         }));
     }
 
@@ -931,13 +988,13 @@ impl Founding {
         &mut self,
         network: String,
         founded: u64,
-        tell: bool,
-        made: Result<Arc<dyn Signer>, String>,
+        keying: Keying,
+        key: Result<(String, Arc<dyn Signer>), String>,
         cx: &mut Context<Self>,
     ) {
         self.call = None;
-        let signer = match made {
-            Ok(signer) => signer,
+        let (keyring, signer) = match key {
+            Ok(key) => key,
             Err(error) => return self.fail(error, cx),
         };
         self.edit(|state| state.busy = false, cx);
@@ -948,10 +1005,32 @@ impl Founding {
             key: key.clone(),
         };
         self.founder = Some(Founder { consent, signer });
-        match tell {
-            true => self.tell(Said::Keyed(key), cx),
-            false => self.watch(first_watch(), cx),
+        match keying {
+            Keying::Found => self.keep_keyring(keyring, key, cx),
+            Keying::ForAct => {
+                self.act(cx);
+            }
+            Keying::ForDone => self.done(cx),
         }
+    }
+
+    fn keep_keyring(&mut self, keyring: String, key: Vec<u8>, cx: &mut Context<Self>) {
+        let Some(record) = self.record.clone() else {
+            return;
+        };
+        let record = Record {
+            keyring: Some(keyring),
+            ..record
+        };
+        self.record = Some(record.clone());
+        let keeping = keep(Some(record));
+        self.keeping = Some(spawn_on_runtime(cx, keeping, move |this, kept, cx| {
+            this.keeping = None;
+            match kept {
+                Ok(()) => this.tell(Said::Keyed(key), cx),
+                Err(error) => this.fail(error, cx),
+            }
+        }));
     }
 
     pub fn restart(&mut self, cx: &mut Context<Self>) {
@@ -960,6 +1039,9 @@ impl Founding {
 
     fn done(&mut self, cx: &mut Context<Self>) {
         self.watching = None;
+        if self.founder.is_none() && self.take_up(Keying::ForDone, cx) {
+            return;
+        }
         let Stage::Attached(attached) = &self.state.stage else {
             return;
         };
