@@ -1928,7 +1928,9 @@ impl Windows {
             (windows.common.prefs.clone())
                 .update(cx, |prefs, cx| prefs.note_spotlight(Some(&chain), ASK, cx));
             windows.close_spotlight(cx);
-            windows.open_link(&asking::link(&chain, quickchat), None, cx);
+            if let Some(link) = asking::link(&chain, quickchat) {
+                windows.open_link(&link, None, cx);
+            }
         })
         .detach();
     }

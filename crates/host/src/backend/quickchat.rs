@@ -38,9 +38,9 @@ pub fn ask_op(agent: u64, message_id: &str, text: &str) -> quickchat::Op {
     }
 }
 
-/// The link that opens quickchat `quickchat` of the network on `chain`.
-pub fn link(chain: &str, quickchat: u64) -> String {
-    format!("duck://{chain}/@{}/{quickchat}", quickchat::PROGRAM)
+/// The link that opens quickchat `quickchat` of the network whose chain id is `chain`.
+pub fn link(chain: &str, quickchat: u64) -> Option<String> {
+    ducklink::mint(chain, quickchat::PROGRAM, &[&quickchat.to_string()])
 }
 
 /// The quickchat a message was posted in, read off its conversation's key.
@@ -139,11 +139,16 @@ mod tests {
     }
 
     #[test]
-    fn a_quickchat_opens_by_its_namespaced_link() {
+    fn a_quickchat_link_is_minted_from_the_sessions_chain_id_and_parses_back() {
+        let minted = link("duckpond#725bcad1", 9).unwrap();
         assert_eq!(
-            link("duckpond-725bcad1", 9),
+            minted,
             "duck://duckpond-725bcad1/@ducktape-industries/quickchat/9"
         );
+        let parsed = ducklink::Link::parse(&minted).unwrap();
+        assert_eq!(parsed.program, quickchat::PROGRAM);
+        assert_eq!(parsed.tail, vec!["9".to_string()]);
+        assert_eq!(link("", 9), None);
     }
 
     #[test]
