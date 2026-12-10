@@ -91,7 +91,7 @@ blob is successfully held. no local."
   "operator git" key.
 - The git dependencies (programs, core, gpui-pre) are pinned by their forge
   URLs, `duck://duckpond-725bcad1/forge/<repo>`, so a build needs
-  git-remote-duck on `PATH` too, the mac relay's Mac included. README.md
+  git-remote-duck on `PATH` too, the Mac compute slots included. README.md
   "Dependency line" has the revs.
 
 ## Docs move with the code

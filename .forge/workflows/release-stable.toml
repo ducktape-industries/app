@@ -1,5 +1,5 @@
 # The stable release, which runs on no event: main is the one line every merge lands on, so a push no longer cuts a stable, and it is cut only by an explicit dispatch once one is wired.
-# A run builds Linux in a pod and macOS on the mac relay, the signer Developer ID signs the Mac app and publishes the release record as tag release/stable/<sequence>, then mirrors it to R2; ops/signer/README.md has the signer's half.
+# A run builds Linux in a pod and macOS as a compute run on the Mac release slot (mac-release), the signer Developer ID signs the Mac app and publishes the release record as tag release/stable/<sequence>, then mirrors it to R2; ops/signer/README.md has the signer's half.
 # publish and mirror wait on the contract job, run once linux and macos-sign are done (ops/contract-gate.py): `live`, while duckpond's /v1/status answers this commit's NODE_CONTRACT, offers the release; `held`, while duckpond is on an older one, mirrors it under app/contract/<N>/ for switch.toml to offer at the roll.
 name = "release-stable"
 
@@ -31,8 +31,8 @@ DUCKTAPE_CHANNEL = "stable"
 
 [[jobs]]
 id = "macos"
-runs-on = ["mac"]
-runners = [44]
+runs-on = ["mac-release"]
+image = "rust-1.96.1"
 steps = ["ops/release-macos.sh \"$OUT\""]
 
 [jobs.env]

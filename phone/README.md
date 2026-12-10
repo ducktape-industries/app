@@ -13,7 +13,7 @@ scrolling to its own controls.
 ## The checks a change gets
 
 - **Kotlin:** run `make -C phone android-check` (`compileDebugKotlin` alone, no Rust and no NDK) directly in an ordinary build Pod for changes to `android/`, with its JDK, SDK and Gradle home supplied by the build environment.
-- **Swift:** `make -C phone ios-check` type-checks `App.swift`, `Artifact.swift`, `InlinePages.swift` and `DeviceKeyStore.swift` against `Phone.h`, and the driver, with `swiftc -typecheck` (seconds; no Rust, XcodeGen or simulator). Nothing runs it on each change or push. It doesn't link, so an `@_cdecl` or `Phone.h` name Rust lacks shows only at `ios-sim` or the TestFlight archive.
+- **Swift:** `make -C phone ios-check` type-checks `App.swift`, `Artifact.swift`, `InlinePages.swift` and `DeviceKeyStore.swift` against `Phone.h`, with `swiftc -typecheck` (seconds; no Rust, XcodeGen or simulator). Nothing runs it on each change or push. It doesn't link, so an `@_cdecl` or `Phone.h` name Rust lacks shows only at `ios-sim` or the TestFlight archive.
 
 ## HTTPS links
 
@@ -89,20 +89,12 @@ navigation the page makes. On iOS a page's WebSockets to an address its view ser
 document-start script stands each one in, its traffic crosses a script message handler and `evaluateJavaScript`, and
 a new document or a changed served list closes them; Android serves none yet.
 
-## The mac service's driver
-
-`ios/Driver/Driver.swift` is an XCUITest bundle (`DucktapeDriver`, the `Ducktape` scheme's test target, so never in the
-archive) through which the mac service (core `ops/mac/mac.py`) taps the system UI the app's AX door can't see: the photo
-picker, permission alerts. `make -C phone ios-driver`, after `ios-sim`, builds it for testing and prints its
-`.xctestrun`. The Mac runs that with `xcodebuild test-without-building`, and the driver takes `{tap, app, deadline_ms}`
-commands from the Mac at `TEST_RUNNER_DUCKTAPE_DRIVER`, tapping the first element of `app` whose label contains `tap`.
-
 ## How a build reaches TestFlight
 
 `.forge/workflows/testflight.toml`, on a forge `Dispatch` of `testflight` on `main`, which runs at that
 branch's head:
 
-1. **archive** (the mac relay, account 44): `ops/testflight-archive.sh` takes the commit's committer time
+1. **archive** (a halo compute run on the Mac release slot, `mac-release`): `ops/testflight-archive.sh` takes the commit's committer time
    (`git show -s --format=%ct`) as the build number, as the desktop release's sequence. One commit is always one
    number, a later `main` commit a higher one, all far above the Expo builds' 2 and 3. It runs `tools/dep-gate.sh`,
    sources `ops/neutral-paths.sh` (the build machine's paths compile as neutral ones, and the archived binary is
@@ -135,7 +127,7 @@ distribution certificates); notarization alone works with less.
 - On a Mac with Xcode, XcodeGen and the Rust targets: `make -C phone ios-archive BUILD=1` gives
   `phone/ios/build/Ducktape.xcarchive`; Xcode's Organizer (or `xcodebuild -exportArchive`) signs and uploads it.
 
-App Store Connect takes builds only from a current Xcode: the mac relay's Mac keeps Xcode at a current major version.
+App Store Connect takes builds only from a current Xcode: the mac-ci VM behind the Mac release slot keeps Xcode at a current major version. The archive fetches XcodeGen itself (`ops/xcodegen-macos.sh`, pinned by sha256).
 
 ## Native image galleries
 

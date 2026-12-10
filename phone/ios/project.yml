@@ -15,9 +15,7 @@ targets:
   Ducktape:
     type: application
     platform: iOS
-    scheme:
-      testTargets:
-        - DucktapeDriver
+    scheme: {}
     dependencies:
       # a notice's own answers (AskContent) and a huddle's shared screen (Broadcast)
       - target: AskContent
@@ -82,19 +80,3 @@ targets:
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
-  DucktapeDriver:
-    type: bundle.ui-testing
-    platform: iOS
-    sources:
-      - Driver
-    dependencies:
-      - target: Ducktape
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: industries.ducktape.mobile.driver
-        IPHONEOS_DEPLOYMENT_TARGET: "17.0"
-        TEST_TARGET_NAME: Ducktape
-        GENERATE_INFOPLIST_FILE: YES
-        SWIFT_VERSION: "5.0"
-        TARGETED_DEVICE_FAMILY: "1"
-        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64

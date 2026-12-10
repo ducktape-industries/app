@@ -81,7 +81,7 @@ each client (desktop-stable, desktop-nightly, phone) before it stamps N, after
   once its sha256 is the record's, that run's record replacing the held one. It asks for no tag: the
   hold did.
 - **testflight** unpacks the archive the `archive` job packed (`ops/testflight-archive.sh` on the
-  mac relay), takes its build number (`CFBundleVersion`, the commit's committer time) and runs
+  Mac release slot), takes its build number (`CFBundleVersion`, the commit's committer time) and runs
   `xcodebuild -exportArchive` with destination `upload`, team `8464KRUNQG` and the notary key, which
   signs with a cloud-managed distribution certificate (`-allowProvisioningUpdates`; the key's role
   must be Admin, or App Manager with access to those certificates). Then it writes the record

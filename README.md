@@ -442,8 +442,10 @@ built on forge by `.forge/workflows/release-stable.toml`
 (which runs on no event: a stable is cut only by an explicit dispatch once one is wired)
 and `release-nightly.toml` (a `nightly` dispatch, once a day at `main`'s head): Linux in a pods check (`ops/release-linux.sh`, whose CEF
 `ops/cef-linux.sh` fetches into the build cache once per version, resuming a
-cut download, so cef-dll-sys's build script fetches nothing), macOS on
-the mac relay (`ops/release-macos.sh`, keyless, which also keeps the app
+cut download, so cef-dll-sys's build script fetches nothing), macOS as a
+compute run on the Mac release slot (`mac-release`, which only the mac-ci VM's
+reserved slot carries, confined by Seatbelt and called by forge alone;
+`ops/release-macos.sh`, keyless, which also keeps the app
 binary's dSYM as the check's `ducktape-app.dSYM.tar.gz`: put it beside the app
 and `sample`, `heap` and `malloc_history` name the frames), then the signer's
 `developer-id`, `release-manifest` and `r2-mirror` tools (`ops/signer/`, its
@@ -457,7 +459,7 @@ compilers write the cargo home, the checkout, the target dir and `$HOME` as
 `/cargo`, `/app`, `/target` and `/home`, and fails when a built binary still
 holds one of the build machine's own paths: a panic location or backtrace
 names no one's home folder.
-The phone's TestFlight builds take the same mac relay and signer
+The phone's TestFlight archive builds on the same Mac release slot and takes the same signer
 (`.forge/workflows/testflight.toml`, `phone/README.md`).
 
 ## Slow-block observations

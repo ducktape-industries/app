@@ -1,4 +1,4 @@
-# TestFlight: a `testflight` dispatch archives the phone app unsigned on the mac relay at the commit's build number (its committer time), and the signer's testflight tool signs it through the App Store Connect key, uploads it and tags the commit testflight/<build>.
+# TestFlight: a `testflight` dispatch archives the phone app unsigned as a compute run on the Mac release slot (mac-release) at the commit's build number (its committer time), and the signer's testflight tool signs it through the App Store Connect key, uploads it and tags the commit testflight/<build>.
 # upload waits on the contract job, run once archive is done (ops/contract-gate.py): `live`, while duckpond's /v1/status answers this commit's NODE_CONTRACT, uploads it, which releases it to the testers; `held`, while duckpond is on an older one, holds the archive in the mirror for switch.toml to upload at the roll.
 # phone/README.md has the whole path; ops/signer/README.md has the signer's half.
 name = "testflight"
@@ -13,8 +13,8 @@ channel = "ci"
 
 [[jobs]]
 id = "archive"
-runs-on = ["mac"]
-runners = [44]
+runs-on = ["mac-release"]
+image = "rust-1.96.1"
 steps = ["ops/testflight-archive.sh \"$OUT\""]
 
 [[jobs]]
