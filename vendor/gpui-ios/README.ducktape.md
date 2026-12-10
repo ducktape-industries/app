@@ -39,8 +39,8 @@ was (its one symlink, `LICENSE-APACHE`, copied as the file it named); the commit
 - `src/gpui_ios.rs`, `src/ios.rs`, `src/ios/window.rs`, `src/ios/text_input.rs`, `Cargo.toml`:
   UIKit owns touch editing in the focused text field, as in its own text views; zed's text input view
   is a hidden 1x1 view that only takes keys. The view spans the Metal view, clear, and takes a touch
-  only inside the focused field (`pointInside:withEvent:` against the input handler's
-  `element_bounds`); every other touch, and every touch UIKit does not recognise, goes on to the Metal
+  only inside the focused field (`pointInside:withEvent:` against the field's box the app tells
+  with `ios::set_text_frame`; gpui's `element_bounds` is the host's zero-size contract canvas); every other touch, and every touch UIKit does not recognise, goes on to the Metal
   view. It carries an editable `UITextInteraction`, so the caret, selection, handles, loupe, edit
   menu and the keyboard's floating cursor are UIKit's. `canPerformAction:withSender:` answers
   `cut:`, `copy:`, `paste:`, `select:` and `selectAll:` as a native field does (no cut or copy of a
@@ -48,9 +48,12 @@ was (its one symlink, `LICENSE-APACHE`, copied as the file it named); the commit
   and `cut:`, `copy:` and `paste:` reach the app through `ios::on_edit` as an `EditItem`, applied as
   the field's own action. The view may become first responder whenever the focused field takes
   text, and UIKit making it so (a tap in the field after the keyboard was put away) asks for the
-  keyboard again. Each reconciliation compares the field's box and where its text starts with what
-  it last told, and notifies the input delegate when either moved, so UIKit's caret follows a
-  scroll. The manifest adds objc2-ui-kit's `UITextInteraction` and `UIInteraction` features. The
+  keyboard again. UIKit's text geometry is answered in a plain subview that `textInputView` returns,
+  whose frame is the box the focused field's text is drawn in, scroll included, as the app tells it
+  with `ios::set_text_frame` on every frame the field is focused, so the caret, handles and loupe
+  ride along when the field moves or its text scrolls. A move is never told to the input delegate:
+  its selection and text notices reset the Korean keyboard, which composes in plain text with no
+  marked range. The manifest adds objc2-ui-kit's `UITextInteraction` and `UIInteraction` features. The
   harness test asserts that no action is offered, no touch taken and no keyboard asked with no
   field, which actions a caret, a secret and an empty field offer, and that a paste reaches
   `on_edit` once.

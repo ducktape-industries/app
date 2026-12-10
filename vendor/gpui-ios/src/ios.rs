@@ -51,7 +51,7 @@ pub(crate) use display::*;
 pub use platform::*;
 pub use text_input::on_edit;
 pub(crate) use window::*;
-pub use window::{set_keyboard, set_status_bar_style};
+pub use window::{set_keyboard, set_status_bar_style, set_text_frame};
 
 /// Returns the native platform implementation for iOS.
 pub fn current_platform(_headless: bool) -> std::rc::Rc<dyn gpui::Platform> {

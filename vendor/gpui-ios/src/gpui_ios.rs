@@ -29,6 +29,16 @@ pub struct Keyboard {
     pub secure: bool,
 }
 
+/// Where the focused text field sits and where its text is drawn, in window coordinates
+/// ([`ios::set_text_frame`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TextFrame {
+    /// The field's box: the text view takes touches over it.
+    pub field: gpui::Bounds<gpui::Pixels>,
+    /// The box its text is drawn in, which moves with the field's own scroll.
+    pub text: gpui::Bounds<gpui::Pixels>,
+}
+
 /// The keys a software keyboard shows (UIKit's `UIKeyboardType`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum KeyboardKind {

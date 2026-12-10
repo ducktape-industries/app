@@ -105,6 +105,11 @@ pub trait OsServices: Send + Sync + 'static {
     /// and comes back as [`Signal::Edit`]. Desktop and iOS: nothing.
     #[cfg(feature = "ui")]
     fn edit_menu(&self, _window: &Window, _menu: EditMenu) {}
+    /// Where the focused field sits and where its text is drawn, told on
+    /// every frame it is focused, for an OS whose own text view takes the
+    /// touches over the field and draws its caret (iOS). Elsewhere: nothing.
+    #[cfg(feature = "ui")]
+    fn text_frame(&self, _window: &Window, _frame: TextFrame) {}
     /// Open `url` outside the app with no hold on the app, where the
     /// platform's own opener would give the page one; `false` leaves `url`
     /// to the platform ([`open_web_page`]).
@@ -628,6 +633,17 @@ pub enum SoftKeyboard {
     Show(Keyboard),
     /// Down.
     Hide,
+}
+
+/// Where a focused field sits on screen and where its text is drawn, in
+/// window coordinates: the text's box moves with the field's own scroll.
+#[cfg(feature = "ui")]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextFrame {
+    /// The field's box.
+    pub field: Bounds<Pixels>,
+    /// The box its text is drawn in, scrolled.
+    pub text: Bounds<Pixels>,
 }
 
 /// The keyboard a field asks for: the keys it opens with, and whether what
@@ -1279,6 +1295,17 @@ pub mod testing {
 
     #[cfg(feature = "ui")]
     thread_local! {
+        static TEXT_FRAMES: std::cell::RefCell<Vec<TextFrame>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    /// The text frames this test thread's focused fields told the OS since the last read.
+    #[cfg(feature = "ui")]
+    pub fn text_frames_told_for_test() -> Vec<TextFrame> {
+        TEXT_FRAMES.take()
+    }
+
+    #[cfg(feature = "ui")]
+    thread_local! {
         static EDIT_MENU: std::cell::RefCell<Vec<EditMenu>> = const { std::cell::RefCell::new(Vec::new()) };
     }
 
@@ -1494,6 +1521,11 @@ pub mod testing {
         #[cfg(feature = "ui")]
         fn soft_keyboard(&self, _: &Window, want: SoftKeyboard) {
             SOFT_KEYBOARD.with_borrow_mut(|asked| asked.push(want));
+        }
+
+        #[cfg(feature = "ui")]
+        fn text_frame(&self, _: &Window, frame: TextFrame) {
+            TEXT_FRAMES.with_borrow_mut(|told| told.push(frame));
         }
 
         #[cfg(feature = "ui")]

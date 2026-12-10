@@ -41,6 +41,15 @@ pub mod ios {
         });
     }
 
+    /// Tells gpui_ios where the focused field sits, which its text view takes
+    /// touches over, and where its text is drawn, which UIKit draws the caret in.
+    pub fn text_frame(frame: ducktape_host::contract::TextFrame) {
+        ducktape_gpui_ios::ios::set_text_frame(ducktape_gpui_ios::TextFrame {
+            field: frame.field,
+            text: frame.text,
+        });
+    }
+
     pub(crate) fn hand_edits() {
         use ducktape_gpui_ios::EditItem;
         use ducktape_host::contract::{EditAction, Signal};
@@ -92,7 +101,7 @@ use ducktape_host::backend::app_log::{self, Launches};
 #[cfg(not(target_arch = "wasm32"))]
 use ducktape_host::contract::{
     Banners, EditMenu, KeyKind, KeyOpen, KeyRefusal, KeyStorage, Limits, MintInvite, OsFacts,
-    OsServices, Preload, RunnerConfig, Secrets, SoftKeyboard, ViewRunner,
+    OsServices, Preload, RunnerConfig, Secrets, SoftKeyboard, TextFrame, ViewRunner,
 };
 use ducktape_host::contract::{Dirs, Inbound, Signal};
 #[cfg(not(target_arch = "wasm32"))]
@@ -902,6 +911,13 @@ impl OsServices for PhoneOs {
             }
             SoftKeyboard::Hide => window.dismiss_virtual_keyboard(),
         }
+    }
+
+    fn text_frame(&self, _window: &Window, frame: TextFrame) {
+        #[cfg(target_os = "ios")]
+        ios::text_frame(frame);
+        #[cfg(not(target_os = "ios"))]
+        let _ = frame;
     }
 
     fn edit_menu(&self, window: &Window, menu: EditMenu) {

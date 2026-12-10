@@ -1,12 +1,12 @@
 use super::window::{IosWindowState, WindowReference};
-use crate::{EditItem, Keyboard, KeyboardKind};
+use crate::{EditItem, Keyboard, KeyboardKind, TextFrame};
 use gpui::{
     Autocapitalize, PlatformInputHandler, TextInputAction, TextInputConfiguration,
     TextInputStateChange, px,
 };
 use objc2::rc::{Retained, Weak};
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{
     NSArray, NSAttributedStringKey, NSComparisonResult, NSCopying, NSDictionary,
@@ -126,7 +126,8 @@ pub(super) struct TextInputIvars {
     selection_changed: Cell<bool>,
     content_changed: Cell<bool>,
     native_edit: Cell<bool>,
-    placed: Cell<Option<Placement>>,
+    field: Cell<Option<gpui::Bounds<gpui::Pixels>>>,
+    surface: Retained<UIView>,
 }
 
 define_class!(
@@ -156,8 +157,7 @@ define_class!(
         #[unsafe(method(pointInside:withEvent:))]
         fn point_inside(&self, point: CGPoint, _event: Option<&UIEvent>) -> bool {
             let editing = self.ivars().keyboard_eligible.get();
-            let field = self.with_handler(|handler| handler.element_bounds()).flatten();
-            editing && field.is_some_and(|field| holds(native_rect(field), point))
+            editing && self.ivars().field.get().is_some_and(|field| holds(native_rect(field), point))
         }
 
         #[unsafe(method(resignFirstResponder))]
@@ -182,11 +182,6 @@ define_class!(
                         .is_some_and(|selection| contains_range(&document, &selection.range))
                 }).unwrap_or(false);
             self.ivars().keyboard_eligible.set(eligible);
-            let placed = self.with_handler(placement).flatten();
-            let moved = placed.is_some_and(|placed| self.ivars().placed.replace(Some(placed)) != Some(placed));
-            if moved {
-                self.ivars().selection_changed.set(true);
-            }
             let wanted = eligible && self.ivars().keyboard_desired.get();
             if wanted {
                 if !self.isFirstResponder() { self.becomeFirstResponder(); }
@@ -539,7 +534,7 @@ define_class!(
             let count = bounds.len();
             let rectangles = bounds.into_iter().enumerate().map(|(index, bounds)| {
                     let this = SelectionRect::alloc(self.mtm()).set_ivars(SelectionRectIvars {
-                        rect: native_rect(bounds),
+                        rect: self.on_surface(native_rect(bounds)),
                         contains_start: index == 0,
                         contains_end: index + 1 == count,
                     });
@@ -551,6 +546,7 @@ define_class!(
         }
         #[unsafe(method_id(closestPositionToPoint:))]
         fn closest_position(&self, point: CGPoint) -> Option<Retained<UITextPosition>> {
+            let point = self.off_surface(point);
             self.with_handler(|handler| {
                 let offset = handler.character_index_for_point(gpui::point(px(point.x as f32), px(point.y as f32)))?;
                 allowed_range(handler, &(offset..offset)).then_some(offset)
@@ -574,9 +570,7 @@ define_class!(
         }
         #[unsafe(method_id(textInputView))]
         fn text_input_view(&self) -> Retained<UIView> {
-            // GPUI's bounds and hit testing use the rendering view's coordinate space,
-            // not the hidden responder's one-point frame.
-            self.superview().unwrap_or_else(|| self.retain().into_super())
+            self.ivars().surface.clone()
         }
     }
 
@@ -600,9 +594,11 @@ impl TextInputView {
             selection_changed: Cell::new(false),
             content_changed: Cell::new(false),
             native_edit: Cell::new(false),
-            placed: Cell::new(None),
+            field: Cell::new(None),
+            surface: UIView::new(main_thread),
         });
         let this: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: frame] };
+        this.addSubview(&this.ivars().surface);
         let interaction =
             UITextInteraction::textInteractionForMode(UITextInteractionMode::Editable, main_thread);
         let input: &UIResponder = &this;
@@ -698,7 +694,28 @@ impl TextInputView {
             handler.bounds_for_range(range)
         })
         .flatten()
-        .map(native_rect)
+        .map(|bounds| self.on_surface(native_rect(bounds)))
+    }
+
+    pub(super) fn set_text_frame(&self, frame: TextFrame) {
+        self.ivars().field.set(Some(frame.field));
+        let text = native_rect(frame.text);
+        if self.ivars().surface.frame() != text {
+            self.ivars().surface.setFrame(text);
+        }
+    }
+
+    fn on_surface(&self, rect: CGRect) -> CGRect {
+        let origin = self.ivars().surface.frame().origin;
+        CGRect::new(
+            CGPoint::new(rect.origin.x - origin.x, rect.origin.y - origin.y),
+            rect.size,
+        )
+    }
+
+    fn off_surface(&self, point: CGPoint) -> CGPoint {
+        let origin = self.ivars().surface.frame().origin;
+        CGPoint::new(point.x + origin.x, point.y + origin.y)
     }
 
     fn character_range(&self, offset: usize) -> Option<Retained<UITextRange>> {
@@ -898,20 +915,6 @@ impl FieldFacts {
     }
 }
 
-type Placement = (
-    gpui::Bounds<gpui::Pixels>,
-    Option<gpui::Bounds<gpui::Pixels>>,
-);
-
-fn placement(handler: &mut PlatformInputHandler) -> Option<Placement> {
-    if handler.marked_text_range().is_some() {
-        return None;
-    }
-    let field = handler.element_bounds()?;
-    let start = document_range(handler)?.start;
-    Some((field, handler.bounds_for_range(start..start)))
-}
-
 fn holds(rect: CGRect, point: CGPoint) -> bool {
     let x = point.x - rect.origin.x;
     let y = point.y - rect.origin.y;
@@ -1041,6 +1044,7 @@ pub(super) mod tests {
         stale_native_objects_test(main_thread);
         edit_actions_follow_the_field_test(main_thread);
         keyboard_edit_is_not_echoed_test(main_thread);
+        field_move_is_not_echoed_test(main_thread);
         let view = TextInputView::new(CGRect::ZERO, main_thread);
         let position = view.new_position(3);
         assert_eq!(view.validated_offset(&position), Some(3));
@@ -1322,6 +1326,47 @@ pub(super) mod tests {
         assert!(!view.ivars().native_edit.get());
         view.state_changed(TextInputStateChange::ContentChanged);
         assert!(view.ivars().content_changed.get() && view.ivars().selection_changed.get());
+    }
+
+    fn field_move_is_not_echoed_test(main_thread: MainThreadMarker) {
+        let screen = CGRect::new(CGPoint::ZERO, CGSize::new(400., 800.));
+        let view = TextInputView::new(screen, main_thread);
+        let delegate = InputDelegate::alloc(main_thread).set_ivars(RefCell::default());
+        let delegate: Retained<InputDelegate> = unsafe { msg_send![super(delegate), init] };
+        view.setInputDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+        let field = gpui::Bounds::new(
+            gpui::point(px(10.), px(500.)),
+            gpui::size(px(300.), px(40.)),
+        );
+        view.set_text_frame(TextFrame { field, text: field });
+        objc2::rc::autoreleasepool(|_| view.reconcile_text_input(sel!(reconcileTextInput)));
+        let moved = gpui::Bounds::new(
+            gpui::point(px(10.), px(200.)),
+            gpui::size(px(300.), px(80.)),
+        );
+        let scrolled = gpui::Bounds::new(
+            gpui::point(px(-40.), px(200.)),
+            gpui::size(px(300.), px(80.)),
+        );
+        view.set_text_frame(TextFrame {
+            field: moved,
+            text: scrolled,
+        });
+        objc2::rc::autoreleasepool(|_| view.reconcile_text_input(sel!(reconcileTextInput)));
+        assert!(
+            delegate.ivars().borrow().is_empty(),
+            "a field move reached the keyboard: {:?}",
+            delegate.ivars().borrow()
+        );
+        assert_eq!(view.ivars().field.get(), Some(moved));
+        let surface: Retained<UIView> = unsafe { msg_send![&*view, textInputView] };
+        assert_eq!(surface.frame(), native_rect(scrolled));
+        let caret = CGRect::new(CGPoint::new(15., 210.), CGSize::new(1., 20.));
+        assert_eq!(view.on_surface(caret).origin, CGPoint::new(55., 10.));
+        assert_eq!(
+            view.off_surface(CGPoint::new(55., 10.)),
+            CGPoint::new(15., 210.)
+        );
     }
 
     fn stale_native_objects_test(main_thread: MainThreadMarker) {

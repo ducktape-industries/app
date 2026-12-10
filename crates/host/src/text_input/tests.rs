@@ -276,3 +276,31 @@ fn a_keyboard_edit_is_told_in_its_call_and_an_app_edit_by_the_frame(cx: &mut Tes
     let (told, now) = told_and_now(&keys, &state, &mut native);
     assert_eq!(told, Some(now), "and the frame tells it");
 }
+
+#[gpui_kit::test]
+fn a_focused_field_tells_where_it_sits_and_where_its_text_scrolled(cx: &mut TestAppContext) {
+    let long = "a long line of text that runs well past the edge of a four hundred pixel field";
+    let (state, keys, mut native) = line(long, cx);
+    let end = long.encode_utf16().count();
+    native.update(|window, cx| {
+        keys.update(cx, |keys, cx| {
+            keys.set_selected_text_range(end..end, window, cx)
+        })
+    });
+    native.update(crate::render::draw_frame);
+    native.update(crate::render::draw_frame);
+    let told = crate::contract::testing::text_frames_told_for_test();
+    let (field, text) = native.update(|_, cx| {
+        let state = state.read(cx);
+        (state.input_bounds(), state.text_bounds())
+    });
+    let text = text.expect("the field was drawn");
+    assert_eq!(
+        told.last(),
+        Some(&crate::contract::TextFrame { field, text })
+    );
+    assert!(
+        text.origin.x < field.origin.x,
+        "the caret at the end scrolled the text: {text:?} in {field:?}"
+    );
+}

@@ -139,6 +139,18 @@ pub fn set_keyboard(keyboard: crate::Keyboard) {
     }
 }
 
+/// Set where the focused text field sits and where its text is drawn.
+///
+/// Every window's text input view takes it: it takes touches over the field
+/// and gives UIKit the text's box to draw the caret and selection in.
+pub fn set_text_frame(frame: crate::TextFrame) {
+    if let Some(platform) = super::application::current_platform() {
+        platform.application.with_windows(|window| {
+            window.text_input_view.set_text_frame(frame);
+        });
+    }
+}
+
 define_class!(
     #[unsafe(super = UIView)]
     #[thread_kind = MainThreadOnly]

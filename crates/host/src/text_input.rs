@@ -80,6 +80,11 @@ impl<M: InputModeKind> TextInput<M> {
             }
         }
         self.told = Some(now);
+        if let Some(text) = state.text_bounds() {
+            let field = state.input_bounds();
+            let frame = crate::contract::TextFrame { field, text };
+            crate::contract::os().text_frame(window, frame);
+        }
     }
 
     fn edit<R>(
