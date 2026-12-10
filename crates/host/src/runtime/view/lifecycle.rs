@@ -88,6 +88,15 @@ impl View {
                 false => Loaded::Seat { code: view, shown },
             });
         }
+        // compiled for this pane's seat out of this very blob: started as it
+        // is. A seat no pane holds is never started, however often it loads
+        if instance != 0 {
+            super::super::seat::hold_code(mounted);
+        }
+        let startable = instance != 0 && lock(mounted).slot.startable(code, &asked_of.components);
+        if startable {
+            return Self::start(program, code, mounted, asked_of, timing);
+        }
         let Some(client) = asked_of.client.as_ref() else {
             let reason = "not connected to a node yet";
             logged(None, "Failed", reason);
@@ -100,15 +109,6 @@ impl View {
             logged(None, "Failed", &reason);
             return Err(before_any_candidate(Failure::NotListed(reason)));
         };
-        // compiled for this pane's seat out of this very blob: started as it
-        // is. A seat no pane holds is never started, however often it loads
-        if instance != 0 {
-            super::super::seat::hold_code(mounted);
-        }
-        let startable = instance != 0 && lock(mounted).slot.startable(code, &asked_of.components);
-        if startable {
-            return Self::start(program, code, mounted, asked_of, timing);
-        }
         timing.started = Some(Instant::now());
         timing.path = "first";
         let key = crate::perf::Key::View { program, instance };
@@ -269,7 +269,6 @@ impl View {
         asked_of: &Connection,
         timing: &mut LoadTiming,
     ) -> Result<Loaded, Unloaded> {
-        super::super::seat::hold_code(mounted);
         let view = {
             let locked = lock(mounted);
             match &locked.slot {

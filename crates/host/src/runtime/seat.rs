@@ -588,9 +588,6 @@ pub(super) fn mounted(
     });
     drop(locked);
     drop(registry);
-    if compiled {
-        hold_code(&seat);
-    }
     let here = lock(&seat).slot.startable(code, &components);
     match load {
         Some(load) if here => load.land(|load, timing| {

@@ -1637,9 +1637,9 @@ fn a_program_is_streamed_into_the_cache_and_kept_only_whole() {
 }
 
 /// A pane that claims a seat compiled out of the blob the roster lists
-/// starts that code: its view is up when the claim returns, with nothing
-/// fetched or compiled again. Here the node is gone and the blob is off
-/// the disk by then, so a load that fetched would fail.
+/// starts that code once the loader holds it again, with nothing fetched
+/// or compiled again. Here the node is gone and the blob is off the disk
+/// by then, so a load that fetched would fail.
 #[test]
 fn a_claimed_seat_starts_the_code_it_compiled() {
     let view = view_declaring("Quick", "", Tint::None, "");
@@ -1665,10 +1665,6 @@ fn a_claimed_seat_starts_the_code_it_compiled() {
     };
     let _alive = node.network.clone();
     drop(node);
-    let preloaded = match &lock(&seat).slot {
-        Slot::Compiled(view) => view.clone(),
-        _ => panic!("the preload did not land compiled"),
-    };
     assert!(
         matches!(&lock(&seat).slot, Slot::Compiled(view) if view.held.is_none()),
         "the preload holds its code"
@@ -1684,32 +1680,21 @@ fn a_claimed_seat_starts_the_code_it_compiled() {
             code: Some((code, true)),
         }
     };
-    // as `mounted` claims it, on the claiming thread, which then starts it
-    claim(7).land(|load, timing| {
-        View::start(load.program, load.code, &load.seat, &load.asked_of, timing)
-    });
+    queue(claim(7));
     start_parked(&seat, "quick-view");
     assert!(
         matches!(&lock(&seat).slot, Slot::Ready(view) if view.name == "Quick" && view.instance == 7),
-        "the claim did not start the compiled view"
-    );
-    // as a loader hands on a seat claimed while its preload was on the way
-    lock(&seat).slot = Slot::Compiled(preloaded);
-    queue(claim(8));
-    start_parked(&seat, "quick-view");
-    assert!(
-        matches!(&lock(&seat).slot, Slot::Ready(view) if view.instance == 8),
-        "the loader started the compiled view"
+        "the loader did not start the compiled view"
     );
 }
 
 /// A pane that opens a program whose seat compiled out of the blob the
-/// roster lists has its view up in one poll of the start `mounted` parks
-/// (`Seat::new` polls it on the claiming thread, `start_here`): no loader
-/// and no stand-in between on the wasmtime runner. The node is gone and
-/// the blob off the disk by then, so a load would fail.
+/// roster lists, and let its code go, has its view up once the loader
+/// holds the code again and parks its start: `mounted` reads no code on
+/// the claiming thread. The node is gone and the blob off the disk by
+/// then, so a load that fetched would fail.
 #[test]
-fn a_pane_opens_its_compiled_view_at_once() {
+fn a_pane_opens_its_compiled_view_through_the_loader() {
     let network = crate::runtime::Network::new();
     const PROGRAM: &str = "opened-at-once";
     let view = view_declaring("At once", "", Tint::None, "");
@@ -1740,18 +1725,14 @@ fn a_pane_opens_its_compiled_view_at_once() {
         });
     lock(&network.seats).insert((PROGRAM, 0), seat);
     let opened = mounted(&network, PROGRAM, 7101);
-    let polled = futures::FutureExt::now_or_never(start_in(opened.clone(), PROGRAM));
-    let started = polled.is_some()
-        && matches!(&lock(&opened).slot, Slot::Ready(view) if view.name == "At once");
+    start_parked(&opened, PROGRAM);
+    let started = matches!(&lock(&opened).slot, Slot::Ready(view) if view.name == "At once");
     lock(&network.seats).remove(&(PROGRAM, 7101));
     network
         .roster
         .lock()
         .retain(|program| program.name != PROGRAM);
-    assert!(
-        started,
-        "the view was not up when the pane's claim returned"
-    );
+    assert!(started, "the loader did not start the compiled view");
 }
 
 /// A pane that lets its program go (a phone's Open closing it, a memory
@@ -1783,8 +1764,8 @@ fn a_seat_let_go_steps_back_to_its_code_and_stays_listed() {
         });
     lock(&network.seats).insert((PROGRAM, 0), seat);
     let opened = mounted(&network, PROGRAM, 7201);
-    let started = futures::FutureExt::now_or_never(start_in(opened.clone(), PROGRAM)).is_some()
-        && matches!(&lock(&opened).slot, Slot::Ready(_));
+    start_parked(&opened, PROGRAM);
+    let started = matches!(&lock(&opened).slot, Slot::Ready(_));
 
     let_go(&network, PROGRAM, 7201);
     let back = lock(&network.seats).get(&(PROGRAM, 0)).cloned();

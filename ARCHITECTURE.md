@@ -238,11 +238,13 @@ roster ─► blob ─► ducktape.view ─► compile ─► seat ─► tick �
    wasmtime with its code cache), lets the module go (`ViewCode::unheld`),
    as a seat its last pane left does (`let_go`): no instance exists, no
    `init` runs and no compiled code is held for a program nobody has
-   open. The pane that claims it maps the module back from the code
-   cache on the claiming thread (`seat::hold_code`, `ViewRunner::held`)
-   and starts it at once (`View::start`: instantiate and `init`, nothing
-   fetched or compiled again); with that file gone it is queued as a
-   load. A seat claimed while its preload is on the way keeps the module
+   open. The pane that claims it queues it as a load: the loader holds
+   the module again from the code cache (`seat::hold_code`,
+   `ViewRunner::held`, which may read and deserialize the whole file, so
+   the window thread never calls it) and parks its start for the seat's
+   thread (`View::start`: instantiate and `init`, nothing fetched or
+   compiled again); with that file gone the load fetches and compiles
+   it. A seat claimed while its preload is on the way keeps the module
    that preload made, and the pane starts it once the preload lands.
    No loader seats a view or begins a call into one: over an empty seat a
    pane holds, the prepared code is parked on the seat, whose own thread

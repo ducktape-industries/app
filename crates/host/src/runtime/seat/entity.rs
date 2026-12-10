@@ -122,9 +122,9 @@ pub(in crate::runtime) fn begin_start(mounted: Arc<Mutex<Mounted>>, program: &'s
 }
 
 /// The start parked on `mounted`, run here on the window thread: polled at
-/// once, so on the wasmtime runner the view is up before this returns (a
-/// pane opening a program it compiled shows no stand-in between), and
-/// finished by a task when its answers land later. Whether it finished.
+/// once, so on the wasmtime runner a parked view is up before this
+/// returns, and finished by a task when its answers land later. Whether it
+/// finished.
 fn start_here(mounted: &Arc<Mutex<Mounted>>, program: &'static str, cx: &mut App) -> bool {
     use futures::FutureExt as _;
     if lock(mounted).to_start.is_none() {
