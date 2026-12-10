@@ -128,6 +128,31 @@ pub type StatusSource =
 pub type HeadsSource =
     Rc<dyn Fn() -> LocalBoxStream<'static, Result<noded_client::wire::Head, noded_client::Error>>>;
 
+/// How a session reaches a node: the status asks and the heads of each origin.
+#[derive(Clone)]
+pub struct Reach {
+    pub status: Rc<dyn Fn(&str) -> StatusSource>,
+    pub heads: Rc<dyn Fn(&str) -> HeadsSource>,
+}
+
+/// What every Net hands its Session from `Common`: the nodes this device knows and how it reaches
+/// them.
+#[derive(Clone)]
+pub struct Nodes {
+    pub known: Entity<Known>,
+    pub reach: Reach,
+}
+
+impl Reach {
+    /// The node's own `/v1/status` and heads socket.
+    pub fn nodes() -> Self {
+        Self {
+            status: Rc::new(Session::status_source),
+            heads: Rc::new(Session::heads_source),
+        }
+    }
+}
+
 pub struct Session {
     state: SessionState,
     known: Entity<Known>,
@@ -137,7 +162,7 @@ pub struct Session {
     network: std::sync::Arc<crate::runtime::Network>,
     roster: Roster,
     source: Option<StatusSource>,
-    heads_of: Rc<dyn Fn(&str) -> HeadsSource>,
+    reach: Reach,
     connect: Option<Task<()>>,
     follow: Option<Task<()>>,
     asking: Option<Task<()>>,
@@ -165,9 +190,10 @@ impl Session {
         screen: Entity<Slice<Screen>>,
         network: std::sync::Arc<crate::runtime::Network>,
         roster: Roster,
-        known: Entity<Known>,
+        nodes: Nodes,
         cx: &gpui_kit::App,
     ) -> Self {
+        let Nodes { known, reach } = nodes;
         Self {
             state: SessionState::booted(known.read(cx).get()),
             known,
@@ -177,7 +203,7 @@ impl Session {
             network,
             roster,
             source: None,
-            heads_of: Rc::new(Self::heads_source),
+            reach,
             connect: None,
             follow: None,
             asking: None,
@@ -215,7 +241,7 @@ impl Session {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn heads_through(&mut self, heads: HeadsSource) {
-        self.heads_of = Rc::new(move |_: &str| heads.clone());
+        self.reach.heads = Rc::new(move |_: &str| heads.clone());
     }
 
     fn hand_runtime(
@@ -523,7 +549,7 @@ impl Session {
     /// Reaches the node at `origin`: its first status answers, and the
     /// network it serves becomes the one in hand.
     pub fn connect(&mut self, origin: String, cx: &mut Context<Self>) {
-        let source = Self::status_source(&origin);
+        let source = (self.reach.status)(&origin);
         self.connect_through(origin, source, cx);
     }
 
@@ -862,7 +888,7 @@ impl Session {
         if ask_first {
             self.ask_status(cx);
         }
-        let heads = (self.heads_of)(&self.state.connected_rpc);
+        let heads = (self.reach.heads)(&self.state.connected_rpc);
         self.follow = Some(cx.spawn(async move |this, cx| {
             on_runtime(async move {
                 let mut heard = heads();
@@ -1147,7 +1173,7 @@ impl Session {
             cx,
         );
         self.apply_status(status, cx);
-        self.source = Some(Self::status_source(&origin));
+        self.source = Some((self.reach.status)(&origin));
         self.start_follow(false, cx);
     }
 

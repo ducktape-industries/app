@@ -41,7 +41,7 @@ pub use networks::{
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use node::{HeadsSource, StatusSource};
-pub use node::{Link, Session, SessionEvent, SessionState};
+pub use node::{Link, Nodes, Reach, Session, SessionEvent, SessionState};
 pub use notifications::{Notifications, permission};
 pub use prefs::{
     DYNAMIC_TYPE_BODY, Prefs, TextSize, VIEW_MEMORY_REFUSED, text_scale, view_bytes_typed, view_mib,
@@ -76,6 +76,7 @@ pub struct Common {
     pub known: Entity<Known>,
     pub wakes: Entity<Wakes>,
     pub center: CenterHandle,
+    pub reach: Reach,
 }
 
 impl Common {
@@ -94,6 +95,7 @@ impl Common {
             known,
             wakes,
             center,
+            reach: Reach::nodes(),
         }
     }
 }
@@ -138,8 +140,12 @@ impl Net {
         };
         let session = {
             let (chain, account, screen) = (chain.clone(), account.clone(), screen.clone());
-            let (network, roster, known) = (network.clone(), roster.clone(), common.known.clone());
-            cx.new(|cx| Session::new(chain, account, screen, network, roster, known, cx))
+            let (network, roster) = (network.clone(), roster.clone());
+            let nodes = Nodes {
+                known: common.known.clone(),
+                reach: common.reach.clone(),
+            };
+            cx.new(|cx| Session::new(chain, account, screen, network, roster, nodes, cx))
         };
         let founding = {
             let (screen, session, account) = (screen.clone(), session.clone(), account.clone());
@@ -241,10 +247,9 @@ impl Shared {
         center: CenterHandle,
         cx: &mut App,
     ) -> Self {
-        let common = Common::new(center, mpsc::unbounded().1, cx);
+        let mut common = Common::new(center, mpsc::unbounded().1, cx);
+        common.reach = tests::still();
         let net = Net::over(&common, network, roster, cx);
-        net.session
-            .update(cx, |session, _| session.heads_through(tests::quiet()));
         Self::of(&common, &net)
     }
 }
@@ -265,7 +270,11 @@ pub mod tests {
         let account = cx.new(|_| Account::new(screen.clone(), prefs, known.clone()));
         cx.new(|cx| {
             let (network, roster) = (Network::new(), Roster::default());
-            let mut session = Session::new(chain, account, screen, network, roster, known, cx);
+            let nodes = Nodes {
+                known,
+                reach: Reach::nodes(),
+            };
+            let mut session = Session::new(chain, account, screen, network, roster, nodes, cx);
             session.apart_from_runtime();
             session.heads_through(quiet());
             session
@@ -296,6 +305,19 @@ pub mod tests {
             std::future::ready(answer(n)).boxed_local()
         });
         (source, asked)
+    }
+
+    /// Nodes that never answer, so every Net a test does not hand a source of its own waits: no
+    /// test reaches a socket.
+    pub(crate) fn still() -> Reach {
+        use futures::FutureExt as _;
+        let status = |_: &str| -> StatusSource {
+            std::rc::Rc::new(|| futures::future::pending().boxed_local())
+        };
+        Reach {
+            status: std::rc::Rc::new(status),
+            heads: std::rc::Rc::new(|_: &str| quiet()),
+        }
     }
 
     pub(crate) fn quiet() -> HeadsSource {

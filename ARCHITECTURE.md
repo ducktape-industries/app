@@ -601,8 +601,11 @@ draws nothing.
   entity owns the connect attempt and the follow of the node's `/v1/heads`
   socket as `Task`s (dropping one cancels it: a new attempt drops the last,
   disconnect drops both), a `StatusSource` (a closure answering `/v1/status`,
-  asked at connect and after a lost link; `Session::status_source` is the real
-  one, tests pass their own) and a `HeadsSource` (`Session::heads_source`),
+  asked at connect and after a lost link) and a `HeadsSource`, each made for an
+  origin by the `Reach` every `Net` takes from `Common` (`Reach::nodes`, the
+  node's own `/v1/status` and heads socket; a shell's tests reach `still`
+  nodes, which never answer, and hand each node they mean to answer a source
+  of their own),
   writes `Chain` from each head and each status answered (`height`, `heard`,
   `block_seen`, the node's status) and
   `Screen`, and pushes the network into `Account::take_up`. Strictly one
