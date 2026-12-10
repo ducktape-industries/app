@@ -6,6 +6,7 @@ use super::{
     Rail, Seats, Session, SidebarSlot, Slice,
 };
 use crate::runtime::{RailRow, Seat};
+use ducktape_host::backend::AnsweringAgent;
 use ducktape_host::session::{
     AccountState, Derived, KnownNetwork, KnownState, Link, Reads, SessionState, Standing,
     networks_of,
@@ -47,6 +48,14 @@ impl Bar {
     }
 }
 
+/// The agent new quickchats on this network open with, and the agents that answer the account
+/// here: none while they are read, or why they could not be.
+#[derive(Clone, PartialEq)]
+pub(crate) struct QuickchatChoice {
+    pub(crate) chosen: Option<u64>,
+    pub(crate) answering: Option<Result<Vec<AnsweringAgent>, String>>,
+}
+
 /// What an open menu of the chrome shows: the states it reads, held only while one is open.
 #[derive(Clone, PartialEq)]
 pub(crate) struct MenuStates {
@@ -54,6 +63,7 @@ pub(crate) struct MenuStates {
     pub(crate) known: KnownState,
     pub(crate) chain: Chain,
     pub(crate) account: AccountState,
+    pub(crate) quickchat: QuickchatChoice,
     pub(crate) notices: usize,
     pub(crate) notices_rev: u64,
 }
@@ -117,13 +127,23 @@ impl ChromeSources {
             networks: self.network_tiles(known, session, prefs.layout_or_default(), reads),
         };
         let a_menu_is_open = matches!(open, Some(Overlay::Menu(_) | Overlay::Network));
-        let menu = a_menu_is_open.then(|| MenuStates {
-            session: session.clone(),
-            known: known.clone(),
-            chain: reads.read(&self.chain).clone(),
-            account: account.clone(),
-            notices: notifications.row_count(),
-            notices_rev: notifications.entries_rev(),
+        let menu = a_menu_is_open.then(|| {
+            let account_network = reads.read(&self.account).network().to_owned();
+            let answering = (account.answering_agents.clone())
+                .filter(|answering| answering.network == account_network)
+                .map(|answering| answering.read);
+            MenuStates {
+                session: session.clone(),
+                known: known.clone(),
+                chain: reads.read(&self.chain).clone(),
+                account: account.clone(),
+                quickchat: QuickchatChoice {
+                    chosen: prefs.quickchat_agents.of(&session.chain),
+                    answering,
+                },
+                notices: notifications.row_count(),
+                notices_rev: notifications.entries_rev(),
+            }
         });
         ChromeDrawn {
             bar,

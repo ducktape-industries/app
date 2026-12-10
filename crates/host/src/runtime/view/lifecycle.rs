@@ -901,7 +901,6 @@ impl View {
         view.width = listing.width;
         view.height = listing.height;
         view.wire = listing.wire;
-        super::web::seen(program, &view.capabilities);
         super::opens::seen(
             program,
             view_wire::manifest::read_opens(bytes),
@@ -1237,7 +1236,6 @@ fn view_code(
     bytes: &[u8],
 ) -> ViewCode {
     let listing = manifest_of(bytes);
-    super::web::seen(program, &listing.capabilities);
     super::opens::seen(
         program,
         view_wire::manifest::read_opens(bytes),

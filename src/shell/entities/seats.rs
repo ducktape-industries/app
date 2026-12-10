@@ -5,7 +5,7 @@
 //! not, kept on top or not), and answers what a seat asks of the
 //! windows (`SeatsEvent`): a title to the desk holding its pane, a view
 //! seated to the desks holding it, a link or a float to `Windows`.
-use super::{Desk, Hosted, Overlays, Seats, Windows};
+use super::{Desk, Hosted, Seats, Windows};
 use crate::runtime::{ItemAsked, Placed, WindowKey, create, slot};
 use crate::shell::WindowKind;
 use crate::shell::layers::view_body;
@@ -21,7 +21,6 @@ pub(crate) struct DeskSeats {
     asked: BTreeMap<u64, u64>,
     turning: BTreeMap<u64, Named>,
     heard: Vec<(Entity<Seats>, Subscription)>,
-    settings: Vec<(Entity<Overlays>, Option<Hosted>, Subscription)>,
     _observing: Subscription,
 }
 
@@ -34,7 +33,6 @@ impl DeskSeats {
             asked: BTreeMap::new(),
             turning: BTreeMap::new(),
             heard: Vec::new(),
-            settings: Vec::new(),
             _observing: cx.observe(windows, |this, windows, cx| {
                 this.windows_moved(&windows, cx)
             }),
@@ -72,26 +70,6 @@ impl DeskSeats {
                 self.heard.push((seats, answering));
             }
         }
-        let every = windows.read(cx).every_settings();
-        self.settings.retain(|(held, ..)| every.contains(held));
-        for overlays in every {
-            if self.settings.iter().any(|(held, ..)| *held == overlays) {
-                continue;
-            }
-            let hosted = overlays.read(cx).hosted();
-            let hearing = cx.observe(&overlays, |this, overlays, cx| {
-                let now = overlays.read(cx).hosted();
-                let held = this
-                    .settings
-                    .iter_mut()
-                    .find(|(held, ..)| *held == overlays);
-                let moved = held.is_some_and(|held| std::mem::replace(&mut held.1, now) != now);
-                if moved {
-                    this.reconcile(cx);
-                }
-            });
-            self.settings.push((overlays, hosted, hearing));
-        }
         self.reconcile(cx);
     }
 
@@ -116,15 +94,7 @@ impl DeskSeats {
         let keeps_above = crate::shell::windows::can_keep_above(cx);
         let (layouts, handles, front, nets) = {
             let windows = windows.read(cx);
-            type Held = (
-                Layout,
-                bool,
-                Placed,
-                Entity<Seats>,
-                Option<Hosted>,
-                Option<Hosted>,
-                String,
-            );
+            type Held = (Layout, bool, Placed, Entity<Seats>, Option<Hosted>, String);
             let layouts: BTreeMap<WindowKey, Held> = windows
                 .by_window()
                 .iter()
@@ -139,13 +109,10 @@ impl DeskSeats {
                         over_window: false,
                     };
                     let layout = own.desk.read(cx).get().clone();
-                    let hosted = windows
-                        .settings_over(*key)
-                        .and_then(|overlays| overlays.read(cx).hosted());
                     let sidebar = own.sidebar.read(cx).hosted();
                     let chain = own.net.session.read(cx).get().chain.clone();
                     let seats = own.net.seats.clone();
-                    let held = (layout, on_desk, placed, seats, hosted, sidebar, chain);
+                    let held = (layout, on_desk, placed, seats, sidebar, chain);
                     (*key, held)
                 })
                 .collect();
@@ -158,7 +125,7 @@ impl DeskSeats {
             .into_iter()
             .map(|seats| (seats, BTreeMap::new()))
             .collect();
-        for (key, (layout, on_desk, placed, seats, hosted, sidebar, chain)) in &layouts {
+        for (key, (layout, on_desk, placed, seats, sidebar, chain)) in &layouts {
             let Some((_, places)) = wanted.iter_mut().find(|(held, _)| held == seats) else {
                 continue;
             };
@@ -179,10 +146,6 @@ impl DeskSeats {
                     ..*placed
                 };
                 places.insert(pane.instance, (pane.program, window, placed));
-            }
-            if let Some(hosted) = hosted {
-                let window = window.map(|window| (window, hosted.body, in_front));
-                places.insert(hosted.instance, (hosted.program, window, *placed));
             }
             if let Some(sidebar) = sidebar {
                 let window = window.map(|window| (window, sidebar.body, in_front));

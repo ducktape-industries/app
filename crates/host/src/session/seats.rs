@@ -248,8 +248,7 @@ impl Seats {
         let (rail, session) = (self.rail.downgrade(), self.session.downgrade());
         Rc::new(move |link: &str, cx: &App| {
             let chain = session.upgrade()?.read(cx).get().chain.clone();
-            let web_links = crate::backend::WebLinks::SystemBrowser;
-            let opening = rail.upgrade()?.read(cx).opening(link, &chain, web_links);
+            let opening = rail.upgrade()?.read(cx).opening(link, &chain);
             let Opening::Seat {
                 program,
                 route,

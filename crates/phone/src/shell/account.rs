@@ -24,7 +24,7 @@ use super::drawn::{AccountDrawn, Heading};
 use super::look::{self, Palette};
 use super::{Root, about, home, join};
 use ducktape_host::a11y::Control as _;
-use ducktape_host::backend::{Appearance, WebLinks};
+use ducktape_host::backend::Appearance;
 use ducktape_host::contract::{KeyLevel, KeyStorage};
 use ducktape_host::runtime::RailRow;
 use ducktape_host::session::{
@@ -415,9 +415,6 @@ pub fn tab(
                 .child(about::section("Appearance", None, palette))
                 .child(appearance(shared, palette, cx))
                 .child(look_rows(shared, palette, cx))
-                .children(
-                    (!cfg!(target_arch = "wasm32")).then(|| web_links_row(shared, palette, cx)),
-                )
                 .child(debug)
                 .child(about::section("Memory", None, palette))
                 .child(view_memory(memory, palette))
@@ -451,38 +448,6 @@ fn appearance(shared: &Shared, palette: Palette, cx: &mut Context<Root>) -> Div 
                     "Light and dark come from {}'s setting. Every program follows it too.",
                     crate::os::SYSTEM
                 )),
-        )
-}
-
-fn web_links_row(shared: &Shared, palette: Palette, cx: &mut Context<Root>) -> Div {
-    let now = shared.prefs.read(cx).get().web_links;
-    let choices = [
-        (WebLinks::Ducktape, "ducktape", None),
-        (WebLinks::SystemBrowser, "My browser", None),
-    ];
-    let set: Set<WebLinks> = |root, choice, cx| {
-        root.shared
-            .prefs
-            .update(cx, |prefs, cx| prefs.set_web_links(choice, cx));
-    };
-    div()
-        .pt(px(look::gap::XXS))
-        .pb(px(look::gap::LG))
-        .px(px(look::GUTTER))
-        .border_b_1()
-        .border_color(palette.border())
-        .flex()
-        .flex_col()
-        .gap(px(look::gap::XXS))
-        .child(
-            look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
-                .child("Open web links in"),
-        )
-        .child(picker("web-links", now, choices, true, palette, set, cx))
-        .child(
-            look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
-                .mt(px(look::gap::SM))
-                .child("My browser opens a web page in your phone's own browser, where saved passwords and Google sign-in work. duck:// links always open in ducktape."),
         )
 }
 

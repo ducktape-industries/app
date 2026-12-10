@@ -225,34 +225,6 @@ pub fn save_debug(on: bool) -> bool {
     edit_prefs(|prefs| prefs["debug"] = serde_json::json!(on))
 }
 
-/// Where a web link the app opens goes; per device, like the theme.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum WebLinks {
-    /// A ducktape Browser tab, where this build has one.
-    #[default]
-    Ducktape,
-    /// The system's default browser.
-    SystemBrowser,
-}
-
-pub fn load_web_links() -> WebLinks {
-    match read_prefs().unwrap_or_default()["web_links"].as_str() {
-        Some("system_browser") => WebLinks::SystemBrowser,
-        _ => WebLinks::Ducktape,
-    }
-}
-
-pub fn save_web_links(choice: WebLinks) -> bool {
-    edit_prefs(|prefs| match choice {
-        WebLinks::Ducktape => {
-            if let Some(prefs) = prefs.as_object_mut() {
-                prefs.remove("web_links");
-            }
-        }
-        WebLinks::SystemBrowser => prefs["web_links"] = serde_json::json!("system_browser"),
-    })
-}
-
 pub fn load_text_size() -> Option<u64> {
     read_prefs().unwrap_or_default()["text_size"].as_u64()
 }
@@ -463,16 +435,6 @@ mod tests {
         assert!(load_debug());
         assert!(save_debug(false));
         assert!(!load_debug());
-    }
-
-    #[test]
-    fn web_links_open_in_ducktape_until_the_system_browser_is_chosen_and_ducktape_is_no_key() {
-        assert_eq!(load_web_links(), WebLinks::Ducktape);
-        assert!(save_web_links(WebLinks::SystemBrowser));
-        assert_eq!(load_web_links(), WebLinks::SystemBrowser);
-        assert!(save_web_links(WebLinks::Ducktape));
-        assert_eq!(load_web_links(), WebLinks::Ducktape);
-        assert!(read_prefs().unwrap().get("web_links").is_none());
     }
 
     #[test]

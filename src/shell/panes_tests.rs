@@ -782,10 +782,8 @@ fn settings_moves_by_its_title_strip_and_stays_inside(cx: &mut TestAppContext) {
     );
 }
 
-/// Settings' nav heads each section with a heading named by its words as
-/// written, apart from the pages under it, which stay tabs.
 #[gpui_kit::test]
-fn settings_sections_are_headings_apart_from_their_pages(cx: &mut TestAppContext) {
+fn settings_is_one_flat_list_of_pages(cx: &mut TestAppContext) {
     let (_, _, view, mut native) = console(cx);
     show(
         &view,
@@ -801,14 +799,9 @@ fn settings_sections_are_headings_apart_from_their_pages(cx: &mut TestAppContext
             .find(|node| node["id"].as_str().is_some_and(|at| at.ends_with(id)))
             .unwrap_or_else(|| panic!("no {id}: {nodes:?}"))
     };
-    for words in ["This device", "Network"] {
-        let head = node(&format!("settings-group/{words}"));
-        assert_eq!(
-            (head["role"].as_str(), head["name"].as_str()),
-            (Some("Heading"), Some(words)),
-            "{words} heads its section"
-        );
-    }
+    let grouped = (nodes.iter())
+        .any(|node| (node["id"].as_str()).is_some_and(|id| id.contains("settings-group/")));
+    assert!(!grouped, "Settings has no group headings: {nodes:?}");
     for page in ["settings/appearance", "settings/networks"] {
         assert_eq!(node(page)["role"], "Tab", "{page} stays a page");
     }

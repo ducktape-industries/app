@@ -1739,8 +1739,7 @@ impl Root {
                 return;
             }
         }
-        let web_links = self.shared.prefs.read(cx).get().web_links;
-        match self.shared.rail.read(cx).opening(link, &chain, web_links) {
+        match self.shared.rail.read(cx).opening(link, &chain) {
             Opening::Seat {
                 program,
                 route,
@@ -4087,29 +4086,6 @@ mod tests {
             let saved = prefs.read_with(cx, |prefs, _| prefs.get().appearance);
             assert_eq!(saved, mode, "{choice} did not set the pref");
             assert_eq!(dark(cx), (chosen, chosen), "{choice}");
-        }
-    }
-
-    #[gpui_kit::test]
-    fn the_account_tab_saves_where_web_links_open(cx: &mut TestAppContext) {
-        use ducktape_host::backend::{WebLinks, load_web_links};
-        let (root, _, cx) = phone(cx);
-        let prefs = root.read_with(cx, |root, _| root.shared.prefs.clone());
-        click("tab/account", cx);
-        let chosen =
-            |cx: &mut VisualTestContext| prefs.read_with(cx, |prefs, _| prefs.get().web_links);
-        assert_eq!(
-            chosen(cx),
-            WebLinks::Ducktape,
-            "web links start in ducktape"
-        );
-        for (choice, picked) in [
-            ("web-links/my browser", WebLinks::SystemBrowser),
-            ("web-links/ducktape", WebLinks::Ducktape),
-        ] {
-            click(choice, cx);
-            assert_eq!(chosen(cx), picked, "{choice} did not set the pref");
-            assert_eq!(load_web_links(), picked, "{choice} never reached the file");
         }
     }
 

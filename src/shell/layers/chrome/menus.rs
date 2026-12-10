@@ -1,10 +1,10 @@
 //! The bar's drop-down menus: the node's status (height, epoch, hashes, the network's other nodes),
-//! the account (copy the number, add a device, a recovery key, Lock), and the networks this device
-//! knows, one row each. Plus the number, hash and date formatters they read by.
+//! the account on this network (its settings and views, the quickchat agent, a device, Lock), and
+//! the networks this device knows, one row each. Plus the formatters they read by.
 
 use super::Chrome;
 use crate::a11y::Control as _;
-use crate::shell::entities::{Account, Founding, Overlay, Popover, Session};
+use crate::shell::entities::{Account, Founding, Overlay, Popover, QuickchatChoice, Session};
 use crate::shell::ink::{Ink, mono, sans, words};
 use crate::shell::status_bar::pulse;
 use ducktape_host::session::{Link, NetworkAction, SWITCHER_TAIL, Standing, Surface, networks_of};
@@ -134,6 +134,19 @@ impl Chrome {
                         )
                     }))
                     .child(copy)
+                    .children(self.role_view(abi::role::VALIDATORS, cx).map(|view| {
+                        self.menu_row(
+                            "node-view",
+                            "This node…",
+                            self.closing(
+                                Overlay::Menu(Popover::Node),
+                                self.on_windows(move |windows, cx| {
+                                    windows.open_view(view, Some("here"), cx)
+                                }),
+                            ),
+                            ink,
+                        )
+                    }))
                     .child({
                         let founding = self.founding.clone();
                         self.menu_row(
@@ -181,32 +194,33 @@ impl Chrome {
         };
         let detail = format!("account {number} · {}", bar.network);
         let menu = Overlay::Menu(Popover::Account);
-        let account_view = self
-            .drawn
-            .read(cx)
-            .get()
-            .menu
-            .as_ref()
-            .and_then(|states| states.chain.node.as_ref())
-            .and_then(|node| node.roles.bound(abi::role::PROGRAMS).ok())
-            .map(|program| crate::runtime::intern(program));
+        let account_view = self.role_view(abi::role::PROGRAMS, cx);
+        let opens = |program: &'static str, route: Option<&'static str>| {
+            self.closing(
+                menu,
+                self.on_windows(move |windows, cx| windows.open_view(program, route, cx)),
+            )
+        };
         let mut rows = div().flex().flex_col().children(account_view.map(|view| {
             self.menu_row(
                 "account-view",
-                "Account",
-                self.closing(
-                    menu,
-                    self.on_windows(move |windows, cx| {
-                        let page = crate::shell::entities::SettingsPage::View {
-                            program: view,
-                            route: Some("account"),
-                        };
-                        windows.open_settings(Some(page), cx)
-                    }),
-                ),
+                "Account settings",
+                opens(view, Some("account")),
                 ink,
             )
         }));
+        let account_group = bar.rows.iter().filter(|row| {
+            let ships_a_view = row.ships == crate::runtime::Ships::View;
+            row.in_settings() & ships_a_view & (Some(row.program) != account_view)
+        });
+        for row in account_group {
+            let id = format!("account-view/{}", crate::runtime::slug(row.program));
+            rows = rows.child(self.menu_row(id, row.label.clone(), opens(row.program, None), ink));
+        }
+        let states = self.drawn.read(cx).get().menu.clone();
+        let quickchat = states
+            .map(|states| self.quickchat_agent(&states.quickchat, &states.session.chain, ink, cx));
+        rows = rows.children(quickchat);
         if bar.debug {
             rows = rows.child(self.menu_row(
                 "account-memory",
@@ -284,6 +298,147 @@ impl Chrome {
                     ))),
             );
         self.popover(Popover::Account, 300., body, ink, window, cx)
+    }
+
+    fn role_view(&self, role: &str, cx: &App) -> Option<&'static str> {
+        let drawn = self.drawn.read(cx).get();
+        let node = drawn.menu.as_ref()?.chain.node.as_ref()?;
+        let program = crate::runtime::intern(node.roles.bound(role).ok()?);
+        let ships_a_view = |row: &&crate::runtime::RailRow| {
+            row.program == program && row.ships == crate::runtime::Ships::View
+        };
+        drawn
+            .bar
+            .rows
+            .iter()
+            .find(ships_a_view)
+            .map(|row| row.program)
+    }
+
+    fn quickchat_agent(
+        &self,
+        choice: &QuickchatChoice,
+        chain: &str,
+        ink: &Ink,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let said = |id: &'static str, text: SharedString, color: Hsla| {
+            div().px(px(16.)).py(px(8.)).child(
+                sans(400, 13.)
+                    .id(id)
+                    .control(Role::Label, text.clone())
+                    .text_color(color)
+                    .child(text),
+            )
+        };
+        let agents = match &choice.answering {
+            None => {
+                let reading = "Reading the agents that answer you…".into();
+                return said("account-quickchat/reading", reading, ink.muted);
+            }
+            Some(Err(why)) => {
+                let unread = format!("The agents that answer you could not be read: {why}");
+                return said("account-quickchat/unread", unread.into(), ink.danger);
+            }
+            Some(Ok(agents)) => agents.clone(),
+        };
+        if agents.is_empty() {
+            let none = "No agent on this network answers you yet.".into();
+            return said("account-quickchat/none", none, ink.muted);
+        }
+        let chosen = (agents.iter())
+            .find(|agent| Some(agent.number) == choice.chosen)
+            .map_or_else(|| "Choose…".to_owned(), |agent| agent.name.clone());
+        let open = self.quickchat_open;
+        let surface = ink.surface;
+        let field = crate::a11y::keyboard(
+            sans(400, 14.)
+                .id("account-quickchat")
+                .control(Role::ComboBox, "Quickchat agent")
+                .h(px(36.))
+                .px(px(16.))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(12.))
+                .cursor_pointer()
+                .hover(move |style| style.bg(surface))
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.quickchat_open = !this.quickchat_open;
+                    cx.notify();
+                }))
+                .child("Quickchat agent")
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .px(px(8.))
+                        .h(px(26.))
+                        .border_1()
+                        .border_color(ink.strong)
+                        .text_color(ink.ink)
+                        .child(words("account-quickchat/chosen", chosen))
+                        .child(sans(400, 11.).text_color(ink.muted).child(match open {
+                            true => "▴",
+                            false => "▾",
+                        })),
+                ),
+            ink.ink,
+        );
+        let options = open.then(|| {
+            let options = agents.into_iter().map(|agent| {
+                let on = Some(agent.number) == choice.chosen;
+                let (prefs, chain, number) = (self.prefs.clone(), chain.to_owned(), agent.number);
+                let pick = cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.quickchat_open = false;
+                    prefs.update(cx, |prefs, cx| {
+                        prefs.set_quickchat_agent(&chain, number, cx)
+                    });
+                    cx.notify();
+                });
+                let name = SharedString::from(agent.name);
+                crate::a11y::keyboard(
+                    sans(if on { 500 } else { 400 }, 14.)
+                        .id(SharedString::from(format!("account-quickchat/{number}")))
+                        .control(Role::ListBoxOption, name.clone())
+                        .aria_selected(on)
+                        .h(px(32.))
+                        .pl(px(28.))
+                        .pr(px(16.))
+                        .flex()
+                        .items_center()
+                        .cursor_pointer()
+                        .text_color(match on {
+                            true => ink.ink,
+                            false => ink.muted,
+                        })
+                        .hover(move |style| style.bg(surface))
+                        .on_click(pick)
+                        .child(name),
+                    ink.ink,
+                )
+            });
+            div()
+                .id("account-quickchat/options")
+                .control(Role::ListBox, "Quickchat agents")
+                .flex()
+                .flex_col()
+                .children(options)
+        });
+        let hint = sans(400, 12.)
+            .px(px(16.))
+            .pb(px(6.))
+            .text_color(ink.muted)
+            .child("New quickchats on this network start with this agent.");
+        div()
+            .flex()
+            .flex_col()
+            .child(field)
+            .children(options)
+            .child(hint)
     }
 
     pub(super) fn network_menu(

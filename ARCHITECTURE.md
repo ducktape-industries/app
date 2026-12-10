@@ -53,9 +53,9 @@ What the app deliberately does not know:
   from the view's manifest. Three *system* programs are named, by role and
   nothing else: the identity role (the host's `backend/passkey.rs`, `backend/join.rs`:
   accounts and keys) and the programs role (`backend/views.rs`: the roster
-  query; Settings' Account sections, `shell/layers/chrome/menus.rs` and the
-  phone's Settings tab open its view, and the roster lists it in the group
-  `Settings`), and the validators role (Settings' This node opens its view
+  query; the account menu's Account settings (`shell/layers/chrome/menus.rs`)
+  and the phone's Settings tab open its view, and the roster lists it in the group
+  `Settings`), and the validators role (the node menu's This node opens its view
   at `here`), each at the id the node's `/v1/status` binds to the role
   (`noded_client::Client::bound`, `role_query`), so a renamed role program
   is followed with no app release.
@@ -124,7 +124,7 @@ the core free of every shell, OS and key crate.
 | `runtime.rs`, `runtime/` | seats, views (wasmtime), the kernel relay, replies, notify, store, clipboard, roster, `Seat` | ticks on the window thread, off the draw path; loads on loader threads; node calls on `views-kernel` |
 | `render.rs`, `render/` | `ViewTree`: one wire tree drawn as GPUI elements, each sized list below its root a state-owner `Boundary` view (`render/boundary.rs`), retained native state keyed by `AuthoredPath`, `wire::Event` out, accessibility mapping | window thread |
 | `render/av.rs`, `crates/av` | the camera and microphone pieces. With feature `av` (on by default), a camera's pictures per `Node::Camera` and a microphone's level per `Node::Microphone`, recorded and played back (`crates/av` holds every device call and every OS's words, one module per OS: V4L2 on Linux, AVFoundation on macOS, Camera2 on Android, cpal for sound everywhere; `render/av.rs` maps the pieces onto it and answers `camera.devices`, `microphone.devices` and `microphone.chime`); without it each piece draws a line and the methods are refused `unknown_request` | window thread (each device on its own thread) |
-| `render/web.rs`, `crates/web` | the web piece. With feature `web`, a page per `Node::Web` through CEF off-screen rendering (`crates/web` holds every CEF name; `render/web.rs` maps the piece onto it and picks the view that declares `web` for an https link); without it the piece draws a line and links go to the system browser | window thread (CEF's pump turns there) |
+| `render/web.rs`, `crates/web` | the web piece. With feature `web`, a page per `Node::Web` through CEF off-screen rendering (`crates/web` holds every CEF name; `render/web.rs` maps the piece onto it); without it the piece draws a line. A web link always goes to the system browser | window thread (CEF's pump turns there) |
 | `runtime/seat/frames.rs`, `render/embedded.rs` | frames (`Node::Embed`): a seat holds one seat per frame node whose box shows, by its authored path, running the view its link opens (the opener `Seats` hands it, read as `link.open` reads a link; routed within that view as the link moves, reseated for another, let go with the node or once out of sight, handed the node's `given` on `host.framed` and heard through its `on_ask`: the framed view's `host.frame_ask` leaves its seat as an intent the embedder's seat takes, reaches the embedder's view as `FrameAsked` under the embedder's own number and is answered by `host.frame_answer`, an embed with no `on_ask` refusing it unheard), a card past the second frame (frames go two deep), where no view opens the link, or where the link opens the program its parent runs (a chat link inside chat); the tree draws each in its box (a framed root that fills its body gets the box's cap, any other is as tall as it draws, up to the cap, read off the seat, which notifies as a frame moves it; it lays the view out at the box's own width, since the view's minimum is a window's and a pane's, not a frame's), tells its seat the body it lays out in and whether it shows, and a frame is seated only by its box showing: a new frame starts asleep (`Framed::Asleep`) and draws an empty box at its style's own size, an out-of-sight frame lets its seat go and draws an empty box of its last height, and either is seated with its link, `given` and `on_ask` the first time its box shows; a press inside moves the keys in, and the frame's root is one more node on the window's one key path (`render/interactivity.rs` `key_down`: the focused field first, then the nodes around it that consume the key, nearest first, across frames; a key the field takes is no one else's, any other goes on up), and only the open-link family, badges and notices pass up; a view's `link.shows` leaves its seat as an intent the seat answers link by link as a frame of it would open each: none where it would be a card, else whether that view's manifest says it draws stills (`runtime/opens.rs`, from the manifest's `stills` line) | window thread |
 | `backend/` (core) | what crosses the process boundary on every host: `noded` client and signed `Frame`, `session` (the seated key, any `noded_client::Signer`), `views`, `prefs`, recent nodes, `app_log` (the app's log: one format and panic hook for every shell, and the phone's file begun at each launch beside the one before), `identity`, `join` (another device), `live` (the live session with the node's relay over core's `live-wire`: QUIC on the node's live port, or the websocket `/v1/live`; one per connection, on `Connection.live`, closed at quit) | async, polled where the caller polls (see below) |
 | `src/os.rs`, `src/backend/` (desktop) | the desktop's `OsServices` (`app_dirs`, the freedesktop / macOS banners, `invite`), `device_key`, `key_dir`, `passkey` through `auth_page` and `loopback`, `recovery`, `send` (`ducktape-app send`: one transaction from the terminal, signed with the device key), `halos` (this computer's halo of each network: the `halo` of the ducktape release this build names, fetched and sha256-checked into `<ducktape home>/halos/halo` once per app run as `local_node` fetches a founding's node (every start waits on that one placement, and later starts and relaunches reuse it), run once per workspace `<ducktape home>/halos/<network>-<founded>` in a process group of its own: a start on a workspace whose halo runs hears that halo, its newest step first, every step and the end go to every start hearing it, and it ends when stopped or when the last start hearing it leaves; it says `key <hex>` then `http <url>` on stdout; exit 75, halo-node's EndpointLost, is the one end that relaunches, an asked stop is Asked, any other end is Stopped: Unstarted (fetch, placement or spawn), Exited with its last stderr line, or Unlisted), `convert` (JSON and a program's bytes, for `send` and the gateway) | same |
@@ -758,7 +758,7 @@ draws nothing.
   host's to open (`OsServices::open_window`), asked with the window's
   address: a view's or an artifact's pane by its duck link, the app's own
   windows by a `ducktape:` address (ducktape:desk/CHAIN for a console,
-  ducktape:settings/PAGE or ducktape:settings/view/PROGRAM/ROUTE,
+  ducktape:settings/PAGE,
   ducktape:help, ducktape:memory, ducktape:spotlight, ducktape:add-device,
   ducktape:consent, ducktape:account, ducktape:notifications; a menu of the
   bar is its console's). The desktop answers with an OS window, which
@@ -800,7 +800,8 @@ draws nothing.
   (`Windows::artifact_window`, raised when its page is already open);
   Settings is a pop-out like any program's, addressed by its page
   (`layout::SETTINGS`, its pane drawing `OverlayLayer` alone over the one
-  Settings `Overlays` that `Windows` keeps, so it cycles, carries the
+  Settings `Overlays` that `Windows` keeps, on the console's network and
+  moved with it when the console switches network, so it cycles, carries the
   header and opens another as a program window does); whatever a
   pop-out's header opens that the pop-out does not draw itself (all but
   its own menus: Settings, "Add a device…", the network switcher) moves
@@ -1307,9 +1308,9 @@ House words, and where one word means several things.
   click opens it, the groups opened kept in prefs.json (`open_groups`); a
   closed group still lists its views with a window open. The group
   `Settings` (`RailRow::in_settings`; the programs role's view is put in
-  it) is no row, tab or tile: Settings lists those views among its
-  sections and draws the one picked in its page area (`Overlays::hosted`,
-  placed by `DeskSeats`). A phone's Home
+  it) is no row, tab or tile: the account menu lists those views, Account
+  settings first, and each opens as a pane on the console's desk as a
+  program's tab does (`Windows::open_view`). A phone's Home
   shows the group as one tile opening a page of its views (`Page::Group`,
   `crates/phone/src/shell/group.rs`), the menu bar draws the group as one tab where its first view's tab stood (`rail-group/<group>`), whose menu (`Popover::Group`) lists its views and opens the one picked as its tab would, and Search names a grouped view's
   group beside it

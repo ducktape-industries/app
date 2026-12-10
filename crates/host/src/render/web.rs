@@ -3,15 +3,11 @@
 //! piece is a `ducktape_web::Page` (crates/web: CEF, or a phone's own web view), one
 //! per node (an artifact's per node and link), kept from the frame that first has it
 //! to the frame that no longer does; without it a piece is its address as a
-//! link and every https link goes to the system browser. Callers need
-//! no `cfg`:
+//! link. Callers need no `cfg`:
 //! - `main`: [`subprocess`] first, [`shutdown`] after the app returns;
 //! - the tree: [`ViewTree::web`] and [`ViewTree::artifact`] draw a piece, [`Pages::retain`] keeps a
-//!   frame's pages;
-//! - a view's manifest: [`seen`] records whose declares `browse` (a frame
-//!   with a web piece from one that does not declare `web` is refused where every piece's
-//!   capability is checked, `runtime/view/requests.rs`);
-//! - a link: [`view_for`] names the view an https link opens in.
+//!   frame's pages (a frame with a web piece from a view that does not declare `web` is
+//!   refused where every piece's capability is checked, `runtime/view/requests.rs`).
 
 use super::*;
 use crate::a11y::Control as _;
@@ -30,10 +26,6 @@ pub fn shutdown() {
     #[cfg(feature = "web")]
     ducktape_web::shutdown();
 }
-
-// which view may draw a page is the runtime's rule (a frame is judged as
-// it lands, a manifest as it is read); the links follow it here
-pub use crate::runtime::web::{seen, view_for};
 
 pub struct Opened(pub String);
 

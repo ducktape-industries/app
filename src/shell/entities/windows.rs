@@ -35,7 +35,7 @@ use super::{
 };
 use crate::runtime::notify::{CenterHandle, Entry};
 use crate::runtime::{ItemAsked, WindowKey};
-use crate::shell::address::{Address, SettingsAt};
+use crate::shell::address::Address;
 use crate::shell::layers::{self, WindowRoot};
 use crate::shell::windows::{release_window_input, remove};
 use crate::shell::{WindowKind, theme, windows};
@@ -322,7 +322,7 @@ impl Windows {
             hidden: BTreeSet::new(),
             asked: None,
             compositor_sizes: windows::compositor_sizes(cx),
-            settings: cx.new(|cx| Overlays::new(&home.session, cx)),
+            settings: cx.new(|_| Overlays::of_the_app()),
         };
         this.reopen = (this.kept.records())
             .filter(|(_, kept)| kept.open)
@@ -811,7 +811,7 @@ impl Windows {
                 Some(at) => self.parked.remove(at),
                 None => console_of(net, cx),
             };
-            let was = self.swap_in(next);
+            let was = self.swap_in(next, cx);
             if was.key.is_some() {
                 self.parked.push(was);
             }
@@ -824,9 +824,15 @@ impl Windows {
         cx.notify();
     }
 
-    fn swap_in(&mut self, console: Console) -> Console {
+    fn set_home(&mut self, net: Net, cx: &mut Context<Self>) -> Net {
+        let was = std::mem::replace(&mut self.home, net.clone());
+        self.settings_follow_the_console(&net, cx);
+        was
+    }
+
+    fn swap_in(&mut self, console: Console, cx: &mut Context<Self>) -> Console {
         Console {
-            net: std::mem::replace(&mut self.home, console.net),
+            net: self.set_home(console.net, cx),
             key: std::mem::replace(&mut self.console, console.key),
             launcher: std::mem::replace(&mut self.launcher, console.launcher),
             desk_bounds: std::mem::replace(&mut self.desk_bounds, console.desk_bounds),
@@ -964,6 +970,7 @@ impl Windows {
         self.console.and_then(|key| self.by_window.get(&key))
     }
 
+    #[cfg(test)]
     pub(crate) fn settings_over(&self, key: WindowKey) -> Option<&Entity<Overlays>> {
         let own = self.by_window.get(&key)?;
         match own.kind {
@@ -971,15 +978,6 @@ impl Windows {
             WindowKind::View { program } if program == layout::SETTINGS => Some(&self.settings),
             _ => None,
         }
-    }
-
-    pub(crate) fn every_settings(&self) -> Vec<Entity<Overlays>> {
-        let consoles = self
-            .by_window
-            .values()
-            .filter(|own| own.kind == WindowKind::Console);
-        let consoles = consoles.map(|own| own.overlays.clone());
-        consoles.chain([self.settings.clone()]).collect()
     }
 
     /// The windows as the AX door names them, each name kept for the
@@ -1102,7 +1100,6 @@ impl Windows {
             rail: net.rail.clone(),
             notifications: net.notifications.clone(),
             chain: net.chain.clone(),
-            seats: net.seats.clone(),
             known: self.common.known.clone(),
             keeps_above: crate::shell::windows::can_keep_above(cx),
         }
@@ -1427,7 +1424,7 @@ impl Windows {
                     Some(Overlay::Settings(page)) => page,
                     _ => SettingsPage::default(),
                 };
-                Address::Settings(SettingsAt::of(page))
+                Address::Settings(page)
             }
             WindowKind::View {
                 program: layout::HELP,
@@ -1658,11 +1655,10 @@ impl Windows {
         let overlays = self.settings.clone();
         let home = self.home.clone();
         match page {
-            Some(page) => Overlays::open_page(&overlays, page, &home, cx),
+            Some(page) => Overlays::open_page(&overlays, page, cx),
             None => overlays.update(cx, |overlays, cx| overlays.open_settings(cx)),
         }
-        let net = self.net_showing(layout::SETTINGS, cx);
-        self.own_window_seat(&net, layout::SETTINGS, None, false, None, cx);
+        self.own_window_seat(&home, layout::SETTINGS, None, false, None, cx);
     }
 
     fn open_address(&mut self, address: Address, cx: &mut Context<Self>) {
@@ -1677,7 +1673,7 @@ impl Windows {
             }
             Address::Help => self.open_help(cx),
             Address::Memory => self.open_memory(cx),
-            Address::Settings(at) => self.open_settings_at(at, cx),
+            Address::Settings(page) => self.open_settings(Some(page), cx),
             Address::Spotlight => self.show_spotlight(cx),
             Address::AddDevice => self.show_add_device(cx),
             Address::Consent => self.sync_consent(cx),
@@ -1686,28 +1682,6 @@ impl Windows {
                 self.show_account_of(&home, cx);
             }
             Address::Notifications => self.show_notifications(cx),
-        }
-    }
-
-    fn open_settings_at(&mut self, at: SettingsAt, cx: &mut Context<Self>) {
-        let (program, route) = match at {
-            SettingsAt::Page(page) => return self.open_settings(Some(page), cx),
-            SettingsAt::View { program, route } => (program, route),
-        };
-        let listed = (self.home.rail.read(cx).rows().iter())
-            .find(|row| row.program == program)
-            .map(|row| row.program);
-        let Some(listed) = listed else {
-            return self.notice(format!("{program} is not a view on this network."), cx);
-        };
-        let page = SettingsPage::View {
-            program: listed,
-            route: None,
-        };
-        self.open_settings(Some(page), cx);
-        if let Some(route) = route {
-            let home = self.home.clone();
-            Overlays::route_hosted(&self.settings, route, &home, cx);
         }
     }
 
@@ -2121,7 +2095,7 @@ impl Windows {
             Some(_) => None,
         };
         if let Some(next) = next {
-            self.swap_in(next);
+            self.swap_in(next, cx);
         }
         if self.front == Some(key) {
             self.front = None;
@@ -2599,6 +2573,16 @@ impl Windows {
         }
     }
 
+    pub(crate) fn open_view(
+        &mut self,
+        program: &'static str,
+        route: Option<&'static str>,
+        cx: &mut Context<Self>,
+    ) {
+        let home = self.home.clone();
+        self.open_seat(program, route.map(str::to_owned), None, &home, cx);
+    }
+
     pub(crate) fn open_memory(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
         if let Some(own) = self.console_own() {
@@ -2760,15 +2744,9 @@ impl Windows {
             return;
         }
         let here = session.chain.clone();
-        let web_links = self.common.prefs.read(cx).get().web_links;
-        let rail = self.home.rail.read(cx);
-        let (now, later): (Vec<_>, Vec<_>) =
-            std::mem::take(&mut self.held)
-                .into_iter()
-                .partition(|(chain, link)| {
-                    chain.as_deref().is_none_or(|chain| chain == here)
-                        & rail.decides(link, web_links)
-                });
+        let (now, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.held)
+            .into_iter()
+            .partition(|(chain, _)| chain.as_deref().is_none_or(|chain| chain == here));
         self.held = later;
         for (_, link) in now {
             self.open_link(&link, None, cx);
@@ -2833,8 +2811,7 @@ impl Windows {
     fn open_link_into(&mut self, link: &str, opens: Opens, cx: &mut Context<Self>) {
         let _timed = timed();
         let chain = self.home.session.read(cx).get().chain.clone();
-        let web_links = self.common.prefs.read(cx).get().web_links;
-        match self.home.rail.read(cx).opening(link, &chain, web_links) {
+        match self.home.rail.read(cx).opening(link, &chain) {
             Opening::Seat {
                 program,
                 route,
@@ -3450,23 +3427,14 @@ impl Windows {
         let _timed = timed();
         self.taken_up = None;
         self.active = None;
-        let left = std::mem::replace(&mut self.home, net.clone());
+        let left = self.set_home(net.clone(), cx);
         if let Some(console) = self.console {
             let kind = self
                 .by_window
                 .get(&console)
                 .map_or(WindowKind::Console, |own| own.kind);
             self.make_own(console, kind, &net, cx);
-            let entities = self.entities(&net, cx);
-            let handle = self.handles.get(&console).copied();
-            let view = self.views.get(&console).cloned();
-            if let (Some(handle), Some(view)) = (handle, view) {
-                cx.defer(move |cx| {
-                    let _ = handle.update(cx, |_, window, cx| {
-                        view.update(cx, |root, cx| root.over(entities, window, cx))
-                    });
-                });
-            }
+            self.draw_over(console, &net, cx);
         }
         self.shown_moved(&left, cx);
         let launcher = *net.screen.read(cx).get() != Screen::Desk;
@@ -3480,6 +3448,37 @@ impl Windows {
         self.drop_unshown(cx);
         self.open_held(cx);
         cx.notify();
+    }
+
+    fn draw_over(&self, key: WindowKey, net: &Net, cx: &mut Context<Self>) {
+        let entities = self.entities(net, cx);
+        let handle = self.handles.get(&key).copied();
+        let view = self.views.get(&key).cloned();
+        if let (Some(handle), Some(view)) = (handle, view) {
+            cx.defer(move |cx| {
+                let _ = handle.update(cx, |_, window, cx| {
+                    view.update(cx, |root, cx| root.over(entities, window, cx))
+                });
+            });
+        }
+    }
+
+    fn settings_follow_the_console(&mut self, net: &Net, cx: &mut Context<Self>) {
+        let settings = WindowKind::View {
+            program: layout::SETTINGS,
+        };
+        let elsewhere: Vec<WindowKey> = (self.by_window.iter())
+            .filter(|(_, own)| own.kind == settings)
+            .filter(|(_, own)| own.net != *net)
+            .map(|(key, _)| *key)
+            .collect();
+        for key in elsewhere {
+            self.make_own(key, settings, net, cx);
+            self.by_window[&key]
+                .desk
+                .update(cx, |desk, cx| desk.popin(Pane::new(layout::SETTINGS), cx));
+            self.draw_over(key, net, cx);
+        }
     }
 
     fn shows(&self, net: &Net) -> bool {

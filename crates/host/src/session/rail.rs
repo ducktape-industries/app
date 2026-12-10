@@ -5,8 +5,7 @@
 //! (the session empties the roster then); the badges come from each view's
 //! `Intent::Badge` (`Seats`), and go when the network is left.
 use super::{Session, SessionEvent};
-use crate::backend::WebLinks;
-use crate::runtime::{Link, Network, Prep, RailRow, Roster};
+use crate::runtime::{Link, Network, RailRow, Roster};
 use futures::StreamExt as _;
 use futures::channel::mpsc::UnboundedReceiver;
 use gpui_kit::{Context, Entity, Subscription, Task};
@@ -64,11 +63,10 @@ impl Rail {
         self.network.parse_link(&self.roster, link)
     }
 
-    /// Where `link` goes, read against the programs the node lists,
-    /// `chain`, the chain in hand, and `web_links`, where this device opens
-    /// a web link. Each shell opens it its own way (the desktop's desk, the
-    /// phone's stack).
-    pub fn opening(&self, link: &str, chain: &str, web_links: WebLinks) -> Opening {
+    /// Where `link` goes, read against the programs the node lists and
+    /// `chain`, the chain in hand. Each shell opens it its own way (the
+    /// desktop's desk, the phone's stack).
+    pub fn opening(&self, link: &str, chain: &str) -> Opening {
         let lists = |program: &str| self.lists(program);
         let parsed = self.parse_link(link);
         let taker = |taken: &str| crate::runtime::opens::taker(chain, taken, lists);
@@ -76,26 +74,12 @@ impl Rail {
             return taken;
         }
         let opener = |path: &str| crate::runtime::opens::view_for(path, lists);
-        let browse_view = crate::render::web::view_for;
-        opening(parsed, lists, opener, browse_view, web_links, chain)
+        opening(parsed, lists, opener, chain)
     }
 
     /// Whether the node lists `program`.
     pub fn lists(&self, program: &str) -> bool {
         self.roster.lists(program)
-    }
-
-    pub fn decides(&self, link: &str, web_links: WebLinks) -> bool {
-        let Link::Web(url) = self.parse_link(link) else {
-            return true;
-        };
-        match web_links {
-            WebLinks::SystemBrowser => true,
-            WebLinks::Ducktape => {
-                crate::render::web::view_for(&url).is_some_and(|view| self.lists(view))
-                    || self.rows.iter().all(|row| row.prep == Prep::Settled)
-            }
-        }
     }
 
     pub fn rows(&self) -> &[RailRow] {
@@ -214,8 +198,6 @@ fn opening(
     parsed: Link,
     lists: impl Fn(&str) -> bool,
     opener: impl Fn(&str) -> Option<&'static str>,
-    browse_view: impl Fn(&str) -> Option<&'static str>,
-    web_links: WebLinks,
     chain: &str,
 ) -> Opening {
     let seat = |program, route, notice| Opening::Seat {
@@ -253,16 +235,7 @@ fn opening(
                 seat(program, None, Some(said))
             }
         }
-        Link::Web(url) => {
-            let tab = match web_links {
-                WebLinks::Ducktape => browse_view(&url).filter(|view| lists(view)),
-                WebLinks::SystemBrowser => None,
-            };
-            match tab {
-                Some(program) => seat(program, Some(url), None),
-                None => Opening::Browser(url),
-            }
-        }
+        Link::Web(url) => Opening::Browser(url),
         Link::Unknown => Opening::Nothing("This link is not one this app opens.".into()),
     }
 }
@@ -324,16 +297,7 @@ mod tests {
             ducklink::Link::parse(&minted).unwrap()
         };
         let here = "testkit#0a1b2c3d";
-        let opening = |parsed, lists, here| {
-            super::opening(
-                parsed,
-                lists,
-                |_: &str| None,
-                |_: &str| None,
-                WebLinks::Ducktape,
-                here,
-            )
-        };
+        let opening = |parsed, lists, here| super::opening(parsed, lists, |_: &str| None, here);
         assert_eq!(
             opening(
                 Link::Chain(link(here, "chat", &["room", "42"])),
@@ -376,16 +340,7 @@ mod tests {
         let here = "testkit#0a1b2c3d";
         let lists = |program: &str| program == "files";
         let opener = |path: &str| path.ends_with(".grida").then_some("canvas");
-        let opening = |parsed, lists, opener, here| {
-            super::opening(
-                parsed,
-                lists,
-                opener,
-                |_: &str| None,
-                WebLinks::Ducktape,
-                here,
-            )
-        };
+        let opening = |parsed, lists, opener, here| super::opening(parsed, lists, opener, here);
         let files = |chain: &str, tail: &[&str]| {
             let minted = ducklink::mint(chain, "files", tail).unwrap();
             Link::Chain(ducklink::Link::parse(&minted).unwrap())
@@ -426,69 +381,13 @@ mod tests {
     }
 
     #[test]
-    fn a_web_link_opens_in_the_browse_view_or_the_system_browser_as_this_device_chose() {
+    fn a_web_link_goes_to_the_system_browser_even_where_a_view_named_browser_is_listed() {
         let here = "testkit#0a1b2c3d";
-        let lists = |program: &str| program == "browser" || program == "chat";
-        let browse_view = |_: &str| Some("browser");
+        let lists = |program: &str| program == "browser";
         let sign_in = "https://example.com/sign-in";
-        let opening = |parsed, web_links| {
-            super::opening(parsed, lists, |_: &str| None, browse_view, web_links, here)
-        };
         assert_eq!(
-            opening(Link::Web(sign_in.into()), WebLinks::Ducktape),
-            Opening::Seat {
-                program: "browser",
-                route: Some(sign_in.into()),
-                notice: None
-            }
-        );
-        assert_eq!(
-            opening(Link::Web(sign_in.into()), WebLinks::SystemBrowser),
+            super::opening(Link::Web(sign_in.into()), lists, |_: &str| None, here),
             Opening::Browser(sign_in.into())
-        );
-        let room = ducklink::mint(here, "chat", &["room", "42"]).unwrap();
-        for web_links in [WebLinks::Ducktape, WebLinks::SystemBrowser] {
-            assert_eq!(
-                opening(
-                    Link::Chain(ducklink::Link::parse(&room).unwrap()),
-                    web_links
-                ),
-                Opening::Seat {
-                    program: "chat",
-                    route: Some("room/42".into()),
-                    notice: None
-                },
-                "a duck:// link left ducktape under {web_links:?}"
-            );
-        }
-    }
-
-    #[gpui_kit::test]
-    fn a_web_link_waits_on_the_rail_only_while_it_may_open_in_a_tab(cx: &mut TestAppContext) {
-        const PROGRAM: &str = "rail-decides-view";
-        let (_send, changes) = futures::channel::mpsc::unbounded();
-        let session = cx.update(crate::session::tests::session);
-        let rail = cx.new(|cx| {
-            Rail::new(
-                crate::runtime::Network::new(),
-                Roster::listing(&[PROGRAM]),
-                changes,
-                &session,
-                cx,
-            )
-        });
-        let decides = |web_links, cx: &mut TestAppContext| {
-            rail.read_with(cx, |rail, _| {
-                rail.decides("https://example.com/sign-in", web_links)
-            })
-        };
-        assert!(
-            !decides(WebLinks::Ducktape, cx),
-            "a link that may open in a tab did not wait on the rail"
-        );
-        assert!(
-            decides(WebLinks::SystemBrowser, cx),
-            "a link for the system browser waited on the rail"
         );
     }
 

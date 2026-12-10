@@ -4,7 +4,7 @@
 //! pop-out's stays shut.
 //! Its methods are the one writer; it closes itself when the network is
 //! left (its `Session` observer).
-use super::{Net, Session, SessionState};
+use super::{Session, SessionState};
 use gpui_kit::{App, Context, Entity, Subscription};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,10 +66,6 @@ pub(crate) enum SettingsPage {
     #[cfg(not(target_arch = "wasm32"))]
     Sessions,
     About,
-    View {
-        program: &'static str,
-        route: Option<&'static str>,
-    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -175,13 +171,11 @@ impl SpotRow {
 }
 
 pub(crate) struct Overlays {
-    session: Entity<Session>,
+    session: Option<Entity<Session>>,
     open: Option<Overlay>,
     page: SettingsPage,
-    hosted: Option<Hosted>,
-    covered: Option<SettingsPage>,
     left_by_keys: bool,
-    _session: Subscription,
+    _session: Option<Subscription>,
 }
 
 impl Overlays {
@@ -203,13 +197,21 @@ impl Overlays {
             }
         });
         Self {
-            session: session.clone(),
+            session: Some(session.clone()),
             open: None,
             page: SettingsPage::default(),
-            hosted: None,
-            covered: None,
             left_by_keys: false,
-            _session: observing,
+            _session: Some(observing),
+        }
+    }
+
+    pub(crate) fn of_the_app() -> Self {
+        Self {
+            session: None,
+            open: None,
+            page: SettingsPage::default(),
+            left_by_keys: false,
+            _session: None,
         }
     }
 
@@ -228,30 +230,14 @@ impl Overlays {
         }
         let node = |open: Option<Overlay>| open == Some(Overlay::Menu(Popover::Node));
         let watched = node(open);
-        if node(self.open) != watched {
-            self.session
-                .update(cx, |session, cx| session.node_watched(watched, cx));
-        }
-        if let Some(Overlay::Settings(page)) = open
-            && !matches!(page, SettingsPage::View { .. })
+        if node(self.open) != watched
+            && let Some(session) = &self.session
         {
+            session.update(cx, |session, cx| session.node_watched(watched, cx));
+        }
+        if let Some(Overlay::Settings(page)) = open {
             self.page = page;
         }
-        if !matches!(open, Some(Overlay::Consent(_))) {
-            self.covered = None;
-        }
-        self.hosted = match open {
-            Some(Overlay::Consent(_)) if self.covered.is_some() => self.hosted,
-            Some(Overlay::Settings(SettingsPage::View { program, .. })) => match self.hosted {
-                Some(hosted) if hosted.program == program => Some(hosted),
-                _ => Some(Hosted {
-                    program,
-                    instance: crate::ui::layout::fresh_instance(),
-                    body: None,
-                }),
-            },
-            _ => None,
-        };
         self.open = open;
         cx.notify();
     }
@@ -269,19 +255,11 @@ impl Overlays {
 
     pub(crate) fn follow_consent(&mut self, front: Option<(u64, u64)>, cx: &mut Context<Self>) {
         let _timed = timed();
-        let hosting = self.hosted.map(|hosted| hosted.instance);
         match (self.open, front) {
             (None | Some(Overlay::Consent(_)), Some((ask, _))) => {
                 self.set(Some(Overlay::Consent(ask)), cx)
             }
-            (None | Some(Overlay::Consent(_)), None) => {
-                let back = self.covered.take().map(Overlay::Settings);
-                self.set(back, cx)
-            }
-            (Some(Overlay::Settings(page)), Some((ask, asker))) if hosting == Some(asker) => {
-                self.covered = Some(page);
-                self.set(Some(Overlay::Consent(ask)), cx)
-            }
+            (Some(Overlay::Consent(_)), None) => self.set(None, cx),
             _ => {}
         }
     }
@@ -290,35 +268,10 @@ impl Overlays {
         self.open(Overlay::Settings(self.page), cx);
     }
 
-    pub(crate) fn hosted(&self) -> Option<Hosted> {
-        self.hosted
-    }
-
-    pub(crate) fn measured_hosted(&mut self, body: (f32, f32), cx: &mut Context<Self>) {
-        if let Some(hosted) = &mut self.hosted
-            && hosted.body != Some(body)
-        {
-            hosted.body = Some(body);
-            cx.notify();
-        }
-    }
-
-    pub(crate) fn open_page(this: &Entity<Self>, page: SettingsPage, net: &Net, cx: &mut App) {
+    pub(crate) fn open_page(this: &Entity<Self>, page: SettingsPage, cx: &mut App) {
         this.update(cx, |overlays, cx| {
             overlays.open(Overlay::Settings(page), cx)
         });
-        if let SettingsPage::View {
-            route: Some(route), ..
-        } = page
-        {
-            Self::route_hosted(this, route.to_owned(), net, cx);
-        }
-    }
-
-    pub(crate) fn route_hosted(this: &Entity<Self>, route: String, net: &Net, cx: &mut App) {
-        if let Some(hosted) = this.read(cx).hosted() {
-            crate::runtime::route_to(&net.network, hosted.program, hosted.instance, route);
-        }
     }
 
     pub(crate) fn close(&mut self, overlay: Overlay, cx: &mut Context<Self>) {
@@ -329,11 +282,7 @@ impl Overlays {
             (open, overlay) => open == Some(overlay),
         };
         if open {
-            let back = match overlay {
-                Overlay::Consent(_) => self.covered.take().map(Overlay::Settings),
-                _ => None,
-            };
-            self.set(back, cx);
+            self.set(None, cx);
         }
     }
 
@@ -405,45 +354,6 @@ mod tests {
         assert_eq!(open(cx), Some(Overlay::Menu(Popover::Node)));
         overlays.update(cx, |it, cx| it.close(Overlay::Menu(Popover::Account), cx));
         assert_eq!(open(cx), None);
-    }
-
-    #[gpui_kit::test]
-    fn a_view_page_keeps_one_seat_per_program_while_it_shows(cx: &mut TestAppContext) {
-        let (_, overlays) = overlays(cx);
-        let view = |program, route| {
-            Overlay::Settings(SettingsPage::View {
-                program,
-                route: Some(route),
-            })
-        };
-        let hosted = |cx: &mut TestAppContext| overlays.read_with(cx, |it, _| it.hosted());
-        overlays.update(cx, |it, cx| {
-            it.open(Overlay::Settings(SettingsPage::Networks), cx)
-        });
-        assert_eq!(hosted(cx), None);
-        overlays.update(cx, |it, cx| it.open(view("settings", "account"), cx));
-        let first = hosted(cx).expect("a seat for the view");
-        assert_eq!((first.program, first.body), ("settings", None));
-        overlays.update(cx, |it, cx| it.measured_hosted((580., 646.), cx));
-        overlays.update(cx, |it, cx| it.open(view("settings", "agents"), cx));
-        let routed = Hosted {
-            body: Some((580., 646.)),
-            ..first
-        };
-        assert_eq!(hosted(cx), Some(routed), "the same seat, routed");
-        overlays.update(cx, |it, cx| it.open(view("valset", "here"), cx));
-        let other = hosted(cx).expect("a seat for the other view");
-        assert_ne!(other.instance, first.instance);
-        overlays.update(cx, |it, cx| {
-            it.close(Overlay::Settings(SettingsPage::About), cx)
-        });
-        assert_eq!(hosted(cx), None);
-        overlays.update(cx, |it, cx| it.open_settings(cx));
-        assert_eq!(
-            overlays.read_with(cx, |it, _| *it.get()),
-            Some(Overlay::Settings(SettingsPage::Networks)),
-            "Settings reopens on the last of its own pages"
-        );
     }
 
     #[gpui_kit::test]

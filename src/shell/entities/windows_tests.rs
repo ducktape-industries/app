@@ -245,16 +245,9 @@ fn a_link_opens_the_seat_and_a_bad_one_toasts(cx: &mut TestAppContext) {
     );
 }
 
-/// An http(s) link opens in the view whose manifest declares `browse`,
-/// handed the whole address as its route, in a build with a web view;
-/// without one, or for an address no page may load (one carrying
-/// credentials), the system browser takes it. The live runner shows one view,
-/// so this test is the routing's proof.
 #[gpui_kit::test]
-fn an_https_link_opens_in_the_web_view_else_in_the_system_browser(cx: &mut TestAppContext) {
-    use view_wire::methods::Capability;
+fn an_https_link_opens_in_the_system_browser_once_the_desk_is_up(cx: &mut TestAppContext) {
     let (app, key) = console(cx);
-    crate::render::web::seen("web-link-test", &[Capability::Host]);
     app.session.update(cx, |session, cx| {
         let state = SessionState {
             connected: true,
@@ -262,7 +255,6 @@ fn an_https_link_opens_in_the_web_view_else_in_the_system_browser(cx: &mut TestA
         };
         session.seed(state, cx)
     });
-    listed(&app, &["web-link-test"], cx);
     app.screen
         .update(cx, |screen, cx| screen.set(super::Screen::Desk, cx));
     let handed = vec!["--flag".to_string(), "https://example.com/held".to_string()];
@@ -274,45 +266,17 @@ fn an_https_link_opens_in_the_web_view_else_in_the_system_browser(cx: &mut TestA
         None,
         "handed on before the views were read"
     );
-    assert_eq!(routed(&app, key, "web-link-test", cx), None);
-    crate::render::web::seen("web-link-test", &[Capability::Host, Capability::Browse]);
-    listed(&app, &["web-link-test", "chat"], cx);
+    listed(&app, &["browser", "chat"], cx);
     cx.run_until_parked();
-    if cfg!(feature = "web") {
-        assert_eq!(
-            routed(&app, key, "web-link-test", cx).as_deref(),
-            Some("https://example.com/held")
-        );
-        assert_eq!(cx.opened_url(), None);
-    }
-    let open = |link: &str, cx: &mut TestAppContext| {
-        app.windows
-            .update(cx, |windows, cx| windows.open_link(link, None, cx))
-    };
-    open("https://example.com/a?b=1", cx);
-    if cfg!(feature = "web") {
-        assert_eq!(active(&app, cx), Some("web-link-test"));
-        assert_eq!(
-            routed(&app, key, "web-link-test", cx).as_deref(),
-            Some("https://example.com/a?b=1")
-        );
-        assert_eq!(cx.opened_url(), None);
-    } else {
-        assert_eq!(
-            cx.opened_url().as_deref(),
-            Some("https://example.com/a?b=1")
-        );
-        assert_eq!(routed(&app, key, "web-link-test", cx), None);
-    }
-    open("https://someone@example.com/b", cx);
+    assert_eq!(cx.opened_url().as_deref(), Some("https://example.com/held"));
+    app.windows.update(cx, |windows, cx| {
+        windows.open_link("https://example.com/a?b=1", None, cx)
+    });
     assert_eq!(
         cx.opened_url().as_deref(),
-        Some("https://someone@example.com/b")
+        Some("https://example.com/a?b=1")
     );
-    assert_eq!(routed(&app, key, "web-link-test", cx), None);
-    crate::render::web::seen("web-link-test", &[Capability::Host, Capability::Web]);
-    open("https://example.com/c", cx);
-    assert_eq!(cx.opened_url().as_deref(), Some("https://example.com/c"));
+    assert_eq!(routed(&app, key, "browser", cx), None);
 }
 
 #[gpui_kit::test]
@@ -965,68 +929,6 @@ fn a_views_ask_never_replaces_an_open_dialog(cx: &mut TestAppContext) {
     consent::answer(asked, false);
     overlays.update(cx, |it, cx| it.close(Overlay::Consent(asked), cx));
     cx.run_until_parked();
-}
-
-#[gpui_kit::test]
-fn an_ask_from_the_view_settings_shows_opens_on_the_console_and_settings_keeps_its_seat(
-    cx: &mut TestAppContext,
-) {
-    use super::SettingsPage;
-    use crate::runtime::consent;
-    let (app, key) = console(cx);
-    let overlays = app
-        .windows
-        .read_with(cx, |windows, _| windows.own(key).unwrap().overlays.clone());
-    let open = |cx: &TestAppContext| overlays.read_with(cx, |it, _| *it.get());
-    let page = SettingsPage::View {
-        program: "hosted-view",
-        route: Some("agents"),
-    };
-    app.windows
-        .update(cx, |windows, cx| windows.open_settings(Some(page), cx));
-    cx.run_until_parked();
-    let settings = app.windows.read_with(cx, |windows, _| {
-        let at = settings_window(windows).expect("a Settings window");
-        windows.settings_over(at).unwrap().clone()
-    });
-    let shown = |cx: &TestAppContext| settings.read_with(cx, |it, _| *it.get());
-    let hosted = settings.read_with(cx, |it, _| it.hosted()).expect("a seat");
-    let words = consent::Words {
-        title: consent::ACCOUNT,
-        said: "hosted-view asks to suspend agent #3.".into(),
-        id: None,
-        shown: Some("#3".into()),
-        described: false,
-        card: Default::default(),
-        removal: None,
-    };
-    let _told = consent::queue("hosted-view", hosted.instance, words).expect("queued");
-    app.windows
-        .update(cx, |windows, cx| windows.sync_consent(cx));
-    cx.run_until_parked();
-    let (asked, _) = consent::front().expect("waiting");
-    assert_eq!(
-        (open(cx), shown(cx)),
-        (Some(Overlay::Consent(asked)), Some(Overlay::Settings(page))),
-        "the card is the console's and Settings stays in its window"
-    );
-    let seated = |cx: &TestAppContext| {
-        app.seats
-            .read_with(cx, |seats, _| seats.seat(hosted.instance).is_some())
-    };
-    assert!(seated(cx), "the asking seat lives while its card shows");
-    assert!(!consent::answer(asked, true));
-    app.windows
-        .update(cx, |windows, cx| windows.sync_consent(cx));
-    cx.run_until_parked();
-    assert_eq!(
-        (open(cx), shown(cx)),
-        (None, Some(Overlay::Settings(page))),
-        "the answered card stayed"
-    );
-    let instance = settings.read_with(cx, |it, _| it.hosted().map(|it| it.instance));
-    assert_eq!(instance, Some(hosted.instance), "the same seat");
-    assert!(seated(cx));
 }
 
 /// A card whose request is gone (refused after it was queued, or its view
@@ -2178,38 +2080,6 @@ fn headless_spotlight_lists_a_held_program_once_and_is_as_tall_as_its_rows(
     });
 }
 
-#[gpui_kit::test]
-fn a_view_section_of_settings_seats_its_view_until_an_app_page_shows(cx: &mut TestAppContext) {
-    use super::SettingsPage;
-    let (app, _) = console(cx);
-    app.screen
-        .update(cx, |screen, cx| screen.set(super::Screen::Desk, cx));
-    cx.run_until_parked();
-    let page = SettingsPage::View {
-        program: "hosted-view",
-        route: Some("agents"),
-    };
-    app.windows
-        .update(cx, |windows, cx| windows.open_settings(Some(page), cx));
-    cx.run_until_parked();
-    let hosted = app.windows.read_with(cx, |windows, cx| {
-        let overlays = windows.settings_over(settings_window(windows)?)?;
-        overlays.read(cx).hosted()
-    });
-    let hosted = hosted.expect("Settings holds a seat for the view");
-    assert_eq!(hosted.program, "hosted-view");
-    let seated = |cx: &TestAppContext| {
-        app.seats
-            .read_with(cx, |seats, _| seats.seat(hosted.instance).is_some())
-    };
-    assert!(seated(cx), "the seat is placed");
-    let about = Some(SettingsPage::About);
-    app.windows
-        .update(cx, |windows, cx| windows.open_settings(about, cx));
-    cx.run_until_parked();
-    assert!(!seated(cx), "an app page lets the seat go");
-}
-
 /// The window Settings opened in, while one is open.
 fn settings_window(windows: &Windows) -> Option<WindowKey> {
     let program = crate::ui::layout::SETTINGS;
@@ -2275,6 +2145,67 @@ fn settings_opens_in_a_window_of_its_own_on_every_layouts_desk(cx: &mut TestAppC
     }
     app.prefs
         .update(cx, |prefs, cx| prefs.set_layout(Layout::MenuBar, cx));
+}
+
+#[gpui_kit::test]
+fn settings_follows_the_console_to_the_network_it_moves_to(cx: &mut TestAppContext) {
+    use super::SettingsPage;
+    let (app, console) = console(cx);
+    app.screen
+        .update(cx, |screen, cx| screen.set(super::Screen::Desk, cx));
+    cx.run_until_parked();
+    app.windows.update(cx, |windows, cx| {
+        windows.open_settings(Some(SettingsPage::About), cx)
+    });
+    cx.run_until_parked();
+    let nets = |cx: &TestAppContext| {
+        app.windows.read_with(cx, |windows, _| {
+            let settings = settings_window(windows).expect("a Settings window");
+            let of = |key| windows.own(key).map(|own| own.net.clone());
+            (of(console), of(settings))
+        })
+    };
+    let (before, shown) = nets(cx);
+    assert!(
+        before.is_some() && shown == before,
+        "Settings opens on the console's network"
+    );
+    app.windows.update(cx, |windows, cx| windows.leave(cx));
+    cx.run_until_parked();
+    let (after, shown) = nets(cx);
+    assert!(after != before, "the console moved");
+    assert!(shown == after, "Settings follows the console");
+}
+
+#[gpui_kit::test]
+fn account_settings_open_as_a_pane_on_the_console_desk(cx: &mut TestAppContext) {
+    const PROGRAM: &str = "account-settings-view";
+    let (app, console) = console(cx);
+    listed(&app, &[PROGRAM], cx);
+    app.screen
+        .update(cx, |screen, cx| screen.set(super::Screen::Desk, cx));
+    cx.run_until_parked();
+    app.windows.update(cx, |windows, cx| {
+        windows.open_view(PROGRAM, Some("account"), cx)
+    });
+    cx.run_until_parked();
+    let desk = desk_of(&app, console, cx);
+    let instance = desk.read_with(cx, |desk, _| {
+        (desk.get().panes.iter())
+            .find(|pane| pane.program == PROGRAM)
+            .map(|pane| pane.instance)
+    });
+    let instance = instance.expect("a pane on the console's desk");
+    assert_eq!(
+        crate::runtime::take_route(&app.net.network, PROGRAM, instance).as_deref(),
+        Some("account")
+    );
+    assert_eq!(
+        app.windows
+            .read_with(cx, |windows, _| settings_window(windows)),
+        None,
+        "no Settings window opens for it"
+    );
 }
 
 #[gpui_kit::test]

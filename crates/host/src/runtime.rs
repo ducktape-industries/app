@@ -39,7 +39,6 @@ pub(crate) use store::carried;
 pub(crate) use store::escaped;
 pub mod opens;
 mod view;
-pub mod web;
 
 #[cfg(feature = "call")]
 pub(crate) use kernel::live::Subscribed;
@@ -407,7 +406,7 @@ pub fn allows(capability: Capability) -> &'static str {
         Capability::Notify => "posts notifications",
         Capability::Store => "keeps its own data on this device",
         Capability::Web => "shows web pages",
-        Capability::Browse => "takes the web links the app opens",
+        Capability::Browse => "asks for web links, which this app opens in your browser instead",
         Capability::Live => {
             "sends and hears live streams in its program's rooms, as the program grants"
         }

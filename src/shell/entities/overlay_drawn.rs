@@ -4,11 +4,10 @@
 //! it holds nothing, so nothing moves it.
 use super::spotlight::{AskDrawn, AskNetwork, Mode, SpotlightState, row_networks};
 use super::{
-    Account, Chain, Desk, Hosted, Known, Net, Notifications, Overlay, Overlays, Prefs, Rail,
-    Reached, Screen, Seats, Session, Slice, SpotNetwork, SpotRow, Spotlight, Teardown, Windows,
-    listed,
+    Account, Chain, Desk, Known, Net, Notifications, Overlay, Overlays, Prefs, Rail, Reached,
+    Screen, Session, Slice, SpotNetwork, SpotRow, Spotlight, Teardown, Windows, listed,
 };
-use crate::runtime::{RailRow, Seat};
+use crate::runtime::RailRow;
 use ducktape_host::session::{
     AccountState, Derived, KnownState, Reads, SessionState, Standing, TeardownState,
 };
@@ -50,7 +49,6 @@ pub(crate) struct OverlayDrawn {
     pub(crate) states: Option<DialogStates>,
     pub(crate) spotlight: Option<Vec<SpotRow>>,
     pub(crate) ask: Option<AskDrawn>,
-    pub(crate) hosted: Option<(Hosted, Option<Entity<Seat>>)>,
 }
 
 /// The entities a window's overlay layer is derived from.
@@ -69,7 +67,6 @@ pub(crate) struct OverlaySources {
     pub(crate) rail: Entity<Rail>,
     pub(crate) notifications: Entity<Notifications>,
     pub(crate) chain: Entity<Chain>,
-    pub(crate) seats: Entity<Seats>,
     pub(crate) known: Entity<Known>,
     pub(crate) keeps_above: bool,
 }
@@ -128,10 +125,6 @@ impl OverlaySources {
             }),
             spotlight: rows,
             ask,
-            hosted: reads.read(&self.overlays).hosted().map(|hosted| {
-                let seat = reads.read(&self.seats).seat(hosted.instance);
-                (hosted, seat)
-            }),
         }
     }
 

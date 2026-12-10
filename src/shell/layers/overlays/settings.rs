@@ -1,6 +1,5 @@
-//! Settings, in a dialog over the desk (the Settings board): this device's
-//! own pages, and the views that hold the account's and this node's, each
-//! drawn in the page area as a pane draws it.
+//! Settings, in a window of its own: the app's own pages, one flat list. What
+//! is the account's on a network is the account menu's (`chrome/menus.rs`).
 
 use super::super::super::ink::{self, Ink, mono, sans, words};
 use super::super::Inset;
@@ -94,37 +93,15 @@ impl OverlayLayer {
     ) -> gpui_kit::AnyElement {
         use gpui_kit::*;
         let ink = Ink::of(ducktape_host::theme::chosen(cx), self.dark(cx));
-        let pages = self.pages(cx);
+        let pages = pages();
         let at = pages
             .iter()
-            .position(|(_, _, page, _)| *page == shown)
+            .position(|(_, _, page)| *page == shown)
             .unwrap_or_default();
         let stop = self.stop("settings-nav", cx);
         let mut nav: Vec<AnyElement> = Vec::new();
-        let mut eyebrow = "";
-        for (id, label, page, group) in pages.iter().cloned() {
-            if group != eyebrow {
-                eyebrow = group;
-                let above = match nav.is_empty() {
-                    true => design::spacing::LG,
-                    false => design::spacing::XL,
-                };
-                let head = sans(600, design::type_scale::CAPTION as f32)
-                    .px(px(14.))
-                    .pt(px(above as f32))
-                    .pb(px(design::spacing::XS as f32))
-                    .text_color(ink.muted);
-                nav.push(match group.is_empty() {
-                    true => head.into_any_element(),
-                    false => head
-                        .id(format!("settings-group/{group}"))
-                        .control(Role::Heading, group)
-                        .aria_level(2)
-                        .child(group.to_uppercase())
-                        .into_any_element(),
-                });
-            }
-            let (overlays, net) = (self.overlays.clone(), self.net.clone());
+        for (id, label, page) in pages.iter().cloned() {
+            let overlays = self.overlays.clone();
             let on = shown == page;
             nav.push(
                 crate::a11y::roving_item(
@@ -141,7 +118,7 @@ impl OverlayLayer {
                         })
                         .when(on, |row| row.bg(ink.surface))
                         .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                        .on_click(move |_, _, cx| Overlays::open_page(&overlays, page, &net, cx))
+                        .on_click(move |_, _, cx| Overlays::open_page(&overlays, page, cx))
                         .child(label),
                     on.then_some(&stop),
                     ink.ink,
@@ -160,9 +137,7 @@ impl OverlayLayer {
             #[cfg(not(target_arch = "wasm32"))]
             SettingsPage::Sessions => self.sessions_page(&ink, cx),
             SettingsPage::About => self.about_page(&ink, cx),
-            SettingsPage::View { .. } => Vec::new(),
         };
-        let hosted = self.hosted_page(shown, cx);
         let page = &mut self.settings_rows;
         while page.rows.len() < rows.len() {
             page.rows.push(cx.focus_handle().tab_stop(false));
@@ -209,7 +184,7 @@ impl OverlayLayer {
                 .track_focus(handle)
                 .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
         });
-        let (picked, picked_net) = (self.overlays.clone(), self.net.clone());
+        let picked = self.overlays.clone();
         let body = div()
             .id("settings-body")
             .flex_1()
@@ -225,7 +200,7 @@ impl OverlayLayer {
                     &stop,
                     accesskit::Orientation::Vertical,
                     [at, pages.len()],
-                    move |to, _, cx| Overlays::open_page(&picked, pages[to].2, &picked_net, cx),
+                    move |to, _, cx| Overlays::open_page(&picked, pages[to].2, cx),
                 )
                 .w(px(180.))
                 .h_full()
@@ -239,9 +214,8 @@ impl OverlayLayer {
                 .border_color(ink.line)
                 .children(nav),
             )
-            .child(match hosted {
-                Some(hosted) => hosted,
-                None => div()
+            .child(
+                div()
                     .id("settings-page")
                     .flex_1()
                     .min_w_0()
@@ -252,9 +226,8 @@ impl OverlayLayer {
                     .track_scroll(&page.scroll)
                     .px(px(32.))
                     .py(px(24.))
-                    .children(rows)
-                    .into_any_element(),
-            });
+                    .children(rows),
+            );
         let shut = self.overlays.clone();
         let surface = ink.surface;
         let inset = self.inset(window, cx);
@@ -338,149 +311,6 @@ impl OverlayLayer {
                     .child(body)
                     .into_any_element(),
             },
-        )
-    }
-
-    fn pages(
-        &self,
-        cx: &App,
-    ) -> Vec<(
-        gpui_kit::SharedString,
-        gpui_kit::SharedString,
-        SettingsPage,
-        &'static str,
-    )> {
-        let states = self.states(cx);
-        let roles = states.as_ref().and_then(|states| states.roles.clone());
-        let rows = states.map(|states| states.rows).unwrap_or_default();
-        let bound = |role| {
-            let program = crate::runtime::intern(roles.as_ref()?.bound(role).ok()?);
-            let row = rows
-                .iter()
-                .find(|row| row.program == program && row.ships == crate::runtime::Ships::View)?;
-            Some(row.program)
-        };
-        let (account, node) = (bound(abi::role::PROGRAMS), bound(abi::role::VALIDATORS));
-        let view = |program, route| SettingsPage::View { program, route };
-        let device = "This device";
-        let mut pages = vec![
-            (
-                "settings/appearance".into(),
-                "Appearance".into(),
-                SettingsPage::Appearance,
-                device,
-            ),
-            (
-                "settings/notifications".into(),
-                "Notifications".into(),
-                SettingsPage::Notifications,
-                device,
-            ),
-        ];
-        #[cfg(not(target_arch = "wasm32"))]
-        pages.push((
-            "settings/updates".into(),
-            "Updates".into(),
-            SettingsPage::Updates,
-            device,
-        ));
-        #[cfg(not(target_arch = "wasm32"))]
-        pages.push((
-            "settings/sessions".into(),
-            "Outside sessions".into(),
-            SettingsPage::Sessions,
-            device,
-        ));
-        if let Some(program) = account {
-            for (id, label, route) in [
-                ("settings/profile", "Profile and keys", "account"),
-                ("settings/agents", "My agents", "agents"),
-                ("settings/policies", "Policies and invites", "policies"),
-            ] {
-                pages.push((
-                    id.into(),
-                    label.into(),
-                    view(program, Some(route)),
-                    "Account",
-                ));
-            }
-        }
-        let grouped = rows.iter().filter(|row| {
-            let ships_a_view = row.ships == crate::runtime::Ships::View;
-            row.in_settings() && ships_a_view && Some(row.program) != account
-        });
-        for row in grouped {
-            let id = format!("settings/view/{}", crate::runtime::slug(row.program));
-            let label = row.label.clone().into();
-            pages.push((id.into(), label, view(row.program, None), "Account"));
-        }
-        pages.push((
-            "settings/networks".into(),
-            "Networks".into(),
-            SettingsPage::Networks,
-            "Network",
-        ));
-        if let Some(program) = node {
-            pages.push((
-                "settings/this-node".into(),
-                "This node".into(),
-                view(program, Some("here")),
-                "Network",
-            ));
-        }
-        pages.push((
-            "settings/about".into(),
-            "About".into(),
-            SettingsPage::About,
-            "",
-        ));
-        pages
-    }
-
-    fn hosted_page(
-        &mut self,
-        shown: SettingsPage,
-        cx: &mut Context<Self>,
-    ) -> Option<gpui_kit::AnyElement> {
-        use gpui_kit::*;
-        if !matches!(shown, SettingsPage::View { .. }) {
-            return None;
-        }
-        let (hosted, seat) = self.drawn.read(cx).get().hosted.clone()?;
-        let followed = self.hosted_seat.as_ref().map(|(instance, _)| *instance);
-        if let Some(seat) = &seat
-            && followed != Some(hosted.instance)
-        {
-            seat.update(cx, |seat, cx| seat.set_keys_free(true, cx));
-            let following = cx.observe(seat, |_, _, cx| cx.notify());
-            self.hosted_seat = Some((hosted.instance, following));
-        }
-        let overlays = self.overlays.clone();
-        let measure = canvas(
-            move |bounds, window, cx| {
-                let body = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-                let hosted = overlays.read(cx).hosted();
-                if hosted.is_some_and(|hosted| hosted.body != Some(body)) {
-                    window.on_next_frame(move |_, cx| {
-                        overlays.update(cx, |overlays, cx| overlays.measured_hosted(body, cx))
-                    });
-                }
-            },
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .size_full();
-        let drawn = seat.map(|seat| super::super::panes::seat_element(&seat, cx));
-        Some(
-            div()
-                .id("settings-page")
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .relative()
-                .child(measure)
-                .children(drawn)
-                .into_any_element(),
         )
     }
 
@@ -612,31 +442,31 @@ impl OverlayLayer {
         vec![
             setting_below(
                 "Colours",
-                "The look every window and program is drawn in.",
+                "A colour scheme for every window and program.",
                 colours,
                 ink,
             ),
             setting_below(
                 "Accent",
-                "The colour of what is chosen, links and the main button.",
+                "The colour of selected items, links and main buttons.",
                 accent,
                 ink,
             ),
             setting(
                 "Greys",
-                "The tint of backgrounds, lines and text.",
+                "Whether backgrounds, lines and text lean warm, cool or neutral.",
                 greys,
                 ink,
             ),
             setting(
                 "Contrast",
-                "How far secondary text and lines stand from the page.",
+                "How strongly faint text and lines stand out from the background.",
                 contrast,
                 ink,
             ),
             setting(
                 "Emphasis",
-                "The weight of unread rooms and section names.",
+                "How bold unread rooms and section names are.",
                 emphasis,
                 ink,
             ),
@@ -822,31 +652,31 @@ impl OverlayLayer {
         );
         let motion = self.switch(
             "motion",
-            "Moving figures",
+            "Animations",
             motion,
             self.on_prefs(move |prefs, cx| prefs.set_motion(!motion, cx)),
             ink,
         );
         let layout_hint = match headless {
             true => {
-                "Headless: no main window. Each program opens in a window of its own; the launcher finds one from anywhere."
+                "No main window: each program opens in its own window, and the launcher finds any of them."
             }
             false => {
-                "Where the programs and their open windows are listed: across the top, or down the side."
+                "Where your programs are listed: in a bar across the top, or in a list down the side."
             }
         };
         let mut page = vec![
             heading("Appearance", ink),
             setting(
                 "Theme",
-                "Follows the system unless you pick one.",
+                "Light or dark. System follows your computer's setting.",
                 theme,
                 ink,
             ),
         ];
         page.push(setting_below(
             "Text size",
-            "Every window's text, in points. View › Larger Text and Smaller Text size the window in front on its own; Default Text Size brings it back to this.",
+            "The size of text in every window, in points. View › Larger Text and Smaller Text change only the window in front; Default Text Size sets it back to this.",
             text_size,
             ink,
         ));
@@ -855,73 +685,37 @@ impl OverlayLayer {
         if headless {
             page.push(setting(
                 "Launcher shortcut",
-                "A key that calls up the launcher while another app is in front. Type one, like Ctrl+Alt+Space, and press Enter; empty takes no key.",
+                "A key combination that opens the launcher, even while another app is in front. Type one, like Ctrl+Alt+Space, and press Enter. Leave it empty for none.",
                 self.launcher_shortcut_field(ink, window, cx),
                 ink,
             ));
             #[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
             page.push(setting_below(
                 "Your own key binder",
-                "Or bind a key to this command in your desktop's keyboard settings: run while Ducktape is open, it calls up the launcher.",
+                "Or make a shortcut for this command in your desktop's keyboard settings. While Ducktape is running, the command opens the launcher.",
                 launch_command(ink),
                 ink,
             ));
         }
         page.extend([
             setting(
-                "Moving figures",
-                "The drawings in characters turn slowly, and the node's dot breathes while it reconnects or is away. Off keeps them still.",
+                "Animations",
+                "Lets the small pictures in the app move, and the connection dot pulse while it reconnects. Off keeps everything still.",
                 motion,
                 ink,
             ),
         ]);
-        let shown_web_links = self.states(cx).map(|states| states.prefs.web_links);
-        if let Some(chosen) = shown_web_links.filter(|_| !cfg!(target_arch = "wasm32")) {
-            let web_links = self.web_links_choice(chosen, ink, cx);
-            page.push(setting(
-                "Open web links in",
-                "ducktape opens a web page in its own Browser tab; My browser hands it to your system's browser, where saved passwords and Google sign-in work. duck:// links always open in ducktape, and a model account's sign-in always opens in your system's browser.",
-                web_links,
-                ink,
-            ));
-        }
         let device_most =
             ducktape_host::session::view_mib(ducktape_host::backend::device_view_bytes());
         page.push(setting(
             "View memory",
             format!(
-                "The most one program's view may hold, in MiB. Empty is the most this device allows, {device_most} MiB. A view opened after a change uses it; one open now keeps its own until it opens again."
+                "The most memory one program may use, in MiB. Leave it empty to allow this device's limit, {device_most} MiB. A change applies to programs opened after it; an open program keeps its old limit until you open it again."
             ),
             self.view_memory_field(ink, window, cx),
             ink,
         ));
         page
-    }
-
-    fn web_links_choice(
-        &mut self,
-        chosen: crate::backend::WebLinks,
-        ink: &Ink,
-        cx: &gpui_kit::App,
-    ) -> gpui_kit::Stateful<gpui_kit::Div> {
-        use crate::backend::WebLinks;
-        self.segmented(
-            "web_links",
-            "Open web links in",
-            [
-                ("ducktape", WebLinks::Ducktape),
-                ("My browser", WebLinks::SystemBrowser),
-            ]
-            .map(|(label, pick)| {
-                (
-                    label.into(),
-                    chosen == pick,
-                    self.on_prefs(move |prefs, cx| prefs.set_web_links(pick, cx)),
-                )
-            }),
-            ink,
-            cx,
-        )
     }
 
     fn notifications_page(&mut self, ink: &Ink, cx: &gpui_kit::App) -> Vec<gpui_kit::Div> {
@@ -1024,7 +818,7 @@ impl OverlayLayer {
             heading("Notifications", &ink),
             ink::note(
                 "notifications-intro",
-                "On this device. Views ask; Ducktape decides what reaches the screen.",
+                "Which notifications this device shows. Programs ask to notify you; these settings decide what appears.",
                 ink.muted,
             )
             .pb(px(12.))
@@ -1032,13 +826,13 @@ impl OverlayLayer {
             .border_color(ink.line),
             setting(
                 "Desktop banners",
-                "Off keeps everything in Notifications, silently.",
+                "Pop-ups on your desktop. Off: notifications still collect in Notifications, without a pop-up.",
                 banners,
                 &ink,
             ),
             setting(
                 "While Ducktape is in front",
-                "Banners for a window you are looking at never show.",
+                "Whether pop-ups show while you are using Ducktape. A pop-up about the window you are looking at never shows.",
                 front,
                 &ink,
             ),
@@ -1311,13 +1105,13 @@ impl OverlayLayer {
         );
         rows.push(setting(
             "Channel",
-            "Stable follows each release; Development is the newest work, built as it lands.",
+            "Stable gets each release. Development gets the newest changes, built as they land.",
             channel,
             ink,
         ));
         rows.push(setting(
             "Update automatically",
-            "Off still checks and says what is newer, and downloads or installs nothing until you press Update now.",
+            "Install new versions by itself. Off: Ducktape still tells you when a new version is out, and installs it only when you press Update now.",
             automatic,
             ink,
         ));
@@ -1325,167 +1119,6 @@ impl OverlayLayer {
             rows.push(line("Download size", size, ink));
         }
         rows
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn sessions_page(&self, ink: &Ink, cx: &gpui_kit::App) -> Vec<gpui_kit::Div> {
-        use gpui_kit::*;
-        let ink = *ink;
-        let (muted, danger) = (ink.muted, ink.danger);
-        let sessions = self.app.sessions.clone();
-        let rows = (sessions.read(cx).granted().into_iter()).map(|grant| {
-            let (entity, id) = (sessions.clone(), grant.id);
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(4.))
-                .py(px(12.))
-                .border_b_1()
-                .border_color(ink.line)
-                .child(
-                    div()
-                        .flex()
-                        .items_baseline()
-                        .gap(px(12.))
-                        .child(
-                            sans(500, 15.)
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .child(grant.session.clone()),
-                        )
-                        .child(mono(400, 13.).text_color(muted).child(grant.chain.clone()))
-                        .child(crate::a11y::keyboard(
-                            sans(400, 14.)
-                                .id(SharedString::from(format!("settings/revoke/{id}")))
-                                .control(
-                                    Role::Button,
-                                    SharedString::from(format!("Revoke {}", grant.session)),
-                                )
-                                .underline()
-                                .cursor_pointer()
-                                .text_color(muted)
-                                .hover(move |style| style.text_color(danger))
-                                .on_click(move |_, _, cx| entity.read(cx).revoke(id))
-                                .child("Revoke"),
-                            ink.ink,
-                        )),
-                )
-                .child(sans(400, 13.).text_color(muted).child(grant.rights.clone()))
-        });
-        [
-            heading("Outside sessions", &ink),
-            ink::note("sessions-intro", "Sessions on this device you let use the app through its gateway. Revoking one stops it from its next request.", muted)
-                .pb(px(12.)),
-        ]
-        .into_iter()
-        .chain(rows)
-        .collect()
-    }
-
-    fn quickchat_agent_field(&mut self, ink: &Ink, cx: &gpui_kit::App) -> gpui_kit::Div {
-        use gpui_kit::*;
-        let Some(states) = self.states(cx) else {
-            return div();
-        };
-        let chain = states.session.chain.clone();
-        let chosen = states.prefs.quickchat_agents.of(&chain);
-        let answering = (states.account.answering_agents.clone())
-            .filter(|answering| answering.network == states.account_network)
-            .map(|answering| answering.read);
-        let control = match answering {
-            None => ink::note(
-                "settings/quickchat-agent/reading",
-                "Reading the agents that answer you…",
-                ink.muted,
-            )
-            .into_any_element(),
-            Some(Err(why)) => ink::note(
-                "settings/quickchat-agent/unread",
-                format!("The agents that answer you could not be read: {why}"),
-                ink.danger,
-            )
-            .into_any_element(),
-            Some(Ok(agents)) if agents.is_empty() => ink::note(
-                "settings/quickchat-agent/none",
-                "No agent on this network answers you yet.",
-                ink.muted,
-            )
-            .into_any_element(),
-            Some(Ok(agents)) => self
-                .agent_choices(&chain, agents, chosen, ink, cx)
-                .into_any_element(),
-        };
-        setting_below(
-            "Quickchat agent",
-            "New quickchats on this network open with this agent. Only agents that answer you are listed.",
-            control,
-            ink,
-        )
-    }
-
-    fn agent_choices(
-        &mut self,
-        chain: &str,
-        agents: Vec<ducktape_host::backend::AnsweringAgent>,
-        chosen: Option<u64>,
-        ink: &Ink,
-        cx: &gpui_kit::App,
-    ) -> gpui_kit::Stateful<gpui_kit::Div> {
-        use gpui_kit::*;
-        let id = "settings/quickchat-agent";
-        let ink = *ink;
-        let stop = self.stop(id, cx);
-        let at = (agents.iter())
-            .position(|agent| Some(agent.number) == chosen)
-            .unwrap_or_default();
-        let picks: Rc<Vec<Pick>> = Rc::new(
-            (agents.iter())
-                .map(|agent| {
-                    let (chain, number) = (chain.to_owned(), agent.number);
-                    self.on_prefs(move |prefs, cx| prefs.set_quickchat_agent(&chain, number, cx))
-                })
-                .collect(),
-        );
-        let arrows = picks.clone();
-        let count = agents.len();
-        crate::a11y::roving(
-            div().id(id).control(Role::RadioGroup, "Quickchat agent"),
-            &stop,
-            accesskit::Orientation::Vertical,
-            [at, count],
-            move |to, _, cx| arrows[to](cx),
-        )
-        .flex()
-        .flex_col()
-        .border_1()
-        .border_color(ink.strong)
-        .children(agents.into_iter().enumerate().map(|(nth, agent)| {
-            let on = Some(agent.number) == chosen;
-            let picks = picks.clone();
-            crate::a11y::roving_item(
-                sans(if on { 500 } else { 400 }, 13.)
-                    .id(SharedString::from(format!("{id}/{}", agent.number)))
-                    .control(Role::RadioButton, SharedString::from(agent.name.clone()))
-                    .aria_toggled(on.into())
-                    .h(px(ink::tall(26.)))
-                    .px(px(10.))
-                    .flex()
-                    .items_center()
-                    .cursor_pointer()
-                    .text_color(match on {
-                        true => ink.ink,
-                        false => ink.muted,
-                    })
-                    .when(nth > 0, |cell| cell.border_t_1().border_color(ink.strong))
-                    .when(on, |cell| cell.bg(ink.surface))
-                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                    .on_click(move |_, _, cx| picks[nth](cx))
-                    .child(agent.name),
-                (nth == at).then_some(&stop),
-                ink.ink,
-            )
-        }))
     }
 
     fn networks_page(&mut self, ink: &Ink, cx: &gpui_kit::App) -> Vec<gpui_kit::Div> {
@@ -1502,7 +1135,6 @@ impl OverlayLayer {
             let sheet = super::super::teardown::sheet(teardown, &self.teardown, &ink);
             return vec![div().child(sheet)];
         }
-        let mut quickchat_agent = Some(self.quickchat_agent_field(&ink, cx));
         let mut halo_section = ducktape_host::session::Halo::here().then(|| {
             let on = states.prefs.halo_on(&states.session.chain);
             let network = &states.session.network;
@@ -1609,7 +1241,7 @@ impl OverlayLayer {
                     .map(|to| {
                         setting(
                             "Verify everything",
-                            "For this network and node. On: download and check full programs. Off: trust this node and load views only.",
+                            "For this network. On: Ducktape downloads every program in full and checks it itself. Off: it trusts the node and loads only what it shows you.",
                             self.switch("settings/verification", "Verify everything", !to, Rc::new(act(NetworkAction::Verify(to))), &ink),
                             &ink,
                         )
@@ -1655,7 +1287,6 @@ impl OverlayLayer {
                     .border_color(ink.line)
                     .child(head)
                     .children(verification)
-                    .children(network.current().then(|| quickchat_agent.take()).flatten())
                     .children(network.current().then(|| halo_section.take()).flatten())
                     .children(nodes)
             })
@@ -1670,7 +1301,7 @@ impl OverlayLayer {
         ));
         [
             heading("Networks", &ink),
-            ink::note("networks-intro", "Networks this device reached, each with the nodes it reached them at. Forgetting a node takes it off the list; its key stays on this device.", muted)
+            ink::note("networks-intro", "The networks this device has joined, and the nodes it connects through. Forget takes a node off this list; your key for the network stays on this device.", muted)
                 .pb(px(12.)),
         ]
         .into_iter()
@@ -1729,6 +1360,40 @@ fn launch_command(ink: &Ink) -> gpui_kit::Div {
             false,
             ink,
         ))
+}
+
+fn pages() -> Vec<(gpui_kit::SharedString, gpui_kit::SharedString, SettingsPage)> {
+    let mut pages = vec![
+        (
+            "settings/appearance".into(),
+            "Appearance".into(),
+            SettingsPage::Appearance,
+        ),
+        (
+            "settings/notifications".into(),
+            "Notifications".into(),
+            SettingsPage::Notifications,
+        ),
+    ];
+    #[cfg(not(target_arch = "wasm32"))]
+    pages.push((
+        "settings/updates".into(),
+        "Updates".into(),
+        SettingsPage::Updates,
+    ));
+    #[cfg(not(target_arch = "wasm32"))]
+    pages.push((
+        "settings/sessions".into(),
+        "Outside sessions".into(),
+        SettingsPage::Sessions,
+    ));
+    pages.push((
+        "settings/networks".into(),
+        "Networks".into(),
+        SettingsPage::Networks,
+    ));
+    pages.push(("settings/about".into(), "About".into(), SettingsPage::About));
+    pages
 }
 
 fn setting(
@@ -1819,6 +1484,62 @@ impl OverlayLayer {
     /// Settings › About: the product, its version and log; and on a
     /// machine whose call picture is Cisco's OpenH264 binary, the switch
     /// that fetches and uses it, with Cisco's line (its licence's terms).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn sessions_page(&self, ink: &Ink, cx: &gpui_kit::App) -> Vec<gpui_kit::Div> {
+        use gpui_kit::*;
+        let ink = *ink;
+        let (muted, danger) = (ink.muted, ink.danger);
+        let sessions = self.app.sessions.clone();
+        let rows = (sessions.read(cx).granted().into_iter()).map(|grant| {
+            let (entity, id) = (sessions.clone(), grant.id);
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .py(px(12.))
+                .border_b_1()
+                .border_color(ink.line)
+                .child(
+                    div()
+                        .flex()
+                        .items_baseline()
+                        .gap(px(12.))
+                        .child(
+                            sans(500, 15.)
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .child(grant.session.clone()),
+                        )
+                        .child(mono(400, 13.).text_color(muted).child(grant.chain.clone()))
+                        .child(crate::a11y::keyboard(
+                            sans(400, 14.)
+                                .id(SharedString::from(format!("settings/revoke/{id}")))
+                                .control(
+                                    Role::Button,
+                                    SharedString::from(format!("Revoke {}", grant.session)),
+                                )
+                                .underline()
+                                .cursor_pointer()
+                                .text_color(muted)
+                                .hover(move |style| style.text_color(danger))
+                                .on_click(move |_, _, cx| entity.read(cx).revoke(id))
+                                .child("Revoke"),
+                            ink.ink,
+                        )),
+                )
+                .child(sans(400, 13.).text_color(muted).child(grant.rights.clone()))
+        });
+        [
+            heading("Outside sessions", &ink),
+            ink::note("sessions-intro", "Sessions on this device you let use the app through its gateway. Revoking one stops it from its next request.", muted)
+                .pb(px(12.)),
+        ]
+        .into_iter()
+        .chain(rows)
+        .collect()
+    }
+
     fn about_page(&self, ink: &Ink, cx: &gpui_kit::App) -> Vec<gpui_kit::Div> {
         use gpui_kit::*;
         #[cfg(not(target_arch = "wasm32"))]
@@ -1851,7 +1572,7 @@ impl OverlayLayer {
         let mut rows = rows;
         rows.push(setting(
             "Debug mode",
-            "Turns on the app's counters, and the account menu's Memory window: what the app holds, by owner.",
+            "Shows performance counters, and adds Memory to the account menu: how much memory each part of the app uses.",
             switch,
             ink,
         ));
@@ -1881,7 +1602,7 @@ impl OverlayLayer {
                     .text_color(ink.muted)
                     .child(words(
                         "about/openh264/hint",
-                        "Fetched from Cisco onto this machine the first time a call sends or shows a picture; off, calls go on by voice.",
+                        "Video in calls uses Cisco's free H.264 codec, downloaded the first time a call sends or shows video. Off: calls are voice only.",
                     )),
             );
             rows.push(line("H.264 licence", openh264::license_path(), ink));

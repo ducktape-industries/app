@@ -29,7 +29,7 @@ mod spotlight;
 mod toast_drawn;
 mod windows;
 
-pub(crate) use chrome_drawn::{Bar, ChromeDrawn, ChromeSources, NetworkTile};
+pub(crate) use chrome_drawn::{Bar, ChromeDrawn, ChromeSources, NetworkTile, QuickchatChoice};
 pub(crate) use desk::Desk;
 pub(crate) use dot::{DotDrawn, DotSlot, DotSources};
 #[cfg(test)]

@@ -154,35 +154,6 @@ fn a_click_on_the_settings_layout_row_saves_it(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_click_on_the_settings_web_links_row_saves_it(cx: &mut TestAppContext) {
-    use crate::backend::{WebLinks, load_web_links};
-    let settings = Overlay::Settings(SettingsPage::Appearance);
-    let (view, mut native) = open((seeds::desk(), settings), cx);
-    native.update(draw);
-    tab_to(&mut native, "shell:web_links/ducktape");
-    let nodes = native.update(|window, cx| {
-        draw(window, cx);
-        crate::shell::layers::tests::natives("shell", window, cx)
-    });
-    let app = entities(&view, &mut native);
-    let before = native.update(|_, cx| app.prefs.read(cx).get().web_links);
-    assert_eq!(before, WebLinks::Ducktape, "web links start in ducktape");
-    let browser = find(&nodes, "RadioButton", "My browser");
-    let at = |n: usize| browser["bounds"][n].as_f64().unwrap() as f32;
-    native.simulate_click(
-        gpui_kit::point(px((at(0) + at(2)) / 2.), px((at(1) + at(3)) / 2.)),
-        gpui_kit::Modifiers::none(),
-    );
-    let web_links = native.update(|_, cx| app.prefs.read(cx).get().web_links);
-    assert_eq!(web_links, WebLinks::SystemBrowser);
-    assert_eq!(
-        load_web_links(),
-        WebLinks::SystemBrowser,
-        "never reached the file"
-    );
-}
-
-#[gpui_kit::test]
 fn the_layout_cards_are_one_tab_stop_whose_arrows_pick_and_enter_continues(
     cx: &mut TestAppContext,
 ) {

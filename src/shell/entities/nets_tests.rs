@@ -454,6 +454,43 @@ fn a_network_forgotten_from_another_net_leaves_the_consoles_rail(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
+fn settings_follows_the_console_through_a_parked_console(cx: &mut TestAppContext) {
+    let two = two("nets-settings-view", cx);
+    two.app.windows.update(cx, |windows, cx| {
+        windows.open_settings(Some(super::SettingsPage::About), cx)
+    });
+    cx.run_until_parked();
+    let nets = |cx: &TestAppContext| {
+        two.app.windows.read_with(cx, |windows, _| {
+            let program = crate::ui::layout::SETTINGS;
+            let settings = (windows.by_window().values())
+                .find(|own| own.kind == WindowKind::View { program })
+                .expect("a Settings window");
+            (settings.net.clone(), windows.home().clone())
+        })
+    };
+    let (shown, home) = nets(cx);
+    assert!(
+        home == two.b && shown == two.b,
+        "Settings opens on B, the console's"
+    );
+    two.app
+        .windows
+        .update(cx, |windows, cx| windows.open_apart(A.into(), cx));
+    cx.run_until_parked();
+    let (shown, home) = nets(cx);
+    assert!(home == two.a, "A's console came forward and B's was parked");
+    assert!(shown == two.a, "Settings followed the console to A");
+    two.app
+        .windows
+        .update(cx, |windows, cx| windows.switch(B.into(), cx));
+    cx.run_until_parked();
+    let (shown, home) = nets(cx);
+    assert!(home == two.b, "B's parked console came back to the front");
+    assert!(shown == two.b, "Settings followed it back to B");
+}
+
+#[gpui_kit::test]
 fn connect_from_a_console_bound_to_another_network_opens_the_network_at_that_node(
     cx: &mut TestAppContext,
 ) {

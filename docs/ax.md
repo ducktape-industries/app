@@ -298,7 +298,7 @@ Continuously: the app CI gate over the shell matrix (phase 1), the programs CI g
 2. **Editor Tab.** The view editor keeps Tab for indentation; AX-022 is `warn` for that reason. Do you want Escape-then-Tab as the documented exit (and said so in Help), or Tab always leaves and indentation moves to a chord?
    **Answered (owner, 2026-09-28): Esc, then Tab.** Tab indents; Esc makes the field let go of the next Tab, which moves the focus on; any other key takes Tab back. Help's keys table has the line. Done (`ViewTree::field_key`, `esc_then_tab_leaves_the_field_and_any_other_key_takes_tab_back`).
 3. **Motion switch shape.** Tri-state System/On/Off (honours the OS preference, reachable from the tray and app menu), or a plain OR of "OS says reduce" and "switch off"?
-   **Answered (owner, 2026-09-28): keep the OR.** The OS reduce-motion preference, or the Settings "Moving figures" switch off, holds the figures (`shell::spin` `moving`); no tri-state, and no tray or launcher item.
+   **Answered (owner, 2026-09-28): keep the OR.** The OS reduce-motion preference, or the Settings "Animations" switch off, holds the figures (`shell::spin` `moving`); no tri-state, and no tray or launcher item.
 4. **Spotlight and the empty window** as a combobox: focused `EditableComboBox` wrapping a `ListBox` with `aria_active_descendant` on rows. It changes how those two are built. Go, or wait for the VoiceOver smoke to show whether the current shape reads at all?
    **Done (phase 2):** both are that combo box (§1.2, AX-012 note).
 5. **Node button name.** "Node: in sync, block N" changes every block; macOS raises a title-changed event each time. Keep the height out of the name?
