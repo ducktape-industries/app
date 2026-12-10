@@ -1,6 +1,6 @@
 //! `host.framed`, `host.frame_ask`, `host.frame_tell` and `host.frame_answer`: a framed view reads
 //! what its embed hands it, asks or tells its embedder, and the embedder answers each ask by number.
-//! The seat keeps the framing and carries asks, notices and answers between the two seats.
+//! The seat keeps the framing and carries asks, notices, answers and a stop between the two seats.
 use super::*;
 use std::sync::atomic::AtomicU64;
 
@@ -52,6 +52,10 @@ impl View {
             kind,
             body,
         });
+    }
+
+    pub(crate) fn frame_stopped(&mut self, handler: u32, fault: String) {
+        (self.pending).push(wire::Event::FrameStopped { handler, fault });
     }
 
     pub(crate) fn heard_frame_asks(&self) -> &std::collections::BTreeSet<u64> {

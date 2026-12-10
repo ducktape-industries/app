@@ -55,6 +55,8 @@ mod inputs;
 mod inspect;
 mod interactivity;
 mod layout;
+mod measure;
+pub use measure::measure_text;
 mod page_motion;
 mod picture_resources;
 mod pictures;

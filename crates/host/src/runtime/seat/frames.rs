@@ -1,6 +1,6 @@
 //! The frames a seat's view places (`wire::Node::Embed`): one seat for each in sight, by the
 //! node's path, running the view that opens its link, handed its `given`, its asks carried to the
-//! embedder's `on_ask`, placed in its box, seated only while its box shows.
+//! embedder's `on_ask` and its stop to `on_stopped` once, placed in its box, seated only while it shows.
 use super::Seat;
 use crate::runtime::{AuthoredPath, Intent, Network, Turn};
 use crate::session::TextSize;
@@ -41,6 +41,7 @@ pub(super) struct Wanted {
     link: String,
     given: Vec<u8>,
     on_ask: Option<u32>,
+    on_stopped: Option<u32>,
 }
 
 impl Wanted {
@@ -65,6 +66,8 @@ struct Frame {
     seat: Entity<Seat>,
     placed: Option<((f32, f32), bool)>,
     on_ask: Option<u32>,
+    on_stopped: Option<u32>,
+    stop_told: bool,
     asks: BTreeMap<u64, u64>,
     _turns: Subscription,
 }
@@ -83,17 +86,19 @@ pub(super) fn wanted(root: &wire::Node) -> Vec<(AuthoredPath, Wanted)> {
             link,
             given,
             on_ask,
+            on_stopped,
             ..
         } = node
         {
             let link = link.clone();
-            let (given, on_ask) = (given.clone(), *on_ask);
+            let (given, on_ask, on_stopped) = (given.clone(), *on_ask, *on_stopped);
             wanted.push((
                 path.clone(),
                 Wanted {
                     link,
                     given,
                     on_ask,
+                    on_stopped,
                 },
             ));
         }
@@ -224,6 +229,12 @@ impl Frames {
         Some((handler, Some(ask)))
     }
 
+    pub(super) fn stopped(&mut self, path: &AuthoredPath) -> Option<u32> {
+        let frame = self.seated.get_mut(path)?;
+        let first = !std::mem::replace(&mut frame.stop_told, true);
+        frame.on_stopped.filter(|_| first)
+    }
+
     pub(super) fn answer(&mut self, ask: u64, answer: Option<Vec<u8>>, cx: &mut App) {
         let found = (self.seated.values_mut())
             .find_map(|frame| Some((frame.asks.remove(&ask)?, frame.seat.clone())));
@@ -274,6 +285,7 @@ impl Frames {
                 link: frame.link.clone(),
                 given: frame.given.clone(),
                 on_ask: frame.on_ask,
+                on_stopped: frame.on_stopped,
             };
             let last = let_go(frame, cx);
             if !last.is_empty() {
@@ -363,6 +375,7 @@ impl Frame {
             }
         }
         self.on_ask = wanted.on_ask;
+        self.on_stopped = wanted.on_stopped;
         self.given = wanted.given.clone();
         let framing = wanted.framing();
         (self.seat).update(cx, |seat, cx| seat.set_framed(framing, cx));
@@ -419,8 +432,12 @@ fn seat(
     });
     let _turns = cx.subscribe(&seat, move |embedder, _, turn: &Turn, cx| {
         for intent in &turn.0 {
-            if let Intent::FrameAsk(child, kind, body) = intent {
-                embedder.frame_asked(&path, *child, kind.clone(), body.clone(), cx);
+            match intent {
+                Intent::FrameAsk(child, kind, body) => {
+                    embedder.frame_asked(&path, *child, kind.clone(), body.clone(), cx)
+                }
+                Intent::Stopped(fault) => embedder.frame_stopped(&path, fault.clone(), cx),
+                _ => {}
             }
         }
         let passed: Vec<Intent> = (turn.0.iter())
@@ -439,6 +456,8 @@ fn seat(
         seat,
         placed: None,
         on_ask: wanted.on_ask,
+        on_stopped: wanted.on_stopped,
+        stop_told: false,
         asks: BTreeMap::new(),
         _turns,
     }
@@ -464,7 +483,9 @@ fn passes_up_from_a_frame(intent: &Intent) -> bool {
         | Intent::FrameAsk(..)
         | Intent::FrameAnswer(..)
         | Intent::LinkShows(..)
-        | Intent::Create(..) => false,
+        | Intent::Create(..)
+        | Intent::MeasureText(..)
+        | Intent::Stopped(_) => false,
     }
 }
 

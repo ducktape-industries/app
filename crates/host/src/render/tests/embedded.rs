@@ -17,6 +17,7 @@ fn framing(mut style: Div) -> wire::Node {
             style: crate::render::test_style(style.style().clone()),
             given: Vec::new(),
             on_ask: None,
+            on_stopped: None,
         }],
     )
 }
@@ -507,6 +508,7 @@ fn page_with_frame(top: f32, below: f32) -> wire::Node {
                 ),
                 given: Vec::new(),
                 on_ask: None,
+                on_stopped: None,
             },
             container_with_style(
                 "below",
@@ -727,6 +729,7 @@ fn page_ending_in_a_frame(above: f32, least: f32) -> wire::Node {
                 ),
                 given: Vec::new(),
                 on_ask: None,
+                on_stopped: None,
             },
         ],
     )

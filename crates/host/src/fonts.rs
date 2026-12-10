@@ -77,16 +77,15 @@ pub fn app_family(family: &gpui_kit::SharedString) -> gpui_kit::SharedString {
 /// assignment, so this runs at the assignment sites rather than through the
 /// Styled builder.
 pub fn refine_fallbacks(style: &mut gpui_kit::StyleRefinement) {
-    let is_code_face = style
-        .text
-        .font_family
-        .as_deref()
-        .is_some_and(|family| family == FAMILY_MONO);
-    style.text.font_fallbacks = Some(if is_code_face {
-        mono_fallback_chain()
-    } else {
-        fallback_chain()
-    });
+    let family = style.text.font_family.as_deref().unwrap_or_default();
+    style.text.font_fallbacks = Some(fallbacks_for(family));
+}
+
+pub fn fallbacks_for(family: &str) -> gpui_kit::FontFallbacks {
+    match family == FAMILY_MONO {
+        true => mono_fallback_chain(),
+        false => fallback_chain(),
+    }
 }
 
 #[cfg(test)]

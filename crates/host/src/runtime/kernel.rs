@@ -697,6 +697,7 @@ pub(super) fn answer(
         (Capability::Voice, "lend") => voice_room::lend(view, id, payload),
         #[cfg(all(feature = "call", not(feature = "browser")))]
         (Capability::Voice, "join") => voice_room::join(view, id, payload),
+        (Capability::Text, "measure") => measure_text(view, id, payload),
         (Capability::Host, "random") => random::random(view, id, payload),
         (Capability::Host, "id") => {
             let prefix = methods::decode::<String>(payload).unwrap_or_default();
@@ -835,6 +836,24 @@ fn link_shows(view: &mut View, id: u64, payload: &[u8]) {
 impl View {
     pub(crate) fn link_shows_answered(&mut self, id: u64, shows: Vec<Option<methods::Shows>>) {
         self.reply(id, Ok(methods::LinkShows::encode_reply(&shows)));
+    }
+}
+
+fn measure_text(view: &mut View, id: u64, payload: &[u8]) {
+    match methods::MeasureText::decode_request(payload) {
+        Ok(runs) => view.intents.push(Intent::MeasureText(id, runs)),
+        Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
+    }
+}
+
+impl View {
+    pub(crate) fn text_measured(&mut self, id: u64, sizes: Vec<methods::TextSize>) {
+        self.reply(id, Ok(methods::MeasureText::encode_reply(&sizes)));
+    }
+
+    pub(crate) fn text_unmeasured(&mut self, id: u64) {
+        let why = "this view's pane is in no window, so no face measures its text";
+        self.refuse(id, refusal::HOST_FAULT, why);
     }
 }
 

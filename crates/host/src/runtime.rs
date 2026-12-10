@@ -139,7 +139,7 @@ impl WindowKey {
 /// `link.open`, `host.float`, `host.unfloat`, or a `notify.post` that
 /// changed the centre. An `op.submit`
 /// waiting on the person's yes wakes the shell itself (`consent`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Intent {
     /// `host.badge`: its unread count on the menu bar; 0 or less clears it.
     Badge(i64),
@@ -179,9 +179,11 @@ pub enum Intent {
     LinkShows(u64, Vec<String>),
     /// `slot.create`: a pane of this program to open for the numbered ask, handed back with `create::hand`.
     Create(u64, String),
+    MeasureText(u64, Vec<view_wire::methods::TextRun>),
+    Stopped(String),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Turn(pub Vec<Intent>);
 
 /// What asking a view for a route's item came to: an ask it will answer as `Intent::Item`, or
@@ -434,6 +436,7 @@ pub fn allows(capability: Capability) -> &'static str {
         Capability::Screen => {
             "shares your screen when you ask it to: the app captures and sends it, the view never sees it"
         }
+        Capability::Text => "measures how big its text draws in the app's faces",
         Capability::Recipient => {
             "on a server that carries many people's notices, tells each their own, reading only as each"
         }

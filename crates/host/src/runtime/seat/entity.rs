@@ -574,30 +574,63 @@ impl Seat {
         self.wake(cx);
     }
 
+    pub(super) fn frame_stopped(
+        &mut self,
+        path: &crate::runtime::AuthoredPath,
+        fault: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(handler) = self.frames.stopped(path) else {
+            return;
+        };
+        if let Slot::Ready(view) = &mut lock(&self.mounted).slot {
+            view.frame_stopped(handler, fault);
+        }
+        self.wake(cx);
+    }
+
     fn hand_on(
         &mut self,
         intents: Vec<crate::runtime::Intent>,
         heard: &std::collections::BTreeSet<u64>,
         cx: &mut Context<Self>,
     ) {
-        let (shows, intents): (Vec<_>, Vec<_>) = (intents.into_iter())
-            .partition(|intent| matches!(intent, crate::runtime::Intent::LinkShows(..)));
-        for asked in shows {
-            if let crate::runtime::Intent::LinkShows(id, links) = asked {
-                self.answer_link_shows(id, &links, cx);
-            }
-        }
-        let (answers, intents): (Vec<_>, Vec<_>) = (intents.into_iter())
-            .partition(|intent| matches!(intent, crate::runtime::Intent::FrameAnswer(..)));
-        for answer in answers {
-            if let crate::runtime::Intent::FrameAnswer(ask, body) = answer {
-                self.frames.answer(ask, Some(body), cx);
+        use crate::runtime::Intent;
+        let mut passed = Vec::new();
+        for intent in intents {
+            match intent {
+                Intent::LinkShows(id, links) => self.answer_link_shows(id, &links, cx),
+                Intent::MeasureText(id, runs) => self.answer_text_measure(id, &runs, cx),
+                Intent::FrameAnswer(ask, body) => self.frames.answer(ask, Some(body), cx),
+                other => passed.push(other),
             }
         }
         self.frames.forget_unheard(heard, cx);
-        if !intents.is_empty() {
-            cx.emit(crate::runtime::Turn(intents));
+        if !passed.is_empty() {
+            cx.emit(crate::runtime::Turn(passed));
         }
+    }
+
+    fn answer_text_measure(
+        &mut self,
+        id: u64,
+        runs: &[view_wire::methods::TextRun],
+        cx: &mut Context<Self>,
+    ) {
+        let scale = crate::session::text_scale(self.placed.text_size, cx);
+        let sizes = self.window.and_then(|window| {
+            (window.update(cx, |_, window, cx| {
+                crate::render::measure_text(runs, scale, window, cx)
+            }))
+            .ok()
+        });
+        if let Slot::Ready(view) = &mut lock(&self.mounted).slot {
+            match sizes {
+                Some(sizes) => view.text_measured(id, sizes),
+                None => view.text_unmeasured(id),
+            }
+        }
+        self.wake(cx);
     }
 
     fn answer_link_shows(&mut self, id: u64, links: &[String], cx: &mut Context<Self>) {
@@ -1485,7 +1518,7 @@ impl Seat {
         self.wake(cx);
     }
 
-    fn show_standin(&mut self, standin: Standin, cx: &mut Context<Self>) {
+    pub(super) fn show_standin(&mut self, standin: Standin, cx: &mut Context<Self>) {
         // the standin goes over the tree, whose draw would release the hold
         self.holding = false;
         // a view that stopped (a fault, a failed load, none to show) keeps
@@ -1512,8 +1545,12 @@ impl Seat {
                     diagnostics.clone(),
                 )
             });
+            let stopped = (!standin.loading).then(|| standin.words.clone());
             self.standin = Some(standin);
             cx.notify();
+            if let Some(words) = stopped {
+                cx.emit(crate::runtime::Turn(vec![Intent::Stopped(words)]));
+            }
         }
     }
 

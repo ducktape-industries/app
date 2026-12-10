@@ -32,6 +32,7 @@ fn framing(links: &[&str]) -> wire::Node {
             style: crate::render::plain_style(),
             given: Vec::new(),
             on_ask: None,
+            on_stopped: None,
         })
         .collect();
     wire::Node::Container(view_wire::ContainerNode {
@@ -47,6 +48,7 @@ fn wanted_link(link: &str) -> Wanted {
         link: link.into(),
         given: Vec::new(),
         on_ask: None,
+        on_stopped: None,
     }
 }
 
@@ -299,6 +301,8 @@ fn only_links_notices_and_host_places_pass_up_from_a_frame() {
         Intent::Unfloat,
         Intent::Showing("s".into()),
         Intent::Item(1, "i".into()),
+        Intent::MeasureText(1, Vec::new()),
+        Intent::Stopped("s".into()),
     ];
     assert!(passes.iter().all(passes_up_from_a_frame));
     assert!(!stays.iter().any(passes_up_from_a_frame));
@@ -380,6 +384,7 @@ fn a_frame_is_handed_its_given_and_heard_only_through_on_ask(cx: &mut TestAppCon
         link: "test:frames-a".into(),
         given: b"room".to_vec(),
         on_ask: Some(3),
+        on_stopped: None,
     };
     parent.update(cx, |seat, cx| {
         seat.reconcile_frames(vec![(at("a"), heard)], cx)
@@ -448,6 +453,7 @@ fn heard_frame(
         link: "test:frames-a".into(),
         given: Vec::new(),
         on_ask: Some(3),
+        on_stopped: None,
     };
     parent.update(cx, |seat, cx| {
         seat.reconcile_frames(vec![(at("a"), heard)], cx)
@@ -600,4 +606,73 @@ fn a_view_hears_how_each_link_shows_as_its_frame_would_open_it(cx: &mut TestAppC
         "a link answers as its frame would open it: its view's stills, or none for a card"
     );
     crate::runtime::opens::seen("frames-shows-still", Vec::new(), false);
+}
+
+fn stopping_frame(
+    name: &'static str,
+    on_stopped: Option<u32>,
+    cx: &mut TestAppContext,
+) -> (Entity<Seat>, Entity<Seat>) {
+    let network = crate::runtime::Network::new();
+    cx.update(gpui_kit::init);
+    let parent = cx.new(|cx| Seat::on(network.clone(), name, instance(), cx));
+    parent.update(cx, |seat, _| seat.set_opener(opener()));
+    ready(&parent, cx);
+    let stops = Wanted {
+        link: "test:frames-a".into(),
+        given: Vec::new(),
+        on_ask: None,
+        on_stopped,
+    };
+    parent.update(cx, |seat, cx| {
+        seat.reconcile_frames(vec![(at("a"), stops)], cx)
+    });
+    in_sight(&parent, cx);
+    let child = seated(&shown(&parent, cx), &at("a"));
+    (parent, child)
+}
+
+fn stand_in(
+    child: &Entity<Seat>,
+    standin: super::super::standin::Standin,
+    cx: &mut TestAppContext,
+) {
+    child.update(cx, |seat, cx| seat.show_standin(standin, cx));
+    cx.run_until_parked();
+}
+
+fn stops_told(parent: &Entity<Seat>, cx: &mut TestAppContext) -> Vec<(u32, String)> {
+    parent.update(cx, |seat, _| {
+        seat.with_view_for_test(|view| {
+            (view.pending.iter())
+                .filter_map(|event| match event {
+                    wire::Event::FrameStopped { handler, fault } => Some((*handler, fault.clone())),
+                    _ => None,
+                })
+                .collect()
+        })
+    })
+}
+
+#[gpui_kit::test]
+fn a_frame_that_stops_tells_its_embedders_on_stopped_once(cx: &mut TestAppContext) {
+    use super::super::standin::Standin;
+    let (parent, child) = stopping_frame("frames-stops", Some(4), cx);
+    let loading = Standin {
+        loading: true,
+        ..Standin::from("loading".to_owned())
+    };
+    stand_in(&child, loading, cx);
+    assert!(stops_told(&parent, cx).is_empty(), "a load is no stop");
+    stand_in(&child, Standin::from("out of fuel".to_owned()), cx);
+    stand_in(&child, Standin::from("trapped".to_owned()), cx);
+    assert_eq!(stops_told(&parent, cx), vec![(4, "out of fuel".to_owned())]);
+}
+
+#[gpui_kit::test]
+fn a_frame_with_no_on_stopped_stops_unheard(cx: &mut TestAppContext) {
+    use super::super::standin::Standin;
+    let (parent, child) = stopping_frame("frames-stops-unheard", None, cx);
+    stand_in(&child, Standin::from("out of fuel".to_owned()), cx);
+    assert!(stops_told(&parent, cx).is_empty());
 }

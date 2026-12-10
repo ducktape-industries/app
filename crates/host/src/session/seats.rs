@@ -324,7 +324,11 @@ impl Seats {
                     None => crate::runtime::create::end(ask),
                 }
             }
-            Intent::FrameAsk(..) | Intent::FrameAnswer(..) | Intent::LinkShows(..) => {}
+            Intent::FrameAsk(..)
+            | Intent::FrameAnswer(..)
+            | Intent::LinkShows(..)
+            | Intent::MeasureText(..)
+            | Intent::Stopped(_) => {}
         }
     }
 

@@ -290,6 +290,8 @@ mod inspect;
 mod layout;
 mod links;
 mod long_press;
+#[cfg(target_os = "linux")]
+mod measure;
 mod overlay;
 mod own_keys;
 mod page_motion;
