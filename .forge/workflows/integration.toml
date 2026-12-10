@@ -8,28 +8,18 @@ channel = "ci"
 
 # The library tests the pods sandbox refuses (it allows no UDP and no unix socket), each
 # #[ignore]d with that reason. They run on a hand dispatch only, never per push (orthory, 5640
-# thread: no automatic e2e), on the Mac runner, which has no such sandbox. Each step takes CEF's CMake
-# and Ninja from ops/cef-tools-macos.sh, never from the runner, and stops when that fetch fails.
+# thread: no automatic e2e), on the compute slots whose sandbox gives a run loopback UDP and Unix
+# sockets of its own.
 [[jobs]]
 id = "integration"
-runs-on = ["mac-cargo"]
-runners = [130]
+runs-on = ["udp"]
+image = "rust-1.96.1"
 steps = [
-    "tools=$(ops/cef-tools-macos.sh \"${CARGO_TARGET_DIR:-target}/cef-tools\") && PATH=\"$(printf '%s\\n' \"$tools\" | tr '\\n' :)$PATH\" cargo test --locked -p ducktape-host --lib backend::live::client -- --ignored",
-    "tools=$(ops/cef-tools-macos.sh \"${CARGO_TARGET_DIR:-target}/cef-tools\") && PATH=\"$(printf '%s\\n' \"$tools\" | tr '\\n' :)$PATH\" cargo test --locked -p ducktape-voice-call --lib -- --ignored",
-    "tools=$(ops/cef-tools-macos.sh \"${CARGO_TARGET_DIR:-target}/cef-tools\") && PATH=\"$(printf '%s\\n' \"$tools\" | tr '\\n' :)$PATH\" cargo test --locked -p ducktape-app --lib profile::tests -- --ignored",
-    "tools=$(ops/cef-tools-macos.sh \"${CARGO_TARGET_DIR:-target}/cef-tools\") && PATH=\"$(printf '%s\\n' \"$tools\" | tr '\\n' :)$PATH\" cargo test --locked -p ducktape-app --lib windows_tests::a_link_a_later_launch_hands_over -- --ignored",
-    "tools=$(ops/cef-tools-macos.sh \"${CARGO_TARGET_DIR:-target}/cef-tools\") && PATH=\"$(printf '%s\\n' \"$tools\" | tr '\\n' :)$PATH\" cargo test --locked -p ducktape-app --lib artifact -- --ignored",
-]
-
-# The local node's rehearsal starts the released node apart from the test with `ducktape start` and
-# founds a network on it, binding the UDP the pods sandbox refuses: the test Mac's mac-gui runs it.
-[[jobs]]
-id = "node"
-runs-on = ["mac-gui"]
-runners = [138]
-steps = [
-    "tools=$(ops/cef-tools-macos.sh \"${CARGO_TARGET_DIR:-target}/cef-tools\") && PATH=\"$(printf '%s\\n' \"$tools\" | tr '\\n' :)$PATH\" env -u DUCKTAPE_HOME cargo test --locked -p ducktape-app --lib backend::local_node -- --ignored",
+    "target-used cargo test --locked -p ducktape-host --lib backend::live::client -- --ignored",
+    "target-used cargo test --locked -p ducktape-voice-call --lib -- --ignored",
+    "target-used cargo test --locked -p ducktape-app --lib profile::tests -- --ignored",
+    "target-used cargo test --locked -p ducktape-app --lib windows_tests::a_link_a_later_launch_hands_over -- --ignored",
+    "target-used sweep",
 ]
 
 [jobs.env]

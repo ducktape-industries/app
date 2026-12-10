@@ -246,7 +246,6 @@ global-hotkey = "0.9.0"
 # the host core's test helpers (`*_for_test`, `test_style`, the door)
 ducktape-host = { path = "crates/host", features = ["test-support"] }
 view-wire = { workspace = true, features = ["manifest", "scenario"] }
-ducktape-founding = { path = "crates/founding" }
 gpui-kit = { version = "=0.8.1", features = ["test-support"] }
 tokio-tungstenite.workspace = true
 tempfile.workspace = true

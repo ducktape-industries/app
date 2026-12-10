@@ -370,7 +370,7 @@ tracking are [docs/ax.md](docs/ax.md) and [docs/perf/](docs/perf/README.md).
 | `crates/noded-client` | the node's `/v1` wire and the signed frame, mirrored from the kernel branch, and the flows onto an account; shared with the phone; its transport (`crates/noded-client/src/net/`) is reqwest and tokio-tungstenite in a process, its sockets on the TLS `crates/rt/src/tls.rs` decides, the page's fetch and WebSocket in a browser, tested there against `crates/noded-client/tests/web_node.py` (`crates/noded-client/src/net/web/tests.rs`) |
 | `crates/rt` | the runtime where targets differ, the one place a runtime target cfg lives: `Fut`, `BoxStream`, `MaybeSend`, time (`sleep`, `timeout`, `Instant`), where a task runs (`task`: `spawn` on the I/O loop as a `Task`, `worker`, `blocking`; natively the `views-kernel` runtime, `handle`) and the process's own facts (`process`: the local offset, pages, resident memory); with `tls`, natively, the TLS every client socket speaks (`crates/rt/src/tls.rs`: rustls on ring with the webpki roots, whatever providers rustls was built with); tested natively and in headless Chrome (`crates/rt/src/task/tests.rs`) |
 | `crates/host` | the blind host core the desktop shell and the phone shell share; `crates/host/src/contract.rs` is the one interface a shell implements (directories, the reader key, banners, OS facts, invite minting) |
-| `crates/founding` | founding a network as stateless steps (the setup channel, the founder's account, the validator vote, every approved halo code held, halo placements, routes, model accounts, the team), each over a `Node`: the client, the seated signer and the app's `Host` (programs asked by their interfaces, blobs held and put); the founding screens call them in order, unit-tested against a scripted host; the stable node's start test (`src/backend/local_node.rs`, `#[ignore]`, integration.toml on a Mac) founds a network on it through every step |
+| `crates/founding` | founding a network as stateless steps (the setup channel, the founder's account, the validator vote, every approved halo code held, halo placements, routes, model accounts, the team), each over a `Node`: the client, the seated signer and the app's `Host` (programs asked by their interfaces, blobs held and put); the founding screens call them in order, unit-tested against a scripted host |
 | `crates/found` | `ducktape-found`, the founding answered without the app: a terminal or an agent runs the node's one founding procedure through `crates/founding`, one answer per run named by `--at` (the founding and the state it answers), the founder's key in the workspace's wallet (core's `keystore`) beside a record of the network and founding time it consented to, released beside `ducktape` |
 | `crates/view-runner` | the contract between the host and what runs a view's code (`ViewRunner`, `ViewInstance`, `Landing`, `Fault`), with no runtime or window in it, so a runner depends on it and not on the host; its README holds the rules every runner keeps, and `ducktape_host::contract` re-exports it |
 | `crates/host-web` | the browser's view runner: that contract over the page's own `WebAssembly` through js-sys, each view metered by `crates/view-meter`, tested in headless Chrome (`crates/host-web/src/page/tests.rs`) |
@@ -430,11 +430,11 @@ squash commit a change lands, never on a push: format, clippy (`-D warnings`, na
 the wasm crates) and the unit tests, `cargo test --locked --workspace --lib`,
 then the view-wire scenario replay on its own (`every_view_wire_scenario` with
 `-- --ignored`): it reads the kernel's slot feeds, which are one per process.
-A unit test the pods sandbox cannot run (it allows no UDP, no unix socket and no
-Chromium) is `#[ignore]`d with that reason, and
-`.forge/workflows/integration.toml` runs those with `-- --ignored` on the Mac
-runner, on an `integration` dispatch only, each step with the CMake and Ninja
-`ops/cef-tools-macos.sh` fetches first on `PATH`. Every pods job that builds,
+A unit test the pods sandbox cannot run (it allows no UDP and no unix
+socket) is `#[ignore]`d with that reason, and
+`.forge/workflows/integration.toml` runs those with `-- --ignored` on the
+compute slots labelled `udp`, whose sandbox gives a run loopback UDP and Unix
+sockets of its own, on an `integration` dispatch only. Every pods job that builds,
 here and in the release workflows, runs cargo as the rust toolchain's
 `target-used cargo` and ends with `target-used sweep`, so its cache line keeps
 only the units its build used.

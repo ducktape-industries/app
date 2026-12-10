@@ -3157,7 +3157,6 @@ dependencies = [
  "design",
  "ducklink",
  "ducktape-av",
- "ducktape-founding",
  "ducktape-gpui-linux",
  "ducktape-home",
  "ducktape-host",
