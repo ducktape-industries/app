@@ -16,7 +16,8 @@ pub(crate) fn rows(app: &Entities, query: &str, cx: &App) -> Vec<super::SpotRow>
                 .is_some_and(|own| super::overlay_drawn::framed(reads.read(&own.desk).get()));
             let known = reads.read(&app.common.known).get();
             let prefs = reads.read(&app.prefs).get();
-            super::overlay_drawn::offered(windows, known, prefs, keeps_above, framed, reads)
+            let networks = super::overlay_drawn::spot_networks(windows, known, prefs, reads);
+            super::overlay_drawn::offered_on(&networks, windows, prefs, keeps_above, framed)
         },
         cx,
     );

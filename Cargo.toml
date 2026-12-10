@@ -55,6 +55,10 @@ programs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b0fbbd20368
 chat = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b0fbbd203685dc49f66a226532899fdce16e7e78", package = "chat" }
 conversations = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b0fbbd203685dc49f66a226532899fdce16e7e78", package = "conversations" }
 quickchat = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b0fbbd203685dc49f66a226532899fdce16e7e78", package = "quickchat" }
+# Spotlight's search of page bodies (`backend/search.rs`): pages' Search and its hits
+pages = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b0fbbd203685dc49f66a226532899fdce16e7e78", package = "pages" }
+# the link_previews contract conversations labels the messages found in (`backend/search.rs`)
+store = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b0fbbd203685dc49f66a226532899fdce16e7e78", package = "store" }
 attribution = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b0fbbd203685dc49f66a226532899fdce16e7e78", package = "attribution" }
 model = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b0fbbd203685dc49f66a226532899fdce16e7e78", package = "halo-extension-model-contract" }
 crosspond-contract = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b0fbbd203685dc49f66a226532899fdce16e7e78", package = "crosspond-contract" }

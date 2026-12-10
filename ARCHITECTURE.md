@@ -814,7 +814,11 @@ draws nothing.
   opens another window of the program in front, ⌘` steps through the
   app's windows (`Windows::cycle`), ⌘K in any of its windows opens the
   Spotlight dialog in Search and closes it again (`Windows::toggle_spotlight`, which
-  toggles it over the console in the other layouts), ⌘E opens it in Ask or
+  toggles it over the console in the other layouts), where typing also finds the
+  text in message and page bodies on every network the app holds, once per text in each opening
+  (`Windows::search_bodies`: conversations' `TextSearch` and pages' `Search`
+  through `backend::search::bodies`, the hits listed under Messages and Pages
+  after the title rows, an answer for a text no longer typed left out), ⌘E opens it in Ask or
   turns an open one to Ask (`Windows::ask_spotlight`; Tab switches the two
   in the dialog), where ↵ sends what is typed to the chosen network's
   quickchat agent as a new quickchat in one quickchat `Ask` op

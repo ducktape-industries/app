@@ -41,6 +41,7 @@ use crate::shell::windows::{release_window_input, remove};
 use crate::shell::{WindowKind, theme, windows};
 use crate::ui::layout::{self, Layout, Pane};
 use ducktape_host::backend::quickchat::{self as asking, Asked};
+use ducktape_host::backend::search;
 use ducktape_host::contract::NewWindow;
 use ducktape_host::runtime::Link;
 use ducktape_host::session::Opening;
@@ -335,6 +336,8 @@ impl Windows {
                     this.close_settings(cx);
                 }
             }));
+        let spotlight = this.spotlight.clone();
+        (this.subscriptions).push(cx.observe(&spotlight, |this, _, cx| this.search_bodies(cx)));
         this
     }
 
@@ -1933,6 +1936,38 @@ impl Windows {
             }
         })
         .detach();
+    }
+
+    /// Searches the bodies of messages and pages on every network the app holds for Search's
+    /// typed text, once per text; each network's answer lands beside the text it answers.
+    fn search_bodies(&mut self, cx: &mut Context<Self>) {
+        let spotlight = self.spotlight.clone();
+        let Some(text) = spotlight.read(cx).get().to_search() else {
+            return;
+        };
+        let mut chains: Vec<String> = Vec::new();
+        for net in self.nets() {
+            let chain = net.session.read(cx).get().chain.clone();
+            if chain.is_empty() || chains.contains(&chain) {
+                continue;
+            }
+            let account = net.account.read(cx);
+            let reader = (account.get().account.clone())
+                .flatten()
+                .map(|(number, _)| number);
+            let (client, network) = (account.client(), account.network().to_owned());
+            let (asked, on) = (text.clone(), chain.clone());
+            let work = async move { search::bodies(&client, &network, &on, reader, &asked).await };
+            let (asked, on) = (text.clone(), chain.clone());
+            spawn_on_runtime(cx, work, move |windows, bodies, cx| {
+                (windows.spotlight.clone()).update(cx, |spotlight, cx| {
+                    spotlight.searched(&asked, &on, bodies, cx)
+                });
+            })
+            .detach();
+            chains.push(chain);
+        }
+        spotlight.update(cx, |spotlight, cx| spotlight.searching(text, chains, cx));
     }
 
     fn spotlight_over_the_console(&self) -> bool {

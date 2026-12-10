@@ -2,7 +2,7 @@
 //! (Spotlight, Settings, Add a device, a consent card), and while one is open the states it reads,
 //! and Spotlight's rows, best fit first, or in Ask the networks its chip sends to. With none open
 //! it holds nothing, so nothing moves it.
-use super::spotlight::{AskDrawn, AskNetwork, Mode, SpotlightState};
+use super::spotlight::{AskDrawn, AskNetwork, Mode, SpotlightState, row_networks};
 use super::{
     Account, Chain, Desk, Hosted, Known, Net, Notifications, Overlay, Overlays, Prefs, Rail,
     Reached, Screen, Seats, Session, Slice, SpotNetwork, SpotRow, Spotlight, Teardown, Windows,
@@ -144,8 +144,12 @@ impl OverlaySources {
         let windows = reads.read(&self.windows.upgrade()?);
         let framed = framed(reads.read(&self.desk).get());
         let known = reads.read(&self.known).get();
-        let offered = offered(windows, known, prefs, self.keeps_above, framed, reads);
-        Some(spotlight.found(offered, &prefs.spotlight_recent))
+        let networks = spot_networks(windows, known, prefs, reads);
+        let offered = offered_on(&networks, windows, prefs, self.keeps_above, framed);
+        let mut rows = spotlight.found(offered, &prefs.spotlight_recent);
+        let bodies = spotlight.bodies(&row_networks(&networks), &rows);
+        rows.extend(bodies);
+        Some(rows)
     }
 
     fn ask(&self, spotlight: &SpotlightState, prefs: &Prefs, reads: &Reads) -> Option<AskDrawn> {
@@ -195,16 +199,25 @@ impl OverlaySources {
     }
 }
 
-pub(crate) fn offered<'a>(
-    windows: &'a Windows,
-    known: &KnownState,
+pub(crate) fn offered_on(
+    networks: &[SpotNetwork<'_>],
+    windows: &Windows,
     prefs: &Prefs,
     keeps_above: bool,
     framed: bool,
-    reads: &Reads<'a>,
 ) -> Vec<SpotRow> {
     let headless = prefs.layout_or_default() == crate::backend::Layout::Headless;
     let on_top = keeps_above.then(|| windows.console().is_some_and(|key| windows.on_top(key)));
+    listed(networks, headless, framed, on_top)
+}
+
+pub(crate) fn spot_networks<'a>(
+    windows: &'a Windows,
+    known: &KnownState,
+    prefs: &Prefs,
+    reads: &Reads<'a>,
+) -> Vec<SpotNetwork<'a>> {
+    let headless = prefs.layout_or_default() == crate::backend::Layout::Headless;
     let known =
         ducktape_host::session::networks_of(known, reads.read(&windows.home().session).get());
     let mut held: Vec<(String, Net)> = Vec::new();
@@ -236,7 +249,7 @@ pub(crate) fn offered<'a>(
             reached: Some(reached(windows, chain, &net, headless, reads)),
         });
     }
-    listed(&networks, headless, framed, on_top)
+    networks
 }
 
 fn reached<'a>(

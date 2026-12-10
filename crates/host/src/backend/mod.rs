@@ -5,7 +5,8 @@
 //! ([`identity`]), joining it from another device ([`join`]), with a passkey ([`passkey`]) or with a
 //! recovery key (`recovery`, feature `recovery`); the blobs read from the
 //! node, kept on disk by their ids ([`blobs`]); asking an agent from
-//! Spotlight ([`quickchat`]); a view's
+//! Spotlight ([`quickchat`]); finding typed text in message and page
+//! bodies for Spotlight ([`search`]); a view's
 //! wasm out of its program's blob ([`views`]); prefs.json ([`prefs`]) and
 //! the recent-nodes list ([`endpoints`]); where the host keeps its files
 //! ([`dirs`], the shell's word). What only the desktop runs (this device's
@@ -27,6 +28,7 @@ pub mod quickchat;
 mod quickchat_agent;
 #[cfg(feature = "recovery")]
 pub mod recovery;
+pub mod search;
 mod session;
 mod spotlight_recent;
 pub mod views;

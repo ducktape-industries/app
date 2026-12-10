@@ -7,6 +7,7 @@ use crate::backend::SpotlightRecent;
 use crate::runtime::{RailRow, Ships};
 use ducktape_host::backend::AnsweringAgent;
 use ducktape_host::backend::quickchat::Asked;
+use ducktape_host::backend::search::{Bodies, Found};
 use ducktape_host::session::NetworkAction;
 use gpui_kit::Context;
 
@@ -18,6 +19,7 @@ pub(crate) struct SpotlightState {
     pub(crate) menu: Option<usize>,
     pub(crate) asking: Asking,
     pub(crate) ask_chain: Option<String>,
+    pub(crate) searched: Searched,
 }
 
 /// What Spotlight's one field does: find a row to run, or ask an agent.
@@ -42,6 +44,14 @@ pub(crate) enum Asking {
     Refused(String),
     /// Sent and its answer went missing: sending again reuses its message id.
     Unknown { message_id: String, said: String },
+}
+
+/// The text message and page bodies were searched for last, and each network's search of it by
+/// chain: none while its answer is out.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Searched {
+    pub(crate) text: String,
+    pub(crate) networks: Vec<(String, Option<Bodies>)>,
 }
 
 pub(crate) struct Spotlight(Slice<SpotlightState>);
@@ -123,6 +133,20 @@ impl Spotlight {
         self.edit(|spotlight| spotlight.land(message_id, asked), cx);
     }
 
+    pub(crate) fn searching(&mut self, text: String, chains: Vec<String>, cx: &mut Context<Self>) {
+        self.edit(|spotlight| spotlight.search(text, chains), cx);
+    }
+
+    pub(crate) fn searched(
+        &mut self,
+        text: &str,
+        chain: &str,
+        bodies: Bodies,
+        cx: &mut Context<Self>,
+    ) {
+        self.edit(|spotlight| spotlight.land_bodies(text, chain, bodies), cx);
+    }
+
     pub(crate) fn move_pick(&mut self, down: bool, rows: usize, cx: &mut Context<Self>) {
         let _timed = crate::perf::time(crate::perf::Key::Shell, "reducer.overlay");
         self.edit(
@@ -145,6 +169,10 @@ const RECENT: &str = "Recent";
 const ALL: &str = "All";
 const NOT_CONNECTED: &str = "not connected";
 const RECENT_SHOWN: usize = 10;
+const MESSAGES: &str = "Messages";
+const PAGES: &str = "Pages";
+const MESSAGE: &str = "Message";
+const PAGE: &str = "Page";
 
 /// A network Spotlight lists, in the order Settings › Networks lists them: its name, the node a
 /// pick of it reaches, and what it offers once the app holds it connected.
@@ -166,6 +194,20 @@ pub(crate) struct Reached<'a> {
     pub(crate) held: Vec<&'static str>,
 }
 
+/// The networks the app holds, as Spotlight's rows name them.
+pub(crate) fn row_networks(networks: &[SpotNetwork<'_>]) -> Vec<RowNetwork> {
+    (networks.iter())
+        .filter_map(|network| {
+            let reached = network.reached.as_ref()?;
+            Some(RowNetwork {
+                chain: reached.chain.clone(),
+                label: network.label.clone(),
+                connected: reached.connected,
+            })
+        })
+        .collect()
+}
+
 pub(crate) fn listed(
     networks: &[SpotNetwork<'_>],
     headless: bool,
@@ -181,18 +223,11 @@ pub(crate) fn listed(
         section: None,
         network,
     };
-    let reached: Vec<(RowNetwork, &Reached<'_>)> = networks
+    let held = networks
         .iter()
-        .filter_map(|network| {
-            let reached = network.reached.as_ref()?;
-            let named = RowNetwork {
-                chain: reached.chain.clone(),
-                label: network.label.clone(),
-                connected: reached.connected,
-            };
-            Some((named, reached))
-        })
-        .collect();
+        .filter_map(|network| network.reached.as_ref());
+    let reached: Vec<(RowNetwork, &Reached<'_>)> =
+        row_networks(networks).into_iter().zip(held).collect();
     let mut rows = Vec::new();
     for (named, reached) in &reached {
         let views = reached
@@ -335,6 +370,38 @@ impl SpotlightState {
         rows.get(self.pick).map(SpotRow::picked)
     }
 
+    /// What the bodies search found for the text typed now, to follow the rows already listed:
+    /// every network's messages, then their pages, each a row whose link no listed row opens.
+    pub(crate) fn bodies(&self, networks: &[RowNetwork], listed: &[SpotRow]) -> Vec<SpotRow> {
+        if self.searched.text != self.query.trim() {
+            return Vec::new();
+        }
+        let mut messages = Vec::new();
+        let mut pages = Vec::new();
+        for (chain, bodies) in &self.searched.networks {
+            let Some(bodies) = bodies else {
+                continue;
+            };
+            let network = networks.iter().find(|network| network.chain == *chain);
+            let row = |kind: &str, section, found: &Found| SpotRow {
+                kind: kind.to_owned(),
+                title: found.title.clone(),
+                meta: found.meta.clone(),
+                spot: Spot::Link(found.link.clone()),
+                held: false,
+                section: Some(section),
+                network: network.cloned(),
+            };
+            let found_messages = bodies.messages.iter().flatten();
+            messages.extend(found_messages.map(|found| row(MESSAGE, MESSAGES, found)));
+            let found_pages = bodies.pages.iter().flatten();
+            pages.extend(found_pages.map(|found| row(PAGE, PAGES, found)));
+        }
+        (messages.into_iter().chain(pages))
+            .filter(|body| listed.iter().all(|row| row.spot != body.spot))
+            .collect()
+    }
+
     fn typed(&mut self, query: String) {
         self.query = query;
         self.pick = 0;
@@ -348,6 +415,7 @@ impl SpotlightState {
     fn open_in(&mut self, mode: Mode) {
         self.typed(String::new());
         self.mode = mode;
+        self.searched = Searched::default();
     }
 
     fn switched(&mut self) {
@@ -390,6 +458,30 @@ impl SpotlightState {
                 said: said.clone(),
             },
         };
+    }
+
+    /// The text to search message and page bodies for now: Search's typed text, when it holds
+    /// more than spaces and is not the text searched last.
+    pub(crate) fn to_search(&self) -> Option<String> {
+        let text = self.query.trim();
+        let unsearched = self.searched.text != text;
+        let wanted = (self.mode == Mode::Search) & !text.is_empty() & unsearched;
+        wanted.then(|| text.to_owned())
+    }
+
+    fn search(&mut self, text: String, chains: Vec<String>) {
+        let networks = chains.into_iter().map(|chain| (chain, None)).collect();
+        self.searched = Searched { text, networks };
+    }
+
+    fn land_bodies(&mut self, text: &str, chain: &str, bodies: Bodies) {
+        if self.searched.text != text {
+            return;
+        }
+        let asked = (self.searched.networks.iter_mut()).find(|(on, _)| on == chain);
+        if let Some((_, landed)) = asked {
+            *landed = Some(bodies);
+        }
     }
 }
 
@@ -1071,5 +1163,151 @@ mod ask_tests {
         assert_eq!(state.menu, Some(2));
         state.menu_moved(false, 3);
         assert_eq!(state.menu, Some(1));
+    }
+}
+
+#[cfg(test)]
+mod body_tests {
+    use super::*;
+
+    fn network(chain: &str) -> RowNetwork {
+        RowNetwork {
+            chain: chain.to_owned(),
+            label: chain.to_uppercase(),
+            connected: true,
+        }
+    }
+
+    fn found(title: &str, link: &str) -> Found {
+        Found {
+            title: title.to_owned(),
+            meta: String::new(),
+            link: link.to_owned(),
+        }
+    }
+
+    fn bodies(messages: &[Found], pages: &[Found]) -> Bodies {
+        Bodies {
+            messages: Ok(messages.to_vec()),
+            pages: Ok(pages.to_vec()),
+        }
+    }
+
+    fn searching(query: &str, chains: &[&str]) -> SpotlightState {
+        let mut state = SpotlightState::default();
+        state.typed(query.to_owned());
+        let text = state.to_search().expect("a text to search");
+        state.search(text, chains.iter().map(|chain| chain.to_string()).collect());
+        state
+    }
+
+    #[test]
+    fn search_mode_searches_a_typed_word_once_and_ask_searches_nothing() {
+        let mut state = SpotlightState::default();
+        state.typed("  ".to_owned());
+        assert_eq!(state.to_search(), None);
+        state.typed(" plan ".to_owned());
+        assert_eq!(state.to_search().as_deref(), Some("plan"));
+        state.search("plan".to_owned(), vec!["a".to_owned()]);
+        assert_eq!(state.to_search(), None);
+        state.typed("plans".to_owned());
+        assert_eq!(state.to_search().as_deref(), Some("plans"));
+        state.switched();
+        assert_eq!(state.to_search(), None);
+        state.switched();
+        assert_eq!(state.to_search().as_deref(), Some("plans"));
+    }
+
+    #[test]
+    fn an_answer_lands_only_for_the_text_it_answers() {
+        let mut state = searching("plan", &["a", "b"]);
+        let old = bodies(&[found("old", "duck://a/old")], &[]);
+        state.land_bodies("pla", "a", old);
+        assert_eq!(state.searched.networks[0].1, None);
+        let new = bodies(&[found("new", "duck://a/new")], &[]);
+        state.land_bodies("plan", "a", new.clone());
+        assert_eq!(state.searched.networks[0].1, Some(new));
+        assert_eq!(state.searched.networks[1].1, None);
+    }
+
+    #[test]
+    fn bodies_list_every_networks_messages_then_their_pages_on_their_network() {
+        let mut state = searching("plan", &["a", "b"]);
+        let on_a = bodies(&[found("m1", "duck://a/m1")], &[found("p1", "duck://a/p1")]);
+        state.land_bodies("plan", "a", on_a);
+        let on_b = Bodies {
+            messages: Err("refused".to_owned()),
+            pages: Ok(vec![found("p2", "duck://b/p2")]),
+        };
+        state.land_bodies("plan", "b", on_b);
+        let rows = state.bodies(&[network("a"), network("b")], &[]);
+        let seen: Vec<(&str, &str, Option<&str>, Option<&str>)> = (rows.iter())
+            .map(|row| {
+                let label = row.network.as_ref().map(|network| network.label.as_str());
+                (row.kind.as_str(), row.title.as_str(), row.section, label)
+            })
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                (MESSAGE, "m1", Some(MESSAGES), Some("A")),
+                (PAGE, "p1", Some(PAGES), Some("A")),
+                (PAGE, "p2", Some(PAGES), Some("B")),
+            ]
+        );
+        assert_eq!(rows[0].spot, Spot::Link("duck://a/m1".to_owned()));
+    }
+
+    #[test]
+    fn a_body_a_listed_row_already_opens_is_left_out() {
+        let mut state = searching("plan", &["a"]);
+        let on_a = bodies(
+            &[],
+            &[
+                found("Plans", "duck://a/42"),
+                found("ship", "duck://a/42/7"),
+            ],
+        );
+        state.land_bodies("plan", "a", on_a);
+        let listed = [SpotRow {
+            kind: "Pages".to_owned(),
+            title: "Plans".to_owned(),
+            meta: String::new(),
+            spot: Spot::Link("duck://a/42".to_owned()),
+            held: false,
+            section: None,
+            network: Some(network("a")),
+        }];
+        let rows = state.bodies(&[network("a")], &listed);
+        let titles: Vec<&str> = rows.iter().map(|row| row.title.as_str()).collect();
+        assert_eq!(titles, ["ship"]);
+    }
+
+    #[test]
+    fn bodies_found_for_another_text_are_not_shown() {
+        let mut state = searching("plan", &["a"]);
+        let on_a = bodies(&[found("m1", "duck://a/m1")], &[]);
+        state.land_bodies("plan", "a", on_a);
+        assert_eq!(state.bodies(&[network("a")], &[]).len(), 1);
+        state.typed("planet".to_owned());
+        assert!(state.bodies(&[network("a")], &[]).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod opening_tests {
+    use super::*;
+
+    #[test]
+    fn each_opening_searches_its_texts_anew() {
+        let mut state = SpotlightState::default();
+        state.typed("plan".to_owned());
+        let text = state.to_search().expect("a text to search");
+        state.search(text, vec!["a".to_owned()]);
+        assert_eq!(state.to_search(), None);
+        state.open_in(Mode::Search);
+        assert_eq!(state.searched, Searched::default());
+        state.typed("plan".to_owned());
+        assert_eq!(state.to_search().as_deref(), Some("plan"));
     }
 }
