@@ -17,6 +17,7 @@ pub(super) struct BellRows {
 
 struct Drawn {
     ink: Ink,
+    marks: Vec<(&'static str, SharedString)>,
     now: i64,
     midnight: i64,
     stays: bool,
@@ -156,6 +157,7 @@ impl Chrome {
             _ => {
                 let drawn = Drawn {
                     ink: *ink,
+                    marks: marks(&drawn.bar.rows, cx.asset_source().as_ref()),
                     now,
                     midnight: local_midnight(now),
                     stays: self.alone(cx),
@@ -248,13 +250,20 @@ fn row(ix: usize, drawn: &Drawn, cx: &App) -> AnyElement {
     );
     let id = entry.id;
     let surface = ink.surface;
-    let initial: String = entry
-        .title
-        .chars()
-        .next()
-        .into_iter()
-        .flat_map(char::to_uppercase)
-        .collect();
+    let initial: AnyElement = match mark(&drawn.marks, &entry.program) {
+        Some(icon) => gpui_kit::component::Icon::empty()
+            .path(icon)
+            .size(px(14.))
+            .into_any_element(),
+        None => entry
+            .title
+            .chars()
+            .next()
+            .into_iter()
+            .flat_map(char::to_uppercase)
+            .collect::<String>()
+            .into_any_element(),
+    };
     let source = match entry.tag.is_empty() {
         true => entry.program.clone(),
         false => format!("{} · {}", entry.program, entry.tag),
@@ -394,4 +403,62 @@ fn row(ix: usize, drawn: &Drawn, cx: &App) -> AnyElement {
         })
         .child(shown)
         .into_any_element()
+}
+
+fn marks(
+    rows: &[crate::runtime::RailRow],
+    assets: &dyn AssetSource,
+) -> Vec<(&'static str, SharedString)> {
+    rows.iter()
+        .filter_map(|row| Some((row.program, super::folded_icon(row, assets)?)))
+        .collect()
+}
+
+fn mark(marks: &[(&'static str, SharedString)], program: &str) -> Option<SharedString> {
+    marks
+        .iter()
+        .find(|(at, _)| *at == program)
+        .map(|(_, icon)| icon.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::runtime::RailRow;
+
+    #[test]
+    fn a_notice_is_marked_by_the_icon_its_programs_view_declares_or_its_initial() {
+        let row = |program: &'static str, icon: &str| RailRow {
+            program,
+            label: program.into(),
+            icon: icon.into(),
+            tint: view_wire::manifest::Tint::None,
+            group: None,
+            description: String::new(),
+            note: None,
+            ships: crate::runtime::Ships::View,
+            prep: crate::runtime::Prep::Settled,
+        };
+        let rows = [
+            row("ducktape-industries/pages", "icons/file-text.svg"),
+            row("ducktape-industries/task", "icons/list-checks.svg"),
+            row("chat", "icons/messages-square.svg"),
+            row("forge", "icons/hammer.svg"),
+            row("unread-manifest", ""),
+        ];
+        let marks = super::marks(&rows, &gpui_kit::assets::AllAssets);
+        for (program, icon) in [
+            ("ducktape-industries/pages", "icons/file-text.svg"),
+            ("ducktape-industries/task", "icons/list-checks.svg"),
+            ("chat", "icons/messages-square.svg"),
+            ("forge", "icons/hammer.svg"),
+        ] {
+            assert_eq!(super::mark(&marks, program), Some(icon.into()), "{program}");
+        }
+        assert_eq!(
+            super::mark(&marks, "unread-manifest"),
+            None,
+            "declares none yet"
+        );
+        assert_eq!(super::mark(&marks, "not-on-the-rail"), None, "no view here");
+    }
 }

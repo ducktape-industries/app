@@ -647,7 +647,10 @@ draws nothing.
   `open_help` / `help_asked`, `open_link` (read against the `home`
   network's chain: this chain's link routes its view (a files link to a file whose
   extension a view's manifest `opens`, or to a part of that file named
-  after it, routes that view instead with the whole path,
+  after it, routes that view instead with the whole path; a conversations
+  link routes the first listed view whose manifest on this chain `takes` its
+  resource's `{program}/{kind}`, seated at `manifest::Taken`'s route (room id,
+  `kind:id` parts, seq), and one no view takes routes conversations' view;
   `runtime::opens`), a chain a `Net` holds opens in that network's own
   console, brought forward or opened beside the one in front, as a banner's
   row of it does (`open_in`, `front_console`), a known network's chain the

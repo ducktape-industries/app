@@ -42,6 +42,68 @@ pub(super) struct Rows {
     in_conversation: HashMap<String, BTreeMap<u64, u64>>,
     arrivals: u64,
     changed: BTreeSet<u64>,
+    unread: Unread,
+}
+
+#[derive(Default)]
+struct Unread {
+    total: usize,
+    in_conversation: BTreeMap<(String, String), u32>,
+    moved: BTreeSet<(u64, String, String)>,
+    moved_at: HashMap<(String, String), u64>,
+    moves: u64,
+}
+
+fn linked(entry: &Entry) -> Option<(String, String)> {
+    let (conversation, _) = message_of(&entry.link)?;
+    Some((program_of(&conversation)?, conversation))
+}
+
+impl Unread {
+    fn tally(&mut self, linked: Option<(String, String)>, up: bool) {
+        match up {
+            true => self.total += 1,
+            false => self.total -= 1,
+        }
+        let Some(at) = linked else {
+            return;
+        };
+        let count = self.in_conversation.entry(at.clone()).or_default();
+        match up {
+            true => *count += 1,
+            false => *count -= 1,
+        }
+        if *count == 0 {
+            self.in_conversation.remove(&at);
+        }
+        self.moves += 1;
+        if let Some(was) = self.moved_at.insert(at.clone(), self.moves) {
+            self.moved.remove(&(was, at.0.clone(), at.1.clone()));
+        }
+        self.moved.insert((self.moves, at.0, at.1));
+    }
+
+    fn counts(&self, program: &str, after: Option<u64>) -> (Vec<(String, u32)>, u64) {
+        let count = |at: (String, String)| {
+            let unread = self.in_conversation.get(&at).copied().unwrap_or(0);
+            (at.1, unread)
+        };
+        let counts = match after {
+            None => (self
+                .in_conversation
+                .range((program.to_owned(), String::new())..))
+            .take_while(|((of, _), _)| of == program)
+            .map(|((_, conversation), unread)| (conversation.clone(), *unread))
+            .collect(),
+            Some(after) => (self
+                .moved
+                .range((after + 1, String::new(), String::new())..))
+            .filter(|(_, of, _)| of == program)
+            .map(|(_, of, conversation)| count((of.clone(), conversation.clone())))
+            .collect(),
+        };
+        (counts, self.moves)
+    }
 }
 
 impl Rows {
@@ -57,10 +119,24 @@ impl Rows {
         self.by_arrival.get(self.key_of.get(&id)?)
     }
 
-    pub(super) fn get_mut(&mut self, id: u64) -> Option<&mut Entry> {
-        let key = self.key_of.get(&id)?;
+    pub(super) fn change(&mut self, id: u64, change: impl FnOnce(&mut Entry)) -> Option<Entry> {
+        let key = *self.key_of.get(&id)?;
+        let entry = self.by_arrival.get_mut(&key)?;
+        let read = entry.read;
+        change(entry);
         self.changed.insert(id);
-        self.by_arrival.get_mut(key)
+        if entry.read != read {
+            self.unread.tally(linked(entry), !entry.read);
+        }
+        Some(entry.clone())
+    }
+
+    pub(super) fn unread(&self) -> usize {
+        self.unread.total
+    }
+
+    pub(super) fn counts(&self, program: &str, after: Option<u64>) -> (Vec<(String, u32)>, u64) {
+        self.unread.counts(program, after)
     }
 
     pub(super) fn first(&self, matches: impl Fn(&Entry) -> bool) -> Option<u64> {
@@ -79,8 +155,12 @@ impl Rows {
     pub(super) fn update(&mut self, mut change: impl FnMut(&mut Entry) -> bool) -> bool {
         let mut changed = false;
         for entry in self.by_arrival.values_mut() {
+            let read = entry.read;
             if change(entry) {
                 self.changed.insert(entry.id);
+                if entry.read != read {
+                    self.unread.tally(linked(entry), !entry.read);
+                }
                 changed = true;
             }
         }
@@ -110,6 +190,9 @@ impl Rows {
 
     fn place(&mut self, arrival: u64, entry: Entry) {
         self.take(entry.id);
+        if !entry.read {
+            self.unread.tally(linked(&entry), true);
+        }
         if let Some((conversation, seq)) = message_of(&entry.link) {
             let linked = self.in_conversation.entry(conversation).or_default();
             linked.insert(entry.id, seq);
@@ -122,6 +205,9 @@ impl Rows {
     fn take(&mut self, id: u64) -> Option<Entry> {
         let key = self.key_of.remove(&id)?;
         let entry = self.by_arrival.remove(&key)?;
+        if !entry.read {
+            self.unread.tally(linked(&entry), false);
+        }
         if let Some((conversation, _)) = message_of(&entry.link) {
             let linked = self.in_conversation.get_mut(&conversation);
             let emptied = linked.is_some_and(|ids| {
@@ -244,6 +330,7 @@ pub(crate) struct Log {
     pub(super) until: HashMap<String, u64>,
     pub(super) calls: HashMap<String, String>,
     pub(super) place_moves: BTreeMap<String, u64>,
+    pub(super) moved_places: BTreeSet<(u64, String)>,
     pub(super) logged: Option<u64>,
 }
 
@@ -355,6 +442,7 @@ impl Log {
 
     pub(super) fn moved_at(mut self, moves: u64) -> Self {
         self.place_moves = (self.places.keys()).map(|at| (at.clone(), moves)).collect();
+        self.moved_places = (self.places.keys()).map(|at| (moves, at.clone())).collect();
         self
     }
 
@@ -457,7 +545,10 @@ impl Log {
         let place = place.clone();
         if moved {
             *moves += 1;
-            (self.place_moves).insert(conversation.to_owned(), *moves);
+            if let Some(was) = (self.place_moves).insert(conversation.to_owned(), *moves) {
+                self.moved_places.remove(&(was, conversation.to_owned()));
+            }
+            self.moved_places.insert((*moves, conversation.to_owned()));
             self.places_changed.insert(conversation.to_owned());
         }
         let mut read = false;
@@ -465,9 +556,7 @@ impl Log {
             let row = self.rows.get(id);
             let passed = row.is_some_and(|entry| !entry.read && seq <= place.cursor(entry.thread));
             if passed {
-                if let Some(entry) = self.rows.get_mut(id) {
-                    entry.read = true;
-                }
+                self.rows.change(id, |entry| entry.read = true);
                 read = true;
             }
         }
@@ -504,11 +593,13 @@ impl Log {
                 .rows
                 .last(|entry| entry.program == program && entry.tag == post.tag);
             self.logged = row;
-            if let Some(row) = row.and_then(|id| self.rows.get_mut(id)) {
-                row.ring_until = ring_until;
-                row.waiting = post.attention;
-                row.attention = post.attention;
-                row.answers = post.answers;
+            if let Some(id) = row {
+                self.rows.change(id, |row| {
+                    row.ring_until = ring_until;
+                    row.waiting = post.attention;
+                    row.attention = post.attention;
+                    row.answers = post.answers;
+                });
             }
             return true;
         }

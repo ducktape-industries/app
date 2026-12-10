@@ -613,6 +613,7 @@ pub(super) fn answer(
         (Capability::Host, "create_asks") => create::follow_asks(view, id, payload),
         (Capability::Host, "created") => create::answered(view, id, payload),
         (Capability::Host, "read_places") => reads::follow(view, id, payload),
+        (Capability::Host, "notice_counts") => reads::count(view, id, payload),
         (Capability::Host, "shown") => reads::told(view, id, payload),
         (Capability::Slot, _) if !slot::seated(view) => return false,
         (Capability::Slot, "windows") => slot::follow_windows(view, id),

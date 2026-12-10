@@ -1,5 +1,6 @@
-//! `host.read_places` and `host.shown`: where the person has read each conversation to, as the centre
-//! keeps it from each `host.shown` a view that draws a conversation tells, answered per program.
+//! `host.read_places`, `host.notice_counts` and `host.shown`: where the person has read each
+//! conversation to and how many of their notices linked into each are unread, as the centre keeps
+//! them from each `host.shown` a view tells and each notice it files, answered per program.
 use super::*;
 
 type Moved = HashMap<String, tokio::sync::watch::Sender<u64>>;
@@ -56,6 +57,36 @@ pub(super) fn follow(view: &mut View, id: u64, payload: &[u8]) {
             let places = methods::ReadPlaces { places };
             let told = first || !places.places.is_empty();
             if told && !items.send(Ok(methods::encode(&places))).await {
+                return;
+            }
+            if heard.changed().await.is_err() {
+                return;
+            }
+        }
+    });
+}
+
+pub(super) fn count(view: &mut View, id: u64, payload: &[u8]) {
+    let program = match methods::WatchNoticeCounts::decode_request(payload) {
+        Ok(program) => program,
+        Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
+    };
+    if super::super::notify::stale(view) {
+        return view.refuse(id, refusal::STALE_CONNECTION, super::super::notify::STALE);
+    }
+    let center = view.center().clone();
+    let chain = view.connection.chain.clone();
+    let mut heard = center.lock().heard();
+    spawn_host_subscription(view, id, move |mut items| async move {
+        let mut sent = None;
+        loop {
+            let _seen = *heard.borrow_and_update();
+            let (counts, moves) = center.lock().counts(&chain, &program, sent);
+            let first = sent.is_none();
+            sent = Some(moves);
+            let counts = methods::NoticeCounts { counts };
+            let told = first || !counts.counts.is_empty();
+            if told && !items.send(Ok(methods::encode(&counts))).await {
                 return;
             }
             if heard.changed().await.is_err() {

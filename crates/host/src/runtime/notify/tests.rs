@@ -1424,6 +1424,14 @@ fn a_reply_is_read_by_its_thread_and_a_notice_already_read_lands_read() {
         in_thread.clone(),
         0,
     );
+    assert_eq!(
+        center.counts(CHAIN, "chat", None).0,
+        [methods::NoticeCount {
+            conversation: "chat/room/r1".into(),
+            unread: 1,
+        }],
+        "a reply counts under its room's conversation"
+    );
     center.shown(CHAIN, &place(9, Vec::new()));
     assert_eq!(
         center.unread(CHAIN),
@@ -1492,6 +1500,59 @@ fn rows_filed_from_changes_are_no_views_and_a_withdrawal_reads_them_anywhere() {
         1,
         "the task row filed from a change stays"
     );
+}
+
+#[test]
+fn notice_counts_are_kept_as_rows_land_and_are_read_and_answer_only_what_moved() {
+    let mut center = Center::default();
+    let allow = settings(Some(Permission::Allow));
+    let filed = super::center::About {
+        attributed: true,
+        ..super::center::About::default()
+    };
+    let mention = |room: &str, seq: u64| Notification {
+        link: format!(
+            "duck://duckpond-725bcad1/@ducktape-industries/conversations/chat/room/{room}/{seq}"
+        ),
+        ..post("m", &format!("message/{room}-{seq}"))
+    };
+    let count = |conversation: &str, unread: u32| methods::NoticeCount {
+        conversation: conversation.into(),
+        unread,
+    };
+    let read_to = |read_to: u64| methods::ReadPlace {
+        conversation: "chat/room/r1".into(),
+        read_to,
+        threads: Vec::new(),
+        since: 0,
+    };
+    for (room, seq) in [("r1", 3), ("r1", 4), ("r2", 2)] {
+        let mention = mention(room, seq);
+        center.post_about(CHAIN, &allow, "chat", "Sidebar", mention, filed.clone(), 0);
+    }
+    center.post(CHAIN, &allow, "task", "Task", post("t", "task/1"), 0);
+    assert_eq!(center.unread(CHAIN), 4);
+    let (every, moves) = center.counts(CHAIN, "chat", None);
+    assert_eq!(every, [count("chat/room/r1", 2), count("chat/room/r2", 1)]);
+    assert!(center.counts(CHAIN, "chat", Some(moves)).0.is_empty());
+    assert!(
+        center.counts(CHAIN, "task", None).0.is_empty(),
+        "a row linking no conversation counts in none"
+    );
+    center.shown(CHAIN, &read_to(3));
+    let (moved, moves) = center.counts(CHAIN, "chat", Some(moves));
+    assert_eq!(moved, [count("chat/room/r1", 1)]);
+    center.shown(CHAIN, &read_to(4));
+    assert_eq!(
+        center.counts(CHAIN, "chat", Some(moves)).0,
+        [count("chat/room/r1", 0)],
+        "an emptied count is told as 0"
+    );
+    assert_eq!(
+        center.counts(CHAIN, "chat", None).0,
+        [count("chat/room/r2", 1)]
+    );
+    assert_eq!(center.unread(CHAIN), 2);
 }
 
 #[test]

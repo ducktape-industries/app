@@ -10,7 +10,7 @@ use super::chain_log::{Log, program_of, read_at};
 use super::settings::{Permission, Settings};
 use crate::runtime::WindowKey;
 use conversations::ReadPosition;
-use view_wire::methods::{Delivery, Notification, ReadPlace};
+use view_wire::methods::{Delivery, NoticeCount, Notification, ReadPlace};
 pub use view_wire::methods::{NoticeAnswer, NoticeKind};
 
 /// One banner as the host words it; a later one under the same non-empty
@@ -176,6 +176,7 @@ pub struct Center {
     pub paused_until: u64,
     moves: u64,
     rev: u64,
+    heard: Option<tokio::sync::watch::Sender<u64>>,
     #[cfg(test)]
     pub(super) saves: Arc<std::sync::atomic::AtomicUsize>,
 }
@@ -223,7 +224,7 @@ impl Center {
     pub fn release(&mut self, chain: &str) {
         self.flush_chain(chain);
         self.chains.remove(chain);
-        self.rev += 1;
+        self.touch();
     }
 
     /// Whether `chain`'s log is held.
@@ -245,6 +246,15 @@ impl Center {
 
     fn touch(&mut self) {
         self.rev += 1;
+        if let Some(heard) = &self.heard {
+            heard.send_replace(self.rev);
+        }
+    }
+
+    pub fn heard(&mut self) -> tokio::sync::watch::Receiver<u64> {
+        let rev = self.rev;
+        let heard = (self.heard).get_or_insert_with(|| tokio::sync::watch::channel(rev).0);
+        heard.subscribe()
     }
 
     fn in_front(&self, chain: &str, program: &str) -> bool {
@@ -315,7 +325,7 @@ impl Center {
             chain: chain.to_owned(),
         };
         let shown = self.log_of(chain).log(program, view, post, about, wall);
-        self.rev += 1;
+        self.touch();
         if shown || read || (until != 0 && until <= seconds) {
             return (Delivery::Logged, None);
         }
@@ -375,9 +385,13 @@ impl Center {
         let rung = log.rows.first(|entry| {
             entry.ring_until != 0 && format!("{}/{}", entry.program, entry.tag) == tag
         });
-        if let Some(rung) = rung.and_then(|id| log.rows.get_mut(id)) {
-            rung.ring_until = 0;
-            rung.read = true;
+        let declined = rung.and_then(|id| {
+            log.rows.change(id, |rung| {
+                rung.ring_until = 0;
+                rung.read = true;
+            })
+        });
+        if declined.is_some() {
             self.touch();
             self.flush_chain(chain);
         }
@@ -428,9 +442,7 @@ impl Center {
                 if !opens {
                     return false;
                 }
-                if let Some(entry) = log.rows.get_mut(id) {
-                    entry.read = true;
-                }
+                log.rows.change(id, |entry| entry.read = true);
             }
             None => {
                 log.expire(at);
@@ -513,7 +525,7 @@ impl Center {
     }
 
     fn device_moved(&mut self) {
-        self.rev += 1;
+        self.touch();
         if let Some(path) = &self.device_log {
             self.save_device(path.clone(), self.device.clone());
         }
@@ -542,8 +554,8 @@ impl Center {
     }
 
     pub fn unread(&self, chain: &str) -> usize {
-        let rows = self.rows_of(chain).chain(&self.device);
-        rows.filter(|entry| !entry.read).count()
+        let rows = self.chains.get(chain).map_or(0, |log| log.rows.unread());
+        rows + self.device.iter().filter(|entry| !entry.read).count()
     }
 
     pub fn row_count(&self, chain: &str) -> usize {
@@ -560,13 +572,15 @@ impl Center {
     /// back to open.
     pub fn open(&mut self, chain: &str, id: u64) -> Option<Entry> {
         let of_chain = self.chains.get_mut(chain);
-        let in_chain = of_chain.and_then(|log| log.rows.get_mut(id));
+        let in_chain = of_chain.and_then(|log| log.rows.change(id, |entry| entry.read = true));
         let entry = match in_chain {
             Some(entry) => entry,
-            None => self.device.iter_mut().find(|entry| entry.id == id)?,
+            None => {
+                let entry = self.device.iter_mut().find(|entry| entry.id == id)?;
+                entry.read = true;
+                entry.clone()
+            }
         };
-        entry.read = true;
-        let entry = entry.clone();
         match entry.host() {
             true => self.device_moved(),
             false => {
@@ -671,13 +685,16 @@ impl Center {
         let Some(log) = self.chains.get(chain) else {
             return (Vec::new(), self.moves);
         };
-        let moved = |conversation: &String| match after {
-            None => true,
-            Some(after) => (log.place_moves.get(conversation)).is_some_and(|at| *at > after),
+        let ours = |conversation: &&String| program_of(conversation).as_deref() == Some(program);
+        let conversations: Vec<&String> = match after {
+            None => log.places.keys().filter(ours).collect(),
+            Some(after) => (log.moved_places.range((after + 1, String::new())..))
+                .map(|(_, conversation)| conversation)
+                .filter(ours)
+                .collect(),
         };
-        let places = (log.places.iter())
-            .filter(|(conversation, _)| moved(conversation))
-            .filter(|(conversation, _)| program_of(conversation).as_deref() == Some(program))
+        let places = (conversations.into_iter())
+            .filter_map(|conversation| Some((conversation, log.places.get(conversation)?)))
             .map(|(conversation, place)| ReadPlace {
                 conversation: conversation.clone(),
                 read_to: place.timeline,
@@ -690,6 +707,25 @@ impl Center {
             })
             .collect();
         (places, self.moves)
+    }
+
+    pub fn counts(
+        &self,
+        chain: &str,
+        program: &str,
+        after: Option<u64>,
+    ) -> (Vec<NoticeCount>, u64) {
+        let Some(log) = self.chains.get(chain) else {
+            return (Vec::new(), 0);
+        };
+        let (counts, moves) = log.rows.counts(program, after);
+        let counts = (counts.into_iter())
+            .map(|(conversation, unread)| NoticeCount {
+                conversation,
+                unread,
+            })
+            .collect();
+        (counts, moves)
     }
 
     pub fn mark_all_read(&mut self, chain: &str) {
@@ -807,7 +843,7 @@ impl Center {
         self.moves += 1;
         let log = Log::read(path).moved_at(self.moves);
         self.chains.insert(network.to_owned(), log);
-        self.rev += 1;
+        self.touch();
     }
 
     /// The device's own rows off disk, as the host starts:
@@ -822,7 +858,7 @@ impl Center {
             Some(device) => (device, Some(path)),
             None => (Vec::new(), None),
         };
-        self.rev += 1;
+        self.touch();
     }
 
     pub fn flush(&mut self) {

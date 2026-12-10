@@ -12,6 +12,7 @@ use futures::channel::mpsc::UnboundedReceiver;
 use gpui_kit::{Context, Entity, Subscription, Task};
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use view_wire::manifest;
 
 pub struct Rail {
     rows: Vec<RailRow>,
@@ -69,16 +70,14 @@ impl Rail {
     /// phone's stack).
     pub fn opening(&self, link: &str, chain: &str, web_links: WebLinks) -> Opening {
         let lists = |program: &str| self.lists(program);
+        let parsed = self.parse_link(link);
+        let taker = |taken: &str| crate::runtime::opens::taker(chain, taken, lists);
+        if let Some(taken) = taken(&parsed, taker, chain) {
+            return taken;
+        }
         let opener = |path: &str| crate::runtime::opens::view_for(path, lists);
         let browse_view = crate::render::web::view_for;
-        opening(
-            self.parse_link(link),
-            lists,
-            opener,
-            browse_view,
-            web_links,
-            chain,
-        )
+        opening(parsed, lists, opener, browse_view, web_links, chain)
     }
 
     /// Whether the node lists `program`.
@@ -178,6 +177,39 @@ pub enum Opening {
     Nothing(String),
 }
 
+fn taken(
+    parsed: &Link,
+    taker: impl Fn(&str) -> Option<&'static str>,
+    chain: &str,
+) -> Option<Opening> {
+    let Link::Chain(link) = parsed else {
+        return None;
+    };
+    if link.program != conversations::PROGRAM || link.chain.to_string() != chain {
+        return None;
+    }
+    let tail: Vec<&str> = link.tail.iter().map(String::as_str).collect();
+    let (at, seq) = conversations::link::of(&tail)?;
+    let program = taker(&manifest::taken_type(
+        &at.resource.program,
+        &at.resource.kind,
+    ))?;
+    let taken = manifest::Taken {
+        id: at.resource.id,
+        anchor: (at.anchor.into_iter())
+            .map(|part| (part.kind, part.id))
+            .collect(),
+        seq,
+    };
+    let route = taken.route();
+    let routed = manifest::Taken::of_route(&route).is_some_and(|read| read == taken);
+    (routed && crate::runtime::valid_route(&route)).then_some(Opening::Seat {
+        program,
+        route: Some(route),
+        notice: None,
+    })
+}
+
 fn opening(
     parsed: Link,
     lists: impl Fn(&str) -> bool,
@@ -239,6 +271,50 @@ fn opening(
 mod tests {
     use super::*;
     use gpui_kit::{AppContext as _, TestAppContext};
+
+    #[test]
+    fn a_conversation_link_opens_in_the_view_that_takes_its_resource_type() {
+        let here = "testkit#0a1b2c3d";
+        let link = |chain: &str, anchor: Vec<conversations::Part>, seq: Option<u64>| {
+            let resource = conversations::Resource::new("chat", "room", "channel-1");
+            let path =
+                conversations::link::path(&conversations::Address::at(resource, anchor), seq);
+            let tail: Vec<&str> = path.iter().map(String::as_str).collect();
+            let minted = ducklink::mint(chain, conversations::PROGRAM, &tail).unwrap();
+            Link::Chain(ducklink::Link::parse(&minted).unwrap())
+        };
+        let chat = |taken: &str| (taken == "chat/room").then_some("chat");
+        let seat = |route: &str| {
+            Some(Opening::Seat {
+                program: "chat",
+                route: Some(route.into()),
+                notice: None,
+            })
+        };
+        let thread = vec![conversations::Part::new("thread", "7")];
+        assert_eq!(
+            taken(&link(here, thread, Some(9)), chat, here),
+            seat("channel-1/thread:7/9")
+        );
+        assert_eq!(
+            taken(&link(here, Vec::new(), Some(9)), chat, here),
+            seat("channel-1/9")
+        );
+        assert_eq!(
+            taken(&link(here, Vec::new(), None), chat, here),
+            seat("channel-1")
+        );
+        let nobody = |_: &str| None;
+        assert_eq!(taken(&link(here, Vec::new(), Some(9)), nobody, here), None);
+        let elsewhere = "testkit#ffffffff";
+        assert_eq!(
+            taken(&link(elsewhere, Vec::new(), Some(9)), chat, here),
+            None
+        );
+        let chat_link = ducklink::mint(here, "chat", &["room", "channel-1"]).unwrap();
+        let chat_link = Link::Chain(ducklink::Link::parse(&chat_link).unwrap());
+        assert_eq!(taken(&chat_link, chat, here), None);
+    }
 
     #[test]
     fn a_link_opens_its_program_on_this_chain_only() {

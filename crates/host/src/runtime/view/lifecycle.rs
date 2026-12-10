@@ -908,6 +908,11 @@ impl View {
             view_wire::manifest::read_opens(bytes),
             view_wire::manifest::read_stills(bytes),
         );
+        super::opens::takes(
+            &view.connection.chain,
+            program,
+            view_wire::manifest::read_takes(bytes),
+        );
         crate::runtime::create::seen(
             &view.connection.chain,
             program,
@@ -1239,6 +1244,7 @@ fn view_code(
         view_wire::manifest::read_opens(bytes),
         view_wire::manifest::read_stills(bytes),
     );
+    super::opens::takes(chain, program, view_wire::manifest::read_takes(bytes));
     crate::runtime::create::seen(chain, program, view_wire::manifest::read_creates(bytes));
     ViewCode {
         runner: runner.clone(),
