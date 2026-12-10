@@ -22,8 +22,8 @@ steps = [
     "tools=$(ops/cef-tools-macos.sh \"${CARGO_TARGET_DIR:-target}/cef-tools\") && PATH=\"$(printf '%s\\n' \"$tools\" | tr '\\n' :)$PATH\" cargo test --locked -p ducktape-app --lib artifact -- --ignored",
 ]
 
-# The local node's rehearsal installs a node with launchd, which bootstraps a LaunchAgent only into a
-# logged-in session's gui domain: mac-cargo has none (Bootstrap failed: 125), the test Mac's mac-gui does.
+# The local node's rehearsal starts the released node apart from the test with `ducktape start` and
+# founds a network on it, binding the UDP the pods sandbox refuses: the test Mac's mac-gui runs it.
 [[jobs]]
 id = "node"
 runs-on = ["mac-gui"]

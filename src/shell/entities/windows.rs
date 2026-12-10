@@ -1097,11 +1097,13 @@ impl Windows {
             screen: net.screen.clone(),
             teardown: net.teardown.clone(),
             halo: net.halo.clone(),
+            nodes: self.common.local_nodes.clone(),
             rail: net.rail.clone(),
             notifications: net.notifications.clone(),
             chain: net.chain.clone(),
             known: self.common.known.clone(),
             keeps_above: crate::shell::windows::can_keep_above(cx),
+            key,
         }
         .derive(cx);
         let panes = {

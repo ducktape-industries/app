@@ -47,12 +47,12 @@ pub use noded_client::wire::{Layer, Status as NodeStatus};
 pub use prefs::prefs_reads;
 pub use prefs::{
     Appearance, Layout, device_key_of, device_view_bytes, edit_prefs, load_appearance, load_debug,
-    load_halos_off, load_launcher_shortcut, load_layout, load_look, load_motion, load_open_groups,
-    load_sidebar_width, load_text_size, load_verification, load_view_bytes, memory_bounds,
-    note_device_key, read_prefs, save_appearance, save_debug, save_halos_off,
-    save_launcher_shortcut, save_layout, save_look, save_motion, save_open_groups,
-    save_sidebar_width, save_text_size, save_verification, save_view_bytes, seat_views_in,
-    view_bytes,
+    load_halos_off, load_launcher_shortcut, load_layout, load_login_asked, load_look, load_motion,
+    load_open_groups, load_sidebar_width, load_text_size, load_verification, load_view_bytes,
+    memory_bounds, note_device_key, read_prefs, save_appearance, save_debug, save_halos_off,
+    save_launcher_shortcut, save_layout, save_login_asked, save_look, save_motion,
+    save_open_groups, save_sidebar_width, save_text_size, save_verification, save_view_bytes,
+    seat_views_in, view_bytes,
 };
 pub use quickchat_agent::{
     AnsweringAgent, ChosenAgent, QuickchatAgents, answering, load_quickchat_agents,

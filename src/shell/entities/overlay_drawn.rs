@@ -1,7 +1,7 @@
 //! What one window's overlay layer draws, derived at the top: the dialog open over its desk
 //! (Spotlight, Settings, Add a device, a consent card), and while one is open the states it reads,
 //! and Spotlight's rows, best fit first, or in Ask the networks its chip sends to. With none open
-//! it holds nothing, so nothing moves it.
+//! it holds only whether the console asks about opening at login.
 use super::spotlight::{AskDrawn, AskNetwork, Mode, SpotlightState, row_networks};
 use super::{
     Account, Chain, Desk, Known, Net, Notifications, Overlay, Overlays, Prefs, Rail, Reached,
@@ -30,6 +30,7 @@ pub(crate) struct DialogStates {
     pub(crate) roles: Option<abi::Roles>,
     pub(crate) account_network: String,
     pub(crate) halo: ducktape_host::session::HaloState,
+    pub(crate) nodes: ducktape_host::session::LocalNodesShown,
 }
 
 /// How the overlay layer frames whatever is open: the chrome it leaves room for, and its ink.
@@ -49,6 +50,7 @@ pub(crate) struct OverlayDrawn {
     pub(crate) states: Option<DialogStates>,
     pub(crate) spotlight: Option<Vec<SpotRow>>,
     pub(crate) ask: Option<AskDrawn>,
+    pub(crate) login_ask: bool,
 }
 
 /// The entities a window's overlay layer is derived from.
@@ -64,17 +66,22 @@ pub(crate) struct OverlaySources {
     pub(crate) screen: Entity<Slice<Screen>>,
     pub(crate) teardown: Entity<Teardown>,
     pub(crate) halo: Entity<ducktape_host::session::Halo>,
+    pub(crate) nodes: Entity<ducktape_host::session::LocalNodes>,
     pub(crate) rail: Entity<Rail>,
     pub(crate) notifications: Entity<Notifications>,
     pub(crate) chain: Entity<Chain>,
     pub(crate) known: Entity<Known>,
     pub(crate) keeps_above: bool,
+    pub(crate) key: crate::shell::WindowKey,
 }
 
 impl OverlaySources {
     fn drawn(&self, reads: &Reads) -> OverlayDrawn {
         let Some(open) = *reads.read(&self.overlays).get() else {
-            return OverlayDrawn::default();
+            return OverlayDrawn {
+                login_ask: self.asks_login(reads),
+                ..OverlayDrawn::default()
+            };
         };
         let prefs = reads.read(&self.prefs).get();
         let framing = Some(Framing {
@@ -122,10 +129,24 @@ impl OverlaySources {
                 roles: (reads.read(&self.chain).node.as_ref()).map(|node| node.roles.clone()),
                 account_network: reads.read(&self.account).network().to_owned(),
                 halo: reads.read(&self.halo).get().clone(),
+                nodes: reads.read(&self.nodes).shown(),
             }),
             spotlight: rows,
             ask,
+            login_ask: false,
         }
+    }
+
+    fn asks_login(&self, reads: &Reads) -> bool {
+        let prefs = reads.read(&self.prefs).get();
+        if !reads.read(&self.nodes).asks_login(prefs) {
+            return false;
+        }
+        let on_desk = *reads.read(&self.screen).get() == Screen::Desk;
+        let connected = reads.read(&self.session).get().connected;
+        let console = (self.windows.upgrade())
+            .is_some_and(|windows| reads.read(&windows).console() == Some(self.key));
+        on_desk && connected && console
     }
 
     fn spotlight_rows(

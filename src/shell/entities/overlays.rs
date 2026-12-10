@@ -235,6 +235,11 @@ impl Overlays {
         {
             session.update(cx, |session, cx| session.node_watched(watched, cx));
         }
+        let opens_networks = open == Some(Overlay::Settings(SettingsPage::Networks));
+        let nodes = ducktape_host::session::LocalNodes::of(cx).filter(|_| opens_networks);
+        if let Some(nodes) = nodes {
+            nodes.update(cx, |nodes, cx| nodes.reread(cx));
+        }
         if let Some(Overlay::Settings(page)) = open {
             self.page = page;
         }

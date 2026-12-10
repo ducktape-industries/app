@@ -25,6 +25,8 @@ pub(crate) mod invite;
 mod key_dir;
 #[cfg(unix)]
 pub(crate) mod local_node;
+#[cfg(unix)]
+pub(crate) mod login_item;
 #[cfg(not(target_arch = "wasm32"))]
 mod loopback;
 #[cfg(all(feature = "call", target_os = "linux"))]

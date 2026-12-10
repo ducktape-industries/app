@@ -215,7 +215,7 @@ fn described(step: &TeardownStep) -> (String, String, String) {
         TeardownStep::Stop => (
             "stop".to_owned(),
             "Stop the node".to_owned(),
-            "service uninstall · halo too".to_owned(),
+            "stop the node · halo too".to_owned(),
         ),
         TeardownStep::Place(What::Workspace(path)) => (
             format!("workspace-{}", shown(path)),

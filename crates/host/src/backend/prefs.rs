@@ -202,6 +202,15 @@ pub fn save_halos_off(chains: &[String]) -> bool {
     edit_prefs(|prefs| prefs["halos_off"] = serde_json::json!(chains))
 }
 
+pub fn load_login_asked() -> bool {
+    let prefs = read_prefs().unwrap_or_default();
+    prefs["login_asked"].as_bool().unwrap_or(false)
+}
+
+pub fn save_login_asked(asked: bool) -> bool {
+    edit_prefs(|prefs| prefs["login_asked"] = serde_json::json!(asked))
+}
+
 /// Whether the launcher's drawings move; on unless turned off.
 pub fn load_motion() -> bool {
     read_prefs().unwrap_or_default()["motion"]

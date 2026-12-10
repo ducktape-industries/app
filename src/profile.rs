@@ -1,6 +1,7 @@
 //! The one running app: the copy holding `<config>/lock`. A later launch hands its arguments
 //! to it over a socket named for the config folder in a short private directory, and a copy an
-//! earlier release opened separately is reached the same way under its profile.
+//! earlier release opened separately is reached the same way under its profile; a launch the OS
+//! made at login finds the app already running and leaves it as it is.
 
 use std::fs::{File, TryLockError};
 use std::io::{Read as _, Write as _};
@@ -193,6 +194,10 @@ pub(crate) fn claim_at(config: &Path, sockets: &Path, launch: &Launch) -> std::i
         Ok(()) => return Ok(Claim::Held(Profile::bind(&socket, lock))),
         Err(TryLockError::WouldBlock) => {}
         Err(TryLockError::Error(error)) => return Err(error),
+    }
+    if launch.at_login() {
+        info!(target: TARGET, event = "profile_running_at_login", "the OS opened the app at login while a copy runs this profile: nothing to hand over");
+        return Ok(Claim::HandedOver);
     }
     match hand_over(&socket, launch) {
         Ok(()) => {
@@ -557,5 +562,20 @@ mod tests {
         ];
         let rest = launch_args(args.map(str::to_owned).to_vec());
         assert_eq!(rest, ["--node", "https://n", "duck://x"]);
+    }
+
+    #[test]
+    fn a_launch_at_login_hands_nothing_to_the_copy_that_runs() {
+        let config = tempfile::tempdir().unwrap();
+        let sockets = tempfile::tempdir().unwrap();
+        let running = claim_at(config.path(), sockets.path(), &Launch::default()).unwrap();
+        assert!(matches!(running, Claim::Held(_)));
+        let at_login = Launch {
+            args: vec![crate::shell::AT_LOGIN.to_owned()],
+            ..Launch::default()
+        };
+        assert!(at_login.at_login());
+        let later = claim_at(config.path(), sockets.path(), &at_login).unwrap();
+        assert!(matches!(later, Claim::HandedOver));
     }
 }

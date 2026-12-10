@@ -3,22 +3,11 @@
 
 use std::path::{Path, PathBuf};
 
-use borsh::BorshDeserialize;
 use ducktape_teardown::{Chain, Computer, Ended, Place, What};
-
-use super::local_node::DESCRIPTOR;
 
 pub(crate) struct ThisComputer;
 
 pub(crate) static THIS_COMPUTER: ThisComputer = ThisComputer;
-
-#[derive(BorshDeserialize)]
-struct Descriptor {
-    network: String,
-    time: u64,
-    #[allow(dead_code)]
-    block_time_ms: u64,
-}
 
 impl Computer for ThisComputer {
     fn workspace(&self, chain: &Chain) -> rt::Fut<'static, Result<Option<PathBuf>, String>> {
@@ -105,19 +94,8 @@ fn workspace_of(workspaces: Vec<PathBuf>, chain: &Chain) -> Result<Option<PathBu
 }
 
 fn chain_in(workspace: &Path) -> Result<Option<Chain>, String> {
-    let descriptor = workspace.join(DESCRIPTOR);
-    match std::fs::read(&descriptor) {
-        Ok(bytes) => {
-            let read: Descriptor = abi::decode(&bytes)
-                .map_err(|refusal| format!("{}: {}", descriptor.display(), refusal.sentence))?;
-            Ok(Some(Chain {
-                name: read.network,
-                founded: read.time,
-            }))
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(format!("{}: {error}", descriptor.display())),
-    }
+    let network = super::local_node::network_in(workspace)?;
+    Ok(network.map(|(name, founded)| Chain { name, founded }))
 }
 
 fn place(what: What) -> Place {
@@ -168,6 +146,7 @@ fn removed(what: What) -> Result<Ended, String> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::local_node::DESCRIPTOR;
     use super::*;
 
     fn founded(workspace: &Path, name: &str, founded: u64) {

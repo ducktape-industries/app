@@ -34,6 +34,8 @@ pub struct Prefs {
     pub spotlight_recent: backend::SpotlightRecent,
     pub quickchat_agents: backend::QuickchatAgents,
     pub halos_off: Vec<String>,
+    /// The app asked once whether to open at login, answered either way.
+    pub login_asked: bool,
 }
 
 const MIB: u64 = 1 << 20;
@@ -133,6 +135,7 @@ impl Prefs {
             spotlight_recent: backend::load_spotlight_recent(),
             quickchat_agents: backend::load_quickchat_agents(),
             halos_off: backend::load_halos_off(),
+            login_asked: backend::load_login_asked(),
         }
     }
 
@@ -233,6 +236,12 @@ impl Slice<Prefs> {
         }
         backend::save_halos_off(&off);
         self.edit(|prefs| prefs.halos_off = off, cx);
+    }
+
+    pub fn set_login_asked(&mut self, asked: bool, cx: &mut Context<Self>) {
+        let _timed = timed();
+        backend::save_login_asked(asked);
+        self.edit(|prefs| prefs.login_asked = asked, cx);
     }
 
     pub fn set_launcher_shortcut(&mut self, chord: Option<String>, cx: &mut Context<Self>) {

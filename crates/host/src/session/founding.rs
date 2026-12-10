@@ -8,7 +8,7 @@ use std::sync::Arc;
 use super::{Account, Link, Screen, Session, SessionState, Slice, on_runtime, spawn_on_runtime};
 use crate::backend::founding::{Seat, founder_key, held_founder_key};
 use crate::backend::rpc_client;
-use crate::contract::{Fetched, Installed, LocalNode};
+use crate::contract::{Fetched, LocalNode, Started};
 pub use abi::founding::{Choice, Input, InputKind};
 use abi::founding::{ModelAccount as SealedAccount, Reply};
 use ducktape_founding::sign_in::{self, Keyed};
@@ -33,7 +33,7 @@ const INSTALL: [(&str, &str); 3] = [
     ),
     (
         "Run it in the background",
-        "It starts again when you log in",
+        "Ducktape keeps it running and starts it again if it stops",
     ),
 ];
 const DOWNLOAD_STEP: usize = 1;
@@ -516,8 +516,8 @@ impl Founding {
         }));
         self.call = Some(spawn_on_runtime(
             cx,
-            local.fetch(workspace.clone(), fetching),
-            move |this, fetched, cx| this.fetched(local, workspace, fetched, cx),
+            local.fetch(fetching),
+            move |this, fetched, cx| this.fetched(workspace, fetched, cx),
         ));
     }
 
@@ -548,23 +548,28 @@ impl Founding {
 
     fn fetched(
         &mut self,
-        local: &'static dyn LocalNode,
         workspace: std::path::PathBuf,
         fetched: Result<std::path::PathBuf, String>,
         cx: &mut Context<Self>,
     ) {
         self.call = None;
         self.fetching = None;
-        let binary = match fetched {
-            Ok(binary) => binary,
-            Err(error) => return self.fail(error, cx),
+        if let Err(error) = fetched {
+            return self.fail(error, cx);
+        }
+        let Some(nodes) = super::LocalNodes::of(cx) else {
+            return self.fail("This app keeps no nodes on this computer.", cx);
         };
         self.installed_to(RUN_STEP, cx);
-        let installing = local.install(binary, workspace);
-        self.call = Some(spawn_on_runtime(cx, installing, Self::installed));
+        let running = nodes.update(cx, |nodes, cx| nodes.run(workspace, cx));
+        self.call = Some(cx.spawn(async move |this, cx| {
+            let gone = || Err("The app stopped keeping this node.".to_owned());
+            let started = running.await.unwrap_or_else(|_| gone());
+            let _ = this.update(cx, |this, cx| this.installed(started, cx));
+        }));
     }
 
-    fn installed(&mut self, installed: Result<Installed, String>, cx: &mut Context<Self>) {
+    fn installed(&mut self, installed: Result<Started, String>, cx: &mut Context<Self>) {
         self.call = None;
         let installed = match installed {
             Ok(installed) => installed,

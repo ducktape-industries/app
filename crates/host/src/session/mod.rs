@@ -14,6 +14,7 @@ mod chain;
 mod founding;
 mod halo;
 mod known;
+mod local_nodes;
 mod networks;
 mod node;
 mod notifications;
@@ -35,6 +36,9 @@ pub use founding::{
 };
 pub use halo::{Halo, HaloState, Hosted, Ruled, Run as HaloRun, Slot, Switch};
 pub use known::{Known, KnownState};
+pub use local_nodes::{
+    LocalNodes, LocalNodesShown, NodeRun, Why as StopWhy, removed as node_removed,
+};
 pub use networks::{
     KnownNetwork, NetworkAction, SWITCHER_TAIL, Surface, chain_of_node, known_networks,
     networks_of, node_of_chain,
@@ -77,6 +81,7 @@ pub struct Common {
     pub wakes: Entity<Wakes>,
     pub center: CenterHandle,
     pub reach: Reach,
+    pub local_nodes: Entity<LocalNodes>,
 }
 
 impl Common {
@@ -89,6 +94,11 @@ impl Common {
         let toast = cx.new(|_| Toast::new());
         let known = cx.new(|_| Known::load());
         let wakes = cx.new(|cx| Wakes::new(changes, cx));
+        let local_nodes = {
+            let prefs = prefs.clone();
+            cx.new(|cx| LocalNodes::new(prefs, cx))
+        };
+        LocalNodes::keep(local_nodes.clone(), cx);
         Self {
             toast,
             prefs,
@@ -96,6 +106,7 @@ impl Common {
             wakes,
             center,
             reach: Reach::nodes(),
+            local_nodes,
         }
     }
 }

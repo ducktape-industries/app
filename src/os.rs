@@ -243,6 +243,11 @@ impl OsServices for DesktopOs {
         crate::backend::halos::here()
     }
 
+    #[cfg(unix)]
+    fn login_item(&self) -> Option<&dyn ducktape_host::contract::LoginItem> {
+        Some(&crate::backend::login_item::AT_LOGIN_ITEM)
+    }
+
     fn reader(&self) -> Arc<dyn noded_client::Signer> {
         self.reader.clone()
     }

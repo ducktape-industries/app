@@ -13,6 +13,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 mod halo;
+mod node;
 
 type Pick = Rc<dyn Fn(&mut App)>;
 
@@ -1140,6 +1141,7 @@ impl OverlayLayer {
             let network = &states.session.network;
             halo::section(&self.net.halo, &states.halo, on, network, &ink)
         });
+        let login = node::login(&states.nodes, &ink);
         let (muted, danger) = (ink.muted, ink.danger);
         let session = &states.session;
         let windows = self.app.windows.clone();
@@ -1246,6 +1248,9 @@ impl OverlayLayer {
                             &ink,
                         )
                     });
+                let node_here = (states.nodes.of_network)
+                    .get(&(network.name.clone(), network.founded))
+                    .map(|(workspace, run)| node::section(workspace, run, &ink));
                 let nodes = network.nodes.iter().map(|node| {
                     let in_hand = network.in_hand.as_deref() == Some(node.url.as_str());
                     let actions = network.node_offers(node).into_iter().map(|action| {
@@ -1288,6 +1293,7 @@ impl OverlayLayer {
                     .child(head)
                     .children(verification)
                     .children(network.current().then(|| halo_section.take()).flatten())
+                    .children(node_here)
                     .children(nodes)
             })
             .collect();
@@ -1305,6 +1311,7 @@ impl OverlayLayer {
                 .pb(px(12.)),
         ]
         .into_iter()
+        .chain(login)
         .chain(blocks)
         .chain(std::iter::once(add))
         .collect()

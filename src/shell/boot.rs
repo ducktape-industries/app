@@ -1,5 +1,6 @@
 //! The desk as every platform starts it, once the host is up: the shell's
-//! entities over the host's, what it hears, and the console window.
+//! entities over the host's, what it hears, and the console window, which a
+//! launch the OS made at login leaves closed.
 
 use super::entities::{self, Entities, Posted};
 use super::{Launch, keys};
@@ -58,7 +59,9 @@ pub(crate) fn console(
 ) {
     let windows = entities.windows.clone();
     windows.update(cx, |windows, cx| {
-        windows.open(super::WindowKind::Console, None, None, cx);
+        if !launch.at_login() {
+            windows.open(super::WindowKind::Console, None, None, cx);
+        }
         windows.started(connect, launch, cx);
     });
 }

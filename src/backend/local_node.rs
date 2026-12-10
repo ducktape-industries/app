@@ -1,12 +1,13 @@
-//! The ducktape release this build names, on this computer: its node, checked and installed as a
-//! service in a workspace of each network founded here (`nodes/<id>` under the ducktape home, `local`
-//! one founded before) and taken off the service manager when it ends; and its `halo`, which `halos` runs.
+//! The ducktape release this build names, on this computer: its node, checked, placed and started
+//! apart from the app in a workspace of each network founded here (`nodes/<id>` under the ducktape
+//! home, `local` one founded before), watched and stopped; and its `halo`, which `halos` runs.
 use std::path::{Path, PathBuf};
 
-use ducktape_host::contract::{Fetched, Installed, LocalNode};
+use borsh::BorshDeserialize;
+use ducktape_host::contract::{Fetched, Kept, LocalNode, NodeEnd, Started};
 use sha2::Digest as _;
 
-const INSTALLED: i32 = 0;
+const STOPPED: &str = "stopped-in-app";
 const NODES: &str = "binaries";
 const HALOS: &str = "halo";
 const LOCAL: &str = "local";
@@ -27,6 +28,14 @@ const PLATFORM: Option<&str> = Some("linux-aarch64");
     )
 )))]
 const PLATFORM: Option<&str> = None;
+
+#[derive(BorshDeserialize)]
+struct Descriptor {
+    network: String,
+    time: u64,
+    #[allow(dead_code)]
+    block_time_ms: u64,
+}
 
 /// The release's node, fetched and installed for this platform.
 struct Released {
@@ -53,25 +62,56 @@ impl LocalNode for Released {
         })
     }
 
-    fn fetch(
-        &self,
-        workspace: PathBuf,
-        fetching: Fetched,
-    ) -> rt::Fut<'static, Result<PathBuf, String>> {
+    fn workspaces(&self) -> rt::Fut<'static, Result<Vec<Kept>, String>> {
+        Box::pin(async move {
+            let ducktape_home = ducktape_home::root()?;
+            rt::task::blocking(move || kept_in(&ducktape_home))
+                .await
+                .map_err(|_| "reading the node workspaces did not finish".to_owned())?
+        })
+    }
+
+    fn fetch(&self, fetching: Fetched) -> rt::Fut<'static, Result<PathBuf, String>> {
         let (platform, release) = (self.platform, self.release);
         Box::pin(async move {
             let (home, ducktape_home) = (home()?, ducktape_home::root()?);
             retired_halo(&home, &local_workspace(&ducktape_home)).await?;
-            current(release, platform, &home, &workspace, &fetching).await
+            current(release, platform, &home, &fetching).await
         })
     }
 
-    fn install(
+    fn start(&self, workspace: PathBuf) -> rt::Fut<'static, Result<Started, String>> {
+        Box::pin(async move {
+            let home = home()?;
+            started(&installed_at(&home), &workspace, &home).await
+        })
+    }
+
+    fn watch(&self, workspace: PathBuf) -> rt::Fut<'static, Result<NodeEnd, String>> {
+        Box::pin(async move {
+            let home = home()?;
+            let watched = ran_in(&installed_at(&home), &workspace, "watch", &home).await?;
+            NodeEnd::read(&String::from_utf8_lossy(&watched.stdout))
+        })
+    }
+
+    fn stop(&self, workspace: PathBuf) -> rt::Fut<'static, Result<(), String>> {
+        Box::pin(async move {
+            let home = home()?;
+            stopped(&installed_at(&home), &workspace, &home).await
+        })
+    }
+
+    fn keep_stopped(
         &self,
-        binary: PathBuf,
         workspace: PathBuf,
-    ) -> rt::Fut<'static, Result<Installed, String>> {
-        Box::pin(async move { installed(&binary, &workspace, &home()?).await })
+        stopped: bool,
+    ) -> rt::Fut<'static, Result<(), String>> {
+        Box::pin(async move {
+            rt::task::blocking(move || kept_stopped(&workspace, stopped))
+                .await
+                .map_err(|_| "keeping the node's stop did not finish".to_owned())?
+        })
     }
 }
 
@@ -79,16 +119,13 @@ async fn current(
     release: &str,
     platform: &str,
     home: &Path,
-    workspace: &Path,
     fetching: &Fetched,
 ) -> Result<PathBuf, String> {
     let path = installed_at(home);
     let client = reqwest::Client::new();
     let named = fetched(&client, release).await?;
     let (url, sha256) = published(&named, release, NODES, platform)?;
-    let workspace = workspace.display().to_string();
-    let stop = ["--workspace", workspace.as_str(), "service", "stop"];
-    placed(&client, (&url, &sha256), &path, &stop, home, fetching).await?;
+    placed(&client, (&url, &sha256), &path, fetching).await?;
     Ok(path)
 }
 
@@ -107,7 +144,7 @@ pub(crate) async fn halo_placed(
     let client = reqwest::Client::new();
     let named = fetched(&client, release).await?;
     let (url, sha256) = published(&named, release, HALOS, platform)?;
-    placed(&client, (&url, &sha256), path, &[], &home()?, fetching).await
+    placed(&client, (&url, &sha256), path, fetching).await
 }
 
 async fn retired_halo(home: &Path, workspace: &Path) -> Result<(), String> {
@@ -130,8 +167,6 @@ async fn placed(
     client: &reqwest::Client,
     (url, sha256): (&str, &str),
     path: &Path,
-    stop: &[&str],
-    home: &Path,
     fetching: &Fetched,
 ) -> Result<(), String> {
     let named = path.display().to_string();
@@ -156,12 +191,6 @@ async fn placed(
     rt::task::blocking(move || written(&binary, &writing))
         .await
         .map_err(|_| format!("writing {named} did not finish"))??;
-    if !stop.is_empty() {
-        let stopped = ran(&part, stop, home).await?;
-        if !stopped.status.success() {
-            return Err(said(&stopped));
-        }
-    }
     let (from, to) = (part, path.to_path_buf());
     rt::task::blocking(move || {
         std::fs::rename(&from, &to).map_err(|error| format!("{}: {error}", to.display()))
@@ -171,27 +200,32 @@ async fn placed(
     Ok(())
 }
 
-async fn installed(binary: &Path, workspace: &Path, home: &Path) -> Result<Installed, String> {
+async fn started(binary: &Path, workspace: &Path, home: &Path) -> Result<Started, String> {
+    let output = ran_in(binary, workspace, "start", home).await?;
+    Started::read(&String::from_utf8_lossy(&output.stdout))
+}
+
+async fn stopped(binary: &Path, workspace: &Path, home: &Path) -> Result<(), String> {
+    ran_in(binary, workspace, "stop", home).await.map(drop)
+}
+
+async fn ran_in(
+    binary: &Path,
+    workspace: &Path,
+    verb: &str,
+    home: &Path,
+) -> Result<std::process::Output, String> {
     let workspace = workspace.display().to_string();
-    let install = ["--workspace", workspace.as_str(), "service", "install"];
-    let output = ran(binary, &install, home).await?;
-    match output.status.code() {
-        Some(INSTALLED) => Installed::read(&String::from_utf8_lossy(&output.stdout)),
-        _ => Err(said(&output)),
+    let output = ran(binary, &["--workspace", workspace.as_str(), verb], home).await?;
+    match output.status.success() {
+        true => Ok(output),
+        false => Err(said(&output)),
     }
 }
 
 pub(super) async fn taken_off(workspace: PathBuf) -> Result<(), String> {
-    taken_off_at(&home()?, &workspace).await
-}
-
-async fn taken_off_at(home: &Path, workspace: &Path) -> Result<(), String> {
-    retired_halo(home, workspace).await?;
-    let binary = installed_at(home);
-    if !binary.exists() {
-        return Ok(());
-    }
-    uninstalled(&binary, workspace, home).await
+    retired_halo(&home()?, &workspace).await?;
+    ducktape_host::session::node_removed(workspace).await
 }
 
 pub(super) async fn left(workspace: PathBuf) -> Result<(), String> {
@@ -315,6 +349,44 @@ fn workspaces_in(ducktape_home: &Path) -> Result<Vec<PathBuf>, String> {
         .into_iter()
         .chain(made)
         .collect())
+}
+
+fn kept_in(ducktape_home: &Path) -> Result<Vec<Kept>, String> {
+    let kept = workspaces_in(ducktape_home)?.into_iter().map(|workspace| {
+        let stopped = workspace.join(STOPPED).exists();
+        let network = network_in(&workspace).ok().flatten();
+        Kept {
+            workspace,
+            network,
+            stopped,
+        }
+    });
+    Ok(kept.collect())
+}
+
+pub(super) fn network_in(workspace: &Path) -> Result<Option<(String, u64)>, String> {
+    let descriptor = workspace.join(DESCRIPTOR);
+    match std::fs::read(&descriptor) {
+        Ok(bytes) => {
+            let read: Descriptor = abi::decode(&bytes)
+                .map_err(|refusal| format!("{}: {}", descriptor.display(), refusal.sentence))?;
+            Ok(Some((read.network, read.time)))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("{}: {error}", descriptor.display())),
+    }
+}
+
+fn kept_stopped(workspace: &Path, stopped: bool) -> Result<(), String> {
+    let mark = workspace.join(STOPPED);
+    let kept = match stopped {
+        true => std::fs::write(&mark, b""),
+        false => match std::fs::remove_file(&mark) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            removed => removed,
+        },
+    };
+    kept.map_err(|error| format!("{}: {error}", mark.display()))
 }
 
 fn founding_workspace(ducktape_home: &Path) -> Result<PathBuf, String> {
@@ -518,18 +590,50 @@ mod tests {
     }
 
     #[test]
-    fn a_node_no_release_was_placed_for_is_off_the_service_manager_already() {
-        let home = tempfile::tempdir().unwrap();
-        let workspace = home.path().join(".ducktape").join(WORKSPACES).join("a");
-        let handle = rt::task::handle();
-        assert_eq!(
-            handle.block_on(taken_off_at(home.path(), &workspace)),
-            Ok(())
-        );
+    fn a_stop_the_person_made_is_kept_in_its_workspace_until_they_start_it_again() {
+        let ducktape_home = tempfile::tempdir().unwrap();
+        let root = ducktape_home.path();
+        let workspace = root.join(WORKSPACES).join("a");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let kept = |stopped| {
+            Ok(vec![Kept {
+                workspace: workspace.clone(),
+                network: None,
+                stopped,
+            }])
+        };
+        assert_eq!(kept_in(root), kept(false));
+        kept_stopped(&workspace, true).unwrap();
+        assert_eq!(kept_in(root), kept(true));
+        kept_stopped(&workspace, false).unwrap();
+        assert_eq!(kept_in(root), kept(false));
+        kept_stopped(&workspace, false).unwrap();
     }
 
     #[test]
-    #[ignore = "installs the released node under a home of its own, founds a network on it through every founding step and installs a second node beside it, which binds the UDP the pods sandbox refuses: integration.toml runs it on a Mac"]
+    fn a_kept_workspace_names_the_network_its_descriptor_names_and_none_where_none_reads() {
+        let ducktape_home = tempfile::tempdir().unwrap();
+        let root = ducktape_home.path();
+        let (founded, broken) = (
+            root.join(WORKSPACES).join("a"),
+            root.join(WORKSPACES).join("b"),
+        );
+        std::fs::create_dir_all(&founded).unwrap();
+        std::fs::create_dir_all(&broken).unwrap();
+        let descriptor = ("duckpond".to_owned(), 7u64, 500u64);
+        std::fs::write(founded.join(DESCRIPTOR), abi::encode(&descriptor)).unwrap();
+        std::fs::write(broken.join(DESCRIPTOR), b"x").unwrap();
+        let networks: Vec<_> = kept_in(root)
+            .unwrap()
+            .into_iter()
+            .map(|kept| kept.network)
+            .collect();
+        assert_eq!(networks, vec![Some(("duckpond".to_owned(), 7)), None]);
+        assert!(network_in(&broken).is_err());
+    }
+
+    #[test]
+    #[ignore = "starts the released node under a home of its own, founds a network on it through every founding step and starts a second node beside it, which binds the UDP the pods sandbox refuses: integration.toml runs it on a Mac"]
     fn the_released_node_replaces_another_is_founded_and_a_second_founding_installs_beside_it() {
         let platform = PLATFORM.expect("a platform the release publishes a node for");
         let home = tempfile::tempdir().unwrap();
@@ -561,14 +665,14 @@ mod tests {
 
     async fn beside(home: PathBuf, first: PathBuf) -> Result<(), String> {
         let second = founding_workspace(&home.join(".ducktape"))?;
-        let installed_beside = installed(&installed_at(&home), &second, &home).await;
+        let installed_beside = started(&installed_at(&home), &second, &home).await;
         let first_address = served_at(&first)?;
         let first_answers = match &first_address {
             Some(address) => answers(address).await,
             None => Err(format!("{} names no http", first.display())),
         };
-        let second_cleared = taken_off_at(&home, &second).await;
-        let first_cleared = taken_off_at(&home, &first).await;
+        let second_cleared = stopped(&installed_at(&home), &second, &home).await;
+        let first_cleared = stopped(&installed_at(&home), &first, &home).await;
         if second == first {
             return Err(format!("the second founding chose {}", first.display()));
         }
@@ -601,10 +705,10 @@ mod tests {
         let release = option_env!("DUCKTAPE_NODE_RELEASE")
             .ok_or("integration.toml builds this test with DUCKTAPE_CHANNEL")?;
         let unwatched: Fetched = std::sync::Arc::new(|_| {});
-        let binary = current(release, platform, &home, &workspace, &unwatched).await?;
-        let kept = current(release, platform, &home, &workspace, &unwatched).await?;
+        let binary = current(release, platform, &home, &unwatched).await?;
+        let kept = current(release, platform, &home, &unwatched).await?;
         assert_eq!(kept, binary);
-        let installed = installed(&binary, &workspace, &home).await?;
+        let installed = started(&binary, &workspace, &home).await?;
         let served = served_at(&workspace)?;
         if served.as_deref() != Some(installed.address.as_str()) {
             return Err(format!(

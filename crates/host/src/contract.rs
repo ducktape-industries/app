@@ -166,6 +166,11 @@ pub trait OsServices: Send + Sync + 'static {
     fn halos(&self) -> Option<&dyn Halos> {
         None
     }
+    /// Opening the app at login, as this computer's OS keeps it; `None`, the default, where the
+    /// app opens at no login (a phone, a browser).
+    fn login_item(&self) -> Option<&dyn LoginItem> {
+        None
+    }
     /// The shell's passkey touch; `None`, the default, where it runs none.
     fn passkeys(&self) -> Option<&dyn Passkeys> {
         None
@@ -273,59 +278,132 @@ pub enum HaloStop {
     Unlisted(String),
 }
 
-/// A node installed on this computer: the latest ducktape release fetched, then registered with
-/// the OS's service manager by its own `ducktape service install`, which runs it from then on.
+/// The nodes this computer runs for the app: the latest ducktape release fetched, and each
+/// workspace's node started apart from the app by its own `ducktape start`, watched to its end by
+/// `ducktape watch` and stopped by `ducktape stop`.
 pub trait LocalNode: Send + Sync {
-    /// The workspace a founding here installs its node in: one the app made whose node holds no
-    /// network yet, else a new one, so no node that holds a network is installed over.
+    /// The workspace a founding here starts its node in: one the app made whose node holds no
+    /// network yet, else a new one, so no node that holds a network is started over.
     fn workspace(&self) -> rt::Fut<'static, Result<PathBuf, String>>;
+    /// Each workspace the app made, with whether the person stopped its node.
+    fn workspaces(&self) -> rt::Fut<'static, Result<Vec<Kept>, String>>;
     /// The release's `ducktape` for this computer, fetched, checked against its published
-    /// sha256 and placed where the services run it from: answers that path. One placed there
-    /// before is kept when it is the release's; another is replaced once the node the service
-    /// manager runs in `workspace` is stopped, so install starts the release's there.
-    fn fetch(
+    /// sha256 and placed where the app runs it from: answers that path. One placed there before
+    /// is kept when it is the release's; a node already running keeps the binary it started on.
+    fn fetch(&self, fetching: Fetched) -> rt::Fut<'static, Result<PathBuf, String>>;
+    /// `ducktape start` in `workspace`: what it printed.
+    fn start(&self, workspace: PathBuf) -> rt::Fut<'static, Result<Started, String>>;
+    /// `ducktape watch` in `workspace`: how its node ended, once it has.
+    fn watch(&self, workspace: PathBuf) -> rt::Fut<'static, Result<NodeEnd, String>>;
+    /// `ducktape stop` in `workspace`, answered once its node has ended.
+    fn stop(&self, workspace: PathBuf) -> rt::Fut<'static, Result<(), String>>;
+    /// Keeps that the person stopped the node in `workspace`, or forgets it.
+    fn keep_stopped(
         &self,
         workspace: PathBuf,
-        fetching: Fetched,
-    ) -> rt::Fut<'static, Result<PathBuf, String>>;
-    /// `ducktape service install` run once in `workspace` by the binary at `binary`: what it
-    /// printed.
-    fn install(
-        &self,
-        binary: PathBuf,
-        workspace: PathBuf,
-    ) -> rt::Fut<'static, Result<Installed, String>>;
+        stopped: bool,
+    ) -> rt::Fut<'static, Result<(), String>>;
+}
+
+/// Opening the app at login, which the OS keeps: its record is the setting.
+pub trait LoginItem: Send + Sync {
+    /// Whether the OS opens the app at login.
+    fn registered(&self) -> rt::Fut<'static, Result<bool, String>>;
+    /// Has the OS open the app at login, or stop opening it.
+    fn register(&self, open_at_login: bool) -> rt::Fut<'static, Result<(), String>>;
 }
 
 /// Told how much of the release's `ducktape` a fetch holds, in percent of its published length,
 /// each time that moves.
 pub type Fetched = std::sync::Arc<dyn Fn(u8) + Send + Sync>;
 
-/// What `ducktape service install` printed.
+/// A workspace the app made, and whether the person stopped its node.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Installed {
+pub struct Kept {
+    /// The workspace.
+    pub workspace: PathBuf,
+    /// The network its descriptor names, by its name and when it was founded; `None` before one
+    /// is founded there, or where the descriptor does not read.
+    pub network: Option<(String, u64)>,
+    /// The person stopped its node; it stays stopped until they start it.
+    pub stopped: bool,
+}
+
+/// What `ducktape start` printed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Started {
     /// The URL the node answers at.
     pub address: String,
     /// The code it waits under; `None` once a network is founded or joined there.
     pub setup_code: Option<String>,
-    /// The workspace it installed; `None` from a node older than this app.
-    pub workspace: Option<PathBuf>,
+    /// The workspace it runs in.
+    pub workspace: PathBuf,
+    /// Its process.
+    pub pid: u32,
+    /// `false` when a node already ran there and this is that node.
+    pub started: bool,
 }
 
-impl Installed {
-    /// Its one line of JSON, `address` and `setup_code`.
-    pub fn read(printed: &str) -> Result<Installed, String> {
+impl Started {
+    /// Its one line of JSON.
+    pub fn read(printed: &str) -> Result<Started, String> {
         let printed = printed.trim();
-        let refused = |why: String| format!("ducktape service install printed {printed}: {why}");
+        let refused = |why: &str| format!("ducktape start printed {printed}: {why}");
         let value: serde_json::Value =
-            serde_json::from_str(printed).map_err(|error| refused(error.to_string()))?;
+            serde_json::from_str(printed).map_err(|error| refused(&error.to_string()))?;
         let address = value["address"].as_str();
-        let address = address.ok_or_else(|| refused("no address".to_owned()))?;
-        Ok(Installed {
+        let address = address.ok_or_else(|| refused("no address"))?;
+        let workspace = value["workspace"].as_str();
+        let workspace = workspace.ok_or_else(|| refused("no workspace"))?;
+        let pid = value["pid"]
+            .as_u64()
+            .and_then(|pid| u32::try_from(pid).ok());
+        let pid = pid.ok_or_else(|| refused("no pid"))?;
+        let started = value["started"].as_bool();
+        let started = started.ok_or_else(|| refused("no started"))?;
+        Ok(Started {
             address: address.to_owned(),
             setup_code: value["setup_code"].as_str().map(str::to_owned),
-            workspace: value["workspace"].as_str().map(PathBuf::from),
+            workspace: PathBuf::from(workspace),
+            pid,
+            started,
         })
+    }
+}
+
+/// How a node ended, as `ducktape watch` says it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NodeEnd {
+    /// A signal or a shutdown asked it to stop.
+    Asked,
+    /// It went away after it began serving, or lost what it serves on.
+    Crashed,
+    /// It could not start or stopped on an error.
+    Failed {
+        /// Why, in the node's words.
+        said: String,
+        /// The log it wrote.
+        log: PathBuf,
+    },
+}
+
+impl NodeEnd {
+    /// Its one line of JSON.
+    pub fn read(printed: &str) -> Result<NodeEnd, String> {
+        let printed = printed.trim();
+        let refused = |why: &str| format!("ducktape watch printed {printed}: {why}");
+        let value: serde_json::Value =
+            serde_json::from_str(printed).map_err(|error| refused(&error.to_string()))?;
+        let log = value["log"].as_str().ok_or_else(|| refused("no log"))?;
+        match value["ended"].as_str() {
+            Some("asked") => Ok(NodeEnd::Asked),
+            Some("crashed") => Ok(NodeEnd::Crashed),
+            Some("failed") => Ok(NodeEnd::Failed {
+                said: value["said"].as_str().unwrap_or_default().to_owned(),
+                log: PathBuf::from(log),
+            }),
+            _ => Err(refused("no end it knows")),
+        }
     }
 }
 

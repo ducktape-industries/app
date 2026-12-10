@@ -1,7 +1,9 @@
 //! What opens over the console's desk on a scrim, or alone in a dialog
 //! window of its own: ⌘K's Spotlight
 //! (`spotlight.rs`), Settings (`settings.rs`) and "Add a device…"
-//! (`approve.rs`), a cached view of its own over the entities it reads. A
+//! (`approve.rs`), a cached view of its own over the entities it reads,
+//! and with none of them open the ask about opening at login
+//! (`open_at_login.rs`). A
 //! keystroke in Spotlight's field moves `Spotlight` and draws this layer,
 //! and nothing else in the window.
 //!
@@ -31,6 +33,7 @@ use std::collections::HashMap;
 
 mod approve;
 mod consent;
+mod open_at_login;
 mod settings;
 mod spotlight;
 
@@ -347,11 +350,13 @@ impl Render for OverlayLayer {
         if self.entering.is_some() {
             cx.emit(Shown);
         }
+        let login_ask = self.drawn.read(cx).get().login_ask;
         let dialog = match self.drawn.read(cx).get().open {
             Some(Overlay::Spotlight) => Some(self.spotlight(window, cx)),
             Some(Overlay::Settings(page)) => Some(self.settings(page, window, cx)),
             Some(Overlay::Approve) => Some(self.approve(window, cx)),
             Some(Overlay::Consent(ask)) => Some(self.consent(ask, window, cx)),
+            None if login_ask => Some(self.open_at_login(cx)),
             _ => None,
         };
         div().absolute().inset_0().size_full().children(dialog)

@@ -72,6 +72,16 @@ pub(crate) struct Launch {
     pub(crate) notice: Option<NoticeRow>,
 }
 
+/// The argument the OS's login item launches the app with.
+pub(crate) const AT_LOGIN: &str = "--at-login";
+
+impl Launch {
+    /// The OS opened the app at login: it starts its nodes and shows no window.
+    pub(crate) fn at_login(&self) -> bool {
+        self.args.iter().any(|arg| arg == AT_LOGIN)
+    }
+}
+
 /// A row of a chain's notification log, opened as a click on its banner opens it.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct NoticeRow {
