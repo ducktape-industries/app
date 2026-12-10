@@ -8,7 +8,8 @@
 //! from the frame that had it, in a tree of its own that nothing hears and
 //! that opens no device (its camera, microphone and web pieces empty). A
 //! page at the same depth (a tab, a page put in place of another) is not
-//! moved. A pointer window never moves, and its frames carry no mark.
+//! moved. Under a pointer only the pages a view marks itself move (the
+//! sidebar's levels: `design::page` marks none there), by the pointer's motion.
 //!
 //! The page a push covered stays kept, at its depth, until a pop reaches
 //! it: iOS's swipe back (the shell routes it here) drags the page on top
@@ -107,7 +108,7 @@ impl ViewTree {
             return;
         };
         let to = *to;
-        if depth == to || !crate::contract::os().facts().touch_first {
+        if depth == to {
             return;
         }
         let pop = to < depth;

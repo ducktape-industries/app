@@ -2280,6 +2280,23 @@ impl Windows {
         }
     }
 
+    /// `program`'s pane opened in the window whose sidebar is `asker`, for an ask to make one
+    /// thing there: the network it is on and the pane's instance.
+    pub(crate) fn open_to_create(
+        &mut self,
+        asker: u64,
+        program: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Option<(String, u64)> {
+        let (key, chain) = self.by_window.iter().find_map(|(key, own)| {
+            let hosted = own.sidebar.read(cx).hosted()?;
+            let chain = own.net.session.read(cx).get().chain.clone();
+            (hosted.instance == asker).then_some((*key, chain))
+        })?;
+        let instance = self.open_program(key, program, layout::Seat::Any, cx)?;
+        Some((chain, instance))
+    }
+
     /// Pop-out `key`'s pane back onto the console's desk; its window goes.
     pub(crate) fn pop_in(&mut self, key: WindowKey, cx: &mut Context<Self>) {
         let _timed = timed();

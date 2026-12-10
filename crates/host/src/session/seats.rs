@@ -65,6 +65,8 @@ pub enum SeatsEvent {
     Item(u64, u64, String),
     /// From the slot's view `instance`: close every pane of its network showing this item.
     CloseItem(u64, view_wire::methods::SlotItem),
+    /// From the slot's view `instance`: a pane of this program to open for the numbered ask to make one thing.
+    Create(u64, u64, &'static str),
     Turned(u64),
 }
 
@@ -221,7 +223,9 @@ impl Seats {
             }
         }
         let mut hidden = Vec::new();
+        let chain = self.session.read(cx).get().chain.clone();
         for instance in gone {
+            crate::runtime::create::gone(&chain, instance);
             let Some(routed) = self.map.remove(&instance) else {
                 continue;
             };
@@ -312,6 +316,15 @@ impl Seats {
             Intent::Showing(route) => cx.emit(SeatsEvent::Showing(instance, route)),
             Intent::Item(ask, item) => cx.emit(SeatsEvent::Item(instance, ask, item)),
             Intent::CloseItem(item) => cx.emit(SeatsEvent::CloseItem(instance, item)),
+            Intent::Create(ask, made_by) => {
+                let listed = (self.rail.read(cx).rows().iter())
+                    .find(|row| row.program == made_by)
+                    .map(|row| row.program);
+                match listed {
+                    Some(made_by) => cx.emit(SeatsEvent::Create(instance, ask, made_by)),
+                    None => crate::runtime::create::end(ask),
+                }
+            }
             Intent::FrameAsk(..) | Intent::FrameAnswer(..) | Intent::LinkShows(..) => {}
         }
     }

@@ -565,8 +565,8 @@ pub struct OsFacts {
     /// unknown requests.
     pub floats: bool,
     /// How this OS moves a stack's screens and a sheet: [`motion::IOS`],
-    /// [`motion::ANDROID`]. A pointer window never moves, so the desktop's
-    /// is never read.
+    /// [`motion::ANDROID`], or the desktop's [`motion::POINTER`], which moves
+    /// only the pages a view marks under a pointer itself.
     pub motion: motion::Idiom,
     /// The OS asks the person once whether the app may show notices at all
     /// (a phone's own prompt, and its Settings switch after), and no
@@ -1026,6 +1026,18 @@ pub mod testing {
         TOUCH_FIRST.set(touch);
     }
 
+    thread_local! {
+        /// This test thread's `OsFacts::motion`: the phone's IOS, which the
+        /// screen tests play, unless a test draws a pointer window's.
+        static MOTION: std::cell::Cell<crate::motion::Idiom> =
+            const { std::cell::Cell::new(crate::motion::IOS) };
+    }
+
+    /// `OsFacts::motion` on this test thread from now on.
+    pub fn motion_for_test(idiom: crate::motion::Idiom) {
+        MOTION.set(idiom);
+    }
+
     #[cfg(feature = "ui")]
     thread_local! {
         static SOFT_KEYBOARD: std::cell::RefCell<Vec<SoftKeyboard>> = const { std::cell::RefCell::new(Vec::new()) };
@@ -1245,7 +1257,7 @@ pub mod testing {
                 device_noun: "computer",
                 one_layout: false,
                 floats: true,
-                motion: crate::motion::IOS,
+                motion: MOTION.get(),
                 os_asks_notices: false,
                 // the phone's, which the screen tests play
                 feeds_follow_screen: true,

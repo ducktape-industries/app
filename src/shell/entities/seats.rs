@@ -6,7 +6,7 @@
 //! windows (`SeatsEvent`): a title to the desk holding its pane, a view
 //! seated to the desks holding it, a link or a float to `Windows`.
 use super::{Desk, Hosted, Overlays, Seats, Windows};
-use crate::runtime::{ItemAsked, Placed, WindowKey, slot};
+use crate::runtime::{ItemAsked, Placed, WindowKey, create, slot};
 use crate::shell::WindowKind;
 use crate::shell::layers::view_body;
 use crate::ui::layout::Layout;
@@ -263,6 +263,15 @@ impl DeskSeats {
                 windows.update(cx, |windows, cx| {
                     windows.close_item(*instance, &item.program, &item.item, cx)
                 });
+            }
+            SeatsEvent::Create(asker, ask, program) => {
+                let opened = windows.update(cx, |windows, cx| {
+                    windows.open_to_create(*asker, program, cx)
+                });
+                match opened {
+                    Some((chain, instance)) => create::hand(&chain, *ask, instance),
+                    None => create::end(*ask),
+                }
             }
             SeatsEvent::Seated(program) => {
                 let desks: Vec<_> = windows

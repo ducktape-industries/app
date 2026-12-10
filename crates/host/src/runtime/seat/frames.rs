@@ -463,7 +463,8 @@ fn passes_up_from_a_frame(intent: &Intent) -> bool {
         | Intent::CloseItem(_)
         | Intent::FrameAsk(..)
         | Intent::FrameAnswer(..)
-        | Intent::LinkShows(..) => false,
+        | Intent::LinkShows(..)
+        | Intent::Create(..) => false,
     }
 }
 

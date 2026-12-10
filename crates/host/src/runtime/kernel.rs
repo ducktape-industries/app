@@ -97,6 +97,7 @@ pub use node::{Answered, Sent, artifact, send_landed};
 pub(super) use node::{Reads, spawn_reads};
 #[cfg(feature = "ui")]
 pub(crate) use node::{Writes, writes};
+pub mod create;
 mod framing;
 mod items;
 mod lists;
@@ -609,6 +610,8 @@ pub(super) fn answer(
         (Capability::Host, "frame_ask") => framing::ask(view, id, payload),
         (Capability::Host, "frame_tell") => framing::tell(view, id, payload),
         (Capability::Host, "frame_answer") => framing::answered(view, id, payload),
+        (Capability::Host, "create_asks") => create::follow_asks(view, id, payload),
+        (Capability::Host, "created") => create::answered(view, id, payload),
         (Capability::Host, "read_places") => reads::follow(view, id, payload),
         (Capability::Host, "shown") => reads::told(view, id, payload),
         (Capability::Slot, _) if !slot::seated(view) => return false,
@@ -626,6 +629,8 @@ pub(super) fn answer(
         (Capability::Slot, "opened") => slot::follow_opened(view, id),
         (Capability::Slot, "showing") => slot::follow_showing(view, id),
         (Capability::Slot, "close") => slot::close(view, id, payload),
+        (Capability::Slot, "creatables") => create::follow_creatables(view, id),
+        (Capability::Slot, "create") => create::create(view, id, payload),
         (Capability::Notify, "lists") => lists::follow_asks::<lists::Flat>(view, id, payload),
         (Capability::Notify, "list") => lists::answered::<lists::Flat>(view, id, payload),
         (Capability::Notify, "folder_lists") => {

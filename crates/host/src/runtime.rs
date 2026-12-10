@@ -57,6 +57,7 @@ pub use notifier::{Carried, Fanout, Recipient, Said, notify_fanned, notify_unfan
 pub use kernel::shown_title;
 // a device's state line, kept whole up to the wire's 200 bytes
 // (render/av.rs)
+pub use kernel::create;
 #[cfg(feature = "av")]
 pub use kernel::plain;
 pub use kernel::slot;
@@ -177,6 +178,8 @@ pub enum Intent {
     FrameAnswer(u64, Vec<u8>),
     /// `link.shows`: the links a view asked how each shows in a frame, answered by its seat.
     LinkShows(u64, Vec<String>),
+    /// `slot.create`: a pane of this program to open for the numbered ask, handed back with `create::hand`.
+    Create(u64, String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

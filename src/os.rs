@@ -252,7 +252,7 @@ impl OsServices for DesktopOs {
             device_noun: "computer",
             one_layout: false,
             floats: true,
-            motion: ducktape_host::motion::IOS,
+            motion: ducktape_host::motion::POINTER,
             os_asks_notices: false,
             feeds_follow_screen: false,
         }

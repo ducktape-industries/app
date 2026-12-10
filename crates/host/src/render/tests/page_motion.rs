@@ -1,7 +1,7 @@
 //! A view's page change under a finger: a deeper page slides in over the
 //! one it was opened from, a shallower one is uncovered, and both land
-//! at the still layout; a page at the same depth, Reduce Motion and a
-//! pointer window slide nothing. The page going keeps its lists where they
+//! at the still layout; a page at the same depth and Reduce Motion slide
+//! nothing, and a pointer window slides by the pointer's own motion. The page going keeps its lists where they
 //! were left and takes no press. The edge swipe drags a page off the page
 //! kept under it, slides it back let go short, and pops it from where the
 //! finger let go when the view answers its Back with the page under.
@@ -171,12 +171,43 @@ fn a_page_at_the_same_depth_does_not_slide(cx: &mut gpui_kit::TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_pointer_window_does_not_slide(cx: &mut gpui_kit::TestAppContext) {
+fn a_pointer_window_slides_the_pages_its_view_marks_by_the_pointers_motion(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    crate::contract::testing::motion_for_test(crate::motion::POINTER);
     let (tree, mut native) = open(cx, page("rooms", 0));
     show(&tree, &mut native, page("room", 1));
+    assert!(moving(&tree, &native));
+    assert_eq!(
+        left(&mut native, "room"),
+        WIDTH,
+        "the new level starts off the end edge"
+    );
+    later(&tree, &mut native, Duration::from_millis(100));
+    let over = left(&mut native, "room");
+    assert!(0. < over && over < WIDTH, "{over}");
+    assert_eq!(
+        left(&mut native, "rooms"),
+        0.,
+        "the level under holds still"
+    );
+    later(&tree, &mut native, crate::motion::POINTER.push.duration);
     assert!(!moving(&tree, &native));
     assert_eq!(left(&mut native, "room"), 0.);
     assert!(!drawn(&mut native, "rooms"));
+
+    show(&tree, &mut native, page("rooms", 0));
+    assert!(moving(&tree, &native));
+    assert_eq!(
+        left(&mut native, "room"),
+        0.,
+        "the level going starts in place"
+    );
+    later(&tree, &mut native, crate::motion::POINTER.pop.duration);
+    assert!(!moving(&tree, &native));
+    assert_eq!(left(&mut native, "rooms"), 0.);
+    assert!(!drawn(&mut native, "room"));
+    crate::contract::testing::motion_for_test(crate::motion::IOS);
 }
 
 #[gpui_kit::test]

@@ -106,10 +106,10 @@ frames. They are the status dot's pulse while the node reconnects or is
 away (`status_bar::pulse`, `src/shell/status_bar.rs`), and the Spin figure on an empty
 pane (`Spin::run`, `src/shell/spin.rs`, at `figure::FPS`). With motion
 reduced, by the system or the Motion switch, neither the pulse nor the
-figure draws. On a phone, `motion::Tween::frame`
-(`crates/host/src/motion.rs`) asks for the next frame from the render that
-draws a motion while it runs and never after; a pointer window never
-moves.
+figure draws. `motion::Tween::frame` (`crates/host/src/motion.rs`) asks
+for the next frame from the render that draws a motion while it runs and
+never after: a phone's, and under a pointer the levels a view marks as
+pages itself (the sidebar's).
 
 These tests hold it, all on counters: `an_idle_window_takes_no_frames`,
 `a_window_in_front_takes_no_frames_while_its_node_answers` and

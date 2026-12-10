@@ -73,6 +73,11 @@ pub fn publish_rail(chain: &str, rail: methods::SlotRail) {
         *now = rail;
         moved
     });
+    create::republish(chain);
+}
+
+pub(super) fn rail(chain: &str) -> methods::SlotRail {
+    watch(&mut slot().rails, chain).borrow().clone()
 }
 
 pub fn publish_notices(chain: &str, notices: methods::SlotNotices) {
@@ -273,7 +278,7 @@ mod tests {
                 .count()
         };
         assert_eq!(slot_kinds(false), 0);
-        assert_eq!(slot_kinds(true), 14);
+        assert_eq!(slot_kinds(true), 16);
     }
 
     #[test]

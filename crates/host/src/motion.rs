@@ -1,9 +1,9 @@
-//! How a phone moves: each transition's duration and curve, named for what
-//! moves, as the Expo build's libraries move it (mobile rev 266633c). A
-//! pointer window never moves: its callers draw the still layout there.
+//! How a screen moves: each transition's duration and curve, named for what
+//! moves, as the Expo build's libraries move it on a phone (mobile rev
+//! 266633c), and as Material 3 moves a pointer window's stacked levels.
 //!
 //! What differs by OS is an [`Idiom`], the shell's to name
-//! (`OsFacts::motion`): [`IOS`] or [`ANDROID`].
+//! (`OsFacts::motion`): [`IOS`], [`ANDROID`] or the desktop's [`POINTER`].
 //!
 //! - A screen pushed or popped ([`Idiom::push`], the geometry in
 //!   [`stack`]): expo-router's `Stack` is react-native-screens' native
@@ -182,9 +182,11 @@ pub const FADE: Motion = Motion {
 /// How an OS moves a stack's screens and a sheet.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Idiom {
-    /// A screen pushed over the one it was on, popped off the one under
-    /// it, and the rest of a pop the finger let go of.
+    /// A screen pushed over the one it was on.
     pub push: Motion,
+    /// A screen popped off the one under it, and the rest of a pop the
+    /// finger let go of.
+    pub pop: Motion,
     /// How the two screens move on a push.
     pub pushed: Slide,
     /// How they move on a pop.
@@ -198,6 +200,11 @@ pub struct Idiom {
 /// gorhom's iOS sheet, all on UIKit's default spring.
 pub const IOS: Idiom = Idiom {
     push: Motion {
+        duration: ms(500),
+        curve: Curve::Spring,
+        slides: true,
+    },
+    pop: Motion {
         duration: ms(500),
         curve: Curve::Spring,
         slides: true,
@@ -230,6 +237,11 @@ pub const ANDROID: Idiom = Idiom {
         curve: Curve::Emphasized,
         slides: true,
     },
+    pop: Motion {
+        duration: ms(450),
+        curve: Curve::Emphasized,
+        slides: true,
+    },
     pushed: Slide {
         over: 0.1,
         under: 0.1,
@@ -245,6 +257,40 @@ pub const ANDROID: Idiom = Idiom {
     sheet: Motion {
         duration: ms(250),
         curve: Curve::ExpOut,
+        slides: true,
+    },
+};
+
+/// A pointer window's, for the levels a view stacks under a pointer (the
+/// sidebar's): Material 3's enter, 250 ms decelerating, and exit, 200 ms
+/// accelerating, the level on top crossing the whole width over a level
+/// that holds still. A pointer window's sheet never moves (`render/sheet.rs`).
+pub const POINTER: Idiom = Idiom {
+    push: Motion {
+        duration: ms(250),
+        curve: Curve::Decelerate,
+        slides: true,
+    },
+    pop: Motion {
+        duration: ms(200),
+        curve: Curve::Accelerate,
+        slides: true,
+    },
+    pushed: Slide {
+        over: 1.,
+        under: 0.,
+        dim: 0.,
+        fade: None,
+    },
+    popped: Slide {
+        over: 1.,
+        under: 0.,
+        dim: 0.,
+        fade: None,
+    },
+    sheet: Motion {
+        duration: ms(250),
+        curve: Curve::Decelerate,
         slides: true,
     },
 };
@@ -353,7 +399,11 @@ const CROSS_FADE: Slide = Slide {
 /// A push (or a pop when `pop`): its motion and how its screens move.
 pub fn stack(pop: bool, cx: &App) -> (Motion, Slide) {
     let idiom = idiom();
-    let motion = idiom.push.under(cx);
+    let motion = match pop {
+        true => idiom.pop,
+        false => idiom.push,
+    }
+    .under(cx);
     let slide = match (motion.slides, pop) {
         (false, _) => CROSS_FADE,
         (true, true) => idiom.popped,

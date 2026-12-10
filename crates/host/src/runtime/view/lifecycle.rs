@@ -74,7 +74,14 @@ impl View {
                 Self::prepare(&**runner, code, &shown).map_err(before_any_candidate)?;
             let view = Box::new(ViewCode {
                 from_file: Some(path.clone()),
-                ..view_code(program, runner, None, (hash, prepared.hold), &bytes)
+                ..view_code(
+                    program,
+                    &asked_of.chain,
+                    runner,
+                    None,
+                    (hash, prepared.hold),
+                    &bytes,
+                )
             });
             return Ok(match instance == 0 && preload_compiles() {
                 true => Loaded::Compiled(view),
@@ -198,6 +205,7 @@ impl View {
             );
             let mut view = view_code(
                 program,
+                &asked_of.chain,
                 runner,
                 Some(blob),
                 (hash, prepared.hold),
@@ -900,6 +908,11 @@ impl View {
             view_wire::manifest::read_opens(bytes),
             view_wire::manifest::read_stills(bytes),
         );
+        crate::runtime::create::seen(
+            &view.connection.chain,
+            program,
+            view_wire::manifest::read_creates(bytes),
+        );
         view.init(shown)?;
         Ok(view)
     }
@@ -1213,6 +1226,7 @@ fn shown_as(program: &str, hash: &[u8; 32]) -> String {
 /// by `hold`), with what their manifest says: what a pane starts it from.
 fn view_code(
     program: &'static str,
+    chain: &str,
     runner: &Arc<dyn ViewRunner>,
     blob: Option<::abi::BlobId>,
     (hash, hold): ([u8; 32], Arc<dyn std::any::Any + Send + Sync>),
@@ -1225,6 +1239,7 @@ fn view_code(
         view_wire::manifest::read_opens(bytes),
         view_wire::manifest::read_stills(bytes),
     );
+    crate::runtime::create::seen(chain, program, view_wire::manifest::read_creates(bytes));
     ViewCode {
         runner: runner.clone(),
         blob,
