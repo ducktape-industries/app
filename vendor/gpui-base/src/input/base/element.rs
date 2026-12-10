@@ -20,7 +20,7 @@ use crate::{
     input::{
         RopeExt as _,
         blink_cursor::CURSOR_WIDTH,
-        display_map::{LineLayout, widest_unbreakable},
+        display_map::{InlineMetric, LineLayout, widest_unbreakable},
     },
 };
 
@@ -34,58 +34,117 @@ use super::{
 type DecorationPaths = Vec<(Path<Pixels>, Hsla)>;
 type RoundedFills = Vec<(Bounds<Pixels>, Pixels, Hsla)>;
 
-fn decoration_families(layers: Vec<&[TextDecoration]>) -> Vec<(Range<usize>, gpui::SharedString)> {
-    let mut families: Vec<(Range<usize>, gpui::SharedString)> = layers
-        .into_iter()
-        .flatten()
+pub(super) fn decoration_faces(
+    base: &gpui::Font,
+    layers: Vec<&[TextDecoration]>,
+    len: usize,
+) -> Vec<(Range<usize>, gpui::Font)> {
+    let mut families: Vec<(Range<usize>, gpui::SharedString)> = (layers.iter())
+        .flat_map(|layer| layer.iter())
         .filter_map(|decoration| {
             let family = decoration.font_family.clone()?;
             Some((decoration.range.clone(), family))
         })
         .collect();
     families.sort_by_key(|(range, _)| range.start);
-    families
-}
-
-fn apply_decoration_families(
-    runs: Vec<TextRun>,
-    start: usize,
-    families: &[(Range<usize>, gpui::SharedString)],
-) -> Vec<TextRun> {
-    let mut split = Vec::with_capacity(runs.len());
-    let mut offset = start;
-    for run in runs {
-        let end = offset + run.len;
-        let mut at = offset;
-        let crossing = families
-            .iter()
-            .filter(|(range, _)| range.start < end && range.end > offset);
-        for (range, family) in crossing {
-            let from = range.start.max(at);
-            let to = range.end.min(end);
+    let styles = compose_decoration_collections(Vec::new(), layers, 0..len).unwrap_or_default();
+    let mut faces: Vec<(Range<usize>, gpui::Font)> = Vec::new();
+    for (range, style) in styles {
+        let styled = gpui::Font {
+            weight: style.font_weight.unwrap_or(base.weight),
+            style: style.font_style.unwrap_or(base.style),
+            ..base.clone()
+        };
+        let mut pieces = Vec::new();
+        let mut at = range.start;
+        let crossing = (families.iter()).filter(|(family_range, _)| {
+            (family_range.start < range.end) & (family_range.end > range.start)
+        });
+        for (family_range, family) in crossing {
+            let from = family_range.start.max(at);
+            let to = family_range.end.min(range.end);
             if from > at {
-                split.push(TextRun {
-                    len: from - at,
-                    ..run.clone()
-                });
+                pieces.push((at..from, styled.clone()));
             }
             if to > from {
-                let mut piece = run.clone();
-                piece.len = to - from;
-                piece.font.family = family.clone();
-                split.push(piece);
+                let faced = gpui::Font {
+                    family: family.clone(),
+                    ..styled.clone()
+                };
+                pieces.push((from..to, faced));
             }
             at = at.max(to);
         }
-        if end > at {
-            split.push(TextRun {
-                len: end - at,
-                ..run
+        if range.end > at {
+            pieces.push((at..range.end, styled));
+        }
+        for (piece, face) in pieces {
+            if face == *base {
+                continue;
+            }
+            let continued = match faces.last_mut() {
+                Some((last, last_face)) if (last.end == piece.start) & (*last_face == face) => {
+                    last.end = piece.end;
+                    true
+                }
+                _ => false,
+            };
+            if !continued {
+                faces.push((piece, face));
+            }
+        }
+    }
+    faces
+}
+
+fn apply_faces(runs: Vec<TextRun>, start: usize, display_map: &super::DisplayMap) -> Vec<TextRun> {
+    let mut faced = Vec::with_capacity(runs.len());
+    let mut offset = start;
+    for run in runs {
+        let end = offset + run.len;
+        for (len, font) in display_map.font_runs(offset..end) {
+            faced.push(TextRun {
+                len,
+                font,
+                ..run.clone()
             });
         }
         offset = end;
     }
-    split
+    faced
+}
+
+#[cfg(test)]
+mod face_tests {
+    use super::*;
+
+    #[test]
+    fn decorations_give_faces_where_they_change_the_font() {
+        let base = gpui::font("Base");
+        let strong = HighlightStyle {
+            font_weight: Some(gpui::FontWeight::BOLD),
+            ..Default::default()
+        };
+        let tinted = HighlightStyle {
+            color: Some(gpui::black()),
+            ..Default::default()
+        };
+        let decorations = [
+            TextDecoration::new(2..6, strong),
+            TextDecoration::new(8..10, HighlightStyle::default()).with_font_family("Mono"),
+            TextDecoration::new(10..12, tinted),
+        ];
+        let faces = decoration_faces(&base, vec![&decorations[..]], 14);
+        let bold = gpui::Font {
+            weight: gpui::FontWeight::BOLD,
+            ..base.clone()
+        };
+        let mono = gpui::Font {
+            family: "Mono".into(),
+            ..base.clone()
+        };
+        assert_eq!(faces, vec![(2..6, bold), (8..10, mono)]);
+    }
 }
 
 fn diagnostic_highlight_style(
@@ -196,6 +255,7 @@ pub(super) struct LongestLineKey {
     text_size: Pixels,
     wrap_width: Option<Pixels>,
     tab_size: usize,
+    faces: Rc<[(Range<usize>, gpui::Font)]>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1939,7 +1999,9 @@ impl<M: InputModeKind> TextElement<M> {
                                     .shape_line(
                                         part.to_owned().into(),
                                         style.font_size.to_pixels(window.rem_size()),
-                                        &[style.to_run(part.len())],
+                                        &state
+                                            .display_map
+                                            .text_runs(start + offset..start + local.start),
                                         None,
                                     )
                                     .width;
@@ -1954,7 +2016,9 @@ impl<M: InputModeKind> TextElement<M> {
                                     .shape_line(
                                         part.to_owned().into(),
                                         style.font_size.to_pixels(window.rem_size()),
-                                        &[style.to_run(part.len())],
+                                        &state
+                                            .display_map
+                                            .text_runs(start + offset..start + text.len()),
                                         None,
                                     )
                                     .width
@@ -1964,32 +2028,34 @@ impl<M: InputModeKind> TextElement<M> {
                 }
             }
             let font_size = style.font_size.to_pixels(window.rem_size());
-            let mut metrics = cache.metrics.to_vec();
+            let mut metrics: Vec<InlineMetric> = (cache.metrics.iter())
+                .map(|(range, width)| InlineMetric::Replaced {
+                    range: range.clone(),
+                    width: *width,
+                })
+                .collect();
             metrics.extend(state.hidden_runs().into_iter().map(|(range, shown)| {
                 let width = match shown.is_empty() {
                     true => px(0.),
                     false => {
-                        let run = style.to_run(shown.len());
+                        let faces = state.display_map.font_runs(range.start..range.start + 1);
+                        let font = (faces.into_iter().next())
+                            .map_or_else(|| style.font(), |(_, font)| font);
+                        let run = TextRun {
+                            font,
+                            ..style.to_run(shown.len())
+                        };
                         window.text_system().shape_line(shown, font_size, &[run], None).width
                     }
                 };
-                (range, width)
+                InlineMetric::Replaced { range, width }
             }));
-            for gap in state.fill_gaps() {
-                match (metrics.iter()).position(|(range, _)| *range == gap.borders) {
-                    Some(bordered) => metrics[bordered].1 += gap.width,
-                    None => {
-                        let glyph: String = (state.text.char_at(gap.borders.start))
-                            .map(String::from)
-                            .unwrap_or_default();
-                        let run = style.to_run(glyph.len());
-                        let shaped =
-                            window.text_system().shape_line(glyph.into(), font_size, &[run], None);
-                        metrics.push((gap.borders, shaped.width + gap.width));
-                    }
-                }
-            }
-            metrics.sort_by_key(|(range, _)| range.start);
+            metrics.extend(state.fill_gaps().into_iter().map(|gap| InlineMetric::Room {
+                at: gap.at,
+                width: gap.width,
+                opens: gap.opens,
+            }));
+            metrics.sort_by_key(InlineMetric::start);
             state.token_layout_cache = Some(cache);
             state.display_map.set_inline_metrics(metrics.into(), cx);
             if state.mode.is_auto_grow() {
@@ -2836,21 +2902,19 @@ impl<M: InputModeKind> Element for TextElement<M> {
                 let tab_size = state.mode.tab_size().tab_size;
                 let tab_stop = tab_stop_width(window.text_system(), &font, font_size, tab_size);
                 let text = state.text.to_string();
+                let mut line_start = 0;
                 let widest = text
                     .split('\n')
                     .map(|line| {
+                        let start = line_start;
+                        line_start += line.len() + 1;
                         widest_unbreakable(line, state.wrapping_indent, |run| {
-                            let runs = [TextRun {
-                                len: run.len(),
-                                font: font.clone(),
-                                color: gpui::black(),
-                                background_color: None,
-                                underline: None,
-                                strikethrough: None,
-                            }];
+                            let piece = &line[run.clone()];
+                            let runs = (state.display_map)
+                                .text_runs(start + run.start..start + run.end);
                             let layout =
-                                window.text_system().layout_line(run, font_size, &runs, None);
-                            expanded_width(&layout, run, tab_stop)
+                                window.text_system().layout_line(piece, font_size, &runs, None);
+                            expanded_width(&layout, piece, tab_stop)
                         })
                     })
                     .fold(px(0.), Pixels::max);
@@ -2884,10 +2948,12 @@ impl<M: InputModeKind> Element for TextElement<M> {
         // to, inside the frame that clips it, and springs back over the next
         // frames. Scrolling and everything measured from it stay exact.
         let mut stretch = self.state.update(cx, |state, cx| {
+            let faces = state.faces(&font);
             state.display_map.set_font(font, text_size, cx);
             let tab_size = state.mode.tab_size().tab_size;
             state.display_map.set_tab_size(tab_size, cx);
             state.display_map.ensure_text_prepared(&state.text, cx);
+            state.display_map.set_faces(faces.into(), cx);
             if cx.reduce_motion() {
                 state.overscroll.reset();
             } else if state.overscroll.step(cx.background_executor().now()) {
@@ -3083,8 +3149,7 @@ impl<M: InputModeKind> Element for TextElement<M> {
         };
 
         if let Some(start) = runs_start {
-            let families = decoration_families(state.extras.decoration_layers());
-            runs = apply_decoration_families(runs, start, &families);
+            runs = apply_faces(runs, start, &state.display_map);
         }
 
         let document_colors = state
@@ -3136,6 +3201,7 @@ impl<M: InputModeKind> Element for TextElement<M> {
                 text_size,
                 wrap_width,
                 tab_size: state.mode.tab_size().tab_size,
+                faces: state.display_map.faces(),
             };
             let cached = state
                 .longest_line_width
@@ -3147,17 +3213,13 @@ impl<M: InputModeKind> Element for TextElement<M> {
                     let longest_line: SharedString = longest_line.to_string().into();
                     let tab_stop =
                         tab_stop_width(window.text_system(), &key.font, text_size, key.tab_size);
+                    let line_start = state.text.line_start_offset(longest_row);
                     let shaped = window.text_system().shape_line(
                         longest_line.clone(),
                         text_size,
-                        &[TextRun {
-                            len: longest_line.len(),
-                            font: key.font.clone(),
-                            color: gpui::black(),
-                            background_color: None,
-                            underline: None,
-                            strikethrough: None,
-                        }],
+                        &state
+                            .display_map
+                            .text_runs(line_start..line_start + longest_line.len()),
                         wrap_width,
                     );
                     expanded_width(&shaped, &longest_line, tab_stop).max(widest_laid_out_line)

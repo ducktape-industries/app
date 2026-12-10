@@ -5,7 +5,7 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
-    App, Font, LineFragment, Pixels, Point, ShapedLine, Size, TextAlign, Window, point, px, size,
+    App, Font, Pixels, Point, ShapedLine, Size, TextAlign, Window, point, px, size,
 };
 use ropey::Rope;
 use smallvec::SmallVec;
@@ -39,10 +39,13 @@ fn continuation_indent(text: &str, wrapping_indent: WrappingIndent) -> usize {
     }
 }
 
-fn break_points(text: &str) -> (Vec<usize>, Vec<usize>) {
+fn break_points(text: &str, atoms: &[Range<usize>]) -> (Vec<usize>, Vec<usize>) {
+    let inside_an_atom =
+        |ix: usize| (atoms.iter()).any(|atom| (atom.start < ix) & (ix < atom.end));
     let ends: Vec<usize> = text
         .grapheme_indices(true)
         .map(|(ix, grapheme)| ix + grapheme.len())
+        .filter(|&ix| !inside_an_atom(ix))
         .collect();
     let opportunities: Vec<usize> = unicode_linebreak::linebreaks(text)
         .map(|(ix, _)| ix)
@@ -54,11 +57,11 @@ fn break_points(text: &str) -> (Vec<usize>, Vec<usize>) {
 pub(crate) fn widest_unbreakable(
     text: &str,
     wrapping_indent: WrappingIndent,
-    mut measure: impl FnMut(&str) -> Pixels,
+    mut measure: impl FnMut(Range<usize>) -> Pixels,
 ) -> Pixels {
     let indent = continuation_indent(text, wrapping_indent);
-    let indent_width = measure(&text[..indent]);
-    let (_, opportunities) = break_points(text);
+    let indent_width = measure(0..indent);
+    let (_, opportunities) = break_points(text, &[]);
     let mut start = 0;
     let mut widest = px(0.);
     for end in opportunities {
@@ -68,11 +71,208 @@ pub(crate) fn widest_unbreakable(
             _ => indent_width,
         };
         if !run.is_empty() {
-            widest = widest.max(lead + measure(run));
+            widest = widest.max(lead + measure(start..start + run.len()));
         }
         start = end;
     }
     widest
+}
+
+/// A width an inline piece takes in a row beside the row's own text.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum InlineMetric {
+    /// A range drawn as a piece of this width in place of its text.
+    Replaced { range: Range<usize>, width: Pixels },
+    /// Room at an offset, on the row of the glyph after it when it opens, before it otherwise.
+    Room { at: usize, width: Pixels, opens: bool },
+}
+
+impl InlineMetric {
+    pub(crate) fn start(&self) -> usize {
+        match self {
+            InlineMetric::Replaced { range, .. } => range.start,
+            InlineMetric::Room { at, .. } => *at,
+        }
+    }
+
+    fn span(&self) -> Range<usize> {
+        match self {
+            InlineMetric::Replaced { range, .. } => range.clone(),
+            InlineMetric::Room { at, .. } => *at..*at,
+        }
+    }
+
+    fn replaced(&self) -> Option<Range<usize>> {
+        match self {
+            InlineMetric::Replaced { range, .. } => Some(range.clone()),
+            InlineMetric::Room { .. } => None,
+        }
+    }
+
+    fn moved_to(&self, span: Range<usize>) -> InlineMetric {
+        match self {
+            InlineMetric::Replaced { width, .. } => InlineMetric::Replaced {
+                range: span,
+                width: *width,
+            },
+            InlineMetric::Room { width, opens, .. } => InlineMetric::Room {
+                at: span.start,
+                width: *width,
+                opens: *opens,
+            },
+        }
+    }
+
+    fn within(&self, line: &Range<usize>, text: &str) -> Option<InlineMetric> {
+        let span = self.span();
+        let in_line = (span.start >= line.start) & (span.end <= line.end);
+        if !in_line {
+            return None;
+        }
+        let local = span.start - line.start..span.end - line.start;
+        let on_char_boundaries =
+            text.is_char_boundary(local.start) & text.is_char_boundary(local.end);
+        on_char_boundaries.then(|| self.moved_to(local))
+    }
+
+    fn after_edit(&self, edited: &Range<usize>, new_len: usize) -> Option<InlineMetric> {
+        Some(self.moved_to(after_edit(&self.span(), edited, new_len)?))
+    }
+}
+
+fn after_edit(piece: &Range<usize>, edited: &Range<usize>, new_len: usize) -> Option<Range<usize>> {
+    let overlaps = (piece.start < edited.end) & (edited.start < piece.end);
+    if overlaps {
+        return None;
+    }
+    if piece.start < edited.end {
+        return Some(piece.clone());
+    }
+    let shift = new_len as isize - edited.len() as isize;
+    Some(piece.start.checked_add_signed(shift)?..piece.end.checked_add_signed(shift)?)
+}
+
+pub(crate) fn font_runs(
+    base: &Font,
+    faces: &[(Range<usize>, Font)],
+    range: Range<usize>,
+) -> Vec<(usize, Font)> {
+    let mut runs = Vec::new();
+    let mut at = range.start;
+    let first = faces.partition_point(|(face, _)| face.end <= range.start);
+    for (face, font) in &faces[first..] {
+        if face.start >= range.end {
+            break;
+        }
+        let start = face.start.max(at);
+        let end = face.end.min(range.end);
+        if start > at {
+            runs.push((start - at, base.clone()));
+        }
+        if end > start {
+            runs.push((end - start, font.clone()));
+        }
+        at = at.max(end);
+    }
+    if range.end > at {
+        runs.push((range.end - at, base.clone()));
+    }
+    if runs.is_empty() {
+        runs.push((0, base.clone()));
+    }
+    runs
+}
+
+pub(crate) fn text_runs(
+    base: &Font,
+    faces: &[(Range<usize>, Font)],
+    range: Range<usize>,
+) -> Vec<gpui::TextRun> {
+    (font_runs(base, faces, range).into_iter())
+        .map(|(len, font)| gpui::TextRun {
+            len,
+            font,
+            color: gpui::black(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        })
+        .collect()
+}
+
+fn row_width(
+    row: Range<usize>,
+    metrics: &[InlineMetric],
+    mut shaped: impl FnMut(Range<usize>) -> Pixels,
+) -> Pixels {
+    let mut width = px(0.);
+    let mut at = row.start;
+    for metric in metrics {
+        let (split, room, resume) = match metric {
+            InlineMetric::Replaced { range, width: piece } => {
+                let in_row = (range.start >= row.start) & (range.end <= row.end);
+                if !in_row {
+                    continue;
+                }
+                (range.start, *piece, range.end)
+            }
+            InlineMetric::Room {
+                at: offset,
+                width: piece,
+                opens,
+            } => {
+                let in_row = match opens {
+                    true => (row.start <= *offset) & (*offset < row.end),
+                    false => (row.start < *offset) & (*offset <= row.end),
+                };
+                if !in_row {
+                    continue;
+                }
+                (*offset, *piece, *offset)
+            }
+        };
+        let split = split.max(at);
+        if split > at {
+            width += shaped(at..split);
+        }
+        width += room;
+        at = at.max(resume);
+    }
+    if row.end > at {
+        width += shaped(at..row.end);
+    }
+    width
+}
+
+fn changed_spans<T: PartialEq>(
+    old: &[T],
+    new: &[T],
+    span: impl Fn(&T) -> Range<usize>,
+) -> Vec<Range<usize>> {
+    let mut changed = Vec::new();
+    let (mut old, mut new) = (old.iter().peekable(), new.iter().peekable());
+    loop {
+        match (old.peek(), new.peek()) {
+            (Some(a), Some(b)) if a == b => {
+                old.next();
+                new.next();
+            }
+            (Some(a), Some(b)) if span(a).start <= span(b).start => {
+                changed.push(span(a));
+                old.next();
+            }
+            (Some(_), Some(b)) | (None, Some(b)) => {
+                changed.push(span(b));
+                new.next();
+            }
+            (Some(a), None) => {
+                changed.push(span(a));
+                old.next();
+            }
+            (None, None) => break,
+        }
+    }
+    changed
 }
 
 /// Choose Unicode line-break opportunities using the same shaped widths as
@@ -81,11 +281,12 @@ fn measured_wrap_boundaries(
     text: &str,
     width: Pixels,
     wrapping_indent: WrappingIndent,
-    mut measure: impl FnMut(&str) -> Pixels,
+    atoms: &[Range<usize>],
+    mut measure: impl FnMut(Range<usize>) -> Pixels,
 ) -> Vec<gpui::Boundary> {
     let indent = continuation_indent(text, wrapping_indent);
-    let indent_width = measure(&text[..indent]);
-    let (ends, opportunities) = break_points(text);
+    let indent_width = measure(0..indent);
+    let (ends, opportunities) = break_points(text, atoms);
     let mut result = Vec::new();
     let mut first = 0;
     let mut start = 0;
@@ -100,7 +301,7 @@ fn measured_wrap_boundaries(
         let remaining = ends.len() - first;
         let mut low = 0;
         let mut high = 1;
-        while measure(&text[start..ends[first + high - 1]]) <= available {
+        while measure(start..ends[first + high - 1]) <= available {
             low = high;
             if high == remaining {
                 break;
@@ -109,7 +310,7 @@ fn measured_wrap_boundaries(
         }
         while low + 1 < high {
             let mid = (low + high) / 2;
-            if measure(&text[start..ends[first + mid - 1]]) <= available {
+            if measure(start..ends[first + mid - 1]) <= available {
                 low = mid;
             } else {
                 high = mid;
@@ -263,7 +464,8 @@ pub(crate) struct TextWrapper {
     /// The lines by split \n
     pub(crate) lines: SumTree<LineItem>,
 
-    inline_metrics: Rc<[(Range<usize>, Pixels)]>,
+    inline_metrics: Rc<[InlineMetric]>,
+    faces: Rc<[(Range<usize>, Font)]>,
     _initialized: bool,
 }
 
@@ -279,6 +481,7 @@ impl TextWrapper {
             tab_size: TabSize::default().tab_size,
             lines: SumTree::new(&()),
             inline_metrics: Rc::from([]),
+            faces: Rc::from([]),
             _initialized: false,
         }
     }
@@ -392,6 +595,27 @@ impl TextWrapper {
         self.update_all(&self.text.clone(), cx);
     }
 
+    pub(crate) fn set_faces(&mut self, faces: Rc<[(Range<usize>, Font)]>, cx: &mut App) {
+        if self.faces == faces {
+            return;
+        }
+        let previous = std::mem::replace(&mut self.faces, faces.clone());
+        let changed = changed_spans(&previous, &faces, |(face, _)| face.clone());
+        self.rewrap_spans(changed, cx);
+    }
+
+    pub(crate) fn faces(&self) -> Rc<[(Range<usize>, Font)]> {
+        self.faces.clone()
+    }
+
+    pub(crate) fn font_runs(&self, range: Range<usize>) -> Vec<(usize, Font)> {
+        font_runs(&self.font, &self.faces, range)
+    }
+
+    pub(crate) fn text_runs(&self, range: Range<usize>) -> Vec<gpui::TextRun> {
+        text_runs(&self.font, &self.faces, range)
+    }
+
     pub(crate) fn prepare_if_need(&mut self, text: &Rope, cx: &mut App) -> bool {
         if self._initialized {
             return false;
@@ -417,137 +641,79 @@ impl TextWrapper {
         new_text: &Rope,
         cx: &mut App,
     ) {
-        let mut line_wrapper = cx
-            .text_system()
-            .line_wrapper(self.font.clone(), self.font_size);
-        let metrics = self.inline_metrics.clone();
         let text_system = gpui::WindowTextSystem::new(cx.text_system().clone());
-        let font = self.font.clone();
         let font_size = self.font_size;
+        let tab_stop = tab_stop_width(&text_system, &self.font, font_size, self.tab_size);
+        self.update_with(changed_text, range, new_text, &mut |text, runs| {
+            let layout = text_system.layout_line(text, font_size, runs, None);
+            expanded_width(&layout, text, tab_stop)
+        });
+    }
+
+    fn update_with(
+        &mut self,
+        changed_text: &Rope,
+        range: &Range<usize>,
+        new_text: &Rope,
+        shape: &mut impl FnMut(&str, &[gpui::TextRun]) -> Pixels,
+    ) {
+        let metrics = self.inline_metrics.clone();
+        let faces = self.faces.clone();
+        let font = self.font.clone();
         let wrapping_indent = self.wrapping_indent;
-        let tab_stop = tab_stop_width(&text_system, &font, font_size, self.tab_size);
         self._update(
             changed_text,
             range,
             new_text,
             &mut |line_str, wrap_width, line_start| {
-                let mut fragments = Vec::new();
-                let mut offset = 0;
-                let first = metrics.partition_point(|(r, _)| r.end <= line_start);
-                for (range, width) in &metrics[first..] {
-                    if range.start >= line_start + line_str.len() {
-                        break;
-                    }
-                    if range.start < line_start || range.end > line_start + line_str.len() {
-                        continue;
-                    }
-                    let range = range.start - line_start..range.end - line_start;
-                    if !line_str.is_char_boundary(range.start)
-                        || !line_str.is_char_boundary(range.end)
-                    {
-                        continue;
-                    }
-                    if offset < range.start {
-                        fragments.push(LineFragment::text(&line_str[offset..range.start]));
-                    }
-                    fragments.push(LineFragment::element(*width, range.len()));
-                    offset = range.end;
-                }
-                if fragments.is_empty() {
-                    return measured_wrap_boundaries(
-                        line_str,
-                        wrap_width,
-                        wrapping_indent,
-                        |text| {
-                            let layout = text_system.layout_line(
-                                text,
-                                font_size,
-                                &[gpui::TextRun {
-                                    len: text.len(),
-                                    font: font.clone(),
-                                    color: gpui::black(),
-                                    background_color: None,
-                                    underline: None,
-                                    strikethrough: None,
-                                }],
-                                None,
-                            );
-                            expanded_width(&layout, text, tab_stop)
-                        },
-                    );
-                }
-                if offset < line_str.len() {
-                    fragments.push(LineFragment::text(&line_str[offset..]));
-                }
-                line_wrapper
-                    .wrap_line(&fragments, wrap_width, gpui::IndentAdjustment::SameIndent)
-                    .collect()
+                let line = line_start..line_start + line_str.len();
+                let first = metrics.partition_point(|metric| metric.start() < line.start);
+                let local: Vec<InlineMetric> = (metrics[first..].iter())
+                    .take_while(|metric| metric.start() <= line.end)
+                    .filter_map(|metric| metric.within(&line, line_str))
+                    .collect();
+                let atoms: Vec<Range<usize>> =
+                    local.iter().filter_map(InlineMetric::replaced).collect();
+                measured_wrap_boundaries(line_str, wrap_width, wrapping_indent, &atoms, |row| {
+                    row_width(row, &local, |part| {
+                        let runs = text_runs(
+                            &font,
+                            &faces,
+                            line.start + part.start..line.start + part.end,
+                        );
+                        shape(&line_str[part], &runs)
+                    })
+                })
             },
         );
     }
 
-    pub(crate) fn adjust_inline_metrics(&mut self, range: &Range<usize>, new_len: usize) {
-        if self.inline_metrics.is_empty() {
-            return;
-        }
-        let shift = new_len as isize - range.len() as isize;
-        self.inline_metrics = self
-            .inline_metrics
-            .iter()
-            .filter_map(|(token, width)| {
-                if token.start < range.end && range.start < token.end {
-                    return None;
-                }
-                let token = if token.start >= range.end {
-                    token.start.checked_add_signed(shift)?..token.end.checked_add_signed(shift)?
-                } else {
-                    token.clone()
-                };
-                Some((token, *width))
-            })
+    pub(crate) fn adjust_to_edit(&mut self, range: &Range<usize>, new_len: usize) {
+        self.inline_metrics = (self.inline_metrics.iter())
+            .filter_map(|metric| metric.after_edit(range, new_len))
+            .collect();
+        self.faces = (self.faces.iter())
+            .filter_map(|(face, font)| Some((after_edit(face, range, new_len)?, font.clone())))
             .collect();
     }
 
-    pub(crate) fn set_inline_metrics(
-        &mut self,
-        metrics: Rc<[(Range<usize>, Pixels)]>,
-        cx: &mut App,
-    ) {
+    pub(crate) fn set_inline_metrics(&mut self, metrics: Rc<[InlineMetric]>, cx: &mut App) {
         if self.inline_metrics == metrics {
             return;
         }
-        // Only rows whose element geometry changed need another wrap pass.
-        let mut affected = Vec::new();
-        let (mut old, mut new) = (
-            self.inline_metrics.iter().peekable(),
-            metrics.iter().peekable(),
-        );
-        while old.peek().is_some() || new.peek().is_some() {
-            match (old.peek(), new.peek()) {
-                (Some(a), Some(b)) if a == b => {
-                    old.next();
-                    new.next();
-                }
-                (Some(a), Some(b)) if a.0.start <= b.0.start => {
-                    affected.push(a.0.clone());
-                    old.next();
-                }
-                (Some(_), Some(b)) | (None, Some(b)) => {
-                    affected.push(b.0.clone());
-                    new.next();
-                }
-                (Some(a), None) => {
-                    affected.push(a.0.clone());
-                    old.next();
-                }
-                (None, None) => break,
-            }
+        let previous = std::mem::replace(&mut self.inline_metrics, metrics.clone());
+        let changed = changed_spans(&previous, &metrics, InlineMetric::span);
+        self.rewrap_spans(changed, cx);
+    }
+
+    fn rewrap_spans(&mut self, spans: Vec<Range<usize>>, cx: &mut App) {
+        if !self._initialized {
+            return;
         }
-        self.inline_metrics = metrics;
         let text = self.text.clone();
-        let mut rows: Vec<usize> = affected
-            .iter()
-            .map(|r| text.offset_to_point(r.start.min(text.len())).row)
+        let row_of = |offset: usize| text.offset_to_point(offset.min(text.len())).row;
+        let mut rows: Vec<usize> = (spans.into_iter())
+            .flat_map(|span| row_of(span.start)..=row_of(span.end))
             .collect();
         rows.sort_unstable();
         rows.dedup();
@@ -1262,7 +1428,9 @@ mod tests {
                 &(start..previous.len()),
                 &inserted,
                 &mut |line, width, _| {
-                    measured_wrap_boundaries(line, width, WrappingIndent::None, measure)
+                    measured_wrap_boundaries(line, width, WrappingIndent::None, &[], |range| {
+                        measure(&line[range])
+                    })
                 },
             );
             let expected = if value.ends_with('s') {
@@ -1280,8 +1448,8 @@ mod tests {
     #[test]
     fn measured_wrap_preserves_words_graphemes_and_indentation() {
         let wrap = |text: &str, width, indent| {
-            measured_wrap_boundaries(text, px(width), indent, |s| {
-                px(s.graphemes(true).count() as f32)
+            measured_wrap_boundaries(text, px(width), indent, &[], |range| {
+                px(text[range].graphemes(true).count() as f32)
             })
             .into_iter()
             .map(|b| b.ix)
@@ -1295,6 +1463,96 @@ mod tests {
         assert_eq!(wrap("abc", 0., WrappingIndent::None), vec![1, 2]);
         // Closing punctuation stays with the preceding Chinese character.
         assert_eq!(wrap("你好，世界", 2., WrappingIndent::None), vec![3, 9]);
+    }
+
+    #[test]
+    fn measured_wrap_never_ends_a_row_inside_an_atom() {
+        let text = "abcdef";
+        let boundaries: Vec<usize> =
+            measured_wrap_boundaries(text, px(3.), WrappingIndent::None, &[2..5], |range| {
+                px(text[range].graphemes(true).count() as f32)
+            })
+            .into_iter()
+            .map(|boundary| boundary.ix)
+            .collect();
+        assert_eq!(boundaries, vec![2, 5]);
+    }
+
+    #[test]
+    fn a_row_holds_its_pieces_as_painting_lays_them_out() {
+        let metrics = [
+            InlineMetric::Room {
+                at: 0,
+                width: px(1.),
+                opens: false,
+            },
+            InlineMetric::Replaced {
+                range: 2..4,
+                width: px(5.),
+            },
+            InlineMetric::Room {
+                at: 6,
+                width: px(1.),
+                opens: true,
+            },
+            InlineMetric::Room {
+                at: 10,
+                width: px(1.),
+                opens: true,
+            },
+        ];
+        let width = row_width(0..10, &metrics, |part| px(part.len() as f32));
+        assert_eq!(width, px(2. + 5. + 2. + 1. + 4.));
+    }
+
+    #[test]
+    fn font_runs_give_each_byte_its_face_or_the_base() {
+        let base = gpui::font("Base");
+        let wide = Font {
+            weight: FontWeight::BOLD,
+            ..base.clone()
+        };
+        let faces = [(2..4, wide.clone()), (6..8, wide.clone())];
+        assert_eq!(
+            font_runs(&base, &faces, 3..7),
+            vec![(1, wide.clone()), (2, base.clone()), (1, wide.clone())]
+        );
+        assert_eq!(font_runs(&base, &faces, 4..4), vec![(0, base.clone())]);
+    }
+
+    #[test]
+    fn rows_are_measured_in_the_faces_they_are_drawn_in() {
+        let base = gpui::font("Base");
+        let wide = Font {
+            weight: FontWeight::BOLD,
+            ..base.clone()
+        };
+        let faces: Rc<[(Range<usize>, Font)]> = Rc::from([(5..9, wide.clone())]);
+        let mut shape = |text: &str, runs: &[gpui::TextRun]| {
+            let mut at = 0;
+            let mut width = 0.;
+            for run in runs {
+                let per_char = match run.font == wide {
+                    true => 2.,
+                    false => 1.,
+                };
+                width += text[at..at + run.len].chars().count() as f32 * per_char;
+                at += run.len;
+            }
+            px(width)
+        };
+        let value = "aaaa bbbb cccc";
+        let text = Rope::from(value);
+        let wrap_width = px(10.);
+        let mut wrapper = TextWrapper::new(base.clone(), px(14.), Some(wrap_width));
+        wrapper.faces = faces.clone();
+        wrapper.update_with(&text, &(0..0), &text, &mut shape);
+        let rows = wrapper.line(0).unwrap().wrapped_lines.to_vec();
+        assert_eq!(rows, vec![0..5, 5..10, 10..14]);
+        for row in rows {
+            let runs = text_runs(&base, &faces, row.clone());
+            assert!(shape(&value[row], &runs) <= wrap_width);
+        }
     }
 
     #[test]

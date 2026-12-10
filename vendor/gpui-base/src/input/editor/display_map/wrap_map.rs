@@ -10,7 +10,7 @@ use gpui::{App, Font, Pixels};
 use ropey::Rope;
 
 use super::fold_map::FoldMap;
-use super::text_wrapper::{LineItem, TextWrapper, WrapDisplayPoint, WrappingIndent};
+use super::text_wrapper::{InlineMetric, LineItem, TextWrapper, WrapDisplayPoint, WrappingIndent};
 use super::{BufferPoint, WrapPoint};
 use crate::input::RopeExt;
 
@@ -107,14 +107,14 @@ impl WrapMap {
         new_text: &Rope,
         cx: &mut App,
     ) {
-        self.wrapper.adjust_inline_metrics(range, new_text.len());
+        self.wrapper.adjust_to_edit(range, new_text.len());
         self.wrapper.update(changed_text, range, new_text, cx);
     }
 
     /// Update layout parameters (wrap width or font)
     pub(super) fn set_inline_metrics(
         &mut self,
-        metrics: std::rc::Rc<[(std::ops::Range<usize>, Pixels)]>,
+        metrics: std::rc::Rc<[InlineMetric]>,
         cx: &mut App,
     ) {
         self.wrapper.set_inline_metrics(metrics, cx);
@@ -137,6 +137,10 @@ impl WrapMap {
     /// Set font parameters
     pub(super) fn set_font(&mut self, font: Font, font_size: Pixels, cx: &mut App) {
         self.wrapper.set_font(font, font_size, cx);
+    }
+
+    pub(super) fn set_faces(&mut self, faces: std::rc::Rc<[(Range<usize>, Font)]>, cx: &mut App) {
+        self.wrapper.set_faces(faces, cx);
     }
 
     /// Ensure text is prepared (initializes wrapper if needed)

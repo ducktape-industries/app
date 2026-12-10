@@ -228,7 +228,7 @@ impl DisplayMap {
     /// Update layout parameters (wrap width or font)
     pub(crate) fn set_inline_metrics(
         &mut self,
-        metrics: std::rc::Rc<[(std::ops::Range<usize>, Pixels)]>,
+        metrics: std::rc::Rc<[super::text_wrapper::InlineMetric]>,
         cx: &mut App,
     ) {
         self.wrap_map.set_inline_metrics(metrics, cx);
@@ -257,6 +257,23 @@ impl DisplayMap {
     pub fn set_font(&mut self, font: Font, font_size: Pixels, cx: &mut App) {
         self.wrap_map.set_font(font, font_size, cx);
         self.rebuild_fold_projection();
+    }
+
+    pub(crate) fn set_faces(&mut self, faces: std::rc::Rc<[(Range<usize>, Font)]>, cx: &mut App) {
+        self.wrap_map.set_faces(faces, cx);
+        self.rebuild_fold_projection();
+    }
+
+    pub(crate) fn faces(&self) -> std::rc::Rc<[(Range<usize>, Font)]> {
+        self.wrap_map.wrapper().faces()
+    }
+
+    pub(crate) fn font_runs(&self, range: Range<usize>) -> Vec<(usize, Font)> {
+        self.wrap_map.wrapper().font_runs(range)
+    }
+
+    pub(crate) fn text_runs(&self, range: Range<usize>) -> Vec<gpui::TextRun> {
+        self.wrap_map.wrapper().text_runs(range)
     }
 
     /// Ensure text is prepared (initializes wrapper if needed)

@@ -793,6 +793,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             return;
         }
         let wrap_width = (width - RIGHT_MARGIN).max(px(1.));
+        let faces = self.faces(&font);
         self.display_map.set_font(font, font_size, cx);
         self.display_map
             .set_tab_size(self.mode.tab_size().tab_size, cx);
@@ -801,6 +802,7 @@ impl<M: InputModeKind> InputBaseState<M> {
         self.display_map
             .set_wrapping_indent(self.wrapping_indent, cx);
         self.display_map.ensure_text_prepared(&self.text, cx);
+        self.display_map.set_faces(faces.into(), cx);
     }
 
     pub fn diagnostic_popover(&self) -> Option<Rc<crate::input::DiagnosticEntry>> {

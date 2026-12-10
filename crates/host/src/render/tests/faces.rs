@@ -146,3 +146,88 @@ fn a_views_letter_spacing_is_drawn_as_none() {
     })
     .unwrap();
 }
+
+#[test]
+fn a_field_wraps_a_row_at_the_width_its_marks_draw_it_at() {
+    let mut cx = HeadlessAppContext::new(Arc::new(crate::fonts::font_fallback::text_system()));
+    cx.update(gpui_kit::init);
+    let value = "see ducktape-industries/profile now";
+    let code = value.find("ducktape").unwrap()..value.find(" now").unwrap();
+    let measuring = cx
+        .open_window(size(px(400.), px(100.)), |_, cx| {
+            cx.new(|_| ViewTree::new(container("empty", Vec::new())))
+        })
+        .unwrap();
+    let drawn = cx
+        .update_window(measuring.into(), |_, window, _| {
+            let sans = gpui_kit::font(crate::fonts::FAMILY_UI);
+            let mono = gpui_kit::Font {
+                family: crate::fonts::FAMILY_MONO.into(),
+                ..sans.clone()
+            };
+            let run = |len: usize, font: gpui_kit::Font| gpui_kit::TextRun {
+                len,
+                font,
+                color: gpui_kit::black(),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            let runs = [
+                run(code.start, sans.clone()),
+                run(code.len(), mono),
+                run(value.len() - code.end, sans),
+            ];
+            let pads = px(2. * design::spacing::XS as f32);
+            let line = window
+                .text_system()
+                .shape_line(value.into(), px(16.), &runs, None);
+            line.width + pads
+        })
+        .unwrap();
+    let rows_at = |cx: &mut HeadlessAppContext, width: gpui_kit::Pixels| {
+        let mut style = div()
+            .w(width)
+            .font_family(crate::fonts::FAMILY_UI)
+            .text_size(px(16.))
+            .line_height(px(24.));
+        let mut field = area("note", None, value, style.style().clone());
+        if let wire::Node::Field { marks, .. } = &mut field {
+            *marks = vec![wire::TextMark {
+                range: wire::TextRange {
+                    start: code.start as u32,
+                    end: code.end as u32,
+                },
+                mark: wire::Mark::Code,
+            }]
+            .into();
+        }
+        let window = cx
+            .open_window(size(width * 3., px(400.)), |_, cx| {
+                cx.new(|_| ViewTree::new(container("page", [field])))
+            })
+            .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            crate::render::draw_frame(window, cx)
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            crate::render::draw_frame(window, cx);
+            let height = window
+                .find(crate::render::host_id("words"))
+                .bounds()
+                .size
+                .height;
+            (height / px(24.)).round()
+        })
+        .unwrap()
+    };
+    assert_eq!(rows_at(&mut cx, drawn * 2.), 1., "room for the whole line");
+    assert_eq!(
+        rows_at(&mut cx, drawn),
+        2.,
+        "the line as its marks draw it does not fit"
+    );
+}

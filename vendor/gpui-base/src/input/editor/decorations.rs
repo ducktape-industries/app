@@ -99,9 +99,6 @@ pub(crate) struct FillGap {
     pub(crate) width: Pixels,
     /// Whether `at` is the range's start, which lies before the room.
     pub(crate) opens: bool,
-    /// What the room travels with: the glyph beside it inside the range, or the token or
-    /// concealed piece that end of the range lies on.
-    pub(crate) borders: Range<usize>,
 }
 
 impl TextDecoration {
@@ -677,33 +674,22 @@ impl<M: InputModeKind> InputBaseState<M> {
                 if inside_a_piece {
                     return None;
                 }
-                let piece = (pieces.iter()).find(|piece| match opens {
-                    true => piece.start == at,
-                    false => piece.end == at,
-                });
-                let borders = match piece {
-                    Some(piece) => piece.clone(),
-                    None => self.glyph_beside(at, opens)?,
-                };
-                Some(FillGap {
-                    at,
-                    width,
-                    opens,
-                    borders,
-                })
+                Some(FillGap { at, width, opens })
             })
             .collect();
         gaps.sort_by_key(|gap| (gap.at, gap.opens));
         gaps
     }
 
-    fn glyph_beside(&self, at: usize, opens: bool) -> Option<Range<usize>> {
-        let start = match opens {
-            true => at,
-            false => self.text.clip_offset(at.checked_sub(1)?, Bias::Left),
-        };
-        let glyph = self.text.char_at(start)?;
-        Some(start..start + glyph.len_utf8())
+    pub(crate) fn faces(&self, base: &gpui::Font) -> Vec<(Range<usize>, gpui::Font)> {
+        match self.masked {
+            true => Vec::new(),
+            false => crate::input::element::decoration_faces(
+                base,
+                self.extras.decoration_layers(),
+                self.text.len(),
+            ),
+        }
     }
 }
 
