@@ -1,6 +1,7 @@
 //! Two networks at once, each on its own Net: the console switching to B leaves a pop-out on A
 //! with A's network, a notice of A's opens A's own console beside B's, whose window stays on B
-//! (D2), the console seats each network's sidebar on it, and each network keeps its own windows.
+//! (D2), the console seats each network's sidebar on it, and each network keeps its own windows,
+//! kept closed once none of them shows.
 use super::tests::{desk_of, entities, source, status};
 use super::{Entities, Net, Screen, Windows};
 use crate::runtime::{WindowKey, slot};
@@ -47,8 +48,8 @@ fn holder(app: &Entities, instance: u64, cx: &TestAppContext) -> WindowKey {
     })
 }
 
-/// A console on A with `program` popped out of it, then switched to B.
-fn two(program: &'static str, cx: &mut TestAppContext) -> Two {
+/// A console on A's desk with `program` on it.
+fn on_a(program: &'static str, cx: &mut TestAppContext) -> (Entities, WindowKey, Net) {
     cx.executor().allow_parking();
     let app = cx.update(|cx| {
         gpui_kit::init(cx);
@@ -78,6 +79,20 @@ fn two(program: &'static str, cx: &mut TestAppContext) -> Two {
         desk.resize((1280., 764.), cx);
         desk.seed(program, cx);
     });
+    (app, console, a)
+}
+
+fn to_b(app: &Entities, console: WindowKey, cx: &mut TestAppContext) -> Net {
+    let on_b = source(|_| Ok(node("nets-b", 1))).0;
+    app.windows
+        .update(cx, |windows, cx| windows.switch_through(B.into(), on_b, cx));
+    cx.run_until_parked();
+    net_of(app, console, cx)
+}
+
+/// A console on A with `program` popped out of it, then switched to B.
+fn two(program: &'static str, cx: &mut TestAppContext) -> Two {
+    let (app, console, a) = on_a(program, cx);
     let popped = app
         .windows
         .update(cx, |windows, cx| {
@@ -86,11 +101,7 @@ fn two(program: &'static str, cx: &mut TestAppContext) -> Two {
         .expect("popped out");
     cx.run_until_parked();
     let instance = desk_of(&app, popped, cx).read_with(cx, |desk, _| desk.get().panes[0].instance);
-    let on_b = source(|_| Ok(node("nets-b", 1))).0;
-    app.windows
-        .update(cx, |windows, cx| windows.switch_through(B.into(), on_b, cx));
-    cx.run_until_parked();
-    let b = net_of(&app, console, cx);
+    let b = to_b(&app, console, cx);
     Two {
         app,
         console,
@@ -475,5 +486,49 @@ fn connect_from_a_console_bound_to_another_network_opens_the_network_at_that_nod
         chain_of(&reached, cx),
         crate::runtime::chain_of(&node("nets-b", 1)),
         "Connect from a console on A did not open B"
+    );
+}
+
+fn kept_open(app: &Entities, chain: &str, cx: &TestAppContext) -> Option<bool> {
+    app.windows
+        .read_with(cx, |windows, _| windows.kept_open(chain))
+}
+
+#[gpui_kit::test]
+fn a_network_the_console_left_with_no_window_of_its_own_stays_closed(cx: &mut TestAppContext) {
+    let (app, console, a) = on_a("nets-left-view", cx);
+    cx.run_until_parked();
+    let chain_a = chain_of(&a, cx);
+    assert_eq!(
+        kept_open(&app, &chain_a, cx),
+        Some(true),
+        "A's desk was never kept"
+    );
+    let b = to_b(&app, console, cx);
+    assert!(b != a, "the console did not reach B");
+    assert_eq!(
+        kept_open(&app, &chain_a, cx),
+        Some(false),
+        "A opens again with no window of its own"
+    );
+}
+
+#[gpui_kit::test]
+fn a_network_the_console_left_stays_open_while_its_popout_shows(cx: &mut TestAppContext) {
+    let two = two("nets-left-popout", cx);
+    let chain_a = chain_of(&two.a, cx);
+    assert_eq!(
+        kept_open(&two.app, &chain_a, cx),
+        Some(true),
+        "A closed with its pop-out still showing"
+    );
+    let handle = (two.app.windows).read_with(cx, |windows, _| windows.handles()[&two.popped]);
+    cx.update(|cx| handle.update(cx, |_, window, _| window.remove_window()))
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        kept_open(&two.app, &chain_a, cx),
+        Some(false),
+        "A stays open with its last window closed"
     );
 }

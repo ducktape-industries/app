@@ -118,6 +118,12 @@ impl Drop for PromptEndsWhenDropped {
     }
 }
 
+pub(crate) async fn turn() -> futures::lock::MutexGuard<'static, ()> {
+    static TURN: std::sync::LazyLock<futures::lock::Mutex<()>> =
+        std::sync::LazyLock::new(|| futures::lock::Mutex::new(()));
+    TURN.lock().await
+}
+
 fn stores(
     keyring: &str,
     #[cfg_attr(not(target_os = "macos"), allow(unused_variables))] prompt: &Prompt,
@@ -681,6 +687,35 @@ mod tests {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push((keyring.to_owned(), std::thread::current().id()));
+    }
+
+    #[test]
+    fn a_key_opens_only_in_its_turn() {
+        use ducktape_host::contract::OsServices as _;
+        let keyring = "opened-in-its-turn";
+        let read = || {
+            OPENED
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .iter()
+                .any(|(ring, _)| ring == keyring)
+        };
+        let os = crate::os::DesktopOs::new().unwrap();
+        let asked = rt::task::handle().block_on(turn());
+        let mut open = os.device_key(keyring);
+        let waker = futures::task::noop_waker();
+        let polled = open
+            .as_mut()
+            .poll(&mut std::task::Context::from_waker(&waker));
+        assert!(
+            polled.is_pending(),
+            "a key opened while another question was up"
+        );
+        assert!(!read(), "the store was read while another question was up");
+        drop(asked);
+        let opened = rt::task::handle().block_on(open);
+        assert!(matches!(opened, Ok(Some(_))), "no key opened in its turn");
+        assert!(read(), "the store was never read");
     }
 
     #[test]

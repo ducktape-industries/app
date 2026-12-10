@@ -1,6 +1,6 @@
 //! The arrangement kept across launches: the windows an app had as it quit, or restarted to update,
 //! are the ones the next launch on that network opens, each at its bounds with its panes and routes.
-//! A network stays open across a quit and closes with its last window; an old copy keeps its own.
+//! A network stays open across a quit and closes once it is let go; an old copy keeps its own.
 use super::arrangement::{Arrangement, Open, Seen};
 use super::tests::{desk_of, entities};
 use super::{Entities, Screen, SessionEvent, SessionState, Windows};
@@ -408,6 +408,37 @@ fn a_quit_keeps_a_network_open_and_closing_its_last_window_closes_it(
         kept_open(&after, OPEN, cx_b),
         Some(false),
         "its last window closed and it stayed open"
+    );
+}
+
+#[gpui_kit::test]
+fn closing_a_network_whose_console_shows_the_launcher_keeps_it_closed(cx: &mut TestAppContext) {
+    const LAUNCHER: &str = "launcher-closed#1d1d1d1d";
+    let (app, console) = launched(LAUNCHER, cx);
+    seeded(&app, console, cx);
+    app.screen.update(cx, |screen, cx| {
+        screen.set(Screen::Connect, cx);
+    });
+    cx.run_until_parked();
+    close(&app, console, cx);
+    assert_eq!(
+        kept_open(&app, LAUNCHER, cx),
+        Some(false),
+        "a network closed on its launcher opens again"
+    );
+}
+
+#[gpui_kit::test]
+fn a_network_left_by_disconnecting_is_kept_closed(cx: &mut TestAppContext) {
+    const LEFT: &str = "left#1e1e1e1e";
+    let (app, console) = launched(LEFT, cx);
+    seeded(&app, console, cx);
+    app.windows.update(cx, |windows, cx| windows.leave(cx));
+    cx.run_until_parked();
+    assert_eq!(
+        kept_open(&app, LEFT, cx),
+        Some(false),
+        "a network left by disconnecting opens again"
     );
 }
 

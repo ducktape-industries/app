@@ -160,6 +160,7 @@ fn opened(
     let prompt = crate::backend::device_key::Prompt::new();
     let asked = prompt.clone();
     Box::pin(async move {
+        let _one_question_at_a_time = crate::backend::device_key::turn().await;
         let _prompt_ends_with_this_open = prompt.ends_when_dropped();
         let opened = rt::task::blocking(move || {
             let held_only = !make || crate::backend::key_exists(&keyring);

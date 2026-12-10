@@ -87,7 +87,10 @@ hears: the console in front shows `home`, every other network's console
 whose window is open is parked (`parked`), and a node being reached that no
 `Net` holds yet is a `candidate` until it answers and its chain is known.
 Every Recent network gets a `Net` connected to its most recent node, shown
-or not, so its notices come (`sync_recent`); a `Net` nothing holds any more
+or not (`sync_recent`). Its device key opens only once a window shows it
+(`Account::hold_key`, then `ask_key` from `Windows::make_own`), so launching
+asks no Touch ID for a network no window shows, and its account resolves
+when it is shown. A `Net` nothing holds any more
 is disconnected and dropped (`drop_unshown`).
 
 GPUI is gpui-pre 0.3.10 as crates.io publishes it, reached through the `gpui-kit` and
@@ -615,7 +618,8 @@ draws nothing.
 - **Nets** (`shell/entities/windows.rs`). One app process holds every
   network this device knows at once. `Windows` keeps a `Net` for each (its
   own `Session`, `Account`, `Chain`, `Rail`, `Notifications`, `Seats`),
-  connected whether a window shows it or not (`sync_recent`); a network
+  connected whether a window shows it or not (`sync_recent`), its key held
+  until a window shows it; a network
   whose node does not answer rests until the retry. A console shows one
   Net (`home`): switching to a network already held moves the console to
   its Net, or brings that network's own console forward, without
@@ -902,7 +906,9 @@ Connect ─► /v1/status ─► keyring::bind ─► device key ─► account?
    socket reads as `Link::after` its error says, and the next head recovers.
 2. **Device key** (`backend/device_key.rs`, `Account::open_device_key`).
    `DesktopOs::device_key` runs `device_key::open(keyring, legacy)` on the
-   blocking pool (`rt::task::blocking`; the phone's `PhoneOs` opens its
+   blocking pool, one open at a time (`device_key::turn`: macOS cancels a
+   key question asked while another is up without showing it)
+   (`rt::task::blocking`; the phone's `PhoneOs` opens its
    store the same way): it reads the OS
    store (Keychain, Credential Manager, Secret Service via the `keyring`
    crate; a 0600 file with `DUCKTAPE_DEVICE_KEY_STORE=file`) and makes an

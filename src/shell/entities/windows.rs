@@ -25,7 +25,7 @@
 //! link of another network's opens in that network's own console, brought
 //! forward or opened, never the one in front switched (`front_console`).
 //! Every Recent network has its Net, connected whether a window shows it
-//! or not (`sync_recent`).
+//! or not (`sync_recent`), its device key opened once one does (`make_own`).
 use super::arrangement::{self, Arrangement, Placement, Seen};
 use super::spotlight::{ASK, Mode as SpotlightMode};
 use super::{
@@ -596,7 +596,7 @@ impl Windows {
 
     /// Every Recent network no Net holds yet gets one, connected to its
     /// most recent node (D4), and so does every network whose windows
-    /// come back: its notices come whether a window shows it or not. None
+    /// come back, its device key held until a window shows it. None
     /// is asked while the console in front connects, and a node resting is
     /// left until the retry.
     fn sync_recent(&mut self, cx: &mut Context<Self>) {
@@ -627,6 +627,7 @@ impl Windows {
         self.hear(&net, cx);
         self.resting.remove(&node);
         self.recent.insert(node.clone(), net.clone());
+        net.account.update(cx, |account, _| account.hold_key());
         net.session
             .update(cx, |session, cx| session.connect(node, cx));
         net
@@ -750,7 +751,8 @@ impl Windows {
     }
 
     /// A network whose windows were open as the app last ran connected:
-    /// its console comes back with its kept windows.
+    /// its console comes back with its kept windows, and it is kept from
+    /// here, so it closes once it is let go.
     fn reopen_moved(&mut self, id: EntityId, cx: &mut Context<Self>) {
         let moved = self.nets.iter().map(|(net, _)| net);
         let Some(net) = moved
@@ -768,6 +770,8 @@ impl Windows {
         if !self.reopen.remove(&chain) {
             return;
         }
+        self.keeping.retain(|(held, _)| *held != net);
+        self.keeping.push((net.clone(), chain));
         if (net != self.home) & self.console_showing(&net).is_none() {
             self.front_console(&net, cx);
         }
@@ -1046,6 +1050,7 @@ impl Windows {
     /// anything opening over the desk lets go of the keyboard's hold, and
     /// "Add a device…" closing, however it did, forgets what it found.
     fn make_own(&mut self, key: WindowKey, kind: WindowKind, net: &Net, cx: &mut Context<Self>) {
+        net.account.update(cx, |account, cx| account.ask_key(cx));
         let network = net.network.clone();
         let desk = cx.new(|_| Desk::new(Layout::default(), network));
         let session = net.session.clone();
@@ -2041,7 +2046,6 @@ impl Windows {
     fn closed(&mut self, key: WindowKey, cx: &mut Context<Self>) {
         let _timed = timed();
         let net = self.net_of(key);
-        let closing = (net.clone()).and_then(|net| Some((self.keeping_of(&net)?, net)));
         if self.is_spotlight(key) {
             self.spotlight_hands_back_to = None;
         }
@@ -2068,9 +2072,8 @@ impl Windows {
         self.placed.remove(&key);
         self.moves.remove(&key);
         self.hidden.remove(&key);
-        let last = closing.filter(|(_, net)| !self.by_window.values().any(|own| own.net == *net));
-        if let Some((chain, _)) = last {
-            self.closed_last(&chain, cx);
+        if let Some(net) = &net {
+            self.shown_moved(net, cx);
         }
         if self.console == Some(key) {
             self.console = None;
@@ -3190,8 +3193,13 @@ impl Windows {
 
     fn left_network(&mut self, id: EntityId, cx: &mut Context<Self>) {
         let _timed = timed();
-        self.keeping
-            .retain(|(net, _)| net.session.entity_id() != id);
+        let left: Vec<Net> = (self.keeping.iter())
+            .filter(|(net, _)| net.session.entity_id() == id)
+            .map(|(net, _)| net.clone())
+            .collect();
+        for net in left {
+            self.let_go(&net, cx);
+        }
         if self.home.session.entity_id() == id {
             self.taken_up = None;
             if self.active.take().is_some() {
@@ -3405,7 +3413,7 @@ impl Windows {
         let _timed = timed();
         self.taken_up = None;
         self.active = None;
-        self.home = net.clone();
+        let left = std::mem::replace(&mut self.home, net.clone());
         if let Some(console) = self.console {
             let kind = self
                 .by_window
@@ -3423,6 +3431,7 @@ impl Windows {
                 });
             }
         }
+        self.shown_moved(&left, cx);
         let launcher = *net.screen.read(cx).get() != Screen::Desk;
         let launcher_moved = launcher != self.launcher;
         self.launcher = launcher;
@@ -3477,8 +3486,9 @@ impl Windows {
             .into_iter()
             .partition(|(net, _)| self.live(net));
         self.nets = kept;
-        self.keeping
-            .retain(|(net, _)| !gone.iter().any(|(gone, _)| gone == net));
+        for (net, _) in &gone {
+            self.let_go(net, cx);
+        }
         self.held_moved(cx);
         cx.notify();
         for (net, heard) in gone {
@@ -3644,6 +3654,10 @@ impl Windows {
         }
         self.taken_up = Some(chain.clone());
         let home = self.home.clone();
+        let elsewhere = (self.keeping.iter()).any(|(net, kept)| *net == home && *kept != chain);
+        if elsewhere {
+            self.let_go(&home, cx);
+        }
         self.keeping.retain(|(net, _)| *net != home);
         self.keeping.push((home, chain.clone()));
         let Some(arrangement) = self.kept.of(&chain).cloned() else {
@@ -3793,9 +3807,30 @@ impl Windows {
         self.kept.of(chain)?.last_size(program)
     }
 
-    /// A person closed `chain`'s last window: it stays closed as the app
-    /// starts again, with its windows kept for when it opens.
-    fn closed_last(&mut self, chain: &str, cx: &mut Context<Self>) {
+    /// A window of `net` closed or went to another network: with none of
+    /// its own left, its chain is kept closed, and `net` stays kept for the
+    /// windows it opens next.
+    fn shown_moved(&mut self, net: &Net, cx: &mut Context<Self>) {
+        let shown = self.by_window.values().any(|own| own.net == *net);
+        let kept = self.keeping.iter().find(|(held, _)| held == net);
+        if let Some(chain) = kept.map(|(_, chain)| chain.clone()).filter(|_| !shown) {
+            self.kept_closed(&chain, cx);
+        }
+    }
+
+    /// `net` keeps its chain's windows no more (it left the network, went
+    /// to another chain, or was dropped): every way out of `keeping` but a
+    /// quit. That chain stays closed as the app starts again, with its
+    /// windows kept for when it opens.
+    fn let_go(&mut self, net: &Net, cx: &mut Context<Self>) {
+        let Some(at) = self.keeping.iter().position(|(held, _)| held == net) else {
+            return;
+        };
+        let (_, chain) = self.keeping.remove(at);
+        self.kept_closed(&chain, cx);
+    }
+
+    fn kept_closed(&mut self, chain: &str, cx: &mut Context<Self>) {
         if let Some(mut arrangement) = self.kept.of(chain).cloned() {
             arrangement.open = false;
             self.kept.keep(chain, arrangement, cx);

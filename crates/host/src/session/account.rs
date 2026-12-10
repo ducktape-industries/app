@@ -140,6 +140,7 @@ pub struct Account {
     passkey: Option<Task<()>>,
     unanswered: bool,
     guest: Option<Visit>,
+    holds_key: bool,
 }
 
 impl EventEmitter<AccountEvent> for Account {}
@@ -171,6 +172,7 @@ impl Account {
             passkey: None,
             unanswered: false,
             guest: None,
+            holds_key: false,
         }
     }
 
@@ -386,7 +388,19 @@ impl Account {
     }
 
     pub fn open_device_key(&mut self, cx: &mut Context<Self>) {
-        self.open_key(false, cx);
+        if !self.holds_key {
+            self.open_key(false, cx);
+        }
+    }
+
+    pub fn hold_key(&mut self) {
+        self.holds_key = true;
+    }
+
+    pub fn ask_key(&mut self, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.holds_key) {
+            self.open_key(false, cx);
+        }
     }
 
     fn open_key(&mut self, unlock: bool, cx: &mut Context<Self>) {

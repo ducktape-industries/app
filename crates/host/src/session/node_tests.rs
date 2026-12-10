@@ -986,3 +986,30 @@ fn a_node_that_refuses_this_app_or_a_device_offline_reads_disconnected(cx: &mut 
     cx.run_until_parked();
     assert_eq!(state(&session, cx).link, offline, "its end lost why");
 }
+
+#[gpui_kit::test]
+fn a_held_key_opens_only_once_it_is_asked_for(cx: &mut TestAppContext) {
+    let _seat = crate::backend::seat_serial();
+    cx.executor().allow_parking();
+    const SAVED: &str = "http://127.0.0.1:4401";
+    saved(SAVED, true, [0; 32]);
+    let session = cx.update(session);
+    let (_, account, _) = session.read_with(cx, |session, _| session.parts());
+    account.update(cx, |account, _| account.hold_key());
+    let (source, _) = source(|_| Ok(status(7)));
+    session.update(cx, |session, cx| {
+        session.connect_through(SAVED.into(), source, cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        crate::backend::key_seat("testkit"),
+        crate::backend::KeySeat::Closed,
+        "a held key opened as its network connected"
+    );
+    account.update(cx, |account, cx| account.ask_key(cx));
+    cx.run_until_parked();
+    assert!(
+        crate::backend::seated("testkit"),
+        "the key did not open once a window asked for it"
+    );
+}
