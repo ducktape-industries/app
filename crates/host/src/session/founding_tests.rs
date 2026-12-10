@@ -1,10 +1,10 @@
 use super::{
-    Attached, Course, FOUNDED_ALREADY, Founded, Founder, Founding, FoundingState, Heard as Drawn,
-    Link, Progress, RUN_STEP, Record, Screen, SessionState, Stage, courses, install_steps,
-    on_this_computer, reach, removed_here, step_of, unreached,
+    Attached, Course, Founded, Founder, Founding, FoundingState, Heard as Drawn, Link, Progress,
+    RUN_STEP, Record, Screen, SessionState, Stage, courses, install_steps, on_this_computer, reach,
+    removed_here, step_of, unreached,
 };
 use abi::founding::{Choice, Input, InputKind};
-use ducktape_founding::{Consent, Heard};
+use ducktape_founding::{Consent, FOUNDED_ALREADY, Heard};
 use ducktape_teardown::{Chain, Ended, Place, What};
 use gpui_kit::{AppContext as _, Entity, TestAppContext};
 use noded_client::wire::{Setup, Waiting};

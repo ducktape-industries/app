@@ -107,8 +107,15 @@ const CHATGPT: Login = Login {
 };
 
 struct Waiting {
-    plan: ModelPlan,
     login: String,
+    pending: Pending,
+}
+
+/// A plan's browser sign-in begun and not yet finished: its plan, and the PKCE verifier and state
+/// its code is traded with.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pending {
+    plan: ModelPlan,
     verifier: String,
     state: String,
 }
@@ -233,22 +240,27 @@ fn authorize(facts: &Login, challenge: &str, state: &str) -> Result<String, Fail
     Ok(url.to_string())
 }
 
+pub fn start(plan: ModelPlan) -> Result<(String, Pending), Failed> {
+    let pending = Pending {
+        plan,
+        verifier: random(),
+        state: random(),
+    };
+    let url = authorize(login(plan), &challenge(&pending.verifier), &pending.state)?;
+    Ok((url, pending))
+}
+
 pub fn begin(plan: ModelPlan) -> Result<Begun, Failed> {
-    let facts = login(plan);
-    let verifier = random();
-    let state = random();
-    let url = authorize(facts, &challenge(&verifier), &state)?;
+    let (url, pending) = start(plan)?;
     let begun = Begun {
         login: random(),
         url,
     };
     let mut held = waiting();
-    held.retain(|kept| kept.plan != plan);
+    held.retain(|kept| kept.pending.plan != plan);
     held.push(Waiting {
-        plan,
         login: begun.login.clone(),
-        verifier,
-        state,
+        pending,
     });
     Ok(begun)
 }
@@ -319,9 +331,18 @@ pub async fn finish(
     let waiting = taken.ok_or_else(|| {
         Failed::Asked("this sign-in is over or another began since: sign in again".to_owned())
     })?;
-    let facts = self::login(waiting.plan);
+    complete(client, waiting.pending, pasted, to).await
+}
+
+pub async fn complete(
+    client: &RpcClient,
+    pending: Pending,
+    pasted: &str,
+    to: ModelTo,
+) -> Result<Made, Failed> {
+    let facts = self::login(pending.plan);
     let (code, state) = pasted_parts(pasted);
-    let another = state.as_ref().is_some_and(|state| *state != waiting.state);
+    let another = state.as_ref().is_some_and(|state| *state != pending.state);
     if another {
         return Err(Failed::Asked(
             "the pasted code belongs to another sign-in".to_owned(),
@@ -332,8 +353,8 @@ pub async fn finish(
         ("code".to_owned(), code),
         ("redirect_uri".to_owned(), facts.redirect_uri.to_owned()),
         ("client_id".to_owned(), facts.client_id.to_owned()),
-        ("code_verifier".to_owned(), waiting.verifier),
-        ("state".to_owned(), waiting.state),
+        ("code_verifier".to_owned(), pending.verifier),
+        ("state".to_owned(), pending.state),
     ];
     let tokens = tokens(client, facts, &fields).await?;
     let refresh = tokens

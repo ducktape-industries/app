@@ -41,8 +41,11 @@ fn a_begun_sign_in_asks_for_the_challenge_of_the_verifier_it_keeps() {
     };
     let held = waiting();
     let kept = held.iter().find(|kept| kept.login == begun.login).unwrap();
-    assert_eq!(asked("code_challenge"), Some(challenge(&kept.verifier)));
-    assert_eq!(asked("state"), Some(kept.state.clone()));
+    assert_eq!(
+        asked("code_challenge"),
+        Some(challenge(&kept.pending.verifier))
+    );
+    assert_eq!(asked("state"), Some(kept.pending.state.clone()));
     assert_eq!(asked("originator").as_deref(), Some("codex_cli_rs"));
 }
 
@@ -68,13 +71,28 @@ fn a_claude_sign_in_comes_back_on_the_page_that_shows_its_code() {
 }
 
 #[test]
+fn a_started_sign_in_hands_back_the_verifier_its_address_asks_the_challenge_of() {
+    let (url, pending) = start(ModelPlan::Claude).unwrap();
+    let url = url::Url::parse(&url).unwrap();
+    let pairs: Vec<(String, String)> = url.query_pairs().into_owned().collect();
+    let asked = |name: &str| {
+        let found = pairs.iter().find(|(key, _)| key == name);
+        found.map(|(_, value)| value.clone())
+    };
+    assert_eq!(asked("code_challenge"), Some(challenge(&pending.verifier)));
+    assert_eq!(asked("state"), Some(pending.state.clone()));
+    let held = waiting();
+    assert!(!held.iter().any(|kept| kept.pending == pending));
+}
+
+#[test]
 fn a_new_sign_in_of_a_plan_replaces_the_one_before() {
     let first = begin(ModelPlan::Claude).unwrap();
     let second = begin(ModelPlan::Claude).unwrap();
     let held = waiting();
     let logins: Vec<&str> = held
         .iter()
-        .filter(|kept| kept.plan == ModelPlan::Claude)
+        .filter(|kept| kept.pending.plan == ModelPlan::Claude)
         .map(|kept| kept.login.as_str())
         .collect();
     assert_eq!(logins, [second.login.as_str()]);

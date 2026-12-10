@@ -1,9 +1,9 @@
 //! What the app does for what a founding waits on: nothing while the node works, a question for
 //! the person, the founder's one press for its key, or a frame signed for the founder it consented to.
 
-use abi::founding::Input;
+use abi::founding::{Input, InputKind};
 use noded_client::Signer;
-use noded_client::wire::{Body, FRAME_NAMESPACE, Signed, Waiting};
+use noded_client::wire::{Body, FRAME_NAMESPACE, Setup, Signed, Waiting, Watching};
 
 use crate::setup::Said;
 
@@ -89,6 +89,30 @@ pub async fn signed(founder: &dyn Signer, shown: &[u8]) -> Result<Said, String> 
     }))
 }
 
+pub const FOUNDED_ALREADY: &str = "This node is founded already. Connect to it instead.";
+
+pub fn moved(last: Option<Watching>, setup: &Setup) -> bool {
+    match last {
+        None => true,
+        Some(last) if last.founding != setup.founding => true,
+        Some(last) => setup.seen > last.seen,
+    }
+}
+
+pub fn over(consent: Option<&Consent>) -> Result<&Consent, &'static str> {
+    consent.ok_or(FOUNDED_ALREADY)
+}
+
+pub fn sealing_for(waiting: &Waiting) -> Option<&[u8]> {
+    match waiting {
+        Waiting::Input(Input {
+            kind: InputKind::ModelAccount { node },
+            ..
+        }) => Some(node.as_slice()),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -170,5 +194,45 @@ mod tests {
         assert!(matches!(stranger, Next::Refuse(why) if why.contains("other than its founder's")));
         let garbled = Waiting::Sign { body: vec![1] };
         assert!(matches!(next(&garbled, Some(&consent)), Next::Refuse(_)));
+    }
+
+    fn setup(founding: u64, seen: u64) -> Setup {
+        Setup {
+            founding,
+            seen,
+            progress: Vec::new(),
+            waiting: Waiting::Working,
+        }
+    }
+
+    #[test]
+    fn a_state_has_moved_when_it_is_another_foundings_or_a_later_one() {
+        let last = Some(Watching {
+            founding: 4,
+            seen: 2,
+        });
+        assert!(moved(None, &setup(4, 0)));
+        assert!(moved(last, &setup(5, 0)));
+        assert!(moved(last, &setup(4, 3)));
+        assert!(!moved(last, &setup(4, 2)));
+        assert!(!moved(last, &setup(4, 1)));
+    }
+
+    #[test]
+    fn an_over_founding_is_done_for_its_founder_and_founded_already_for_anyone_else() {
+        let founder = consent();
+        assert_eq!(over(Some(&founder)), Ok(&founder));
+        assert_eq!(over(None), Err(FOUNDED_ALREADY));
+    }
+
+    #[test]
+    fn a_model_account_is_sealed_to_the_node_key_its_question_names() {
+        let asked = Waiting::Input(abi::founding::Input {
+            title: "Model account".to_owned(),
+            caption: String::new(),
+            kind: InputKind::ModelAccount { node: vec![3; 32] },
+        });
+        assert_eq!(sealing_for(&asked), Some(&[3u8; 32][..]));
+        assert_eq!(sealing_for(&Waiting::Working), None);
     }
 }

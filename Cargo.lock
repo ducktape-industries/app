@@ -3036,6 +3036,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "ducktape-found"
+version = "0.1.0"
+dependencies = [
+ "abi",
+ "clap",
+ "commonware-cryptography",
+ "ducktape-founding",
+ "ducktape-home",
+ "ducktape-rt",
+ "keystore",
+ "node-seal",
+ "noded-client",
+ "rpassword",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "view-wire",
+]
+
+[[package]]
 name = "ducktape-founding"
 version = "0.1.0"
 dependencies = [

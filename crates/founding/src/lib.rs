@@ -7,6 +7,7 @@ mod fake;
 mod halo;
 mod models;
 mod next;
+mod providers;
 mod setup;
 pub mod sign_in;
 
@@ -20,7 +21,8 @@ pub use models::{
     ModelAccount, came_back, founding_account, keyed, listed, model_accounts, models,
     ready_providers, remove_model, said, signed_in,
 };
-pub use next::{Consent, Next, next, signed};
+pub use next::{Consent, FOUNDED_ALREADY, Next, moved, next, over, sealing_for, signed};
+pub use providers::{PROVIDERS, Provider, Way, provider_named};
 pub use setup::{Heard, Said, code, tell, watch};
 
 /// The network a step acts on, the key that signs for it and the app's services it reads through.

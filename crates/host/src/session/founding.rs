@@ -11,8 +11,9 @@ use crate::backend::rpc_client;
 use crate::contract::{Fetched, Installed, LocalNode};
 pub use abi::founding::{Choice, Input, InputKind};
 use abi::founding::{ModelAccount as SealedAccount, Reply};
-use ducktape_founding::sign_in::{self, Keyed, Wire};
+use ducktape_founding::sign_in::{self, Keyed};
 use ducktape_founding::{self as founding, Consent, ModelAccount, Next, Said};
+pub use ducktape_founding::{PROVIDERS, Provider, Way, provider_named};
 use gpui_kit::{Context, Entity, Subscription, Task};
 use node_seal::SetupCode;
 use noded_client::Signer;
@@ -21,20 +22,6 @@ use noded_client::wire::{Setup, Watching};
 use serde::{Deserialize, Serialize};
 use view_wire::methods::{ModelPlan, ModelTo};
 
-pub static PROVIDERS: [Provider; 2] = [
-    Provider {
-        id: "anthropic",
-        name: "Claude",
-        company: "Anthropic",
-        ways: &[Way::Plan(ModelPlan::Claude), Way::Key(Wire::Anthropic)],
-    },
-    Provider {
-        id: "openai",
-        name: "ChatGPT",
-        company: "OpenAI",
-        ways: &[Way::Plan(ModelPlan::ChatGpt), Way::Key(Wire::OpenAi)],
-    },
-];
 pub const HARNESS: &str = "harness";
 const MODEL: &str = "model";
 const RECORD: &str = "ducktape founding";
@@ -51,7 +38,6 @@ const INSTALL: [(&str, &str); 3] = [
 ];
 const DOWNLOAD_STEP: usize = 1;
 const RUN_STEP: usize = 2;
-const FOUNDED_ALREADY: &str = "This node is founded already. Connect to it instead.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Course {
@@ -188,24 +174,6 @@ pub struct Login {
     pub name: String,
 }
 
-/// A provider whose accounts the node takes, and the ways one is added.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Provider {
-    pub id: &'static str,
-    pub name: &'static str,
-    pub company: &'static str,
-    pub ways: &'static [Way],
-}
-
-/// A way an account is added.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Way {
-    /// A plan, signed in to in the browser.
-    Plan(ModelPlan),
-    /// An API key, called at its wire's base.
-    Key(Wire),
-}
-
 /// Where the add-account sheet stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Adding {
@@ -216,10 +184,6 @@ pub enum Adding {
         provider: &'static Provider,
         way: Option<Way>,
     },
-}
-
-pub fn provider_named(id: &str) -> Option<&'static Provider> {
-    PROVIDERS.iter().find(|provider| provider.id == id)
 }
 
 pub fn providers_matching(typed: &str) -> Vec<&'static Provider> {
@@ -800,11 +764,11 @@ impl Founding {
         let Stage::Attached(attached) = &self.state.stage else {
             return false;
         };
-        match &attached.heard {
-            None => true,
-            Some(heard) if heard.founding != setup.founding => true,
-            Some(heard) => setup.seen > heard.seen,
-        }
+        let last = attached.heard.as_ref().map(|heard| Watching {
+            founding: heard.founding,
+            seen: heard.seen,
+        });
+        founding::moved(last, setup)
     }
 
     fn show_setup(&mut self, setup: Setup, cx: &mut Context<Self>) {
@@ -999,10 +963,14 @@ impl Founding {
         let Stage::Attached(attached) = &self.state.stage else {
             return;
         };
-        let Some(founder) = &self.founder else {
-            self.forget(cx);
-            self.edit(|state| state.node = None, cx);
-            return self.fail(FOUNDED_ALREADY, cx);
+        let consent = self.founder.as_ref().map(|founder| &founder.consent);
+        let network = match founding::over(consent) {
+            Ok(consent) => consent.network.clone(),
+            Err(why) => {
+                self.forget(cx);
+                self.edit(|state| state.node = None, cx);
+                return self.fail(why, cx);
+            }
         };
         let steps = attached
             .heard
@@ -1010,7 +978,7 @@ impl Founding {
             .map(|heard| heard.steps.clone())
             .unwrap_or_default();
         let opening = Founded {
-            network: founder.consent.network.clone(),
+            network,
             endpoint: attached.endpoint.clone(),
             steps,
             stopped: None,
@@ -1091,13 +1059,8 @@ impl Founding {
             return None;
         };
         let heard = attached.heard.as_ref()?;
-        match &heard.waiting {
-            Waiting::Input(input) => match &input.kind {
-                InputKind::ModelAccount { node } => Some((node.clone(), attached.endpoint.clone())),
-                InputKind::Text { .. } | InputKind::Choose { .. } => None,
-            },
-            _ => None,
-        }
+        let node = founding::sealing_for(&heard.waiting)?;
+        Some((node.to_vec(), attached.endpoint.clone()))
     }
 
     pub fn add_account(&mut self, cx: &mut Context<Self>) {
