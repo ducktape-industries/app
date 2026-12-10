@@ -15,7 +15,7 @@ channel = "ci"
 # pods sandbox cannot run (it allows no UDP and no unix socket) is #[ignore]d with that reason, and
 # integration.toml runs those on dispatch. ducktape-web's cef lib is linted under
 # ducktape-host's web feature, which turns on the same features of it. The setup-wire job fails when
-# the app sends a setup ask the nightly node release does not read (ops/setup-wire-check.sh). Every
+# the app sends a setup ask the stable node release does not read (ops/setup-wire-check.sh). Every
 # pods job that builds runs cargo as the rust toolchain's `target-used cargo` and ends with
 # `target-used sweep`, so its cache line keeps only the units its build used.
 [[jobs]]
@@ -73,4 +73,4 @@ image = "rust-1.96.1"
 steps = ["git config --global --add safe.directory '*'", "ops/setup-wire-check.sh", "target-used sweep"]
 
 [jobs.env]
-DUCKTAPE_CHANNEL = "nightly"
+DUCKTAPE_CHANNEL = "stable"

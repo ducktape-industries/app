@@ -423,10 +423,6 @@ mod tests {
                 include_str!("../../.forge/workflows/release-stable.toml"),
             ),
             (
-                "nightly",
-                include_str!("../../.forge/workflows/release-nightly.toml"),
-            ),
-            (
                 "development",
                 include_str!("../../.forge/workflows/release-development.toml"),
             ),
@@ -451,9 +447,9 @@ mod tests {
             );
         }
         let gates = jobs_of(include_str!("../../.forge/workflows/gates.toml"));
-        assert_eq!(stamped(&gates, "setup-wire"), Some("nightly"));
+        assert_eq!(stamped(&gates, "setup-wire"), Some("stable"));
         let integration = jobs_of(include_str!("../../.forge/workflows/integration.toml"));
-        assert_eq!(stamped(&integration, "node"), Some("nightly"));
+        assert_eq!(stamped(&integration, "node"), Some("stable"));
     }
 
     const OUTPUT: &str = "| tee \"$OUT/";

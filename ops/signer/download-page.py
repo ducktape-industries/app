@@ -167,7 +167,7 @@ PAGE = """<!doctype html>
 <main>
 <p class="eyebrow">dl.ducktape.industries</p>
 <h1>All builds</h1>
-<p class="lede">The newest build on each channel. Stable is the release; nightly is built once a day from the development branch and is what stable is taken from; development is built at each merge into it.</p>
+<p class="lede">The newest build on each channel. Stable is the release, built once at each stable cut of main; development is built as changes land.</p>
 {groups}
 </main>
 <footer><span>Each link is the one its signed file names.</span><a href="https://ducktape.industries/">ducktape.industries</a></footer>

@@ -1311,7 +1311,7 @@ impl OverlayLayer {
         );
         rows.push(setting(
             "Channel",
-            "Stable follows each release; Nightly is the newest work, built once a day.",
+            "Stable follows each release; Development is the newest work, built as it lands.",
             channel,
             ink,
         ));

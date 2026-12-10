@@ -105,6 +105,7 @@ pub(super) fn read_channel(layout: &Layout) -> Channel {
     std::fs::read_to_string(layout.channel_path())
         .ok()
         .and_then(|name| Channel::of(name.trim()))
+        .filter(|channel| Channel::ALL.contains(channel))
         .unwrap_or_default()
 }
 

@@ -33,4 +33,4 @@ steps = [
 ]
 
 [jobs.env]
-DUCKTAPE_CHANNEL = "nightly"
+DUCKTAPE_CHANNEL = "stable"

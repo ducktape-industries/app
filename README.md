@@ -92,19 +92,19 @@ provided by views; review the capture before sharing it.
 ## Install
 
 Releases are published to `https://dl.ducktape.industries/app/`: one
-channel file per channel (`nightly.json` is `main` once a day,
-`development.json` is `main` at each `development` dispatch, and `stable.json` the last stable cut) naming each platform's archive by its sha256, size and url, all
+channel file per channel (`stable.json` is `main` at each `stable` dispatch, the release, and
+`development.json` is `main` at each `development` dispatch) naming each platform's archive by its sha256, size and url, all
 under the release signature (`index.html` there links each channel's
-newest archives, and the newest `ducktape` node binaries, released,
-nightly and development, by the urls their `release.json` names). An installed app keeps itself up to date from the url
-its channel names; Settings › Updates picks the channel. The node the app installs to found a network on this computer is the `ducktape` release its build names: each release workflow builds with its channel in `DUCKTAPE_CHANNEL`, `build.rs` stamps the node release `ops/node-release.sh` names for it, and a build without one (a local `cargo build`) offers no node on this computer. Each release's `setup-wire` job, and main's gates against nightly, fail when the app sends a setup ask that node does not read (`ops/setup-wire-check.sh`).
+newest archives, and the newest `ducktape` node binaries, released and
+development, by the urls their `release.json` names). An installed app keeps itself up to date from the url
+its channel names; Settings › Updates picks the channel. The node the app installs to found a network on this computer is the `ducktape` release its build names: each release workflow builds with its channel in `DUCKTAPE_CHANNEL`, `build.rs` stamps the node release `ops/node-release.sh` names for it, and a build without one (a local `cargo build`) offers no node on this computer. Each release's `setup-wire` job, and main's gates against stable, fail when the app sends a setup ask that node does not read (`ops/setup-wire-check.sh`).
 Its "Update automatically" switch (on unless turned off) stops that: off,
 the app still checks and says what is newer, but downloads and installs
 nothing until you press Update now there.
 Updates shows the compressed archive's total download size for your platform
 beside an available update and while downloading. This is not the installed
 app's disk footprint or the bytes remaining on a resumed download.
-For nightly or development, read `nightly.json` or `development.json` instead of `stable.json` below.
+For development, read `development.json` instead of `stable.json` below.
 
 Default desktop builds and releases carry the web view (CEF), which draws web
 pages and artifacts in place. A download a web page starts (never an artifact) saves to `~/Downloads`
@@ -140,7 +140,7 @@ open /Applications/Ducktape.app
 ```
 
 From a browser, open `https://dl.ducktape.industries/app/index.html`, which
-links the newest stable and nightly archives with each one's sha256, and
+links the newest stable and development archives with each one's sha256, and
 download the Mac one. Open it, drag `Ducktape.app` to
 `/Applications`, and since a browser download is quarantined, run
 `xattr -dr com.apple.quarantine /Applications/Ducktape.app` once.
@@ -370,7 +370,7 @@ tracking are [docs/ax.md](docs/ax.md) and [docs/perf/](docs/perf/README.md).
 | `crates/noded-client` | the node's `/v1` wire and the signed frame, mirrored from the kernel branch, and the flows onto an account; shared with the phone; its transport (`crates/noded-client/src/net/`) is reqwest and tokio-tungstenite in a process, the page's fetch and WebSocket in a browser, tested there against `crates/noded-client/tests/web_node.py` (`crates/noded-client/src/net/web/tests.rs`) |
 | `crates/rt` | the runtime where targets differ, the one place a runtime target cfg lives: `Fut`, `BoxStream`, `MaybeSend`, time (`sleep`, `timeout`, `Instant`), where a task runs (`task`: `spawn` on the I/O loop as a `Task`, `worker`, `blocking`; natively the `views-kernel` runtime, `handle`) and the process's own facts (`process`: the local offset, pages, resident memory), tested natively and in headless Chrome (`crates/rt/src/task/tests.rs`) |
 | `crates/host` | the blind host core the desktop shell and the phone shell share; `crates/host/src/contract.rs` is the one interface a shell implements (directories, the reader key, banners, OS facts, invite minting) |
-| `crates/founding` | founding a network as stateless steps (the setup channel, the founder's account, the validator vote, every approved halo code held, halo placements, routes, model accounts, the team), each over a `Node`: the client, the seated signer and the app's `Host` (programs asked by their interfaces, blobs held and put); the founding screens call them in order, unit-tested against a scripted host; the nightly node's install test (`src/backend/local_node.rs`, `#[ignore]`, integration.toml on a Mac) founds a network on it through every step |
+| `crates/founding` | founding a network as stateless steps (the setup channel, the founder's account, the validator vote, every approved halo code held, halo placements, routes, model accounts, the team), each over a `Node`: the client, the seated signer and the app's `Host` (programs asked by their interfaces, blobs held and put); the founding screens call them in order, unit-tested against a scripted host; the stable node's install test (`src/backend/local_node.rs`, `#[ignore]`, integration.toml on a Mac) founds a network on it through every step |
 | `crates/found` | `ducktape-found`, the founding answered without the app: a terminal or an agent runs the node's one founding procedure through `crates/founding`, one answer per run named by `--at` (the founding and the state it answers), the founder's key in the workspace's wallet (core's `keystore`) beside a record of the network and founding time it consented to, released beside `ducktape` |
 | `crates/view-runner` | the contract between the host and what runs a view's code (`ViewRunner`, `ViewInstance`, `Landing`, `Fault`), with no runtime or window in it, so a runner depends on it and not on the host; its README holds the rules every runner keeps, and `ducktape_host::contract` re-exports it |
 | `crates/host-web` | the browser's view runner: that contract over the page's own `WebAssembly` through js-sys, each view metered by `crates/view-meter`, tested in headless Chrome (`crates/host-web/src/page/tests.rs`) |
@@ -439,10 +439,9 @@ here and in the release workflows, runs cargo as the rust toolchain's
 `target-used cargo` and ends with `target-used sweep`, so its cache line keeps
 only the units its build used.
 
-The stable and nightly channels (see [Install](#install)) are
-built on forge by `.forge/workflows/release-stable.toml`
-(which runs on no event: a stable is cut only by an explicit dispatch once one is wired)
-and `release-nightly.toml` (a `nightly` dispatch, once a day at `main`'s head): Linux in a pods check (`ops/release-linux.sh`, whose CEF
+The stable channel (see [Install](#install)) is built on forge by
+`.forge/workflows/release-stable.toml`, a `stable` dispatch at a `main` commit (a cut release is
+stable: nothing promotes it, and TestFlight uploads its phone archive, `phone/README.md`): Linux in a pods check (`ops/release-linux.sh`, whose CEF
 `ops/cef-linux.sh` fetches into the build cache once per version, resuming a
 cut download, so cef-dll-sys's build script fetches nothing), macOS as a
 compute run on the Mac release slot (`mac-release`, which only the mac-ci VM's

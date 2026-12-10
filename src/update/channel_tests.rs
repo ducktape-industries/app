@@ -31,7 +31,7 @@ fn offered_size_is_visible_only_for_the_accepted_channel() {
     assert_eq!(shown.download_size.as_deref(), Some("123.4 MB"));
     assert!(shown.update_now);
     assert_eq!(
-        Shown::of(Channel::Nightly, false, &reading).download_size,
+        Shown::of(Channel::Development, false, &reading).download_size,
         None
     );
     reading.banner = Some(UpdateBanner::Refused(ManifestRefusal::SequenceNotNewer));
@@ -80,7 +80,7 @@ fn a_download_reads_as_the_bytes_received_of_its_own_archive() {
         size: 175_600_000,
         sequence: 2,
         display: "next".into(),
-        channel: "nightly".into(),
+        channel: "development".into(),
         successor_key: None,
         asked: true,
     });

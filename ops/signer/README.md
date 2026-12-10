@@ -2,8 +2,10 @@
 
 The signer (core `ops/signer/signer.py`, its manual in core `ops/README.md` § Signing on a Mac) runs
 only its own pinned tools. These three sign, publish and mirror the app's releases, for the release
-workflows' `macos-sign`, `publish` and `mirror` jobs (`.forge/workflows/release-stable.toml`, which
-runs on no event until its dispatch is wired, `release-nightly.toml`, a `nightly` dispatch, and `release-development.toml`, a `development` dispatch). Each is called as
+workflows' `macos-sign`, `publish` and `mirror` jobs (`.forge/workflows/release-stable.toml`, a
+`stable` dispatch, and `release-development.toml`, a `development` dispatch; release-stable's
+`publish-nightly` and `mirror-nightly` sign and mirror the first stable into the retired nightly
+channel once, and a follow-up change deletes them). Each is called as
 `<tool> <inputs> <out>`, with every needed job's outputs at `inputs/<job>/<path>` and `SIGNER_*`
 set; what it writes in `out` the signer records as the check's outputs. `publish` and `mirror`
 also wait on the workflows' `contract` job, which runs `ops/contract-gate.py` once `linux` and
@@ -17,10 +19,11 @@ job that kept nothing would refuse `publish`, and `publish` also needs `setup-wi
 reaches the check's log even when it fails, and the job ends with the check's status. The three signing jobs name `signer-eddy`
 (account 63) as their only runner, so no other account can claim or report them. The fourth tool,
 `testflight.sh`, signs and uploads the phone's TestFlight builds for `testflight.toml`'s `upload`
-job (a `testflight` dispatch), which names signer-eddy too. One more serves a contract roll:
+job (a `testflight` dispatch), which names signer-eddy too: it uploads the phone archive stable's
+release of the commit signs, and builds nothing. One more serves a contract roll:
 `switch.sh` for `switch.toml` (a `switch` dispatch once duckpond answers the new contract). It uses `r2.sh`,
 which writes `contract/<N>/<client>.json` in R2, the record core's `ducktape roll` waits on for
-each client (desktop-stable, desktop-nightly, phone) before it stamps N, after
+each client (desktop-stable, phone) before it stamps N, after
 `<client>.json.sig`, the release key's signature over the record's bytes under its own namespace
 (`RECORD_NS`, so no record signature is a release signature): `r2.sh` builds
 `sign-record` (crates/updater) from the signer's checkout before it reads the key, as
@@ -29,10 +32,10 @@ each client (desktop-stable, desktop-nightly, phone) before it stamps N, after
 | Tool | Reads | Writes in `out` |
 |---|---|---|
 | `developer-id.sh` | `inputs/macos/`: `ducktape-app-unsigned.app.tar.gz`, `entitlements.plist`, `helper-entitlements.plist` | `ducktape-app-aarch64-apple-darwin.dmg` (signed, notarized, stapled; it opens to the drag-to-Applications window `packaging/dmg/settings.py` lays out) and `ducktape-app-aarch64-apple-darwin.app.tar.gz` (the update archive) |
-| `release-manifest.sh` | `inputs/linux/plan.json` and `ducktape-app-x86_64-unknown-linux-gnu.tar.gz`, `inputs/macos-sign/ducktape-app-aarch64-apple-darwin.app.tar.gz` and `ducktape-app-aarch64-apple-darwin.dmg`, `SIGNER_ENV_CHANNEL` | `<channel>.json`, `record.json`, `publish.json` and `upload-order` |
-| `r2-mirror.sh` | `inputs/publish/<channel>.json` and `upload-order`, the same two archives and the DMG, `inputs/contract/contract.txt`, `SIGNER_ENV_CHANNEL` | nothing; it uploads to R2 the archives and the DMG, the download page `index.html` (`download-page.py`: this channel file, and the other channel and both node releases as the mirror holds them, each linked by the urls it names and left out while one of them doesn't answer), and the channel file after them, so a failed upload is mirrored again by a rerun; on `held N` the channel file goes to `app/contract/<N>/<channel>.json` with no page; either way the record `contract/<N>/desktop-<channel>.json` comes last, alone over a channel file of the same sequence |
+| `release-manifest.sh` | `inputs/linux/plan.json` and `ducktape-app-x86_64-unknown-linux-gnu.tar.gz`, `inputs/macos-sign/ducktape-app-aarch64-apple-darwin.app.tar.gz` and `ducktape-app-aarch64-apple-darwin.dmg`, `inputs/archive/Ducktape.xcarchive.tar.gz` when the `archive` job ran, `SIGNER_ENV_CHANNEL` | `<channel>.json`, `record.json`, `publish.json` and `upload-order` |
+| `r2-mirror.sh` | `inputs/<job>/<channel>.json` and `upload-order` from the one needed job that wrote the channel file, the same two archives and the DMG and, when the `archive` job ran, the phone archive, `inputs/contract/contract.txt`, `SIGNER_ENV_CHANNEL` | nothing; it uploads to R2 the archives and the DMG, the download page `index.html` (`download-page.py`: this channel file, and the other channel and both node releases as the mirror holds them, each linked by the urls it names and left out while one of them doesn't answer), and the channel file after them, so a failed upload is mirrored again by a rerun; on `held N` the channel file goes to `app/contract/<N>/<channel>.json` with no page; either way the record `contract/<N>/desktop-<channel>.json` comes last, alone over a channel file of the same sequence |
 | `ducktape-mirror.sh` | core's release-ducktape outputs: `inputs/programs/` (`programs-<sha256>.tar.zst`, `programs.sha256`, `release.json`), `inputs/web/` (`web-<sha256>.tar.zst`, `web.sha256`) and `inputs/<platform>/ducktape-<platform>` and `halo-<platform>`, each with its `.sha256`, for `linux-x86_64`, `linux-aarch64` and `macos-aarch64` | nothing; it uploads to R2 under `ducktape/`, or `ducktape/nightly/` or `ducktape/development/` for `SIGNER_ENV_CHANNEL` `nightly` or `development`, each part only over an older one: the programs pack (judged by `release.json`'s `programs_time`, else its `time`) when `inputs/programs/` holds one, and the web pack with the binaries (judged by `time`) when `inputs/web/` is there; the `release.json` it writes keeps the bucket's newer part of each, and the download page to `app/index.html` |
-| `testflight.sh` | `inputs/archive/Ducktape.xcarchive.tar.gz`, `inputs/contract/contract.txt` | `publish.json`, asking for the tag `testflight/<build>`; on `live N` it uploads to TestFlight, then writes the record `contract/<N>/phone.json` naming the build; on `held N` it puts the archive at `contract/<N>/phone/` in R2 with the record `contract/<N>/phone.json` |
+| `testflight.sh` | `inputs/contract/contract.txt` and `sequence`, `SIGNER_ENV_FROM` (the archive `FROM`'s release record of the commit signs as its `ios-aarch64` installer), or `inputs/archive/Ducktape.xcarchive.tar.gz` when `switch` hands a held one over | `publish.json`, asking for the tag `testflight/<build>`; on `live N` it uploads to TestFlight, then writes the record `contract/<N>/phone.json` naming the build; on `held N` it puts the archive at `contract/<N>/phone/` in R2 with the record `contract/<N>/phone.json` |
 | `switch.sh` | `inputs/contract/contract.txt` (`live N` only), `SIGNER_ENV_CHANNEL` | nothing; `stable`, `nightly` or `development` copies `app/contract/<N>/<channel>.json` over `app/<channel>.json`, with the download page, when it is newer; `phone` fetches the held archive, checks its sha256 against `contract/<N>/phone.json` and uploads it with `testflight.sh` |
 
 - **developer-id** finds the Developer ID Application identity in the keychain, makes or reuses its
@@ -42,8 +45,9 @@ each client (desktop-stable, desktop-nightly, phone) before it stamps N, after
   entitlements that commit's app needs, and the profile check in `sign-app-macos.sh` still bounds
   them. Then `spctl` assesses the DMG and the app.
 - **release-manifest** builds `publish-release` from its own checkout before any key is read, then
-  runs it with the release key over both archives and the Mac DMG (`--installer`, signed into the
-  channel file's `installers`), signing each one's url under the mirror: `--sequence`, `--display` and `--published-at`
+  runs it with the release key over both archives, the Mac DMG and, when the `archive` job ran, the
+  phone's App Store archive (`--installer`, signed into the channel file's `installers`, the phone's
+  as `ios-aarch64`), signing each one's url under the mirror: `--sequence`, `--display` and `--published-at`
   (the commit's time, so every publish of one commit asks for the same tag, and the signer
   refuses a second record for it) come from `plan.json`, and `--record
   /shared/releases/app/` writes the release record. The archives stay in the check's work folder
@@ -51,9 +55,9 @@ each client (desktop-stable, desktop-nightly, phone) before it stamps N, after
   tag `release/<channel>/<sequence>` without putting them twice. `upload-order` is what
   `publish-release` printed: each archive's name, then the DMG's, in the order R2 takes them, the
   channel file last. It touches no mirror: a publish the signer refuses leaves R2 as it was.
-- **ducktape-mirror** publishes the node release core's `.forge/workflows/release-ducktape.toml`
-  builds, for its `mirror` job, under `ducktape/`, and with `CHANNEL` `nightly` the nightly
-  `release-ducktape-nightly.toml` builds, under `ducktape/nightly/` (core `ops/README.md` § A
+- **ducktape-mirror** publishes the node release core's `.forge/workflows/release-ducktape-stable.toml`
+  builds, for its `mirror` job, under `ducktape/`, and with `CHANNEL` `development` the one
+  `release-ducktape-development.toml` builds, under `ducktape/development/` (core `ops/README.md` § A
   ducktape release). It checks each file against its sha256, then uploads to that folder in R2: the
   programs and web packs first (immutable, named by their sha256, which each binary's build names),
   then each platform's `ducktape-<platform>` and `halo-<platform>` (the halo binary), each with its
@@ -80,8 +84,12 @@ each client (desktop-stable, desktop-nightly, phone) before it stamps N, after
   page, when its sequence is newer, and `phone` uploads the held archive through `testflight.sh`
   once its sha256 is the record's, that run's record replacing the held one. It asks for no tag: the
   hold did.
-- **testflight** unpacks the archive the `archive` job packed (`ops/testflight-archive.sh` on the
-  Mac release slot), takes its build number (`CFBundleVersion`, the commit's committer time) and runs
+- **testflight** builds `record-installer` from its own checkout, fetches the one tag
+  `release/<FROM>/<sequence>` (`release-record.sh`, the sequence being the commit's committer time
+  the contract job keeps), has `record-installer` verify that record under the pinned key and name
+  the `ios-aarch64` installer it signs for this commit, then fetches that archive (the one
+  release-stable's `archive` job packed with `ops/testflight-archive.sh` on the Mac release slot) and
+  refuses it unless its sha256 is the signed one, all before any key is read. It unpacks it, takes its build number (`CFBundleVersion`, the commit's committer time) and runs
   `xcodebuild -exportArchive` with destination `upload`, team `8464KRUNQG` and the notary key, which
   signs with a cloud-managed distribution certificate (`-allowProvisioningUpdates`; the key's role
   must be Admin, or App Manager with access to those certificates). Then it writes the record

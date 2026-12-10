@@ -7,7 +7,7 @@
 //!   it, same PID, argv passed through; on macOS it starts it as a new
 //!   launch of the installed bundle ([`boot`] module);
 //! - the running app ([`channel`]): its first frame is the healthy signal,
-//!   and from then on it checks the chosen channel (stable or nightly) at
+//!   and from then on it checks the chosen channel (stable or development) at
 //!   [`ducktape_updater::layout::BASE_URL`] now and hourly, downloads, verifies
 //!   and stages the next release for the next start, says so in one desktop
 //!   notice, and shows where it is in Settings › Updates. With "Update

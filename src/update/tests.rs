@@ -353,14 +353,14 @@ fn a_channel_file_verifies_and_a_strangers_signature_is_refused() {
         fetched.map(|verified| verified.map(|verified| verified.manifest.sequence))
     };
     publish(&bucket, Channel::Stable, 7, &release_of(script("a")));
-    assert_eq!(sequence(Channel::Nightly), None);
-    publish(&bucket, Channel::Nightly, 9, &release_of(script("n")));
+    assert_eq!(sequence(Channel::Development), None);
+    publish(&bucket, Channel::Development, 9, &release_of(script("n")));
     assert_eq!(sequence(Channel::Stable), Some(Ok(7)));
-    assert_eq!(sequence(Channel::Nightly), Some(Ok(9)));
+    assert_eq!(sequence(Channel::Development), Some(Ok(9)));
     let asked: Vec<String> = bucket.asked().into_iter().map(|(path, _)| path).collect();
     assert_eq!(
         asked,
-        ["nightly.json", "stable.json", "nightly.json"],
+        ["development.json", "stable.json", "development.json"],
         "one file per check"
     );
     let signed = SignedManifest::from_file(&bucket.files.lock().unwrap()["stable.json"]).unwrap();
@@ -377,17 +377,19 @@ fn a_channel_file_verifies_and_a_strangers_signature_is_refused() {
 }
 
 /// A pick kept in `<updates>/channel` reads back as picked; no file, or
-/// anything else in it, reads as stable.
+/// anything else in it, the retired nightly among them, reads as stable.
 #[test]
 fn the_kept_channel_reads_back_and_anything_else_is_stable() {
     use super::channel::{keep_channel, read_channel};
     let (_root, layout) = rig();
     assert_eq!(read_channel(&layout), Channel::Stable);
-    keep_channel(&layout, Channel::Nightly).unwrap();
-    assert_eq!(read_channel(&layout), Channel::Nightly);
+    keep_channel(&layout, Channel::Development).unwrap();
+    assert_eq!(read_channel(&layout), Channel::Development);
     keep_channel(&layout, Channel::Stable).unwrap();
     assert_eq!(read_channel(&layout), Channel::Stable);
     std::fs::write(layout.updates.join("channel"), "beta\n").unwrap();
+    assert_eq!(read_channel(&layout), Channel::Stable);
+    std::fs::write(layout.updates.join("channel"), "nightly\n").unwrap();
     assert_eq!(read_channel(&layout), Channel::Stable);
 }
 
@@ -599,12 +601,17 @@ fn a_manifest_below_the_highest_its_channel_showed_is_refused() {
         super::read_state(&layout.state_path()).unwrap(),
         Some(running.clone())
     );
-    publish(&bucket, Channel::Nightly, 1005, &release_of(script("n")));
-    super::channel::keep_channel(&layout, Channel::Nightly).unwrap();
-    let mut nightly = updater(Channel::Nightly);
-    block(nightly.check(&client(), Take::Automatic));
+    publish(
+        &bucket,
+        Channel::Development,
+        1005,
+        &release_of(script("n")),
+    );
+    super::channel::keep_channel(&layout, Channel::Development).unwrap();
+    let mut development = updater(Channel::Development);
+    block(development.check(&client(), Take::Automatic));
     assert_ne!(
-        nightly.shown().status,
+        development.shown().status,
         "Last check refused: sequence_replayed"
     );
 }
@@ -742,10 +749,10 @@ mod linux {
         );
     }
 
-    /// The channel switch, both ways. Nightly → Stable with stable older than
-    /// what runs: the nightly staged before the switch is dropped and nothing
-    /// older is taken; stable newer than what runs is. Stable → Nightly takes
-    /// the newest nightly at the next check.
+    /// The channel switch, both ways. Development → Stable with stable older than
+    /// what runs: the development staged before the switch is dropped and nothing
+    /// older is taken; stable newer than what runs is. Stable → Development takes
+    /// the newest development at the next check.
     #[test]
     fn a_channel_switch_never_goes_back_and_takes_the_other_channel_once_newer() {
         let bucket = Bucket::new();
@@ -760,9 +767,9 @@ mod linux {
         });
         crate::update::persist_phase(&layout, &installed).unwrap();
         let behind = publish(&bucket, Channel::Stable, pin - 10, &release_of(script("s")));
-        let nightly = publish(
+        let development = publish(
             &bucket,
-            Channel::Nightly,
+            Channel::Development,
             pin + 100,
             &release_of(script("n")),
         );
@@ -771,10 +778,12 @@ mod linux {
             crate::update::channel::keep_channel(&layout, channel).unwrap();
             updater.switch(channel);
         };
-        crate::update::channel::keep_channel(&layout, Channel::Nightly).unwrap();
-        let mut updater = updater(&layout, &bucket, Channel::Nightly);
+        crate::update::channel::keep_channel(&layout, Channel::Development).unwrap();
+        let mut updater = updater(&layout, &bucket, Channel::Development);
         block(updater.check(&client(), Take::Automatic));
-        assert!(matches!(state(&layout), Phase::Staged(ref staged) if staged.staged == nightly));
+        assert!(
+            matches!(state(&layout), Phase::Staged(ref staged) if staged.staged == development)
+        );
 
         pick(&mut updater, Channel::Stable);
         assert_eq!(
@@ -784,9 +793,9 @@ mod linux {
                 previous: None,
                 pinned_sequence: pin
             }),
-            "the nightly staged before the switch is dropped"
+            "the development staged before the switch is dropped"
         );
-        assert!(!layout.release_dir(nightly).exists());
+        assert!(!layout.release_dir(development).exists());
         block(updater.check(&client(), Take::Automatic));
         assert!(matches!(state(&layout), Phase::Idle(ref idle) if idle.current == a));
         let archive = layout::archive_name(&behind, &Platform::HOST.key());
@@ -808,10 +817,10 @@ mod linux {
         block(updater.check(&client(), Take::Automatic));
         assert!(matches!(state(&layout), Phase::Staged(ref staged) if staged.staged == stable));
 
-        pick(&mut updater, Channel::Nightly);
+        pick(&mut updater, Channel::Development);
         let newest = publish(
             &bucket,
-            Channel::Nightly,
+            Channel::Development,
             pin + 300,
             &release_of(script("n2")),
         );
@@ -1156,7 +1165,7 @@ mod linux {
         assert_eq!(state(&layout), staged);
     }
 
-    /// The person picks nightly while a stable check is downloading: the
+    /// The person picks development while a stable check is downloading: the
     /// download's answer is the old channel's, so it is dropped, never
     /// staged, and the next turn's switch collects what it left. Nothing is
     /// offered for a restart, and the next start runs what it ran.
@@ -1175,7 +1184,7 @@ mod linux {
         let picked = layout.clone();
         bucket.when_asked(
             &layout::archive_name(&b, &Platform::HOST.key()),
-            move || crate::update::channel::keep_channel(&picked, Channel::Nightly).unwrap(),
+            move || crate::update::channel::keep_channel(&picked, Channel::Development).unwrap(),
         );
         let mut updater = updater(&layout, &bucket, Channel::Stable);
         updater.start();
@@ -1186,7 +1195,7 @@ mod linux {
             state(&layout)
         );
         assert!(!updater.shown().restart, "no restart offered");
-        updater.switch(Channel::Nightly);
+        updater.switch(Channel::Development);
         assert_eq!(state(&layout), installed);
         assert!(!layout.release_dir(b).exists());
         assert_eq!(
@@ -1195,7 +1204,7 @@ mod linux {
         );
     }
 
-    /// A release stable staged, then the pick of nightly, then a start
+    /// A release stable staged, then the pick of development, then a start
     /// before the running app's switch dropped it (Restart pressed at
     /// once): the boot step drops the old channel's release, never flips.
     #[test]
@@ -1210,7 +1219,7 @@ mod linux {
             installed.pinned_sequence() + 1,
             script("b"),
         );
-        crate::update::channel::keep_channel(&layout, Channel::Nightly).unwrap();
+        crate::update::channel::keep_channel(&layout, Channel::Development).unwrap();
         assert_eq!(
             boot_at(&layout, &layout.release_exe(a)).unwrap(),
             Boot::Run(installed.clone())
@@ -1448,8 +1457,8 @@ mod linux {
         assert_eq!(noticed_here(), ["withdrawn", ready.as_str()]);
         assert_eq!(rows(&center), ready_row(false), "the staged release's row");
 
-        crate::update::channel::keep_channel(&layout, Channel::Nightly).unwrap();
-        running.switch(Channel::Nightly);
+        crate::update::channel::keep_channel(&layout, Channel::Development).unwrap();
+        running.switch(Channel::Development);
         assert_eq!(noticed_here(), ["withdrawn"], "the switch dropped it");
         assert_eq!(rows(&center), [], "and its row");
 
@@ -1546,7 +1555,7 @@ mod linux {
         );
         noticed_here();
 
-        crate::update::channel::keep_channel(&layout, Channel::Nightly).unwrap();
+        crate::update::channel::keep_channel(&layout, Channel::Development).unwrap();
         let Boot::Run(phase) = boot_at(&layout, &layout.release_exe(b)).unwrap() else {
             panic!("B does not run");
         };
@@ -1558,7 +1567,7 @@ mod linux {
             layout.clone(),
             phase,
             keys(),
-            Channel::Nightly,
+            Channel::Development,
             &bucket.base,
         )
         .with_center(center.clone())
@@ -1570,7 +1579,7 @@ mod linux {
             "C's row went, B's stays"
         );
 
-        updater(&layout, &bucket, Channel::Nightly)
+        updater(&layout, &bucket, Channel::Development)
             .with_center(center.clone())
             .start();
         assert_eq!(rows(&center), [installed], "a plain start leaves it");

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The signer's r2-mirror tool: `r2-mirror.sh <inputs> <out>` uploads a published release to the R2 mirror once publish has recorded and tagged it: the archives and installers, then on the contract job's `live N` (inputs/contract/contract.txt) the download page (download-page.py) and the channel file installed apps read after them.
+# The signer's r2-mirror tool: `r2-mirror.sh <inputs> <out>` uploads a published release to the R2 mirror once the needed job that wrote CHANNEL's channel file has recorded and tagged it: the archives and installers, the phone's App Store archive among them when the archive job ran, then on the contract job's `live N` (inputs/contract/contract.txt) the download page (download-page.py) and the channel file installed apps read after them.
 # On `held N` the channel file goes to app/contract/N/ instead, for the switch tool to offer at the roll; either way the record a roll onto N waits on (r2.sh) follows it. It mirrors only over an older sequence at the same place, writes only the record over the same one, and reads the R2 credentials from the keychain (ops/signer/README.md).
 set -euo pipefail
 inputs=${1:?the inputs folder the signer hands over}
@@ -13,13 +13,17 @@ case "$verdict" in
   *) echo "r2-mirror: the contract job says $verdict, not live or held: not mirrored" >&2; exit 1 ;;
 esac
 mirror=$publisher/app
-channel_file="$inputs/publish/$channel.json"
+published=("$inputs"/*/"$channel.json")
+[[ ${#published[@]} -eq 1 && -f "${published[0]}" ]] || { echo "r2-mirror: no one needed job wrote $channel.json: not mirrored" >&2; exit 1; }
+channel_file=${published[0]}
+phone=()
+if [[ -d "$inputs/archive" ]]; then phone=(installers:ios-aarch64="$inputs/archive/Ducktape.xcarchive.tar.gz"); fi
 staged="$(dirname "$out")/mirrored"
 mkdir -p "$staged" "$out"
-sequence=$(python3 - "$channel_file" "$inputs/publish/upload-order" "$staged" \
+sequence=$(python3 - "$channel_file" "$(dirname "$channel_file")/upload-order" "$staged" \
   artifacts:linux-x86_64="$inputs/linux/ducktape-app-x86_64-unknown-linux-gnu.tar.gz" \
   artifacts:macos-aarch64="$inputs/macos-sign/ducktape-app-aarch64-apple-darwin.app.tar.gz" \
-  installers:macos-aarch64="$inputs/macos-sign/ducktape-app-aarch64-apple-darwin.dmg" <<'PY'
+  installers:macos-aarch64="$inputs/macos-sign/ducktape-app-aarch64-apple-darwin.dmg" ${phone[@]+"${phone[@]}"} <<'PY'
 import hashlib, json, shutil, sys
 from pathlib import Path
 channel_file, order, staged = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3])
@@ -70,7 +74,7 @@ r2_open
 if [[ "$mirrored" -lt "$sequence" ]]; then
   while read -r name; do
     case "$name" in
-      *.tar.gz|*.dmg) cache="public, max-age=31536000, immutable" ;;
+      *.gz|*.dmg) cache="public, max-age=31536000, immutable" ;;
       *) cache="public, max-age=60" ;;
     esac
     r2 s3 cp "$staged/$name" "s3://$bucket/app/$name" --cache-control "$cache"

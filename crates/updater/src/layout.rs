@@ -5,7 +5,7 @@
 //!
 //! ```text
 //! https://dl.ducktape.industries/app/stable.json                        a channel's manifest and its signature
-//! https://dl.ducktape.industries/app/nightly.json                       the other channel's
+//! https://dl.ducktape.industries/app/development.json                   the other channel's
 //! https://dl.ducktape.industries/app/Ducktape-<sha256>-<os>-<arch>.tar.gz   one archive per platform
 //! https://dl.ducktape.industries/app/Ducktape-<sha256>-<os>-<arch>.dmg      an installer, where a platform has one
 //! ```
@@ -32,7 +32,7 @@ pub enum Channel {
 }
 
 impl Channel {
-    pub const ALL: [Channel; 3] = [Channel::Stable, Channel::Nightly, Channel::Development];
+    pub const ALL: [Channel; 2] = [Channel::Stable, Channel::Development];
 
     /// The manifest's `channel` field and its file's stem.
     pub fn name(self) -> &'static str {
@@ -44,7 +44,7 @@ impl Channel {
     }
 
     pub fn of(name: &str) -> Option<Channel> {
-        Channel::ALL
+        [Channel::Stable, Channel::Nightly, Channel::Development]
             .into_iter()
             .find(|channel| channel.name() == name)
     }
@@ -88,6 +88,7 @@ mod tests {
         assert_eq!(Channel::Development.file(), "development.json");
         assert_eq!(Channel::of("development"), Some(Channel::Development));
         assert_eq!(Channel::of("beta"), None);
+        assert_eq!(Channel::ALL, [Channel::Stable, Channel::Development]);
         assert_eq!(Channel::default(), Channel::Stable);
         assert!(BASE_URL.starts_with("https://") && BASE_URL.ends_with('/'));
         let sha = Sha::digest(b"archive");

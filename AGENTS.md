@@ -78,9 +78,9 @@ blob is successfully held. no local."
   Operator workers merge their own changes. eddy (account 18) merges his own
   changes, and the changes brought over from his GitHub pull requests are his
   to land; chief merges one of them only if eddy agrees.
-- Releases are records, not branches: the nightly and development channels
-  build `main`'s commit, and `release-stable.toml` runs on no event, so a
-  stable is cut only by an explicit dispatch once one is wired.
+- Releases are records, not branches: the stable and development channels
+  each build a `main` commit on their own dispatch, and a cut stable release
+  is the release; nothing promotes one channel's build into another.
 - A checkout reaches forge through a remote `forge`, with git-remote-duck
   (a link of that name to a release `ducktape`, which acts as the helper under it) on `PATH`:
   `git remote add forge duck://duckpond-725bcad1/forge/app` and
