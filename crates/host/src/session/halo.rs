@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use super::{Account, Prefs, Session, Slice, spawn_on_runtime};
 use crate::backend::RpcClient;
 use crate::backend::founding::Seat;
-use crate::contract::{HaloAsked, HaloEnd, HaloTold};
+use crate::contract::{HaloAsked, HaloEnd, HaloStop, HaloTold};
 
 const HALO: &str = "halo";
 const SHELL: &str = "shell";
@@ -22,7 +22,7 @@ pub enum Run {
     Starting,
     Fetching(u8),
     Listed,
-    Stopped(String),
+    Stopped(HaloStop),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,7 +75,6 @@ pub struct HaloState {
     pub ruled: Option<Result<Ruled, String>>,
     pub sending: bool,
     pub refused: Option<String>,
-    pub unlisted: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -85,7 +84,7 @@ pub enum Next {
     Relaunch,
     Read,
     Start,
-    Stop,
+    Stop(HaloStop),
 }
 
 impl HaloState {
@@ -102,10 +101,6 @@ impl HaloState {
             }
             HaloTold::Ended(HaloEnd::Asked) => {
                 self.ruled = None;
-                if let Some(why) = self.unlisted.take() {
-                    self.run = Run::Stopped(why);
-                    return Next::Nothing;
-                }
                 self.run = Run::Off;
                 match on {
                     true => Next::Start,
@@ -114,13 +109,11 @@ impl HaloState {
             }
             HaloTold::Ended(HaloEnd::EndpointLost) => {
                 self.run = Run::Starting;
-                self.unlisted = None;
                 Next::Relaunch
             }
-            HaloTold::Ended(HaloEnd::Failed(said)) => {
-                self.run = Run::Stopped(said);
+            HaloTold::Ended(HaloEnd::Stopped(stop)) => {
+                self.run = Run::Stopped(stop);
                 self.ruled = None;
-                self.unlisted = None;
                 Next::Nothing
             }
         }
@@ -128,10 +121,7 @@ impl HaloState {
 
     pub fn unlisted(&mut self, why: String) -> Next {
         match self.run {
-            Run::Starting => {
-                self.unlisted = Some(why);
-                Next::Stop
-            }
+            Run::Starting => Next::Stop(HaloStop::Unlisted(why)),
             _ => Next::Nothing,
         }
     }
@@ -150,7 +140,6 @@ impl HaloState {
         self.run = Run::Starting;
         self.ruled = None;
         self.refused = None;
-        self.unlisted = None;
     }
 
     pub fn switched(&mut self, ruled: Result<Ruled, String>) {
@@ -197,7 +186,8 @@ pub struct Halo {
     session: Entity<Session>,
     account: Entity<Account>,
     prefs: Entity<Slice<Prefs>>,
-    told: Option<Task<()>>,
+    told: mpsc::UnboundedSender<HaloTold>,
+    _hearing: Task<()>,
     listen: Option<Task<()>>,
     call: Option<Task<()>>,
     _session: Subscription,
@@ -215,13 +205,23 @@ impl Halo {
         let on_session = cx.observe(&session, |this, _, cx| this.consider(cx));
         let on_account = cx.observe(&account, |this, _, cx| this.consider(cx));
         let on_prefs = cx.observe(&prefs, |this, _, cx| this.consider(cx));
+        let (told, mut hearing) = mpsc::unbounded();
+        let hearing = cx.spawn(async move |this, cx| {
+            while let Some(told) = hearing.next().await {
+                let heard = this.update(cx, |this, cx| this.heard(told, cx));
+                if heard.is_err() {
+                    return;
+                }
+            }
+        });
         Self {
             state: HaloState::default(),
             asked: None,
             session,
             account,
             prefs,
-            told: None,
+            told,
+            _hearing: hearing,
             listen: None,
             call: None,
             _session: on_session,
@@ -298,7 +298,7 @@ impl Halo {
             }
             Run::Starting | Run::Fetching(_) | Run::Listed => {
                 if let Some(asked) = &self.asked {
-                    halos.stop(asked);
+                    halos.stop(asked, HaloEnd::Asked);
                 }
             }
         }
@@ -308,19 +308,10 @@ impl Halo {
         let Some(halos) = crate::contract::os().halos() else {
             return;
         };
-        let (told, mut hearing) = mpsc::unbounded();
-        halos.start(asked.clone(), told);
+        halos.start(asked.clone(), self.told.clone());
         self.asked = Some(asked);
         self.listen = None;
         self.edit(HaloState::started, cx);
-        self.told = Some(cx.spawn(async move |this, cx| {
-            while let Some(told) = hearing.next().await {
-                let heard = this.update(cx, |this, cx| this.heard(told, cx));
-                if heard.is_err() {
-                    return;
-                }
-            }
-        }));
     }
 
     fn heard(&mut self, told: HaloTold, cx: &mut Context<Self>) {
@@ -359,10 +350,10 @@ impl Halo {
             }
             Next::Read => self.read(cx),
             Next::Start => self.consider(cx),
-            Next::Stop => {
+            Next::Stop(stop) => {
                 let halos = crate::contract::os().halos();
                 if let (Some(halos), Some(asked)) = (halos, &self.asked) {
-                    halos.stop(asked);
+                    halos.stop(asked, HaloEnd::Stopped(stop));
                 }
             }
         }
@@ -425,7 +416,7 @@ impl Drop for Halo {
             return;
         };
         if let Some(asked) = &self.asked {
-            halos.stop(asked);
+            halos.leave(asked, &self.told);
         }
     }
 }
@@ -539,7 +530,6 @@ mod tests {
             ruled: Some(Ok(ruled)),
             sending: false,
             refused: None,
-            unlisted: None,
         }
     }
 
@@ -569,9 +559,10 @@ mod tests {
             Next::Relaunch
         );
         assert_eq!(state.run, Run::Starting);
-        let failed = HaloTold::Ended(HaloEnd::Failed("halo: no owner".to_owned()));
+        let exited = HaloStop::Exited("halo: no owner".to_owned());
+        let failed = HaloTold::Ended(HaloEnd::Stopped(exited.clone()));
         assert_eq!(state.told(failed, true), Next::Nothing);
-        assert_eq!(state.run, Run::Stopped("halo: no owner".to_owned()));
+        assert_eq!(state.run, Run::Stopped(exited));
         assert_eq!(state.listed(), Next::Nothing);
         let asked = HaloTold::Ended(HaloEnd::Asked);
         assert_eq!(state.told(asked.clone(), false), Next::Nothing);
@@ -586,13 +577,13 @@ mod tests {
         state.started();
         let listen = Next::Listen("http://127.0.0.1:4000".to_owned());
         assert_eq!(state.told(serving(), true), listen);
-        assert_eq!(state.unlisted("503: not listed".to_owned()), Next::Stop);
+        let unlisted = HaloStop::Unlisted("503: not listed".to_owned());
+        let stop = Next::Stop(unlisted.clone());
+        assert_eq!(state.unlisted("503: not listed".to_owned()), stop);
         assert_eq!(state.run, Run::Starting);
-        let asked = HaloTold::Ended(HaloEnd::Asked);
-        assert_eq!(state.told(asked, true), Next::Nothing);
-        assert_eq!(state.run, Run::Stopped("503: not listed".to_owned()));
-        state.started();
-        assert_eq!(state.unlisted, None);
+        let ended = HaloTold::Ended(HaloEnd::Stopped(unlisted.clone()));
+        assert_eq!(state.told(ended, true), Next::Nothing);
+        assert_eq!(state.run, Run::Stopped(unlisted));
         state.run = Run::Listed;
         assert_eq!(state.unlisted("late".to_owned()), Next::Nothing);
     }
@@ -603,7 +594,7 @@ mod tests {
         assert!(state.starts(true, true));
         assert!(!state.starts(false, true));
         assert!(!state.starts(true, false));
-        state.run = Run::Stopped("gone".to_owned());
+        state.run = Run::Stopped(HaloStop::Exited("gone".to_owned()));
         assert!(!state.starts(true, true));
         state.run = Run::Listed;
         assert!(!state.starts(true, true));

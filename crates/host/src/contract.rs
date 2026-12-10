@@ -199,10 +199,13 @@ pub trait Videos: Send + Sync {
 
 /// This computer's halos, one per network: each a process of its own with a node key of its own.
 pub trait Halos: Send + Sync {
-    /// Runs the halo `asked` names, telling `told` each step of it, its end last.
+    /// Has `told` hear the halo `asked` names, each step of it and its end last: the one that
+    /// runs, its newest step told first, else one started for it.
     fn start(&self, asked: HaloAsked, told: futures::channel::mpsc::UnboundedSender<HaloTold>);
-    /// Ends the halo `asked` names; its end is told as [`HaloEnd::Asked`].
-    fn stop(&self, asked: &HaloAsked);
+    /// Ends the halo `asked` names as `end`, told to everyone hearing it.
+    fn stop(&self, asked: &HaloAsked, end: HaloEnd);
+    /// `told` hears the halo `asked` names no more; it ends once no one hears it.
+    fn leave(&self, asked: &HaloAsked, told: &futures::channel::mpsc::UnboundedSender<HaloTold>);
 }
 
 /// The halo of one network, as the host asks the shell to run it.
@@ -241,8 +244,19 @@ pub enum HaloEnd {
     Asked,
     /// It lost every endpoint to its network: the end its own contract runs it again on.
     EndpointLost,
-    /// It ended for this reason, the last line it said.
-    Failed(String),
+    /// It stopped, for this reason.
+    Stopped(HaloStop),
+}
+
+/// Why a halo stopped.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HaloStop {
+    /// The release's halo could not be fetched, placed or started here: what went wrong.
+    Unstarted(String),
+    /// It ended on its own: the last line it said.
+    Exited(String),
+    /// Its network did not list it, so the host ended it: the node's answer.
+    Unlisted(String),
 }
 
 /// A node installed on this computer: the latest ducktape release fetched, then registered with

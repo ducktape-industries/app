@@ -3,6 +3,7 @@
 use super::setting;
 use crate::a11y::Control as _;
 use crate::shell::ink::{self, Ink, mono, sans};
+use ducktape_host::contract::HaloStop;
 use ducktape_host::session::{Halo, HaloRun, HaloState, Hosted, Ruled, Switch};
 use gpui_kit::*;
 
@@ -88,17 +89,39 @@ fn running(halo: &Entity<Halo>, state: &HaloState, network: &str, ink: &Ink) -> 
             row.child(line(format!("Getting the halo… {percent}%"), ink.ink))
         }
         HaloRun::Listed => row.child(line(format!("Running · listed on {network}"), ink.ink)),
-        HaloRun::Stopped(why) => {
+        HaloRun::Stopped(stop) => {
             let start = sent(halo, |halo, cx| halo.start_again(cx));
-            row.child(line(format!("Stopped: {why}"), ink.danger))
-                .child(text_link(
-                    "settings/halo/start",
-                    "Start the halo",
-                    "Start",
-                    start,
-                    ink,
-                ))
+            let (plain, detail) = stopped(stop, network);
+            let told = div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .gap(px(4.))
+                .child(line(plain, ink.danger))
+                .child(mono(400, 12.).text_color(ink.muted).child(detail));
+            row.child(told).child(text_link(
+                "settings/halo/start",
+                "Start the halo",
+                "Start",
+                start,
+                ink,
+            ))
         }
+    }
+}
+
+fn stopped(stop: &HaloStop, network: &str) -> (String, String) {
+    match stop {
+        HaloStop::Unstarted(why) => (
+            "This computer couldn't start its halo.".to_owned(),
+            why.clone(),
+        ),
+        HaloStop::Exited(said) => ("The halo stopped unexpectedly.".to_owned(), said.clone()),
+        HaloStop::Unlisted(why) => (
+            format!("{network} hasn't listed this halo, so it was stopped."),
+            why.clone(),
+        ),
     }
 }
 
