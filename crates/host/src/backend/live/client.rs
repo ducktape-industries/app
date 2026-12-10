@@ -8,7 +8,7 @@ use futures::SinkExt as _;
 use futures::StreamExt as _;
 use live_wire::{
     Alias, Control, DatagramHeader, End, Ending, GroupHeader, HANDSHAKE_WAIT, Hello, Proof,
-    RequestId, Scheme, WsFrame,
+    RequestId, WsFrame,
 };
 #[cfg(not(feature = "browser"))]
 use live_wire::{IDLE, KEEP_ALIVE};
@@ -1085,11 +1085,12 @@ where
     let status = rpc.status().await.map_err(super::super::refused)?;
     let port = rpc.live_port().await.map_err(super::super::refused)?;
     let key = super::super::seated_key(&status.network).await?;
+    let scheme = super::super::seated_scheme(&status.network)?;
     let endpoint = rpc.endpoint().to_owned();
     let carried_to = client.upgrade().and_then(|inner| inner.carried_to);
     let hello = Hello {
         chain: carried_to.unwrap_or(status.genesis),
-        scheme: Scheme::Ed25519,
+        scheme,
         key,
     };
     let node = &status.identity;
@@ -1146,10 +1147,11 @@ where
 async fn dial(rpc: &RpcClient, client: Weak<Inner>) -> Result<Arc<Conn>, Error> {
     let status = rpc.status().await.map_err(super::super::refused)?;
     let key = super::super::seated_key(&status.network).await?;
+    let scheme = super::super::seated_scheme(&status.network)?;
     let carried_to = client.upgrade().and_then(|inner| inner.carried_to);
     let hello = Hello {
         chain: carried_to.unwrap_or(status.genesis),
-        scheme: Scheme::Ed25519,
+        scheme,
         key,
     };
     over_ws(rpc, &hello, &status.identity, &client)

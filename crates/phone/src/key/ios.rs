@@ -11,6 +11,10 @@
 //!   the call, `out` is 32 bytes the caller owns.
 //! - `ducktape_device_key_sign(alias, message, length, out)`: `message` is
 //!   borrowed for the call, `out` is 64 bytes the caller owns.
+//! - `ducktape_device_key_seed(alias, out)`: `out` is 32 bytes the caller
+//!   owns and wipes.
+//! - `ducktape_device_key_exists(alias, out)`: `out` is one byte the caller
+//!   owns, 1 when a key is kept under `alias`.
 //! - `ducktape_device_key_storage(alias, sealed, level)`: `sealed` is one
 //!   byte the caller owns; `*level` is set to a C string from `strdup`
 //!   that the caller frees.
@@ -24,6 +28,8 @@ use super::KeyResult;
 
 unsafe extern "C" {
     fn ducktape_device_key_public_key(alias: *const c_char, out: *mut u8) -> *mut c_char;
+    fn ducktape_device_key_seed(alias: *const c_char, out: *mut u8) -> *mut c_char;
+    fn ducktape_device_key_exists(alias: *const c_char, out: *mut u8) -> *mut c_char;
     fn ducktape_device_key_sign(
         alias: *const c_char,
         message: *const u8,
@@ -82,6 +88,24 @@ pub(super) fn public_key(alias: &str) -> KeyResult<[u8; 32]> {
     // SAFETY: `alias` is a NUL-terminated string alive for the call, `out`
     // is the 32 bytes the Swift side writes (its `copyBytes(count: 32)`).
     said(unsafe { ducktape_device_key_public_key(alias.as_ptr(), out.as_mut_ptr()) })?;
+    Ok(out)
+}
+
+pub(super) fn exists(alias: &str) -> KeyResult<bool> {
+    let alias = c_string(alias)?;
+    let mut out = 0u8;
+    // SAFETY: `alias` is a NUL-terminated string alive for the call, `out`
+    // is the one byte the Swift side writes.
+    said(unsafe { ducktape_device_key_exists(alias.as_ptr(), &mut out) })?;
+    Ok(out == 1)
+}
+
+pub(super) fn seed(alias: &str) -> KeyResult<zeroize::Zeroizing<[u8; 32]>> {
+    let alias = c_string(alias)?;
+    let mut out = zeroize::Zeroizing::new([0; 32]);
+    // SAFETY: `alias` is a NUL-terminated string alive for the call, `out`
+    // is the 32 bytes the Swift side writes.
+    said(unsafe { ducktape_device_key_seed(alias.as_ptr(), out.as_mut_ptr()) })?;
     Ok(out)
 }
 

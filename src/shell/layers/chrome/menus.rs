@@ -194,6 +194,13 @@ impl Chrome {
         };
         let detail = format!("account {number} · {}", bar.network);
         let menu = Overlay::Menu(Popover::Account);
+        let words_to_move = self
+            .drawn
+            .read(cx)
+            .get()
+            .menu
+            .as_ref()
+            .is_some_and(|states| states.account.recovery_to_move);
         let account_view = self.role_view(abi::role::PROGRAMS, cx);
         let opens = |program: &'static str, route: Option<&'static str>| {
             self.closing(
@@ -257,6 +264,14 @@ impl Chrome {
                 self.closing(menu, self.on_account(Account::recovery_key_make)),
                 ink,
             ));
+        if words_to_move {
+            rows = rows.child(self.menu_row(
+                "recovery-key-move",
+                "Move your recovery key…",
+                self.closing(menu, self.on_account(Account::recover_show)),
+                ink,
+            ));
+        }
         let body = div()
             .flex()
             .flex_col()

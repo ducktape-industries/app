@@ -54,13 +54,16 @@ use commonware_codec::DecodeExt as _;
 use commonware_cryptography::Verifier as _;
 use commonware_cryptography::ed25519;
 use ducktape_host::push::{
-    AT_WINDOW_MS, ATTEND_ROUTE, NAMESPACE, ROUTE, Registration, SEEN_ROUTE, Seen,
+    AT_WINDOW_MS, ATTEND_ROUTE, KeyScheme, NAMESPACE, ROUTE, Registration, SEEN_ROUTE, Seen,
 };
 use http_body_util::{BodyExt as _, Full};
 use hyper::body::Bytes;
 use hyper::{Request, Response, StatusCode};
 
 const BODY_LIMIT: usize = 4096;
+
+const SIGNED_BODY_LIMIT: usize =
+    BODY_LIMIT + 2 * (mldsa::PUBLIC_KEY_LEN - 32) + 2 * (mldsa::PROOF_LEN - 64);
 
 const RECHECK_EVERY: Duration = Duration::from_secs(60 * 60);
 
@@ -298,7 +301,7 @@ fn rows_of(bytes: &[u8]) -> Result<Vec<Row>, String> {
 
 /// `registration` checked for what needs no node: its fields, its time
 /// against `now` (unix ms), its signature. The key it names, decoded.
-pub fn checked(registration: &Registration, now: u64) -> Result<[u8; 32], Refused> {
+pub fn checked(registration: &Registration, now: u64) -> Result<Vec<u8>, Refused> {
     taken(&registration.kind, &registration.env)?;
     let most = match registration.kind.as_str() {
         "web" => BODY_LIMIT,
@@ -324,6 +327,7 @@ pub fn checked(registration: &Registration, now: u64) -> Result<[u8; 32], Refuse
     }
     signed_by(
         &registration.key,
+        registration.scheme,
         &registration.sig,
         (NAMESPACE, &registration.preimage()),
         registration.at,
@@ -336,25 +340,27 @@ pub fn checked(registration: &Registration, now: u64) -> Result<[u8; 32], Refuse
 /// decoded.
 pub fn signed_by(
     key: &str,
+    scheme: KeyScheme,
     sig: &str,
     (namespace, preimage): (&[u8], &[u8]),
     at: u64,
     now: u64,
-) -> Result<[u8; 32], Refused> {
+) -> Result<Vec<u8>, Refused> {
     if at.abs_diff(now) > AT_WINDOW_MS {
         return Err(bad("the registration's time is too far from now"));
     }
-    let key: [u8; 32] = hex(key)?
-        .try_into()
-        .map_err(|_| bad("the key is 32 bytes"))?;
-    let sig: [u8; 64] = hex(sig)?
-        .try_into()
-        .map_err(|_| bad("the signature is 64 bytes"))?;
-    let public = ed25519::PublicKey::decode(key.as_slice())
-        .map_err(|_| bad("the key is not an Ed25519 public key"))?;
-    let signature = ed25519::Signature::decode(sig.as_slice())
-        .map_err(|_| bad("the signature does not decode"))?;
-    if !public.verify(namespace, preimage, &signature) {
+    let (key, sig) = (hex(key)?, hex(sig)?);
+    let signed = match scheme {
+        KeyScheme::Ed25519 => {
+            let public = ed25519::PublicKey::decode(key.as_slice())
+                .map_err(|_| bad("the key is not an Ed25519 public key"))?;
+            let signature = ed25519::Signature::decode(sig.as_slice())
+                .map_err(|_| bad("the signature does not decode"))?;
+            public.verify(namespace, preimage, &signature)
+        }
+        KeyScheme::MlDsa65 => mldsa::verify(&key, namespace, preimage, &sig),
+    };
+    if !signed {
         return Err(bad("the signature is not the key's over this registration"));
     }
     Ok(key)
@@ -531,7 +537,7 @@ impl Door {
     pub async fn acting(
         &self,
         chain: &str,
-        key: [u8; 32],
+        key: Vec<u8>,
         account: u64,
     ) -> Result<Arc<Followed>, Refused> {
         let (mut followed, mut unknown) = (None, false);
@@ -554,7 +560,7 @@ impl Door {
         let acts = noded_client::identity::account_of_key(
             &network.client,
             &name,
-            key.to_vec(),
+            key,
             &*self.reader,
         )
         .await
@@ -688,7 +694,7 @@ impl Door {
                 "too many registrations: retry in a minute\n".into(),
             ));
         }
-        let body = http_body_util::Limited::new(body, BODY_LIMIT).collect();
+        let body = http_body_util::Limited::new(body, SIGNED_BODY_LIMIT).collect();
         match tokio::time::timeout(self.deadline, body).await {
             Err(_) => Err(reply(
                 408,
@@ -813,6 +819,7 @@ mod tests {
             chain: "testkit-0a1b2c3d".into(),
             account: 15,
             key: String::new(),
+            scheme: KeyScheme::Ed25519,
             kind: "voip".into(),
             token: "ab12".into(),
             env: "sandbox".into(),
@@ -886,6 +893,34 @@ mod tests {
             ..good
         };
         assert!(checked(&reader, NOW).is_ok());
+    }
+
+    #[test]
+    fn an_mldsa_registration_is_checked_by_its_scheme() {
+        let key = mldsa::SigningKey::from_seed(&[7; mldsa::SEED_LEN]);
+        let mut registration = Registration {
+            scheme: KeyScheme::MlDsa65,
+            at: NOW,
+            ..voip()
+        };
+        registration.key = noded_client::hex::hex_encode(&key.public_key());
+        registration.sig =
+            noded_client::hex::hex_encode(&key.sign(NAMESPACE, &registration.preimage()));
+        assert_eq!(
+            checked(&registration, NOW),
+            Ok(key.public_key()),
+            "an ML-DSA-65 registration is taken"
+        );
+        let named_ed25519 = Registration {
+            scheme: KeyScheme::Ed25519,
+            ..registration.clone()
+        };
+        assert!(checked(&named_ed25519, NOW).is_err());
+        let tampered = Registration {
+            token: "ab13".into(),
+            ..registration
+        };
+        assert!(checked(&tampered, NOW).unwrap_err().1.contains("signature"));
     }
 
     #[test]

@@ -11,7 +11,8 @@
 //!   sees only the system class loader).
 //! - called from here, on any thread (attached for good on first call; the
 //!   store takes its own lock): the static `publicKey(String): byte[]`,
-//!   `sign(String, byte[]): byte[]` and `storage(String): Map`. Every local
+//!   `sign(String, byte[]): byte[]`, `seed(String): byte[]` and
+//!   `storage(String): Map`. Every local
 //!   reference lives in the attach call's own frame.
 #![allow(unsafe_code, reason = "the JNI entry the Kotlin key store calls")]
 
@@ -61,6 +62,39 @@ pub(super) fn public_key(alias: &str) -> KeyResult<[u8; 32]> {
     bytes
         .try_into()
         .map_err(|bytes: Vec<u8>| format!("Keystore answered a {}-byte public key", bytes.len()))
+}
+
+pub(super) fn exists(alias: &str) -> KeyResult<bool> {
+    ask(|env, class| {
+        let alias = env.new_string(alias)?;
+        env.call_static_method(
+            class,
+            jni_str!("exists"),
+            jni_sig!("(Ljava/lang/String;)Z"),
+            &[JValue::Object(&alias)],
+        )?
+        .z()
+    })
+}
+
+pub(super) fn seed(alias: &str) -> KeyResult<zeroize::Zeroizing<[u8; 32]>> {
+    let bytes = zeroize::Zeroizing::new(ask(|env, class| {
+        let alias = env.new_string(alias)?;
+        let answer = env
+            .call_static_method(
+                class,
+                jni_str!("seed"),
+                jni_sig!("(Ljava/lang/String;)[B"),
+                &[JValue::Object(&alias)],
+            )?
+            .l()?;
+        bytes_of(env, answer)
+    })?);
+    let seed: [u8; 32] = bytes
+        .as_slice()
+        .try_into()
+        .map_err(|_| format!("Keystore answered a {}-byte seed", bytes.len()))?;
+    Ok(zeroize::Zeroizing::new(seed))
 }
 
 pub(super) fn sign(alias: &str, message: &[u8]) -> KeyResult<[u8; 64]> {

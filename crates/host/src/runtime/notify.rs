@@ -722,10 +722,12 @@ pub async fn signed_seen(chain: &str, tag: &str) -> Option<crate::push::Seen> {
     let props = super::roster::of_chain(chain)?.props.borrow().clone()?;
     let signing = signing(&props).filter(|signing| signing.chain == chain)?;
     let key = noded_client::hex::hex_decode(&signing.key).ok()?;
+    let scheme = crate::backend::seated_scheme_of(&key).ok()?;
     let mut seen = crate::push::Seen {
         chain: signing.chain,
         account: signing.account,
         key: signing.key,
+        scheme: crate::push::KeyScheme::of(scheme)?,
         tag: tag.to_owned(),
         at: now_ms(),
         sig: String::new(),

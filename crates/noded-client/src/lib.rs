@@ -38,20 +38,21 @@ use wire::{
     TxAsk, TxPage, TxRange, Watch, route,
 };
 
-/// What signs a frame or a consent: an ed25519 key, wherever it is kept.
-/// `sign` answers the ed25519 signature over commonware's
+/// What signs a frame or a consent: one key of one scheme, wherever it is
+/// kept. `sign` answers its signature over commonware's
 /// `union_unique(namespace, message)`, which is what the node checks a
 /// frame's proof and identity a consent against, or why it could not sign
-/// (the key is locked, the key store refused). `public_key` cannot fail: a
-/// signer is made for one key, known when it is made, so a frame never
-/// names one key and carries another's proof.
+/// (the key is locked, the key store refused). `scheme` and `public_key`
+/// cannot fail: a signer is made for one key, known when it is made, so a
+/// frame never names one key and carries another's proof.
 pub trait Signer: Send + Sync {
-    fn public_key(&self) -> [u8; 32];
+    fn scheme(&self) -> abi::Scheme;
+    fn public_key(&self) -> Vec<u8>;
     fn sign<'a>(
         &'a self,
         namespace: &'a [u8],
         message: &'a [u8],
-    ) -> rt::Fut<'a, std::result::Result<[u8; 64], SignError>>;
+    ) -> rt::Fut<'a, std::result::Result<Vec<u8>, SignError>>;
 }
 
 /// Why a [`Signer`] did not sign, in words for the person.
@@ -71,11 +72,14 @@ impl std::error::Error for SignError {}
 /// compile, so a client whose key is another (the phone's) leaves it off.
 #[cfg(feature = "commonware")]
 impl Signer for commonware_cryptography::ed25519::PrivateKey {
-    fn public_key(&self) -> [u8; 32] {
-        let key = commonware_cryptography::Signer::public_key(self);
-        key.as_ref()
-            .try_into()
-            .expect("an ed25519 public key is 32 bytes")
+    fn scheme(&self) -> abi::Scheme {
+        abi::Scheme::Ed25519
+    }
+
+    fn public_key(&self) -> Vec<u8> {
+        commonware_cryptography::Signer::public_key(self)
+            .as_ref()
+            .to_vec()
     }
 
     /// Never refuses: the key is in memory.
@@ -83,12 +87,30 @@ impl Signer for commonware_cryptography::ed25519::PrivateKey {
         &'a self,
         namespace: &'a [u8],
         message: &'a [u8],
-    ) -> rt::Fut<'a, std::result::Result<[u8; 64], SignError>> {
+    ) -> rt::Fut<'a, std::result::Result<Vec<u8>, SignError>> {
         let signature = commonware_cryptography::Signer::sign(self, namespace, message);
-        Box::pin(std::future::ready(Ok(signature
-            .as_ref()
-            .try_into()
-            .expect("an ed25519 signature is 64 bytes"))))
+        Box::pin(std::future::ready(Ok(signature.as_ref().to_vec())))
+    }
+}
+
+#[cfg(feature = "mldsa")]
+impl Signer for mldsa::SigningKey {
+    fn scheme(&self) -> abi::Scheme {
+        abi::Scheme::MlDsa65
+    }
+
+    fn public_key(&self) -> Vec<u8> {
+        mldsa::SigningKey::public_key(self)
+    }
+
+    fn sign<'a>(
+        &'a self,
+        namespace: &'a [u8],
+        message: &'a [u8],
+    ) -> rt::Fut<'a, std::result::Result<Vec<u8>, SignError>> {
+        Box::pin(std::future::ready(Ok(mldsa::SigningKey::sign(
+            self, namespace, message,
+        ))))
     }
 }
 
@@ -920,16 +942,20 @@ pub(crate) struct FixedSigner;
 
 #[cfg(test)]
 impl Signer for FixedSigner {
-    fn public_key(&self) -> [u8; 32] {
-        [1; 32]
+    fn scheme(&self) -> abi::Scheme {
+        abi::Scheme::Ed25519
+    }
+
+    fn public_key(&self) -> Vec<u8> {
+        vec![1; 32]
     }
 
     fn sign<'a>(
         &'a self,
         _: &'a [u8],
         _: &'a [u8],
-    ) -> rt::Fut<'a, std::result::Result<[u8; 64], SignError>> {
-        Box::pin(std::future::ready(Ok([2; 64])))
+    ) -> rt::Fut<'a, std::result::Result<Vec<u8>, SignError>> {
+        Box::pin(std::future::ready(Ok(vec![2; 64])))
     }
 }
 

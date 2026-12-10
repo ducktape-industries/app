@@ -7,9 +7,12 @@
 # the app's ONE programs rev (`[workspace.dependencies]`), so a programs bump
 # is one chain: programs -> app (pin + this crate) -> mobile (pin).
 #
-# It links no core crate (no keystore, keyscheme, ducktape-home): a signer
-# is whatever implements `Signer`. `commonware` adds the impl for
-# commonware's ed25519 key, the desktop's device key. It is off by default
+# It links no core crate but `abi` (no keystore, keyscheme, ducktape-home):
+# a signer is whatever implements `Signer`. `mldsa` adds the impl for core's
+# pure ML-DSA-65 key, the account key every shell moves its device to; it
+# builds wherever this crate does, Android too, and is off by default so the
+# host stays key-blind. `commonware` adds the impl for commonware's ed25519
+# key, the desktop's classical device key. It is off by default
 # because commonware-cryptography links aws-lc-rs on x86_64 and aarch64
 # whatever its features, and aws-lc-sys does not build with the Android NDK
 # alone; with it off the graph's only TLS provider is ring.
@@ -22,9 +25,11 @@ publish = false
 
 [features]
 commonware = ["dep:commonware-cryptography"]
+mldsa = ["dep:mldsa"]
 
 [dependencies]
 abi.workspace = true
+mldsa = { workspace = true, optional = true }
 identity.workspace = true
 borsh.workspace = true
 # a blob's pieces handed on as the connection read them (`BlobStream`)

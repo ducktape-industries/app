@@ -91,7 +91,7 @@ pub async fn join_from_device(
     };
     let consent = parse_consent(&json)?;
     let add = Op::AddKey {
-        scheme: abi::Scheme::Ed25519,
+        scheme: signer.scheme(),
         label: Some(label.into()),
         consent,
     };

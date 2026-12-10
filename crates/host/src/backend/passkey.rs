@@ -21,7 +21,7 @@ use super::RpcClient;
 #[cfg(feature = "passkey")]
 use super::identity::{create_seated, submit_seated};
 #[cfg(feature = "passkey")]
-use super::{anchor, query_signer, seated_key, seated_sign};
+use super::{anchor, query_signer, seated_key, seated_scheme, seated_sign};
 
 const NO_PASSKEYS: &str = "This device can't use passkeys.";
 
@@ -297,10 +297,11 @@ pub async fn sign_in(client: &RpcClient, network: &str) -> Result<(), String> {
     let device = seated_key(network)
         .await
         .map_err(|refusal| refusal.message)?;
+    let scheme = seated_scheme(network).map_err(|refusal| refusal.message)?;
     let admission = admission(
         client,
         network,
-        abi::Scheme::Ed25519,
+        scheme,
         device.clone(),
         number,
         &*query_signer(network),
@@ -316,7 +317,7 @@ pub async fn sign_in(client: &RpcClient, network: &str) -> Result<(), String> {
     let key = consenting_key(&account, &preimage, &proof)
         .ok_or("That passkey isn't on this account. Use the same passkey both times.")?;
     let add = Op::AddKey {
-        scheme: abi::Scheme::Ed25519,
+        scheme,
         label: Some(crate::contract::os().facts().device_label.into()),
         consent: Consent {
             key,

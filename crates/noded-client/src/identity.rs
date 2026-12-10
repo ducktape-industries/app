@@ -480,14 +480,17 @@ mod tests {
     async fn a_refused_signature_is_the_flows_answer() {
         struct Refusing;
         impl Signer for Refusing {
-            fn public_key(&self) -> [u8; 32] {
-                [1; 32]
+            fn scheme(&self) -> abi::Scheme {
+                abi::Scheme::Ed25519
+            }
+            fn public_key(&self) -> Vec<u8> {
+                vec![1; 32]
             }
             fn sign<'a>(
                 &'a self,
                 _: &'a [u8],
                 _: &'a [u8],
-            ) -> rt::Fut<'a, Result<[u8; 64], SignError>> {
+            ) -> rt::Fut<'a, Result<Vec<u8>, SignError>> {
                 Box::pin(std::future::ready(Err(SignError(
                     "the key store refused".into(),
                 ))))

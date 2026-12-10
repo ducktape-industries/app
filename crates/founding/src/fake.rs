@@ -75,11 +75,15 @@ impl Host for Fake {
 pub struct Keyless;
 
 impl Signer for Keyless {
-    fn public_key(&self) -> [u8; 32] {
-        [7; 32]
+    fn scheme(&self) -> abi::Scheme {
+        abi::Scheme::Ed25519
     }
 
-    fn sign<'a>(&'a self, _: &'a [u8], _: &'a [u8]) -> rt::Fut<'a, Result<[u8; 64], SignError>> {
+    fn public_key(&self) -> Vec<u8> {
+        vec![7; 32]
+    }
+
+    fn sign<'a>(&'a self, _: &'a [u8], _: &'a [u8]) -> rt::Fut<'a, Result<Vec<u8>, SignError>> {
         Box::pin(async { Err(SignError("this signer holds no key".to_owned())) })
     }
 }

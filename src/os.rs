@@ -8,8 +8,8 @@
 //! desktop's too.
 
 use ducktape_host::contract::{
-    Banners, Dirs, Inbound, KeyRefusal, KeyStorage, Limits, MintInvite, OsFacts, OsServices,
-    Passkeys, Preload, Secrets, Signal, SoftKeyboard,
+    Banners, Dirs, Inbound, KeyKind, KeyOpen, KeyRefusal, KeyStorage, Limits, MintInvite, OsFacts,
+    OsServices, Passkeys, Preload, Secrets, Signal, SoftKeyboard,
 };
 use ducktape_host::runtime::Answered;
 use ducktape_host::runtime::notify::{Click, Notice, Settings};
@@ -152,30 +152,6 @@ impl ducktape_host::contract::Videos for Movies {
     }
 }
 
-fn opened(
-    keyring: &str,
-    make: bool,
-) -> rt::Fut<'static, Result<Option<Arc<dyn noded_client::Signer>>, KeyRefusal>> {
-    let keyring = keyring.to_owned();
-    let prompt = crate::backend::device_key::Prompt::new();
-    let asked = prompt.clone();
-    Box::pin(async move {
-        let _one_question_at_a_time = crate::backend::device_key::turn().await;
-        let _prompt_ends_with_this_open = prompt.ends_when_dropped();
-        let opened = rt::task::blocking(move || {
-            let held_only = !make || crate::backend::key_exists(&keyring);
-            crate::backend::device_key::open(&keyring, held_only, &asked)
-        });
-        match opened.await {
-            Ok(Ok(key)) => Ok(key.map(|key| Arc::new(key) as Arc<dyn noded_client::Signer>)),
-            Ok(Err(sentence)) => Err(KeyRefusal::Denied(sentence)),
-            Err(_) => Err(KeyRefusal::Broken(
-                "opening this device's key did not finish".into(),
-            )),
-        }
-    })
-}
-
 impl OsServices for DesktopOs {
     fn dirs(&self) -> &Dirs {
         &self.dirs
@@ -194,22 +170,41 @@ impl OsServices for DesktopOs {
     fn device_key(
         &self,
         keyring: &str,
+        kind: KeyKind,
+        open: KeyOpen,
     ) -> rt::Fut<'static, Result<Option<Arc<dyn noded_client::Signer>>, KeyRefusal>> {
-        opened(keyring, true)
-    }
-
-    fn held_key(
-        &self,
-        keyring: &str,
-    ) -> rt::Fut<'static, Result<Option<Arc<dyn noded_client::Signer>>, KeyRefusal>> {
-        opened(keyring, false)
+        let keyring = keyring.to_owned();
+        let prompt = crate::backend::device_key::Prompt::new();
+        let asked = prompt.clone();
+        Box::pin(async move {
+            let _one_question_at_a_time = crate::backend::device_key::turn().await;
+            let _prompt_ends_with_this_open = prompt.ends_when_dropped();
+            let opened = rt::task::blocking(move || match (kind, open) {
+                (KeyKind::Ed25519, open) => {
+                    let held_only = open == KeyOpen::Held || crate::backend::key_exists(&keyring);
+                    crate::backend::device_key::open(&keyring, held_only, &asked)
+                        .map(|key| key.map(|key| Arc::new(key) as Arc<dyn noded_client::Signer>))
+                }
+                (KeyKind::MlDsa65, open) => {
+                    crate::backend::device_key::open_mldsa(&keyring, &asked, open)
+                        .map(|key| key.map(|key| Arc::new(key) as Arc<dyn noded_client::Signer>))
+                }
+            });
+            match opened.await {
+                Ok(Ok(key)) => Ok(key),
+                Ok(Err(sentence)) => Err(KeyRefusal::Denied(sentence)),
+                Err(_) => Err(KeyRefusal::Broken(
+                    "opening this device's key did not finish".into(),
+                )),
+            }
+        })
     }
 
     /// Asked without Touch ID (`backend::device_key::level`).
-    fn key_storage(&self, keyring: &str) -> Result<KeyStorage, KeyRefusal> {
+    fn key_storage(&self, keyring: &str, kind: KeyKind) -> Result<KeyStorage, KeyRefusal> {
         Ok(KeyStorage {
             sealed: false,
-            level: crate::backend::device_key::level(keyring).map_err(KeyRefusal::Denied)?,
+            level: crate::backend::device_key::level(keyring, kind).map_err(KeyRefusal::Denied)?,
         })
     }
 

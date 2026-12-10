@@ -77,8 +77,9 @@ browser = []
 # default, so the host stays key-blind (tools/dep-gate.sh row 1)
 passkey = ["dep:keyscheme"]
 # a recovery key made, or typed to join an account (`backend/recovery.rs`, keystore's BIP39 words and
-# the ed25519 key they hold): the desktop and the web shell. Off by default for the same reason
-recovery = ["dep:keystore", "dep:commonware-cryptography", "dep:commonware-codec", "noded-client/commonware"]
+# the ML-DSA-65 key they hold, or the ed25519 key they held before): the desktop and the web shell.
+# Off by default for the same reason
+recovery = ["dep:keystore", "dep:commonware-cryptography", "dep:commonware-codec", "noded-client/commonware", "dep:mldsa", "noded-client/mldsa"]
 # the test helpers the desktop shell's tests reach (`*_for_test`,
 # `test_style`, ...): on for every test build, never for a shipped one;
 # `wat` turns the test views' text into the wasm a runner takes
@@ -106,6 +107,7 @@ halo-contract.workspace = true
 keyscheme = { workspace = true, optional = true }
 # feature `recovery` only: the words, and the key they hold signing the frame that joins
 keystore = { workspace = true, optional = true }
+mldsa = { workspace = true, optional = true }
 commonware-cryptography = { workspace = true, optional = true }
 commonware-codec = { workspace = true, optional = true }
 base64.workspace = true

@@ -145,14 +145,16 @@ pub async fn seat_key(network: &str, key: Arc<dyn noded_client::Signer>) -> Stri
 pub type Opened = Result<Option<Arc<dyn noded_client::Signer>>, String>;
 
 pub fn open_key(
+    client: super::RpcClient,
     network: &str,
     keyring: &str,
     unlock: bool,
 ) -> Option<impl Future<Output = Option<()>> + 'static> {
-    let keyring = keyring.to_owned();
+    let (keyring, asked) = (keyring.to_owned(), network.to_owned());
     open_with(network, unlock, async move {
-        let opened = crate::contract::os().device_key(&keyring).await;
-        (opened.map_err(|refused| refused.sentence()), ())
+        let reader = query_signer(&asked);
+        let opened = super::upgrade::account_key(&client, &asked, &keyring, &*reader).await;
+        (opened, ())
     })
 }
 
@@ -275,12 +277,17 @@ pub fn unseat(network: &str, holder: u64) -> bool {
 /// meantime refuses the signature ([`LOCKED`]) where a copy would sign.
 pub struct Seated {
     network: String,
-    public: [u8; 32],
+    scheme: abi::Scheme,
+    public: Vec<u8>,
 }
 
 impl noded_client::Signer for Seated {
-    fn public_key(&self) -> [u8; 32] {
-        self.public
+    fn scheme(&self) -> abi::Scheme {
+        self.scheme
+    }
+
+    fn public_key(&self) -> Vec<u8> {
+        self.public.clone()
     }
 
     /// Refused, as locked, also when another key was seated since: its
@@ -289,7 +296,7 @@ impl noded_client::Signer for Seated {
         &'a self,
         namespace: &'a [u8],
         message: &'a [u8],
-    ) -> rt::Fut<'a, Result<[u8; 64], SignError>> {
+    ) -> rt::Fut<'a, Result<Vec<u8>, SignError>> {
         let key = key_of(&self.network).filter(|key| key.public_key() == self.public);
         Box::pin(async move {
             match key {
@@ -305,6 +312,7 @@ pub fn seated_signer(network: &str) -> Result<Seated, Error> {
     let key = key_of(network).ok_or_else(locked_seat)?;
     Ok(Seated {
         network: network.to_owned(),
+        scheme: key.scheme(),
         public: key.public_key(),
     })
 }
@@ -359,22 +367,35 @@ pub async fn anchor(client: &RpcClient) -> Result<Tip, Error> {
 /// The seated key's public half.
 pub async fn seated_key(network: &str) -> Result<Vec<u8>, Error> {
     let key = key_of(network).ok_or_else(locked_seat)?;
-    Ok(key.public_key().to_vec())
+    Ok(key.public_key())
+}
+
+pub fn seated_scheme(network: &str) -> Result<abi::Scheme, Error> {
+    let key = key_of(network).ok_or_else(locked_seat)?;
+    Ok(key.scheme())
+}
+
+fn seated_holding(key: &[u8]) -> Result<Arc<dyn noded_client::Signer>, Error> {
+    seats()
+        .values()
+        .find_map(|seat| match &seat.phase {
+            Phase::Open(open) if open.public_key() == key => Some(open.clone()),
+            _ => None,
+        })
+        .ok_or_else(locked_seat)
+}
+
+pub fn seated_scheme_of(key: &[u8]) -> Result<abi::Scheme, Error> {
+    Ok(seated_holding(key)?.scheme())
 }
 
 pub async fn seated_sign(key: &[u8], namespace: &[u8], message: &[u8]) -> Result<Vec<u8>, Error> {
-    let signer = seats()
-        .values()
-        .find_map(|seat| match &seat.phase {
-            Phase::Open(open) if open.public_key().as_slice() == key => Some(open.clone()),
-            _ => None,
-        })
-        .ok_or_else(locked_seat)?;
+    let signer = seated_holding(key)?;
     let proof = signer
         .sign(namespace, message)
         .await
         .map_err(|refusal| Error::new(refusal::SESSION_LOCKED, refusal.0))?;
-    Ok(proof.to_vec())
+    Ok(proof)
 }
 
 /// A query `signer` signs: [`query_signer`] for the network in hand, the
@@ -407,10 +428,18 @@ mod tests {
     use super::*;
     use commonware_cryptography::{Signer as _, ed25519};
 
+    fn open_key(
+        network: &str,
+        keyring: &str,
+        unlock: bool,
+    ) -> Option<impl Future<Output = Option<()>> + 'static> {
+        super::open_key(super::super::rpc_client(""), network, keyring, unlock)
+    }
+
     #[tokio::test]
     async fn a_seated_signer_refuses_once_the_key_is_locked() {
         let _serial = seat_serial();
-        async fn sign(signer: &Seated) -> Result<[u8; 64], SignError> {
+        async fn sign(signer: &Seated) -> Result<Vec<u8>, SignError> {
             noded_client::Signer::sign(signer, b"ns", b"message").await
         }
         seat_key("a", Arc::new(ed25519::PrivateKey::from_seed(3))).await;
@@ -497,15 +526,14 @@ mod tests {
     #[tokio::test]
     async fn each_network_signs_with_its_own_key_and_one_lock_locks_every_one() {
         let _serial = seat_serial();
-        let public =
-            |seed| noded_client::Signer::public_key(&ed25519::PrivateKey::from_seed(seed)).to_vec();
-        let reader = noded_client::Signer::public_key(&*crate::contract::os().reader()).to_vec();
+        let public = |seed| noded_client::Signer::public_key(&ed25519::PrivateKey::from_seed(seed));
+        let reader = noded_client::Signer::public_key(&*crate::contract::os().reader());
         seat_key("a", Arc::new(ed25519::PrivateKey::from_seed(5))).await;
         seat_key("b", Arc::new(ed25519::PrivateKey::from_seed(6))).await;
         assert_eq!(seated_key("a").await.unwrap(), public(5));
         assert_eq!(seated_key("b").await.unwrap(), public(6));
         assert!(seated_key("c").await.is_err(), "no key was seated for c");
-        let queries = |network| noded_client::Signer::public_key(&*query_signer(network)).to_vec();
+        let queries = |network| noded_client::Signer::public_key(&*query_signer(network));
         assert_eq!((queries("b"), queries("c")), (public(6), reader));
         assert!(seated_sign(&public(5), b"ns", b"message").await.is_ok());
         hold_seat("a", 1);

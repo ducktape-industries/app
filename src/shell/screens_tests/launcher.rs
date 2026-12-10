@@ -187,7 +187,12 @@ fn an_open_that_never_answers_still_offers_unlock(cx: &mut TestAppContext) {
     ];
     for (screen, within) in hung {
         let _seat = crate::backend::seat_serial();
-        let _hung = crate::backend::open_key("testkit", "hung-testkit", false);
+        let _hung = crate::backend::open_key(
+            crate::backend::rpc_client(""),
+            "testkit",
+            "hung-testkit",
+            false,
+        );
         let mut seed = Seed::boot();
         seed.screen = screen;
         seed.account.presumed_signed_in = true;

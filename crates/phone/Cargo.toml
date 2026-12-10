@@ -37,7 +37,10 @@ recovery = ["ducktape-host/recovery"]
 ducktape-artifact-fence.workspace = true
 # the host's runner is the phone's own pick (`os::runner`): wasmtime below,
 # JavaScriptCore on iOS, where no wasmtime is linked
-noded-client = { path = "../noded-client" }
+noded-client = { path = "../noded-client", features = ["mldsa"] }
+# the ML-DSA-65 key a phone moves to: signed here from the seed its store seals
+mldsa.workspace = true
+zeroize.workspace = true
 rt = { package = "ducktape-rt", path = "../rt" }
 # `abi::BlobId`, which `OsServices::bundled_view` names
 abi.workspace = true

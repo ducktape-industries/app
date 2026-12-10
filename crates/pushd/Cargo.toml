@@ -24,6 +24,8 @@ rt = { package = "ducktape-rt", path = "../rt" }
 abi.workspace = true
 # a registration's Ed25519 signature checked (src/registry.rs)
 commonware-cryptography.workspace = true
+# a moved device's ML-DSA-65 key signs its registrations, attends and seens
+mldsa.workspace = true
 commonware-codec.workspace = true
 rand.workspace = true
 ducklink.workspace = true

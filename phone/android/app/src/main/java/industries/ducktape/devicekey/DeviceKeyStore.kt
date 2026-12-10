@@ -171,14 +171,21 @@ object DeviceKeyStore {
       } catch (refused: ProviderException) {
       }
     }
-    return ByteArray(32).also { SecureRandom().nextBytes(it) }.wiped { seed ->
-      val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
-        init(Cipher.ENCRYPT_MODE, sealKey())
-        updateAAD(alias.toByteArray(Charsets.UTF_8))
-      }
-      keep(sealed(alias), cipher.iv + cipher.doFinal(seed), "the device key")
-      Ed25519Sign.KeyPair.newKeyPairFromSeed(seed).publicKey
+    return keepNewSeed(alias).wiped { seed -> Ed25519Sign.KeyPair.newKeyPairFromSeed(seed).publicKey }
+  }
+
+  @JvmStatic
+  @Synchronized
+  fun seed(alias: String): ByteArray = unseal(alias) ?: keepNewSeed(alias)
+
+  private fun keepNewSeed(alias: String): ByteArray {
+    val seed = ByteArray(32).also { SecureRandom().nextBytes(it) }
+    val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
+      init(Cipher.ENCRYPT_MODE, sealKey())
+      updateAAD(alias.toByteArray(Charsets.UTF_8))
     }
+    keep(sealed(alias), cipher.iv + cipher.doFinal(seed), "the device key")
+    return seed
   }
 
   /**

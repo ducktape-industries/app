@@ -11,8 +11,9 @@ pub mod secrets;
 
 pub use banners::{ask_on_first_gesture, hear, permission};
 use ducktape_host::contract::{
-    ArtifactFrames, Artifacts, Banners, Dirs, Files, KeyLevel, KeyRefusal, KeyStorage, Limits,
-    MintInvite, NewWindow, OsFacts, OsServices, Passkeys, Preload, Secrets, Videos,
+    ArtifactFrames, Artifacts, Banners, Dirs, Files, KeyKind, KeyLevel, KeyOpen, KeyRefusal,
+    KeyStorage, Limits, MintInvite, NewWindow, OsFacts, OsServices, Passkeys, Preload, Secrets,
+    Videos,
 };
 use ducktape_host::memory::{Figure, OsMemory};
 use ducktape_host::runtime::Answered;
@@ -92,22 +93,22 @@ impl OsServices for WebOs {
     fn device_key(
         &self,
         keyring: &str,
+        kind: KeyKind,
+        open: KeyOpen,
     ) -> rt::Fut<'static, Result<Option<Arc<dyn noded_client::Signer>>, KeyRefusal>> {
         let chain = self.chain_of(keyring);
-        Box::pin(async move { key::open(&chain?).await.map(Some) })
+        Box::pin(async move {
+            let chain = chain?;
+            match kind {
+                KeyKind::Ed25519 => key::open(&chain, open).await,
+                KeyKind::MlDsa65 => key::open_moved(&chain, open).await,
+            }
+        })
     }
 
-    fn held_key(
-        &self,
-        keyring: &str,
-    ) -> rt::Fut<'static, Result<Option<Arc<dyn noded_client::Signer>>, KeyRefusal>> {
-        let chain = self.chain_of(keyring);
-        Box::pin(async move { key::held(&chain?).await })
-    }
-
-    fn key_storage(&self, _keyring: &str) -> Result<KeyStorage, KeyRefusal> {
+    fn key_storage(&self, _keyring: &str, kind: KeyKind) -> Result<KeyStorage, KeyRefusal> {
         Ok(KeyStorage {
-            sealed: false,
+            sealed: kind == KeyKind::MlDsa65,
             level: KeyLevel::Browser,
         })
     }
@@ -246,10 +247,13 @@ mod tests {
     use super::*;
     use wasm_bindgen_test::wasm_bindgen_test;
 
-    async fn seated(os: &WebOs, founded: u64) -> [u8; 32] {
+    async fn seated(os: &WebOs, founded: u64) -> Vec<u8> {
         let keyring = noded_client::keyring::bind(&os.disk, &os.dirs.remotes, "tabs", founded)
             .expect("bound");
-        let key = os.device_key(&keyring.dir).await.expect("a key");
+        let key = os
+            .device_key(&keyring.dir, KeyKind::Ed25519, KeyOpen::Made)
+            .await
+            .expect("a key");
         key.expect("made").public_key()
     }
 

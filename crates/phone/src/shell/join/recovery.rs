@@ -155,6 +155,7 @@ impl Join {
         let session = self.shared.session.read(cx).get();
         let account = self.shared.account.read(cx).get();
         let busy = account.busy;
+        let moving = account.recover_moves_words();
         let problem = (!account.error.is_empty()).then(|| account.error.clone());
         let focused = self
             .recovery
@@ -165,9 +166,11 @@ impl Join {
         let header = header(session, palette, cx);
         let mut add = button(
             "join/recover-submit",
-            match busy {
-                true => "Adding…",
-                false => "Add this device",
+            match (moving, busy) {
+                (true, true) => "Moving…",
+                (true, false) => "Move recovery key",
+                (false, true) => "Adding…",
+                (false, false) => "Add this device",
             }
             .to_owned(),
             Kind::Primary,
@@ -189,8 +192,16 @@ impl Join {
             )
             .child(
                 look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted()).child(
-                    "The 24 words you wrote down for this account. They add this device; \
-                     nothing else changes.",
+                    match moving {
+                        true => {
+                            "Type this account's 24 words once more. They stay the same words; \
+                             the key they make moves to one a quantum computer can't forge."
+                        }
+                        false => {
+                            "The 24 words you wrote down for this account. They add this device; \
+                              nothing else changes."
+                        }
+                    },
                 ),
             )
             .child(

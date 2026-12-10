@@ -155,10 +155,17 @@ async fn serve(wanted: &Signing, session: &mut watch::Receiver<Option<Vec<u8>>>)
     let Ok(key) = noded_client::hex::hex_decode(&wanted.key) else {
         return lost;
     };
+    let seated = crate::backend::seated_scheme_of(&key)
+        .ok()
+        .and_then(crate::push::KeyScheme::of);
+    let Some(scheme) = seated else {
+        return lost;
+    };
     let mut hello = Attend {
         chain: wanted.chain.clone(),
         account: wanted.account,
         key: wanted.key.clone(),
+        scheme,
         at: now_ms(),
         sig: String::new(),
     };

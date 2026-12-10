@@ -313,7 +313,19 @@ pub(crate) fn send(ask: &Ask) -> Result<Sent, Failure> {
         status.time,
     )
     .map_err(Failure::Keyring)?;
-    let key = open_key(&keyring.dir, &target.url, &status)?;
+    let reader = ducktape_host::contract::os().reader();
+    let moved = runtime
+        .block_on(ducktape_host::backend::upgrade::moved_key(
+            &client,
+            &status.network,
+            &keyring.dir,
+            &*reader,
+        ))
+        .map_err(Failure::Key)?;
+    let key = match moved {
+        Some(key) => key,
+        None => open_key(&keyring.dir, &target.url, &status)?,
+    };
     runtime.block_on(submit(&client, &status, key, &ask.program, &ask.call))
 }
 

@@ -26,7 +26,7 @@ pub async fn create_plain_account(
 pub async fn create_seated(client: &RpcClient, network: &str, name: &str) -> Result<u64, String> {
     let create = Op::Create {
         name: name.to_owned(),
-        scheme: abi::Scheme::Ed25519,
+        scheme: super::seated_scheme(network).map_err(|refusal| refusal.message)?,
     };
     let output = submit_seated(client, network, &create).await?;
     abi::decode::<u64>(&output).map_err(|refusal| refusal.sentence)

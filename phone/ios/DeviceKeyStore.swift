@@ -151,19 +151,52 @@ enum DeviceKeyStore {
   }
 
   private static func make(_ alias: String) throws -> Data {
-    var seed = [UInt8](repeating: 0, count: 32)
+    var seed = try keepNewSeed(alias)
     defer { wipe(&seed) }
-    let status = SecRandomCopyBytes(kSecRandomDefault, seed.count, &seed)
-    guard status == errSecSuccess else { throw KeyError(status, "make this device's key") }
-    let key = try Curve25519.Signing.PrivateKey(rawRepresentation: seed)
-    if enclave {
-      try keep(service, alias, try seal(alias, seed))
-    } else {
-      var bare = Data(seed)
-      defer { bare.resetBytes(in: 0..<bare.count) }
-      try keep(service, alias, bare)
+    return try Curve25519.Signing.PrivateKey(rawRepresentation: seed).publicKey.rawRepresentation
+  }
+
+  static func seed(_ alias: String, into out: UnsafeMutablePointer<UInt8>) throws {
+    try lock.withLock {
+      try claim()
+      let write = { (seed: [UInt8]) throws in
+        guard seed.count == 32 else { throw KeyError("The seed under \(alias) is not 32 bytes.") }
+        seed.withUnsafeBufferPointer { out.update(from: $0.baseAddress!, count: 32) }
+      }
+      if try opened(alias, write) != nil { return }
+      var seed = try keepNewSeed(alias)
+      defer { wipe(&seed) }
+      try write(seed)
     }
-    return key.publicKey.rawRepresentation
+  }
+
+  static func exists(_ alias: String) throws -> Bool {
+    try lock.withLock {
+      try claim()
+      return try item(service, alias) != nil
+    }
+  }
+
+  private static func keepNewSeed(_ alias: String) throws -> [UInt8] {
+    var seed = [UInt8](repeating: 0, count: 32)
+    let status = SecRandomCopyBytes(kSecRandomDefault, seed.count, &seed)
+    guard status == errSecSuccess else {
+      wipe(&seed)
+      throw KeyError(status, "make this device's key")
+    }
+    do {
+      if enclave {
+        try keep(service, alias, try seal(alias, seed))
+      } else {
+        var bare = Data(seed)
+        defer { bare.resetBytes(in: 0..<bare.count) }
+        try keep(service, alias, bare)
+      }
+    } catch {
+      wipe(&seed)
+      throw error
+    }
+    return seed
   }
 
   /// The alias, a zero byte and the seed, sealed to the Enclave key: a sealed seed opens only under its own alias.
@@ -303,6 +336,20 @@ public func ducktapeDeviceKeySign(
     let signature = try DeviceKeyStore.sign(String(cString: alias), Data(bytes: message, count: length))
     guard signature.count == 64 else { throw KeyError("The key store answered a \(signature.count)-byte signature.") }
     signature.copyBytes(to: out, count: 64)
+  }
+}
+
+@_cdecl("ducktape_device_key_seed")
+public func ducktapeDeviceKeySeed(_ alias: UnsafePointer<CChar>, _ out: UnsafeMutablePointer<UInt8>) -> UnsafeMutablePointer<CChar>? {
+  answered {
+    try DeviceKeyStore.seed(String(cString: alias), into: out)
+  }
+}
+
+@_cdecl("ducktape_device_key_exists")
+public func ducktapeDeviceKeyExists(_ alias: UnsafePointer<CChar>, _ out: UnsafeMutablePointer<UInt8>) -> UnsafeMutablePointer<CChar>? {
+  answered {
+    out.pointee = try DeviceKeyStore.exists(String(cString: alias)) ? 1 : 0
   }
 }
 

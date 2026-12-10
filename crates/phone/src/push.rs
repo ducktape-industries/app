@@ -532,10 +532,17 @@ async fn reach(url: String) -> Result<Network, String> {
     let keyring =
         noded_client::keyring::bind(os.disk(), &os.dirs().remotes, &status.network, status.time)?
             .dir;
-    let public = match os.device_key(&keyring).await {
-        Ok(Some(key)) => key.public_key(),
-        Ok(None) => return Err(NO_KEY.to_owned()),
-        Err(refused) => return Err(refused.sentence()),
+    let reader = os.reader();
+    let public = match ducktape_host::backend::upgrade::account_key(
+        &client,
+        &status.network,
+        &keyring,
+        &*reader,
+    )
+    .await?
+    {
+        Some(key) => key.public_key(),
+        None => return Err(NO_KEY.to_owned()),
     };
     let account = noded_client::identity::account_of_key(
         &client,
@@ -553,6 +560,26 @@ async fn reach(url: String) -> Result<Network, String> {
 }
 
 const NO_KEY: &str = "this phone keeps no key for that network";
+
+async fn signer_for(
+    keyring: &str,
+    key: &str,
+) -> Result<Option<std::sync::Arc<dyn noded_client::Signer>>, ducktape_host::contract::KeyRefusal> {
+    use ducktape_host::contract::{KeyKind, KeyOpen};
+    let os = ducktape_host::contract::os();
+    let moved = os
+        .device_key(keyring, KeyKind::MlDsa65, KeyOpen::Held)
+        .await?;
+    let registered =
+        moved.filter(|moved| noded_client::hex::hex_encode(&moved.public_key()) == key);
+    match registered {
+        Some(moved) => Ok(Some(moved)),
+        None => {
+            os.device_key(keyring, KeyKind::Ed25519, KeyOpen::Made)
+                .await
+        }
+    }
+}
 
 async fn signed(
     opened: Result<
@@ -657,6 +684,7 @@ async fn send(
         chain: want.chain.clone(),
         account: want.account,
         key: want.key.clone(),
+        scheme: push::KeyScheme::Ed25519,
         kind: want.kind.clone(),
         token: want.token.clone(),
         env: want.env.clone(),
@@ -671,7 +699,12 @@ async fn send(
         want.key.clone(),
         registration.preimage(),
     );
-    let opened = ducktape_host::contract::os().device_key(&keyring).await;
+    let opened = signer_for(&keyring, &key).await;
+    if let Ok(Some(signer)) = &opened {
+        registration.scheme = push::KeyScheme::of(signer.scheme()).ok_or_else(|| {
+            Failed::Stopped("this device's key can't sign for the push server".into())
+        })?;
+    }
     if let (Some(node), false, Ok(Some(signer))) = (&node, want.token.is_empty(), &opened) {
         match reader(node, want.account, &**signer).await {
             Ok(seed) => registration.reader = seed,
@@ -933,14 +966,17 @@ mod tests {
         use ducktape_host::contract::KeyRefusal;
         struct Locked;
         impl noded_client::Signer for Locked {
-            fn public_key(&self) -> [u8; 32] {
-                [1; 32]
+            fn scheme(&self) -> abi::Scheme {
+                abi::Scheme::Ed25519
+            }
+            fn public_key(&self) -> Vec<u8> {
+                vec![1; 32]
             }
             fn sign<'a>(
                 &'a self,
                 _: &'a [u8],
                 _: &'a [u8],
-            ) -> rt::Fut<'a, Result<[u8; 64], noded_client::SignError>> {
+            ) -> rt::Fut<'a, Result<Vec<u8>, noded_client::SignError>> {
                 Box::pin(std::future::ready(Err(noded_client::SignError(
                     "the phone is locked".into(),
                 ))))
@@ -966,11 +1002,41 @@ mod tests {
                 "another key is kept for that network now".into()
             ))
         );
-        let key = block_on(ducktape_host::contract::os().device_key("testkit"))
-            .unwrap()
-            .unwrap();
+        let key = block_on(ducktape_host::contract::os().device_key(
+            "testkit",
+            ducktape_host::contract::KeyKind::Ed25519,
+            ducktape_host::contract::KeyOpen::Made,
+        ))
+        .unwrap()
+        .unwrap();
         let public = hex_encode(&key.public_key());
         assert!(block_on(signed(Ok(Some(key)), &public, b"x")).is_ok());
+    }
+
+    #[test]
+    fn a_registration_signs_with_the_kept_key_it_names() {
+        use ducktape_host::contract::{KeyKind, KeyOpen};
+        use futures::executor::block_on;
+        let os = ducktape_host::contract::os();
+        let named = |key: &std::sync::Arc<dyn noded_client::Signer>| hex_encode(&key.public_key());
+        let classical = block_on(os.device_key("signer-for", KeyKind::Ed25519, KeyOpen::Made))
+            .unwrap()
+            .unwrap();
+        let alone = block_on(signer_for("signer-for", &named(&classical)))
+            .unwrap()
+            .unwrap();
+        assert_eq!(named(&alone), named(&classical));
+        let moved = block_on(os.device_key("signer-for", KeyKind::MlDsa65, KeyOpen::Made))
+            .unwrap()
+            .unwrap();
+        let chosen = block_on(signer_for("signer-for", &named(&moved)))
+            .unwrap()
+            .unwrap();
+        assert_eq!(named(&chosen), named(&moved));
+        let chosen = block_on(signer_for("signer-for", &named(&classical)))
+            .unwrap()
+            .unwrap();
+        assert_eq!(named(&chosen), named(&classical));
     }
 
     fn hex_encode(bytes: &[u8]) -> String {

@@ -857,7 +857,7 @@ fn sign_in_opens_the_key_again_while_an_earlier_open_never_answers(cx: &mut Test
     let _seat = backend::seat_serial();
     cx.executor().allow_parking();
     let (account, screen) = fresh(cx);
-    let _hung = backend::open_key("testkit", "hung-testkit", false);
+    let _hung = backend::open_key(backend::rpc_client(""), "testkit", "hung-testkit", false);
     account.update(cx, |account, cx| {
         account.seed_network(UNREACHABLE_NODE, "testkit", "hung-testkit");
         account.seat_moved(cx);

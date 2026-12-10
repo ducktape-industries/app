@@ -31,6 +31,7 @@ pub mod recovery;
 pub mod search;
 mod session;
 mod spotlight_recent;
+pub mod upgrade;
 pub mod views;
 
 /// Where the host keeps its files: the shell's word (`contract::Dirs`).
@@ -61,7 +62,7 @@ pub use quickchat_agent::{
 pub use session::{
     KeySeat, Opened, Seated, anchor, hold_seat, key_seat, lock_signer, open_key, open_with,
     query_signer, seat_key, seat_moves, seated, seated_frame, seated_key, seated_role_frame,
-    seated_sign, seated_signer, signed_query, unseat,
+    seated_scheme, seated_scheme_of, seated_sign, seated_signer, signed_query, unseat,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use session::{answer_open, seat_serial};

@@ -273,6 +273,7 @@ pub fn tab(
         opens(node, "This node").on_click(open)
     });
     let on_an_account = me.is_some();
+    let words_to_move = shared.account.read(cx).get().recovery_to_move;
     let add = me.map(|_| {
         let said = "Approve a new device by the code it shows.";
         let add = row(
@@ -404,6 +405,7 @@ pub fn tab(
                 .children(program)
                 .children(add)
                 .children(make_a_recovery_key(on_an_account, palette, cx))
+                .children(move_the_recovery_key(words_to_move, palette, cx))
                 .child(about::section("This phone", None, palette))
                 .child(phone)
                 .child(storage)
@@ -666,6 +668,37 @@ fn make_a_recovery_key(
 
 #[cfg(not(feature = "recovery"))]
 fn make_a_recovery_key(_: bool, _: Palette, _: &mut Context<Root>) -> Option<Stateful<Div>> {
+    None
+}
+
+#[cfg(feature = "recovery")]
+fn move_the_recovery_key(
+    words_to_move: bool,
+    palette: Palette,
+    cx: &mut Context<Root>,
+) -> Option<Stateful<Div>> {
+    words_to_move.then(|| {
+        let said = "Type its 24 words once, so a quantum computer can't forge it.";
+        row(
+            "account/recovery-key-move",
+            "icons/key-round.svg",
+            "Move your recovery key",
+            Some(caption(said, palette)),
+            palette,
+        )
+        .control(Role::Button, "Move your recovery key")
+        .active(|style| style.opacity(look::PRESSED))
+        .child(chevron(palette))
+        .on_click(cx.listener(|root, _, _, cx| {
+            root.shared
+                .account
+                .update(cx, |account, cx| account.recover_show(cx))
+        }))
+    })
+}
+
+#[cfg(not(feature = "recovery"))]
+fn move_the_recovery_key(_: bool, _: Palette, _: &mut Context<Root>) -> Option<Stateful<Div>> {
     None
 }
 

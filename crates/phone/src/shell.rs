@@ -1012,20 +1012,21 @@ impl Root {
     /// in hand when it is not the one last read (Expo reads it once per
     /// keyring); none with no keyring.
     fn read_storage(&mut self, cx: &mut Context<Self>) {
-        let keyring = self.shared.account.read(cx).keyring();
+        let account = self.shared.account.read(cx);
+        let (keyring, seated) = (account.keyring(), account.get().signer_key());
         if keyring.is_empty() {
             if self.storage.take().is_some() {
                 cx.notify();
             }
-        } else if self
-            .storage
-            .as_ref()
-            .is_none_or(|(read, _)| read != keyring)
-        {
+        } else if self.storage.as_ref().is_none_or(|(read, _)| read != seated) {
+            let kind = match ducktape_host::backend::seated_scheme(account.network()) {
+                Ok(abi::Scheme::MlDsa65) => ducktape_host::contract::KeyKind::MlDsa65,
+                _ => ducktape_host::contract::KeyKind::Ed25519,
+            };
             let kept = ducktape_host::contract::os()
-                .key_storage(keyring)
+                .key_storage(keyring, kind)
                 .map_err(|refused| refused.sentence());
-            self.storage = Some((keyring.to_owned(), kept));
+            self.storage = Some((seated.to_owned(), kept));
             cx.notify();
         }
     }

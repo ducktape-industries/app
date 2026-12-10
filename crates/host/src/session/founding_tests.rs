@@ -700,7 +700,7 @@ fn a_resumed_founding_whose_key_is_gone_says_so_and_makes_none() {
     };
     assert!(said.contains("no longer holds"), "{said}");
     assert!(
-        !crate::contract::testing::held_key_for_test("lost-key"),
+        !crate::contract::testing::held_key_for_test("lost-key", crate::contract::KeyKind::Ed25519),
         "looking for the key made one"
     );
 }

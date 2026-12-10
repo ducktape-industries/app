@@ -306,10 +306,6 @@ pub fn client() -> Option<String> {
 
 #[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 pub struct Body {
-    /// The signer's scheme: a device key is `Ed25519`, a passkey
-    /// `Secp256r1`. The node decodes it as core's `KeyScheme`, whose three
-    /// tags are `abi::Scheme`'s first three (0, 1, 2), so a body never
-    /// carries `Bls12381`.
     pub scheme: abi::Scheme,
     pub signer: Vec<u8>,
     pub network: Vec<u8>,
@@ -429,8 +425,8 @@ impl Frame {
         payload: Vec<u8>,
     ) -> Result<Frame, SignError> {
         let body = Body {
-            scheme: abi::Scheme::Ed25519,
-            signer: signer.public_key().to_vec(),
+            scheme: signer.scheme(),
+            signer: signer.public_key(),
             network: network.to_vec(),
             anchor,
             salt,
@@ -438,7 +434,7 @@ impl Frame {
             payload,
             client: client(),
         };
-        let proof = signer.sign(namespace, &body.preimage()).await?.to_vec();
+        let proof = signer.sign(namespace, &body.preimage()).await?;
         Ok(Frame { body, proof })
     }
 
@@ -825,6 +821,36 @@ mod tests {
         assert_eq!(frame.proof, reference.as_ref());
     }
 
+    #[cfg(feature = "mldsa")]
+    #[test]
+    fn an_mldsa_frame_names_tag_5_and_its_proof_verifies() {
+        let key = mldsa::SigningKey::from_seed(&[7; mldsa::SEED_LEN]);
+        let anchor = Tip {
+            height: 3,
+            id: [4; 32],
+        };
+        let frame = futures::executor::block_on(Frame::sign(
+            &key,
+            b"net",
+            anchor,
+            Some(5),
+            "demo",
+            vec![1, 2],
+        ))
+        .unwrap();
+        assert_eq!(frame.body.scheme, abi::Scheme::MlDsa65);
+        assert_eq!(frame.body.signer.len(), mldsa::PUBLIC_KEY_LEN);
+        assert_eq!(frame.proof.len(), mldsa::PROOF_LEN);
+        let decoded: Frame = abi::decode(&frame.encode()).unwrap();
+        assert_eq!(decoded, frame);
+        assert!(mldsa::verify(
+            &frame.body.signer,
+            FRAME_NAMESPACE,
+            &frame.body.preimage(),
+            &frame.proof,
+        ));
+    }
+
     #[test]
     fn a_query_frame_names_its_anchor_and_carries_no_salt() {
         let anchor = Tip {
@@ -935,9 +961,9 @@ mod tests {
             payload: vec![6],
             client: Some("c".into()),
         };
-        // core's `KeyScheme` tags: Ed25519 0, Secp256k1 1, Secp256r1 2
         assert_eq!(abi::encode(&abi::Scheme::Secp256k1), [1]);
         assert_eq!(abi::encode(&abi::Scheme::Secp256r1), [2]);
+        assert_eq!(abi::encode(&abi::Scheme::MlDsa65), [5]);
         let mut bytes = vec![0];
         bytes.extend([1, 0, 0, 0, 1, 1, 0, 0, 0, 2]);
         bytes.extend(3u64.to_le_bytes());

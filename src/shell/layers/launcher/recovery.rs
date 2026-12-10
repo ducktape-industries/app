@@ -29,9 +29,14 @@ impl LauncherLayer {
         );
         let focused = self.fields.restore.focused(window, cx);
         let network = self.session.read(cx).get().network.clone();
+        let moving = account.recover_moves_words();
+        let doing = match moving {
+            true => format!("Moving your recovery key on {network}"),
+            false => format!("Adding this device to {network}"),
+        };
         let adding = Vec::from_iter(account.busy.then(|| {
             row(
-                format!("Adding this device to {network}"),
+                doing.clone(),
                 "With the recovery key you typed",
                 Progress::Running,
             )
@@ -60,9 +65,11 @@ impl LauncherLayer {
             .children(step_rows(&adding, &ink));
         let add = ink::button(
             "recover-submit",
-            match account.busy {
-                true => "Adding…",
-                false => "Add this device",
+            match (moving, account.busy) {
+                (true, true) => "Moving…",
+                (true, false) => "Move recovery key",
+                (false, true) => "Adding…",
+                (false, false) => "Add this device",
             },
             Kind::Primary,
             self.with_field(&self.fields.restore, Account::recover_with),
@@ -73,9 +80,7 @@ impl LauncherLayer {
             LauncherScreen {
                 id: "recover",
                 caption: self.node_caption(cx),
-                now: account
-                    .busy
-                    .then(|| format!("Adding this device to {network}")),
+                now: account.busy.then_some(doing),
                 footer: Footer {
                     back: Some((
                         "recover-back",
@@ -87,7 +92,10 @@ impl LauncherLayer {
                 },
                 label: "Account · recovery key".into(),
                 headline: format!("Your {} recovery key", self.session.read(cx).get().network),
-                lead: Some("The 24 words you wrote down for this account. They add this device; nothing else changes.".into()),
+                lead: Some(match moving {
+                    true => "Type this account's 24 words once more. They stay the same words; the key they make moves to one a quantum computer can't forge.",
+                    false => "The 24 words you wrote down for this account. They add this device; nothing else changes.",
+                }.into()),
                 body: vec![form.into_any_element()],
             },
             window,

@@ -3178,6 +3178,7 @@ dependencies = [
  "ksni",
  "libc",
  "mach2",
+ "mldsa",
  "noded-client",
  "objc2 0.5.2",
  "objc2-app-kit 0.2.2",
@@ -3430,6 +3431,7 @@ dependencies = [
  "libc",
  "live-wire",
  "memmap2",
+ "mldsa",
  "node-seal",
  "noded-client",
  "p256 0.13.2",
@@ -3540,6 +3542,7 @@ dependencies = [
  "gpui-pre-mobile",
  "jni 0.22.4",
  "mach2",
+ "mldsa",
  "ndk",
  "ndk-context",
  "noded-client",
@@ -3553,6 +3556,7 @@ dependencies = [
  "tempfile",
  "tracing",
  "view-wire",
+ "zeroize",
 ]
 
 [[package]]
@@ -3665,6 +3669,7 @@ dependencies = [
  "gpui-kit",
  "gpui-kit-assets",
  "js-sys",
+ "mldsa",
  "noded-client",
  "rand 0.8.8",
  "serde_json",
@@ -3672,6 +3677,7 @@ dependencies = [
  "wasm-bindgen-futures",
  "wasm-bindgen-test",
  "web-sys",
+ "zeroize",
 ]
 
 [[package]]
@@ -7841,6 +7847,7 @@ dependencies = [
  "getrandom 0.2.17",
  "identity",
  "js-sys",
+ "mldsa",
  "rand 0.8.8",
  "reqwest",
  "rustls",
@@ -9674,6 +9681,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "identity",
+ "mldsa",
  "noded-client",
  "rand 0.8.8",
  "reqwest",

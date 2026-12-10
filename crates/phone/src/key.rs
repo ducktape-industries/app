@@ -33,6 +33,11 @@ pub fn alias(keyring: &str) -> String {
     format!("ducktape:device-key:{keyring}")
 }
 
+#[cfg(any(target_os = "ios", target_os = "android"))]
+fn moved_alias(keyring: &str) -> String {
+    format!("ducktape:device-key-mldsa65:{keyring}")
+}
+
 /// This device's key for one keyring: the store's alias and its public
 /// half, read once.
 #[cfg(any(target_os = "ios", target_os = "android"))]
@@ -55,30 +60,98 @@ impl DeviceKey {
 
 #[cfg(any(target_os = "ios", target_os = "android"))]
 impl noded_client::Signer for DeviceKey {
-    fn public_key(&self) -> [u8; 32] {
-        self.public
+    fn scheme(&self) -> abi::Scheme {
+        abi::Scheme::Ed25519
+    }
+
+    fn public_key(&self) -> Vec<u8> {
+        self.public.to_vec()
     }
 
     fn sign<'a>(
         &'a self,
         namespace: &'a [u8],
         message: &'a [u8],
-    ) -> rt::Fut<'a, Result<[u8; 64], noded_client::SignError>> {
+    ) -> rt::Fut<'a, Result<Vec<u8>, noded_client::SignError>> {
         let alias = self.alias.clone();
         let message = commonware_utils::union_unique(namespace, message);
         Box::pin(async move {
             rt::task::blocking(move || store::sign(&alias, &message))
                 .await
                 .map_err(|_| noded_client::SignError("the key store's work did not finish".into()))?
+                .map(|signature| signature.to_vec())
                 .map_err(noded_client::SignError)
         })
     }
 }
 
+/// This device's ML-DSA-65 key for one keyring: a seed the store seals as it
+/// seals its software Ed25519 seeds, opened into memory only to sign.
+#[cfg(any(target_os = "ios", target_os = "android"))]
+pub struct MovedKey {
+    alias: String,
+    public: Vec<u8>,
+}
+
+#[cfg(any(target_os = "ios", target_os = "android"))]
+impl MovedKey {
+    pub fn open(keyring: &str) -> KeyResult<Self> {
+        let alias = moved_alias(keyring);
+        let seed = store::seed(&alias)?;
+        Ok(Self {
+            public: mldsa::SigningKey::from_seed(&seed).public_key(),
+            alias,
+        })
+    }
+}
+
+#[cfg(any(target_os = "ios", target_os = "android"))]
+impl noded_client::Signer for MovedKey {
+    fn scheme(&self) -> abi::Scheme {
+        abi::Scheme::MlDsa65
+    }
+
+    fn public_key(&self) -> Vec<u8> {
+        self.public.clone()
+    }
+
+    fn sign<'a>(
+        &'a self,
+        namespace: &'a [u8],
+        message: &'a [u8],
+    ) -> rt::Fut<'a, Result<Vec<u8>, noded_client::SignError>> {
+        let alias = self.alias.clone();
+        let (namespace, message) = (namespace.to_vec(), message.to_vec());
+        Box::pin(async move {
+            rt::task::blocking(move || {
+                let seed = store::seed(&alias)?;
+                Ok(mldsa::SigningKey::from_seed(&seed).sign(&namespace, &message))
+            })
+            .await
+            .map_err(|_| noded_client::SignError("the key store's work did not finish".into()))?
+            .map_err(noded_client::SignError)
+        })
+    }
+}
+
+#[cfg(any(target_os = "ios", target_os = "android"))]
+fn alias_of(keyring: &str, kind: ducktape_host::contract::KeyKind) -> String {
+    match kind {
+        ducktape_host::contract::KeyKind::Ed25519 => alias(keyring),
+        ducktape_host::contract::KeyKind::MlDsa65 => moved_alias(keyring),
+    }
+}
+
+#[cfg(any(target_os = "ios", target_os = "android"))]
+pub(crate) fn held(keyring: &str, kind: ducktape_host::contract::KeyKind) -> KeyResult<bool> {
+    store::exists(&alias_of(keyring, kind))
+}
+
 /// Where the key for `keyring` is kept, in the store's words.
 #[cfg(any(target_os = "ios", target_os = "android"))]
-pub fn storage(keyring: &str) -> KeyResult<KeyStorage> {
-    let (sealed, level) = store::storage(&alias(keyring))?;
+pub fn storage(keyring: &str, kind: ducktape_host::contract::KeyKind) -> KeyResult<KeyStorage> {
+    let alias = alias_of(keyring, kind);
+    let (sealed, level) = store::storage(&alias)?;
     Ok(KeyStorage {
         sealed,
         level: level_of(&level)?,
@@ -162,26 +235,24 @@ impl Reader {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl noded_client::Signer for Reader {
-    fn public_key(&self) -> [u8; 32] {
+    fn scheme(&self) -> abi::Scheme {
+        abi::Scheme::Ed25519
+    }
+
+    fn public_key(&self) -> Vec<u8> {
         use ring::signature::KeyPair as _;
-        let mut public = [0; 32];
-        public.copy_from_slice(self.0.public_key().as_ref());
-        public
+        self.0.public_key().as_ref().to_vec()
     }
 
     fn sign<'a>(
         &'a self,
         namespace: &'a [u8],
         message: &'a [u8],
-    ) -> rt::Fut<'a, Result<[u8; 64], noded_client::SignError>> {
+    ) -> rt::Fut<'a, Result<Vec<u8>, noded_client::SignError>> {
         let signature = self
             .0
             .sign(&commonware_utils::union_unique(namespace, message));
-        Box::pin(std::future::ready(signature.as_ref().try_into().map_err(
-            |_| {
-                noded_client::SignError("Ed25519 answered a signature that is not 64 bytes.".into())
-            },
-        )))
+        Box::pin(std::future::ready(Ok(signature.as_ref().to_vec())))
     }
 }
 

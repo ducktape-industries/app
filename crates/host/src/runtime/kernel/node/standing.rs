@@ -73,7 +73,7 @@ struct Table {
 
 struct Standing {
     body: Vec<u8>,
-    key: [u8; 32],
+    key: Vec<u8>,
     signer: Arc<dyn noded_client::Signer>,
     network: String,
     holders: usize,

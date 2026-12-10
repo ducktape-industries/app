@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 
 use commonware_codec::{DecodeExt as _, Encode as _};
 use commonware_cryptography::{Signer as _, ed25519};
-use ducktape_host::contract::KeyLevel;
+use ducktape_host::contract::{KeyKind, KeyLevel, KeyOpen};
 use zeroize::Zeroizing;
 
 const SERVICE: &str = "dev.ducktape.app";
@@ -126,13 +126,18 @@ pub(crate) async fn turn() -> futures::lock::MutexGuard<'static, ()> {
 
 fn stores(
     keyring: &str,
+    kind: KeyKind,
     #[cfg_attr(not(target_os = "macos"), allow(unused_variables))] prompt: &Prompt,
 ) -> Result<Stores, String> {
     if file_only() {
         return Ok(None);
     }
     let home = ducktape_home::root()?;
-    let account = format!("device-key:{}:{keyring}", home.display());
+    let name = match kind {
+        KeyKind::Ed25519 => "device-key",
+        KeyKind::MlDsa65 => "device-key-mldsa65",
+    };
+    let account = format!("{name}:{}:{keyring}", home.display());
     os_store().map_err(refused)?;
     let entry = keyring::Entry::new(SERVICE, &account).map_err(refused)?;
     #[cfg(target_os = "macos")]
@@ -153,9 +158,13 @@ fn split(stores: &Stores) -> (Option<&dyn Keychain>, Option<&keyring::Entry>) {
 }
 
 pub(crate) fn forget(keyring: &str) -> Result<bool, String> {
-    let stores = stores(keyring, &Prompt::new())?;
-    let (keychain, entry) = split(&stores);
-    forget_in(keychain, entry)
+    let mut held = false;
+    for kind in [KeyKind::Ed25519, KeyKind::MlDsa65] {
+        let stores = stores(keyring, kind, &Prompt::new())?;
+        let (keychain, entry) = split(&stores);
+        held |= forget_in(keychain, entry)?;
+    }
+    Ok(held)
 }
 
 fn forget_in(
@@ -223,8 +232,12 @@ fn keychain_refused(status: i32) -> String {
     .into()
 }
 
-fn file(keyring: &str) -> Result<PathBuf, String> {
-    Ok(super::keystore_root(keyring)?.join("device.key"))
+fn file(keyring: &str, kind: KeyKind) -> Result<PathBuf, String> {
+    let name = match kind {
+        KeyKind::Ed25519 => "device.key",
+        KeyKind::MlDsa65 => "device-mldsa65.key",
+    };
+    Ok(super::keystore_root(keyring)?.join(name))
 }
 
 fn decode(seed: &[u8]) -> Result<ed25519::PrivateKey, String> {
@@ -238,15 +251,91 @@ pub(crate) fn open(
 ) -> Result<Option<ed25519::PrivateKey>, String> {
     #[cfg(test)]
     tests::opened_on(keyring);
-    let stores = stores(keyring, prompt)?;
+    let stores = stores(keyring, KeyKind::Ed25519, prompt)?;
     let (keychain, entry) = split(&stores);
-    open_in(keychain, entry, &file(keyring)?, legacy)
+    open_in(keychain, entry, &file(keyring, KeyKind::Ed25519)?, legacy)
 }
 
 pub(crate) fn open_kept(keyring: &str) -> Result<Option<ed25519::PrivateKey>, String> {
-    let stores = stores(keyring, &Prompt::new())?;
+    let stores = stores(keyring, KeyKind::Ed25519, &Prompt::new())?;
     let (keychain, entry) = split(&stores);
-    open_in(keychain, entry, &file(keyring)?, true)
+    open_in(keychain, entry, &file(keyring, KeyKind::Ed25519)?, true)
+}
+
+pub(crate) fn open_mldsa(
+    keyring: &str,
+    prompt: &Prompt,
+    open: KeyOpen,
+) -> Result<Option<mldsa::SigningKey>, String> {
+    let stores = stores(keyring, KeyKind::MlDsa65, prompt)?;
+    let (keychain, entry) = split(&stores);
+    let seed = open_seed_in(keychain, entry, &file(keyring, KeyKind::MlDsa65)?, open)?;
+    Ok(seed.map(|seed| mldsa::SigningKey::from_seed(&seed)))
+}
+
+fn open_seed_in(
+    keychain: Option<&dyn Keychain>,
+    entry: Option<&keyring::Entry>,
+    file: &Path,
+    open: KeyOpen,
+) -> Result<Option<Zeroizing<[u8; 32]>>, String> {
+    let keychain = match keychain {
+        Some(keychain) => match keychain.copy() {
+            Ok(seed) => return seed_of(&seed).map(Some),
+            Err(NOT_FOUND) => Some(keychain),
+            Err(NOT_ENTITLED) => None,
+            Err(status) => return Err(keychain_refused(status)),
+        },
+        None => None,
+    };
+    let held = match entry {
+        Some(entry) => kept(entry)?,
+        None => read_file(file)?,
+    };
+    if let Some(seed) = held {
+        return seed_of(&seed).map(Some);
+    }
+    if open == KeyOpen::Held {
+        return Ok(None);
+    }
+    let seed = new_seed();
+    if let Some(keychain) = keychain {
+        match keychain.add(seed.as_slice()) {
+            Ok(()) => return Ok(Some(seed)),
+            Err(NOT_ENTITLED) => {}
+            Err(DUPLICATE) => {
+                return seed_of(&keychain.copy().map_err(keychain_refused)?).map(Some);
+            }
+            Err(status) => return Err(keychain_refused(status)),
+        }
+    }
+    match entry {
+        Some(entry) => entry.set_secret(seed.as_slice()).map_err(refused)?,
+        None => save_file(file, seed.as_slice())?,
+    }
+    Ok(Some(seed))
+}
+
+fn seed_of(bytes: &[u8]) -> Result<Zeroizing<[u8; 32]>, String> {
+    let seed: [u8; 32] = bytes
+        .try_into()
+        .map_err(|_| "this device's key is damaged".to_string())?;
+    Ok(Zeroizing::new(seed))
+}
+
+fn new_seed() -> Zeroizing<[u8; 32]> {
+    use rand::RngCore as _;
+    let mut seed = Zeroizing::new([0u8; 32]);
+    rand::rngs::OsRng.fill_bytes(seed.as_mut_slice());
+    seed
+}
+
+fn read_file(path: &Path) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
+    match std::fs::read(path) {
+        Ok(seed) => Ok(Some(Zeroizing::new(seed))),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("this device's key could not be read: {error}")),
+    }
 }
 
 fn open_in(
@@ -332,17 +421,16 @@ fn load_in(
 }
 
 fn load_file(path: &Path) -> Result<Option<ed25519::PrivateKey>, String> {
-    match std::fs::read(path) {
-        Ok(seed) => decode(&Zeroizing::new(seed)).map(Some),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(format!("this device's key could not be read: {error}")),
+    match read_file(path)? {
+        Some(seed) => decode(&seed).map(Some),
+        None => Ok(None),
     }
 }
 
 pub(crate) fn save(keyring: &str, key: &ed25519::PrivateKey) -> Result<(), String> {
-    let stores = stores(keyring, &Prompt::new())?;
+    let stores = stores(keyring, KeyKind::Ed25519, &Prompt::new())?;
     let (keychain, entry) = split(&stores);
-    save_in(keychain, entry, &file(keyring)?, key)
+    save_in(keychain, entry, &file(keyring, KeyKind::Ed25519)?, key)
 }
 
 fn save_in(
@@ -380,16 +468,13 @@ fn mint(
     entry: Option<&keyring::Entry>,
     file: &Path,
 ) -> Result<ed25519::PrivateKey, String> {
-    use rand::RngCore as _;
-    let mut seed = Zeroizing::new([0u8; 32]);
-    rand::rngs::OsRng.fill_bytes(seed.as_mut_slice());
-    let key = decode(seed.as_slice())?;
+    let key = decode(new_seed().as_slice())?;
     save_in(keychain, entry, file, &key)?;
     Ok(key)
 }
 
-pub(crate) fn level(keyring: &str) -> Result<KeyLevel, String> {
-    match stores(keyring, &Prompt::new())? {
+pub(crate) fn level(keyring: &str, kind: KeyKind) -> Result<KeyLevel, String> {
+    match stores(keyring, kind, &Prompt::new())? {
         Some((keychain, _)) => level_in(keychain.as_deref()),
         None => Ok(KeyLevel::File),
     }
@@ -702,7 +787,7 @@ mod tests {
         };
         let os = crate::os::DesktopOs::new().unwrap();
         let asked = rt::task::handle().block_on(turn());
-        let mut open = os.device_key(keyring);
+        let mut open = os.device_key(keyring, KeyKind::Ed25519, KeyOpen::Made);
         let waker = futures::task::noop_waker();
         let polled = open
             .as_mut()
@@ -724,7 +809,8 @@ mod tests {
         let keyring = "opened-off-the-awaiting-thread";
         let os = crate::os::DesktopOs::new().unwrap();
         let caller = std::thread::current().id();
-        let opened = rt::task::handle().block_on(os.device_key(keyring));
+        let opened =
+            rt::task::handle().block_on(os.device_key(keyring, KeyKind::Ed25519, KeyOpen::Made));
         assert!(matches!(opened, Ok(Some(_))), "no key opened");
         let on: Vec<_> = OPENED
             .lock()
@@ -908,6 +994,47 @@ mod tests {
                 None => Err(NOT_FOUND),
             }
         }
+    }
+
+    #[test]
+    fn an_mldsa_seed_is_minted_once_where_the_store_is_and_read_back_the_same() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("device-mldsa65.key");
+        let keychain = Fake::default();
+        assert!(
+            open_seed_in(Some(&keychain), None, &file, KeyOpen::Held)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(keychain.held(), None, "a held open made a seed");
+        let made = open_seed_in(Some(&keychain), None, &file, KeyOpen::Made)
+            .unwrap()
+            .unwrap();
+        assert_eq!(keychain.held().as_deref(), Some(made.as_slice()));
+        let held = open_seed_in(Some(&keychain), None, &file, KeyOpen::Held)
+            .unwrap()
+            .unwrap();
+        assert_eq!(*held, *made);
+        assert!(!file.exists());
+        assert!(
+            open_seed_in(None, None, &file, KeyOpen::Held)
+                .unwrap()
+                .is_none()
+        );
+        assert!(!file.exists(), "a held open wrote a file");
+        let filed = open_seed_in(None, None, &file, KeyOpen::Made)
+            .unwrap()
+            .unwrap();
+        let held = open_seed_in(None, None, &file, KeyOpen::Held)
+            .unwrap()
+            .unwrap();
+        assert_eq!(*held, *filed);
+        let refusing = Fake {
+            read: std::cell::Cell::new(Some(AUTH_FAILED)),
+            ..Fake::default()
+        };
+        assert!(open_seed_in(Some(&refusing), None, &file, KeyOpen::Made).is_err());
+        assert_eq!(refusing.held(), None);
     }
 
     #[test]

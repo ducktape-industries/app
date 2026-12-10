@@ -91,8 +91,8 @@ use ducktape_host::backend::Appearance;
 use ducktape_host::backend::app_log::{self, Launches};
 #[cfg(not(target_arch = "wasm32"))]
 use ducktape_host::contract::{
-    Banners, EditMenu, KeyRefusal, KeyStorage, Limits, MintInvite, OsFacts, OsServices, Preload,
-    RunnerConfig, Secrets, SoftKeyboard, ViewRunner,
+    Banners, EditMenu, KeyKind, KeyOpen, KeyRefusal, KeyStorage, Limits, MintInvite, OsFacts,
+    OsServices, Preload, RunnerConfig, Secrets, SoftKeyboard, ViewRunner,
 };
 use ducktape_host::contract::{Dirs, Inbound, Signal};
 #[cfg(not(target_arch = "wasm32"))]
@@ -740,18 +740,35 @@ impl OsServices for PhoneOs {
     fn device_key(
         &self,
         keyring: &str,
+        kind: KeyKind,
+        open: KeyOpen,
     ) -> rt::Fut<'static, Result<Option<Arc<dyn noded_client::Signer>>, KeyRefusal>> {
         #[cfg(any(target_os = "ios", target_os = "android"))]
         {
             let keyring = keyring.to_owned();
             Box::pin(async move {
                 let opened = rt::task::blocking(move || {
-                    let key = crate::key::DeviceKey::open(&keyring).map_err(KeyRefusal::Denied)?;
-                    let public = noded_client::Signer::public_key(&key);
-                    let public: String = public.iter().map(|byte| format!("{byte:02x}")).collect();
+                    let absent = match open {
+                        KeyOpen::Made => false,
+                        KeyOpen::Held => {
+                            !crate::key::held(&keyring, kind).map_err(KeyRefusal::Denied)?
+                        }
+                    };
+                    if absent {
+                        return Ok(None);
+                    }
+                    let key: Arc<dyn noded_client::Signer> = match kind {
+                        KeyKind::Ed25519 => Arc::new(
+                            crate::key::DeviceKey::open(&keyring).map_err(KeyRefusal::Denied)?,
+                        ),
+                        KeyKind::MlDsa65 => Arc::new(
+                            crate::key::MovedKey::open(&keyring).map_err(KeyRefusal::Denied)?,
+                        ),
+                    };
+                    let public = noded_client::hex::hex_encode(&key.public_key());
                     let keyring = keyring.as_str();
-                    tracing::info!(target: "ducktape::phone", keyring, %public, "this device's key opened");
-                    Ok(Some(Arc::new(key) as Arc<dyn noded_client::Signer>))
+                    tracing::info!(target: "ducktape::phone", keyring, ?kind, %public, "this device's key opened");
+                    Ok(Some(key))
                 });
                 opened.await.unwrap_or_else(|_| {
                     Err(KeyRefusal::Broken(
@@ -762,30 +779,21 @@ impl OsServices for PhoneOs {
         }
         #[cfg(not(any(target_os = "ios", target_os = "android")))]
         {
-            let _ = keyring;
+            let _ = (keyring, kind, open);
             Box::pin(std::future::ready(Err(KeyRefusal::NoStore(
                 NO_STORE.into(),
             ))))
         }
     }
 
-    fn held_key(
-        &self,
-        _keyring: &str,
-    ) -> rt::Fut<'static, Result<Option<Arc<dyn noded_client::Signer>>, KeyRefusal>> {
-        Box::pin(std::future::ready(Err(KeyRefusal::NoStore(
-            "This phone's key store can't be asked for a key without making one.".into(),
-        ))))
-    }
-
-    fn key_storage(&self, keyring: &str) -> Result<KeyStorage, KeyRefusal> {
+    fn key_storage(&self, keyring: &str, kind: KeyKind) -> Result<KeyStorage, KeyRefusal> {
         #[cfg(any(target_os = "ios", target_os = "android"))]
         {
-            crate::key::storage(keyring).map_err(KeyRefusal::Broken)
+            crate::key::storage(keyring, kind).map_err(KeyRefusal::Broken)
         }
         #[cfg(not(any(target_os = "ios", target_os = "android")))]
         {
-            let _ = keyring;
+            let _ = (keyring, kind);
             Err(KeyRefusal::NoStore(NO_STORE.into()))
         }
     }
@@ -1317,15 +1325,18 @@ mod tests {
     fn a_frame_the_phone_signs_names_the_phone_as_its_client() {
         struct Key;
         impl noded_client::Signer for Key {
-            fn public_key(&self) -> [u8; 32] {
-                [1; 32]
+            fn scheme(&self) -> abi::Scheme {
+                abi::Scheme::Ed25519
+            }
+            fn public_key(&self) -> Vec<u8> {
+                vec![1; 32]
             }
             fn sign<'a>(
                 &'a self,
                 _: &'a [u8],
                 _: &'a [u8],
-            ) -> rt::Fut<'a, Result<[u8; 64], noded_client::SignError>> {
-                Box::pin(std::future::ready(Ok([0; 64])))
+            ) -> rt::Fut<'a, Result<Vec<u8>, noded_client::SignError>> {
+                Box::pin(std::future::ready(Ok(vec![0; 64])))
             }
         }
         name_client();

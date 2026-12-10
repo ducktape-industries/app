@@ -50,6 +50,7 @@ pub struct AccountState {
     pub presumed_signed_in: bool,
     pub guest_signs_with_home_key: bool,
     pub answering_agents: Option<AnsweringAgents>,
+    pub recovery_to_move: bool,
 }
 
 /// The agents that answer `reader` on `network`, as Settings offers them for quickchat, or why
@@ -98,6 +99,10 @@ impl AccountState {
     pub fn desk_waits_on_key(&self) -> bool {
         self.presumed_signed_in && self.key == backend::KeySeat::Opening
     }
+
+    pub fn recover_moves_words(&self) -> bool {
+        matches!(self.account, Some(Some(_)))
+    }
 }
 
 /// A linked network's user visiting this one: the link this network holds
@@ -138,6 +143,8 @@ pub struct Account {
     call: Option<Task<()>>,
     link: Option<Task<()>>,
     passkey: Option<Task<()>>,
+    key_move: Option<Task<()>>,
+    key_moved_from: String,
     unanswered: bool,
     guest: Option<Visit>,
     holds_key: bool,
@@ -170,6 +177,8 @@ impl Account {
             call: None,
             link: None,
             passkey: None,
+            key_move: None,
+            key_moved_from: String::new(),
             unanswered: false,
             guest: None,
             holds_key: false,
@@ -408,7 +417,8 @@ impl Account {
         if self.guest.is_some() || self.keyring.is_empty() {
             return;
         }
-        let Some(work) = backend::open_key(&self.network, &self.keyring, unlock) else {
+        let Some(work) = backend::open_key(self.client(), &self.network, &self.keyring, unlock)
+        else {
             return;
         };
         spawn_on_runtime(cx, work, |this, _, cx| this.seat_moved(cx)).detach();
@@ -652,11 +662,62 @@ impl Account {
             );
         }
         let reader = account.as_ref().map(|(number, _)| *number);
-        self.edit(|state| state.account = Some(account), cx);
+        self.edit(
+            |state| {
+                state.account = Some(account);
+                state.recovery_to_move = false;
+            },
+            cx,
+        );
         if let Some(reader) = reader {
             self.read_answering_agents(reader, cx);
+            self.move_key(reader, cx);
         }
     }
+
+    fn move_key(&mut self, account: u64, cx: &mut Context<Self>) {
+        let seated = self.state.signer_key().to_owned();
+        let moves =
+            self.guest.is_none() && !self.keyring.is_empty() && self.key_moved_from != seated;
+        if !moves {
+            return;
+        }
+        self.key_moved_from = seated;
+        let (client, network, keyring) =
+            (self.client(), self.network.clone(), self.keyring.clone());
+        let work =
+            async move { backend::upgrade::move_key(&client, &network, &keyring, account).await };
+        self.key_move = Some(spawn_on_runtime(
+            cx,
+            work,
+            move |this, moved, cx| match moved {
+                Ok(()) => this.read_recovery_words(account, cx),
+                Err(error) => {
+                    tracing::info!(target: "ducktape::app", %error, "this device stays on its classical key")
+                }
+            },
+        ));
+    }
+
+    #[cfg(feature = "recovery")]
+    fn read_recovery_words(&mut self, account: u64, cx: &mut Context<Self>) {
+        let (client, network) = (self.client(), self.network.clone());
+        let work = async move {
+            backend::recovery::classical_words_held(&client, &network, account).await
+        };
+        spawn_on_runtime(cx, work, |this, held, cx| match held {
+            Ok(held) => {
+                this.edit(|state| state.recovery_to_move = held, cx);
+            }
+            Err(error) => {
+                tracing::info!(target: "ducktape::app", %error, "the account's recovery key was not read")
+            }
+        })
+        .detach();
+    }
+
+    #[cfg(not(feature = "recovery"))]
+    fn read_recovery_words(&mut self, _account: u64, _cx: &mut Context<Self>) {}
 
     fn read_answering_agents(&mut self, reader: u64, cx: &mut Context<Self>) {
         let (client, network) = (self.client(), self.network.clone());
@@ -759,7 +820,10 @@ impl Account {
 
     pub fn recover_show(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
-        if matches!(self.screen(cx), Screen::Account { .. }) {
+        let joining = matches!(self.screen(cx), Screen::Account { .. });
+        let moving = self.screen(cx) == Screen::Desk && self.state.recovery_to_move;
+        let shows = joining || moving;
+        if shows {
             self.show(Screen::Recover, cx);
         }
         self.clear_error(cx);
@@ -770,8 +834,11 @@ impl Account {
         if self.screen(cx) == Screen::Recover {
             self.drop_call(cx);
             self.show(
-                Screen::Account {
-                    step: AccountStep::Name,
+                match self.state.recover_moves_words() {
+                    true => Screen::Desk,
+                    false => Screen::Account {
+                        step: AccountStep::Name,
+                    },
                 },
                 cx,
             );
@@ -821,11 +888,41 @@ impl Account {
             return self.fail("Those words aren't a recovery key — check each one.", cx);
         }
         let (client, network) = (self.client(), self.network.clone());
-        let work = async move {
-            backend::recovery::join_with_recovery_key(&client, &network, &phrase).await
+        let call = match self.state.recover_moves_words() {
+            true => {
+                let work = async move {
+                    backend::recovery::move_recovery_key(&client, &network, &phrase).await
+                };
+                spawn_on_runtime(cx, work, |this, moved, cx| {
+                    this.recovery_key_moved(moved, cx)
+                })
+            }
+            false => {
+                let work = async move {
+                    backend::recovery::join_with_recovery_key(&client, &network, &phrase).await
+                };
+                spawn_on_runtime(cx, work, |this, joined, cx| this.joined(joined, cx))
+            }
         };
-        let call = spawn_on_runtime(cx, work, |this, joined, cx| this.joined(joined, cx));
         self.begin_call(call, cx);
+    }
+
+    pub fn recovery_key_moved(&mut self, moved: Result<(), String>, cx: &mut Context<Self>) {
+        let _timed = timed();
+        self.call = None;
+        self.edit(|state| state.busy = false, cx);
+        match moved {
+            Ok(()) => {
+                self.edit(|state| state.recovery_to_move = false, cx);
+                if self.screen(cx) == Screen::Recover {
+                    self.show(Screen::Desk, cx);
+                }
+                cx.emit(AccountEvent::Toast(
+                    "Recovery key moved. The same words work as before.".into(),
+                ));
+            }
+            Err(error) => self.fail(error, cx),
+        }
     }
 
     /// "From another device": a code shown, and a wait for one on the

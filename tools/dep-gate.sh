@@ -57,9 +57,9 @@ tree() {
 # (`zbus`, under accesskit on Linux), which gpui-kit carries on those
 # targets and host must not name itself. The key crates come only with the
 # features the shells that ship them turn on (`passkey`: keyscheme, and
-# `recovery`: keystore and commonware's ed25519, for the desktop and the web
-# shell; `light`: core's light client, for the web shell).
-host_banned=(ducktape-app ducktape-phone ducktape-host-jsc ducktape-updater updater tray-icon keyring commonware-cryptography keystore keyscheme ducktape-home cef ducktape-gpui-ios gpui-pre-mobile jni ndk objc2-web-kit)
+# `recovery`: keystore, commonware's ed25519 and core's mldsa, for the desktop
+# and the web shell; `light`: core's light client, for the web shell).
+host_banned=(ducktape-app ducktape-phone ducktape-host-jsc ducktape-updater updater tray-icon keyring commonware-cryptography keystore keyscheme mldsa ducktape-home cef ducktape-gpui-ios gpui-pre-mobile jni ndk objc2-web-kit)
 host_direct_banned=(gpui-pre-linux gpui-pre-macos zbus)
 for target in x86_64-unknown-linux-gnu aarch64-apple-darwin aarch64-apple-ios aarch64-linux-android wasm32-unknown-unknown; do
     all=$(tree ducktape-host "$target") || { fail "cargo tree -p ducktape-host --target $target failed"; continue; }

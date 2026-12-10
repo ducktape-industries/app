@@ -487,8 +487,9 @@ its meaning; the host and the views name the const, never the string.
    pass's key may read; one with none ignores the pass.
    A write (`op.submit`): `backend::seated_frame` reads `/v1/status` and
    anchors the frame at the tip it reports (`backend::anchor`:
-   `Tip{height, id: tip}`), then `Frame::sign` builds `Body{scheme: Ed25519,
-   signer, network, anchor, salt, target, payload}` with a random salt
+   `Tip{height, id: tip}`), then `Frame::signed` builds `Body{scheme, signer,
+   network, anchor, salt, target, payload}`, the scheme the signer's own
+   (`Signer::scheme`: Ed25519, or MlDsa65 once the device moved, §6 step 5), with a random salt
    (`noded_client::wire::salt`) and signs `abi::encode(body)` under
    `FRAME_NAMESPACE`; the bytes go to `/v1/submit` in a `wire::Submit`
    with `preconfirm: Preconfirm::On`, so the node runs the frame at once, keeps its
@@ -1012,20 +1013,46 @@ Connect ─► /v1/status ─► keyring::bind ─► device key ─► account?
      `fingerprint` for both sides to compare, and `approve` signs the
      `Consent`.
    - **Recovery key**: `recover_submit(phrase)` → `join_with_recovery_key`
-     types an existing 24-word phrase whose key consents to this device's.
-     `Screen::Phrase` (`recovery_key_start` from the account menu) makes a
-     new one with `new_recovery_phrase`, quizzes three words
-     (`phrase_check`), then `add_recovery_key` adds it to the account.
+     types an existing 24-word phrase whose key consents to this device's;
+     one phrase holds an ML-DSA-65 key and an ed25519 one, and the account
+     is found by either. `Screen::Phrase` (`recovery_key_start` from the
+     account menu) makes a new one with `new_recovery_phrase`, quizzes three
+     words (`phrase_check`), then `add_recovery_key` adds the words' key of
+     the device's own scheme to the account.
 4. **Signing in use.** From then on every write a view submits is signed by
    the seated key (§4). `Account::lock` empties the seat; the reader key
    signs queries meanwhile.
+5. **Moving to ML-DSA-65** (`backend/upgrade.rs`, `Account::move_key`).
+   Every device joins with its ed25519 key (`KeyKind::Ed25519`). Once its
+   account resolves, a device still seated classical opens its
+   `KeyKind::MlDsa65` key (a 32-byte seed its store keeps under an alias of
+   its own) and `move_key` reads the account's keys for its `Step`: `Add`
+   joins the new key on the classical key's consent and the classical key
+   removes itself, `Remove` finishes a move cut short, `Done` has nothing to
+   do. A network whose identity does not take scheme tag 5 refuses the new
+   key's frame; the device stays classical and tries again on its next run.
+   The seat then holds the new key. Which key a start seats is read from
+   identity alone (`upgrade::account_key`): the store's ML-DSA-65 key when
+   it holds one (`KeyOpen::Held`, never made there) and identity answers an
+   account for it, else the classical key. A moved seat whose account still
+   holds an ed25519 key under its own label opens the classical key, held
+   only, and lets it remove itself (`upgrade::finish`), so a move cut short
+   ends on the next run. Push registrations carry the key's scheme
+   (`push::KeyScheme`) and sign with the kept key they registered. The account's
+   recovery words keep their ed25519 key until they are typed once more:
+   `classical_words_held` sets `AccountState::recovery_to_move`, the account
+   menu (the phone's Account tab) offers "Move your recovery key", which
+   opens `Screen::Recover` from the desk, and its submit runs
+   `move_recovery_key`: the words' ML-DSA-65 key joins on the device's
+   consent and their ed25519 key removes itself.
 
 Files: `crates/host/src/session/node.rs`, `crates/host/src/session/account.rs` (the
 flows; `crates/host/src/session/node_tests.rs`, `account_tests.rs` walk them, the
 account's as one transition table); `shell/layers/launcher.rs`
 and `shell/layers/launcher/` (screens), `shell/layers/overlays/approve.rs`;
 `backend/session.rs`, `backend/device_key.rs`,
-`crates/host/src/backend/passkey.rs`, `backend/auth_page.rs`, `backend/join.rs` (the work).
+`crates/host/src/backend/passkey.rs`, `backend/auth_page.rs`, `backend/join.rs`,
+`crates/host/src/backend/upgrade.rs`, `crates/host/src/backend/recovery.rs` (the work).
 
 ## 7. Accessibility and the AX test door
 
@@ -1375,7 +1402,7 @@ House words, and where one word means several things.
   network's keys (`<network>` or `<network>+<founded>`). (2) the `keyring`
   crate: the OS credential store `backend/device_key.rs` uses.
 - **device key / seated key / reader key / legacy key** — this device's
-  per-network ed25519 key in the OS store; the one seated for its network in `SIGNERS`;
+  per-network key in the OS store (ed25519, then ML-DSA-65 once moved); the one seated for its network in `SIGNERS`;
   the throwaway key that signs queries while locked; a password-locked
   keystore file from before keys moved into the OS.
 - **passkey / touch / ceremony / auth page / relay slot** — an account

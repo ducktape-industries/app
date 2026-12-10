@@ -1,15 +1,17 @@
-//! A recovery key: an extra key on the account whose only copy is its 24 words on paper. Made from a device
-//! already on the account (this device consents to it); typed on a new device, it consents to that device's key.
-//! A phrase a password-locked key was minted with is such a key already.
+//! A recovery key: an extra key on the account whose only copy is its 24 words on paper. The words hold an ML-DSA-65
+//! key and, from before, an ed25519 one; made from a device on the account, typed on a new device to consent to its
+//! key, or typed once on a moved device to move the account's words to their ML-DSA-65 key.
 
 use commonware_codec::DecodeExt as _;
-use commonware_cryptography::{Signer as _, ed25519};
-use identity::{CONSENT_NAMESPACE, Consent, Op, Query, Reply};
-use noded_client::identity::{admission, ask, submit};
-use noded_client::wire::{Frame, salt};
+use commonware_cryptography::ed25519;
+use identity::{CONSENT_NAMESPACE, Consent, Key, Op, Query, Reply};
+use noded_client::Signer;
+use noded_client::identity::{account_by_number, admission, ask, submit_signed};
 
 use super::identity::submit_seated;
-use super::{RpcClient, anchor, query_signer, seated_key, seated_sign};
+use super::{RpcClient, query_signer, seated_key, seated_scheme, seated_sign};
+
+const LABEL: &str = "Recovery key";
 
 pub fn new_recovery_phrase() -> String {
     keystore::userkey::mnemonic_of_seed(&rand::random::<[u8; 32]>())
@@ -19,12 +21,27 @@ pub fn is_a_recovery_phrase(phrase: &str) -> bool {
     keystore::userkey::seed_of_mnemonic(phrase).is_ok()
 }
 
-fn key_of_phrase(phrase: &str) -> Result<ed25519::PrivateKey, String> {
+/// The two keys one phrase holds: the ML-DSA-65 key it makes now, and the ed25519 key it made before.
+struct Words {
+    moved: mldsa::SigningKey,
+    classical: ed25519::PrivateKey,
+}
+
+fn words_of_phrase(phrase: &str) -> Result<Words, String> {
     let seed = zeroize::Zeroizing::new(
         keystore::userkey::seed_of_mnemonic(phrase)
             .map_err(|_| "Those words aren't a recovery key — check each one.".to_string())?,
     );
-    ed25519::PrivateKey::decode(seed.as_slice()).map_err(|_| "Those words make no key.".to_string())
+    let seed: &[u8; 32] = seed
+        .as_slice()
+        .try_into()
+        .map_err(|_| "Those words make no key.".to_string())?;
+    let classical = ed25519::PrivateKey::decode(seed.as_slice())
+        .map_err(|_| "Those words make no key.".to_string())?;
+    Ok(Words {
+        moved: mldsa::SigningKey::from_seed(seed),
+        classical,
+    })
 }
 
 async fn account_of(
@@ -45,57 +62,101 @@ async fn account_of(
     }
 }
 
-pub async fn add_recovery_key(
+pub fn holds_classical_words(keys: &[Key]) -> bool {
+    keys.iter()
+        .any(|key| key.scheme == abi::Scheme::Ed25519 && key.label.as_deref() == Some(LABEL))
+}
+
+pub async fn classical_words_held(
     client: &RpcClient,
     network: &str,
-    phrase: &str,
-) -> Result<(), String> {
-    let recovery = key_of_phrase(phrase)?;
-    let public = recovery.public_key().as_ref().to_vec();
+    account: u64,
+) -> Result<bool, String> {
+    let held = account_by_number(client, network, account, &*query_signer(network)).await?;
+    Ok(holds_classical_words(held.keys()))
+}
+
+async fn device_account(client: &RpcClient, network: &str) -> Result<(Vec<u8>, u64), String> {
     let device = seated_key(network)
         .await
         .map_err(|refusal| refusal.message)?;
     let account = account_of(client, network, device.clone())
         .await?
         .ok_or("This device's key holds no account yet.")?;
-    let admission = admission(
+    Ok((device, account))
+}
+
+pub async fn add_recovery_key(
+    client: &RpcClient,
+    network: &str,
+    phrase: &str,
+) -> Result<(), String> {
+    let words = words_of_phrase(phrase)?;
+    let (device, account) = device_account(client, network).await?;
+    let device_moved =
+        seated_scheme(network).map_err(|refusal| refusal.message)? == abi::Scheme::MlDsa65;
+    let recovery: &dyn Signer = match device_moved {
+        true => &words.moved,
+        false => &words.classical,
+    };
+    add_words(client, network, device, account, recovery).await
+}
+
+pub async fn move_recovery_key(
+    client: &RpcClient,
+    network: &str,
+    phrase: &str,
+) -> Result<(), String> {
+    let words = words_of_phrase(phrase)?;
+    let (device, account) = device_account(client, network).await?;
+    let classical = Signer::public_key(&words.classical);
+    if account_of(client, network, classical.clone()).await? != Some(account) {
+        return Err("Those aren't the words of this account's recovery key.".into());
+    }
+    if account_of(client, network, Signer::public_key(&words.moved)).await? != Some(account) {
+        add_words(client, network, device, account, &words.moved).await?;
+    }
+    let remove = Op::RemoveKey {
+        account,
+        key: classical,
+    };
+    submit_signed(client, network, &remove, &words.classical)
+        .await
+        .map(drop)
+}
+
+async fn add_words(
+    client: &RpcClient,
+    network: &str,
+    device: Vec<u8>,
+    account: u64,
+    recovery: &dyn Signer,
+) -> Result<(), String> {
+    let admitted = admission(
         client,
         network,
-        abi::Scheme::Ed25519,
-        public,
+        recovery.scheme(),
+        recovery.public_key(),
         account,
         &*query_signer(network),
     )
     .await?;
-    let proof = seated_sign(&device, CONSENT_NAMESPACE, &admission.preimage())
+    let proof = seated_sign(&device, CONSENT_NAMESPACE, &admitted.preimage())
         .await
         .map_err(|refusal| refusal.message)?;
     let add = Op::AddKey {
-        scheme: abi::Scheme::Ed25519,
-        label: Some("Recovery key".into()),
+        scheme: recovery.scheme(),
+        label: Some(LABEL.into()),
         consent: Consent {
             key: device,
             account,
-            expires_at: admission.expires_at,
+            expires_at: admitted.expires_at,
             proof,
         },
     };
-    let anchor = anchor(client).await.map_err(|refusal| refusal.message)?;
-    let target = client
-        .bound(abi::role::IDENTITY)
+    submit_signed(client, network, &add, recovery)
         .await
-        .map_err(|error| error.to_string())?;
-    let frame = Frame::sign(
-        &recovery,
-        network.as_bytes(),
-        anchor,
-        Some(salt()),
-        &target,
-        abi::encode(&add),
-    )
-    .await
-    .map_err(|refused| refused.to_string())?;
-    submit(client, frame.encode()).await.map(drop)
+        .map(drop)
 }
 
 pub async fn join_with_recovery_key(
@@ -103,31 +164,44 @@ pub async fn join_with_recovery_key(
     network: &str,
     phrase: &str,
 ) -> Result<(), String> {
-    let recovery = key_of_phrase(phrase)?;
-    let account = account_of(client, network, recovery.public_key().as_ref().to_vec())
-        .await?
-        .ok_or_else(|| format!("That recovery key isn't on an account on {network}."))?;
+    let words = words_of_phrase(phrase)?;
+    let moved_account = account_of(client, network, Signer::public_key(&words.moved)).await?;
+    let classical_account =
+        account_of(client, network, Signer::public_key(&words.classical)).await?;
+    let (recovery, account): (&dyn Signer, u64) = match (moved_account, classical_account) {
+        (Some(account), _) => (&words.moved, account),
+        (None, Some(account)) => (&words.classical, account),
+        (None, None) => {
+            return Err(format!(
+                "That recovery key isn't on an account on {network}."
+            ));
+        }
+    };
     let device = seated_key(network)
         .await
         .map_err(|refusal| refusal.message)?;
-    let admission = admission(
+    let scheme = seated_scheme(network).map_err(|refusal| refusal.message)?;
+    let admitted = admission(
         client,
         network,
-        abi::Scheme::Ed25519,
-        device.clone(),
+        scheme,
+        device,
         account,
         &*query_signer(network),
     )
     .await?;
-    let proof = recovery.sign(CONSENT_NAMESPACE, &admission.preimage());
+    let proof = recovery
+        .sign(CONSENT_NAMESPACE, &admitted.preimage())
+        .await
+        .map_err(|refused| refused.0)?;
     let add = Op::AddKey {
-        scheme: abi::Scheme::Ed25519,
+        scheme,
         label: Some(crate::contract::os().facts().device_label.into()),
         consent: Consent {
-            key: recovery.public_key().as_ref().to_vec(),
+            key: recovery.public_key(),
             account,
-            expires_at: admission.expires_at,
-            proof: proof.as_ref().to_vec(),
+            expires_at: admitted.expires_at,
+            proof,
         },
     };
     submit_seated(client, network, &add).await.map(drop)
@@ -139,15 +213,40 @@ mod tests {
     use noded_client::join;
 
     #[test]
-    fn a_recovery_phrase_makes_one_key_and_fingerprints_are_short() {
+    fn a_recovery_phrase_makes_the_same_two_keys_and_fingerprints_are_short() {
         let phrase = new_recovery_phrase();
         assert_eq!(phrase.split_whitespace().count(), 24);
         assert!(is_a_recovery_phrase(&phrase));
-        let a = key_of_phrase(&phrase).unwrap().public_key();
-        let b = key_of_phrase(&phrase).unwrap().public_key();
-        assert_eq!(a, b);
-        assert!(key_of_phrase("not words").is_err());
+        let (a, b) = (
+            words_of_phrase(&phrase).unwrap(),
+            words_of_phrase(&phrase).unwrap(),
+        );
+        assert_eq!(Signer::public_key(&a.moved), Signer::public_key(&b.moved));
+        assert_eq!(
+            Signer::public_key(&a.classical),
+            Signer::public_key(&b.classical)
+        );
+        assert_eq!(Signer::public_key(&a.moved).len(), mldsa::PUBLIC_KEY_LEN);
+        assert_eq!(Signer::scheme(&a.moved), abi::Scheme::MlDsa65);
+        assert!(words_of_phrase("not words").is_err());
         assert!(!is_a_recovery_phrase("not words"));
-        assert_eq!(join::fingerprint(a.as_ref()).len(), 9);
+        assert_eq!(join::fingerprint(&Signer::public_key(&a.moved)).len(), 9);
+    }
+
+    #[test]
+    fn only_classical_words_are_left_to_move() {
+        let key = |scheme, label: Option<&str>| Key {
+            scheme,
+            key: vec![1; 32],
+            label: label.map(Into::into),
+            added_at: 0,
+        };
+        let device = key(abi::Scheme::MlDsa65, Some("Laptop"));
+        let classical = key(abi::Scheme::Ed25519, Some(LABEL));
+        let moved = key(abi::Scheme::MlDsa65, Some(LABEL));
+        let other_device = key(abi::Scheme::Ed25519, Some("Phone"));
+        assert!(holds_classical_words(&[device.clone(), classical]));
+        assert!(!holds_classical_words(&[device.clone(), moved]));
+        assert!(!holds_classical_words(&[device, other_device]));
     }
 }

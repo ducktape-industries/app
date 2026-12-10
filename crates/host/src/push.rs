@@ -58,6 +58,32 @@ pub const DEFAULT_SERVER: &str = "https://push.ducktape.industries";
 /// older than this is refused outright, whatever the server kept.
 pub const AT_WINDOW_MS: u64 = 5 * 60 * 1000;
 
+/// The scheme of the key that signs a registration, an attend or a seen; a
+/// message that names none was signed by an Ed25519 key.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeyScheme {
+    /// A device's classical key.
+    #[default]
+    Ed25519,
+    /// The ML-DSA-65 key a device moves to.
+    MlDsa65,
+}
+
+impl KeyScheme {
+    pub fn of(scheme: abi::Scheme) -> Option<Self> {
+        match scheme {
+            abi::Scheme::Ed25519 => Some(KeyScheme::Ed25519),
+            abi::Scheme::MlDsa65 => Some(KeyScheme::MlDsa65),
+            _ => None,
+        }
+    }
+
+    fn is_ed25519(&self) -> bool {
+        *self == KeyScheme::Ed25519
+    }
+}
+
 /// One device's token on one account of one chain, signed by the device's
 /// key.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,8 +92,9 @@ pub struct Registration {
     /// (`ducklink::ChainId`'s text; a `duck://` link spells the same with `-`).
     pub chain: String,
     pub account: u64,
-    /// The device's Ed25519 public key on that chain, hex.
     pub key: String,
+    #[serde(default, skip_serializing_if = "KeyScheme::is_ed25519")]
+    pub scheme: KeyScheme,
     /// `voip` (an iPhone's PushKit token, for a call), `apns` (its
     /// remote-notification token, for a notice and a withdraw), `fcm` (an
     /// Android phone's Firebase token, for everything), `web` (a browser's
@@ -107,8 +134,9 @@ pub struct Attend {
     /// The chain id, as [`Registration::chain`].
     pub chain: String,
     pub account: u64,
-    /// The desk's Ed25519 public key on that chain, hex.
     pub key: String,
+    #[serde(default, skip_serializing_if = "KeyScheme::is_ed25519")]
+    pub scheme: KeyScheme,
     /// When it was signed, unix milliseconds.
     pub at: u64,
     /// The key's signature over [`Self::preimage`], hex.
@@ -133,8 +161,9 @@ pub struct Seen {
     /// The chain id, as [`Registration::chain`].
     pub chain: String,
     pub account: u64,
-    /// The device's Ed25519 public key on that chain, hex.
     pub key: String,
+    #[serde(default, skip_serializing_if = "KeyScheme::is_ed25519")]
+    pub scheme: KeyScheme,
     /// The notice's tag, `<program>/<tag>`.
     pub tag: String,
     /// When it was signed, unix milliseconds.
@@ -260,11 +289,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_preimage_names_every_field_but_the_signature_and_the_reader() {
+    fn the_preimage_names_every_field_but_the_signature_the_scheme_and_the_reader() {
         let registration = Registration {
             chain: "testkit-0a1b2c3d".into(),
             account: 15,
             key: "ab".into(),
+            scheme: KeyScheme::Ed25519,
             kind: "voip".into(),
             token: "cd".into(),
             env: "sandbox".into(),
@@ -291,6 +321,26 @@ mod tests {
             ..registration.clone()
         };
         assert_eq!(no_reader.preimage(), registration.preimage());
+        let moved = Registration {
+            scheme: KeyScheme::MlDsa65,
+            ..registration.clone()
+        };
+        assert_eq!(moved.preimage(), registration.preimage());
+    }
+
+    #[test]
+    fn a_message_that_names_no_scheme_was_signed_by_an_ed25519_key() {
+        let unnamed = r#"{"chain":"c","account":1,"key":"ab","at":2,"sig":"ff"}"#;
+        let attend: Attend = serde_json::from_str(unnamed).unwrap();
+        assert_eq!(attend.scheme, KeyScheme::Ed25519);
+        assert_eq!(serde_json::to_string(&attend).unwrap(), unnamed);
+        let moved = Attend {
+            scheme: KeyScheme::MlDsa65,
+            ..attend
+        };
+        let named = serde_json::to_string(&moved).unwrap();
+        assert!(named.contains(r#""scheme":"ml_dsa65""#), "{named}");
+        assert_eq!(serde_json::from_str::<Attend>(&named).unwrap(), moved);
     }
 
     #[test]
@@ -299,6 +349,7 @@ mod tests {
             chain: "testkit-0a1b2c3d".into(),
             account: 15,
             key: "ab".into(),
+            scheme: KeyScheme::Ed25519,
             at: 1_700_000_000_000,
             sig: "ff".into(),
         };
@@ -310,6 +361,7 @@ mod tests {
             chain: "testkit-0a1b2c3d".into(),
             account: 15,
             key: "ab".into(),
+            scheme: KeyScheme::Ed25519,
             tag: "chat/#room".into(),
             at: 1_700_000_000_000,
             sig: "ff".into(),

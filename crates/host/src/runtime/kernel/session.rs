@@ -547,12 +547,13 @@ impl Watching {
         kept(self.seqs.clone(), self.room.room.clone(), Some(seq + 1)).await?;
         *next = Some(seq + 1);
         let key = backend::seated_key(&self.node.network).await?;
+        let scheme = backend::seated_scheme(&self.node.network)?;
         let statement = input_statement(&self.room, seq, &body);
         let proof = backend::seated_sign(&key, VIEW_SIGN.as_bytes(), &statement).await?;
         let sent = Sent {
             seq,
             body,
-            scheme: abi::Scheme::Ed25519,
+            scheme,
             key: key.clone(),
             proof,
         };

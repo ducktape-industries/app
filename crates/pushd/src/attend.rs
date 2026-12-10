@@ -295,6 +295,7 @@ pub fn upgrade(
 async fn admitted(door: &Door, attend: &Attend) -> Result<Arc<Followed>, Refused> {
     let key = signed_by(
         &attend.key,
+        attend.scheme,
         &attend.sig,
         (ATTEND_NAMESPACE, &attend.preimage()),
         attend.at,
@@ -413,6 +414,7 @@ where
 pub async fn seen(door: &Door, seen: Seen) -> Result<(), Refused> {
     let key = signed_by(
         &seen.key,
+        seen.scheme,
         &seen.sig,
         (SEEN_NAMESPACE, &seen.preimage()),
         seen.at,
@@ -522,6 +524,7 @@ mod tests {
                 chain: String::new(),
                 account: 2,
                 key: "cc".into(),
+                scheme: Default::default(),
                 tag: "chat/#a".into(),
                 at: 0,
                 sig: String::new(),

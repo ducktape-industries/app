@@ -59,8 +59,8 @@ use std::time::Duration;
 
 use ducktape_host::backend;
 use ducktape_host::contract::{
-    self, Banners, Dirs, KeyRefusal, KeyStorage, Limits, MintInvite, OsFacts, OsServices, Preload,
-    Secrets,
+    self, Banners, Dirs, KeyKind, KeyOpen, KeyRefusal, KeyStorage, Limits, MintInvite, OsFacts,
+    OsServices, Preload, Secrets,
 };
 use ducktape_host::runtime::notify::{
     CenterHandle, Click, Notice, NoticeKind, Permission, Settings,
@@ -643,22 +643,15 @@ impl OsServices for Headless {
     fn device_key(
         &self,
         _: &str,
+        _: KeyKind,
+        _: KeyOpen,
     ) -> rt::Fut<'static, Result<Option<Arc<dyn noded_client::Signer>>, KeyRefusal>> {
         Box::pin(std::future::ready(Err(KeyRefusal::NoStore(
             "pushd holds no keys".into(),
         ))))
     }
 
-    fn held_key(
-        &self,
-        _: &str,
-    ) -> rt::Fut<'static, Result<Option<Arc<dyn noded_client::Signer>>, KeyRefusal>> {
-        Box::pin(std::future::ready(Err(KeyRefusal::NoStore(
-            "pushd holds no keys".into(),
-        ))))
-    }
-
-    fn key_storage(&self, _: &str) -> Result<KeyStorage, KeyRefusal> {
+    fn key_storage(&self, _: &str, _: KeyKind) -> Result<KeyStorage, KeyRefusal> {
         Err(KeyRefusal::NoStore("pushd holds no keys".into()))
     }
 

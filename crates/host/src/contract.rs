@@ -48,8 +48,9 @@ pub trait OsServices: Send + Sync + 'static {
     /// notification log, socket approvals, the keyring mark), each read and
     /// written whole: `noded_client::fs::Native` on a desktop and a phone.
     fn disk(&self) -> &dyn noded_client::fs::Disk;
-    /// This device's key for `keyring`, made on first ask; it signs and
-    /// never hands the key out. A store call that may block or prompt runs
+    /// This device's key of `kind` for `keyring`, made on first ask when
+    /// `open` is `KeyOpen::Made`; with `KeyOpen::Held`, `Ok(None)` when the
+    /// store holds none. It signs and never hands the key out. A store call that may block or prompt runs
     /// on `rt::task::blocking`, never in this call or in its future itself:
     /// the caller awaits it on the kernel's one thread. `Ok(None)`: no
     /// OS-kept key, but a key from before keys
@@ -59,15 +60,12 @@ pub trait OsServices: Send + Sync + 'static {
     fn device_key(
         &self,
         keyring: &str,
-    ) -> rt::Fut<'static, Result<Option<Arc<dyn noded_client::Signer>>, KeyRefusal>>;
-    /// The key the store already holds for `keyring`, or `None`; never makes one.
-    fn held_key(
-        &self,
-        keyring: &str,
+        kind: KeyKind,
+        open: KeyOpen,
     ) -> rt::Fut<'static, Result<Option<Arc<dyn noded_client::Signer>>, KeyRefusal>>;
     /// Where that key is kept, in the store's own words (the Settings row
     /// "Key storage").
-    fn key_storage(&self, keyring: &str) -> Result<KeyStorage, KeyRefusal>;
+    fn key_storage(&self, keyring: &str, kind: KeyKind) -> Result<KeyStorage, KeyRefusal>;
     /// The OS's store of views' secrets (`store.secret_get`,
     /// `store.secret_set`); `None` where this device has none, which a view
     /// hears as `no_secret_store`.
@@ -523,6 +521,25 @@ pub struct KeyStorage {
     pub sealed: bool,
     /// Which store holds it.
     pub level: KeyLevel,
+}
+
+/// Which of a device's two keys on a network: the classical one it joins
+/// with, or the ML-DSA-65 one it moves to once its network takes it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum KeyKind {
+    /// The classical key every device joins with.
+    Ed25519,
+    /// The post-quantum key (identity scheme tag 5).
+    MlDsa65,
+}
+
+/// Whether `device_key` makes the key when the store holds none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyOpen {
+    /// Opened, or made and kept on first ask.
+    Made,
+    /// Opened only if the store already holds it.
+    Held,
 }
 
 /// The store a device key is kept in (the mobile `DeviceKeyStore`'s
@@ -998,16 +1015,42 @@ pub mod testing {
     pub struct FakeKey(pub [u8; 32]);
 
     impl noded_client::Signer for FakeKey {
-        fn public_key(&self) -> [u8; 32] {
-            self.0
+        fn scheme(&self) -> abi::Scheme {
+            abi::Scheme::Ed25519
+        }
+
+        fn public_key(&self) -> Vec<u8> {
+            self.0.to_vec()
         }
 
         fn sign<'a>(
             &'a self,
             _: &'a [u8],
             _: &'a [u8],
-        ) -> rt::Fut<'a, Result<[u8; 64], noded_client::SignError>> {
-            Box::pin(std::future::ready(Ok([8; 64])))
+        ) -> rt::Fut<'a, Result<Vec<u8>, noded_client::SignError>> {
+            Box::pin(std::future::ready(Ok(vec![8; 64])))
+        }
+    }
+
+    /// [`FakeKey`]'s ML-DSA-65 twin: a public half and a signature of the
+    /// scheme's lengths, both from its seed.
+    pub struct FakeMlDsaKey(pub [u8; 32]);
+
+    impl noded_client::Signer for FakeMlDsaKey {
+        fn scheme(&self) -> abi::Scheme {
+            abi::Scheme::MlDsa65
+        }
+
+        fn public_key(&self) -> Vec<u8> {
+            self.0.repeat(61)
+        }
+
+        fn sign<'a>(
+            &'a self,
+            _: &'a [u8],
+            _: &'a [u8],
+        ) -> rt::Fut<'a, Result<Vec<u8>, noded_client::SignError>> {
+            Box::pin(std::future::ready(Ok(vec![9; 3309])))
         }
     }
 
@@ -1237,21 +1280,24 @@ pub mod testing {
     }
 
     thread_local! {
-        static HELD_KEYS: std::cell::RefCell<std::collections::BTreeSet<String>> =
+        static HELD_KEYS: std::cell::RefCell<std::collections::BTreeSet<(String, KeyKind)>> =
             const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
     }
 
-    /// Whether this test thread's `device_key` made a key for `keyring`.
-    pub fn held_key_for_test(keyring: &str) -> bool {
-        HELD_KEYS.with_borrow(|held| held.contains(keyring))
+    /// Whether this test thread's `device_key` made a key of `kind` for `keyring`.
+    pub fn held_key_for_test(keyring: &str, kind: KeyKind) -> bool {
+        HELD_KEYS.with_borrow(|held| held.contains(&(keyring.to_owned(), kind)))
     }
 
-    fn fake_key(keyring: &str) -> Arc<dyn noded_client::Signer> {
+    fn fake_key(keyring: &str, kind: KeyKind) -> Arc<dyn noded_client::Signer> {
         let mut seed = [0u8; 32];
         let name = keyring.as_bytes();
         let n = name.len().min(32);
         seed[..n].copy_from_slice(&name[..n]);
-        Arc::new(FakeKey(seed))
+        match kind {
+            KeyKind::Ed25519 => Arc::new(FakeKey(seed)),
+            KeyKind::MlDsa65 => Arc::new(FakeMlDsaKey(seed)),
+        }
     }
 
     thread_local! {
@@ -1389,20 +1435,23 @@ pub mod testing {
         fn device_key(
             &self,
             keyring: &str,
+            kind: KeyKind,
+            open: KeyOpen,
         ) -> rt::Fut<'static, Result<Option<Arc<dyn noded_client::Signer>>, KeyRefusal>> {
-            HELD_KEYS.with_borrow_mut(|held| held.insert(keyring.to_owned()));
-            Box::pin(std::future::ready(Ok(Some(fake_key(keyring)))))
+            let entry = (keyring.to_owned(), kind);
+            let held = HELD_KEYS.with_borrow_mut(|held| match open {
+                KeyOpen::Made => {
+                    held.insert(entry);
+                    true
+                }
+                KeyOpen::Held => held.contains(&entry),
+            });
+            Box::pin(std::future::ready(
+                Ok(held.then(|| fake_key(keyring, kind))),
+            ))
         }
 
-        fn held_key(
-            &self,
-            keyring: &str,
-        ) -> rt::Fut<'static, Result<Option<Arc<dyn noded_client::Signer>>, KeyRefusal>> {
-            let held = HELD_KEYS.with_borrow(|held| held.contains(keyring));
-            Box::pin(std::future::ready(Ok(held.then(|| fake_key(keyring)))))
-        }
-
-        fn key_storage(&self, _: &str) -> Result<KeyStorage, KeyRefusal> {
+        fn key_storage(&self, _: &str, _: KeyKind) -> Result<KeyStorage, KeyRefusal> {
             Ok(KeyStorage {
                 sealed: false,
                 level: KeyLevel::File,

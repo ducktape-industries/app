@@ -17,7 +17,10 @@ ducktape-av = { path = "../av" }
 ducktape-host-web = { path = "../host-web" }
 ducktape-app = { path = "../..", default-features = false }
 ducktape-phone = { path = "../phone", default-features = false, features = ["recovery"] }
-noded-client = { path = "../noded-client", features = ["commonware"] }
+noded-client = { path = "../noded-client", features = ["commonware", "mldsa"] }
+# the ML-DSA-65 key this browser moves to, signed here from its sealed seed
+mldsa.workspace = true
+zeroize.workspace = true
 ducklink.workspace = true
 gpui-kit = { version = "=0.8.1", default-features = false, features = ["component"] }
 gpui-kit-assets = "=0.8.1"

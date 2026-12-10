@@ -9,11 +9,15 @@ use noded_client::wire::Layer;
 use serde_json::Value;
 
 use super::{RpcClient, Seated, blobs, seated_signer, views};
+use crate::contract::{KeyKind, KeyOpen};
 
 pub async fn founder_key(network: &str, founded: u64) -> Result<(String, Arc<dyn Signer>), String> {
     let os = crate::contract::os();
     let keyring = noded_client::keyring::bind(os.disk(), &os.dirs().remotes, network, founded)?;
-    match os.device_key(&keyring.dir).await {
+    match os
+        .device_key(&keyring.dir, KeyKind::Ed25519, KeyOpen::Made)
+        .await
+    {
         Ok(Some(key)) => Ok((keyring.dir, key)),
         Ok(None) => Err(
             "This device keeps a password-locked key under that name. Name the network otherwise."
@@ -39,7 +43,10 @@ pub async fn held_founder_key(
         None => noded_client::keyring::bound(os.disk(), &os.dirs().remotes, network, founded)?
             .ok_or_else(gone)?,
     };
-    match os.held_key(&keyring).await {
+    match os
+        .device_key(&keyring, KeyKind::Ed25519, KeyOpen::Held)
+        .await
+    {
         Ok(Some(key)) => Ok((keyring, key)),
         Ok(None) => Err(gone()),
         Err(refused) => Err(refused.sentence()),

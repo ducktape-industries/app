@@ -7,7 +7,7 @@ use crate::Node;
 
 pub async fn account(node: &Node<'_>, name: &str) -> Result<(u64, String), String> {
     let name = name.trim();
-    let key = node.signer.public_key().to_vec();
+    let key = node.signer.public_key();
     match account_of_key(node.client, node.network, key, node.signer).await? {
         Some((number, held)) if held == name => return Ok((number, held)),
         Some((number, _)) => {
@@ -22,7 +22,7 @@ pub async fn account(node: &Node<'_>, name: &str) -> Result<(u64, String), Strin
     }
     let create = Op::Create {
         name: name.to_owned(),
-        scheme: abi::Scheme::Ed25519,
+        scheme: node.signer.scheme(),
     };
     let output = submit_signed(node.client, node.network, &create, node.signer).await?;
     let number = abi::decode::<u64>(&output).map_err(|refusal| refusal.sentence)?;
