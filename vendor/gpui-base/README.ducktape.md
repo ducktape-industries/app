@@ -27,9 +27,9 @@ its own edits. Now:
    from the last layout, so iOS can draw its selection handles and place the candidate bar.
 4. `text_input_configuration` returns the `TextInputConfiguration` the host set with
    `InputState::text_input(cfg)` / `set_text_input(cfg, cx)` (gpui's shape: autocorrect,
-   autocapitalize, suggestions, the Return key's action, and the fork's `virtual_keyboard` and
-   `secure`, which the iOS backend maps onto `keyboardType` and `secureTextEntry`). A masked
-   field answers `secure` whatever the host set. Default: gpui's default, as before.
+   autocapitalize, suggestions and the Return key's action). Default: gpui's default, as
+   before. The keyboard's keys and secure entry are not here: the host owns them
+   (ducktape-host's `Keyboard`) and tells the shell, which tells iOS (`set_keyboard`).
 5. The platform-entry handlers (`replace_text_in_range`, on the single- and the multi-line
    path, `replace_and_mark_text_in_range`, `unmark_text`, `set_selected_text_range`) tell the
    platform what they changed before they return (`tell_platform`: a text generation counter

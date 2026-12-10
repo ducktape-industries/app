@@ -101,11 +101,10 @@ selection_bounds_for_range}`, a public `Window::last_input_was_touch`, and
 
 ## Build (Mac only)
 
-`vendor/` is outside the app's workspace; this crate builds only for iOS, so no Linux gate compiles
-it. From the app's root on a Mac: `IPHONEOS_DEPLOYMENT_TARGET=15.0 cargo build -p ducktape-gpui-ios
+The crate is a member of the app's workspace, but its code builds only for iOS, so the Linux gates
+compile it empty. From the app's root on a Mac: `IPHONEOS_DEPLOYMENT_TARGET=15.0 cargo build -p ducktape-gpui-ios
 --target aarch64-apple-ios-sim`, or the phone itself (`phone/Makefile`). The harness test
-(`tests/text_input.rs`) needs the crate's dev-dependencies, which cargo reads only for a workspace
-member: in a local copy that adds `vendor/gpui-ios` to the root's `members`, `cargo test -p
+(`tests/text_input.rs`) runs on a Mac: `cargo test -p
 ducktape-gpui-ios --target aarch64-apple-ios-sim` with a simulator booted and
 `CARGO_TARGET_AARCH64_APPLE_IOS_SIM_RUNNER="xcrun simctl spawn booted"`, since cargo would otherwise
 run the simulator binary on macOS, where dyld refuses it ("DYLD_ROOT_PATH not set for simulator

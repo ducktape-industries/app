@@ -26,9 +26,14 @@ resolver = "2"
 # them (the host, the meter pass) are members already. `crates/pushd` is no
 # dependency of the app: the host with no screen, nor yet is `crates/a11y-platform`, nor the browser's
 # shell (`crates/web-shell`, built by `ops/web/build.sh`), nor the founding's command line
-# (`crates/found`, the `ducktape-found` binary).
-members = ["crates/phone", "crates/host-jsc", "crates/host-web", "crates/pushd", "crates/a11y-platform", "crates/artifact-fence", "crates/web-shell", "crates/found"]
-exclude = ["vendor"]
+# (`crates/found`, the `ducktape-found` binary). Every fork under `vendor/` is a member as well,
+# so the gates lint and test it as they do our own crates, but three whose tests cannot build in
+# this workspace: `gpui-kit` (a member resolves every feature it has, and its `speech` takes cpal
+# 0.15, whose `alsa` link clashes with cpal 0.18 in `crates/av`), `gpui-web` (code for wasm32 only)
+# and `gpui-wgpu` (its tests are zed's and need zed's tree: fonts outside the crate, gpui's headless
+# renderer, and dev-dependencies the published manifest dropped).
+members = ["crates/phone", "crates/host-jsc", "crates/host-web", "crates/pushd", "crates/a11y-platform", "crates/artifact-fence", "crates/web-shell", "crates/found", "vendor/*"]
+exclude = ["vendor/gpui-kit", "vendor/gpui-web", "vendor/gpui-wgpu"]
 
 [workspace.package]
 edition = "2024"

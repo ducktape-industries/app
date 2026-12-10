@@ -161,13 +161,7 @@ mod apple_build {
         std::fs::copy(shader_path, &staged_shader_path).unwrap();
 
         let output = Command::new("xcrun")
-            .args([
-                "-sdk",
-                sdk,
-                "metal",
-                minimum_version_argument,
-                "-c",
-            ])
+            .args(["-sdk", sdk, "metal", minimum_version_argument, "-c"])
             .arg(format!(
                 "-fmodules-cache-path={}",
                 module_cache_path.display()

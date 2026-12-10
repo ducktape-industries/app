@@ -4,9 +4,7 @@ use std::borrow::Cow;
 use std::ops::Range;
 use std::rc::Rc;
 
-use gpui::{
-    App, Font, Pixels, Point, ShapedLine, Size, TextAlign, Window, point, px, size,
-};
+use gpui::{App, Font, Pixels, Point, ShapedLine, Size, TextAlign, Window, point, px, size};
 use ropey::Rope;
 use smallvec::SmallVec;
 use sum_tree::{Bias, Dimensions, SumTree};
@@ -40,8 +38,7 @@ fn continuation_indent(text: &str, wrapping_indent: WrappingIndent) -> usize {
 }
 
 fn break_points(text: &str, atoms: &[Range<usize>]) -> (Vec<usize>, Vec<usize>) {
-    let inside_an_atom =
-        |ix: usize| (atoms.iter()).any(|atom| (atom.start < ix) & (ix < atom.end));
+    let inside_an_atom = |ix: usize| (atoms.iter()).any(|atom| (atom.start < ix) & (ix < atom.end));
     let ends: Vec<usize> = text
         .grapheme_indices(true)
         .map(|(ix, grapheme)| ix + grapheme.len())
@@ -84,7 +81,11 @@ pub(crate) enum InlineMetric {
     /// A range drawn as a piece of this width in place of its text.
     Replaced { range: Range<usize>, width: Pixels },
     /// Room at an offset, on the row of the glyph after it when it opens, before it otherwise.
-    Room { at: usize, width: Pixels, opens: bool },
+    Room {
+        at: usize,
+        width: Pixels,
+        opens: bool,
+    },
 }
 
 impl InlineMetric {
@@ -209,7 +210,10 @@ fn row_width(
     let mut at = row.start;
     for metric in metrics {
         let (split, room, resume) = match metric {
-            InlineMetric::Replaced { range, width: piece } => {
+            InlineMetric::Replaced {
+                range,
+                width: piece,
+            } => {
                 let in_row = (range.start >= row.start) & (range.end <= row.end);
                 if !in_row {
                     continue;

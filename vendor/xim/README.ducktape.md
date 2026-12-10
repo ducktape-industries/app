@@ -19,9 +19,11 @@ Published sources and the MIT license retained.
   text it cannot decode, for a reset, a commit and a preedit draw.
   `hangul_in_ks_c_5601_decodes` and `undecodable_text_is_dropped` pin it.
 
-`vendor/` is outside the app's workspace. Its own tests run in a scratch tree whose root
-`Cargo.toml` lists `vendor/xim` among the workspace members (and drops `exclude`), with the network
-on for its dev-dependencies: `cargo test -p ducktape-xim --lib --features client`.
+- **No examples.** The published examples are gone: they named the crate `xim` and needed a
+  nightly compiler (`#![feature(trait_alias)]`), so they built nowhere.
+
+The crate is a member of the app's workspace, so the app's gates lint and test it with the
+features the app turns on (`ducktape-gpui-linux` asks for `x11rb-client`).
 
 ## On a bump
 

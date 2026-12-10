@@ -1601,7 +1601,6 @@ impl<M: InputModeKind> InputBaseState<M> {
             autocapitalize: self.autocapitalize.unwrap_or(Autocapitalize::None),
             suggestions: autocorrect,
             input_action,
-            ..TextInputConfiguration::default()
         }
     }
 
@@ -6826,7 +6825,6 @@ mod tests {
                     state.set_disabled(true, cx);
                     assert_eq!(state.text_length_utf16(window, cx), None);
                     assert_eq!(state.text_input_editable_range(window, cx), None);
-                    assert!(!state.text_input_configuration(window, cx).secure);
                     state.set_disabled(false, cx);
                     assert_eq!(state.text_length_utf16(window, cx), Some(0));
                     state.set_readonly(true, cx);
@@ -6957,29 +6955,6 @@ mod tests {
                     assert_eq!(state.text().to_string(), "にa");
                     state.undo(&Undo, window, cx);
                     assert_eq!(state.text().to_string(), "に");
-                });
-            })
-            .unwrap();
-    }
-
-    /// A masked field is a secret whatever the host set.
-    #[gpui::test]
-    fn a_masked_field_asks_for_secure_entry(cx: &mut TestAppContext) {
-        use gpui::EntityInputHandler as _;
-
-        cx.update(crate::init);
-        let mut input = None;
-        let window = cx.open_window(size(px(400.), px(100.)), |window, cx| {
-            input = Some(cx.new(|cx| crate::input::InputState::new(window, cx).masked(true)));
-            gpui::EmptyView
-        });
-        let input = input.unwrap();
-        window
-            .update(cx, |_, window, cx| {
-                input.update(cx, |state, cx| {
-                    assert!(state.text_input_configuration(window, cx).secure);
-                    state.set_masked(false, window, cx);
-                    assert!(!state.text_input_configuration(window, cx).secure);
                 });
             })
             .unwrap();

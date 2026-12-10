@@ -36,7 +36,8 @@ Published sources and the Apache-2.0 license retained.
   the build machine's home folder; `-ffile-prefix-map` and `-fdebug-prefix-map` do not reach those
   records. The library carries no shader line tables for a GPU frame capture.
 
-`vendor/` is outside the app's workspace.
+The crate is a member of the app's workspace, so the app's gates lint it and run its tests (on
+Linux its Apple code is compiled out).
 
 ## On a gpui-pre bump
 

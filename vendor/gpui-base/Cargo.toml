@@ -213,10 +213,6 @@ package = "gpui-pre-platform"
 [dev-dependencies.indoc]
 version = "2"
 
-[dev-dependencies.reqwest_client]
-version = "=0.3.10"
-package = "gpui-pre-reqwest-client"
-
 [target.'cfg(not(target_family = "wasm"))'.dependencies.smol]
 version = "2"
 

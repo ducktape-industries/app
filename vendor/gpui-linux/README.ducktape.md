@@ -33,10 +33,11 @@ nothing); every change after it is ours. Published sources and the Apache-2.0 li
   (CEF's, through glib: app `crates/web/src/glib.rs`) answers only while that loop turns. Nothing
   changes unless it is set. `wait_runs_between_polls_until_the_writer_answers` pins it.
 
+- **Its tests build.** gpui's `test-support` is a dev-dependency, as zed's manifest had it, so
+  the `#[gpui::test]` tests compile.
+
 The published `Cargo.lock` is dropped: as a path dependency this crate resolves in the app's
-lock. `vendor/` is outside the app's workspace, so the app's gates neither lint nor test it. Its
-own tests run in a scratch tree whose root `Cargo.toml` lists `vendor/gpui-linux` among the
-workspace members (and drops `exclude`): `cargo test -p ducktape-gpui-linux --features test-support --lib`.
+lock. The crate is a member of the app's workspace, so the app's gates lint and test it.
 
 ## On a gpui-pre bump
 

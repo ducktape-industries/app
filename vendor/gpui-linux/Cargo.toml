@@ -286,3 +286,9 @@ priority = -1
 [lints.rust.unexpected_cfgs]
 level = "allow"
 priority = 0
+
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dev-dependencies.gpui]
+version = "=0.3.10"
+default-features = false
+features = ["test-support"]
+package = "gpui-pre"

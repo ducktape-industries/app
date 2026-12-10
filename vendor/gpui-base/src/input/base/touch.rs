@@ -478,7 +478,11 @@ mod tests {
         assert!(focused, "the press focused the input");
         input.read_with(cx, |state, _| {
             let selection = state.active_selection();
-            assert_eq!((selection.start, selection.end), (8, 8), "the first press's caret, kept");
+            assert_eq!(
+                (selection.start, selection.end),
+                (8, 8),
+                "the first press's caret, kept"
+            );
             assert!(state.touch_selection().is_none());
             assert!(!state.is_edit_menu_open());
         });

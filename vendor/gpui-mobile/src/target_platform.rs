@@ -114,7 +114,7 @@ pub fn target_platform() -> TargetPlatform {
     }
     #[cfg(target_os = "linux")]
     {
-        return TargetPlatform::Linux;
+        TargetPlatform::Linux
     }
     #[cfg(target_os = "windows")]
     {

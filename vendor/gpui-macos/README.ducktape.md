@@ -35,7 +35,8 @@ Published sources and the Apache-2.0 license retained.
 - **Bounds observers hear the end of full screen.** `window_did_exit_full_screen` calls the window's
   `moved` callback once the animation has ended and the frame is final.
 
-`vendor/` is outside the app's workspace; this crate builds only for macOS.
+The crate is a member of the app's workspace; its code builds only for macOS, so on Linux the
+gates compile it empty.
 
 ## On a gpui-pre bump
 

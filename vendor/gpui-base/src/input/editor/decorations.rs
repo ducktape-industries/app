@@ -310,7 +310,7 @@ impl RangeDecorationCollection {
 }
 
 /// Both text styles and geometric decorations share normalization and edit affinity.
-pub(crate) trait TrackedDecoration {
+pub trait TrackedDecoration {
     fn range(&self) -> &Range<usize>;
     fn range_mut(&mut self) -> &mut Range<usize>;
 }
@@ -640,10 +640,7 @@ impl<M: InputModeKind> InputBaseState<M> {
         cx: &mut Context<Self>,
     ) -> TextDecorationCollection<M> {
         let decorations = normalize(&self.text, decorations);
-        let id = self
-            .extras
-            .text_decorations_mut()
-            .create(decorations);
+        let id = self.extras.text_decorations_mut().create(decorations);
         cx.notify();
         TextDecorationCollection {
             state: cx.entity().downgrade(),
@@ -670,7 +667,8 @@ impl<M: InputModeKind> InputBaseState<M> {
             .filter(|(range, pad)| (*pad > px(0.)) & !range.is_empty() & (range.end <= len))
             .flat_map(|(range, pad)| [(range.start, pad, true), (range.end, pad, false)])
             .filter_map(|(at, width, opens)| {
-                let inside_a_piece = (pieces.iter()).any(|piece| (piece.start < at) & (at < piece.end));
+                let inside_a_piece =
+                    (pieces.iter()).any(|piece| (piece.start < at) & (at < piece.end));
                 if inside_a_piece {
                     return None;
                 }

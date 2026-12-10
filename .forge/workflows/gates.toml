@@ -13,7 +13,8 @@ channel = "ci"
 # by the nightly's macOS release build and the TestFlight archive. The unit job runs every library's unit tests;
 # a test against an in-process fake on loopback is a unit test (orthory, dm-15-17/1105). A test the
 # pods sandbox cannot run (it allows no UDP and no unix socket) is #[ignore]d with that reason, and
-# integration.toml runs those on dispatch. ducktape-web's cef lib is linted under
+# integration.toml runs those on dispatch. `--workspace` covers the forks under vendor/ as well: the root
+# Cargo.toml's members line names the three left out and why. ducktape-web's cef lib is linted under
 # ducktape-host's web feature, which turns on the same features of it. The setup-wire job fails when
 # the app sends a setup ask the stable node release does not read (ops/setup-wire-check.sh). Every
 # pods job that builds runs cargo as the rust toolchain's `target-used cargo` and ends with

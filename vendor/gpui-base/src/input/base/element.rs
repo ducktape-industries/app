@@ -2048,7 +2048,10 @@ impl<M: InputModeKind> TextElement<M> {
                             font,
                             ..style.to_run(shown.len())
                         };
-                        window.text_system().shape_line(shown, font_size, &[run], None).width
+                        window
+                            .text_system()
+                            .shape_line(shown, font_size, &[run], None)
+                            .width
                     }
                 };
                 InlineMetric::Replaced { range, width }
@@ -2121,16 +2124,24 @@ impl<M: InputModeKind> TextElement<M> {
                         });
                     let concealed = hidden
                         .iter()
-                        .filter(|(concealed, _)| (concealed.start >= row.start) & (concealed.end <= row.end))
+                        .filter(|(concealed, _)| {
+                            (concealed.start >= row.start) & (concealed.end <= row.end)
+                        })
                         .map(|(concealed, shown)| {
                             let local = concealed.start - line_start..concealed.end - line_start;
-                            let styled = runs_for_range(runs, run_offset, &local).into_iter().next();
+                            let styled =
+                                runs_for_range(runs, run_offset, &local).into_iter().next();
                             let glyphs = styled.filter(|_| !shown.is_empty()).map(|run| {
                                 let run = TextRun {
                                     len: shown.len(),
                                     ..run
                                 };
-                                window.text_system().shape_line(shown.clone(), font_size, &[run], None)
+                                window.text_system().shape_line(
+                                    shown.clone(),
+                                    font_size,
+                                    &[run],
+                                    None,
+                                )
                             });
                             let width = glyphs.as_ref().map_or(px(0.), |glyphs| glyphs.width);
                             (concealed.clone(), width, glyphs, false)
@@ -2913,10 +2924,11 @@ impl<M: InputModeKind> Element for TextElement<M> {
                         line_start += line.len() + 1;
                         widest_unbreakable(line, state.wrapping_indent, |run| {
                             let piece = &line[run.clone()];
-                            let runs = (state.display_map)
-                                .text_runs(start + run.start..start + run.end);
-                            let layout =
-                                window.text_system().layout_line(piece, font_size, &runs, None);
+                            let runs =
+                                (state.display_map).text_runs(start + run.start..start + run.end);
+                            let layout = window
+                                .text_system()
+                                .layout_line(piece, font_size, &runs, None);
                             expanded_width(&layout, piece, tab_stop)
                         })
                     })
@@ -3373,14 +3385,14 @@ impl<M: InputModeKind> Element for TextElement<M> {
         let hover_highlight_path = self.layout_hover_highlight(&last_layout, &mut bounds, cx);
         let document_color_paths =
             self.layout_document_colors(&document_colors, &last_layout, &bounds, cx);
-        let (range_decoration_fills, range_decoration_frames, range_decoration_rounded) =
-            self.layout_range_decorations(
-            &last_layout,
-            &bounds,
-            window,
-            window.content_mask().bounds,
-            cx,
-        );
+        let (range_decoration_fills, range_decoration_frames, range_decoration_rounded) = self
+            .layout_range_decorations(
+                &last_layout,
+                &bounds,
+                window,
+                window.content_mask().bounds,
+                cx,
+            );
 
         let state = self.state.read(cx);
         let line_numbers = if state.mode.line_number() {
