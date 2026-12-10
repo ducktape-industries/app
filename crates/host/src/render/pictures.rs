@@ -46,7 +46,7 @@ impl ViewTree {
     pub(super) fn vector(
         &mut self,
         node: &wire::Node,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let wire::Node::Svg {
@@ -94,7 +94,7 @@ impl ViewTree {
             wire::SvgSource::External(_) => element.child("External SVG path refused"),
             wire::SvgSource::None => element.child("SVG source unavailable"),
         };
-        self.primitive_interactivity(element, node, cx)
+        self.primitive_interactivity(element, node, window, cx)
     }
 
     pub(super) fn drawing(&mut self, node: &wire::Node, _cx: &mut Context<Self>) -> AnyElement {
@@ -196,7 +196,7 @@ impl ViewTree {
         if let Some(child) = state {
             element = element.child(self.node(child, window, cx));
         }
-        self.primitive_interactivity(element, node, cx)
+        self.primitive_interactivity(element, node, window, cx)
     }
 
     fn raster(
@@ -265,6 +265,7 @@ impl ViewTree {
         &mut self,
         element: Div,
         node: &wire::Node,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (wire::Node::Image {
@@ -285,7 +286,7 @@ impl ViewTree {
             host_id(format!("primitive-{index}"))
         });
         let element = element.id(native_id);
-        self.view_aria(element, node, interactivity, cx)
+        self.view_aria(element, node, interactivity, window, cx)
             .into_any_element()
     }
 }

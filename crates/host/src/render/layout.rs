@@ -63,7 +63,7 @@ impl ViewTree {
         });
         let mut element = element.id(native_id.clone());
         self.composite(node, interactivity, cx);
-        element = self.view_aria(element, node, interactivity, cx);
+        element = self.view_aria(element, node, interactivity, window, cx);
         // Only a container with an id of its own owns its path: an id-less
         // one sits on its nearest named ancestor's path.
         if node.identity().is_some() {

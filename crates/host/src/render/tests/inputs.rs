@@ -466,6 +466,60 @@ fn a_focused_editor_is_marked_by_one_pixel_in_the_chosen_accent(cx: &mut gpui_ki
 }
 
 #[gpui_kit::test]
+fn a_box_lights_while_the_field_inside_it_holds_the_keyboard(cx: &mut gpui_kit::TestAppContext) {
+    let grey: gpui_kit::Hsla = gpui_kit::rgb(0x808080).into();
+    let lit: gpui_kit::Hsla = gpui_kit::rgb(0xffffff).into();
+    let field = area(
+        "document",
+        Some("Message"),
+        "",
+        div().w(px(200.)).h(px(40.)).style().clone(),
+    );
+    let mut boxed = container_with_style(
+        "box",
+        div()
+            .w(px(240.))
+            .h(px(60.))
+            .border_1()
+            .border_color(grey)
+            .style()
+            .clone(),
+        [field],
+    );
+    if let wire::Node::Container(view_wire::ContainerNode { interactivity, .. }) = &mut boxed {
+        let interactivity = interactivity.get_or_insert_default();
+        interactivity.focus_handle = Some(1);
+        interactivity.focus_within = Some(crate::render::test_style(
+            div().border_color(lit).style().clone(),
+        ));
+    }
+    let (tree, mut native) = mounted(boxed, cx);
+    let edge = |native: &mut gpui_kit::VisualTestContext| {
+        native.update(|window, cx| {
+            crate::render::draw_frame(window, cx);
+            let scale = window.scale_factor();
+            window
+                .painted_quads()
+                .into_iter()
+                .find(|quad| quad.bounds.size.width.as_f32() == 240. * scale)
+                .expect("the box is drawn")
+                .border_color
+        })
+    };
+    assert_eq!(
+        edge(&mut native),
+        grey,
+        "nothing inside it holds the keyboard"
+    );
+    focus(&tree, &mut native, &[named_id("box"), named_id("document")]);
+    assert_eq!(
+        edge(&mut native),
+        lit,
+        "the field inside it holds the keyboard"
+    );
+}
+
+#[gpui_kit::test]
 fn a_cursor_command_moves_the_caret_without_taking_the_keys(cx: &mut gpui_kit::TestAppContext) {
     let style = div().w(px(240.)).h(px(80.)).style().clone();
     let (tree, mut native) = mounted(area("document", None, "some words", style), cx);

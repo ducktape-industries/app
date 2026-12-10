@@ -201,7 +201,7 @@ impl ViewTree {
     pub(super) fn uniform_list(
         &mut self,
         node: &wire::Node,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let wire::Node::UniformList {
@@ -355,7 +355,7 @@ impl ViewTree {
         let interactivity = interactivity
             .as_deref()
             .unwrap_or(wire::Interactivity::none());
-        let list = self.view_aria(list, node, interactivity, cx);
+        let list = self.view_aria(list, node, interactivity, window, cx);
         beside_its_bar(
             room,
             list,

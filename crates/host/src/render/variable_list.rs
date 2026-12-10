@@ -196,7 +196,7 @@ impl ViewTree {
             let mut host = div();
             *host.style() = std::mem::take(native.style());
             let host = host.id(scope.clone()).child(native.size_full());
-            self.view_aria(host, node, interactivity, cx)
+            self.view_aria(host, node, interactivity, window, cx)
                 .into_any_element()
         };
         super::uniform::beside_its_bar(room, drawn, &scope, &state, scroll_inset, cx.entity_id())

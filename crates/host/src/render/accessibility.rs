@@ -244,11 +244,12 @@ pub(super) fn tabbed(handle: FocusHandle, interactivity: &wire::Interactivity) -
 }
 
 impl ViewTree {
-    pub(super) fn view_aria<E: gpui_kit::StatefulInteractiveElement>(
+    pub(super) fn view_aria<E: gpui_kit::StatefulInteractiveElement + gpui_kit::Styled>(
         &mut self,
         mut element: E,
         node: &wire::Node,
         interactivity: &wire::Interactivity,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> E {
         let aria = &interactivity.aria;
@@ -387,6 +388,14 @@ impl ViewTree {
                 hoverable: tooltip.hoverable,
                 text: None,
             });
+        }
+        if let Some(style) = interactivity.focus_within
+            && focus_handle
+                .as_ref()
+                .is_some_and(|handle| handle.contains_focused(window, cx))
+        {
+            let lit = super::interactivity::drawn(&self.styles, style, self.text_scale);
+            element = gpui_base::StyledExt::refine_style(element, &lit);
         }
         let path = node.identity().is_some().then_some(&self.authored_path);
         element = super::interactivity::apply(

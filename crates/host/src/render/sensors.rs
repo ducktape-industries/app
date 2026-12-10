@@ -149,7 +149,7 @@ impl ViewTree {
             .as_deref()
             .unwrap_or(wire::Interactivity::none());
         self.composite(node, interactivity, cx);
-        let mut element = self.view_aria(element, node, interactivity, cx);
+        let mut element = self.view_aria(element, node, interactivity, window, cx);
         if let Some((_, handle)) = self.focus_targets.get(&self.authored_path) {
             let handle = super::accessibility::tabbed(handle.clone(), interactivity);
             element = element.track_focus(&handle);

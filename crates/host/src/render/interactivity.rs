@@ -13,7 +13,7 @@ use gpui_kit::{
 use std::sync::Arc;
 use view_wire as wire;
 
-fn drawn(
+pub(super) fn drawn(
     styles: &super::DrawnStyles,
     id: wire::StyleId,
     scale: Option<f32>,
