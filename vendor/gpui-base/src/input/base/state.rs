@@ -483,6 +483,8 @@ pub struct InputBaseState<M: InputModeKind> {
     pub(super) column_select_start: Option<ColumnarPoint>,
     /// The selection a long press made, with its handles and edit menu.
     pub(super) touch_selection: super::touch::TouchSelection,
+    /// The OS draws and drives touch editing while the input is focused.
+    pub(super) touch_by_os: bool,
     pub(crate) disabled: bool,
     pub(crate) readonly: bool,
     pub(crate) text_align: TextAlign,
@@ -994,6 +996,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             input_bounds: Bounds::default(),
             selecting: false,
             touch_selection: Default::default(),
+            touch_by_os: false,
             disabled: false,
             readonly: false,
             text_align: TextAlign::Left,
@@ -3991,7 +3994,8 @@ impl<M: InputModeKind> InputBaseState<M> {
 
     /// Returns the true to let InputElement to render cursor, when Input is focused and current BlinkCursor is visible.
     pub(crate) fn show_cursor(&self, window: &Window, cx: &App) -> bool {
-        (self.focus_handle.is_focused(window) || M::is_context_menu_open(self, cx))
+        !self.touch_by_os
+            && (self.focus_handle.is_focused(window) || M::is_context_menu_open(self, cx))
             && !self.disabled
             && self.blink_cursor.read(cx).visible()
             && window.is_window_active()
@@ -5232,6 +5236,13 @@ impl<M: InputModeKind> InputBaseState<M> {
 
     pub fn hold_keys(&mut self, held: bool) {
         self.keys_held = held;
+    }
+
+    /// Leaves touch editing to the OS's own text interaction: a long press
+    /// only focuses the input and places the caret, and no caret, selection
+    /// or handle is drawn here.
+    pub fn leave_touch_editing_to_os(&mut self, os_edits: bool) {
+        self.touch_by_os = os_edits;
     }
 
     pub fn rows_laid(&self) -> usize {

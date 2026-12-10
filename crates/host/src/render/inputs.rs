@@ -199,12 +199,14 @@ impl ViewTree {
             let configuration =
                 super::gpui_of::text_input(&options.text_input.configuration(*secure));
             let wraps = lines_wrap(&style);
+            let os_edits = crate::contract::os().facts().os_edits_touched_text;
             let engine = match multiline {
                 false => Engine::Line(cx.new(|cx| {
                     let mut state = InputState::new(window, cx)
                         .placeholder(placeholder.clone())
                         .masked(*secure);
                     state.hold_keys(true);
+                    state.leave_touch_editing_to_os(os_edits);
                     state
                 })),
                 true => Engine::Area(cx.new(|cx| {
@@ -216,6 +218,7 @@ impl ViewTree {
                         .context_menu(false);
                     state.set_editor_paddings(Edges::all(px(0.)));
                     state.hold_keys(true);
+                    state.leave_touch_editing_to_os(os_edits);
                     state
                 })),
             };
@@ -468,10 +471,8 @@ impl ViewTree {
         let contract = field.contract.clone();
         let fills = field.fills;
         let (_, style) = placed(&look.style);
-        let menu_layer = crate::contract::os()
-            .facts()
-            .touch_first
-            .then(|| edit_menu::layer(&engine, &field.menu_wanted));
+        let bridged = engine_edits_touched_text();
+        let menu_layer = bridged.then(|| edit_menu::layer(&engine, &field.menu_wanted));
         let focus = engine!(&engine, |state| state.read(cx).focus_handle(cx));
         let ringed = focus.is_focused(window) && !look.disabled && !look.caret_only;
         let touched = {
@@ -619,7 +620,7 @@ impl ViewTree {
         let Some(field) = self.fields.get_mut(path) else {
             return;
         };
-        if crate::contract::os().facts().touch_first {
+        if engine_edits_touched_text() {
             edit_menu::take_over(&field.engine, &field.menu_wanted, cx);
         }
         let Some((event, typed)) = field.settle(Made::Observed, window, cx) else {
@@ -732,7 +733,7 @@ impl ViewTree {
             return;
         };
         let pressed_again_while_it_holds_the_keys = event.button == MouseButton::Left
-            && crate::contract::os().facts().touch_first
+            && engine_edits_touched_text()
             && field.is_focused(window, cx);
         if pressed_again_while_it_holds_the_keys {
             keyboard::raise(field, window);
@@ -1493,29 +1494,46 @@ fn placed(
 pub(super) mod edit_menu;
 
 mod keyboard {
+    use super::edit_menu::Held;
     use super::*;
     use crate::contract::SoftKeyboard;
-    use gpui_kit::EntityId;
-    use std::cell::Cell;
+    use gpui_kit::{AnyWindowHandle, EntityId};
+    use std::cell::RefCell;
 
     thread_local! {
-        static UP_FOR: Cell<Option<EntityId>> = const { Cell::new(None) };
+        static UP_FOR: RefCell<Option<Keys>> = const { RefCell::new(None) };
     }
 
-    fn shown(field: EntityId) {
-        UP_FOR.set(Some(field));
+    struct Keys {
+        window: AnyWindowHandle,
+        field: Held,
+    }
+
+    fn shown(keys: Keys) {
+        UP_FOR.set(Some(keys));
     }
 
     fn taken_from(field: EntityId) -> bool {
-        let still = UP_FOR.get() == Some(field);
+        let holds = |keys: &Option<Keys>| keys.as_ref().map(|keys| keys.field.entity_id());
+        let still = UP_FOR.with_borrow(holds) == Some(field);
         if still {
             UP_FOR.set(None);
         }
         still
     }
 
+    pub(super) fn holder() -> Option<(AnyWindowHandle, Engine)> {
+        UP_FOR.with_borrow(|keys| {
+            let keys = keys.as_ref()?;
+            Some((keys.window, keys.field.upgrade()?))
+        })
+    }
+
     pub(super) fn raise(field: &Field, window: &Window) {
-        shown(engine!(&field.engine, |state| state.entity_id()));
+        shown(Keys {
+            window: window.window_handle(),
+            field: Held::of(&field.engine),
+        });
         crate::contract::os().soft_keyboard(window, SoftKeyboard::Show(field.keyboard()));
     }
 
@@ -1546,18 +1564,36 @@ mod keyboard {
     mod tests {
         use super::*;
 
-        #[test]
-        fn the_keyboard_goes_down_only_for_the_field_it_is_up_for() {
-            let (a, b) = (EntityId::from(1u64), EntityId::from(2u64));
-            shown(a);
-            assert!(taken_from(a), "a field let the keys go");
-            assert!(!taken_from(a), "and the keyboard is no one's");
-            shown(a);
-            shown(b);
-            assert!(!taken_from(a), "the keys moved to b: a's blur leaves it up");
-            assert!(taken_from(b));
+        #[gpui_kit::test]
+        fn the_keyboard_goes_down_only_for_the_field_it_is_up_for(
+            cx: &mut gpui_kit::TestAppContext,
+        ) {
+            cx.update(gpui_kit::init);
+            let native = cx.add_empty_window();
+            native.update(|window, cx| {
+                let a = Engine::Line(cx.new(|cx| InputState::new(window, cx)));
+                let b = Engine::Line(cx.new(|cx| InputState::new(window, cx)));
+                let keys = |engine: &Engine| Keys {
+                    window: window.window_handle(),
+                    field: Held::of(engine),
+                };
+                let id = |engine: &Engine| engine!(engine, |state| state.entity_id());
+                shown(keys(&a));
+                assert!(taken_from(id(&a)), "a field let the keys go");
+                assert!(!taken_from(id(&a)), "and the keyboard is no one's");
+                shown(keys(&a));
+                shown(keys(&b));
+                assert!(!taken_from(id(&a)), "the keys moved to b");
+                assert!(holder().is_some(), "b holds the keys");
+                assert!(taken_from(id(&b)));
+            });
         }
     }
+}
+
+fn engine_edits_touched_text() -> bool {
+    let facts = crate::contract::os().facts();
+    facts.touch_first && !facts.os_edits_touched_text
 }
 
 fn typed(keystroke: &Keystroke) -> bool {

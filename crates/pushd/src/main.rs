@@ -679,6 +679,7 @@ impl OsServices for Headless {
             mac_modifiers: false,
             rss_unit: if cfg!(target_os = "macos") { 1 } else { 1024 },
             touch_first: false,
+            os_edits_touched_text: false,
             device_label: "pushd",
             device_noun: "server",
             one_layout: true,

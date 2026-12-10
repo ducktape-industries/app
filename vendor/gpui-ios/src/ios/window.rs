@@ -24,7 +24,7 @@ use gpui_apple::metal_renderer::{Context as MetalContext, MetalRenderer};
 use objc2::rc::Retained;
 use objc2::runtime::AnyClass;
 use objc2::{ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
-use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+use objc2_core_foundation::{CGPoint, CGRect};
 use objc2_foundation::{NSNotification, NSNotificationCenter, NSObjectProtocol, NSSet, NSValue};
 use objc2_quartz_core::CAMetalLayer;
 use objc2_ui_kit::{
@@ -139,25 +139,6 @@ pub fn set_keyboard(keyboard: crate::Keyboard) {
     }
 }
 
-/// Show UIKit's own edit menu beside `at` (window points), offering `items`; a pick closes it
-/// and calls `pick`.
-pub fn show_edit_menu(at: Bounds<Pixels>, items: &[crate::EditItem], pick: fn(crate::EditItem)) {
-    if let Some(platform) = super::application::current_platform() {
-        platform.application.with_windows(|window| {
-            window.text_input_view.show_edit_menu(at, items, pick);
-        });
-    }
-}
-
-/// Hide the edit menu [`show_edit_menu`] showed.
-pub fn hide_edit_menu() {
-    if let Some(platform) = super::application::current_platform() {
-        platform.application.with_windows(|window| {
-            window.text_input_view.hide_edit_menu();
-        });
-    }
-}
-
 define_class!(
     #[unsafe(super = UIView)]
     #[thread_kind = MainThreadOnly]
@@ -248,7 +229,7 @@ pub(crate) struct IosWindowState {
     view_controller: Retained<ViewController>,
     /// The Metal-backed UIView
     view: Retained<MetalView>,
-    /// The hidden text input view for keyboard input
+    /// UIKit's side of the focused text field: its keyboard, and touch editing inside it
     text_input_view: Retained<TextInputView>,
     /// Current bounds in pixels
     bounds: Cell<Bounds<Pixels>>,
@@ -345,12 +326,11 @@ impl IosWindow {
         // Make the window visible
         window.makeKeyAndVisible();
 
-        // Create a hidden text input view for keyboard handling.
-        // Uses our custom GPUITextInputView which implements UIKeyInput
-        // so iOS actually routes keyboard text to us.
-        let text_input_frame = CGRect::new(CGPoint::ZERO, CGSize::new(1.0, 1.0));
-        let text_input_view = TextInputView::new(text_input_frame, main_thread);
-        text_input_view.setAlpha(0.01);
+        let text_input_view = TextInputView::new(metal_frame, main_thread);
+        text_input_view.setAutoresizingMask(
+            UIViewAutoresizing::FlexibleWidth | UIViewAutoresizing::FlexibleHeight,
+        );
+        text_input_view.setOpaque(false);
         text_input_view.setUserInteractionEnabled(true);
         view.addSubview(&text_input_view);
 

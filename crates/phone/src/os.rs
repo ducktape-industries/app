@@ -41,32 +41,17 @@ pub mod ios {
         });
     }
 
-    pub(crate) fn edit_menu(menu: ducktape_host::contract::EditMenu) {
+    pub(crate) fn hand_edits() {
         use ducktape_gpui_ios::EditItem;
-        use ducktape_host::contract::{EditAction, EditMenu, Signal};
-        fn picked(item: EditItem) {
+        use ducktape_host::contract::{EditAction, Signal};
+        fn edited(item: EditItem) {
             super::send(Signal::Edit(match item {
                 EditItem::Cut => EditAction::Cut,
                 EditItem::Copy => EditAction::Copy,
                 EditItem::Paste => EditAction::Paste,
-                EditItem::SelectAll => EditAction::SelectAll,
             }));
         }
-        match menu {
-            EditMenu::Show(at, offers) => {
-                let items: Vec<EditItem> = offers
-                    .iter()
-                    .map(|offer| match offer {
-                        EditAction::Cut => EditItem::Cut,
-                        EditAction::Copy => EditItem::Copy,
-                        EditAction::Paste => EditItem::Paste,
-                        EditAction::SelectAll => EditItem::SelectAll,
-                    })
-                    .collect();
-                ducktape_gpui_ios::ios::show_edit_menu(at, &items, picked);
-            }
-            EditMenu::Hide => ducktape_gpui_ios::ios::hide_edit_menu(),
-        }
+        ducktape_gpui_ios::ios::on_edit(edited);
     }
 
     /// Which of Apple's servers this build's APNs tokens belong to: the
@@ -498,6 +483,7 @@ impl PhoneOs {
             mac_modifiers: false,
             rss_unit: if cfg!(target_os = "ios") { 1 } else { 1024 },
             touch_first: true,
+            os_edits_touched_text: cfg!(target_os = "ios"),
             device_label: "Phone",
             device_noun: "phone",
             one_layout: true,
@@ -911,13 +897,11 @@ impl OsServices for PhoneOs {
     }
 
     fn edit_menu(&self, window: &Window, menu: EditMenu) {
-        #[cfg(target_os = "ios")]
-        ios::edit_menu(menu);
         #[cfg(target_os = "android")]
         android::edit_menu(window, menu);
         #[cfg(not(target_os = "android"))]
         let _ = window;
-        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        #[cfg(not(target_os = "android"))]
         let _ = menu;
     }
 

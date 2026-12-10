@@ -265,6 +265,7 @@ pub unsafe extern "C" fn ducktape_phone_main(documents: *const c_char, caches: *
         }
     }));
     platform.on_remote_notification(Box::new(remote_notification));
+    crate::os::ios::hand_edits();
     let platform: std::rc::Rc<dyn gpui_kit::Platform> = std::rc::Rc::new(platform);
     let platform = ducktape_host::ax::wrap(platform);
     let app =

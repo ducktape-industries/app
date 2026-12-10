@@ -188,6 +188,7 @@ impl OsServices for WebOs {
             mac_modifiers: false,
             rss_unit: 1,
             touch_first: touch_is_the_primary_pointer(),
+            os_edits_touched_text: false,
             device_label: "Browser",
             device_noun: "browser",
             one_layout: touch_is_the_primary_pointer(),

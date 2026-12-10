@@ -49,7 +49,8 @@ pub enum KeyboardKind {
     Search,
 }
 
-/// One item of a text field's edit menu ([`ios::show_edit_menu`]): UIKit's own standard edit action.
+/// A standard edit action UIKit asked of the focused text field ([`ios::on_edit`]), which the app
+/// applies as the field's own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EditItem {
     /// `cut:`.
@@ -58,6 +59,4 @@ pub enum EditItem {
     Copy,
     /// `paste:`.
     Paste,
-    /// `selectAll:`.
-    SelectAll,
 }

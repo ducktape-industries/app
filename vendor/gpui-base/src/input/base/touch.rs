@@ -11,6 +11,9 @@
 //! added — the handles and the menu are gone, without anyone having to hide
 //! them. Only the touch gesture and the menu's own actions move the range and
 //! carry the touch selection along.
+//!
+//! Where the OS owns touch editing ([`InputBaseState::leave_touch_editing_to_os`]),
+//! none of this runs: a long press only focuses the input and places the caret.
 
 use gpui::{Context, LongPressEvent, Pixels, Point, TouchPhase, Window, point};
 
@@ -75,6 +78,9 @@ impl<M: InputModeKind> InputBaseState<M> {
     /// Keeps the current selection as a touch selection, with the menu open
     /// over it: what a double tap's word selection asks for.
     pub(super) fn keep_touch_selection(&mut self, cx: &mut Context<Self>) {
+        if self.touch_by_os {
+            return;
+        }
         self.retain_touch_selection();
         self.touch_selection.menu_open = true;
         self.touch_selection.drag = None;
@@ -166,6 +172,9 @@ impl<M: InputModeKind> InputBaseState<M> {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.touch_by_os {
+            return self.on_long_press_left_to_os(event, window, cx);
+        }
         match event.phase {
             TouchPhase::Started => {
                 if self.disabled {
@@ -221,6 +230,33 @@ impl<M: InputModeKind> InputBaseState<M> {
                 true
             }
         }
+    }
+
+    /// A long press where the OS owns touch editing: one into an unfocused
+    /// input focuses it and places the caret under the finger; one in the
+    /// focused input is the OS's, and is claimed so nothing else takes it.
+    fn on_long_press_left_to_os(
+        &mut self,
+        event: &LongPressEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.disabled {
+            return false;
+        }
+        let pressed_into = match event.phase {
+            TouchPhase::Started => !self.focus_handle.is_focused(window),
+            TouchPhase::Moved | TouchPhase::Ended | TouchPhase::Cancelled => false,
+        };
+        if pressed_into {
+            window.focus(&self.focus_handle, cx);
+            crate::GlobalState::suppress_text_selection(cx);
+            let (offset, line_end_affinity, _) = self.resolve_mouse_position(event.start_position);
+            self.selections.remove_all_but_active();
+            self.move_to_with_affinity(offset, None, line_end_affinity, cx);
+            cx.notify();
+        }
+        true
     }
 
     /// Starts dragging one end of the touch selection from `finger`.
@@ -424,6 +460,27 @@ mod tests {
             let snapshot = state.touch_selection().expect("touch selection is live");
             assert!(snapshot.is_menu_open());
             assert!(snapshot.start().left() < snapshot.end().left());
+        });
+    }
+
+    #[gpui::test]
+    fn a_long_press_left_to_the_os_only_focuses_and_places_the_caret(cx: &mut TestAppContext) {
+        let (input, cx) = open_input(cx, "quick select value");
+        input.update(cx, |state, _| state.leave_touch_editing_to_os(true));
+        let start = caret_at(&input, cx, 8);
+        long_press(cx, TouchPhase::Started, start, start);
+        long_press(cx, TouchPhase::Ended, start, start);
+        let elsewhere = caret_at(&input, cx, 14);
+        long_press(cx, TouchPhase::Started, elsewhere, elsewhere);
+        long_press(cx, TouchPhase::Moved, elsewhere, start);
+        long_press(cx, TouchPhase::Ended, elsewhere, start);
+        let focused = cx.update(|window, cx| input.read(cx).focus_handle.is_focused(window));
+        assert!(focused, "the press focused the input");
+        input.read_with(cx, |state, _| {
+            let selection = state.active_selection();
+            assert_eq!((selection.start, selection.end), (8, 8), "the first press's caret, kept");
+            assert!(state.touch_selection().is_none());
+            assert!(!state.is_edit_menu_open());
         });
     }
 

@@ -263,6 +263,7 @@ impl OsServices for DesktopOs {
             // `getrusage`'s `ru_maxrss`: bytes on macOS, kibibytes elsewhere
             rss_unit: if cfg!(target_os = "macos") { 1 } else { 1024 },
             touch_first: false,
+            os_edits_touched_text: false,
             device_label: DEVICE_LABEL,
             device_noun: "computer",
             one_layout: false,

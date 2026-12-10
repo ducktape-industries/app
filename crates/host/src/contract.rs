@@ -95,8 +95,8 @@ pub trait OsServices: Send + Sync + 'static {
     #[cfg(feature = "ui")]
     fn soft_keyboard(&self, _window: &Window, _want: SoftKeyboard) {}
     /// Show the OS's own edit menu over a text field's touch selection, or
-    /// hide it. A pick closes it and comes back as [`Signal::Edit`].
-    /// Desktop: nothing.
+    /// hide it, where the input engine owns touch editing. A pick closes it
+    /// and comes back as [`Signal::Edit`]. Desktop and iOS: nothing.
     #[cfg(feature = "ui")]
     fn edit_menu(&self, _window: &Window, _menu: EditMenu) {}
     /// Open `url` outside the app with no hold on the app, where the
@@ -539,9 +539,9 @@ pub struct Keyboard {
     pub secure: bool,
 }
 
-/// The edit menu a text field's touch selection wants: the OS's own, as its
-/// text views show it (iOS `UIEditMenuInteraction`, Android's floating
-/// `ActionMode`).
+/// The edit menu a text field's touch selection wants where the input engine
+/// owns touch editing (`OsFacts::os_edits_touched_text` false): the OS's own,
+/// as its text views show it (Android's floating `ActionMode`).
 #[cfg(feature = "ui")]
 #[derive(Clone, Debug, PartialEq)]
 pub enum EditMenu {
@@ -589,6 +589,12 @@ pub struct OsFacts {
     pub rss_unit: u64,
     /// Touch is the primary pointer: targets, long presses, no hover.
     pub touch_first: bool,
+    /// The OS's own text interaction owns touch editing in the focused
+    /// field: its caret, selection, handles, loupe and edit menu (iOS's
+    /// `UITextInteraction`). Where it does not, the input engine draws them
+    /// and a touch-first OS shows its edit menu through
+    /// `OsServices::edit_menu`.
+    pub os_edits_touched_text: bool,
     /// What this device's key is labelled on the account it joins
     /// (`identity::DeviceKey.label`): "Desktop", "iPhone", ...
     pub device_label: &'static str,
@@ -725,8 +731,11 @@ pub enum Signal {
     /// A banner the host raised was clicked: the centre opens what it
     /// names, through [`Boot::open`].
     BannerClick(Click, Option<String>),
-    /// The person picked an item of the edit menu the host showed
-    /// ([`OsServices::edit_menu`]): the host applies it to that field.
+    /// The person picked an edit action: an item of the edit menu the host
+    /// showed ([`OsServices::edit_menu`]), which the host applies to that
+    /// field, or one of the OS's own text interaction
+    /// (`OsFacts::os_edits_touched_text`), which it applies to the focused
+    /// field.
     Edit(EditAction),
 }
 
@@ -1066,6 +1075,17 @@ pub mod testing {
     }
 
     thread_local! {
+        /// This test thread's `OsFacts::os_edits_touched_text`: `false`
+        /// unless a test plays iOS ([`os_edits_touched_text_for_test`]).
+        static OS_EDITS_TOUCHED_TEXT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// `OsFacts::os_edits_touched_text` on this test thread from now on.
+    pub fn os_edits_touched_text_for_test(edits: bool) {
+        OS_EDITS_TOUCHED_TEXT.set(edits);
+    }
+
+    thread_local! {
         /// This test thread's `OsFacts::motion`: the phone's IOS, which the
         /// screen tests play, unless a test draws a pointer window's.
         static MOTION: std::cell::Cell<crate::motion::Idiom> =
@@ -1353,6 +1373,7 @@ pub mod testing {
                 mac_modifiers: false,
                 rss_unit: 1024,
                 touch_first: TOUCH_FIRST.get(),
+                os_edits_touched_text: OS_EDITS_TOUCHED_TEXT.get(),
                 device_label: "Test",
                 device_noun: "computer",
                 one_layout: false,

@@ -5,7 +5,7 @@ use gpui::{
     TextInputStateChange, px,
 };
 use objc2::rc::{Retained, Weak};
-use objc2::runtime::{AnyClass, AnyObject, ProtocolObject, Sel};
+use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{
@@ -126,10 +126,7 @@ pub(super) struct TextInputIvars {
     selection_changed: Cell<bool>,
     content_changed: Cell<bool>,
     native_edit: Cell<bool>,
-    edit_menu: RefCell<Option<Retained<UIEditMenuInteraction>>>,
-    edit_menu_at: Cell<CGRect>,
-    edit_menu_items: RefCell<Vec<EditItem>>,
-    edit_menu_pick: Cell<Option<fn(EditItem)>>,
+    placed: Cell<Option<Placement>>,
 }
 
 define_class!(
@@ -144,8 +141,23 @@ define_class!(
     impl TextInputView {
         #[unsafe(method(canBecomeFirstResponder))]
         fn can_become_first_responder(&self) -> bool {
-            self.ivars().keyboard_desired.get()
-                && self.ivars().keyboard_eligible.get()
+            self.ivars().keyboard_eligible.get()
+        }
+
+        #[unsafe(method(becomeFirstResponder))]
+        fn become_first_responder(&self) -> bool {
+            let became: bool = unsafe { msg_send![super(self), becomeFirstResponder] };
+            if became {
+                self.ivars().keyboard_desired.set(true);
+            }
+            became
+        }
+
+        #[unsafe(method(pointInside:withEvent:))]
+        fn point_inside(&self, point: CGPoint, _event: Option<&UIEvent>) -> bool {
+            let editing = self.ivars().keyboard_eligible.get();
+            let field = self.with_handler(|handler| handler.element_bounds()).flatten();
+            editing && field.is_some_and(|field| holds(native_rect(field), point))
         }
 
         #[unsafe(method(resignFirstResponder))]
@@ -156,7 +168,6 @@ define_class!(
                 // UIKit can end native editing or transfer it to another view
                 // without changing GPUI focus. A repaint must not reclaim it.
                 self.ivars().keyboard_desired.set(false);
-                self.ivars().keyboard_eligible.set(false);
             }
             resigned
         }
@@ -164,15 +175,20 @@ define_class!(
         #[unsafe(method(reconcileTextInput))]
         fn reconcile_text_input(&self) {
             self.ivars().update_pending.set(false);
-            let eligible = self.ivars().keyboard_desired.get()
-                && self.with_handler(|handler| {
+            let eligible = self.with_handler(|handler| {
                     if !handler.query_accepts_focused_text_input() { return false; }
                     let Some(document) = document_range(handler) else { return false; };
                     handler.selected_text_range(false)
                         .is_some_and(|selection| contains_range(&document, &selection.range))
                 }).unwrap_or(false);
             self.ivars().keyboard_eligible.set(eligible);
-            if self.canBecomeFirstResponder() {
+            let placed = self.with_handler(placement).flatten();
+            let moved = placed.is_some_and(|placed| self.ivars().placed.replace(Some(placed)) != Some(placed));
+            if moved {
+                self.ivars().selection_changed.set(true);
+            }
+            let wanted = eligible && self.ivars().keyboard_desired.get();
+            if wanted {
                 if !self.isFirstResponder() { self.becomeFirstResponder(); }
             } else if self.isFirstResponder() {
                 let previous = self.ivars().reconciling_responder.replace(true);
@@ -199,43 +215,52 @@ define_class!(
 
         #[unsafe(method(canPerformAction:withSender:))]
         fn can_perform_action(&self, action: Sel, sender: Option<&AnyObject>) -> bool {
-            let menu_up = self.ivars().edit_menu_pick.get().is_some();
-            match edit_item(action) {
-                Some(item) => self.ivars().edit_menu_items.borrow().contains(&item),
-                None if menu_up => false,
-                None => unsafe { msg_send![super(self), canPerformAction: action, withSender: sender] },
-            }
+            let Some(standard) = standard_action(action) else {
+                return unsafe { msg_send![super(self), canPerformAction: action, withSender: sender] };
+            };
+            let pasteable = standard == Standard::Paste
+                && unsafe { UIPasteboard::generalPasteboard().hasStrings() };
+            let secure = self.ivars().keyboard.get().secure;
+            self.with_handler(|handler| {
+                Some(FieldFacts {
+                    editable: handler.query_accepts_focused_text_input(),
+                    secure,
+                    selection: handler.selected_text_range(false)?.range,
+                    document: document_range(handler)?,
+                    pasteable,
+                })
+            })
+            .flatten()
+            .is_some_and(|field| field.offers(standard))
         }
 
         #[unsafe(method(cut:))]
         fn edit_cut(&self, _sender: Option<&AnyObject>) {
-            self.hand_on_pick(EditItem::Cut);
+            edited(EditItem::Cut);
         }
 
         #[unsafe(method(copy:))]
         fn edit_copy(&self, _sender: Option<&AnyObject>) {
-            self.hand_on_pick(EditItem::Copy);
+            edited(EditItem::Copy);
         }
 
         #[unsafe(method(paste:))]
         fn edit_paste(&self, _sender: Option<&AnyObject>) {
-            self.hand_on_pick(EditItem::Paste);
+            edited(EditItem::Paste);
+        }
+
+        #[unsafe(method(select:))]
+        fn edit_select(&self, _sender: Option<&AnyObject>) {
+            if let Some(word) = self.word_at_caret() {
+                self.choose(&word);
+            }
         }
 
         #[unsafe(method(selectAll:))]
         fn edit_select_all(&self, _sender: Option<&AnyObject>) {
-            self.hand_on_pick(EditItem::SelectAll);
-        }
-    }
-
-    unsafe impl UIEditMenuInteractionDelegate for TextInputView {
-        #[unsafe(method(editMenuInteraction:targetRectForConfiguration:))]
-        fn edit_menu_target_rect(
-            &self,
-            _interaction: &UIEditMenuInteraction,
-            _configuration: &UIEditMenuConfiguration,
-        ) -> CGRect {
-            self.ivars().edit_menu_at.get()
+            if let Some(document) = self.document_range() {
+                self.choose(&self.new_range(document));
+            }
         }
     }
 
@@ -575,12 +600,15 @@ impl TextInputView {
             selection_changed: Cell::new(false),
             content_changed: Cell::new(false),
             native_edit: Cell::new(false),
-            edit_menu: RefCell::new(None),
-            edit_menu_at: Cell::new(CGRect::ZERO),
-            edit_menu_items: RefCell::new(Vec::new()),
-            edit_menu_pick: Cell::new(None),
+            placed: Cell::new(None),
         });
-        unsafe { msg_send![super(this), initWithFrame: frame] }
+        let this: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: frame] };
+        let interaction =
+            UITextInteraction::textInteractionForMode(UITextInteractionMode::Editable, main_thread);
+        let input: &UIResponder = &this;
+        unsafe { interaction.setTextInput(Some(input)) };
+        this.addInteraction(ProtocolObject::from_ref(&*interaction));
+        this
     }
 
     pub(super) fn set_window(&self, window: std::rc::Weak<IosWindowState>) {
@@ -690,79 +718,37 @@ impl TextInputView {
         .flatten()
     }
 
-    #[cfg_attr(
-        test,
-        allow(
-            dead_code,
-            reason = "the harness test includes this file and presents no menu"
-        )
-    )]
-    pub(super) fn show_edit_menu(
-        &self,
-        at: gpui::Bounds<gpui::Pixels>,
-        items: &[EditItem],
-        pick: fn(EditItem),
-    ) {
-        let at = self.convertRect_fromView(native_rect(at), self.superview().as_deref());
-        self.ivars().edit_menu_at.set(at);
-        self.ivars().edit_menu_items.replace(items.to_vec());
-        self.ivars().edit_menu_pick.set(Some(pick));
-        let Some(menu) = self.edit_menu_interaction() else {
-            menu_controller(self, Some(at));
-            return;
-        };
-        let source = CGPoint::new(at.origin.x + at.size.width / 2., at.origin.y);
-        let configuration = unsafe {
-            UIEditMenuConfiguration::configurationWithIdentifier_sourcePoint(
-                None,
-                source,
-                self.mtm(),
+    fn word_at_caret(&self) -> Option<Retained<UITextRange>> {
+        let caret = self
+            .with_handler(|handler| handler.selected_text_range(false))
+            .flatten()?
+            .range
+            .start;
+        let caret = self.new_position(caret);
+        let tokenizer = self.tokenizer();
+        [
+            UITextStorageDirection::Backward,
+            UITextStorageDirection::Forward,
+        ]
+        .into_iter()
+        .find_map(|direction| {
+            tokenizer.rangeEnclosingPosition_withGranularity_inDirection(
+                &caret,
+                UITextGranularity::Word,
+                direction.0,
             )
-        };
-        menu.presentEditMenuWithConfiguration(&configuration);
+        })
     }
 
-    pub(super) fn hide_edit_menu(&self) {
-        self.ivars().edit_menu_items.borrow_mut().clear();
-        self.ivars().edit_menu_pick.set(None);
-        if !edit_menu_interaction_exists() {
-            menu_controller(self, None);
-            return;
+    fn choose(&self, range: &UITextRange) {
+        let input = Some(ProtocolObject::from_ref(self));
+        let delegate = self.inputDelegate();
+        if let Some(delegate) = &delegate {
+            delegate.selectionWillChange(input);
         }
-        let shown = self.ivars().edit_menu.borrow().clone();
-        if let Some(menu) = shown {
-            menu.dismissMenu();
-        }
-    }
-
-    #[cfg_attr(
-        test,
-        allow(
-            dead_code,
-            reason = "the harness test includes this file and presents no menu"
-        )
-    )]
-    fn edit_menu_interaction(&self) -> Option<Retained<UIEditMenuInteraction>> {
-        if !edit_menu_interaction_exists() {
-            return None;
-        }
-        let made = self.ivars().edit_menu.borrow().clone();
-        if made.is_some() {
-            return made;
-        }
-        let menu = UIEditMenuInteraction::initWithDelegate(
-            UIEditMenuInteraction::alloc(self.mtm()),
-            Some(ProtocolObject::from_ref(self)),
-        );
-        self.addInteraction(ProtocolObject::from_ref(&*menu));
-        self.ivars().edit_menu.replace(Some(menu.clone()));
-        Some(menu)
-    }
-
-    fn hand_on_pick(&self, item: EditItem) {
-        self.ivars().edit_menu_items.borrow_mut().clear();
-        if let Some(pick) = self.ivars().edit_menu_pick.take() {
-            pick(item);
+        self.setSelectedTextRange(Some(range));
+        if let Some(delegate) = &delegate {
+            delegate.selectionDidChange(input);
         }
     }
 
@@ -852,29 +838,84 @@ fn nonempty_caret_rect(mut rect: CGRect) -> CGRect {
     rect
 }
 
-fn edit_item(action: Sel) -> Option<EditItem> {
+thread_local! {
+    static EDITED: Cell<Option<fn(EditItem)>> = const { Cell::new(None) };
+}
+
+/// Hands UIKit's cut, copy and paste of the focused text field to `edit`, which applies each as
+/// the field's own action.
+pub fn on_edit(edit: fn(EditItem)) {
+    EDITED.set(Some(edit));
+}
+
+fn edited(item: EditItem) {
+    if let Some(edit) = EDITED.get() {
+        edit(item);
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Standard {
+    Cut,
+    Copy,
+    Paste,
+    Select,
+    SelectAll,
+}
+
+fn standard_action(action: Sel) -> Option<Standard> {
     [
-        (sel!(cut:), EditItem::Cut),
-        (sel!(copy:), EditItem::Copy),
-        (sel!(paste:), EditItem::Paste),
-        (sel!(selectAll:), EditItem::SelectAll),
+        (sel!(cut:), Standard::Cut),
+        (sel!(copy:), Standard::Copy),
+        (sel!(paste:), Standard::Paste),
+        (sel!(select:), Standard::Select),
+        (sel!(selectAll:), Standard::SelectAll),
     ]
     .into_iter()
     .find(|(named, _)| *named == action)
-    .map(|(_, item)| item)
+    .map(|(_, standard)| standard)
 }
 
-fn edit_menu_interaction_exists() -> bool {
-    AnyClass::get(c"UIEditMenuInteraction").is_some()
+struct FieldFacts {
+    editable: bool,
+    secure: bool,
+    selection: Range<usize>,
+    document: Range<usize>,
+    pasteable: bool,
 }
 
-#[allow(deprecated)]
-fn menu_controller(view: &TextInputView, at: Option<CGRect>) {
-    let menus = UIMenuController::sharedMenuController(view.mtm());
-    match at {
-        Some(at) => menus.showMenuFromView_rect(view, at),
-        None => menus.hideMenuFromView(view),
+impl FieldFacts {
+    fn offers(&self, action: Standard) -> bool {
+        let selected = !self.selection.is_empty();
+        let written = !self.document.is_empty();
+        match action {
+            Standard::Cut => self.editable && !self.secure && selected,
+            Standard::Copy => !self.secure && selected,
+            Standard::Paste => self.editable && self.pasteable,
+            Standard::Select => !selected && written,
+            Standard::SelectAll => written && self.selection != self.document,
+        }
     }
+}
+
+type Placement = (
+    gpui::Bounds<gpui::Pixels>,
+    Option<gpui::Bounds<gpui::Pixels>>,
+);
+
+fn placement(handler: &mut PlatformInputHandler) -> Option<Placement> {
+    if handler.marked_text_range().is_some() {
+        return None;
+    }
+    let field = handler.element_bounds()?;
+    let start = document_range(handler)?.start;
+    Some((field, handler.bounds_for_range(start..start)))
+}
+
+fn holds(rect: CGRect, point: CGPoint) -> bool {
+    let x = point.x - rect.origin.x;
+    let y = point.y - rect.origin.y;
+    (0.0..rect.size.width).contains(&x) && (0.0..rect.size.height).contains(&y)
 }
 
 fn contains_range(outer: &Range<usize>, inner: &Range<usize>) -> bool {
@@ -998,7 +1039,7 @@ pub(super) mod tests {
     )]
     pub(crate) fn native_protocol_smoke_test(main_thread: MainThreadMarker) {
         stale_native_objects_test(main_thread);
-        edit_menu_responder_test(main_thread);
+        edit_actions_follow_the_field_test(main_thread);
         keyboard_edit_is_not_echoed_test(main_thread);
         let view = TextInputView::new(CGRect::ZERO, main_thread);
         let position = view.new_position(3);
@@ -1200,36 +1241,75 @@ pub(super) mod tests {
         PICKS.with_borrow_mut(|picks| picks.push(item));
     }
 
-    fn edit_menu_responder_test(main_thread: MainThreadMarker) {
+    fn edit_actions_follow_the_field_test(main_thread: MainThreadMarker) {
         let view = TextInputView::new(CGRect::ZERO, main_thread);
         let can = |action: Sel| unsafe { view.canPerformAction_withSender(action, None) };
-        assert!(!can(sel!(copy:)), "an edit action answered with no menu up");
-        view.ivars()
-            .edit_menu_items
-            .replace(vec![EditItem::Copy, EditItem::SelectAll]);
-        view.ivars().edit_menu_pick.set(Some(picked));
-        assert!(can(sel!(copy:)));
-        assert!(can(sel!(selectAll:)));
-        assert!(!can(sel!(cut:)), "an item the field did not offer");
-        assert!(!can(sel!(paste:)), "an item the field did not offer");
+        for action in [
+            sel!(cut:),
+            sel!(copy:),
+            sel!(paste:),
+            sel!(select:),
+            sel!(selectAll:),
+        ] {
+            assert!(!can(action), "an edit action offered with no field");
+        }
         assert!(
-            !can(sel!(toggleBoldface:)),
-            "another action while the menu is up"
+            !view.pointInside_withEvent(CGPoint::ZERO, None),
+            "a touch taken with no field"
         );
-        let _: () = unsafe { msg_send![&*view, copy: None::<&AnyObject>] };
-        assert_eq!(PICKS.with_borrow(Clone::clone), [EditItem::Copy]);
         assert!(
-            !can(sel!(selectAll:)),
-            "the menu still offered after a pick"
+            !view.canBecomeFirstResponder(),
+            "the keyboard asked with no field"
         );
-        view.ivars().edit_menu_items.replace(vec![EditItem::Paste]);
-        view.ivars().edit_menu_pick.set(Some(picked));
-        view.hide_edit_menu();
-        assert!(
-            !can(sel!(paste:)),
-            "the menu still offered after it was hidden"
-        );
-        assert_eq!(PICKS.with_borrow(Vec::len), 1);
+
+        let caret = FieldFacts {
+            editable: true,
+            secure: false,
+            selection: 2..2,
+            document: 0..5,
+            pasteable: true,
+        };
+        for action in [Standard::Paste, Standard::Select, Standard::SelectAll] {
+            assert!(caret.offers(action), "a caret's menu left out {action:?}");
+        }
+        for action in [Standard::Cut, Standard::Copy] {
+            assert!(!caret.offers(action), "a caret has nothing to {action:?}");
+        }
+        let secret = FieldFacts {
+            secure: true,
+            selection: 0..5,
+            ..caret
+        };
+        for action in [Standard::Cut, Standard::Copy, Standard::SelectAll] {
+            assert!(
+                !secret.offers(action),
+                "a whole selected secret offered {action:?}"
+            );
+        }
+        let empty = FieldFacts {
+            editable: true,
+            secure: false,
+            selection: 0..0,
+            document: 0..0,
+            pasteable: false,
+        };
+        let every = [
+            Standard::Cut,
+            Standard::Copy,
+            Standard::Paste,
+            Standard::Select,
+            Standard::SelectAll,
+        ];
+        for action in every {
+            assert!(
+                !empty.offers(action),
+                "an empty field with nothing to paste offered {action:?}"
+            );
+        }
+
+        on_edit(picked);
+        let _: () = unsafe { msg_send![&*view, paste: None::<&AnyObject>] };
+        assert_eq!(PICKS.with_borrow(Clone::clone), [EditItem::Paste]);
     }
 
     fn keyboard_edit_is_not_echoed_test(main_thread: MainThreadMarker) {

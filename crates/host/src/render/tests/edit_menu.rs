@@ -1,8 +1,10 @@
-//! A long press in a text field on a touch-first device: the host shuts the
-//! kit's drawn menu, tells the shell to show the OS's own over the selection,
-//! applies the pick, and draws a growing field's handles.
+//! A long press in a text field on a touch-first device: where the engine owns touch editing the
+//! host shuts the kit's drawn menu, tells the shell to show the OS's own, applies the pick and draws
+//! a growing field's handles; where the OS owns it, the host only focuses and picks reach the focus.
 use super::*;
-use crate::contract::testing::{edit_menu_told_for_test as told, touch_first_for_test};
+use crate::contract::testing::{
+    edit_menu_told_for_test as told, os_edits_touched_text_for_test, touch_first_for_test,
+};
 use crate::contract::{EditAction, EditMenu};
 use crate::render::inputs::Engine;
 
@@ -323,4 +325,53 @@ fn off_touch_a_long_press_tells_the_os_nothing_and_the_kit_keeps_its_menu(
     let held = live(&tree, &mut native).expect("a live touch selection");
     assert!(held.is_menu_open(), "the kit's own menu is the desktop's");
     assert_eq!(told(), Vec::new());
+}
+
+#[gpui_kit::test]
+fn where_the_os_owns_touch_editing_the_host_only_focuses_and_picks_reach_the_focus(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    for (kind, field) in [("line", line(false)), ("area", composer(VALUE))] {
+        os_edits_touched_text_for_test(true);
+        let (tree, mut native) = mounted_under(true, field, cx);
+        native.update(|window, _| window.activate_window());
+        long_press(&mut native, on_the_word());
+        let focused = native.update(|window, cx| {
+            let tree = tree.read(cx);
+            let field = tree.fields.values().next().expect("a field");
+            field.is_focused(window, cx)
+        });
+        assert!(focused, "{kind}: the long press focused the field");
+        assert_eq!(
+            shown(&tree, &mut native).0,
+            "",
+            "{kind}: the long press took a word the OS owns"
+        );
+        assert_eq!(
+            live(&tree, &mut native),
+            None,
+            "{kind}: the kit kept a touch selection"
+        );
+        assert_eq!(
+            told(),
+            Vec::new(),
+            "{kind}: the host told a menu the OS shows itself"
+        );
+        native
+            .cx
+            .write_to_clipboard(gpui_kit::ClipboardItem::new_string(" again".to_owned()));
+        pick(&mut native, EditAction::Paste);
+        assert!(
+            shown(&tree, &mut native).1.contains(" again"),
+            "{kind}: the OS's paste missed the focused field"
+        );
+        pick(&mut native, EditAction::SelectAll);
+        let (selected, value) = shown(&tree, &mut native);
+        assert_eq!(
+            selected, value,
+            "{kind}: the OS's select all missed the focused field"
+        );
+    }
+    os_edits_touched_text_for_test(false);
+    touch_first_for_test(false);
 }

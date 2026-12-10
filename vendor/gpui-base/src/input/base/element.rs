@@ -1166,6 +1166,9 @@ impl<M: InputModeKind> TextElement<M> {
         if !state.has_selection_focus(window, cx) {
             return vec![];
         }
+        if state.touch_by_os {
+            return vec![];
+        }
 
         let active_id = state.active_selection().id;
         let mut paths = Vec::new();

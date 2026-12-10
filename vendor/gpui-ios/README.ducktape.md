@@ -37,14 +37,23 @@ was (its one symlink, `LICENSE-APACHE`, copied as the file it named); the commit
 - `src/ios/application.rs`: the app delegate hands Rust the remote-notification device token and a
   background push's payload (`IosPlatform`'s hooks; the phone's push), which zed's has neither of.
 - `src/gpui_ios.rs`, `src/ios.rs`, `src/ios/window.rs`, `src/ios/text_input.rs`, `Cargo.toml`:
-  `ios::show_edit_menu(at, items, pick)` and `ios::hide_edit_menu()` show UIKit's own edit menu
-  beside a text field's selection, which zed's crate has none of. The text input view adds a
-  `UIEditMenuInteraction` (iOS 16 and later; `UIMenuController` before) whose target rect is `at`,
-  answers `canPerformAction:withSender:` for `cut:`, `copy:`, `paste:` and `selectAll:` with the
-  `EditItem`s offered (and no other action while the menu is up), and hands a pick to `pick`. The
-  manifest adds objc2-ui-kit's `UIEditMenuInteraction`, `UIInteraction` and `UIMenuController`
-  features. The harness test asserts what the view answers before, during and after a menu, and
-  that a pick reaches `pick` once.
+  UIKit owns touch editing in the focused text field, as in its own text views; zed's text input view
+  is a hidden 1x1 view that only takes keys. The view spans the Metal view, clear, and takes a touch
+  only inside the focused field (`pointInside:withEvent:` against the input handler's
+  `element_bounds`); every other touch, and every touch UIKit does not recognise, goes on to the Metal
+  view. It carries an editable `UITextInteraction`, so the caret, selection, handles, loupe, edit
+  menu and the keyboard's floating cursor are UIKit's. `canPerformAction:withSender:` answers
+  `cut:`, `copy:`, `paste:`, `select:` and `selectAll:` as a native field does (no cut or copy of a
+  secret, paste while the pasteboard holds text); `select:` and `selectAll:` set the selection here,
+  and `cut:`, `copy:` and `paste:` reach the app through `ios::on_edit` as an `EditItem`, applied as
+  the field's own action. The view may become first responder whenever the focused field takes
+  text, and UIKit making it so (a tap in the field after the keyboard was put away) asks for the
+  keyboard again. Each reconciliation compares the field's box and where its text starts with what
+  it last told, and notifies the input delegate when either moved, so UIKit's caret follows a
+  scroll. The manifest adds objc2-ui-kit's `UITextInteraction` and `UIInteraction` features. The
+  harness test asserts that no action is offered, no touch taken and no keyboard asked with no
+  field, which actions a caret, a secret and an empty field offer, and that a paste reaches
+  `on_edit` once.
 
 - `src/ios/application.rs`: scene connection user activities and subsequent browsing-web
   activities deliver their webpage URL through the same `on_open_urls` callback as custom
