@@ -18,6 +18,7 @@ fn framing(mut style: Div) -> wire::Node {
             given: Vec::new(),
             on_ask: None,
             on_stopped: None,
+            flows: false,
         }],
     )
 }
@@ -509,6 +510,7 @@ fn page_with_frame(top: f32, below: f32) -> wire::Node {
                 given: Vec::new(),
                 on_ask: None,
                 on_stopped: None,
+                flows: false,
             },
             container_with_style(
                 "below",
@@ -730,6 +732,7 @@ fn page_ending_in_a_frame(above: f32, least: f32) -> wire::Node {
                 given: Vec::new(),
                 on_ask: None,
                 on_stopped: None,
+                flows: false,
             },
         ],
     )
@@ -778,5 +781,79 @@ fn a_frame_below_a_tall_page_keeps_its_least_height_and_shows_once_scrolled_to(
         last(),
         Some((true, 160.)),
         "seated, the frame keeps its least height"
+    );
+}
+
+fn page_with_a_flowing_frame() -> wire::Node {
+    container_with_style(
+        "root",
+        {
+            let mut page = div().size_full().flex().flex_col();
+            page.style().overflow.y = Some(gpui_kit::Overflow::Scroll);
+            page.style().clone()
+        },
+        [
+            container_with_style(
+                "above",
+                div().w_full().flex_none().h(px(100.)).style().clone(),
+                [],
+            ),
+            wire::Node::Embed {
+                id: named_id("frame"),
+                link: "test:frames-render".into(),
+                style: crate::render::test_style(
+                    div().w_full().flex_1().min_h(px(160.)).style().clone(),
+                ),
+                given: Vec::new(),
+                on_ask: None,
+                on_stopped: None,
+                flows: true,
+            },
+        ],
+    )
+}
+
+#[gpui_kit::test]
+fn a_flowing_frame_is_as_tall_as_its_view_draws_and_the_page_alone_scrolls_it(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let network = crate::runtime::Network::new();
+    cx.update(gpui_kit::init);
+    let drawn = container_with_style("tall", div().w_full().h(px(900.)).style().clone(), []);
+    crate::runtime::seat_drawing_for_test(&network, "frames-flowing", 0, drawn);
+    let page = page_with_a_flowing_frame();
+    let window = cx.open_window(size(px(300.), px(500.)), |_, _| ViewTree::new(page));
+    let tree = window.root(cx).unwrap();
+    let seat = cx.new(|cx| Seat::on(network.clone(), "frames-flowing", 1 << 46, cx));
+    cx.update_window(window.into(), |_, window, cx| {
+        let handle = window.window_handle();
+        seat.update(cx, |seat, cx| {
+            seat.place(handle, Some((300., 500.)), true, cx)
+        })
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let (placed, _told) = told(&tree, cx);
+    tree.update(cx, |tree, cx| {
+        tree.set_frames(HashMap::from([(path(), Framed::Seated(seat.clone()))]), cx)
+    });
+    let mut native = VisualTestContext::from_window(window.into(), cx);
+    native.update(|window, cx| {
+        crate::render::draw_frame(window, cx);
+        crate::render::draw_frame(window, cx);
+    });
+    native.run_until_parked();
+    native.update(crate::render::draw_frame);
+    let height = placed.borrow().last().map(|placed| placed.height);
+    assert_eq!(
+        height,
+        Some(900.),
+        "a flowing frame is as tall as its view draws, past its style's least height and flex"
+    );
+    wheel(&mut native, point(px(150.), px(250.)), -2000.);
+    assert_eq!(
+        page_scrolled(&tree, &mut native),
+        -500.,
+        "the wheel over the frame scrolls the page to its end"
     );
 }

@@ -2211,6 +2211,7 @@ fn every_subscriber_of_the_hosts_state_hears_each_move() {
     let framed = |hears: bool| methods::Framed {
         given: vec![u8::from(hears)],
         hears,
+        flows: false,
     };
     let at = methods::FrameGiven::encode_reply(&methods::Framed::default());
     two_subscribers_hear_each_move(view(), "host.framed", at, |view, hears| {

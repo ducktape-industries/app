@@ -149,6 +149,7 @@ mod tests {
         methods::Framed {
             given: given.to_vec(),
             hears: true,
+            flows: false,
         }
     }
 

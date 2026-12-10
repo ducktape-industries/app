@@ -116,13 +116,20 @@ impl ViewTree {
 
     pub(super) fn embedded(&mut self, node: &wire::Node, cx: &mut Context<Self>) -> AnyElement {
         let wire::Node::Embed {
-            id, link, style, ..
+            id,
+            link,
+            style,
+            flows,
+            ..
         } = node
         else {
             unreachable!()
         };
         let path = self.authored_path.clone();
         let mut style = (*self.style(*style)).clone();
+        if *flows {
+            in_its_page(&mut style);
+        }
         let cap = style.max_size.height;
         match self.frames.shown.get(&path).cloned() {
             Some(Framed::Seated(_)) => {}
@@ -164,13 +171,22 @@ impl ViewTree {
         let measure = self.measure(path, cap, cx);
         let pressed = focus.clone();
         let left = focus.clone();
-        div()
+        let frame = div()
             .id(native_id(id))
             .relative()
             .min_h(px(1.))
-            .refine_style(&style)
-            .overflow_x_scroll()
-            .overflow_y_scroll()
+            .refine_style(&style);
+        let frame = if *flows {
+            frame
+        } else {
+            frame.overflow_x_scroll().overflow_y_scroll()
+        };
+        let body = if *flows {
+            div().w_full()
+        } else {
+            div().size_full()
+        };
+        frame
             .track_focus(&focus)
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 if !pressed.contains_focused(window, cx) {
@@ -182,7 +198,7 @@ impl ViewTree {
                     window.blur(cx);
                 }
             })
-            .children(tree.map(|tree| div().size_full().child(gpui_kit::AnyView::from(tree))))
+            .children(tree.map(|tree| body.child(gpui_kit::AnyView::from(tree))))
             .child(measure)
             .into_any_element()
     }
@@ -227,4 +243,13 @@ impl ViewTree {
         .inset_0()
         .into_any_element()
     }
+}
+
+fn in_its_page(style: &mut gpui_kit::StyleRefinement) {
+    style.size.height = None;
+    style.min_size.height = None;
+    style.max_size.height = None;
+    style.flex_grow = None;
+    style.flex_shrink = Some(0.);
+    style.flex_basis = None;
 }

@@ -33,6 +33,7 @@ fn framing(links: &[&str]) -> wire::Node {
             given: Vec::new(),
             on_ask: None,
             on_stopped: None,
+            flows: false,
         })
         .collect();
     wire::Node::Container(view_wire::ContainerNode {
@@ -49,6 +50,7 @@ fn wanted_link(link: &str) -> Wanted {
         given: Vec::new(),
         on_ask: None,
         on_stopped: None,
+        flows: false,
     }
 }
 
@@ -385,6 +387,7 @@ fn a_frame_is_handed_its_given_and_heard_only_through_on_ask(cx: &mut TestAppCon
         given: b"room".to_vec(),
         on_ask: Some(3),
         on_stopped: None,
+        flows: true,
     };
     parent.update(cx, |seat, cx| {
         seat.reconcile_frames(vec![(at("a"), heard)], cx)
@@ -394,6 +397,7 @@ fn a_frame_is_handed_its_given_and_heard_only_through_on_ask(cx: &mut TestAppCon
     let given = Framing {
         given: b"room".to_vec(),
         hears: true,
+        flows: true,
     };
     assert_eq!(child.read_with(cx, |seat, _| seat.framed().clone()), given);
     let asked = parent.update(cx, |seat, cx| seat.frames.asked(&at("a"), Some(5), cx));
@@ -454,6 +458,7 @@ fn heard_frame(
         given: Vec::new(),
         on_ask: Some(3),
         on_stopped: None,
+        flows: false,
     };
     parent.update(cx, |seat, cx| {
         seat.reconcile_frames(vec![(at("a"), heard)], cx)
@@ -464,6 +469,7 @@ fn heard_frame(
     let framing = Framing {
         given: Vec::new(),
         hears: true,
+        flows: false,
     };
     child.update(cx, |seat, _| {
         seat.with_view_for_test(|view| view.sync_framed(&framing))
@@ -623,6 +629,7 @@ fn stopping_frame(
         given: Vec::new(),
         on_ask: None,
         on_stopped,
+        flows: false,
     };
     parent.update(cx, |seat, cx| {
         seat.reconcile_frames(vec![(at("a"), stops)], cx)

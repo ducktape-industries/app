@@ -42,6 +42,7 @@ pub(super) struct Wanted {
     given: Vec<u8>,
     on_ask: Option<u32>,
     on_stopped: Option<u32>,
+    flows: bool,
 }
 
 impl Wanted {
@@ -49,6 +50,7 @@ impl Wanted {
         Framing {
             given: self.given.clone(),
             hears: self.on_ask.is_some(),
+            flows: self.flows,
         }
     }
 }
@@ -67,6 +69,7 @@ struct Frame {
     placed: Option<((f32, f32), bool)>,
     on_ask: Option<u32>,
     on_stopped: Option<u32>,
+    flows: bool,
     stop_told: bool,
     asks: BTreeMap<u64, u64>,
     _turns: Subscription,
@@ -87,6 +90,7 @@ pub(super) fn wanted(root: &wire::Node) -> Vec<(AuthoredPath, Wanted)> {
             given,
             on_ask,
             on_stopped,
+            flows,
             ..
         } = node
         {
@@ -99,6 +103,7 @@ pub(super) fn wanted(root: &wire::Node) -> Vec<(AuthoredPath, Wanted)> {
                     given,
                     on_ask,
                     on_stopped,
+                    flows: *flows,
                 },
             ));
         }
@@ -286,6 +291,7 @@ impl Frames {
                 given: frame.given.clone(),
                 on_ask: frame.on_ask,
                 on_stopped: frame.on_stopped,
+                flows: frame.flows,
             };
             let last = let_go(frame, cx);
             if !last.is_empty() {
@@ -376,6 +382,7 @@ impl Frame {
         }
         self.on_ask = wanted.on_ask;
         self.on_stopped = wanted.on_stopped;
+        self.flows = wanted.flows;
         self.given = wanted.given.clone();
         let framing = wanted.framing();
         (self.seat).update(cx, |seat, cx| seat.set_framed(framing, cx));
@@ -457,6 +464,7 @@ fn seat(
         placed: None,
         on_ask: wanted.on_ask,
         on_stopped: wanted.on_stopped,
+        flows: wanted.flows,
         stop_told: false,
         asks: BTreeMap::new(),
         _turns,
