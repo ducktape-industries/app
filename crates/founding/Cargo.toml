@@ -8,12 +8,12 @@ description = "The app's side of founding a ducktape network: the setup channel,
 [dependencies]
 abi.workspace = true
 base64.workspace = true
-delivery = { git = "duck://duckpond-725bcad1/forge/core", rev = "c95ebcf939c4b5f9dfe2053f23e699b72724f43b", package = "delivery" }
+delivery.workspace = true
 futures.workspace = true
 halo-contract.workspace = true
 identity.workspace = true
-model = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b0fbbd203685dc49f66a226532899fdce16e7e78", package = "halo-extension-model-contract" }
-node-seal = { git = "duck://duckpond-725bcad1/forge/core", rev = "c95ebcf939c4b5f9dfe2053f23e699b72724f43b", package = "node-seal" }
+model.workspace = true
+node-seal.workspace = true
 noded-client = { path = "../noded-client" }
 rand.workspace = true
 rt = { package = "ducktape-rt", path = "../rt" }

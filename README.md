@@ -395,8 +395,7 @@ continues to stream framed full blobs.
 
 ## Dependency line
 
-`duck://duckpond-725bcad1/forge/programs` (rev `b0fbbd203685dc49f66a226532899fdce16e7e78`): `view-wire`, `program`, `ducklink`, `design`, `describe`, `borsh-json`, `identity`, `valset`, `programs`, `chat`, `model-wire`, `blobs`, `files`, `quickchat`, `harness` (the configuration Start writes each member's file in: `harness::config`).
-`duck://duckpond-725bcad1/forge/core` (rev `a101daa499a81caff9441fe32f97e1bf937fb500`, the rev that programs rev pins): `abi`, `blob`, `keyscheme` (ducktape-host's `passkey` feature, which the desktop and the web shell turn on), `ducktape-home`, `keystore`, `live-wire`.
+Crates from `duck://duckpond-725bcad1/forge/programs` and `duck://duckpond-725bcad1/forge/core` sit at one rev of each repo for the whole workspace. `Cargo.toml`'s `[workspace.dependencies]` is the only place they are named with their revs; every member crate takes them with `workspace = true`, so a rev is read and moved there alone.
 crates.io: `gpui-pre` 0.3.10 as published. `[patch.crates-io]` puts the copies in `vendor/` (`gpui-kit`, `gpui-base`, `gpui-pre-web`, `gpui-pre-wgpu`, `gpui-pre-macos`, `gpui-pre-apple`) in place of the published crates; each says what it changes in its `README.ducktape.md`.
 
 The pins are forge's, so a build fetches them with git-remote-duck on `PATH`. `Cargo.toml`'s `[patch."https://github.com/…"]` table for `ducktape-industries/ducktape` aligns core dependencies arriving through GitHub URLs with that same forge rev, so each crate has one source.

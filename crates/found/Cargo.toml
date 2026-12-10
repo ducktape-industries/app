@@ -14,7 +14,7 @@ commonware-cryptography.workspace = true
 ducktape-founding = { path = "../founding" }
 ducktape-home.workspace = true
 keystore.workspace = true
-node-seal = { git = "duck://duckpond-725bcad1/forge/core", rev = "49720e85d7811f0ce8263ea57fc9102f416292f0", package = "node-seal" }
+node-seal.workspace = true
 noded-client = { path = "../noded-client", features = ["commonware"] }
 rpassword = "7"
 rt = { package = "ducktape-rt", path = "../rt" }

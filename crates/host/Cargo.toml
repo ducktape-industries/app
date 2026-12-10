@@ -103,7 +103,7 @@ identity.workspace = true
 halo-contract.workspace = true
 # feature `passkey` only: a passkey's answer read and checked, and the frame it signs
 # (`backend/passkey.rs`)
-keyscheme = { git = "duck://duckpond-725bcad1/forge/core", rev = "c95ebcf939c4b5f9dfe2053f23e699b72724f43b", package = "keyscheme", optional = true }
+keyscheme = { workspace = true, optional = true }
 # feature `recovery` only: the words, and the key they hold signing the frame that joins
 keystore = { workspace = true, optional = true }
 commonware-cryptography = { workspace = true, optional = true }
@@ -113,16 +113,16 @@ base64.workspace = true
 blob.workspace = true
 # a notifier's answers and turn (`view_wire::notifier`); the tests' borsh too
 borsh.workspace = true
-programs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b0fbbd203685dc49f66a226532899fdce16e7e78", package = "programs" }
-chat = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b0fbbd203685dc49f66a226532899fdce16e7e78", package = "chat" }
-conversations = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b0fbbd203685dc49f66a226532899fdce16e7e78", package = "conversations" }
-quickchat = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b0fbbd203685dc49f66a226532899fdce16e7e78", package = "quickchat" }
-attribution = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b0fbbd203685dc49f66a226532899fdce16e7e78", package = "attribution" }
-model = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b0fbbd203685dc49f66a226532899fdce16e7e78", package = "halo-extension-model-contract" }
-crosspond-contract = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b0fbbd203685dc49f66a226532899fdce16e7e78", package = "crosspond-contract" }
-egress-contract = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b0fbbd203685dc49f66a226532899fdce16e7e78", package = "egress-contract" }
-sessions-contract = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b0fbbd203685dc49f66a226532899fdce16e7e78", package = "sessions-contract" }
-valset-contract = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b0fbbd203685dc49f66a226532899fdce16e7e78", package = "valset-contract" }
+programs.workspace = true
+chat.workspace = true
+conversations.workspace = true
+quickchat.workspace = true
+attribution.workspace = true
+model.workspace = true
+crosspond-contract.workspace = true
+egress-contract.workspace = true
+sessions-contract.workspace = true
+valset-contract.workspace = true
 rand.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -171,16 +171,16 @@ ducktape-teardown = { path = "../teardown" }
 # a session's state track, each object checked against its leader node's key (`runtime/kernel/session.rs`):
 # a verifier only, holding no key, so the host stays key-blind (tools/dep-gate.sh row 1)
 ed25519-dalek = "2.2"
-node-seal = { git = "duck://duckpond-725bcad1/forge/core", rev = "c95ebcf939c4b5f9dfe2053f23e699b72724f43b", package = "node-seal" }
+node-seal.workspace = true
 # a secret on its way to a node: an age file sealed to the one-time recipient the node hands out
-delivery = { git = "duck://duckpond-725bcad1/forge/core", rev = "c95ebcf939c4b5f9dfe2053f23e699b72724f43b", package = "delivery" }
+delivery.workspace = true
 borsh-json.workspace = true
 rt = { package = "ducktape-rt", path = "../rt", features = ["http"] }
 view-runner = { path = "../view-runner" }
 # an artifact's file read and followed (`runtime/kernel/node/artifact.rs`): the files program's own query and reply
-files = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b0fbbd203685dc49f66a226532899fdce16e7e78", package = "files" }
+files.workspace = true
 # the team Start sets up (`backend/founding.rs` `configure_team`): its members, their tools and configuration text
-harness = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b0fbbd203685dc49f66a226532899fdce16e7e78", package = "harness" }
+harness.workspace = true
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 # feature `call` only: a view's voice call (`runtime/kernel/voice.rs`, in a browser `voice_page.rs`)
 ducktape-voice-call = { path = "../voice-call", optional = true }
@@ -217,11 +217,11 @@ tokio = { version = "1", features = ["net", "test-util"] }
 # `backend/live/client.rs`'s test node: a self-signed certificate of an ed25519 key, as halo makes its own
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
 # the live tests' node: its key's verifier, as the handshake pins it
-keyscheme = { git = "duck://duckpond-725bcad1/forge/core", rev = "c95ebcf939c4b5f9dfe2053f23e699b72724f43b", package = "keyscheme", features = ["testkit"] }
+keyscheme = { workspace = true, features = ["testkit"] }
 # the passkey tests' keys and signatures
 p256 = "0.13"
 # the consent card's words for a validators' vote
-valset = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b0fbbd203685dc49f66a226532899fdce16e7e78", package = "valset" }
+valset.workspace = true
 # the tests' keys: commonware's ed25519, through noded-client's impl
 commonware-cryptography.workspace = true
 commonware-codec.workspace = true
@@ -235,8 +235,8 @@ ducktape-a11y-platform = { path = "../a11y-platform", features = ["test-support"
 # a fake node's changes socket (`runtime/kernel/node/tests.rs`)
 tokio-tungstenite.workspace = true
 # what a signed roster query asks of the access role (`runtime/seat/tests.rs` ProgramsNode)
-access = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b0fbbd203685dc49f66a226532899fdce16e7e78", package = "access" }
-blobs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b0fbbd203685dc49f66a226532899fdce16e7e78", package = "blobs" }
+access.workspace = true
+blobs.workspace = true
 
 # a browser login's way back to this computer (`backend/founding.rs` `came_back`)
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
