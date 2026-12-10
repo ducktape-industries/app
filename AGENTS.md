@@ -40,10 +40,9 @@ blob is successfully held. no local."
   GitHub, and nobody opens a pull request or an issue there.
 - Forge runs `.forge/workflows/gates.toml` on changes and pushes to `main`.
   The workflow invokes Cargo fmt, clippy and tests directly, including its named feature and platform checks,
-  as four jobs that run at once (`gates`, `host-features`, `wasm` on pods, and `macos`, a `cargo check`
-  of `ducktape-host` and `ducktape-av`, a `cargo clippy` of `ducktape-app` with CEF's tools from
-  `ops/cef-tools-macos.sh`, and a `cargo check` of `ducktape-phone` for `aarch64-apple-ios`, as a halo
-  compute run wanting `mac-check`, the Mac push-check slot, confined by Seatbelt). Android's Rust is checked by no job: its C dependencies need the NDK, which no runner holds.
+  as jobs that run at once on pods (`gates`, `unit`, `host-features`, `wasm`, `setup-wire`). No change
+  waits on a Mac: Mac-only code (macOS and iOS) is built on `main` by the nightly's macOS release build
+  (`ops/release-macos.sh`) and the TestFlight archive (`ops/testflight-archive.sh`). Android's Rust is checked by no job: its C dependencies need the NDK, which no runner holds.
   It does not clone tools or invoke a shared execution wrapper.
   Failed or errored checks are posted to #ci.
   No job states a time limit: a check ends when its run passes, fails or is lost.
