@@ -172,8 +172,10 @@ async fn serve(wanted: &Signing, session: &mut watch::Receiver<Option<Vec<u8>>>)
         Some(rest) => format!("ws{rest}{ATTEND_ROUTE}"),
         None => return lost,
     };
+    let tls = Some(tokio_tungstenite::Connector::Rustls(rt::tls::client()));
+    let opening = tokio_tungstenite::connect_async_tls_with_config(url.as_str(), None, false, tls);
     let connected = tokio::select! {
-        connected = tokio_tungstenite::connect_async(url.as_str()) => connected,
+        connected = opening => connected,
         _ = session.changed() => return Ended::SessionMoved,
     };
     let mut socket = match connected {

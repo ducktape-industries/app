@@ -1248,7 +1248,9 @@ async fn over_ws(
     client: &Weak<Inner>,
 ) -> Result<Handshaken, Error> {
     let url = format!("{}{}", endpoint.replacen("http", "ws", 1), live_wire::ROUTE);
-    let (socket, _) = tokio::time::timeout(HANDSHAKE_WAIT, tokio_tungstenite::connect_async(url))
+    let tls = Some(tokio_tungstenite::Connector::Rustls(rt::tls::client()));
+    let opening = tokio_tungstenite::connect_async_tls_with_config(url, None, false, tls);
+    let (socket, _) = tokio::time::timeout(HANDSHAKE_WAIT, opening)
         .await
         .map_err(|_| unavailable("the node's live socket did not open in time"))?
         .map_err(|error| unavailable(format!("the node serves no live socket: {error}")))?;

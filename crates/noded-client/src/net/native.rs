@@ -1,12 +1,13 @@
 //! The node's transport in a process: reqwest, with no redirect followed (a redirect would carry a
 //! signed frame on to another host, so it is the answer), and tokio-tungstenite for the node's
-//! sockets, each on a TCP connection the OS keeps alive, so a link gone silent ends as an error.
+//! sockets, on the TLS `rt::tls` decides and a TCP connection the OS keeps alive.
 
 use crate::{Error, Result, refusal};
 use bytes::Bytes;
 use futures::channel::mpsc;
 use futures::{Stream, StreamExt as _};
 use std::time::Duration;
+use tokio_tungstenite::Connector;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
 use tokio_tungstenite::tungstenite::http::Uri;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
@@ -92,10 +93,11 @@ async fn kept(
 ) -> Result<rt::BoxStream<'static, Result<Vec<u8>>>> {
     let request = url.into_client_request().map_err(not_opened)?;
     let stream = reached(request.uri()).await?;
-    let (socket, _) =
-        tokio_tungstenite::client_async_tls_with_config(request, stream, Some(unbounded()), None)
-            .await
-            .map_err(not_opened)?;
+    let config = Some(unbounded());
+    let tls = Some(Connector::Rustls(rt::tls::client()));
+    let (socket, _) = tokio_tungstenite::client_async_tls_with_config(request, stream, config, tls)
+        .await
+        .map_err(not_opened)?;
     let (sink, read) = socket.split();
     let sent = outgoing
         .chain(futures::stream::pending())

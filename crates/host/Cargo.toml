@@ -177,7 +177,7 @@ node-seal.workspace = true
 # a secret on its way to a node: an age file sealed to the one-time recipient the node hands out
 delivery.workspace = true
 borsh-json.workspace = true
-rt = { package = "ducktape-rt", path = "../rt", features = ["http"] }
+rt = { package = "ducktape-rt", path = "../rt", features = ["http", "tls"] }
 view-runner = { path = "../view-runner" }
 # an artifact's file read and followed (`runtime/kernel/node/artifact.rs`): the files program's own query and reply
 files.workspace = true

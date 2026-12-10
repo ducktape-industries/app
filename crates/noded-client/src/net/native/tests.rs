@@ -1,5 +1,6 @@
 //! The node's sockets end only on what their connection reports: a node that closes or drops the
-//! connection ends each one, and every socket rides a TCP connection the OS keeps alive.
+//! connection ends each one, and every socket rides a TCP connection the OS keeps alive and the
+//! TLS rt decides, whatever providers rustls was built with.
 use super::*;
 use futures::SinkExt as _;
 
@@ -183,4 +184,14 @@ async fn a_port_nothing_listens_on_is_the_node_away() {
     drop(listener);
     let missed = crate::Client::new(format!("http://{at}")).status().await;
     assert!(matches!(missed, Err(Error::Unreachable(_))), "{missed:?}");
+}
+
+#[tokio::test]
+async fn a_wss_socket_speaks_its_own_tls_whatever_providers_rustls_was_built_with() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("wss://{}/v1/heads", listener.local_addr().unwrap());
+    let hung_up = tokio::spawn(async move { drop(listener.accept().await.unwrap()) });
+    let opened = kept(&url, futures::stream::pending()).await;
+    hung_up.await.unwrap();
+    assert!(matches!(opened, Err(Error::Transport(_))));
 }

@@ -253,7 +253,8 @@ async fn carry<O: Out>(
         Ok(request) => request,
         Err(refused) => return Some(Err(refused)),
     };
-    match tokio_tungstenite::connect_async(request).await {
+    let tls = Some(tokio_tungstenite::Connector::Rustls(rt::tls::client()));
+    match tokio_tungstenite::connect_async_tls_with_config(request, None, false, tls).await {
         Ok((socket, response)) => {
             let protocol = response
                 .headers()
