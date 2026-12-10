@@ -189,6 +189,19 @@ pub fn save_open_groups(groups: &[String]) -> bool {
     edit_prefs(|prefs| prefs["open_groups"] = serde_json::json!(groups))
 }
 
+pub fn load_halos_off() -> Vec<String> {
+    let prefs = read_prefs().unwrap_or_default();
+    let listed = prefs["halos_off"].as_array().cloned().unwrap_or_default();
+    listed
+        .iter()
+        .filter_map(|chain| chain.as_str().map(str::to_owned))
+        .collect()
+}
+
+pub fn save_halos_off(chains: &[String]) -> bool {
+    edit_prefs(|prefs| prefs["halos_off"] = serde_json::json!(chains))
+}
+
 /// Whether the launcher's drawings move; on unless turned off.
 pub fn load_motion() -> bool {
     read_prefs().unwrap_or_default()["motion"]

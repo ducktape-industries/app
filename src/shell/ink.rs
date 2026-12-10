@@ -277,8 +277,8 @@ pub(super) fn button_on(
 }
 
 pub(super) fn switch(
-    id: &'static str,
-    name: &'static str,
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
     on: bool,
     flip: impl Fn(&mut App) + 'static,
     ink: &Ink,

@@ -45,6 +45,7 @@ impl Computer for ThisComputer {
             let remotes = os.dirs().remotes.clone();
             let keys =
                 noded_client::keyring::bound(os.disk(), &remotes, &chain.name, chain.founded)?;
+            let halo = super::halos::folder_of(&chain.name, chain.founded)?;
             rt::task::blocking(move || {
                 let mut places = Vec::new();
                 if let Some(keys) = keys {
@@ -54,6 +55,10 @@ impl Computer for ThisComputer {
                         present: true,
                         bytes: 0,
                     });
+                }
+                let halo = place(What::Halo(halo));
+                if halo.present {
+                    places.push(halo);
                 }
                 places
             })
@@ -117,7 +122,7 @@ fn chain_in(workspace: &Path) -> Result<Option<Chain>, String> {
 
 fn place(what: What) -> Place {
     let path = match &what {
-        What::Workspace(path) | What::Keys(path) => Some(path.clone()),
+        What::Workspace(path) | What::Keys(path) | What::Halo(path) => Some(path.clone()),
         What::DeviceKey(_) => None,
     };
     let bytes = path.as_deref().and_then(bytes_in);
@@ -147,6 +152,10 @@ fn removed(what: What) -> Result<Ended, String> {
                 true => Ended::Done,
                 false => Ended::Gone,
             });
+        }
+        What::Halo(path) => {
+            super::halos::PROCESSES.stopped(&path);
+            path
         }
         What::Workspace(path) | What::Keys(path) => path,
     };

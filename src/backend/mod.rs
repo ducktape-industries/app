@@ -6,7 +6,8 @@
 //! this machine runs ([`invite`]); the desktop's own directories
 //! ([`app_dirs`]: the platform rule behind `Dirs`); with feature `call`,
 //! Cisco's OpenH264 binary fetched onto this machine ([`openh264`]);
-//! `ducktape-app send`, one transaction from the terminal ([`send`]).
+//! `ducktape-app send`, one transaction from the terminal ([`send`]); this computer's halo of
+//! each network the app is in ([`halos`]).
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod app_dirs;
@@ -14,6 +15,8 @@ pub(crate) mod app_dirs;
 pub(crate) mod auth_page;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod device_key;
+#[cfg(unix)]
+pub(crate) mod halos;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod invite;
 #[cfg(not(target_arch = "wasm32"))]

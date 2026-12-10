@@ -1,6 +1,6 @@
-//! The nodes this computer runs for networks founded here: the ducktape release this build names,
-//! checked and installed as a service in a workspace of each network's own, `nodes/<id>` under the
-//! ducktape home (`local` holds one founded before); taken off the service manager when it ends.
+//! The ducktape release this build names, on this computer: its node, checked and installed as a
+//! service in a workspace of each network founded here (`nodes/<id>` under the ducktape home, `local`
+//! one founded before) and taken off the service manager when it ends; and its `halo`, which `halos` runs.
 use std::path::{Path, PathBuf};
 
 use ducktape_host::contract::{Fetched, Installed, LocalNode};
@@ -8,6 +8,7 @@ use sha2::Digest as _;
 
 const INSTALLED: i32 = 0;
 const NODES: &str = "binaries";
+const HALOS: &str = "halo";
 const LOCAL: &str = "local";
 const WORKSPACES: &str = "nodes";
 pub(super) const DESCRIPTOR: &str = "network";
@@ -91,6 +92,24 @@ async fn current(
     Ok(path)
 }
 
+pub(crate) fn halo_release() -> Option<(&'static str, &'static str)> {
+    RELEASED
+        .as_ref()
+        .map(|released| (released.release, released.platform))
+}
+
+pub(crate) async fn halo_placed(
+    release: &str,
+    platform: &str,
+    path: &Path,
+    fetching: &Fetched,
+) -> Result<(), String> {
+    let client = reqwest::Client::new();
+    let named = fetched(&client, release).await?;
+    let (url, sha256) = published(&named, release, HALOS, platform)?;
+    placed(&client, (&url, &sha256), path, &[], &home()?, fetching).await
+}
+
 async fn retired_halo(home: &Path, workspace: &Path) -> Result<(), String> {
     let halo = halo_at(home);
     let halo_placed = halo.exists();
@@ -137,9 +156,11 @@ async fn placed(
     rt::task::blocking(move || written(&binary, &writing))
         .await
         .map_err(|_| format!("writing {named} did not finish"))??;
-    let stopped = ran(&part, stop, home).await?;
-    if !stopped.status.success() {
-        return Err(said(&stopped));
+    if !stop.is_empty() {
+        let stopped = ran(&part, stop, home).await?;
+        if !stopped.status.success() {
+            return Err(said(&stopped));
+        }
     }
     let (from, to) = (part, path.to_path_buf());
     rt::task::blocking(move || {

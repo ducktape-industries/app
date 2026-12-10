@@ -223,6 +223,11 @@ impl OsServices for DesktopOs {
             .map(|_| teardown as &dyn ducktape_teardown::Computer)
     }
 
+    #[cfg(unix)]
+    fn halos(&self) -> Option<&dyn ducktape_host::contract::Halos> {
+        crate::backend::halos::here()
+    }
+
     fn reader(&self) -> Arc<dyn noded_client::Signer> {
         self.reader.clone()
     }

@@ -1033,6 +1033,7 @@ impl Windows {
             prefs: self.common.prefs.clone(),
             screen: net.screen.clone(),
             teardown: net.teardown.clone(),
+            halo: net.halo.clone(),
             rail: net.rail.clone(),
             notifications: net.notifications.clone(),
             chain: net.chain.clone(),

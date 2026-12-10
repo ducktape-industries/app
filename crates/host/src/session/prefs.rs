@@ -34,6 +34,7 @@ pub struct Prefs {
     pub view_bytes: Option<u64>,
     pub spotlight_recent: backend::SpotlightRecent,
     pub quickchat_agents: backend::QuickchatAgents,
+    pub halos_off: Vec<String>,
 }
 
 const MIB: u64 = 1 << 20;
@@ -133,6 +134,7 @@ impl Prefs {
             view_bytes: backend::load_view_bytes(),
             spotlight_recent: backend::load_spotlight_recent(),
             quickchat_agents: backend::load_quickchat_agents(),
+            halos_off: backend::load_halos_off(),
         }
     }
 
@@ -148,6 +150,10 @@ impl Prefs {
     /// never waits on the choice).
     pub fn layout_or_default(&self) -> Layout {
         self.layout.unwrap_or_default()
+    }
+
+    pub fn halo_on(&self, chain: &str) -> bool {
+        !self.halos_off.iter().any(|off| off == chain)
     }
 }
 
@@ -222,6 +228,19 @@ impl Slice<Prefs> {
         let agents = self.get().quickchat_agents.chosen(chain, agent);
         backend::save_quickchat_agents(&agents);
         self.edit(|prefs| prefs.quickchat_agents = agents, cx);
+    }
+
+    pub fn set_halo_on(&mut self, chain: &str, on: bool, cx: &mut Context<Self>) {
+        let _timed = timed();
+        let mut off: Vec<String> = (self.get().halos_off.iter())
+            .filter(|it| *it != chain)
+            .cloned()
+            .collect();
+        if !on {
+            off.push(chain.to_owned());
+        }
+        backend::save_halos_off(&off);
+        self.edit(|prefs| prefs.halos_off = off, cx);
     }
 
     pub fn set_launcher_shortcut(&mut self, chord: Option<String>, cx: &mut Context<Self>) {

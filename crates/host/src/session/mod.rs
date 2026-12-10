@@ -11,6 +11,7 @@
 mod account;
 mod chain;
 mod founding;
+mod halo;
 mod networks;
 mod node;
 mod notifications;
@@ -30,6 +31,7 @@ pub use founding::{
     InputKind, Login, NodeAt, Offered, PROVIDERS, Progress, Provider, Stage, Step, Waiting, Way,
     courses, model_name, newest, provider_named, providers_matching,
 };
+pub use halo::{Halo, HaloState, Hosted, Ruled, Run as HaloRun, Slot, Switch};
 pub use networks::{
     KnownNetwork, NetworkAction, SWITCHER_TAIL, Surface, chain_of_node, known_networks,
     networks_of, node_of_chain,
@@ -104,6 +106,7 @@ pub struct Net {
     pub seats: Entity<Seats>,
     pub founding: Entity<Founding>,
     pub teardown: Entity<Teardown>,
+    pub halo: Entity<Halo>,
 }
 
 impl PartialEq for Net {
@@ -135,6 +138,11 @@ impl Net {
             let (chain, account, session) = (chain.clone(), account.clone(), session.clone());
             cx.new(|cx| Teardown::new(chain, account, &session, cx))
         };
+        let halo = {
+            let (session, account) = (session.clone(), account.clone());
+            let prefs = common.prefs.clone();
+            cx.new(|cx| Halo::new(session, account, prefs, cx))
+        };
         let wake = common.wakes.update(cx, |wakes, _| wakes.wake());
         let rail = cx.new(|cx| Rail::new(network.clone(), roster, wake, &session, cx));
         let notifications = cx.new(|_| Notifications::new(common.center.clone(), network.clone()));
@@ -157,6 +165,7 @@ impl Net {
             seats,
             founding,
             teardown,
+            halo,
         }
     }
 }

@@ -25,6 +25,7 @@ pub(crate) struct DialogStates {
     pub(crate) spotlight: SpotlightState,
     pub(crate) roles: Option<abi::Roles>,
     pub(crate) account_network: String,
+    pub(crate) halo: ducktape_host::session::HaloState,
 }
 
 /// How the overlay layer frames whatever is open: the chrome it leaves room for, and its ink.
@@ -58,6 +59,7 @@ pub(crate) struct OverlaySources {
     pub(crate) prefs: Entity<Slice<Prefs>>,
     pub(crate) screen: Entity<Slice<Screen>>,
     pub(crate) teardown: Entity<Teardown>,
+    pub(crate) halo: Entity<ducktape_host::session::Halo>,
     pub(crate) rail: Entity<Rail>,
     pub(crate) notifications: Entity<Notifications>,
     pub(crate) chain: Entity<Chain>,
@@ -110,6 +112,7 @@ impl OverlaySources {
                 spotlight: spotlight.clone(),
                 roles: (reads.read(&self.chain).node.as_ref()).map(|node| node.roles.clone()),
                 account_network: reads.read(&self.account).network().to_owned(),
+                halo: reads.read(&self.halo).get().clone(),
             }),
             spotlight: rows,
             hosted: reads.read(&self.overlays).hosted().map(|hosted| {

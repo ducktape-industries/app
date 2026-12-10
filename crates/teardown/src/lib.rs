@@ -50,6 +50,7 @@ pub enum What {
     Keys(PathBuf),
     /// The device key the OS keeps for the key folder of this name, in every store it may sit in.
     DeviceKey(String),
+    Halo(PathBuf),
 }
 
 /// One thing on this computer, whether it is there and how many bytes it holds.

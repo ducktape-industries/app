@@ -13,6 +13,8 @@ use gpui_kit::{App, Context, Window};
 use std::cell::Cell;
 use std::rc::Rc;
 
+mod halo;
+
 type Pick = Rc<dyn Fn(&mut App)>;
 
 #[derive(Default)]
@@ -1436,6 +1438,11 @@ impl OverlayLayer {
             return vec![div().child(sheet)];
         }
         let mut quickchat_agent = Some(self.quickchat_agent_field(&ink, cx));
+        let mut halo_section = ducktape_host::session::Halo::here().then(|| {
+            let on = states.prefs.halo_on(&states.session.chain);
+            let network = &states.session.network;
+            halo::section(&self.net.halo, &states.halo, on, network, &ink)
+        });
         let (muted, danger) = (ink.muted, ink.danger);
         let session = &states.session;
         let windows = self.app.windows.clone();
@@ -1584,6 +1591,7 @@ impl OverlayLayer {
                     .child(head)
                     .children(verification)
                     .children(network.current().then(|| quickchat_agent.take()).flatten())
+                    .children(network.current().then(|| halo_section.take()).flatten())
                     .children(nodes)
             })
             .collect();
@@ -1659,12 +1667,13 @@ fn launch_command(ink: &Ink) -> gpui_kit::Div {
 }
 
 fn setting(
-    label: &'static str,
+    label: impl Into<gpui_kit::SharedString>,
     hint: impl Into<gpui_kit::SharedString>,
     control: impl gpui_kit::IntoElement,
     ink: &Ink,
 ) -> gpui_kit::Div {
     use gpui_kit::*;
+    let label: SharedString = label.into();
     div()
         .flex()
         .items_center()
@@ -1679,7 +1688,7 @@ fn setting(
                 .flex()
                 .flex_col()
                 .gap(px(4.))
-                .child(sans(500, 14.).child(words(label, label)))
+                .child(sans(500, 14.).child(words(label.clone(), label.clone())))
                 .child(
                     sans(400, 13.)
                         .line_height(px(13. * 1.5))

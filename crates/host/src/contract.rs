@@ -147,6 +147,11 @@ pub trait OsServices: Send + Sync + 'static {
     fn computer(&self) -> Option<&dyn ducktape_teardown::Computer> {
         None
     }
+    /// This computer's halo of each network it is in, run while the app is open; `None`, the
+    /// default, where it runs none (a phone, a browser).
+    fn halos(&self) -> Option<&dyn Halos> {
+        None
+    }
     /// The shell's passkey touch; `None`, the default, where it runs none.
     fn passkeys(&self) -> Option<&dyn Passkeys> {
         None
@@ -190,6 +195,54 @@ pub trait Videos: Send + Sync {
         fit: gpui_kit::ObjectFit,
         cx: &mut gpui_kit::App,
     ) -> gpui_kit::Entity<ducktape_av::Movie>;
+}
+
+/// This computer's halos, one per network: each a process of its own with a node key of its own.
+pub trait Halos: Send + Sync {
+    /// Runs the halo `asked` names, telling `told` each step of it, its end last.
+    fn start(&self, asked: HaloAsked, told: futures::channel::mpsc::UnboundedSender<HaloTold>);
+    /// Ends the halo `asked` names; its end is told as [`HaloEnd::Asked`].
+    fn stop(&self, asked: &HaloAsked);
+}
+
+/// The halo of one network, as the host asks the shell to run it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HaloAsked {
+    /// The network's name, as its node's status gives it.
+    pub network: String,
+    /// When the network was founded, which tells it apart from another of its name.
+    pub founded: u64,
+    /// The node the app reached the network through, which a new halo joins by.
+    pub join: String,
+    /// The account that owns the halo and rules what runs on it.
+    pub owner: u64,
+}
+
+/// One step of a halo's process.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HaloTold {
+    /// The release's halo is being fetched: this many percent of it so far.
+    Fetching(u8),
+    /// It serves its own HTTP at `http`, under the node key `key` (hex).
+    Serving {
+        /// The node key, hex.
+        key: String,
+        /// Its HTTP address.
+        http: String,
+    },
+    /// Its process ended.
+    Ended(HaloEnd),
+}
+
+/// How a halo's process ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HaloEnd {
+    /// The host asked it to.
+    Asked,
+    /// It lost every endpoint to its network: the end its own contract runs it again on.
+    EndpointLost,
+    /// It ended for this reason, the last line it said.
+    Failed(String),
 }
 
 /// A node installed on this computer: the latest ducktape release fetched, then registered with

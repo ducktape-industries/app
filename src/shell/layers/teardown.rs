@@ -232,6 +232,11 @@ fn described(step: &TeardownStep) -> (String, String, String) {
             "Delete the device key".to_owned(),
             format!("keychain · {name}"),
         ),
+        TeardownStep::Place(What::Halo(path)) => (
+            format!("halo-{}", shown(path)),
+            "Stop and delete this computer's halo".to_owned(),
+            shown(path),
+        ),
     }
 }
 
