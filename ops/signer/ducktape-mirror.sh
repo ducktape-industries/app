@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The signer's ducktape-mirror tool: `ducktape-mirror.sh <inputs> <out>` uploads a ducktape release to the R2 mirror under ducktape/, ducktape/nightly/ or ducktape/development/ for CHANNEL: the programs pack (programs' pack or core's release-ducktape workflows), the web pack with each node and halo binary and its .sha256 (core's), the download page (download-page.py), and release.json last.
+# The signer's ducktape-mirror tool: `ducktape-mirror.sh <inputs> <out>` uploads a ducktape release to the R2 mirror under ducktape/, ducktape/nightly/ or ducktape/development/ for CHANNEL: the programs pack (programs' pack or core's release-ducktape workflows), the web pack with each node, halo and ducktape-found binary and its .sha256 (core's), the download page (download-page.py), and release.json last.
 # Each part goes up only over an older one the bucket's release.json holds (the pack by its programs commit's time, the binaries by core's), and release.json keeps the newer of each; it stops on any other read, and reads the R2 credentials from the keychain (README.md).
 set -euo pipefail
 inputs=${1:?the inputs folder the signer hands over}
@@ -37,9 +37,9 @@ if (inputs / "programs" / "programs.sha256").is_file():
     handed["pack"].append(packed("programs"))
 if (inputs / "web").is_dir():
     handed["binaries"].append(packed("web"))
-    binaries, halos = {}, {}
+    binaries, halos, founds = {}, {}, {}
     for platform in platforms:
-        for kind, listed in (("ducktape", binaries), ("halo", halos)):
+        for kind, listed in (("ducktape", binaries), ("halo", halos), ("ducktape-found", founds)):
             name = f"{kind}-{platform}"
             binary = inputs / platform / name
             written = (inputs / platform / f"{name}.sha256").read_text().split()
@@ -49,7 +49,7 @@ if (inputs / "web").is_dir():
             for file in (name, f"{name}.sha256"):
                 shutil.copy(inputs / platform / file, staged / file)
                 handed["binaries"].append(file)
-    handed["listed"] = {"binaries": binaries, "halo": halos}
+    handed["listed"] = {"binaries": binaries, "halo": halos, "found": founds}
 if not handed["pack"] and not handed["binaries"]:
     sys.exit("ducktape-mirror: neither a programs pack nor the web pack and binaries were handed over")
 (staged / "handed.json").write_text(json.dumps(handed))

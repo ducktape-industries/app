@@ -303,7 +303,7 @@ class Rig:
         for platform in DUCKTAPE_PLATFORMS:
             folder = self.inputs / platform
             folder.mkdir(parents=True)
-            for kind in ("ducktape", "halo"):
+            for kind in ("ducktape", "halo", "ducktape-found"):
                 name = f"{kind}-{platform}"
                 binary = f"{platform} {kind}".encode()
                 (folder / name).write_bytes(binary)
@@ -675,7 +675,7 @@ class DucktapeMirror(unittest.TestCase):
         self.assertEqual(ran.returncode, 0, said(ran))
         uploads = self.uploads()
         names = [Path(entry["argv"][2]).name for entry in uploads]
-        binaries = [name for platform in DUCKTAPE_PLATFORMS for kind in ("ducktape", "halo")
+        binaries = [name for platform in DUCKTAPE_PLATFORMS for kind in ("ducktape", "halo", "ducktape-found")
                     for name in (f"{kind}-{platform}", f"{kind}-{platform}.sha256")]
         self.assertEqual(names, [*packs, *binaries, "index.html", "release.json"])
         for entry in uploads:
@@ -689,7 +689,7 @@ class DucktapeMirror(unittest.TestCase):
                                             "AWS_SECRET_ACCESS_KEY": SECRETS["r2-secret-access-key"]})
         release = json.loads(Path(uploads[-1]["argv"][2]).read_text())
         for platform in DUCKTAPE_PLATFORMS:
-            for kind, key in (("ducktape", "binaries"), ("halo", "halo")):
+            for kind, key in (("ducktape", "binaries"), ("halo", "halo"), ("ducktape-found", "found")):
                 binary = self.rig.inputs / platform / f"{kind}-{platform}"
                 self.assertEqual(release[key][platform], {"url": f"https://dl.ducktape.industries/ducktape/{kind}-{platform}",
                                                           "sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
@@ -711,7 +711,7 @@ class DucktapeMirror(unittest.TestCase):
         self.rig.ducktape_release()
         ran = self.rig.run("ducktape-mirror.sh", STUB_BUCKET_RELEASE=json.dumps({"time": 1792499999}))
         self.assertEqual(ran.returncode, 0, said(ran))
-        self.assertEqual(len(self.uploads()), 16)
+        self.assertEqual(len(self.uploads()), 22)
 
     def test_the_nightly_goes_under_ducktape_nightly_and_leaves_the_release_as_it_is(self):
         self.rig.ducktape_release()
