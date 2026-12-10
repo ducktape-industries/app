@@ -30,14 +30,18 @@ pub enum Drawer {
     Open,
 }
 
+fn drawer_width(width: f32) -> f32 {
+    (width * SHARE_OF_WIDTH).max(1.)
+}
+
 impl Root {
     fn networks_width(&self) -> f32 {
-        (self.width * SHARE_OF_WIDTH).max(1.)
+        drawer_width(self.width)
     }
 
     pub(super) fn pulls_networks(&self, cx: &App) -> bool {
         let at_the_bars_left_end = self.stack.read(cx).tab().beside(false).is_none();
-        let rightward = self.along().is_some_and(|along| along > 0.);
+        let rightward = self.along(self.width).is_some_and(|along| along > 0.);
         at_the_bars_left_end && rightward
     }
 
@@ -51,15 +55,15 @@ impl Root {
         self.drawer = Some(Drawer::Held { from });
     }
 
-    fn networks_held_open(&self, from: f32) -> f32 {
+    fn networks_held_open(&self, from: f32, width: f32) -> f32 {
         let travel = self.swipe.map_or(0., |(x, _)| x);
-        (from + travel / self.networks_width()).clamp(0., 1.)
+        (from + travel / drawer_width(width)).clamp(0., 1.)
     }
 
     fn networks_open_now(&self, cx: &App) -> f32 {
         match self.drawer {
             None => 0.,
-            Some(Drawer::Held { from }) => self.networks_held_open(from),
+            Some(Drawer::Held { from }) => self.networks_held_open(from, self.width),
             Some(Drawer::Settling { tween, .. }) => tween.at(motion::now(cx)).clamp(0., 1.),
             Some(Drawer::Open) => 1.,
         }
@@ -78,7 +82,7 @@ impl Root {
         let Some(Drawer::Held { from }) = self.drawer else {
             return;
         };
-        let open = self.networks_held_open(from);
+        let open = self.networks_held_open(from, self.width);
         let speed = self.swipe.take().map_or(0., |(_, speed)| speed);
         let width = self.networks_width();
         let stays_open = match goes {
@@ -117,12 +121,22 @@ impl Root {
         };
     }
 
-    pub(super) fn networks_drawn(&mut self, page: Page, window: &Window, cx: &App) -> Option<f32> {
+    pub(super) fn networks_drawn(
+        &self,
+        page: Page,
+        width: f32,
+        window: &Window,
+        cx: &App,
+    ) -> Option<f32> {
         if page != Page::Root(Tab::Home) {
-            self.drawer = None;
+            return None;
         }
         let open = match self.drawer? {
-            Drawer::Held { from } => self.networks_held_open(from),
+            Drawer::Held { from } => self.networks_held_open(from, width),
+            Drawer::Settling { tween, open } if tween.done(motion::now(cx)) => match open {
+                true => 1.,
+                false => return None,
+            },
             Drawer::Settling { tween, .. } => tween.frame(window, cx),
             Drawer::Open => 1.,
         };
@@ -133,11 +147,12 @@ impl Root {
         &self,
         layer: Stateful<Div>,
         open: Option<f32>,
+        width: f32,
     ) -> Stateful<Div> {
         let Some(open) = open else {
             return layer;
         };
-        let by = open * self.networks_width();
+        let by = open * drawer_width(width);
         layer.left(px(by)).right(px(-by))
     }
 
@@ -183,11 +198,12 @@ impl Root {
     pub(super) fn networks(
         &self,
         open: f32,
+        width: f32,
         edges: Edges<Pixels>,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let width = self.networks_width();
+        let width = drawer_width(width);
         let networks = networks_of(self.shared.session.read(cx).get());
         let rows: Vec<_> = networks
             .iter()

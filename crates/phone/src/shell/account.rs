@@ -20,11 +20,13 @@
 //! the appearance, the look, where web links open, debug mode, view
 //! memory and the network's quickchat agent (the Expo build had none: it followed the system).
 
+use super::drawn::{AccountDrawn, Heading};
 use super::look::{self, Palette};
 use super::{Root, about, home, join};
 use ducktape_host::a11y::Control as _;
 use ducktape_host::backend::{Appearance, WebLinks};
 use ducktape_host::contract::{KeyLevel, KeyStorage};
+use ducktape_host::runtime::RailRow;
 use ducktape_host::session::{
     NetworkAction, SessionState, Shared, Surface, networks_of, view_bytes_typed, view_mib,
 };
@@ -37,6 +39,14 @@ use gpui_kit::{
     IntoElement, ParentElement as _, Role, SharedString, Stateful, StatefulInteractiveElement as _,
     Styled as _, Subscription, Window, div, px, svg,
 };
+
+/// What the tab draws from its slices: the heading, the rail's rows and the rest of what it shows.
+#[derive(Clone)]
+pub(super) struct Shown {
+    pub(super) heading: Heading,
+    pub(super) rows: Vec<RailRow>,
+    pub(super) drawn: AccountDrawn,
+}
 
 /// The View memory field as the tab draws it: its text, whether it has the
 /// keys, and why Enter refused what was typed.
@@ -129,23 +139,28 @@ fn view_memory(memory: ViewMemory<'_>, palette: Palette) -> Div {
 /// big title, then the rows and sections, scrolled.
 pub fn tab(
     shared: &Shared,
+    shown: Shown,
     storage: Option<&Result<KeyStorage, String>>,
     memory: ViewMemory<'_>,
     palette: Palette,
     cx: &mut Context<Root>,
 ) -> Div {
-    let session = shared.session.read(cx).get().clone();
-    let me = home::me(shared, cx);
+    let Shown {
+        heading,
+        rows,
+        drawn,
+    } = shown;
+    let me = heading.me.clone();
     let (face, name, under) = match me.clone() {
         Some((number, name)) => (
             name.clone(),
             name,
-            format!("account {number} · {}", session.network),
+            format!("account {number} · {}", heading.network),
         ),
         None => (
             String::new(),
             "No account yet".to_owned(),
-            session.network.clone(),
+            heading.network.clone(),
         ),
     };
     let header = div()
@@ -178,7 +193,7 @@ pub fn tab(
                         .child(name),
                 )
                 .child(
-                    caption(home::caption(shared, under, cx), palette)
+                    caption(home::caption(&heading, under), palette)
                         .font_family(ducktape_host::fonts::FAMILY_MONO)
                         .truncate(),
                 ),
@@ -188,14 +203,14 @@ pub fn tab(
             .active(|style| style.opacity(look::PRESSED))
             .child(chevron(palette))
     };
-    let roles = (shared.chain.read(cx).node.as_ref()).map(|node| node.roles.clone());
+    let roles = drawn.roles.clone();
     let bound = |role| {
         roles
             .as_ref()
             .and_then(|roles| roles.bound(role).ok().cloned())
     };
-    let account_view = bound(abi::role::PROGRAMS).and_then(|view| home::row_of(shared, &view, cx));
-    let node_view = bound(abi::role::VALIDATORS).and_then(|view| home::row_of(shared, &view, cx));
+    let account_view = bound(abi::role::PROGRAMS).and_then(|view| home::row_of(&rows, &view));
+    let node_view = bound(abi::role::VALIDATORS).and_then(|view| home::row_of(&rows, &view));
     let account_program = account_view.as_ref().map(|shown| shown.program);
     let mut program: Vec<Stateful<Div>> = Vec::new();
     if let Some(view) = account_program {
@@ -228,7 +243,7 @@ pub fn tab(
             program.push(opens(section, title).on_click(open));
         }
     }
-    let grouped: Vec<_> = (shared.rail.read(cx).rows().iter())
+    let grouped: Vec<_> = (rows.iter())
         .filter(|row| {
             let ships_a_view = row.ships == ducktape_host::runtime::Ships::View;
             row.in_settings() && ships_a_view && Some(row.program) != account_program
@@ -269,14 +284,13 @@ pub fn tab(
         opens(add, "Add a device")
             .on_click(cx.listener(|root, _, window, cx| root.show_approve(window, cx)))
     });
-    let account = shared.account.read(cx);
-    let key = noded_client::hex::hex_decode(account.get().signer_key())
+    let key = noded_client::hex::hex_decode(&drawn.signer_key)
         .ok()
         .filter(|key| !key.is_empty())
         .map(|key| {
             format!(
                 "key {} · fingerprint {}",
-                design::short_hex(account.get().signer_key()),
+                design::short_hex(&drawn.signer_key),
                 noded_client::join::fingerprint(&key)
             )
         });
@@ -289,7 +303,7 @@ pub fn tab(
     );
     let (kept, ok) = match storage {
         Some(Ok(storage)) => (
-            format!("{} · keyring {}", words(storage), account.keyring()),
+            format!("{} · keyring {}", words(storage), drawn.keyring),
             ok(storage),
         ),
         Some(Err(unread)) => (
@@ -321,9 +335,8 @@ pub fn tab(
     .control(Role::Button, "Share the app's log")
     .active(|style| style.opacity(look::PRESSED))
     .on_click(cx.listener(|root, _, _, cx| root.share_log(cx)));
-    let founded = shared.chain.read(cx).node.as_ref().map(|node| node.time);
-    let quickchat_agent = quickchat_agent_rows(shared, palette, cx);
-    let networks = managed_networks(&session, founded, quickchat_agent, palette, cx);
+    let quickchat_agent = quickchat_agent_rows(shared, &heading, &drawn, palette, cx);
+    let networks = managed_networks(&drawn.networks, drawn.founded, quickchat_agent, palette, cx);
     let add_network = row(
         "account/add-network",
         "icons/plus.svg",
@@ -735,15 +748,14 @@ pub(super) fn row(
 
 fn quickchat_agent_rows(
     shared: &Shared,
+    heading: &Heading,
+    drawn: &AccountDrawn,
     palette: Palette,
     cx: &mut Context<Root>,
 ) -> Vec<Stateful<Div>> {
-    let chain = shared.session.read(cx).get().chain.clone();
+    let chain = heading.chain.clone();
     let chosen = shared.prefs.read(cx).get().quickchat_agents.of(&chain);
-    let account = shared.account.read(cx);
-    let answering = (account.get().answering_agents.clone())
-        .filter(|answering| answering.network == account.network())
-        .map(|answering| answering.read);
+    let answering = (drawn.answering.clone()).map(|answering| answering.read);
     let said = match &answering {
         None => "Reading the agents that answer you…".to_owned(),
         Some(Err(why)) => format!("The agents that answer you could not be read: {why}"),

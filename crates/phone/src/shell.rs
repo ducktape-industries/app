@@ -34,6 +34,7 @@ mod about;
 mod account;
 mod approve;
 mod debug;
+mod drawn;
 mod group;
 mod home;
 mod join;
@@ -677,6 +678,16 @@ enum Paging {
     Settling { beside: Option<Tab>, tween: Tween },
 }
 
+/// What one frame of the window measured and showed, taken in once it is drawn.
+#[derive(Clone, Copy)]
+struct Frame {
+    handle: gpui_kit::AnyWindowHandle,
+    active: bool,
+    body: (f32, f32),
+    width: f32,
+    page: Option<Page>,
+}
+
 /// The window's root: the join, or the stack over the host's entities, the
 /// seats of the programs open, and the sheet over them.
 pub struct Root {
@@ -686,7 +697,7 @@ pub struct Root {
     sheet: Option<Sheet>,
     /// The consent queue's front, shown over any sheet until it is
     /// answered.
-    consent: Option<u64>,
+    consent: Option<(u64, consent::Words)>,
     /// An alert over everything but the consent sheet (Expo `Alert`): its
     /// title and its sentence, dismissed by OK or Back.
     alert: Option<(&'static str, String)>,
@@ -712,7 +723,8 @@ pub struct Root {
     /// Debug mode's numbers, read while the Open tab is on screen.
     readout: debug::Readout,
     home_drawn: home::Drawn,
-    notices: home::Notices,
+    notices: Entity<home::Notices>,
+    drawn: drawn::Drawn,
     held: ducktape_host::a11y::HeldKeys,
     /// The programs Home's caption counts while they are being prepared.
     run: home::Run,
@@ -729,9 +741,6 @@ pub struct Root {
     view_memory: Entity<InputState>,
     view_memory_keys: Entity<TextInput<InputMode>>,
     view_memory_refused: Option<&'static str>,
-    /// Each placed seat, observed: a tree, a standin or a fault that moved
-    /// draws the window again.
-    watched: BTreeMap<u64, Subscription>,
     /// The stack moving, until its motion ends.
     moving: Option<Move>,
     /// How far in (points) iOS's swipe back has come while it drags the
@@ -778,20 +787,15 @@ impl Root {
         let focus = search.read(cx).focus_handle(cx);
         let mut subscriptions = vec![
             cx.observe(&shared.rail, |root, _, cx| root.rail_moved(cx)),
-            cx.observe(&shared.session, |_, _, cx| cx.notify()),
-            cx.observe(&shared.screen, |_, _, cx| cx.notify()),
-            cx.observe(&shared.account, |_, _, cx| cx.notify()),
-            cx.observe(&shared.toast, |_, _, cx| cx.notify()),
+            cx.observe(&shared.screen, |root, _, cx| root.screen_moved(cx)),
+            cx.observe(&shared.account, |root, _, cx| root.read_storage(cx)),
             cx.observe_in(&shared.prefs, window, |root, prefs, window, cx| {
                 let appearance = prefs.read(cx).get().appearance;
                 if appearance != root.appearance {
                     root.appearance = appearance;
                     sync_appearance(appearance, window, cx);
                 }
-                cx.notify();
             }),
-            cx.observe(&stack, |_, _, cx| cx.notify()),
-            cx.observe(&shared.seats, |root, _, cx| root.watch_seats(cx)),
             cx.subscribe_in(
                 &shared.seats,
                 window,
@@ -856,7 +860,9 @@ impl Root {
         sync_appearance(appearance, window, cx);
         let join = cx.new(|cx| join::Join::new(shared.clone(), window, cx));
         subscriptions.push(cx.subscribe(&join, |root, _, _: &join::Stayed, cx| root.switched(cx)));
-        Self {
+        let notices = cx.new(|cx| home::Notices::following(&shared.notifications, cx));
+        let drawn = drawn::Drawn::new(&shared, cx);
+        let mut root = Self {
             shared,
             join,
             stack,
@@ -872,7 +878,8 @@ impl Root {
             appearance,
             readout: debug::Readout::default(),
             home_drawn: home::Drawn::default(),
-            notices: home::Notices::default(),
+            notices,
+            drawn,
             held: Default::default(),
             run: home::Run::default(),
             search,
@@ -884,7 +891,6 @@ impl Root {
             view_memory,
             view_memory_keys,
             view_memory_refused: None,
-            watched: BTreeMap::new(),
             moving: None,
             dragged: None,
             swipe: None,
@@ -904,7 +910,9 @@ impl Root {
             #[cfg(test)]
             renders: 0,
             _subscriptions: subscriptions,
-        }
+        };
+        root.read_storage(cx);
+        root
     }
 
     fn now(cx: &App) -> rt::time::Instant {
@@ -1003,10 +1011,12 @@ impl Root {
     /// Where this phone's key is kept, read from the store for the keyring
     /// in hand when it is not the one last read (Expo reads it once per
     /// keyring); none with no keyring.
-    fn read_storage(&mut self, cx: &App) {
+    fn read_storage(&mut self, cx: &mut Context<Self>) {
         let keyring = self.shared.account.read(cx).keyring();
         if keyring.is_empty() {
-            self.storage = None;
+            if self.storage.take().is_some() {
+                cx.notify();
+            }
         } else if self
             .storage
             .as_ref()
@@ -1016,6 +1026,7 @@ impl Root {
                 .key_storage(keyring)
                 .map_err(|refused| refused.sentence());
             self.storage = Some((keyring.to_owned(), kept));
+            cx.notify();
         }
     }
 
@@ -1088,8 +1099,8 @@ impl Root {
     /// tab's root.
     fn page(&self, cx: &App) -> Page {
         let listed = |page: &&Page| match page {
-            Page::About(program) => home::row_of(&self.shared, program, cx).is_some(),
-            Page::Group(group) => home::listed(&self.shared, cx)
+            Page::About(program) => home::row_of(self.drawn.rows(cx), program).is_some(),
+            Page::Group(group) => home::listed(self.drawn.rows(cx))
                 .iter()
                 .any(|row| row.group.as_deref() == Some(*group)),
             _ => true,
@@ -1243,10 +1254,10 @@ impl Root {
     /// bar's ends, back from the rubber band. Only a tab root still on
     /// screen goes on: a program pushed over it meanwhile stays.
     fn paged_let_go(&mut self, goes: bool, cx: &mut Context<Self>) {
-        let along = self.along().unwrap_or_default();
+        let along = self.along(self.width).unwrap_or_default();
         let speed = self.swipe.take().map_or(0., |(_, speed)| speed);
         let tab = self.stack.read(cx).tab();
-        let (at, beside) = self.held_at(along, cx);
+        let (at, beside) = self.held_at(along, self.width, cx);
         let width = self.width.max(1.);
         let goes = goes && matches!(self.page(cx), Page::Root(_));
         // the way the screens went
@@ -1266,19 +1277,19 @@ impl Root {
 
     /// The finger's travel holding the tabs, a share of the width to the
     /// right, from where it caught them.
-    fn along(&self) -> Option<f32> {
+    fn along(&self, width: f32) -> Option<f32> {
         let Some(Paging::Held { from }) = self.paging else {
             return None;
         };
-        Some(from + self.swipe?.0 / self.width.max(1.))
+        Some(from + self.swipe?.0 / width.max(1.))
     }
 
     /// Where a finger's travel `along` (a share of the width, to the right)
     /// has the tab on screen, its share of the width to the right, and the
     /// tab beside it that comes in from the other side: past the bar's
     /// ends none, and the screen resists.
-    fn held_at(&self, along: f32, cx: &App) -> (f32, Option<Tab>) {
-        let width = self.width.max(1.);
+    fn held_at(&self, along: f32, width: f32, cx: &App) -> (f32, Option<Tab>) {
+        let width = width.max(1.);
         match self.stack.read(cx).tab().beside(along < 0.) {
             Some(beside) => (along.clamp(-1., 1.), Some(beside)),
             None => (swipe::resisted(along * width, width) / width, None),
@@ -1304,8 +1315,10 @@ impl Root {
     /// this frame ([`Root::held_at`]); the next frame asked for while they
     /// settle.
     fn paged(&self, window: &Window, cx: &App) -> Option<(f32, Option<Tab>)> {
+        let width = f32::from(window.viewport_size().width);
         match self.paging? {
-            Paging::Held { .. } => Some(self.held_at(self.along()?, cx)),
+            Paging::Held { .. } => Some(self.held_at(self.along(width)?, width, cx)),
+            Paging::Settling { tween, .. } if tween.done(motion::now(cx)) => None,
             Paging::Settling { beside, tween } => Some((tween.frame(window, cx), beside)),
         }
     }
@@ -1514,7 +1527,7 @@ impl Root {
     /// The consent sheet goes (its scrim, Back): its ask is refused, as
     /// Cancel refuses it, and the queue's next shows.
     fn refuse_consent(&mut self, cx: &mut Context<Self>) {
-        if let Some(ask) = self.consent.take() {
+        if let Some((ask, _)) = self.consent.take() {
             consent::answer(ask, false);
             self.consent_moved(cx);
         }
@@ -1523,7 +1536,7 @@ impl Root {
     /// The consent queue moved: its front shows in the consent sheet, over
     /// any other sheet; none, and the consent sheet goes.
     fn consent_moved(&mut self, cx: &mut Context<Self>) {
-        self.consent = consent::front().map(|(ask, _)| ask);
+        self.consent = consent::front();
         cx.notify();
     }
 
@@ -1635,12 +1648,21 @@ impl Root {
     /// now, in the order they came.
     fn rail_moved(&mut self, cx: &mut Context<Self>) {
         self.run.follow(self.shared.rail.read(cx).rows());
+        let sheet_over_unlisted = match self.sheet {
+            Some(Sheet::Capsule(program)) => {
+                home::row_of(self.shared.rail.read(cx).rows(), program).is_none()
+            }
+            _ => false,
+        };
+        if sheet_over_unlisted {
+            self.drawn_sheet = None;
+            self.set_sheet(None, cx);
+        }
         if !self.shared.rail.read(cx).rows().is_empty() {
             for link in std::mem::take(&mut self.waiting) {
                 self.open_link(&link, cx);
             }
         }
-        cx.notify();
     }
 
     fn take_link(&mut self, link: String, cx: &mut Context<Self>) {
@@ -1838,32 +1860,17 @@ impl Root {
         }
     }
 
-    /// A seat came or went: each placed seat is observed, none that left.
-    fn watch_seats(&mut self, cx: &mut Context<Self>) {
-        let seats = self.shared.seats.clone();
-        let placed: Vec<u64> = self.placed.0.keys().copied().collect();
-        self.watched.retain(|instance, _| placed.contains(instance));
-        for instance in placed {
-            if self.watched.contains_key(&instance) {
-                continue;
-            }
-            if let Some(seat) = seats.read(cx).seat(instance) {
-                let watching = cx.observe(&seat, |_, _, cx| cx.notify());
-                self.watched.insert(instance, watching);
-            }
-        }
-        cx.notify();
-    }
-
     /// Every open program's seat placed in this window with the safe body,
     /// in front only on top of the stack in an active window, the keys its
     /// view's while nothing (a sheet, the consent sheet, an alert) is over
-    /// it: told to `Seats` after this draw when it moved, and each placed
-    /// seat observed (a Root made again re-places the seats there were, so
-    /// `Seats` does not notify).
-    fn place(&mut self, window: &Window, body: (f32, f32), cx: &mut Context<Self>) {
-        let handle = window.window_handle();
-        let active = window.is_window_active();
+    /// it: told to `Seats` after this draw when it moved.
+    fn place(
+        &mut self,
+        handle: gpui_kit::AnyWindowHandle,
+        active: bool,
+        body: (f32, f32),
+        cx: &mut Context<Self>,
+    ) {
         // while the stack moves, the program it left (or the one under the
         // finger) is drawn too, so it stays in front until the move ends
         let left = match (self.moving, self.dragged) {
@@ -1913,7 +1920,6 @@ impl Root {
         self.titles
             .retain(|instance, _| wanted.contains_key(instance));
         let seats = self.shared.seats.clone();
-        let this = cx.weak_entity();
         cx.defer(move |cx| {
             seats.update(cx, |seats, cx| seats.place(wanted.clone(), cx));
             for instance in wanted.keys() {
@@ -1931,9 +1937,50 @@ impl Root {
                     seat.update(cx, |seat, cx| seat.set_web_covered(true, cx));
                 }
             }
-            this.update(cx, |root, cx| root.watch_seats(cx))
-                .unwrap_or_default();
         });
+    }
+
+    fn framed(&mut self, frame: Frame, cx: &mut Context<Self>) {
+        self.keep_capsules_clear();
+        let now = motion::now(cx);
+        if self.moving.is_some_and(|moving| moving.tween.done(now)) {
+            self.moving = None;
+        }
+        let paging_settled = matches!(
+            self.paging,
+            Some(Paging::Settling { tween, .. }) if tween.done(now)
+        );
+        if paging_settled {
+            self.paging = None;
+        }
+        self.networks_settled(cx);
+        let on_home = frame.page == Some(Page::Root(Tab::Home));
+        if !on_home {
+            self.drawer = None;
+        }
+        self.width = frame.width;
+        self.place(frame.handle, frame.active, frame.body, cx);
+        let on_open = frame.page == Some(Page::Root(Tab::Open));
+        let debug = self.shared.prefs.read(cx).get().debug;
+        self.readout.refresh(on_open && debug && frame.active, cx);
+    }
+
+    fn screen_moved(&mut self, cx: &mut Context<Self>) {
+        let joining = join::step(*self.shared.screen.read(cx).get()).is_some();
+        if joining {
+            self.drawn_sheet = None;
+            self.set_sheet(None, cx);
+            self.drawer = None;
+        }
+    }
+
+    fn swipe_shut() -> impl IntoElement {
+        canvas(
+            |_, _, _| swipe::publish(swipe::Shown::default()),
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_0()
     }
 
     fn keep_capsules_clear(&mut self) {
@@ -2094,9 +2141,9 @@ impl Root {
         palette: look::Palette,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let row = home::row_of(&self.shared, program, cx)?;
-        let session = self.shared.session.read(cx).get();
-        let (chain, network) = (session.chain.clone(), session.network.clone());
+        let row = home::row_of(self.drawn.rows(cx), program)?;
+        let heading = self.drawn.heading(cx);
+        let (chain, network) = (heading.chain.clone(), heading.network.clone());
         let head = sheet::head(palette).child(
             div()
                 .flex()
@@ -2174,7 +2221,7 @@ impl Root {
         palette: look::Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let name = home::row_of(&self.shared, program, cx)
+        let name = home::row_of(self.drawn.rows(cx), program)
             .map_or_else(|| program.to_owned(), |row| home::name_of(&row));
         let notify = &self.shared.prefs.read(cx).get().notify;
         let now = notify.views.get(program).copied().or(notify.unasked);
@@ -2265,7 +2312,7 @@ impl Root {
         };
         match page {
             Page::About(program) => {
-                let page = home::row_of(&self.shared, program, cx).map(|row| {
+                let page = home::row_of(self.drawn.rows(cx), program).map(|row| {
                     let listing =
                         ducktape_host::runtime::listing(&self.shared.net.network, row.program);
                     about::page(&row, listing, palette, cx)
@@ -2274,18 +2321,18 @@ impl Root {
                 (layer.child(body), edges.bottom + px(look::gap::LG))
             }
             Page::Group(group) => {
-                let members: Vec<_> = home::listed(&self.shared, cx)
+                let members: Vec<_> = home::listed(self.drawn.rows(cx))
                     .into_iter()
                     .filter(|row| row.group.as_deref() == Some(group))
                     .collect();
-                let badges = self.shared.rail.read(cx).badges().clone();
+                let badges = self.drawn.badges(cx).clone();
                 let page = group::page(group, &members, &badges, palette, window, cx);
                 let body = safe().flex().flex_col().pb(edges.bottom).child(page);
                 (layer.child(body), edges.bottom + px(look::gap::LG))
             }
             Page::Program(program, instance) => {
                 let seat = self.shared.seats.read(cx).seat(instance);
-                let row = home::row_of(&self.shared, program, cx);
+                let row = home::row_of(self.drawn.rows(cx), program);
                 let body = running::body(seat.as_ref(), row.as_ref(), palette, cx);
                 let capsule = running::capsule(
                     program,
@@ -2330,7 +2377,7 @@ impl Root {
                         .child(slot(screen, at))
                         .children(beside);
                 }
-                let unread = self.shared.notifications.read(cx).unread();
+                let unread = self.drawn.unread(cx);
                 let bar = home::tab_bar(tab, unread, edges.bottom, palette, cx);
                 let body = safe().flex().flex_col().child(screen).child(bar);
                 let bottom = edges.bottom + px(look::TAB_BAR + look::gap::LG);
@@ -2347,9 +2394,14 @@ impl Root {
         palette: look::Palette,
         cx: &mut Context<Self>,
     ) -> gpui_kit::Div {
+        let shown = home::Shown {
+            heading: self.drawn.heading(cx).clone(),
+            rows: self.drawn.rows(cx).to_vec(),
+            badges: self.drawn.badges(cx).clone(),
+        };
         match tab {
             Tab::Home => home::home(
-                &self.shared,
+                shown,
                 &self.run,
                 &self.search,
                 self.filtering,
@@ -2362,13 +2414,16 @@ impl Root {
             }),
             Tab::Open => {
                 let opened = self.stack.read(cx).open().to_vec();
-                let debug = self.shared.prefs.read(cx).get().debug;
-                let readout = debug.then_some(&self.readout);
-                home::open(&self.shared, &opened, &self.titles, readout, palette, cx)
+                let readout = self.drawn.debug(cx).then_some(&self.readout);
+                let seats = &self.shared.seats;
+                home::open(shown, seats, &opened, &self.titles, readout, palette, cx)
             }
-            Tab::Notifications => home::notifications(&self.shared, &mut self.notices, palette, cx),
+            Tab::Notifications => {
+                let unread = self.drawn.unread(cx);
+                let listed = self.notices.read(cx).listed();
+                home::notifications(&shown.heading, unread, listed, palette, cx)
+            }
             Tab::Account => {
-                self.read_storage(cx);
                 let storage = self.storage.as_ref().map(|(_, kept)| kept);
                 let memory = account::ViewMemory {
                     input: &self.view_memory,
@@ -2379,7 +2434,12 @@ impl Root {
                         .is_focused(window),
                     refused: self.view_memory_refused,
                 };
-                account::tab(&self.shared, storage, memory, palette, cx)
+                let shown = account::Shown {
+                    heading: shown.heading,
+                    rows: shown.rows,
+                    drawn: self.drawn.account(cx).clone(),
+                };
+                account::tab(&self.shared, shown, storage, memory, palette, cx)
                     .child(TextInput::element(&self.view_memory_keys))
             }
         }
@@ -2402,30 +2462,21 @@ impl Render for Root {
             f32::from(viewport.width - edges.left - edges.right).max(0.),
             f32::from(viewport.height - edges.top - edges.bottom).max(0.),
         );
-        // a move at its end is over before anything reads it: `place` puts
-        // the page it left out of front this draw
         let now = motion::now(cx);
-        if self.moving.is_some_and(|moving| moving.tween.done(now)) {
-            self.moving = None;
-        }
-        if let Some(Paging::Settling { tween, .. }) = self.paging
-            && tween.done(now)
-        {
-            self.paging = None;
-        }
-        self.networks_settled(cx);
-        self.place(window, body, cx);
-        self.capsules_painted.borrow_mut().clear();
+        let joining = self.drawn.joining(cx);
+        let page = self.page(cx);
+        let frame = Frame {
+            handle: window.window_handle(),
+            active: window.is_window_active(),
+            body,
+            width: f32::from(viewport.width),
+            page: (!joining).then_some(page),
+        };
         let this = cx.weak_entity();
         window.defer(cx, move |_, cx| {
-            this.update(cx, |root, _| root.keep_capsules_clear())
+            this.update(cx, |root, cx| root.framed(frame, cx))
                 .unwrap_or_default();
         });
-        // debug mode's numbers: read while the Open tab is on screen
-        let open = join::step(*self.shared.screen.read(cx).get()).is_none()
-            && self.page(cx) == Page::Root(Tab::Open);
-        let shown = open && self.shared.prefs.read(cx).get().debug && window.is_window_active();
-        self.readout.refresh(shown, cx);
         let mut root = self.held.on(div()
             .size_full()
             .relative()
@@ -2433,14 +2484,8 @@ impl Render for Root {
             .flex_col()
             .bg(palette.background())
             .text_color(palette.foreground()));
-        if join::step(*self.shared.screen.read(cx).get()).is_some() {
-            swipe::publish(swipe::Shown::default());
-            // nothing of the network left stays over the join, nor comes
-            // back sliding off the next one
-            self.drawn_sheet = None;
-            self.set_sheet(None, cx);
-            self.drawer = None;
-            return root.child(
+        if joining {
+            return root.child(Self::swipe_shut()).child(
                 div()
                     .flex_1()
                     .min_h_0()
@@ -2453,18 +2498,17 @@ impl Render for Root {
                     .child(self.join.clone()),
             );
         }
-        self.width = f32::from(viewport.width);
-        let page = self.page(cx);
         let (layer, toast_bottom) = self.layer(page, edges, window, palette, cx);
-        let networks_open = self.networks_drawn(page, window, cx);
-        let layer = self.networks_shifted(layer, networks_open);
+        let networks_open = self.networks_drawn(page, frame.width, window, cx);
+        let layer = self.networks_shifted(layer, networks_open, frame.width);
         // the stack moving: the page it left drawn too, and taking no press;
         // `left_over` when that page is the one on top (a pop sliding it
         // off), not under a push or under the finger
         let under_finger = self.dragged.zip(self.under(cx));
-        let moving = match (under_finger, self.moving) {
+        let moving_now = self.moving.filter(|moving| !moving.tween.done(now));
+        let moving = match (under_finger, moving_now) {
             (Some((x, under)), _) => {
-                let progress = (x / self.width.max(1.)).clamp(0., 1.);
+                let progress = (x / frame.width.max(1.)).clamp(0., 1.);
                 let (_, slide) = motion::stack(true, cx);
                 Some((under, false, slide.at(progress, progress, true)))
             }
@@ -2486,7 +2530,7 @@ impl Render for Root {
                     true => (other, layer),
                     false => (layer, other),
                 };
-                let width = self.width;
+                let width = frame.width;
                 let shift = |layer: gpui_kit::Stateful<gpui_kit::Div>, by: f32| {
                     layer.left(px(by * width)).right(px(-by * width))
                 };
@@ -2500,7 +2544,7 @@ impl Render for Root {
             }
         };
         if let Some(open) = networks_open {
-            root = root.child(self.networks(open, edges, palette, cx));
+            root = root.child(self.networks(open, frame.width, edges, palette, cx));
         }
         let said = self.shared.toast.read(cx).get().clone();
         let said = (!said.is_empty()).then_some(said);
@@ -2534,15 +2578,8 @@ impl Render for Root {
             if let Some(held) = self.sheet_held(cx).filter(|_| !shown.leaving) {
                 at.progress = held;
             }
-            match self.sheet(shown.what, at, window, palette, cx) {
-                Some(sheet) => root = root.child(sheet),
-                // what a sheet was over is gone (a program no longer
-                // listed): `place` withheld the keys for it this draw, so
-                // the window draws again
-                None => {
-                    self.drawn_sheet = None;
-                    self.set_sheet(None, cx);
-                }
+            if let Some(sheet) = self.sheet(shown.what, at, window, palette, cx) {
+                root = root.child(sheet);
             }
         }
         let alerts = (motion::ALERT_IN, motion::ALERT_OUT);
@@ -2551,16 +2588,7 @@ impl Render for Root {
             let faded = (shown.progress, shown.leaving);
             root = root.child(self.alert_card(shown.what, faded, palette, cx));
         }
-        // an ask answered elsewhere is no longer the queue's front: its
-        // sheet goes
-        let asked = self.consent.and_then(|ask| {
-            let (_, words) = consent::front().filter(|(front, _)| *front == ask)?;
-            Some((ask, words))
-        });
-        if self.consent.is_some() && asked.is_none() {
-            self.consent = None;
-            cx.notify();
-        }
+        let asked = self.consent.clone();
         if self.drawn_consent.is_none() {
             self.consent_height.set(None);
         }
@@ -3586,7 +3614,7 @@ mod tests {
         );
 
         root.update(cx, |root, cx| {
-            root.notices.state.scroll_to(gpui_kit::ListOffset {
+            root.notices.read(cx).state.scroll_to(gpui_kit::ListOffset {
                 item_ix: 150,
                 offset_in_item: gpui_kit::px(0.),
             });
@@ -4001,6 +4029,35 @@ mod tests {
         assert_eq!(frames(cx), 0, "a frame asked for with nothing preparing");
         let redrawn = root.read_with(cx, |root, _| root.renders) - renders;
         assert_eq!(redrawn, 0, "Home redrew with nothing preparing");
+    }
+
+    /// A block moves the chain's height, which no screen draws: the window draws nothing for it,
+    /// on Home as on the Account tab (which draws the chain's founding time and roles).
+    #[gpui_kit::test]
+    fn a_block_that_moves_nothing_drawn_draws_nothing(cx: &mut TestAppContext) {
+        let (root, _, cx) = phone(cx);
+        let chain = root.read_with(cx, |root, _| root.shared.chain.clone());
+        let mut height = 0;
+        for tab in ["tab/home", "tab/account"] {
+            click(tab, cx);
+            run_out(cx);
+            let renders = root.read_with(cx, |root, _| root.renders);
+            for _ in 0..3 {
+                height += 1;
+                let moved = chain.update(cx, |chain, cx| {
+                    let next = ducktape_host::session::Chain {
+                        height,
+                        block_seen: height,
+                        ..chain.clone()
+                    };
+                    chain.set(next, cx)
+                });
+                assert!(moved, "the chain did not move");
+                run_out(cx);
+            }
+            let redrawn = root.read_with(cx, |root, _| root.renders) - renders;
+            assert_eq!(redrawn, 0, "{tab} redrew for a block");
+        }
     }
 
     /// The Account tab's System / Light / Dark sets the appearance at a
@@ -5400,7 +5457,7 @@ mod tests {
                 "no swipe begins as the tab settles"
             );
             root.update(cx, |root, cx| root.drag(0., 0., cx));
-            let caught = root.read_with(cx, |root, _| root.along());
+            let caught = root.read_with(cx, |root, _| root.along(root.width));
             assert_eq!(caught, Some(at), "not caught where the tab was");
             flick(cx);
             assert_eq!(tab(cx), next, "the flick did not land");
@@ -5415,7 +5472,10 @@ mod tests {
         frames(cx);
         let at = settled_at(cx);
         root.update(cx, |root, cx| root.drag(0., 0., cx));
-        let held = root.read_with(cx, |root, cx| root.held_at(root.along().unwrap(), cx).0);
+        let held = root.read_with(cx, |root, cx| {
+            let along = root.along(root.width).unwrap();
+            root.held_at(along, root.width, cx).0
+        });
         assert!((held - at).abs() < 1e-4, "caught at {held}, drawn at {at}");
         run_out(cx);
     }

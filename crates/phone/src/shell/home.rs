@@ -8,19 +8,20 @@
 
 use super::Root;
 use super::debug::Readout;
+use super::drawn::Heading;
 use super::look::{self, Palette};
 use super::stack::{Opened, Tab};
 use ducktape_host::a11y::Control as _;
 use ducktape_host::runtime::notify::{Entry, wall};
 use ducktape_host::runtime::{Prep, RailRow, Ships};
-use ducktape_host::session::{Link, Notifications, Shared};
+use ducktape_host::session::{Link, Notifications, Seats};
 use gpui_kit::component::RoleOverride;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::{
     AnyElement, App, Context, Div, Entity, FontWeight, InteractiveElement as _, IntoElement,
     ListAlignment, ListOffset, ListSizingBehavior, ListState, ParentElement as _, Pixels, Role,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, div, list, px, relative,
-    svg,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Subscription, div, list,
+    px, relative, svg,
 };
 use rt::time::Instant;
 use std::collections::{BTreeMap, HashMap};
@@ -30,6 +31,14 @@ use std::time::Duration;
 /// The label over Home's grid of every program: the store's shape, never
 /// the store's word (SPEC §7.2, App Store 4.7), on screen whenever Home is.
 pub const ON_THIS_NETWORK: &str = "Programs on this network";
+
+/// What a tab root draws from its slices: its heading, the rail's rows and their unread counts.
+#[derive(Clone)]
+pub(super) struct Shown {
+    pub(super) heading: Heading,
+    pub(super) rows: Vec<RailRow>,
+    pub(super) badges: BTreeMap<&'static str, i64>,
+}
 
 #[derive(Default)]
 pub(super) enum Drawn {
@@ -70,31 +79,18 @@ pub fn name_of(row: &RailRow) -> String {
 /// Every program the network lists with a view, or still on its way, in
 /// the roster's order (the desktop rail's), none privileged: what opens
 /// (Home's grid leaves out the ones still on their way).
-pub fn listed(shared: &Shared, cx: &App) -> Vec<RailRow> {
-    shared
-        .rail
-        .read(cx)
-        .rows()
-        .iter()
+pub fn listed(rows: &[RailRow]) -> Vec<RailRow> {
+    rows.iter()
         .filter(|row| row.ships == Ships::View && !row.in_settings())
         .cloned()
         .collect()
 }
 
 /// `program`'s row, while the network lists it.
-pub fn row_of(shared: &Shared, program: &str, cx: &App) -> Option<RailRow> {
-    shared
-        .rail
-        .read(cx)
-        .rows()
-        .iter()
+pub fn row_of(rows: &[RailRow], program: &str) -> Option<RailRow> {
+    rows.iter()
         .find(|row| row.ships == Ships::View && row.program == program)
         .cloned()
-}
-
-/// The person's name and account number, once the account is found.
-pub fn me(shared: &Shared, cx: &App) -> Option<(u64, String)> {
-    shared.account.read(cx).get().account.clone().flatten()
 }
 
 /// A name's initial, as the Expo `Avatar` draws it.
@@ -156,8 +152,7 @@ fn root_header(title: String, caption: String, palette: Palette) -> Div {
         .child(words)
 }
 
-pub(super) fn caption(shared: &Shared, on: String, cx: &App) -> String {
-    let session = shared.session.read(cx).get();
+pub(super) fn caption(session: &Heading, on: String) -> String {
     if session.connected {
         match &session.link {
             Link::Connected => on,
@@ -476,7 +471,7 @@ pub(super) fn tile(
 /// while none is there and programs are still on their way, a `Loading` line
 /// stands where the tiles go. While a `run` is on, the caption counts it.
 pub fn home(
-    shared: &Shared,
+    shown: Shown,
     run: &Run,
     field: &Entity<InputState>,
     filtering: bool,
@@ -486,17 +481,12 @@ pub fn home(
 ) -> Div {
     let searching = gpui_kit::Focusable::focus_handle(field.read(cx), cx).is_focused(window);
     let query = field.read(cx).value().trim().to_lowercase();
-    let counting = run.caption(shared.rail.read(cx).rows());
-    let all = listed(shared, cx);
-    let rail = shared.rail.read(cx).rows();
-    let loading = waits(rail);
-    let shown: Vec<RailRow> = all;
-    let count = shown.len();
-    let rows: Vec<RailRow> = shown
-        .into_iter()
-        .filter(|row| answers(row, &query))
-        .collect();
-    let badges: BTreeMap<&'static str, i64> = shared.rail.read(cx).badges().clone();
+    let counting = run.caption(&shown.rows);
+    let all = listed(&shown.rows);
+    let (loading, connected) = (waits(&shown.rows), shown.heading.connected);
+    let count = all.len();
+    let rows: Vec<RailRow> = all.into_iter().filter(|row| answers(row, &query)).collect();
+    let badges: BTreeMap<&'static str, i64> = shown.badges.clone();
     let grid =
         |rows: &[&RailRow], section: &'static str, grouping: bool, cx: &mut Context<Root>| {
             let mut tiles: Vec<Stateful<Div>> = Vec::new();
@@ -549,12 +539,12 @@ pub fn home(
         )
     };
     let (title, on) = {
-        let network = shared.session.read(cx).get().network.clone();
+        let network = shown.heading.network.clone();
         let programs = match count {
             1 => "1 program".to_owned(),
             count => format!("{count} programs"),
         };
-        let on = match me(shared, cx) {
+        let on = match shown.heading.me.clone() {
             Some((_, name)) if !name.is_empty() => format!("{name} · {programs}"),
             _ => programs,
         };
@@ -585,7 +575,7 @@ pub fn home(
         .min_h_0()
         .flex()
         .flex_col()
-        .child(root_header(title, caption(shared, on, cx), palette).child(filter))
+        .child(root_header(title, caption(&shown.heading, on), palette).child(filter))
         .child(body)
         .child({
             let root = cx.weak_entity();
@@ -597,7 +587,7 @@ pub fn home(
                         if root.page(cx) != super::Page::Root(Tab::Home) {
                             return;
                         }
-                        if !root.shared.session.read(cx).get().connected {
+                        if !connected {
                             return;
                         }
                         if let (Some(first), Some(elapsed)) = (
@@ -656,7 +646,8 @@ fn open_caption(title: Option<&str>, opened: &Opened, now: Instant) -> Option<St
 /// (`readout`) each says what it costs under its name, and the app's own
 /// memory heads the list.
 pub fn open(
-    shared: &Shared,
+    shown: Shown,
+    seats: &Entity<Seats>,
     opened: &[Opened],
     titles: &BTreeMap<u64, String>,
     readout: Option<&Readout>,
@@ -669,13 +660,13 @@ pub fn open(
             .child(text)
     };
     let on = {
-        let network = shared.session.read(cx).get().network.clone();
-        match me(shared, cx) {
+        let network = shown.heading.network.clone();
+        match shown.heading.me.clone() {
             Some((_, name)) if !name.is_empty() => format!("{network} · {name}"),
             _ => network,
         }
     };
-    let header = root_header("Open".into(), caption(shared, on, cx), palette);
+    let header = root_header("Open".into(), caption(&shown.heading, on), palette);
     let app = readout.map(|readout| {
         let mut reading = ducktape_host::memory::read(false);
         ducktape_host::memory::drawn(&mut reading, &[], cx);
@@ -713,12 +704,12 @@ pub fn open(
                 palette,
             ));
     }
-    let badges = shared.rail.read(cx).badges().clone();
+    let badges = shown.badges.clone();
     let now = cx.background_executor().now();
     let rows = opened.iter().map(|opened| {
         let program = opened.program;
         let at = ducktape_host::runtime::slug(program);
-        let row = row_of(shared, program, cx);
+        let row = row_of(&shown.rows, program);
         let name = row.as_ref().map_or_else(|| program.to_owned(), name_of);
         let title = titles.get(&opened.instance).map(String::as_str);
         let caption = open_caption(title, opened, now);
@@ -727,7 +718,7 @@ pub fn open(
             .map(|row| row.icon.clone())
             .filter(|icon| !icon.is_empty());
         let cost = readout.map(|readout| {
-            let seat = shared.seats.read(cx).seat(opened.instance);
+            let seat = seats.read(cx).seat(opened.instance);
             let memory = seat.and_then(|seat| seat.read(cx).memory_bytes());
             let id = format!("open/{at}/cost");
             div()
@@ -845,24 +836,21 @@ pub fn open(
 /// links are each program's own; this list carries them and decides none
 /// of it.
 pub fn notifications(
-    shared: &Shared,
-    notices: &mut Notices,
+    heading: &Heading,
+    unread: usize,
+    listed: (bool, ListState),
     palette: Palette,
     cx: &mut Context<Root>,
 ) -> Div {
-    let unread = {
-        let notifications = shared.notifications.read(cx);
-        notices.follow(notifications);
-        notifications.unread()
-    };
+    let (caught_up, state) = listed;
     let on = {
-        let network = shared.session.read(cx).get().network.clone();
+        let network = heading.network.clone();
         match unread {
             0 => network,
             unread => format!("{network} · {unread} unread"),
         }
     };
-    let mut header = root_header("Notifications".into(), caption(shared, on, cx), palette);
+    let mut header = root_header("Notifications".into(), caption(heading, on), palette);
     if unread > 0 {
         header = header.child(
             div()
@@ -883,7 +871,7 @@ pub fn notifications(
         );
     }
     let screen = div().flex_1().min_h_0().flex().flex_col().child(header);
-    if notices.entries.is_empty() {
+    if caught_up {
         return screen.child(empty(
             "icons/bell.svg",
             "You\u{2019}re all caught up",
@@ -893,10 +881,14 @@ pub fn notifications(
     }
     let now = wall();
     let root = cx.entity().downgrade();
-    let rows = list(notices.state.clone(), move |index, _, cx| {
+    let rows = list(state, move |index, _, cx| {
         root.update(cx, |root, cx| {
-            match root.notices.entries.get(index).cloned() {
-                Some(entry) => notice(&root.shared, entry, now, palette, cx).into_any_element(),
+            let entry = root.notices.read(cx).entries.get(index).cloned();
+            match entry {
+                Some(entry) => {
+                    let row = row_of(root.drawn.rows(cx), &entry.program);
+                    notice(row, entry, now, palette, cx).into_any_element()
+                }
                 None => clear_read(palette, cx).into_any_element(),
             }
         })
@@ -934,6 +926,7 @@ pub(super) struct Notices {
     read_at: Option<u64>,
     entries: Vec<Entry>,
     listed: Vec<Listed>,
+    _following: Option<Subscription>,
 }
 
 impl Default for Notices {
@@ -943,15 +936,31 @@ impl Default for Notices {
             read_at: None,
             entries: Vec::new(),
             listed: Vec::new(),
+            _following: None,
         }
     }
 }
 
 impl Notices {
-    fn follow(&mut self, notifications: &Notifications) {
+    pub(super) fn following(notifications: &Entity<Notifications>, cx: &mut Context<Self>) -> Self {
+        let mut notices = Self::default();
+        notices.follow(notifications.read(cx));
+        notices._following = Some(cx.observe(notifications, |notices, notifications, cx| {
+            if notices.follow(notifications.read(cx)) {
+                cx.notify();
+            }
+        }));
+        notices
+    }
+
+    pub(super) fn listed(&self) -> (bool, ListState) {
+        (self.entries.is_empty(), self.state.clone())
+    }
+
+    fn follow(&mut self, notifications: &Notifications) -> bool {
         let rev = notifications.entries_rev();
         if self.read_at == Some(rev) {
-            return;
+            return false;
         }
         self.read_at = Some(rev);
         let entries = notifications.rows_where(|_| true);
@@ -983,6 +992,7 @@ impl Notices {
             }
         }
         (self.entries, self.listed) = (entries, listed);
+        true
     }
 }
 
@@ -1029,13 +1039,12 @@ fn unkept_runs(kept: &[bool]) -> Vec<Range<usize>> {
 }
 
 fn notice(
-    shared: &Shared,
+    row: Option<RailRow>,
     entry: Entry,
     now: i64,
     palette: Palette,
     cx: &mut Context<Root>,
 ) -> Stateful<Div> {
-    let row = row_of(shared, &entry.program, cx);
     let name = row.as_ref().map_or_else(|| entry.program.clone(), name_of);
     let lead = match &row {
         Some(row) => glyph(row, 32., look::ICON_ROW, palette),
