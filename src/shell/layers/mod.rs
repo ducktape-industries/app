@@ -28,7 +28,9 @@ pub(super) use chrome::{
     BAR, Chrome, Inset, NETWORK_RAIL, chrome_inset, sidebar_width, sidebar_width_of, tab_label,
 };
 pub(super) use dot::StatusDot;
-pub(super) use empty_pane::{CHAT_READY, CONTEXT, EmptyPane};
+#[cfg(test)]
+pub(super) use empty_pane::CONTEXT;
+pub(super) use empty_pane::EmptyPane;
 pub(super) use help_pane::HelpPane;
 pub(super) use launcher::{LAUNCHER_SIZE, LauncherLayer};
 pub(super) use memory_pane::MemoryPane;

@@ -4,10 +4,14 @@ use super::super::super::ink::*;
 use super::super::fields;
 use super::{OverlayLayer, card_edge, dialog_fit, scrim};
 use crate::a11y::Control as _;
-use crate::shell::entities::{Overlay, Picked, Spot, actions};
+use crate::shell::entities::{Overlay, Picked, Spot, SpotlightMode, actions};
 use gpui_kit::assets::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+
+mod ask;
+
+use ask::AskKeys;
 
 #[cfg(target_os = "macos")]
 const SECONDARY: &str = "⌘";
@@ -25,6 +29,8 @@ impl OverlayLayer {
             false,
             cx,
         );
+        let state = self.spotlight.read(cx).get().clone();
+        let asks = state.mode == SpotlightMode::Ask;
         let rows = self.rows(cx);
         let count = rows.len();
         let pick = self
@@ -227,9 +233,34 @@ impl OverlayLayer {
                 false => ink.line,
             })
             .gap(px(12.))
+            .when(asks, |header| {
+                header.child(
+                    sans(400, design::type_scale::BODY as f32)
+                        .text_color(ink.muted)
+                        .child("\u{2726}"),
+                )
+            })
             .child(div().flex_1().child(field))
+            .child(ask::mode_switch(&ink, state.mode, &self.spotlight, &input))
             .child(keycap(&ink, "esc"));
         let header = crate::a11y::around_field(header, focused && !popped, ink.ring(false));
+        let ask = (self.drawn.read(cx).get().ask.clone()).filter(|_| asks);
+        let ask_keys = AskKeys {
+            asks,
+            menu: state.menu,
+            rows: ask.as_ref().map_or(0, |ask| ask.menu().len()),
+            start: ask.as_ref().map_or(0, |ask| ask.menu_start()),
+        };
+        let (body, foot) = match &ask {
+            Some(ask) => {
+                let (body, foot) = self.ask_parts(ask, &state, &ink);
+                (body, Some(foot))
+            }
+            None => (
+                list.into_any_element(),
+                (count > 0).then(|| footer(&ink, network, verbs)),
+            ),
+        };
         let spotlight = self.spotlight.clone();
         let scroll = self.spotlight_rows.clone();
         let (top, tall) = dialog_fit(
@@ -267,6 +298,9 @@ impl OverlayLayer {
                         .self_start(),
                 };
                 card.capture_key_down(move |event: &KeyDownEvent, _, cx| {
+                    if ask_keys.took(event, &spotlight, cx) {
+                        return;
+                    }
                     let secondary = event.keystroke.modifiers.secondary(cx);
                     let down = match (event.keystroke.key.as_str(), secondary) {
                         ("enter", true) => match another.clone() {
@@ -290,8 +324,8 @@ impl OverlayLayer {
                     cx.stop_propagation();
                     spotlight.update(cx, |spotlight, cx| spotlight.move_pick(down, count, cx));
                 })
-                .child(combo.child(header).child(list))
-                .when(count > 0, |card| card.child(footer(&ink, network, verbs)))
+                .child(combo.child(header).child(body))
+                .children(foot)
                 .into_any_element()
             },
         )

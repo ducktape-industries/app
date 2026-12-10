@@ -1,9 +1,12 @@
 //! ⌘K, one for the whole app: the typed text and the picked row, the rows of every network the app
 //! keeps connected, and the ones the text finds, best fit first. The field owns what is typed and
 //! writes it here; only the overlay layer reads it, so a keystroke draws Spotlight and nothing else.
+//! In Ask the same text goes to an agent as a new quickchat; here is where that ask stands.
 use super::{Picked, RowNetwork, Slice, Spot, SpotRow};
 use crate::backend::SpotlightRecent;
 use crate::runtime::{RailRow, Ships};
+use ducktape_host::backend::AnsweringAgent;
+use ducktape_host::backend::quickchat::Asked;
 use ducktape_host::session::NetworkAction;
 use gpui_kit::Context;
 
@@ -11,6 +14,34 @@ use gpui_kit::Context;
 pub(crate) struct SpotlightState {
     pub(crate) query: String,
     pub(crate) pick: usize,
+    pub(crate) mode: Mode,
+    pub(crate) menu: Option<usize>,
+    pub(crate) asking: Asking,
+    pub(crate) ask_chain: Option<String>,
+}
+
+/// What Spotlight's one field does: find a row to run, or ask an agent.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Mode {
+    /// Find a row to run.
+    #[default]
+    Search,
+    /// Send the text to an agent as a new quickchat.
+    Ask,
+}
+
+/// Where an ask of the text in the field stands.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Asking {
+    /// Nothing sent for this text.
+    #[default]
+    Typing,
+    /// Sent under `message_id`, its answer not back yet.
+    Sending { message_id: String },
+    /// Refused or never sent: nothing opened, the text stays.
+    Refused(String),
+    /// Sent and its answer went missing: sending again reuses its message id.
+    Unknown { message_id: String, said: String },
 }
 
 pub(crate) struct Spotlight(Slice<SpotlightState>);
@@ -38,7 +69,58 @@ impl std::ops::DerefMut for Spotlight {
 impl Spotlight {
     pub(crate) fn set_query(&mut self, query: String, cx: &mut Context<Self>) {
         let _timed = crate::perf::time(crate::perf::Key::Shell, "reducer.overlay");
-        self.set(SpotlightState { query, pick: 0 }, cx);
+        self.edit(|spotlight| spotlight.typed(query), cx);
+    }
+
+    pub(crate) fn opened(&mut self, mode: Mode, cx: &mut Context<Self>) {
+        self.edit(|spotlight| spotlight.open_in(mode), cx);
+    }
+
+    pub(crate) fn switch_mode(&mut self, cx: &mut Context<Self>) {
+        self.edit(SpotlightState::switched, cx);
+    }
+
+    pub(crate) fn set_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
+        self.edit(
+            |spotlight| {
+                spotlight.mode = mode;
+                spotlight.menu = None;
+            },
+            cx,
+        );
+    }
+
+    pub(crate) fn show_menu(&mut self, at: usize, cx: &mut Context<Self>) {
+        self.edit(|spotlight| spotlight.menu = Some(at), cx);
+    }
+
+    pub(crate) fn hide_menu(&mut self, cx: &mut Context<Self>) {
+        self.edit(|spotlight| spotlight.menu = None, cx);
+    }
+
+    pub(crate) fn move_menu(&mut self, down: bool, rows: usize, cx: &mut Context<Self>) {
+        self.edit(|spotlight| spotlight.menu_moved(down, rows), cx);
+    }
+
+    pub(crate) fn chose_network(&mut self, chain: String, cx: &mut Context<Self>) {
+        self.edit(
+            |spotlight| {
+                spotlight.ask_chain = Some(chain);
+                spotlight.menu = None;
+            },
+            cx,
+        );
+    }
+
+    pub(crate) fn sending(&mut self, message_id: String, cx: &mut Context<Self>) {
+        self.edit(
+            |spotlight| spotlight.asking = Asking::Sending { message_id },
+            cx,
+        );
+    }
+
+    pub(crate) fn landed(&mut self, message_id: &str, asked: &Asked, cx: &mut Context<Self>) {
+        self.edit(|spotlight| spotlight.land(message_id, asked), cx);
     }
 
     pub(crate) fn move_pick(&mut self, down: bool, rows: usize, cx: &mut Context<Self>) {
@@ -252,6 +334,165 @@ impl SpotlightState {
     pub(crate) fn picked(&self, rows: &[SpotRow]) -> Option<Picked> {
         rows.get(self.pick).map(SpotRow::picked)
     }
+
+    fn typed(&mut self, query: String) {
+        self.query = query;
+        self.pick = 0;
+        self.menu = None;
+        let sending = matches!(self.asking, Asking::Sending { .. });
+        if !sending {
+            self.asking = Asking::Typing;
+        }
+    }
+
+    fn open_in(&mut self, mode: Mode) {
+        self.typed(String::new());
+        self.mode = mode;
+    }
+
+    fn switched(&mut self) {
+        self.mode = match self.mode {
+            Mode::Search => Mode::Ask,
+            Mode::Ask => Mode::Search,
+        };
+        self.menu = None;
+    }
+
+    fn menu_moved(&mut self, down: bool, rows: usize) {
+        let at = self.menu.unwrap_or_default();
+        self.menu = Some(match (down, rows) {
+            (_, 0) => 0,
+            (true, rows) => (at + 1).min(rows - 1),
+            (false, _) => at.saturating_sub(1),
+        });
+    }
+
+    /// The message id the next send goes under: the one whose answer went missing, so a
+    /// second send of it is the same message.
+    pub(crate) fn message_id(&self) -> Option<String> {
+        match &self.asking {
+            Asking::Unknown { message_id, .. } => Some(message_id.clone()),
+            _ => None,
+        }
+    }
+
+    fn land(&mut self, message_id: &str, asked: &Asked) {
+        let ours =
+            matches!(&self.asking, Asking::Sending { message_id: sent } if sent == message_id);
+        if !ours {
+            return;
+        }
+        self.asking = match asked {
+            Asked::Opened(_) => Asking::Typing,
+            Asked::Refused(said) => Asking::Refused(said.clone()),
+            Asked::Unknown(said) => Asking::Unknown {
+                message_id: message_id.to_owned(),
+                said: said.clone(),
+            },
+        };
+    }
+}
+
+/// The key Spotlight's recent list keeps an ask under, with the chain asked on.
+pub(crate) const ASK: &str = "ask";
+
+/// A network Ask can send to: its chain and name, whether its node answers now, the agents
+/// that answer the account there (none while reading, or why they could not be read), and
+/// its quickchat agent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct AskNetwork {
+    pub(crate) chain: String,
+    pub(crate) label: String,
+    pub(crate) connected: bool,
+    pub(crate) agents: Option<Result<Vec<AnsweringAgent>, String>>,
+    pub(crate) chosen: Option<u64>,
+}
+
+/// What Ask draws: every network it can send to, and the one its chip names.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct AskDrawn {
+    pub(crate) networks: Vec<AskNetwork>,
+    pub(crate) at: Option<usize>,
+}
+
+/// One row of the chip's menu: an agent of a network.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct AgentRow {
+    pub(crate) chain: String,
+    pub(crate) network: String,
+    pub(crate) agent: AnsweringAgent,
+    pub(crate) chosen: bool,
+}
+
+impl AskDrawn {
+    /// The chip's network: the one picked in the menu, else the one asked on last, else the
+    /// first.
+    pub(crate) fn of(
+        networks: Vec<AskNetwork>,
+        picked: Option<&str>,
+        recent: &SpotlightRecent,
+    ) -> Self {
+        let held = |chain: &str| networks.iter().position(|network| network.chain == chain);
+        let asked_last = (recent.rows.iter())
+            .filter(|row| row.key == ASK)
+            .find_map(|row| held(row.chain.as_deref()?));
+        let at = picked
+            .and_then(held)
+            .or(asked_last)
+            .or((!networks.is_empty()).then_some(0));
+        Self { networks, at }
+    }
+
+    pub(crate) fn network(&self) -> Option<&AskNetwork> {
+        self.networks.get(self.at?)
+    }
+
+    /// The agent an ask goes to now: the chip network's quickchat agent.
+    pub(crate) fn agent(&self) -> Option<(String, u64)> {
+        let network = self.network()?;
+        Some((network.chain.clone(), network.chosen?))
+    }
+
+    /// The chip's words: the agent and its network, or what is missing.
+    pub(crate) fn chip(&self) -> String {
+        let Some(network) = self.network() else {
+            return "No network".into();
+        };
+        let Some(chosen) = network.chosen else {
+            return "Choose agent".into();
+        };
+        let named = (network.agents.as_ref())
+            .and_then(|read| read.as_ref().ok())
+            .and_then(|agents| agents.iter().find(|agent| agent.number == chosen))
+            .map(|agent| agent.name.clone())
+            .unwrap_or_else(|| format!("account {chosen}"));
+        format!("{named} \u{b7} {}", network.label)
+    }
+
+    /// The menu's rows, network by network in their order.
+    pub(crate) fn menu(&self) -> Vec<AgentRow> {
+        let mut rows = Vec::new();
+        for network in &self.networks {
+            let Some(Ok(agents)) = &network.agents else {
+                continue;
+            };
+            rows.extend(agents.iter().map(|agent| AgentRow {
+                chain: network.chain.clone(),
+                network: network.label.clone(),
+                agent: agent.clone(),
+                chosen: network.chosen == Some(agent.number),
+            }));
+        }
+        rows
+    }
+
+    /// Where the menu opens: on the chip's agent, else its first row.
+    pub(crate) fn menu_start(&self) -> usize {
+        let chosen = self.agent();
+        (self.menu().iter())
+            .position(|row| Some((row.chain.clone(), row.agent.number)) == chosen)
+            .unwrap_or_default()
+    }
 }
 
 pub(crate) fn found_for(
@@ -384,6 +625,7 @@ mod tests {
         SpotlightState {
             query: query.to_owned(),
             pick: 0,
+            ..SpotlightState::default()
         }
     }
 
@@ -550,6 +792,7 @@ mod tests {
         let help = SpotlightState {
             query: String::new(),
             pick: 1,
+            ..SpotlightState::default()
         };
         assert_eq!(
             help.picked(&rows),
@@ -690,5 +933,143 @@ mod tests {
             Spot::Network(NetworkAction::Manage).key(),
             "manage-networks"
         );
+    }
+}
+
+#[cfg(test)]
+mod ask_tests {
+    use super::*;
+    use ducktape_host::backend::RecentRow;
+
+    fn agent(number: u64, name: &str) -> AnsweringAgent {
+        AnsweringAgent {
+            number,
+            name: name.into(),
+        }
+    }
+
+    fn network(chain: &str, agents: &[(u64, &str)], chosen: Option<u64>) -> AskNetwork {
+        AskNetwork {
+            chain: chain.into(),
+            label: format!("{chain} net"),
+            connected: true,
+            agents: Some(Ok(agents.iter().map(|(n, name)| agent(*n, name)).collect())),
+            chosen,
+        }
+    }
+
+    fn asked_on(chains: &[&str]) -> SpotlightRecent {
+        SpotlightRecent {
+            rows: (chains.iter())
+                .map(|chain| RecentRow {
+                    chain: Some((*chain).into()),
+                    key: ASK.into(),
+                    count: 1,
+                })
+                .collect(),
+        }
+    }
+
+    fn two() -> Vec<AskNetwork> {
+        vec![
+            network("a", &[(21, "tech"), (17, "chief")], Some(21)),
+            network("b", &[(5, "ops")], None),
+        ]
+    }
+
+    #[test]
+    fn the_chip_names_the_network_asked_on_last_then_the_first() {
+        let drawn = AskDrawn::of(two(), None, &asked_on(&["b", "a"]));
+        assert_eq!(drawn.at, Some(1));
+        assert_eq!(drawn.chip(), "Choose agent");
+        assert_eq!(drawn.agent(), None);
+        let drawn = AskDrawn::of(two(), None, &SpotlightRecent::default());
+        assert_eq!(drawn.at, Some(0));
+        assert_eq!(drawn.chip(), "tech \u{b7} a net");
+        assert_eq!(drawn.agent(), Some(("a".into(), 21)));
+    }
+
+    #[test]
+    fn a_network_picked_in_the_menu_wins_and_a_gone_one_falls_back() {
+        let drawn = AskDrawn::of(two(), Some("a"), &asked_on(&["b"]));
+        assert_eq!(drawn.at, Some(0));
+        let drawn = AskDrawn::of(two(), Some("gone"), &asked_on(&["gone", "b"]));
+        assert_eq!(drawn.at, Some(1));
+        assert_eq!(AskDrawn::of(Vec::new(), None, &asked_on(&["a"])).at, None);
+    }
+
+    #[test]
+    fn the_menu_lists_every_read_networks_agents_and_opens_on_the_chips() {
+        let mut networks = two();
+        networks.push(AskNetwork {
+            agents: None,
+            ..network("c", &[], None)
+        });
+        let drawn = AskDrawn::of(networks, None, &SpotlightRecent::default());
+        let menu = drawn.menu();
+        let named: Vec<(&str, u64, bool)> = (menu.iter())
+            .map(|row| (row.chain.as_str(), row.agent.number, row.chosen))
+            .collect();
+        assert_eq!(named, [("a", 21, true), ("a", 17, false), ("b", 5, false)]);
+        assert_eq!(drawn.menu_start(), 0);
+    }
+
+    #[test]
+    fn only_the_send_in_flight_lands_and_a_lost_answer_keeps_its_id() {
+        let mut state = SpotlightState {
+            asking: Asking::Sending {
+                message_id: "m1".into(),
+            },
+            ..SpotlightState::default()
+        };
+        state.land("m0", &Asked::Opened(3));
+        assert!(matches!(state.asking, Asking::Sending { .. }));
+        state.land("m1", &Asked::Unknown("no answer".into()));
+        assert_eq!(state.message_id(), Some("m1".into()));
+        state.typed("edited".into());
+        assert_eq!(state.asking, Asking::Typing);
+        assert_eq!(state.message_id(), None);
+    }
+
+    #[test]
+    fn a_refusal_keeps_the_text_and_typing_clears_it() {
+        let mut state = SpotlightState {
+            query: "why".into(),
+            asking: Asking::Sending {
+                message_id: "m1".into(),
+            },
+            ..SpotlightState::default()
+        };
+        state.land("m1", &Asked::Refused("not an agent".into()));
+        assert_eq!(state.asking, Asking::Refused("not an agent".into()));
+        assert_eq!(state.query, "why");
+        state.typed("why?".into());
+        assert_eq!(state.asking, Asking::Typing);
+    }
+
+    #[test]
+    fn tab_flips_the_mode_and_closes_the_menu_and_opening_clears_the_text() {
+        let mut state = SpotlightState {
+            query: "old".into(),
+            menu: Some(2),
+            ..SpotlightState::default()
+        };
+        state.switched();
+        assert_eq!((state.mode, state.menu), (Mode::Ask, None));
+        state.switched();
+        assert_eq!(state.mode, Mode::Search);
+        state.open_in(Mode::Ask);
+        assert_eq!((state.mode, state.query.as_str()), (Mode::Ask, ""));
+    }
+
+    #[test]
+    fn the_menu_moves_within_its_rows() {
+        let mut state = SpotlightState::default();
+        state.menu_moved(true, 3);
+        state.menu_moved(true, 3);
+        state.menu_moved(true, 3);
+        assert_eq!(state.menu, Some(2));
+        state.menu_moved(false, 3);
+        assert_eq!(state.menu, Some(1));
     }
 }

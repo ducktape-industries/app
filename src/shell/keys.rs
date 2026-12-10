@@ -10,9 +10,7 @@
 //! (`desk`: the console on the desk, nothing open over it), and whether something is open over it
 //! (`overlay`). A view's text field takes its claimed keys, and a focused
 //! view node the keys it consumes, at the keystroke interceptor, before any binding. An empty window's ↑↓ and Enter are its field's
-//! (`layers::EmptyPane` takes them); Tab there is `SwitchMode` once agent chat is built
-//! (`layers::CHAT_READY`), under the empty window's own context
-//! (`layers::CONTEXT`), and until then moves focus. A desk window is a
+//! (`layers::EmptyPane` takes them), and Tab there moves focus. A desk window is a
 //! pane; an OS window's root is a `WindowRoot`.
 
 use super::entities::{Overlay, Popover};
@@ -98,9 +96,9 @@ gpui_kit::actions!(
         HoldPane,
         KeepOnTop,
         ToggleSpotlight,
+        AskSpotlight,
         OpenSettings,
         OpenHelp,
-        SwitchMode,
         CloseOverlay,
         MenuTab,
         MenuTabBack,
@@ -168,6 +166,7 @@ pub(crate) fn bind(cx: &mut gpui_kit::App) {
         KeyBinding::new("ctrl-tab", CycleForward, DESK),
         KeyBinding::new("ctrl-shift-tab", CycleBack, DESK),
         KeyBinding::new(secondary("k"), ToggleSpotlight, Some("Ducktape && on_desk")),
+        KeyBinding::new(secondary("e"), AskSpotlight, Some("Ducktape && on_desk")),
         KeyBinding::new(secondary(","), OpenSettings, Some(CONTEXT)),
         KeyBinding::new("escape", CloseOverlay, Some("Ducktape && overlay")),
         KeyBinding::new("tab", MenuTab, Some(MENU)),
@@ -191,13 +190,6 @@ pub(crate) fn bind(cx: &mut gpui_kit::App) {
             secondary("shift-t"),
             KeepOnTop,
             Some(CONTEXT),
-        ));
-    }
-    if super::layers::CHAT_READY {
-        bindings.push(KeyBinding::new(
-            "tab",
-            SwitchMode,
-            Some(super::layers::CONTEXT),
         ));
     }
     for nth in 0..9 {
@@ -226,6 +218,7 @@ fn menu_bar(on_top: bool) -> Vec<Menu> {
         ]),
         Menu::new("View").items([
             MenuItem::action("Search", ToggleSpotlight),
+            MenuItem::action("Ask an Agent", AskSpotlight),
             MenuItem::separator(),
             MenuItem::action("Larger Text", TextLarger),
             MenuItem::action("Smaller Text", TextSmaller),
@@ -362,6 +355,10 @@ impl WindowRoot {
             .on_action(cx.listener(|this, _: &ToggleSpotlight, _, cx| {
                 let windows = this.app.windows.clone();
                 cx.defer(move |cx| windows.update(cx, |windows, cx| windows.toggle_spotlight(cx)));
+            }))
+            .on_action(cx.listener(|this, _: &AskSpotlight, _, cx| {
+                let windows = this.app.windows.clone();
+                cx.defer(move |cx| windows.update(cx, |windows, cx| windows.ask_spotlight(cx)));
             }))
             .on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
                 let windows = this.app.windows.clone();
@@ -681,15 +678,12 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn tab_in_an_empty_window_moves_focus_until_chat_is_built(cx: &mut gpui_kit::TestAppContext) {
+    fn tab_in_an_empty_window_moves_focus(cx: &mut gpui_kit::TestAppContext) {
         cx.update(bind);
         let empty = [
             "Ducktape console on_desk desk",
             super::super::layers::CONTEXT,
         ];
-        assert_eq!(
-            resolve("tab", &empty, cx).is_some(),
-            super::super::layers::CHAT_READY
-        );
+        assert!(resolve("tab", &empty, cx).is_none());
     }
 }

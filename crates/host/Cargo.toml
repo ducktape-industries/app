@@ -116,6 +116,7 @@ borsh.workspace = true
 programs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b0fbbd203685dc49f66a226532899fdce16e7e78", package = "programs" }
 chat = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b0fbbd203685dc49f66a226532899fdce16e7e78", package = "chat" }
 conversations = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b0fbbd203685dc49f66a226532899fdce16e7e78", package = "conversations" }
+quickchat = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b0fbbd203685dc49f66a226532899fdce16e7e78", package = "quickchat" }
 attribution = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b0fbbd203685dc49f66a226532899fdce16e7e78", package = "attribution" }
 model = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b0fbbd203685dc49f66a226532899fdce16e7e78", package = "halo-extension-model-contract" }
 crosspond-contract = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b0fbbd203685dc49f66a226532899fdce16e7e78", package = "crosspond-contract" }

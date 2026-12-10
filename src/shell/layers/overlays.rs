@@ -17,7 +17,7 @@
 
 use super::super::entities::{
     Account, Derived, DialogStates, Entities, Net, Notifications, Observed, Overlay, OverlayDrawn,
-    Overlays, Prefs, Session, Slice, SpotRow, Spotlight, Teardown, WindowEntities,
+    Overlays, Prefs, Session, Slice, SpotRow, Spotlight, SpotlightMode, Teardown, WindowEntities,
 };
 use super::super::{WindowKey, theme};
 use super::fields::NativeInput;
@@ -71,8 +71,12 @@ pub(in crate::shell) struct OverlayLayer {
     menu: FocusHandle,
     card: FocusHandle,
     alone: bool,
-    _subscriptions: [Subscription; 3],
+    field_mode: SpotlightMode,
+    _subscriptions: [Subscription; 4],
 }
+
+const SEARCH_PLACEHOLDER: &str = "Search programs, networks, actions";
+const ASK_PLACEHOLDER: &str = "Ask an agent";
 
 impl EventEmitter<Shown> for OverlayLayer {}
 
@@ -92,9 +96,7 @@ impl OverlayLayer {
             app.account.clone(),
             app.prefs.clone(),
         );
-        let field = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Search programs, networks, actions")
-        });
+        let field = cx.new(|cx| InputState::new(window, cx).placeholder(SEARCH_PLACEHOLDER));
         let approve_code = NativeInput::new(
             "XXXX-XXXX",
             false,
@@ -153,6 +155,9 @@ impl OverlayLayer {
             cx.subscribe_in(&cx.entity(), window, |this, _, _: &Shown, window, cx| {
                 this.entered(window, cx)
             }),
+            cx.observe_in(&spotlight, window, |this, _, window, cx| {
+                this.mode_shown(window, cx)
+            }),
         ];
         cx.defer_in(window, |this, window, cx| this.moved(window, cx));
         Self {
@@ -187,6 +192,7 @@ impl OverlayLayer {
             menu,
             card: cx.focus_handle(),
             alone: false,
+            field_mode: SpotlightMode::Search,
             _subscriptions: subscriptions,
         }
     }
@@ -286,11 +292,29 @@ impl OverlayLayer {
     }
 
     fn submit(&mut self, cx: &mut Context<Self>) {
-        let picked = {
-            let spotlight = self.spotlight.read(cx).get();
-            spotlight.picked(&self.rows(cx))
+        let state = self.spotlight.read(cx).get().clone();
+        match state.mode {
+            SpotlightMode::Search => {
+                let picked = state.picked(&self.rows(cx));
+                super::super::entities::actions::picked(&self.overlays, &self.app, picked, cx);
+            }
+            SpotlightMode::Ask => self.submit_ask(&state, cx),
+        }
+    }
+
+    fn mode_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mode = self.spotlight.read(cx).get().mode;
+        if self.field_mode == mode {
+            return;
+        }
+        self.field_mode = mode;
+        let placeholder = match mode {
+            SpotlightMode::Search => SEARCH_PLACEHOLDER,
+            SpotlightMode::Ask => ASK_PLACEHOLDER,
         };
-        super::super::entities::actions::picked(&self.overlays, &self.app, picked, cx);
+        self.field.update(cx, |field, cx| {
+            field.set_placeholder(placeholder, window, cx)
+        });
     }
 
     fn dark(&self, cx: &gpui_kit::App) -> bool {

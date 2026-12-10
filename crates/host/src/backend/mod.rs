@@ -4,7 +4,8 @@
 //! frames it signs ([`session`]); the identity flows onto an account
 //! ([`identity`]), joining it from another device ([`join`]), with a passkey ([`passkey`]) or with a
 //! recovery key (`recovery`, feature `recovery`); the blobs read from the
-//! node, kept on disk by their ids ([`blobs`]); a view's
+//! node, kept on disk by their ids ([`blobs`]); asking an agent from
+//! Spotlight ([`quickchat`]); a view's
 //! wasm out of its program's blob ([`views`]); prefs.json ([`prefs`]) and
 //! the recent-nodes list ([`endpoints`]); where the host keeps its files
 //! ([`dirs`], the shell's word). What only the desktop runs (this device's
@@ -22,6 +23,7 @@ pub mod join;
 pub mod live;
 pub mod passkey;
 mod prefs;
+pub mod quickchat;
 mod quickchat_agent;
 #[cfg(feature = "recovery")]
 pub mod recovery;

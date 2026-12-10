@@ -394,7 +394,7 @@ continues to stream framed full blobs.
 
 ## Dependency line
 
-`duck://duckpond-725bcad1/forge/programs` (rev `3dee945412c645e771d3b1349fab524c5f8634da`): `view-wire`, `program`, `ducklink`, `design`, `describe`, `borsh-json`, `identity`, `valset`, `programs`, `chat`, `model-wire`, `blobs`, `files`, `harness` (the configuration Start writes each member's file in: `harness::config`).
+`duck://duckpond-725bcad1/forge/programs` (rev `b0fbbd203685dc49f66a226532899fdce16e7e78`): `view-wire`, `program`, `ducklink`, `design`, `describe`, `borsh-json`, `identity`, `valset`, `programs`, `chat`, `model-wire`, `blobs`, `files`, `quickchat`, `harness` (the configuration Start writes each member's file in: `harness::config`).
 `duck://duckpond-725bcad1/forge/core` (rev `a101daa499a81caff9441fe32f97e1bf937fb500`, the rev that programs rev pins): `abi`, `blob`, `keyscheme` (ducktape-host's `passkey` feature, which the desktop and the web shell turn on), `ducktape-home`, `keystore`, `live-wire`.
 crates.io: `gpui-pre` 0.3.10 as published. `[patch.crates-io]` puts the copies in `vendor/` (`gpui-kit`, `gpui-base`, `gpui-pre-web`, `gpui-pre-wgpu`, `gpui-pre-macos`, `gpui-pre-apple`) in place of the published crates; each says what it changes in its `README.ducktape.md`.
 

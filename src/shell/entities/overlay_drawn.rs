@@ -1,7 +1,8 @@
 //! What one window's overlay layer draws, derived at the top: the dialog open over its desk
 //! (Spotlight, Settings, Add a device, a consent card), and while one is open the states it reads,
-//! and Spotlight's rows, best fit first. With none open it holds nothing, so nothing moves it.
-use super::spotlight::SpotlightState;
+//! and Spotlight's rows, best fit first, or in Ask the networks its chip sends to. With none open
+//! it holds nothing, so nothing moves it.
+use super::spotlight::{AskDrawn, AskNetwork, Mode, SpotlightState};
 use super::{
     Account, Chain, Desk, Hosted, Known, Net, Notifications, Overlay, Overlays, Prefs, Rail,
     Reached, Screen, Seats, Session, Slice, SpotNetwork, SpotRow, Spotlight, Teardown, Windows,
@@ -48,6 +49,7 @@ pub(crate) struct OverlayDrawn {
     pub(crate) framing: Option<Framing>,
     pub(crate) states: Option<DialogStates>,
     pub(crate) spotlight: Option<Vec<SpotRow>>,
+    pub(crate) ask: Option<AskDrawn>,
     pub(crate) hosted: Option<(Hosted, Option<Entity<Seat>>)>,
 }
 
@@ -94,8 +96,12 @@ impl OverlaySources {
         }
         let (rail, notifications) = (reads.read(&self.rail), reads.read(&self.notifications));
         let spotlight = reads.read(&self.spotlight).get().clone();
-        let rows = match open {
-            Overlay::Spotlight => self.spotlight_rows(&spotlight, prefs, reads),
+        let rows = match (open, spotlight.mode) {
+            (Overlay::Spotlight, Mode::Search) => self.spotlight_rows(&spotlight, prefs, reads),
+            _ => None,
+        };
+        let ask = match (open, spotlight.mode) {
+            (Overlay::Spotlight, Mode::Ask) => self.ask(&spotlight, prefs, reads),
             _ => None,
         };
         OverlayDrawn {
@@ -121,6 +127,7 @@ impl OverlaySources {
                 halo: reads.read(&self.halo).get().clone(),
             }),
             spotlight: rows,
+            ask,
             hosted: reads.read(&self.overlays).hosted().map(|hosted| {
                 let seat = reads.read(&self.seats).seat(hosted.instance);
                 (hosted, seat)
@@ -139,6 +146,45 @@ impl OverlaySources {
         let known = reads.read(&self.known).get();
         let offered = offered(windows, known, prefs, self.keeps_above, framed, reads);
         Some(spotlight.found(offered, &prefs.spotlight_recent))
+    }
+
+    fn ask(&self, spotlight: &SpotlightState, prefs: &Prefs, reads: &Reads) -> Option<AskDrawn> {
+        let windows = reads.read(&self.windows.upgrade()?);
+        let home = reads.read(&windows.home().session).get();
+        let known = ducktape_host::session::networks_of(reads.read(&self.known).get(), home);
+        let mut held: Vec<(String, Net)> = Vec::new();
+        for net in windows.nets() {
+            let chain = reads.read(&net.session).get().chain.clone();
+            let unheld = held.iter().all(|(other, _)| *other != chain);
+            if unheld & !chain.is_empty() {
+                held.push((chain, net));
+            }
+        }
+        let mut in_order: Vec<(String, Net, Option<String>)> = Vec::new();
+        for network in &known {
+            let at = (network.chain())
+                .and_then(|chain| held.iter().position(|(other, _)| *other == chain));
+            if let Some(at) = at {
+                let (chain, net) = held.remove(at);
+                in_order.push((chain, net, Some(network.label())));
+            }
+        }
+        in_order.extend(held.into_iter().map(|(chain, net)| (chain, net, None)));
+        let networks = (in_order.into_iter())
+            .map(|(chain, net, label)| {
+                let session = reads.read(&net.session).get();
+                AskNetwork {
+                    label: label.unwrap_or_else(|| session.network.clone()),
+                    connected: session.connected,
+                    agents: (reads.read(&net.account).get().answering_agents.as_ref())
+                        .map(|answering| answering.read.clone()),
+                    chosen: prefs.quickchat_agents.of(&chain),
+                    chain,
+                }
+            })
+            .collect();
+        let picked = spotlight.ask_chain.as_deref();
+        Some(AskDrawn::of(networks, picked, &prefs.spotlight_recent))
     }
 
     pub(crate) fn derive(self, cx: &mut App) -> Entity<Derived<OverlayDrawn>> {

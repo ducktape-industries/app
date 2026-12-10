@@ -1,0 +1,153 @@
+//! Asking an agent from Spotlight: quickchat's Ask opens a quickchat with the person's first
+//! message in one op, and what became of it as the node answered.
+
+use super::{RpcClient, query_signer, refused, seated_frame, signed_query};
+use noded_client::wire::Layer;
+
+/// What became of one ask.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Asked {
+    /// The quickchat it opened, by number.
+    Opened(u64),
+    /// Refused, or never sent: no quickchat was opened.
+    Refused(String),
+    /// Sent, and its answer went missing: the quickchat may be open.
+    Unknown(String),
+}
+
+/// A message id no other message on the network holds.
+pub fn message_id() -> String {
+    format!(
+        "ask-{:016x}{:016x}",
+        rand::random::<u64>(),
+        rand::random::<u64>()
+    )
+}
+
+/// The op an ask sends: Ask with the text as the conversation's own blocks, or Open when
+/// nothing was typed.
+pub fn ask_op(agent: u64, message_id: &str, text: &str) -> quickchat::Op {
+    let typed = text.trim();
+    match typed.is_empty() {
+        true => quickchat::Op::Open { agent },
+        false => quickchat::Op::Ask {
+            agent,
+            message_id: message_id.to_owned(),
+            blocks: conversations::parse_message(typed),
+        },
+    }
+}
+
+/// The link that opens quickchat `quickchat` of the network on `chain`.
+pub fn link(chain: &str, quickchat: u64) -> String {
+    format!("duck://{chain}/@{}/{quickchat}", quickchat::PROGRAM)
+}
+
+/// The quickchat a message was posted in, read off its conversation's key.
+pub fn quickchat_of(root_key: &str) -> Option<u64> {
+    let resource = conversations::Resource::of_key(root_key)?;
+    let of_quickchat = resource.program == quickchat::PROGRAM;
+    let names_a_quickchat = resource.kind == quickchat::QUICKCHAT;
+    match of_quickchat & names_a_quickchat {
+        true => resource.id.parse().ok(),
+        false => None,
+    }
+}
+
+pub async fn ask(client: &RpcClient, network: &str, op: quickchat::Op) -> Asked {
+    let frame = match seated_frame(client, network, quickchat::PROGRAM, abi::encode(&op)).await {
+        Ok(frame) => frame,
+        Err(refusal) => return Asked::Refused(refusal.message),
+    };
+    let receipt = match client.preconfirm(frame.encode()).await {
+        Ok(receipt) => receipt,
+        Err(
+            error @ (noded_client::Error::Refused(_)
+            | noded_client::Error::Unreachable(_)
+            | noded_client::Error::Offline(_)),
+        ) => return Asked::Refused(refused(error).message),
+        Err(error) => return Asked::Unknown(refused(error).message),
+    };
+    let already_posted = |reason: &str| reason == "already_exists";
+    match (receipt.outcome, op) {
+        (abi::Outcome::Applied { output }, _) => match abi::decode::<u64>(&output) {
+            Ok(quickchat) => Asked::Opened(quickchat),
+            Err(_) => Asked::Unknown("The node's answer did not name a quickchat.".into()),
+        },
+        (abi::Outcome::Rejected(refusal), quickchat::Op::Ask { message_id, .. })
+            if already_posted(&refusal.reason) =>
+        {
+            posted(client, network, &message_id, refusal.sentence).await
+        }
+        (abi::Outcome::Rejected(refusal), _) => Asked::Refused(refusal.sentence),
+    }
+}
+
+async fn posted(client: &RpcClient, network: &str, message_id: &str, said: String) -> Asked {
+    let asked = conversations::Query::MessageById {
+        message_id: message_id.to_owned(),
+    };
+    let signer = query_signer(network);
+    let answer = signed_query(
+        client,
+        Layer::Preconfirmed,
+        &*signer,
+        network,
+        conversations::PROGRAM,
+        abi::encode(&asked),
+    )
+    .await;
+    let row = match answer.map(|bytes| abi::decode::<conversations::Reply>(&bytes)) {
+        Ok(Ok(conversations::Reply::Message(Some(row)))) => row,
+        _ => return Asked::Refused(said),
+    };
+    match quickchat_of(&row.root_key) {
+        Some(quickchat) => Asked::Opened(quickchat),
+        None => Asked::Refused(said),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typed_text_asks_with_its_blocks_and_nothing_typed_opens() {
+        let asked = ask_op(21, "ask-1", "  why is it slow?  ");
+        let blocks = conversations::parse_message("why is it slow?");
+        assert_eq!(
+            asked,
+            quickchat::Op::Ask {
+                agent: 21,
+                message_id: "ask-1".into(),
+                blocks,
+            }
+        );
+        assert_eq!(
+            ask_op(21, "ask-1", " \n "),
+            quickchat::Op::Open { agent: 21 }
+        );
+    }
+
+    #[test]
+    fn a_message_names_its_quickchat_only_in_a_quickchat() {
+        let key = quickchat::resource(quickchat::PROGRAM, 7).key();
+        assert_eq!(quickchat_of(&key), Some(7));
+        let room = conversations::Resource::new("chat", "room", "7").key();
+        assert_eq!(quickchat_of(&room), None);
+        assert_eq!(quickchat_of(""), None);
+    }
+
+    #[test]
+    fn a_quickchat_opens_by_its_namespaced_link() {
+        assert_eq!(
+            link("duckpond-725bcad1", 9),
+            "duck://duckpond-725bcad1/@ducktape-industries/quickchat/9"
+        );
+    }
+
+    #[test]
+    fn two_message_ids_differ() {
+        assert_ne!(message_id(), message_id());
+    }
+}

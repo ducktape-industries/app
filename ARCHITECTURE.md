@@ -790,8 +790,13 @@ draws nothing.
   the account (`Chrome::header`, their menus hanging in that window), ⌘N
   opens another window of the program in front, ⌘` steps through the
   app's windows (`Windows::cycle`), ⌘K in any of its windows opens the
-  Spotlight dialog and closes it again (`Windows::toggle_spotlight`, which
-  toggles it over the console in the other layouts), the app outlives its last window
+  Spotlight dialog in Search and closes it again (`Windows::toggle_spotlight`, which
+  toggles it over the console in the other layouts), ⌘E opens it in Ask or
+  turns an open one to Ask (`Windows::ask_spotlight`; Tab switches the two
+  in the dialog), where ↵ sends what is typed to the chosen network's
+  quickchat agent as a new quickchat in one quickchat `Ask` op
+  (`backend::quickchat::ask`, a resend reusing its message id) and opens
+  it (`Windows::ask`), the app outlives its last window
   (`QuitMode::Explicit` while headless), and
   `native::dock` keeps a Dock icon only while a window is open; adding a
   network ("Add a network…" in the Networks menu, Settings › Networks, the tray or
@@ -837,7 +842,8 @@ draws nothing.
   crosses windows (`WindowRoot::pane_message`), `layers::OverlayLayer`
   (`layers/overlays.rs`, cached over `Overlays`, `Spotlight` and the
   slices its dialogs read) for Spotlight and Settings
-  (`overlays/spotlight.rs`, `overlays/settings.rs`, their fields in
+  (`overlays/spotlight.rs` with its Ask parts in `overlays/spotlight/ask.rs`,
+  `overlays/settings.rs`, their fields in
   `layers/fields.rs`) and "Add a device…" (`overlays/approve.rs`), a
   Search row's `Spot` resolved there, and the keys' handoff as anything
   opens over the desk or closes, the node's breath (`layers::StatusDot`,

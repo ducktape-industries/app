@@ -77,13 +77,13 @@ pub(super) fn help_view(
         ),
         format!(
             "{n} opens an empty window: type part of a program's name, pick it \
-                 with ↑↓ and open it with ↵.{}",
-            match super::layers::CHAT_READY {
-                true => " Tab switches what the field searches, Program or Chat.",
-                false => "",
-            }
+                 with ↑↓ and open it with ↵."
         ),
-        format!("{k} searches programs, networks and actions from anywhere."),
+        format!(
+            "{k} searches programs, networks and actions from anywhere. Tab there, or {}, \
+                 switches it to Ask: what you type goes to an agent as a new quickchat.",
+            chord_label("E")
+        ),
     ];
     let windows = [
         "Drag a title bar to move a window, and any edge or corner to size it. \

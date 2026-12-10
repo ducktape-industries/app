@@ -56,7 +56,10 @@ pub(crate) use seats::DeskSeats;
 pub(crate) use sessions::Sessions;
 pub(crate) use sidebar_slot::SidebarSlot;
 pub(crate) use slot_feed::SlotFeed;
-pub(crate) use spotlight::{Reached, SpotNetwork, Spotlight, listed};
+pub(crate) use spotlight::{
+    AgentRow, AskDrawn, Asking, Mode as SpotlightMode, Reached, SpotNetwork, Spotlight,
+    SpotlightState, listed,
+};
 pub(crate) use toast_drawn::{ToastDrawn, ToastSources};
 pub(crate) use windows::{Posted, Windows, open_banner, posted};
 #[cfg(test)]

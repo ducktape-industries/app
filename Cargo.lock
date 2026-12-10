@@ -3182,6 +3182,7 @@ dependencies = [
  "p256 0.13.2",
  "program",
  "programs",
+ "quickchat",
  "quinn",
  "rand 0.8.8",
  "rcgen",
@@ -9062,6 +9063,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e660451e55124f798a69a5af3f49ccfbefbd41910eefd25caf2393e1f3473ec1"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "quickchat"
+version = "0.1.0"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=b0fbbd203685dc49f66a226532899fdce16e7e78#b0fbbd203685dc49f66a226532899fdce16e7e78"
+dependencies = [
+ "abi",
+ "borsh",
+ "conversations",
+ "describe",
+ "harness",
+ "program",
+ "store",
 ]
 
 [[package]]

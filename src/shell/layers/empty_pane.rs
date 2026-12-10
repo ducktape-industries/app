@@ -2,9 +2,7 @@
 //! its body is cached apart from the window around it. Two places have
 //! one: the desk itself while no window is on it (a figure, and either why
 //! the network has nothing to open or the ways to open something), and an
-//! empty window on the desk (one field that finds a program to open in it,
-//! with a switch beside it for what the field searches, Program | Chat;
-//! until agent chat is built, [`CHAT_READY`], Tab there moves focus).
+//! empty window on the desk (one field that finds a program to open in it).
 
 use super::super::entities::{
     Derived, Desk, Entities, Observed, Overlays, Prefs, ProgramsDrawn, Slice, StripDrawn,
@@ -12,7 +10,7 @@ use super::super::entities::{
 use super::super::figure::Figure;
 use super::super::ink::{self, Ink};
 use super::super::spin::{self, Spin};
-use super::super::{PaneMessage, WindowKey, WindowKind, WindowRoot, chord_label};
+use super::super::{WindowKey, WindowKind, WindowRoot, chord_label};
 use crate::a11y::Control as _;
 use crate::runtime::{RailRow, Ships};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -21,28 +19,9 @@ use gpui_kit::*;
 
 pub(in crate::shell) const CONTEXT: &str = "EmptyWindow";
 
-pub(in crate::shell) const CHAT_READY: bool = false;
-
-#[derive(Clone, Copy, Default, PartialEq)]
-enum Mode {
-    #[default]
-    Program,
-    Chat,
-}
-
-impl Mode {
-    fn toggled(self) -> Self {
-        match self {
-            Mode::Program if CHAT_READY => Mode::Chat,
-            _ => Mode::Program,
-        }
-    }
-}
-
 struct CommandLine {
     field: Entity<InputState>,
     pick: usize,
-    mode: Mode,
     _changed: Subscription,
     _box_focused: Subscription,
 }
@@ -149,7 +128,6 @@ impl EmptyPane {
         let command = CommandLine {
             field,
             pick: 0,
-            mode: Mode::default(),
             _changed: changed,
             _box_focused: box_focused,
         };
@@ -311,7 +289,7 @@ impl EmptyPane {
         let Some(command) = self.command() else {
             return div().into_any_element();
         };
-        let (field, mode) = (command.field.clone(), command.mode);
+        let field = command.field.clone();
         let query = match focused {
             true => field.read(cx).value().to_string(),
             false => String::new(),
@@ -341,8 +319,7 @@ impl EmptyPane {
                         .child("Open a program")
                         .into_any_element(),
                 }),
-            )
-            .child(mode_switch(index, mode, focused, ink, cx));
+            );
         let bar = crate::a11y::around_field(bar, typing, ink.ring(false));
         let programs: Vec<&'static str> = rows.iter().map(|row| row.program).collect();
         let list = rows.iter().enumerate().map(|(nth, row)| {
@@ -390,11 +367,9 @@ impl EmptyPane {
         let hints = [
             "↑↓ pick".to_owned(),
             "↵ open".to_owned(),
-            "tab switch".to_owned(),
             format!("{} search everything", chord_label("K")),
         ]
         .into_iter()
-        .filter(|hint| CHAT_READY || hint != "tab switch")
         .map(|hint| div().whitespace_nowrap().child(hint));
         let rows = div()
             .id("empty-window/rows")
@@ -439,14 +414,6 @@ impl EmptyPane {
             .pt(px(40.))
             .pb(px(16.))
             .key_context(CONTEXT)
-            .on_action(
-                cx.listener(|this, _: &super::super::keys::SwitchMode, _, cx| {
-                    if let Some(command) = this.command() {
-                        command.mode = command.mode.toggled();
-                    }
-                    cx.notify();
-                }),
-            )
             .when(focused, |body| {
                 body.capture_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                     let Some(command) = this.command() else {
@@ -572,55 +539,6 @@ fn command_field(field: &Entity<InputState>, cx: &mut App) -> AnyElement {
     );
     let native = || super::fields::inspected(field, None, None, false, cx);
     crate::a11y::inspected(element, native).into_any_element()
-}
-
-fn mode_switch(
-    index: usize,
-    mode: Mode,
-    focused: bool,
-    ink: &Ink,
-    cx: &mut Context<EmptyPane>,
-) -> AnyElement {
-    use ink::*;
-    let side = |id: &'static str, name: &'static str, on: bool| {
-        sans(500, 13.)
-            .id(id)
-            .control(Role::Button, SharedString::from(name))
-            .aria_toggled(on.into())
-            .h_full()
-            .px(px(10.))
-            .flex()
-            .items_center()
-            .when(on, |side| side.bg(ink.ink).text_color(ink.bg))
-            .when(!on, |side| side.text_color(ink.ink))
-            .child(name)
-    };
-    let pick = move |this: &mut EmptyPane, window: &mut Window, cx: &mut Context<EmptyPane>| {
-        if !focused {
-            this.on_desk(cx, |desk, cx| {
-                desk.pane_message(PaneMessage::Focus(index), window, cx)
-            });
-        }
-        if let Some(command) = this.command() {
-            command.mode = Mode::Program;
-        }
-        cx.notify();
-    };
-    let program = side("empty-window/program", "Program", mode == Mode::Program)
-        .on_click(cx.listener(move |this, _, window, cx| pick(this, window, cx)));
-    let chat = side("empty-window/chat", "Chat", mode == Mode::Chat)
-        .opacity(0.3)
-        .cursor_not_allowed()
-        .tooltip(|window, cx| component::tooltip::Tooltip::new("Soon").build(window, cx));
-    div()
-        .h(px(tall(34.)))
-        .flex_shrink_0()
-        .flex()
-        .border_1()
-        .border_color(ink.ink)
-        .child(program)
-        .child(crate::a11y::Patch::default().disabled().on(chat))
-        .into_any_element()
 }
 
 #[cfg(test)]

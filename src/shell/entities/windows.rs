@@ -27,6 +27,7 @@
 //! Every Recent network has its Net, connected whether a window shows it
 //! or not (`sync_recent`).
 use super::arrangement::{self, Arrangement, Placement, Seen};
+use super::spotlight::{ASK, Mode as SpotlightMode};
 use super::{
     AccountEvent, Common, Desk, DeskSeats, Entities, Front, Listed, Net, Overlay, Overlays, Popped,
     Screen, Session, SessionEvent, SettingsPage, Shared, Slice, Spotlight, Teardown,
@@ -38,6 +39,7 @@ use crate::shell::layers::{self, WindowRoot};
 use crate::shell::windows::{release_window_input, remove};
 use crate::shell::{WindowKind, theme, windows};
 use crate::ui::layout::{self, Layout, Pane};
+use ducktape_host::backend::quickchat::{self as asking, Asked};
 use ducktape_host::runtime::Link;
 use ducktape_host::session::Opening;
 use futures::StreamExt as _;
@@ -1746,6 +1748,23 @@ impl Windows {
     }
 
     pub(crate) fn show_spotlight(&mut self, cx: &mut Context<Self>) {
+        self.show_spotlight_in(SpotlightMode::Search, cx);
+    }
+
+    /// ⌘E: Spotlight in Ask, opening it when it is shut.
+    pub(crate) fn ask_spotlight(&mut self, cx: &mut Context<Self>) {
+        let spotlight = self.spotlight.clone();
+        match self.shown_spotlight(cx) {
+            Some(_) => spotlight.update(cx, |spotlight, cx| {
+                spotlight.set_mode(SpotlightMode::Ask, cx)
+            }),
+            None => self.show_spotlight_in(SpotlightMode::Ask, cx),
+        }
+    }
+
+    fn show_spotlight_in(&mut self, mode: SpotlightMode, cx: &mut Context<Self>) {
+        let spotlight = self.spotlight.clone();
+        spotlight.update(cx, |spotlight, cx| spotlight.opened(mode, cx));
         if self.spotlight_over_the_console() {
             self.raise_console(cx);
             if let Some(own) = self.console_own() {
@@ -1779,17 +1798,60 @@ impl Windows {
     }
 
     pub(crate) fn toggle_spotlight(&mut self, cx: &mut Context<Self>) {
+        match self.shown_spotlight(cx) {
+            Some(overlays) => overlays.update(cx, |it, cx| it.close(Overlay::Spotlight, cx)),
+            None => self.show_spotlight(cx),
+        }
+    }
+
+    fn shown_spotlight(&self, cx: &App) -> Option<Entity<Overlays>> {
         let dialog = WindowKind::Dialog(Overlay::Spotlight);
         let home = match self.spotlight_over_the_console() {
             true => self.console_own(),
             false => self.by_window.values().find(|own| own.kind == dialog),
         };
-        let shown = (home.map(|own| own.overlays.clone()))
-            .filter(|overlays| *overlays.read(cx).get() == Some(Overlay::Spotlight));
-        match shown {
-            Some(overlays) => overlays.update(cx, |it, cx| it.close(Overlay::Spotlight, cx)),
-            None => self.show_spotlight(cx),
+        (home.map(|own| own.overlays.clone()))
+            .filter(|overlays| *overlays.read(cx).get() == Some(Overlay::Spotlight))
+    }
+
+    /// Closes Spotlight wherever it is shown.
+    pub(crate) fn close_spotlight(&mut self, cx: &mut Context<Self>) {
+        if let Some(overlays) = self.shown_spotlight(cx) {
+            overlays.update(cx, |it, cx| it.close(Overlay::Spotlight, cx));
         }
+    }
+
+    /// Sends Ask's text to `agent` on `chain` as a new quickchat and opens it once the node
+    /// names it; a refusal or a lost answer stays in Spotlight beside the text.
+    pub(crate) fn ask(&mut self, chain: String, agent: u64, text: String, cx: &mut Context<Self>) {
+        let Some(net) = self.net_of_chain(&chain, cx) else {
+            return;
+        };
+        let spotlight = self.spotlight.clone();
+        let kept_id = spotlight.read(cx).get().message_id();
+        let message_id = kept_id.unwrap_or_else(asking::message_id);
+        let op = asking::ask_op(agent, &message_id, &text);
+        let (client, network) = {
+            let account = net.account.read(cx);
+            (account.client(), account.network().to_owned())
+        };
+        spotlight.update(cx, |spotlight, cx| {
+            spotlight.sending(message_id.clone(), cx)
+        });
+        let work = async move { asking::ask(&client, &network, op).await };
+        spawn_on_runtime(cx, work, move |windows, asked, cx| {
+            (windows.spotlight.clone()).update(cx, |spotlight, cx| {
+                spotlight.landed(&message_id, &asked, cx)
+            });
+            let Asked::Opened(quickchat) = asked else {
+                return;
+            };
+            (windows.common.prefs.clone())
+                .update(cx, |prefs, cx| prefs.note_spotlight(Some(&chain), ASK, cx));
+            windows.close_spotlight(cx);
+            windows.open_link(&asking::link(&chain, quickchat), None, cx);
+        })
+        .detach();
     }
 
     fn spotlight_over_the_console(&self) -> bool {
