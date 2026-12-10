@@ -46,7 +46,7 @@ beside it, under the same window:
 
 A gpui view skips its render only when it is cached itself, clean, and no
 cached view around it is rendering again; a cached view that renders again
-renders every cached view inside it again (gpui `src/view.rs`). So the
+renders every cached view inside it again (`gpui/src/view.rs`). So the
 window's root is thin and uncached, and the caches are its layers': an
 uncached parent lets the cached views inside it hit. A pulse of the dot
 draws the dot, the root and the uncached pane layer and pane views, and no
@@ -89,10 +89,9 @@ and `a_derived_slice_notifies_only_when_what_it_derives_moves` and
 No clock beats for the whole app. Each timer belongs to the entity whose
 value it moves, and a layer draws only for the entities it observes:
 
-- The node's status poll is `Session`'s own
-  (`crates/host/src/session/node.rs`). Its answer writes `Chain` only when
-  it changed, so a still chain draws nothing, a moved height draws only an
-  open node menu, and `heard` restamps without a notify.
+- The node's height reaches the app on `Session`'s follow of the node's
+  `/v1/heads` (`head_heard`, `crates/host/src/session/node.rs`), not on a
+  timer: each head it hears is written to `Chain` (`Chain::set`).
 - A toast takes itself down on its own timer (`Toast::show`,
   `crates/host/src/session/toast.rs`).
 - An open node or bell menu ages its rows on its own timer, alive only

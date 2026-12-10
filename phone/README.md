@@ -76,7 +76,7 @@ in WebKit: `ios/Artifact.swift`, its Rust side `crates/phone/src/os/ios/artifact
 ## Web pieces
 
 A view's web piece (`Node::Web`, the Browser view's tabs) draws in the phone's own web view: a WKWebView
-(`ios/InlinePages.swift`, Rust `crates/phone/src/os/ios/pages.rs`) or an Android WebView (`android/.../Pages.kt`,
+(`ios/InlinePages.swift`, Rust `crates/phone/src/os/ios/pages.rs`) or an Android WebView (`android/app/src/main/java/industries/ducktape/mobile/Pages.kt`,
 `crates/phone/src/os/android/pages.rs`), one per page, laid over the app at the box its piece last painted and hidden
 when the piece is not painted (another tab, a pane away). `crates/web`'s feature `native` owns the page and the rule
 (`ducktape_web::loads`): https, or http on this device; anything else the page asks for goes to the app as a link, so

@@ -21,7 +21,7 @@ under the seat's key once a widget owns the tree. Times are µs.
 A draw the cache answers runs no render and no pass, so a reader derives
 `misses` as `renders` and `hits` as `draws − renders`. gpui reuses a cached
 view's drawing when its bounds, content mask and text style match, the view
-is not dirty and the window is not refreshing (gpui `src/view.rs`, the
+is not dirty and the window is not refreshing (`gpui/src/view.rs`, the
 `AnyView` prepaint reuse). A `window.refresh()` therefore renders every
 cached view in its window again.
 

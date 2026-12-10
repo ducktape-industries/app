@@ -95,6 +95,21 @@ blob is successfully held. no local."
   git-remote-duck on `PATH` too, the mac relay's Mac included. README.md
   "Dependency line" has the revs.
 
+## Docs move with the code
+
+A document that says what the code no longer does misleads the next reader and the next spec
+(orthory eng 14702/14704).
+
+- A change that alters what a document in this repository says (a path, crate, symbol, op, query,
+  field, flag, route, thread, flow or rule) fixes that document in the same change. The statement
+  is rewritten to what the code now does, or deleted when the thing is gone. It is never left for
+  a later change.
+- The documents are every Markdown file outside `vendor/`: the README, `ARCHITECTURE.md`,
+  `docs/` and each crate's README. Before a change is ready, its author greps them for every name
+  the change removes, renames or gives a new meaning, and reads the README of each crate the diff
+  touches.
+- The reviewer refuses a change that leaves a document stating what the code no longer does.
+
 ## Code says it, not comments
 
 Code churns; a comment doesn't age with it, and an incident record in a comment traps the next
@@ -117,6 +132,10 @@ line breaks.
 - `conditions`: No `&&` or `||` chained in an `if` or `else if` condition (let chains included).
   Name each piece first, then branch on the names (`let is_ducktape_network = …;`, then
   `if is_ducktape_network`); `&&` inside a closure or a `let` binding is fine.
+- `doc-paths`: Every path a document names must exist in the tree, so a backticked path a changed
+  `.md` file names that the tree doesn't hold fails, and so does one any `.md` file names that the
+  change deletes. Another repository's paths follow its name: `core`, `programs`, `tools`,
+  `services`, `infra`, `chief-main`, `qa`, `programs-lab`, `landing`, `auth`.
 - `timers`: Nothing in the UI is timer-based, only event-driven: no timers, sleeps, intervals,
   timeouts, debounces or throttles in a crate that depends on gpui, gpui-kit or the view SDK. A
   state changes because an event arrived, never because time passed (orthory, mobile QA 72).

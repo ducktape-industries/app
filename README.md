@@ -225,30 +225,30 @@ newest Linux archive of each channel.
   `program.query`/`op.submit`/`program.watch` `Call{target, body}` (`program.watch`: a standing
   query the node answers again with each block that moves it), `program.changes <program>`,
   `program.describe`, `chain.status`/`block`/`blocks`/`heads`, `invite.create`,
-  `blob.get`, `blob.manifest`, `blob.section` (one custom section of a blob, read through the seats' code cache), `link.open`, `link.window`, `link.pane` (a new pane beside the view, a window of its own in the headless layout; a phone's goes over it), `link.read` (an egress link's content, read off chain from a shared service), `host.widget` (the one MessagePack method: a tree
+  `blob.get`, `blob.manifest`, `blob.section` (one custom section of a blob, read through the seats' code cache), `link.open`, `link.window`, `link.pane` (a new pane beside the view, a window of its own in the headless layout; a phone's goes over it), `link.read` (what a link holds, a range at a time: a `duck://` file or blob off the node its chain names, or an `http(s)` link at a public address, fetched from this machine), `host.widget` (the one MessagePack method: a tree
   command), `live.*` (`publish`/`send`/`subscribe`/`tracks`: a view's live
   tracks through the node's relay, off consensus, on one QUIC or websocket
-  session per connection, `src/backend/live.rs`), and the app's own
+  session per connection, `crates/host/src/backend/live.rs`), and the app's own
   (`host.*`, `clock.ticks`, `clipboard.*`, `notify.*`, `store.*`), and
   `socket.open`/`socket.send` (a WebSocket from this device to a `wss://`
   host the view's manifest lists, once the person allowed exactly those
   hosts on a card, asked again whenever an update changes the list;
-  `src/runtime/kernel/socket.rs`) with `host.random`, `voice.open`/`voice.answer`/
+  `crates/host/src/runtime/kernel/socket.rs`) with `host.random`, `voice.open`/`voice.answer`/
   `voice.seal`/`voice.accept`/`voice.send`/`voice.mute`/`voice.output` (with feature `call`: a
   WebRTC voice call on the app's one voice I/O, Opus both ways and one text data channel, its
   offer and answer relayed by the view's program; `voice.output` moves a live call to another
   speaker `microphone.devices` lists, such as an iPhone's earpiece; `voice.seal` seals the call's offer to the node its
   program runs on and `voice.accept` opens the answer with the call's one-time key
-  (`src/runtime/kernel/voice_seal.rs`); `src/runtime/kernel/voice.rs` over
+  (`crates/host/src/runtime/kernel/voice_seal.rs`); `crates/host/src/runtime/kernel/voice.rs` over
   `crates/voice-call`), `voice.lend`/`voice.join` (natively: a view lends a room of its own to
   one call a view of the program it names joins, which hears the room's tracks the lend names
   mixed, speaks on the lent track and the speaker, and is told who is here and who speaks at
   how much input audio it had sent; the joining view publishes the further tracks the lend
   names itself, stamped as the lender's room, and no other track of it;
-  `src/runtime/kernel/voice_room.rs`), and
+  `crates/host/src/runtime/kernel/voice_room.rs`), and
   `store.secret_get`/`store.secret_set` (a view's secrets in the OS key
   store, one item each under its network, key, program and name, never in
-  its store file: `src/runtime/secret.rs` over each shell's
+  its store file: `crates/host/src/runtime/secret.rs` over each shell's
   `contract::Secrets`; the desktop's Secret Service or keychain item, or a
   file only this user reads with `DUCKTAPE_DEVICE_KEY_STORE=file`; the
   iPhone's Keychain item, this device only; on Android a file sealed by the
@@ -367,12 +367,12 @@ tracking are [docs/ax.md](docs/ax.md) and [docs/perf/](docs/perf/README.md).
 
 | Path | What |
 |---|---|
-| `crates/noded-client` | the node's `/v1` wire and the signed frame, mirrored from the kernel branch, and the flows onto an account; shared with the phone; its transport (`src/net/`) is reqwest and tokio-tungstenite in a process, the page's fetch and WebSocket in a browser, tested there against `tests/web_node.py` (`src/net/web/tests.rs`) |
-| `crates/rt` | the runtime where targets differ, the one place a runtime target cfg lives: `Fut`, `BoxStream`, `MaybeSend`, time (`sleep`, `timeout`, `Instant`), where a task runs (`task`: `spawn` on the I/O loop as a `Task`, `worker`, `blocking`; natively the `views-kernel` runtime, `handle`) and the process's own facts (`process`: the local offset, pages, resident memory), tested natively and in headless Chrome (`src/task/tests.rs`) |
-| `crates/host` | the blind host core the desktop shell and the phone shell share; `src/contract.rs` is the one interface a shell implements (directories, the reader key, banners, OS facts, invite minting) |
+| `crates/noded-client` | the node's `/v1` wire and the signed frame, mirrored from the kernel branch, and the flows onto an account; shared with the phone; its transport (`crates/noded-client/src/net/`) is reqwest and tokio-tungstenite in a process, the page's fetch and WebSocket in a browser, tested there against `crates/noded-client/tests/web_node.py` (`crates/noded-client/src/net/web/tests.rs`) |
+| `crates/rt` | the runtime where targets differ, the one place a runtime target cfg lives: `Fut`, `BoxStream`, `MaybeSend`, time (`sleep`, `timeout`, `Instant`), where a task runs (`task`: `spawn` on the I/O loop as a `Task`, `worker`, `blocking`; natively the `views-kernel` runtime, `handle`) and the process's own facts (`process`: the local offset, pages, resident memory), tested natively and in headless Chrome (`crates/rt/src/task/tests.rs`) |
+| `crates/host` | the blind host core the desktop shell and the phone shell share; `crates/host/src/contract.rs` is the one interface a shell implements (directories, the reader key, banners, OS facts, invite minting) |
 | `crates/founding` | founding a network as stateless steps (the setup channel, the founder's account, the validator vote, every approved halo code held, halo placements, routes, model accounts, the team), each over a `Node`: the client, the seated signer and the app's `Host` (programs asked by their interfaces, blobs held and put); the founding screens call them in order, unit-tested against a scripted host; the nightly node's install test (`src/backend/local_node.rs`, `#[ignore]`, integration.toml on a Mac) founds a network on it through every step |
 | `crates/view-runner` | the contract between the host and what runs a view's code (`ViewRunner`, `ViewInstance`, `Landing`, `Fault`), with no runtime or window in it, so a runner depends on it and not on the host; its README holds the rules every runner keeps, and `ducktape_host::contract` re-exports it |
-| `crates/host-web` | the browser's view runner: that contract over the page's own `WebAssembly` through js-sys, each view metered by `crates/view-meter`, tested in headless Chrome (`src/page/tests.rs`) |
+| `crates/host-web` | the browser's view runner: that contract over the page's own `WebAssembly` through js-sys, each view metered by `crates/view-meter`, tested in headless Chrome (`crates/host-web/src/page/tests.rs`) |
 | `crates/host/src/backend/views.rs` | roster → connection-owned view/notifier components and verified blobs |
 | `crates/host/src/backend/session.rs` | the seated key (any `noded_client::Signer`), its frames, preferences |
 | `crates/host/src/backend/live.rs`, `crates/host/src/runtime/kernel/live.rs` | the live session with the node's relay (core's `live-wire`: QUIC, or the websocket) and the `live.*` methods over it |

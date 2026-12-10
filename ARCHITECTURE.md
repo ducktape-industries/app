@@ -2,8 +2,8 @@
 
 The guide a new engineer reads first. It names code by directory, file and
 symbol, never by line: the tree is about to be split and line numbers rot.
-Every claim here was checked against `main` on the day it was written; when
-the code and this file disagree, fix one of them.
+A change that moves what a sentence here names fixes the sentence in the
+same change (AGENTS.md, Docs move with the code).
 
 Companion documents: [README.md](README.md) (what the app is, how to run
 it, the layout table), [docs/ax.md](docs/ax.md) (the accessibility plan),
@@ -35,8 +35,8 @@ Three things cross between a view and the app, and only three:
 - **The kernel contract** (`crates/host/src/runtime/kernel.rs`): the fixed set of
   methods every view may call, named `<capability>.<operation>`, request
   and reply types borsh in `wire::methods`. A view reaches only the
-  capabilities its manifest declares (`wire::methods::Capability`, typed
-  since #346). The app relays node methods to the connected node and
+  capabilities its manifest declares (`wire::methods::Capability`). The
+  app relays node methods to the node of the view's network and
   answers host methods (`host.*`, `clock.ticks`, `clipboard.*`, `notify.*`,
   `store.*`, `code.*`) itself. Code a view names a language for (a rich
   text's or a field's `language`, a row of a text `code.open` handed over)
@@ -50,7 +50,7 @@ What the app deliberately does not know:
 
 - **No user program by name.** Panes, tabs and labels come from the roster
   (`Roster::rail`), a tab's name and the icon it draws on a folded menu bar
-  from the view's manifest. Two *system* programs are named, by role and
+  from the view's manifest. Three *system* programs are named, by role and
   nothing else: the identity role (the host's `backend/passkey.rs`, `backend/join.rs`:
   accounts and keys) and the programs role (`backend/views.rs`: the roster
   query; Settings' Account sections, `shell/layers/chrome/menus.rs` and the
@@ -69,7 +69,26 @@ What the app deliberately does not know:
   panes sit. What a person does inside a program lives in that program's
   view.
 - **No private key in a view.** Writes are signed in `backend/session.rs`
-  by the one seated key; a view never sees a key or a password.
+  by the key seated for the view's network; a view never sees a key or a
+  password.
+
+**One process holds every open network.** Each network the app holds is a
+`runtime::Network` (`crates/host/src/runtime/roster.rs`): bound to its chain
+at its first connect and refused another after (`OtherChain`), with its own
+node connection, roster, seats, the session its views get and the notifiers
+running on it. Over it sits a `Net` (`crates/host/src/session/mod.rs`): that
+network's `Session`, `Chain`, `Account`, `Screen`, `Rail`, `Notifications`,
+`Seats`, `Founding` and `Teardown`. What every window shares whichever
+network it shows (the toast, the prefs, the rails' wakes and the
+notification centre) is `Common`, and a window draws from `Shared::of(common,
+net)`. Every OS window shows one network (`WindowEntities::net`). On the
+desktop `Windows` (`src/shell/entities/windows.rs`) keeps every `Net` it
+hears: the console in front shows `home`, every other network's console
+whose window is open is parked (`parked`), and a node being reached that no
+`Net` holds yet is a `candidate` until it answers and its chain is known.
+Every Recent network gets a `Net` connected to its most recent node, shown
+or not, so its notices come (`sync_recent`); a `Net` nothing holds any more
+is disconnected and dropped (`drop_unshown`).
 
 GPUI is gpui-pre 0.3.10 as crates.io publishes it, reached through the `gpui-kit` and
 `gpui-base` crates; the copies under `vendor/` that `[patch.crates-io]` puts in place of
@@ -96,7 +115,7 @@ the core free of every shell, OS and key crate.
 | Module | Owns | Runs on |
 |---|---|---|
 | `lib.rs`, `main.rs` | the binary calls `lib.rs`'s `main`: CLI flags (`--version`, `ax`, debug `--render-tree`), the desktop's `OsServices` installed (`DUCKTAPE_VIEWS_DIR` is one of its directories), `app.log` through the host's `backend::app_log` (one format and panic hook, the phone's too; `app.log` and `app.previous.log`, each turned over before it passes 64 MiB, resumed across launches), the profile claimed before the update boot step (`profile.rs`: one running copy per config directory holds `<config>/lock`; a later launch hands its arguments over `ducktape-<hash of the config dir>.sock` in `$XDG_RUNTIME_DIR`, else in a 0700 `ducktape-<uid>` under the temp dir, and exits; one nothing takes shows a window saying another copy uses the profile, with Quit, waits for the lock, and goes on as the app once it frees (`shell/busy.rs`); a data folder it can't open or lock ends the launch with one line; the app's folders (config, data, state, cache, the AX door's runtime folder) are one set whichever networks it holds (`backend/app_dirs.rs`), an earlier release's named profiles move into them once (`migrate.rs`: a free profile before the host starts, one a copy of that release still locks once that copy lets the lock go; a file the folder lacks moves in, and one both hold never replaces the folder's: `prefs.json` and each `store/**.borsh` map gain only what they lack, any other file is compared whole; a profile whose files did not all move goes whole to `profiles-kept/<name>` beside its `profiles/`, which nothing lists, so nothing is deleted; the cache's profile folders are removed), a copy another copy started says `ready` over the pipe `DUCKTAPE_READY_FD` names once its socket listens, and `--node <url>` opens that node's network), fd limit, then `shell::run` | process start |
-| `shell.rs`, `shell/` | the native chrome. `shell.rs` is the module root (`run`, `WindowKind`, `chord_label`); `shell/launch.rs` starts the desktop app and wires what arrives from outside to the entity it moves; `shell/boot.rs` is the part after the host is up that the desktop and the web page share (the entities, what they hear, the console window and its first connect). The desktop's entities (`shell/entities/`: `Windows` and each window's `Desk`, `Overlays`, `Spotlight`, `Front`, `DotSlot`; `DeskSeats`) over the host's shared ones (`crates/host/src/session/`: `Session`, `Account`, `Chain`, `Screen`, `Toast`, `Prefs`, `Notifications`, `Rail`, `Seats`), `layers::WindowRoot` (one per OS window, laying its layers out: `LauncherLayer`, `Chrome`, `PaneLayer`, `OverlayLayer`, `StatusDot`, `ToastView`), launcher, desk, menu bar, panes, overlays, keys, theme, fonts glue | window thread |
+| `shell.rs`, `shell/` | the native chrome. `shell.rs` is the module root (`run`, `WindowKind`, `chord_label`); `shell/launch.rs` starts the desktop app and wires what arrives from outside to the entity it moves; `shell/boot.rs` is the part after the host is up that the desktop and the web page share (the entities, what they hear, the console window and its first connect). The desktop's entities (`shell/entities/`: `Windows` and each window's `Desk`, `Overlays`, `Spotlight`, `Front`, `DotSlot`; `DeskSeats`) over the host's shared ones (`crates/host/src/session/`: each network's `Net` of `Session`, `Account`, `Chain`, `Screen`, `Notifications`, `Rail`, `Seats`, and `Common`'s `Toast`, `Prefs`), `layers::WindowRoot` (one per OS window, laying its layers out: `LauncherLayer`, `Chrome`, `PaneLayer`, `OverlayLayer`, `StatusDot`, `ToastView`), launcher, desk, menu bar, panes, overlays, keys, theme, fonts glue | window thread |
 | `ui.rs`, `ui/` | the pure pane geometry (`ui/layout.rs`: `Layout`, `Pane`, `PaneMessage`), which each window's `Desk` holds | window thread |
 | `runtime.rs`, `runtime/` | seats, views (wasmtime), the kernel relay, replies, notify, store, clipboard, roster, `Seat` | ticks on the window thread, off the draw path; loads on loader threads; node calls on `views-kernel` |
 | `render.rs`, `render/` | `ViewTree`: one wire tree drawn as GPUI elements, each sized list below its root a state-owner `Boundary` view (`render/boundary.rs`), retained native state keyed by `AuthoredPath`, `wire::Event` out, accessibility mapping | window thread |
@@ -116,7 +135,7 @@ Dependencies, top down (an arrow means "calls into"):
 main ──► os (the desktop's OsServices, installed into host::contract)
  └─ shell ──────────► ui (layout geometry)
      │  ├─► shell::entities ──► backend (connect, keys, prefs)
-     │  │                   └──► runtime (Roster, connected, notify)
+     │  │                   └──► runtime (Network: roster, connect; notify)
      │  └─► runtime::Seat ──► render::ViewTree ──► a11y
      │          ├─► runtime::view (wasmtime)
      │          └─► runtime::kernel ──► noded_client / backend::session / views
@@ -137,13 +156,13 @@ quit) are `Windows`' methods.
 
 | Thread | What runs there | Where it is made |
 |---|---|---|
-| **window / main** (GPUI foreground) | every entity method and the timers the entities and layers own (`Session`'s status poll, `Toast`'s dismiss, an open menu's ages in `layers::Chrome`, a `Seat`'s clocks); every `WindowRoot` render and its layers'; `Seat::turn`, which begins each wasm call and takes its answer in (a frame's sanitize, `merge`, `ViewTree::replace`); `ViewTree` layout and paint; AX door answers (`ax::serve`); the entities' own `Task` futures (connect, status poll, sign-in) — polled on the GPUI foreground inside `runtime.enter()` (`spawn_on_runtime`), so their HTTP bodies are decoded here | `shell/launch.rs` |
+| **window / main** (GPUI foreground) | every entity method and the timers the entities and layers own (`Toast`'s dismiss, an open menu's ages in `layers::Chrome`, a `Seat`'s clocks); every `WindowRoot` render and its layers'; `Seat::turn`, which begins each wasm call and takes its answer in (a frame's sanitize, `merge`, `ViewTree::replace`); `ViewTree` layout and paint; AX door answers (`ax::serve`); the entities' own `Task` futures (connect, each `Session`'s `/v1/heads` follow, sign-in) — polled on the GPUI foreground inside `runtime.enter()` (`spawn_on_runtime`), so their HTTP bodies are decoded here | `shell/launch.rs` |
 | **`views-kernel`** (one tokio current-thread runtime) | the I/O driver for every `reqwest`/WebSocket; view-originated node calls (`kernel/node.rs` `spawn_asked`/`spawn_consented`, `changes`, `heads`); the banner queue (`notify::in_order`); its blocking pool runs `program.describe`, OS banners and device-key opening | `rt::task::handle` |
 | **view threads** (`view <program>`, one per seated instance on the desktop and Android) | that instance's `init`, `tick`, `snapshot` and `restore`, and the decode of each frame it answers (`Landing::reading_frames`), landed on the seat's `Landing`; a view stuck in a call holds only its own | `runner/wasmtime.rs` (`WasmtimeRunner::with_view_threads`) |
 | **`view-loader` threads** (at most `loaders()`, the parallelism the OS reports) | each takes the next queued load: fetch, verify, compile, instantiate, snapshot/restore (`View::load`, the calls themselves on the view's thread), then the install; a pane's load goes ahead of the preloads | `seat::queue` |
-| **`roster` thread** | `/v1/programs` and the seat reconciliation on connect and on each new block; it queues the loads and returns, never waiting on one | `roster::spawn_roster_read` |
+| **`roster` thread** | one network's `/v1/programs` and its seat reconciliation on connect and on each new block; it queues the loads and returns, never waiting on one | `roster::spawn_roster_read` |
 | **`ax-door`** | TCP accept, then each connection read and parsed on a thread of its own, one request per connection (a caller that stalls or trickles holds up no other); each request is forwarded to the window thread, which answers them in turn (a long `/wait` holds the next caller's answer) | `ax/http.rs` |
-| **freedesktop listener** (non-macOS) | banner clicks off the session bus | `runtime/notify/freedesktop.rs` |
+| **freedesktop listener** (non-macOS) | banner clicks off the session bus | `src/os/freedesktop.rs` |
 | GPUI background executor | timers only (clock wake-ups, sensor delays, spin, the door's caller deadlines) | — |
 
 There is no wall-clock or fuel budget on a tick: it runs until the view's call returns (see §8).
@@ -155,17 +174,20 @@ roster ─► blob ─► ducktape.view ─► compile ─► seat ─► tick �
  (node)  (cache)   (custom section)  (wasmtime)  (Slot)  (fuel)  (wire)   (ViewTree)  (events)
 ```
 
-1. **Roster.** `Session::connect_answered` (`crates/host/src/session/node.rs`) calls `runtime::connected`,
-   which bumps `Connection.rev` and starts `roster::spawn_roster_read`.
+1. **Roster.** `Session::connect_answered` (`crates/host/src/session/node.rs`) calls its
+   network's `Network::connected` (`runtime/roster.rs`), which binds the network to the
+   chain at its first connect (a node of another chain is refused, `OtherChain`), bumps
+   `Connection.rev` and starts `roster::spawn_roster_read`.
    That thread calls `backend::views::programs` (the `programs`
    query; the app takes every entry it lists), stores the
-   list in the app's `Roster` (`roster::roster`, the
-   one `launch::run` hands the `Rail`), retires seats of programs that left,
+   list in that network's `Roster` (`Network::roster`, the
+   one its `Net` hands its `Rail`), retires seats of programs that left,
    creates a preloaded seat `(program, 0)` for each program and queues a
    load for every seat whose active code moved (or that was never
-   asked of this node), then returns: nothing waits on a load. Each new block (`Session::status_answered` with a moved
-   height → `runtime::deployments_checked`) repeats it, one read in flight
-   at a time. A load that finds the drawn view already current
+   asked of this node), then returns: nothing waits on a load. A head that
+   moves the height (`Session::head_heard`, off the node's `/v1/heads`) and
+   lands where the roster is due (`Network::deployments_due`) repeats it
+   (`Network::deployments_checked`), one read in flight at a time. A load that finds the drawn view already current
    (`Loaded::Unchanged`) only calls `View::reconnect`: its node
    subscriptions open again on the new connection (a `program.changes`
    follower is told to re-read first), and its other tasks of the previous
@@ -177,22 +199,24 @@ roster ─► blob ─► ducktape.view ─► compile ─► seat ─► tick �
    checks the hash, strips the git-style header (`unframe`) and returns the
    `ducktape.view` custom section (`views::VIEW_SECTION`) — or the whole
    blob for a **bare** entry (a view with no program behind it).
-3. **Compile.** `View::load` on the loader thread: `DUCKTAPE_VIEWS_DIR`
-   override first (`seat::view_override`, unverified, logged), else the
-   network's bytes. Either way `View::compile` reads the manifest
-   (upstream `view_wire::manifest::read_manifest`), logs `view_wire_differs`
-   when its wire level (manifest line 6) is not `view_wire::WIRE_LEVEL` (the view runs all the
-   same, and a failure of it says so: `View::failure`), then `compiled_view` compiles through the one
-   `Engine` (`view::engine`: `consume_fuel(true)`, opt level Speed, a
-   wasmtime disk cache under `cache_dir()/view-code`); `runtime::manifest_of`
-   reads the same manifest again for the tab's name and icon and the
-   capabilities.
-   Compiled modules are kept in `ViewCodeCache` by sha256 of the bytes for
-   as long as a view or a seat holds the module; one nobody holds compiles
-   again from the wasmtime disk cache.
+3. **Compile.** `View::load` (`runtime/view/lifecycle.rs`) on the loader thread:
+   `DUCKTAPE_VIEWS_DIR` override first (`seat::view_override`, unverified, logged),
+   then a view the app ships (`OsServices::bundled_view`), else the network's bytes.
+   Either way `View::prepare` reads the manifest
+   (upstream `view_wire::manifest::read_manifest_noting`; a capability this app does
+   not know is warned of and grants nothing), logs `view_wire_differs`
+   when its wire is not this app's (the view runs all the
+   same, and a failure of it says so), and hands the code to the view runner
+   (`ViewRunner::prepare`). The wasmtime runner (`runner/wasmtime.rs`, the desktop's
+   and Android's) compiles it with Cranelift once `view_meter::accepts` takes it, finds
+   the compiled module by the code's sha256 while anything holds it, and keeps
+   compiled code across launches as one file per code (`code_file`), mapped as it is;
+   `runtime::manifest_of` reads the same manifest again for the tab's name and icon
+   and the capabilities.
 4. **Seat / mount.** A **seat** is `seat::Mounted`, one per
-   `(program, instance)` in `seat::registry`, holding a `Slot`:
-   `Loading → Fetching → Compiling → Compiled | Ready(View) | Empty | Failed(Failure)`,
+   `(program, instance)` in its network's seat registry (`Network`'s
+   `seat::Registry`), holding a `Slot`:
+   `Loading → Fetching → Read → Listed → Compiling → Compiled | Ready(View) | Empty | Failed(Failure)`,
    and a `wake` (`watch::Sender<()>`) the loader signals when a load
    installs, a stage shows or a retry is asked. A pane's entity is
    `runtime::Seat` (`seat/entity.rs`), made by `DeskSeats`
@@ -214,13 +238,14 @@ roster ─► blob ─► ducktape.view ─► compile ─► seat ─► tick �
    fetched or compiled again); with that file gone it is queued as a
    load. A seat claimed while its preload is on the way keeps the module
    that preload made, and the pane starts it once the preload lands.
-   `View::instantiate` builds a store whose `ViewLimits`
-   (`view/abi.rs`, a wasmtime `ResourceLimiter`) charges linear memory and
-   table elements against the device's `memory.view_bytes` setting
-   (`backend::view_bytes`; a grow past it traps), and binds `Exports`
-   (`memory`, `alloc`, `init`, `tick`, `snapshot`,
-   `restore`); `View::load` then runs `init` on a fresh view, or `restore`
-   on a replacement.
+   No loader seats a view or begins a call into one: over an empty seat a
+   pane holds, the prepared code is parked on the seat, whose own thread
+   seats it (`View::seated`: an instance with its exports bound, nothing run)
+   and `init`s it (`Loaded::Seat`, `seat::start_in`); a replacement is
+   `restore`d instead (`seat::swap_in`). The wasmtime runner's `ViewLimits`
+   (`runner/wasmtime.rs`) bounds linear memory and tables at the
+   `memory.view_bytes` setting `prepare` was given (`backend::view_bytes`); a
+   grow past it traps as `Fault::Memory`.
 5. **Turn / tick.** A seat is never stepped inside a draw. Every wake ends in
    one `Seat::turn`: a kernel reply (`Replies::changes`), a due
    `clock.ticks` item (a timer the turn re-arms), a `ViewTree` event, moved
@@ -247,7 +272,7 @@ roster ─► blob ─► ducktape.view ─► compile ─► seat ─► tick �
    kernel `Replies`, fires due `clock.ticks`, syncs visibility, offset and
    route subscriptions, and — only if something is pending, the frame said
    `busy`, or there was never a first tree — calls `View::tick`: `arm`
-   starts the fuel count full, `Exports::tick` runs the wasm with the encoded
+   starts the fuel count full, the runner's `begin_tick` runs the wasm with the encoded
    events, `shape` decodes the returned `Frame` (`view_wire::decode`
    refuses one nested deeper than `view_wire::MAX_DEPTH`) and sanitizes it,
    taking the frame's style entries into the held table; a frame `shape`
@@ -349,7 +374,7 @@ anything else begins a call: the drawn view revives on a new page, SPEC
 §6.5), and one whose fresh instance dies
 under its restore (the drawn view untouched). The swap
 installs only if the seat's `generation` is still the one it was asked for
-and the app is still on the node it was asked of (`Connection.rev`). The
+and its network is still on the node it was asked of (`Connection.rev`). The
 new view is `staged`: its first tree is already in `frame`, so the next
 redraw routes its requests without a tick.
 
@@ -379,7 +404,8 @@ title and Retry — `Unreachable` (node or blob), `HashMismatch`,
 `NotListed` (a read roster leaves the program out; a pane claimed before
 its network's roster is read stays loading, and the read loads it),
 `Trapped` (a wasm trap, the panic message
-from `HostState::panic` when there is one), `Refused` (bytes this build does
+the view's `ducktape_view.panicked` import left when there is one, read
+by `runner/wasmtime.rs`'s `panic_message`), `Refused` (bytes this build does
 not run, or a load overtaken), `Wire` (built against another wire than
 this app's). A failed candidate's code is held off (`seat::Retry`) until
 the roster names other code or the person presses Retry (`seat::retry`).
@@ -418,7 +444,7 @@ its meaning; the host and the views name the const, never the string.
 3. **Relay.** `kernel/node.rs` `spawn_method`, behind `spawn_asked` and
    `spawn_consented`, first checks in `connected`
    that the view's own connection (`View.connection`, taken at start and
-   at each reconnect) is still the current `roster::connection()`'s `rev`
+   at each reconnect) is still its network's current one (`Connection::stale`)
    (else `stale_connection`), and asks the node that connection names (else
    `not_connected`); then it takes an in-flight slot (`Replies::admit`) and
    runs the handler
@@ -453,7 +479,7 @@ its meaning; the host and the views name the const, never the string.
    anchors the frame at the tip it reports (`backend::anchor`:
    `Tip{height, id: tip}`), then `Frame::sign` builds `Body{scheme: Ed25519,
    signer, network, anchor, salt, target, payload}` with a random salt
-   (`backend::salt`) and signs `abi::encode(body)` under
+   (`noded_client::wire::salt`) and signs `abi::encode(body)` under
    `FRAME_NAMESPACE`; the bytes go to `/v1/submit` in a `wire::Submit`
    with `preconfirm: Preconfirm::On`, so the node runs the frame at once, keeps its
    writes in the preconfirmed layer, and answers
@@ -522,27 +548,12 @@ where the node holds no such blob and no section where the blob carries
 none by that name, so a view reads a program's interface without the rest
 of its code.
 
-`link.read` (`kernel/node.rs`) reads what an egress link names, off chain:
-`duck://<chain>/egress/<service>/<path>` on the chain in hand (its
-connection's `label#salt`, not the network's bare name), the egress
-being the program the roster's egress role names, becomes a `ReadAsk` the
-seated key (or the reader) signs under `ducktape:egress-read` and posts to
-the node's `/v1/egress/read` (`noded_client::Client::egress_read`, signed
-again at a fresh anchor once when the node says the first went stale). The
-node answers from a service its machine marks shared, and the view gets the
-bytes from the asked offset, the status, type and total, and where the next
-read starts. Any other link is refused `malformed_request`.
-
-An egress link a person opens is a service's own page: `Rail::opening` seats
-the view that declares `browse` on it, as an https link would be, and its web
-pane loads it through the `duck` scheme, whose `artifact::read` asks the same
-route for the whole resource (`Source::Egress`), its type the service's own;
-a read that went from the start to the end answers 200 even where the service
-answered the node's ranges with 206. A link naming only the service
-(`…/egress/<service>`) is answered with a redirect to its folder
-(`…/<service>/`, `Source::Moved`), so a web app a service serves runs there
-with its relative scripts, styles and pictures; nothing outside a shared
-service is read.
+`link.read` (`kernel/node/link.rs`) reads what a link holds, a range at a
+time, bounded by the host's `view_bytes`: a `duck://` file or blob off the
+node its chain names (`artifact::range`, `kernel/node/artifact.rs`), or an
+`http(s)` link fetched from this machine, at a public address only. The
+view gets the bytes from the asked offset, the status, type and total, and
+where the next read starts. Any other link is refused `malformed_request`.
 
 ## 5. The app's own state
 
@@ -565,7 +576,7 @@ loader / roster thread ─► runtime::changes_channel ─► Rail::refresh (row
 ```
 
 No clock beats for the whole app: each timer belongs to the entity whose
-value it moves (`Session`'s 2 s status poll onto `Chain`, `Toast`'s 3.6 s
+value it moves (`Toast`'s 3.6 s
 dismiss, an open menu's 1 s ages in `layers::Chrome`, a `Seat`'s clock
 items and busy frame), so with motion off an app with nothing moving
 draws nothing.
@@ -579,11 +590,13 @@ draws nothing.
   proxy's 5xx; `Disconnected` when the node refuses this app, the device is
   offline, or the heads socket ended until Retry, decided by `Link::after`
   from the error), the failure under the address field. The
-  entity owns the connect attempt and the status poll as `Task`s (dropping
-  one cancels it: a new attempt drops the last, disconnect drops both), a
-  `StatusSource` (a closure answering `/v1/status`; `Session::status_source`
-  is the real one over `backend::RpcClient`, tests pass their own), writes
-  `Chain` (the node's last status: `height`, `heard`, `block_seen`) and
+  entity owns the connect attempt and the follow of the node's `/v1/heads`
+  socket as `Task`s (dropping one cancels it: a new attempt drops the last,
+  disconnect drops both), a `StatusSource` (a closure answering `/v1/status`,
+  asked at connect and after a lost link; `Session::status_source` is the real
+  one, tests pass their own) and a `HeadsSource` (`Session::heads_source`),
+  writes `Chain` from each head and each status answered (`height`, `heard`,
+  `block_seen`, the node's status) and
   `Screen`, and pushes the network into `Account::take_up`. Strictly one
   way — Session → Account → Screen — because an entity read under its own
   `update` panics: `Account` never reads `Session`.
@@ -618,8 +631,10 @@ draws nothing.
 - **Windows** (`shell/entities/windows.rs`). The OS windows: each one's
   handle, root view and own entities (`WindowEntities`: its `Desk`, what
   is open over it, its Spotlight, its `Front` — derived from the desk by
-  an observer — and where the bar's well is), which window is the console
-  and which is in front, and the program in front (`active`: the focused
+  an observer —, where the bar's well is, and the `Net` it shows), every
+  `Net` it holds (the console in front's `home`, each parked console's, a
+  `candidate`'s, the Recent networks'), which window is the console in
+  front and which is in front, and the program in front (`active`: the focused
   pane's, wherever it is, from an observer of every desk, or the one a
   pick or a link just opened), and `Popped` (the pop-outs' windows and
   the one in front, derived from the same observers, which the console's
@@ -629,17 +644,23 @@ draws nothing.
   `instance` on the way out and back), `open_program` (a tab, a pick,
   Spotlight or a link asking for a program: a program the desk does not
   show and a pop-out does brings the pop-out forward), `select_view`,
-  `open_help` / `help_asked`, `open_link` (read against `Session`'s
-  chain: this chain's link routes its view (a files link to a file whose
+  `open_help` / `help_asked`, `open_link` (read against the `home`
+  network's chain: this chain's link routes its view (a files link to a file whose
   extension a view's manifest `opens`, or to a part of that file named
   after it, routes that view instead with the whole path,
-  `runtime::opens`), a chain a set of this device's follows switches to
-  it first and routes there, as a banner's row of it does (`switching`),
-  another chain's opens the seat and says why, an unlisted view toasts, a web link goes to the OS;
+  `runtime::opens`), a chain a `Net` holds opens in that network's own
+  console, brought forward or opened beside the one in front, as a banner's
+  row of it does (`open_in`, `front_console`), a known network's chain the
+  account may visit is entered as a guest (`visit_as_guest`), any other
+  chain's opens the seat and says why, an unlisted view toasts, a web link goes to the OS;
   the route is for one seat: the one `open_program` brings forward, or,
   for a view's link into its own program, that view's own, with nothing
   brought forward),
-  `open_notice`, `sync_appearance`
+  `switch` (a node from a switcher: a network a `Net` holds comes forward in
+  its own console; another is reached as a `candidate` and, once it
+  answers, moved into the console, `console_answered`), `open_apart` (Open
+  separately: that network in its own console beside the one in front),
+  `leave`, `open_notice`, `sync_appearance`
   (the theme, and the OS's dark word back into `Prefs`), `swap_console`
   (the launcher and the desk are one window, resized in place; from an
   observer of `Screen`). A window's activation makes it the front and
@@ -689,9 +710,10 @@ draws nothing.
   `Notifications::refresh`, `Seated` → every desk holding the view
   settles (a window placed before its view came widens to it), `OpenLink`
   → `Windows::open_link`, from that pane. `Seats` holds `Windows` weakly.
-- **Start** (`shell/launch.rs::run`). Makes the entities over the app's
-  roster and notification centre (`Entities::new`), the tray (`tray.rs`:
-  an entity observing the home network's `Session`, `Chain` and
+- **Start** (`shell/launch.rs::run`, the part after the host is up in
+  `shell/boot.rs`). Makes the entities over the host's `Shared` (the
+  `Common` entities and the first network's `Net`; `Entities::new`), the
+  tray (`tray.rs`: an entity observing the home network's `Session`, `Chain` and
   `Notifications`, drawn once at start; its picks go through
   `tray::picked` to `Windows`, the notification centre and
   `notify::pause`) and the console (`Windows::open(Console)`), then
@@ -809,11 +831,10 @@ Connect ─► /v1/status ─► keyring::bind ─► device key ─► account?
    `network-founded` file remembers). `Account::take_up` makes the network
    current (another chain than the last leaves everything of it:
    `SessionEvent::LeftNetwork`), the chain id becomes
-   `ducklink::ChainId::of(network, genesis)`, `runtime::connected` starts
+   `ducklink::ChainId::of(network, genesis)`, its `Network::connected` starts
    the roster read, `Account::open_device_key` and `Account::resolve` run
-   in parallel, and the status poll starts: every `STATUS_EVERY` on the
-   executor's timer, an unanswered poll reads as `Link::after` its error
-   says, one answer recovers.
+   in parallel, and the follow of the node's `/v1/heads` starts: a lost
+   socket reads as `Link::after` its error says, and the next head recovers.
 2. **Device key** (`backend/device_key.rs`, `Account::open_device_key`).
    `DesktopOs::device_key` runs `device_key::open(keyring, legacy)` on the
    blocking pool (`rt::task::blocking`; the phone's `PhoneOs` opens its
@@ -964,7 +985,7 @@ and `shell/layers/launcher/` (screens), `shell/layers/overlays/approve.rs`;
   `prefs.json` (`"debug": true`), launches the app, reads the door file, and walks scenarios through
   these endpoints; element ids such as `rail/<program>` and `pane/<n>/…` are
   its contract. In-repo, `shell/panes_tests.rs`, `shell/screens_tests.rs`
-  and `render/tests/accessibility.rs` read `ax::snapshot` directly.
+  read `ax::snapshot` directly.
 - **Caveat.** Activating the door switches the a11y tree on through the
   same flag an assistive technology sets, so the door proves the tree's
   shape, not that anything reached the OS. The tree stays on after Debug
@@ -985,7 +1006,7 @@ and `shell/layers/launcher/` (screens), `shell/layers/overlays/approve.rs`;
   `DUCKTAPE_PERF=1` keeps the counters `GET /perf` reads (docs/perf/README.md).
 - **Memory settings** (`backend/prefs.rs`): three byte counts under
   `memory` in `prefs.json`. `view_bytes` is what one view's linear memory
-  and tables may grow to (`ViewLimits`, `runtime/view/abi.rs`; the meter's
+  and tables may grow to (`ViewLimits`, `runner/wasmtime.rs`; the meter's
   maximum on JSC and the page). Unless set it is the device's most
   (`backend::device_view_bytes`, read once a run): a whole wasm32 memory,
   4 GiB, or less where the shell's `OsServices::memory_limit` says the device
@@ -1016,7 +1037,7 @@ and `shell/layers/launcher/` (screens), `shell/layers/overlays/approve.rs`;
 - **Memory by owner** (`crates/host/src/memory.rs`). `memory::read` lists
   what each owner holds: each seat's linear memory (grown, and resident
   by `mincore`) and picture bytes, each notifier's linear memory (the
-  network in hand's and every followed network's), the compiled code the
+  notifiers of every network the app holds), the compiled code the
   runner maps, each seat's decoded rasters, each window's SVG rasters and
   the bundled faces, beside the OS's own figures, which the shell reads
   (`OsServices::memory`; the desktop's `src/os/memory.rs`: macOS's
@@ -1043,10 +1064,10 @@ and `shell/layers/launcher/` (screens), `shell/layers/overlays/approve.rs`;
   takes the mutex only to park the prepared code and to install a load. The entities' `Task`s (`spawn_on_runtime`) are polled
   and dropped on the window thread inside the kernel's runtime (HTTP bodies decode there). A call draws only the
   layers observing the entities it moved, and nothing beats for the whole
-  app: a status poll that finds the height where it was notifies nobody.
+  app: a head that leaves the height where it was moves nothing drawn.
   `Roster::rail()`,
   which locks every seat, runs once per roster or seat change
-  (`entities::Rail`), never at a draw: the bar, the pane strips, the
+  (`session::Rail`), never at a draw: the bar, the pane strips, the
   empty panes, Spotlight and Settings read the `Rail`'s rows.
 - **Off-thread.** View loads, roster reads, node I/O, describe, banners and
   key opening are off the window thread (§2).
@@ -1077,8 +1098,8 @@ House words, and where one word means several things.
   kernel contract" (§4).
 - **roster** — the node's program list as the programs role answers it
   (`backend::views::programs`, kept in a `Roster`: the app's one is
-  `roster::roster`, and a test builds its own). "Registry" is
-  `seat::registry()`, the seat map. **bare** — a roster entry whose
+  `Network::roster`, one per network, and a test builds its own). "Registry"
+  is a network's `seat::Registry`, its seat map. **bare** — a roster entry whose
   blob is the view itself.
 - **program** — in code, a program's name as the roster lists it,
   interned to `&'static str` (`runtime::intern`) and used as the view's
@@ -1138,8 +1159,7 @@ House words, and where one word means several things.
 - **method / capability / operation** — a request kind is
   `<capability>.<operation>`; `Capability` is the typed part before the dot
   that a manifest must declare; `wire::methods` holds every request and
-  reply type. Older docs said "door" for a method; today **door** means
-  only the AX test door.
+  reply type. **door** means only the AX test door.
 - **kernel** — the host-side router in `runtime/kernel.rs`, not an OS
   kernel and not the node. **Replies** — its per-view answer queue.
   **in flight / admit / settled** — a running request's slot
@@ -1165,8 +1185,9 @@ House words, and where one word means several things.
   draws the pane area. Unrelated.
 - **override** — `DUCKTAPE_VIEWS_DIR`: a developer's `<program>_view.wasm`
   files replace the network's views, unverified, logged.
-- **console** — the main OS window (`WindowKind::Console`, `Windows::console`):
-  the launcher first, then the desk. Also the AX door's window names
+- **console** — a network's main OS window (`WindowKind::Console`):
+  the launcher first, then the desk. `Windows::console` is the one in
+  front, showing `home`; every other network's open console is parked. Also the AX door's window names
   `console`, `console2`, ….
 - **launcher** — every screen before the desk (Connect, key, phrase,
   recover, account), in the console at launcher size, while `Screen` is
@@ -1203,7 +1224,7 @@ House words, and where one word means several things.
   shows the group as one tile opening a page of its views (`Page::Group`,
   `crates/phone/src/shell/group.rs`), the menu bar draws the group as one tab where its first view's tab stood (`rail-group/<group>`), whose menu (`Popover::Group`) lists its views and opens the one picked as its tab would, and Search names a grouped view's
   group beside it
-  (`Roster::rail`, read into `entities::Rail` once per change the roster's
+  (`Roster::rail`, read into `session::Rail` once per change the roster's
   channel reports). The name is from an older side rail and survives in
   AX ids (`rail/<program>`, `rail/<program>/<instance>`, `rail-search`) that
   qa depends on.
@@ -1256,7 +1277,7 @@ House words, and where one word means several things.
   (`notify_init`/`notify_tick` and a `ducktape.notify.manifest` section), or
   in code packed before that a module of its own (`ducktape.notify` in its
   code blob): what becomes a notice is decided there, by the program. The
-  app runs one per listed program on the network in hand, off the window
+  app runs one per listed program on each network it holds, off the window
   thread, as a `View` with no tree seated by the shell's runner by the
   entries `runtime/notifier.rs` names (`Entries::Notifier` in a view's
   module, `Entries::View` for a module of its own); a roster read
@@ -1338,9 +1359,9 @@ House words, and where one word means several things.
   then the sentence names both). To bypass the
   node, point `DUCKTAPE_VIEWS_DIR` at a directory of `<program>_view.wasm`.
   `RUST_LOG=ducktape::perf=debug` shows per-tick fuel.
-- **Run against a node.** Start a node from `ducktape-industries/ducktape`
+- **Run against a node.** Start a node from forge's `core`
   (at the rev README names), then `cargo run -p ducktape-app`;
-  `DUCKTAPE_RPC=<url>` skips the connect screen. Keys go to the OS store;
+  `--node <url>` opens that node's network. Keys go to the OS store;
   `DUCKTAPE_DEVICE_KEY_STORE=file` and XDG variables point a scratch run
   elsewhere (`backend/app_dirs.rs`).
 - **Run the AX door.** Turn on Debug mode (Settings › About) in any build, then
