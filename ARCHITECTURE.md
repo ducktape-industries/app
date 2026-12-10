@@ -913,6 +913,14 @@ Connect ─► /v1/status ─► keyring::bind ─► device key ─► account?
    password shows `Screen::Unlock` in a console raised for it, in every layout.
    "Sign in" always opens the key afresh, and so does `host.show` `Place::Account`
    while no key is seated.
+   Where the device stands is one outcome the host derives, `AccountState::standing`:
+   `Standing::Checking` while the key opens or the node has not yet said whose it
+   is, `SignedOut` with no key open, `NoAccount` once the node says the open key
+   holds none, and `Account` with its number and name; a visitor stands by the home
+   key it signs with, and is checking until this network has issued its account.
+   The bar's account button and its menu, Spotlight's "Create account" and the
+   tray draw from it alone: nothing while checking, "Sign in" signed out,
+   "Create account" for no account, the name and the menu for an account.
 3. **Account** (`backend/identity.rs` `account_of_key` →
    `Account::resolved`). A key with an account goes to `Screen::Desk`; one
    without goes to `Screen::Account`, which offers:

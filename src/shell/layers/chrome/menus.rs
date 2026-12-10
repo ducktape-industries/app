@@ -7,7 +7,7 @@ use crate::a11y::Control as _;
 use crate::shell::entities::{Account, Founding, Overlay, Popover, Session};
 use crate::shell::ink::{Ink, mono, sans, words};
 use crate::shell::status_bar::pulse;
-use ducktape_host::session::{Link, NetworkAction, SWITCHER_TAIL, Surface, networks_of};
+use ducktape_host::session::{Link, NetworkAction, SWITCHER_TAIL, Standing, Surface, networks_of};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -176,15 +176,10 @@ impl Chrome {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let bar = self.drawn.read(cx).get().bar.clone();
-        let (account, network) = (bar.account, bar.network);
-        let (name, number) = match &account {
-            Some(Some((number, name))) => (name.clone(), Some(*number)),
-            _ => ("Signed in".to_owned(), None),
+        let Standing::Account(number, name) = bar.standing else {
+            return div().into_any_element();
         };
-        let detail = match number {
-            Some(number) => format!("account {number} · {network}"),
-            None => network,
-        };
+        let detail = format!("account {number} · {}", bar.network);
         let menu = Overlay::Menu(Popover::Account);
         let account_view = self
             .drawn
@@ -220,37 +215,34 @@ impl Chrome {
                 ink,
             ));
         }
-        if let Some(number) = number {
-            rows = rows.child(self.menu_row(
-                "copy-account",
-                "Copy account number",
-                move |cx| {
-                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(number.to_string()))
+        rows = rows.child(self.menu_row(
+            "copy-account",
+            "Copy account number",
+            move |cx| {
+                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(number.to_string()))
+            },
+            ink,
+        ));
+        rows = rows
+            .child(self.menu_row(
+                "add-device",
+                "Add a device…",
+                {
+                    let open = self.overlaying(|overlays, cx| overlays.open(Overlay::Approve, cx));
+                    let forget = self.on_account(Account::approve_open);
+                    move |cx: &mut App| {
+                        open(cx);
+                        forget(cx);
+                    }
                 },
                 ink,
+            ))
+            .child(self.menu_row(
+                "recovery-key",
+                "Make a recovery key…",
+                self.closing(menu, self.on_account(Account::recovery_key_make)),
+                ink,
             ));
-            rows = rows
-                .child(self.menu_row(
-                    "add-device",
-                    "Add a device…",
-                    {
-                        let open =
-                            self.overlaying(|overlays, cx| overlays.open(Overlay::Approve, cx));
-                        let forget = self.on_account(Account::approve_open);
-                        move |cx: &mut App| {
-                            open(cx);
-                            forget(cx);
-                        }
-                    },
-                    ink,
-                ))
-                .child(self.menu_row(
-                    "recovery-key",
-                    "Make a recovery key…",
-                    self.closing(menu, self.on_account(Account::recovery_key_make)),
-                    ink,
-                ));
-        }
         let body = div()
             .flex()
             .flex_col()

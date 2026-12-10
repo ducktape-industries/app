@@ -9,7 +9,7 @@ use super::{
 };
 use crate::runtime::{RailRow, Seat};
 use ducktape_host::session::{
-    AccountState, Derived, KnownState, Reads, SessionState, TeardownState,
+    AccountState, Derived, KnownState, Reads, SessionState, Standing, TeardownState,
 };
 use gpui_kit::{App, AppContext as _, Entity, WeakEntity};
 use std::collections::BTreeMap;
@@ -210,7 +210,7 @@ fn reached<'a>(
         connected: reads.read(&net.session).get().connected,
         rail: reads.read(&net.rail).rows(),
         keyed: !account.signer_key().is_empty(),
-        without_an_account: matches!(account.account, Some(None)),
+        without_an_account: account.standing() == Standing::NoAccount,
         held,
     }
 }

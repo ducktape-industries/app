@@ -30,7 +30,7 @@ use super::super::{
     PaneMessage, WindowKey, WindowRoot, chord_label, keys, pane_hold, screens, theme,
 };
 use crate::a11y::Control as _;
-use ducktape_host::session::Link;
+use ducktape_host::session::{Link, Standing};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -791,9 +791,10 @@ impl Chrome {
         ink: &Ink,
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> (Stateful<Div>, Option<AnyElement>) {
-        match (&bar.account, bar.unlocked) {
-            (_, false) => (
+    ) -> Option<(Stateful<Div>, Option<AnyElement>)> {
+        match &bar.standing {
+            Standing::Checking => None,
+            Standing::SignedOut => Some((
                 item(
                     "sign-in",
                     "Sign in".into(),
@@ -804,8 +805,8 @@ impl Chrome {
                 )
                 .child(div().underline().child("Sign in")),
                 None,
-            ),
-            (Some(None), true) => (
+            )),
+            Standing::NoAccount => Some((
                 item(
                     "rail-account",
                     "Create account".into(),
@@ -816,14 +817,10 @@ impl Chrome {
                 )
                 .child(div().underline().child("Create account")),
                 None,
-            ),
-            (account, true) => {
-                let name = match account {
-                    Some(Some((_, name))) => name.clone(),
-                    _ => "Signed in".to_owned(),
-                };
+            )),
+            Standing::Account(_, name) => {
                 let shown = match narrow {
-                    true => screens::initials(&name),
+                    true => screens::initials(name),
                     false => name.clone(),
                 };
                 let open = bar.open == Some(Overlay::Menu(Popover::Account));
@@ -837,7 +834,7 @@ impl Chrome {
                 )
                 .aria_expanded(open)
                 .child(shown);
-                (button, open.then(|| self.account_menu(ink, window, cx)))
+                Some((button, open.then(|| self.account_menu(ink, window, cx))))
             }
         }
     }
@@ -960,7 +957,7 @@ impl Chrome {
             .child(Self::hung(self.network(&bar, true, ink, cx)))
             .child(Self::hung(self.bell(&bar, ink, window, cx)))
             .child(Self::hung(self.node(&bar, ink, window, cx)))
-            .child(Self::hung(self.who(&bar, true, ink, window, cx)))
+            .children(self.who(&bar, true, ink, window, cx).map(Self::hung))
             .into_any_element()
     }
 
@@ -979,7 +976,7 @@ impl Chrome {
             for row in &bar.rows {
                 (row.program, &row.label, row.note, row.ships, &row.group).hash(&mut hasher);
             }
-            (bar.unlocked, &bar.account).hash(&mut hasher);
+            bar.standing.hash(&mut hasher);
             hasher.finish()
         };
         let remade = self.bar_made != made_of;
@@ -1157,7 +1154,7 @@ impl Chrome {
             .child(self.search(narrow, ink))
             .child(Self::hung(self.bell(&bar, ink, window, cx)))
             .child(Self::hung(self.node(&bar, ink, window, cx)))
-            .child(Self::hung(self.who(&bar, narrow, ink, window, cx)))
+            .children(self.who(&bar, narrow, ink, window, cx).map(Self::hung))
             .child(self.gear(ink))
             .into_any_element()
     }

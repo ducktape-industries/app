@@ -61,7 +61,33 @@ pub struct AnsweringAgents {
     pub read: Result<Vec<backend::AnsweringAgent>, String>,
 }
 
+/// Where this device stands on the network in hand, as every surface that shows the account draws it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Standing {
+    /// The key is opening, or the node has not yet named the account it signs for.
+    Checking,
+    /// No key is open here: signing in is offered.
+    SignedOut,
+    /// The key is open and the node says it holds no account.
+    NoAccount,
+    /// The key's account: its number and name.
+    Account(u64, String),
+}
+
 impl AccountState {
+    pub fn standing(&self) -> Standing {
+        let seat_open = matches!(self.key, backend::KeySeat::Open(_));
+        let signs_here = seat_open || self.guest_signs_with_home_key;
+        let opening = self.key == backend::KeySeat::Opening;
+        match (signs_here, opening, &self.account) {
+            (true, _, None) => Standing::Checking,
+            (true, _, Some(None)) => Standing::NoAccount,
+            (true, _, Some(Some((number, name)))) => Standing::Account(*number, name.clone()),
+            (false, true, _) => Standing::Checking,
+            (false, false, _) => Standing::SignedOut,
+        }
+    }
+
     pub fn signer_key(&self) -> &str {
         match &self.key {
             backend::KeySeat::Open(public) => public,
@@ -1268,5 +1294,56 @@ mod tests {
         assert!(!quiz_matches(&phrase, [4, 11, 19], &answers("", "", "")));
         let asked = quiz_positions(24);
         assert!(asked[0] < asked[1] && asked[1] < asked[2] && asked[2] < 24);
+    }
+
+    #[test]
+    fn the_account_is_checked_until_the_key_is_open_and_the_node_has_answered() {
+        use backend::KeySeat;
+        let open = || KeySeat::Open("ab".into());
+        let ada = Some(Some((7, "ada".to_string())));
+        let cases = [
+            (KeySeat::Opening, None, Standing::Checking),
+            (KeySeat::Opening, ada.clone(), Standing::Checking),
+            (open(), None, Standing::Checking),
+            (open(), Some(None), Standing::NoAccount),
+            (open(), ada.clone(), Standing::Account(7, "ada".into())),
+            (KeySeat::Closed, None, Standing::SignedOut),
+            (KeySeat::Locked, ada, Standing::SignedOut),
+            (KeySeat::Password, None, Standing::SignedOut),
+            (KeySeat::Failed("no".into()), None, Standing::SignedOut),
+        ];
+        for (key, account, standing) in cases {
+            let state = AccountState {
+                key: key.clone(),
+                account: account.clone(),
+                ..AccountState::default()
+            };
+            assert_eq!(state.standing(), standing, "{key:?} {account:?}");
+        }
+    }
+
+    #[test]
+    fn a_guest_stands_by_the_home_key_it_signs_with() {
+        let visiting = |home_signs, account| AccountState {
+            key: backend::KeySeat::Closed,
+            account,
+            guest_signs_with_home_key: home_signs,
+            ..AccountState::default()
+        };
+        let issued = Some(Some((9, "ada@home".to_string())));
+        let cases = [
+            (
+                true,
+                issued.clone(),
+                Standing::Account(9, "ada@home".into()),
+            ),
+            (true, None, Standing::Checking),
+            (false, issued, Standing::SignedOut),
+            (false, None, Standing::SignedOut),
+        ];
+        for (home_signs, account, standing) in cases {
+            let state = visiting(home_signs, account.clone());
+            assert_eq!(state.standing(), standing, "{home_signs} {account:?}");
+        }
     }
 }

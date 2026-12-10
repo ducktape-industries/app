@@ -1,5 +1,5 @@
 //! The scenes the shell's screen tests open on: the launcher's layout step
-//! and the desk of a connected node.
+//! and the desk of a connected node, signed in as account 7.
 use super::*;
 
 fn booted(screen: Screen, key: bool) -> Seed {
@@ -10,6 +10,7 @@ fn booted(screen: Screen, key: bool) -> Seed {
     seed.screen = screen;
     if key {
         seed.account.key = ducktape_host::backend::KeySeat::Open("ab".into());
+        seed.account.account = Some(Some((7, "ada".into())));
     }
     seed
 }

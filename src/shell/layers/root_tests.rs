@@ -1154,6 +1154,7 @@ fn a_views_deferred_draw_takes_no_click_outside_its_pane(cx: &mut TestAppContext
     seed.center = Default::default();
     seed.screen = Screen::Desk;
     seed.account.key = ducktape_host::backend::KeySeat::Open("ab".into());
+    seed.account.account = Some(Some((7, "ada".into())));
     let (app, _, view, mut native) = open_console(seed, cx);
     crate::runtime::seat_drawing_for_test(&app.net.network, HOSTILE, 400, hostile);
     crate::runtime::seat_drawing_for_test(&app.net.network, NEIGHBOUR, 400, neighbour);

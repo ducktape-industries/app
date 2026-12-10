@@ -7,7 +7,8 @@ use super::{
 };
 use crate::runtime::{RailRow, Seat};
 use ducktape_host::session::{
-    AccountState, Derived, KnownNetwork, KnownState, Link, Reads, SessionState, networks_of,
+    AccountState, Derived, KnownNetwork, KnownState, Link, Reads, SessionState, Standing,
+    networks_of,
 };
 use gpui_kit::{App, AppContext as _, Entity};
 use std::collections::BTreeMap;
@@ -31,8 +32,7 @@ pub(crate) struct Bar {
     pub(crate) connecting: bool,
     pub(crate) link: Link,
     pub(crate) unread: usize,
-    pub(crate) unlocked: bool,
-    pub(crate) account: Option<Option<(u64, String)>>,
+    pub(crate) standing: Standing,
     pub(crate) open: Option<Overlay>,
     pub(crate) focused: Option<&'static str>,
     pub(crate) listed: Vec<Listed>,
@@ -108,8 +108,7 @@ impl ChromeSources {
             connecting: session.connecting,
             link: session.link.clone(),
             unread: notifications.unread(),
-            unlocked: !account.signer_key().is_empty(),
-            account: account.account.clone(),
+            standing: account.standing(),
             open,
             focused: front.focused,
             listed: [&front.open[..], &popped.open[..]].concat(),

@@ -832,3 +832,50 @@ fn the_unread_badge_has_one_shape_wherever_the_bell_hangs(cx: &mut TestAppContex
     let spanned = |b: [f64; 4]| (b[2] - b[0], b[3] - b[1]);
     assert_eq!(spanned(one), spanned(other), "{shapes:?}");
 }
+
+#[gpui_kit::test]
+fn the_account_button_waits_until_the_account_is_known(cx: &mut TestAppContext) {
+    use crate::backend::KeySeat;
+    let opened = || KeySeat::Open("ab".into());
+    let ada = Some(Some((7, "ada".to_string())));
+    let cases = [
+        (KeySeat::Opening, None, None),
+        (opened(), None, None),
+        (KeySeat::Closed, None, Some(("shell:sign-in", "Sign in"))),
+        (
+            opened(),
+            Some(None),
+            Some(("shell:rail-account", "Create account")),
+        ),
+        (opened(), ada, Some(("shell:rail-account", "Account: ada"))),
+    ];
+    for layout in [
+        crate::backend::Layout::MenuBar,
+        crate::backend::Layout::Sidebar,
+    ] {
+        for (key, account, expected) in cases.clone() {
+            let mut seed = seeds::desk();
+            seed.prefs.layout = Some(layout);
+            seed.account.key = key.clone();
+            seed.account.account = account.clone();
+            let (_view, mut native) = open(seed, cx);
+            let nodes = native.update(draw);
+            let nodes = nodes.as_array().unwrap();
+            let bar_drawn = nodes.iter().any(|node| node["id"] == "shell:settings");
+            assert!(bar_drawn, "{layout:?} {key:?}: no bar in {nodes:?}");
+            let drawn: Vec<(&str, &str)> = nodes
+                .iter()
+                .filter(|node| node["id"] == "shell:sign-in" || node["id"] == "shell:rail-account")
+                .map(|node| {
+                    let id = node["id"].as_str().unwrap_or_default();
+                    (id, node["name"].as_str().unwrap_or_default())
+                })
+                .collect();
+            assert_eq!(
+                drawn,
+                Vec::from_iter(expected),
+                "{layout:?} {key:?} {account:?}"
+            );
+        }
+    }
+}

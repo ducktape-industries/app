@@ -183,8 +183,7 @@ pub(crate) fn listed(
                 Some(named.clone()),
             ));
         }
-        let can_create_one = reached.keyed & reached.without_an_account;
-        if can_create_one {
+        if reached.without_an_account {
             let spot = Spot::CreateAccount;
             let title = "Create account".into();
             rows.push(row(

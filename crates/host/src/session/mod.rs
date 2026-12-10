@@ -26,7 +26,7 @@ mod teardown;
 mod toast;
 mod wakes;
 
-pub use account::{Account, AccountEvent, AccountState, AnsweringAgents, Secret, Visit};
+pub use account::{Account, AccountEvent, AccountState, AnsweringAgents, Secret, Standing, Visit};
 pub use chain::Chain;
 pub use founding::{
     Adding, Attached, Choice, Course, Founded, Founding, FoundingState, HARNESS, Heard, Input,

@@ -54,11 +54,11 @@ impl Chrome {
             .border_color(ink.line)
             .child(foot(self.bell(&bar, ink, window, cx)))
             .child(foot(self.node(&bar, ink, window, cx)))
-            .child({
-                let (who, menu) = self.who(&bar, false, ink, window, cx);
-                foot((who.flex_1().min_w_0().overflow_hidden(), menu))
+            .child(match self.who(&bar, false, ink, window, cx) {
+                Some((who, menu)) => foot((who.flex_1().min_w_0().overflow_hidden(), menu))
                     .flex_1()
-                    .min_w_0()
+                    .min_w_0(),
+                None => div().flex_1().min_w_0(),
             })
             .child(self.gear(ink).h_full());
         div()

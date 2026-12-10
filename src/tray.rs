@@ -7,7 +7,7 @@ use crate::runtime::notify::Entry;
 use crate::shell::entities::{
     AccountState, Entities, Known, KnownState, Net, Prefs, SessionState, Slice, Windows,
 };
-use ducktape_host::session::Link;
+use ducktape_host::session::{Link, Standing};
 use futures::channel::mpsc::{UnboundedReceiver, unbounded};
 use gpui_kit::{App, AppContext as _, Context, Entity, Subscription};
 use std::cmp::Reverse;
@@ -243,8 +243,9 @@ impl Snapshot {
 fn you(seen: &Seen, place: &str) -> Item {
     use ducktape_host::session::{NetworkAction, Surface, networks_of};
     let session = seen.session;
-    let label = match &seen.account.account {
-        Some(Some((_, name))) => format!("{name} · {place}"),
+    let standing = seen.account.standing();
+    let label = match &standing {
+        Standing::Account(_, name) => format!("{name} · {place}"),
         _ => place.to_owned(),
     };
     let mut items = vec![Item::Header("Networks".into())];
@@ -266,7 +267,7 @@ fn you(seen: &Seen, place: &str) -> Item {
     items.push(Item::Row(row("Add a network…", Pick::AddNetwork)));
     items.push(Item::Row(row("Manage networks…", Pick::ManageNetworks)));
     items.push(Item::Line);
-    if matches!(seen.account.account, Some(Some(_))) {
+    if matches!(standing, Standing::Account(..)) {
         items.push(Item::Row(row("Account…", Pick::Account)));
     }
     items.push(Item::Row(Row {
