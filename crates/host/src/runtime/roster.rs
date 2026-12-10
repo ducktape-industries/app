@@ -470,6 +470,24 @@ pub(super) fn networks() -> Vec<Arc<Network>> {
     every.iter().filter_map(std::sync::Weak::upgrade).collect()
 }
 
+/// A network the app has open and reaches: its node, its name, and its linked-network user.
+pub struct OpenNetwork {
+    pub client: crate::backend::RpcClient,
+    pub network: String,
+    pub guest: Option<Guest>,
+}
+
+pub fn open_network(network: &str) -> Option<OpenNetwork> {
+    networks().into_iter().find_map(|held| {
+        let (client, name) = held.reached_client()?;
+        (name == network).then(|| OpenNetwork {
+            client,
+            network: name,
+            guest: held.guest(),
+        })
+    })
+}
+
 /// The network bound to `chain`, if the app holds one: for what reaches
 /// the app naming a chain alone (the push server's notices, its reads).
 pub(super) fn of_chain(chain: &str) -> Option<Arc<Network>> {

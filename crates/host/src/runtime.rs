@@ -44,7 +44,9 @@ pub mod web;
 #[cfg(feature = "call")]
 pub(crate) use kernel::live::Subscribed;
 pub use kernel::live::{HostLive, HostPublication, HostSubscription, TrackHeard};
-pub use kernel::{Answered, artifact, day, local_offset, set_debug, set_in_front};
+pub use kernel::{
+    Answered, Sent, artifact, day, local_offset, send_landed, set_debug, set_in_front,
+};
 #[cfg(feature = "ui")]
 pub(crate) use kernel::{Writes, writes};
 // a host with no screen runs each program's notifier per account (`crates/pushd`)
@@ -59,7 +61,8 @@ pub use kernel::shown_title;
 pub use kernel::plain;
 pub use kernel::slot;
 pub use roster::{
-    Guest, Network, OtherChain, Roster, chain_named, chain_of, changes_channel, named, slug, visit,
+    Guest, Network, OpenNetwork, OtherChain, Roster, chain_named, chain_of, changes_channel, named,
+    open_network, slug, visit,
 };
 pub use roster::{Link, Prep, RailRow, Ships, key_props, props, valid_route};
 pub use seat::{Back, Failure};

@@ -1,0 +1,39 @@
+//! The grants the app gateway holds, as Settings draws them: read from the gateway, which
+//! owns them, each time the page draws, and drawn again when the gateway says they changed.
+use gpui_kit::Context;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SessionRow {
+    pub(crate) id: u64,
+    pub(crate) session: String,
+    pub(crate) chain: String,
+    pub(crate) rights: String,
+}
+
+#[derive(Default)]
+pub(crate) struct Sessions;
+
+impl Sessions {
+    pub(crate) fn new() -> Self {
+        Self
+    }
+
+    pub(crate) fn granted(&self) -> Vec<SessionRow> {
+        (crate::gateway::granted().into_iter())
+            .map(|grant| SessionRow {
+                id: grant.id,
+                chain: grant.chain(),
+                rights: grant.rights.named().join(" · "),
+                session: grant.session,
+            })
+            .collect()
+    }
+
+    pub(crate) fn changed(&mut self, cx: &mut Context<Self>) {
+        cx.notify();
+    }
+
+    pub(crate) fn revoke(&self, id: u64) {
+        crate::gateway::revoke(id);
+    }
+}

@@ -6,11 +6,14 @@
 //! written by its own methods and by nothing else. `DeskSeats` tells the
 //! shared `Seats` which panes the windows' desks hold.
 
+pub(crate) mod actions;
 mod arrangement;
 mod chrome_drawn;
 mod desk;
 mod dot;
 mod front;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod gateway;
 mod help_drawn;
 mod overlay_drawn;
 mod overlays;
@@ -18,6 +21,8 @@ mod pane_drawn;
 mod programs_drawn;
 mod root_drawn;
 mod seats;
+#[cfg(not(target_arch = "wasm32"))]
+mod sessions;
 mod sidebar_slot;
 mod slot_feed;
 mod spotlight;
@@ -47,6 +52,8 @@ pub(crate) use pane_drawn::{PaneDrawn, PaneSources, Panes, StripDrawn};
 pub(crate) use programs_drawn::{ProgramsDrawn, ProgramsSources};
 pub(crate) use root_drawn::{RootDrawn, RootSources};
 pub(crate) use seats::DeskSeats;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use sessions::Sessions;
 pub(crate) use sidebar_slot::SidebarSlot;
 pub(crate) use slot_feed::SlotFeed;
 pub(crate) use spotlight::{Reached, SpotNetwork, Spotlight, listed};
@@ -69,6 +76,8 @@ use gpui_kit::{App, AppContext as _, Entity};
 pub(crate) struct Entities {
     shared: Shared,
     pub(crate) windows: Entity<Windows>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) sessions: Entity<Sessions>,
 }
 
 impl std::ops::Deref for Entities {
@@ -86,7 +95,12 @@ impl Entities {
         windows.update(cx, |windows, _| windows.followed_by(desk_seats));
         let slot_feed = cx.new(|cx| SlotFeed::new(&windows, &shared.prefs, cx));
         windows.update(cx, |windows, _| windows.fed_by(slot_feed));
-        Self { shared, windows }
+        Self {
+            #[cfg(not(target_arch = "wasm32"))]
+            sessions: windows.read(cx).sessions(),
+            shared,
+            windows,
+        }
     }
 
     #[cfg(test)]

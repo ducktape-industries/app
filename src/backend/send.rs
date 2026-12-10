@@ -5,12 +5,12 @@
 use std::fmt;
 use std::sync::Arc;
 
-use borsh_json::{Fault, Interface, SECTION, Unreadable};
+use ducktape_host::runtime::Sent as Landing;
 use noded_client::hex::{hex_decode, hex_encode};
-use noded_client::wire::{Receipt, Status, TxAsk, TxRef};
+use noded_client::wire::Status;
 use serde_json::Value;
 
-use super::views::Fetch;
+use super::convert::{self, Unconverted};
 use super::{RecentEndpoint, RpcClient};
 
 pub(crate) const USAGE: &str =
@@ -92,9 +92,13 @@ pub(crate) struct Bound {
 }
 
 impl Bound {
-    fn full(&self) -> String {
-        format!("{}+{}", self.network, self.founded)
+    pub(crate) fn full(&self) -> String {
+        chain_name(&self.network, self.founded)
     }
+}
+
+pub(crate) fn chain_name(network: &str, founded: u64) -> String {
+    format!("{network}+{founded}")
 }
 
 pub(crate) fn bound(recent: &[RecentEndpoint]) -> Vec<Bound> {
@@ -115,30 +119,24 @@ pub(crate) struct Target {
     pub(crate) url: String,
 }
 
-impl Target {
-    fn runs(&self, status: &Status) -> bool {
-        let named = status.network == self.network;
-        let founded = self.founded.is_none_or(|founded| founded == status.time);
-        named && founded
-    }
+pub(crate) fn runs(network: &str, founded: Option<u64>, status: &Status) -> bool {
+    let named = status.network == network;
+    let founded = founded.is_none_or(|founded| founded == status.time);
+    named && founded
+}
+
+pub(crate) fn named<'a>(bound: &'a [Bound], asked: &str) -> Option<&'a Bound> {
+    (bound.iter().find(|chain| chain.full() == asked))
+        .or_else(|| bound.iter().find(|chain| chain.network == asked))
 }
 
 pub(crate) fn target(bound: &[Bound], asked: &str) -> Option<Target> {
-    if let Some(chain) = bound.iter().find(|chain| chain.full() == asked) {
-        return Some(Target {
-            network: chain.network.clone(),
-            founded: Some(chain.founded),
-            url: chain.url.clone(),
-        });
-    }
-    bound
-        .iter()
-        .find(|chain| chain.network == asked)
-        .map(|chain| Target {
-            network: chain.network.clone(),
-            founded: None,
-            url: chain.url.clone(),
-        })
+    let chain = named(bound, asked)?;
+    Some(Target {
+        network: chain.network.clone(),
+        founded: (chain.full() == asked).then_some(chain.founded),
+        url: chain.url.clone(),
+    })
 }
 
 #[derive(Debug)]
@@ -160,36 +158,11 @@ pub(crate) enum Failure {
     },
     Key(String),
     Password(std::io::Error),
-    Unrostered(Fetch),
-    Unlisted(String),
-    Uncoded {
-        program: String,
-        fetch: Fetch,
-    },
-    Schemaless(String),
-    Unreadable {
-        program: String,
-        why: Unreadable,
-    },
-    Unencoded {
-        program: String,
-        fault: Fault,
-    },
-    Unsigned(view_wire::Error),
-    Unsent(noded_client::Error),
-    Refused(abi::Refusal),
+    Unconverted(Unconverted),
+    Unsent(view_wire::Error),
     InDoubt {
         frame: [u8; 32],
         until: u64,
-        error: noded_client::Error,
-    },
-    Unlanded {
-        frame: [u8; 32],
-        until: u64,
-    },
-    Unfollowed {
-        frame: [u8; 32],
-        error: noded_client::Error,
     },
 }
 
@@ -229,47 +202,14 @@ impl fmt::Display for Failure {
                 "tried {url}, which runs {chain}; this device holds no key for that chain"
             ),
             Failure::Password(error) => write!(f, "the password could not be read: {error}"),
-            Failure::Unrostered(fetch) => {
-                write!(f, "the programs role's roster could not be read: {fetch}")
+            Failure::Unconverted(unconverted @ Unconverted::Schemaless(_)) => {
+                write!(f, "{unconverted}; send its bytes as hex or base64")
             }
-            Failure::Unlisted(program) => {
-                write!(f, "the network runs no program called {program}")
-            }
-            Failure::Uncoded { program, fetch } => {
-                write!(f, "the code of {program} could not be read: {fetch}")
-            }
-            Failure::Schemaless(program) => write!(
+            Failure::Unconverted(unconverted) => write!(f, "{unconverted}"),
+            Failure::Unsent(error) => write!(f, "{}: {}", error.code, error.message),
+            Failure::InDoubt { frame, until } => write!(
                 f,
-                "the code of {program} carries no {SECTION} section, so no JSON encodes for it; send its bytes as hex or base64"
-            ),
-            Failure::Unreadable { program, why } => {
-                write!(f, "the {SECTION} section of {program}'s code {why}")
-            }
-            Failure::Unencoded { program, fault } => {
-                write!(f, "the op does not fit {program}'s schema: {fault}")
-            }
-            Failure::Unsigned(error) => write!(f, "{}: {}", error.code, error.message),
-            Failure::Unsent(error) => write!(f, "the frame did not reach the node: {error}"),
-            Failure::Refused(refusal) => {
-                write!(f, "refused {}: {}", refusal.reason, refusal.sentence)
-            }
-            Failure::InDoubt {
-                frame,
-                until,
-                error,
-            } => write!(
-                f,
-                "the node's answer to frame {} went missing ({error}); it may still land by block {until}",
-                hex_encode(frame)
-            ),
-            Failure::Unlanded { frame, until } => write!(
-                f,
-                "no block carried frame {} by block {until}, the last that may",
-                hex_encode(frame)
-            ),
-            Failure::Unfollowed { frame, error } => write!(
-                f,
-                "frame {} was preconfirmed, but the block that carries it could not be read: {error}",
+                "the node's answer to frame {} went missing; it may still land by block {until}",
                 hex_encode(frame)
             ),
         }
@@ -383,8 +323,8 @@ async fn reach(client: &RpcClient, target: &Target) -> Result<Status, Failure> {
         Ok(status) => status,
         Err(error) => return Err(Failure::Unreached { url, error }),
     };
-    if !target.runs(&status) {
-        let runs = format!("{}+{}", status.network, status.time);
+    if !runs(&target.network, target.founded, &status) {
+        let runs = chain_name(&status.network, status.time);
         return Err(Failure::Elsewhere { url, runs });
     }
     Ok(status)
@@ -423,34 +363,10 @@ async fn encoded(
     signer: &dyn noded_client::Signer,
     program: &str,
     op: &Value,
-) -> Result<Vec<u8>, Failure> {
-    let roster = super::views::programs(client, &status.network, signer)
-        .await
-        .map_err(Failure::Unrostered)?;
-    let listed = roster
-        .iter()
-        .find(|entry| entry.name == program && !entry.bare)
-        .ok_or_else(|| Failure::Unlisted(program.to_owned()))?;
-    let (code, _) = super::views::program_bytes(client, &listed.code)
-        .await
-        .map_err(|fetch| Failure::Uncoded {
-            program: program.to_owned(),
-            fetch,
-        })?;
-    let interface = interface_of(program, &code)?;
-    interface.encode_op(op).map_err(|fault| Failure::Unencoded {
-        program: program.to_owned(),
-        fault,
-    })
-}
-
-pub(crate) fn interface_of(program: &str, code: &[u8]) -> Result<Interface, Failure> {
-    let section = super::views::section(code, SECTION)
-        .ok_or_else(|| Failure::Schemaless(program.to_owned()))?;
-    Interface::read(section).map_err(|why| Failure::Unreadable {
-        program: program.to_owned(),
-        why,
-    })
+) -> Result<Vec<u8>, Unconverted> {
+    let code = convert::code_of(client, &status.network, signer, program).await?;
+    let interface = convert::interface_of(program, &code)?;
+    convert::op_bytes(program, &interface, op)
 }
 
 async fn submit(
@@ -463,72 +379,40 @@ async fn submit(
     super::seat_key(&status.network, key.clone()).await;
     let payload = match call {
         Call::Bytes(bytes) => bytes.clone(),
-        Call::Json(op) => encoded(client, status, &*key, program, op).await?,
+        Call::Json(op) => encoded(client, status, &*key, program, op)
+            .await
+            .map_err(Failure::Unconverted)?,
     };
-    let frame = super::seated_frame(client, &status.network, program, payload)
-        .await
-        .map_err(Failure::Unsigned)?;
-    let (id, until) = (frame.body.id(), frame.body.until());
-    let receipt = match client.preconfirm(frame.encode()).await {
-        Ok(receipt) => receipt,
-        Err(noded_client::Error::Refused(refusal)) => return Err(Failure::Refused(refusal)),
-        Err(error @ (noded_client::Error::Unreachable(_) | noded_client::Error::Offline(_))) => {
-            return Err(Failure::Unsent(error));
-        }
-        Err(
-            error @ (noded_client::Error::Transport(_)
-            | noded_client::Error::Failed { .. }
-            | noded_client::Error::Decode(_)),
-        ) => {
-            return Err(Failure::InDoubt {
-                frame: id,
-                until,
-                error,
-            });
-        }
-    };
-    match receipt.outcome {
-        abi::Outcome::Rejected(_) => Ok(Sent {
-            frame: id,
-            height: None,
-            outcome: receipt.outcome,
-        }),
-        abi::Outcome::Applied { .. } => {
-            let pace = std::time::Duration::from_millis(status.block_time_ms / 2);
-            landed(client, id, until, pace, receipt).await
-        }
-    }
-}
-
-async fn landed(
-    client: &RpcClient,
-    frame: [u8; 32],
-    until: u64,
-    pace: std::time::Duration,
-    preconfirmed: Receipt,
-) -> Result<Sent, Failure> {
-    let ask = TxAsk {
-        tx: TxRef::Hash(frame),
-        most: 0,
-    };
-    let unfollowed = |error| Failure::Unfollowed { frame, error };
-    loop {
-        let tip = client.status().await.map_err(unfollowed)?.height;
-        let Some(located) = client.tx(&ask).await.map_err(unfollowed)? else {
-            if tip >= until {
-                return Err(Failure::Unlanded { frame, until });
-            }
-            tokio::time::sleep(pace).await;
-            continue;
-        };
-        let receipt = located.tx.receipt.unwrap_or(preconfirmed);
-        return Ok(Sent {
+    let landing = ducktape_host::runtime::send_landed(
+        client.clone(),
+        status.network.clone(),
+        None,
+        program.to_owned(),
+        payload,
+    )
+    .await
+    .map_err(Failure::Unsent)?;
+    match landing {
+        Landing::Landed {
             frame,
-            height: Some(located.height),
-            outcome: receipt.outcome,
-        });
+            height,
+            outcome,
+        } => Ok(Sent {
+            frame,
+            height: Some(height),
+            outcome,
+        }),
+        Landing::Refused { frame, refusal, .. } => Ok(Sent {
+            frame,
+            height: None,
+            outcome: abi::Outcome::Rejected(abi::Refusal::new(
+                refusal.code.as_str(),
+                refusal.message.as_str(),
+            )),
+        }),
+        Landing::InDoubt { frame, until } => Err(Failure::InDoubt { frame, until }),
     }
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

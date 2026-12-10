@@ -247,15 +247,23 @@ pub(crate) fn listed(
 
 impl SpotlightState {
     pub(crate) fn found(&self, listed: Vec<SpotRow>, recent: &SpotlightRecent) -> Vec<SpotRow> {
-        let query = self.query.trim().to_lowercase();
-        match query.is_empty() {
-            true => recent_first(listed, recent),
-            false => ranked(listed, &query, recent),
-        }
+        found_for(&self.query, listed, recent)
     }
 
     pub(crate) fn picked(&self, rows: &[SpotRow]) -> Option<Picked> {
         rows.get(self.pick).map(SpotRow::picked)
+    }
+}
+
+pub(crate) fn found_for(
+    query: &str,
+    listed: Vec<SpotRow>,
+    recent: &SpotlightRecent,
+) -> Vec<SpotRow> {
+    let query = query.trim().to_lowercase();
+    match query.is_empty() {
+        true => recent_first(listed, recent),
+        false => ranked(listed, &query, recent),
     }
 }
 

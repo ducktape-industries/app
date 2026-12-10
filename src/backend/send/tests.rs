@@ -1,8 +1,10 @@
 use super::*;
+use borsh_json::SECTION;
 use commonware_codec::DecodeExt as _;
 use commonware_cryptography::{Signer as _, Verifier as _, ed25519};
 use noded_client::wire::{
-    FRAME_NAMESPACE, Frame, Located, Preconfirm, Submit, Submitted, Tip, Tx, route,
+    FRAME_NAMESPACE, Frame, Located, Preconfirm, Receipt, Submit, Submitted, Tip, Tx, TxAsk, TxRef,
+    route,
 };
 use std::io::{BufRead as _, Read as _, Write as _};
 use std::sync::mpsc;
@@ -80,6 +82,15 @@ fn fake_node(answer: Answer) -> (String, mpsc::Receiver<(String, Vec<u8>)>) {
             let Ok(mut stream) = stream else { break };
             let (heard, answer) = (heard.clone(), answer.clone());
             std::thread::spawn(move || {
+                let mut head = [0; 256];
+                let peeked = stream.peek(&mut head).unwrap_or(0);
+                let asks_for_blocks = String::from_utf8_lossy(&head[..peeked])
+                    .lines()
+                    .next()
+                    .is_some_and(|line| line.contains(route::CHANGES));
+                if asks_for_blocks {
+                    return tell_one_block(stream);
+                }
                 let mut reader = std::io::BufReader::new(&stream);
                 let mut line = String::new();
                 reader.read_line(&mut line).unwrap();
@@ -112,6 +123,20 @@ fn fake_node(answer: Answer) -> (String, mpsc::Receiver<(String, Vec<u8>)>) {
         }
     });
     (url, requests)
+}
+
+fn tell_one_block(stream: std::net::TcpStream) {
+    use tokio_tungstenite::tungstenite::{Message, accept};
+    let Ok(mut socket) = accept(stream) else {
+        return;
+    };
+    let block = noded_client::wire::Change {
+        height: 9,
+        root: abi::Root([0; 32]),
+        writes: Default::default(),
+    };
+    let _ = socket.send(Message::Binary(abi::encode(&block)));
+    while socket.read().is_ok() {}
 }
 
 fn node_running(
@@ -431,7 +456,7 @@ fn leb128(mut value: usize) -> Vec<u8> {
     }
 }
 
-fn identity_code() -> Vec<u8> {
+pub(crate) fn identity_code() -> Vec<u8> {
     let schema = abi::encode(&::program::schema::interface::<identity::Identity>());
     let name = SECTION.as_bytes();
     let mut section = leb128(name.len());
@@ -511,26 +536,15 @@ fn a_json_op_for_a_program_the_network_does_not_run_sends_nothing() {
     let ask = Ask::parse(&args(&["test-network", "chat", r#"{"post": {}}"#])).unwrap();
     let failure = send(&ask).unwrap_err();
     assert!(
-        matches!(&failure, Failure::Unlisted(program) if program == "chat"),
+        matches!(&failure, Failure::Unconverted(Unconverted::Unlisted(program)) if program == "chat"),
         "{failure:?}"
     );
     assert!(heard(&requests, route::SUBMIT).is_empty());
 }
 
 #[test]
-fn an_op_that_does_not_fit_names_where_and_code_with_no_schema_says_to_send_bytes() {
-    let interface = interface_of("identity", &identity_code()).unwrap();
-    let fault = interface
-        .encode_op(&serde_json::json!({"set_name": {"account": 12}}))
-        .unwrap_err();
-    assert!(
-        fault.to_string().contains("field name is missing"),
-        "{fault}"
-    );
-    let failure = interface_of("identity", b"\0asm\x01\0\0\0").unwrap_err();
-    assert!(
-        matches!(&failure, Failure::Schemaless(program) if program == "identity"),
-        "{failure:?}"
-    );
+fn code_with_no_schema_says_to_send_bytes() {
+    let failure = convert::interface_of("identity", b"\0asm\x01\0\0\0").unwrap_err();
+    let failure = Failure::Unconverted(failure);
     assert!(failure.to_string().contains("hex or base64"), "{failure}");
 }

@@ -60,6 +60,7 @@ impl Busy {
 pub(crate) struct Profile {
     lock: File,
     listener: Result<UnixListener, String>,
+    gateway: Result<UnixListener, String>,
 }
 
 pub(crate) use crate::shell::Launch;
@@ -166,6 +167,15 @@ fn kept_sticky(socket: &Path) -> std::io::Result<()> {
     std::fs::set_permissions(socket, std::fs::Permissions::from_mode(mode | 0o1000))
 }
 
+pub(crate) fn gateway_socket() -> Result<PathBuf, String> {
+    let socket = socket_of(&crate::backend::config_dir()?, &sockets_dir()?);
+    Ok(gateway_of(&socket))
+}
+
+fn gateway_of(socket: &Path) -> PathBuf {
+    socket.with_extension("gateway")
+}
+
 pub(crate) fn socket_of(config: &Path, sockets: &Path) -> PathBuf {
     let digest = ducktape_updater::Sha::digest(config.as_os_str().as_encoded_bytes()).to_string();
     sockets.join(format!("ducktape-{}.sock", &digest[..16]))
@@ -239,41 +249,55 @@ fn read_launch(asked: &[u8]) -> Option<(Launch, &'static [u8])> {
     ))
 }
 
+fn listen(socket: &Path) -> Result<UnixListener, String> {
+    let listener = match std::fs::remove_file(socket) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+    .and_then(|()| UnixListener::bind(socket))
+    .map_err(|error| format!("{}: {error}", socket.display()))?;
+    if let Err(error) = kept_sticky(socket) {
+        warn!(target: TARGET, event = "profile_socket_unsticky", socket = %socket.display(), %error, "a runtime-dir cleanup may remove this copy's socket");
+    }
+    Ok(listener)
+}
+
 impl Profile {
     fn bind(socket: &Path, lock: File) -> Self {
-        let listener = match std::fs::remove_file(socket) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
-            _ => Ok(()),
-        }
-        .and_then(|()| UnixListener::bind(socket))
-        .map_err(|error| format!("{}: {error}", socket.display()));
+        let listener = listen(socket);
         let pipe = READY_PIPE
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
         tell(pipe, listener.is_ok());
-        if listener.is_ok()
-            && let Err(error) = kept_sticky(socket)
-        {
-            warn!(target: TARGET, event = "profile_socket_unsticky", socket = %socket.display(), %error, "a runtime-dir cleanup may remove this copy's socket");
-        }
         if let Err(error) = &listener {
             warn!(target: TARGET, event = "profile_unbound", %error, "a later launch of this profile can't hand over to this copy");
         }
-        Self { lock, listener }
+        Self {
+            lock,
+            listener,
+            gateway: listen(&gateway_of(socket)),
+        }
     }
 
     pub(crate) fn unbound(&self) -> Option<&str> {
         self.listener.as_ref().err().map(String::as_str)
     }
 
-    pub(crate) fn serve(self, deliver: impl Fn(Launch) -> bool + Send + 'static) {
-        let Self { lock, listener } = self;
+    pub(crate) fn serve(
+        self,
+        deliver: impl Fn(Launch) -> bool + Send + 'static,
+    ) -> Result<UnixListener, String> {
+        let Self {
+            lock,
+            listener,
+            gateway,
+        } = self;
         HELD.lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(lock);
         let Ok(listener) = listener else {
-            return;
+            return gateway;
         };
         let served = std::thread::Builder::new()
             .name("profile".into())
@@ -281,6 +305,7 @@ impl Profile {
         if let Err(error) = served {
             warn!(target: TARGET, event = "profile_unserved", %error, "a later launch of this profile can't hand over to this copy");
         }
+        gateway
     }
 }
 
@@ -499,8 +524,10 @@ mod tests {
         let first = held(claim_at(config.path(), sockets.path(), &Launch::default()).unwrap());
         assert_eq!(first.unbound(), None);
         let socket = socket_of(config.path(), sockets.path());
-        let mode = std::fs::metadata(&socket).unwrap().permissions().mode();
-        assert_eq!(mode & 0o1000, 0o1000, "mode {mode:o}");
+        for socket in [gateway_of(&socket), socket] {
+            let mode = std::fs::metadata(&socket).unwrap().permissions().mode();
+            assert_eq!(mode & 0o1000, 0o1000, "{}: mode {mode:o}", socket.display());
+        }
     }
 
     #[test]

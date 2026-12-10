@@ -159,6 +159,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 rpassword.workspace = true
 libc.workspace = true
 ducktape-updater = { path = "crates/updater" }
+url.workspace = true
 tar = { version = "0.4", default-features = false }
 toml = "1"
 
@@ -219,6 +220,7 @@ ducktape-host = { path = "crates/host", features = ["test-support"] }
 view-wire = { workspace = true, features = ["manifest", "scenario"] }
 ducktape-founding = { path = "crates/founding" }
 gpui-kit = { version = "=0.8.1", features = ["test-support"] }
+tokio-tungstenite.workspace = true
 tempfile.workspace = true
 keyscheme = { git = "duck://duckpond-725bcad1/forge/core", rev = "49720e85d7811f0ce8263ea57fc9102f416292f0", package = "keyscheme", features = ["testkit"] }
 p256 = "0.13"

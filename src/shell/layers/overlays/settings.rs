@@ -157,6 +157,8 @@ impl OverlayLayer {
             SettingsPage::Updates => self.updates_page(&ink, cx),
             #[cfg(target_arch = "wasm32")]
             SettingsPage::Updates => Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            SettingsPage::Sessions => self.sessions_page(&ink, cx),
             SettingsPage::About => self.about_page(&ink, cx),
             SettingsPage::View { .. } => Vec::new(),
         };
@@ -380,6 +382,13 @@ impl OverlayLayer {
             "settings/updates".into(),
             "Updates".into(),
             SettingsPage::Updates,
+            device,
+        ));
+        #[cfg(not(target_arch = "wasm32"))]
+        pages.push((
+            "settings/sessions".into(),
+            "Outside sessions".into(),
+            SettingsPage::Sessions,
             device,
         ));
         if let Some(program) = account {
@@ -1316,6 +1325,62 @@ impl OverlayLayer {
             rows.push(line("Download size", size, ink));
         }
         rows
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn sessions_page(&self, ink: &Ink, cx: &gpui_kit::App) -> Vec<gpui_kit::Div> {
+        use gpui_kit::*;
+        let ink = *ink;
+        let (muted, danger) = (ink.muted, ink.danger);
+        let sessions = self.app.sessions.clone();
+        let rows = (sessions.read(cx).granted().into_iter()).map(|grant| {
+            let (entity, id) = (sessions.clone(), grant.id);
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .py(px(12.))
+                .border_b_1()
+                .border_color(ink.line)
+                .child(
+                    div()
+                        .flex()
+                        .items_baseline()
+                        .gap(px(12.))
+                        .child(
+                            sans(500, 15.)
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .child(grant.session.clone()),
+                        )
+                        .child(mono(400, 13.).text_color(muted).child(grant.chain.clone()))
+                        .child(crate::a11y::keyboard(
+                            sans(400, 14.)
+                                .id(SharedString::from(format!("settings/revoke/{id}")))
+                                .control(
+                                    Role::Button,
+                                    SharedString::from(format!("Revoke {}", grant.session)),
+                                )
+                                .underline()
+                                .cursor_pointer()
+                                .text_color(muted)
+                                .hover(move |style| style.text_color(danger))
+                                .on_click(move |_, _, cx| entity.read(cx).revoke(id))
+                                .child("Revoke"),
+                            ink.ink,
+                        )),
+                )
+                .child(sans(400, 13.).text_color(muted).child(grant.rights.clone()))
+        });
+        [
+            heading("Outside sessions", &ink),
+            ink::note("sessions-intro", "Sessions on this device you let use the app through its gateway. Revoking one stops it from its next request.", muted)
+                .pb(px(12.)),
+        ]
+        .into_iter()
+        .chain(rows)
+        .collect()
     }
 
     fn quickchat_agent_field(&mut self, ink: &Ink, cx: &gpui_kit::App) -> gpui_kit::Div {

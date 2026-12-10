@@ -61,6 +61,8 @@ pub(crate) enum SettingsPage {
     Notifications,
     Networks,
     Updates,
+    #[cfg(not(target_arch = "wasm32"))]
+    Sessions,
     About,
     View {
         program: &'static str,

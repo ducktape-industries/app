@@ -6,6 +6,8 @@ use ducktape_host::{a11y, fonts, perf, render, runtime};
 mod backend;
 mod clock;
 #[cfg(not(target_arch = "wasm32"))]
+mod gateway;
+#[cfg(not(target_arch = "wasm32"))]
 mod migrate;
 #[cfg(not(target_arch = "wasm32"))]
 mod os;
@@ -47,6 +49,16 @@ pub fn main() {
         }
         // lay down a self-updating install of this binary
         Some("install") => std::process::exit(update::install_cli()),
+        Some("gateway") => {
+            match profile::gateway_socket() {
+                Ok(socket) => println!("{}", socket.display()),
+                Err(error) => {
+                    eprintln!("ducktape-app gateway: {error}");
+                    std::process::exit(1);
+                }
+            }
+            return;
+        }
         Some("send") => {
             let args: Vec<String> = std::env::args().skip(2).collect();
             std::process::exit(backend::send::cli(&args, || {

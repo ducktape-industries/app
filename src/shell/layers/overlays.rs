@@ -17,7 +17,7 @@
 
 use super::super::entities::{
     Account, Derived, DialogStates, Entities, Net, Notifications, Observed, Overlay, OverlayDrawn,
-    Overlays, Picked, Prefs, Session, Slice, Spot, SpotRow, Spotlight, Teardown, WindowEntities,
+    Overlays, Prefs, Session, Slice, SpotRow, Spotlight, Teardown, WindowEntities,
 };
 use super::super::{WindowKey, theme};
 use super::fields::NativeInput;
@@ -290,7 +290,7 @@ impl OverlayLayer {
             let spotlight = self.spotlight.read(cx).get();
             spotlight.picked(&self.rows(cx))
         };
-        run(&self.overlays, &self.app, picked, cx);
+        super::super::entities::actions::picked(&self.overlays, &self.app, picked, cx);
     }
 
     fn dark(&self, cx: &gpui_kit::App) -> bool {
@@ -317,98 +317,6 @@ fn kind(open: Option<Overlay>) -> Option<Overlay> {
         Overlay::Settings(_) => Overlay::Settings(Default::default()),
         open => open,
     })
-}
-
-pub(super) fn run(
-    overlays: &Entity<Overlays>,
-    app: &Entities,
-    picked: Option<Picked>,
-    cx: &mut gpui_kit::App,
-) {
-    use ducktape_host::session::NetworkAction;
-    let framed_pane = |cx: &gpui_kit::App| {
-        let windows = app.windows.read(cx);
-        let desk = windows
-            .console()
-            .and_then(|key| windows.own(key))?
-            .desk
-            .clone();
-        let layout = desk.read(cx).get();
-        let index = layout.focused;
-        layout.panes.get(index)?.frame.map(|_| (desk, index))
-    };
-    let ran = overlays.update(cx, |overlays, cx| overlays.submit(picked, cx));
-    let Some(Picked { chain, spot }) = ran else {
-        return;
-    };
-    app.prefs.update(cx, |prefs, cx| {
-        prefs.note_spotlight(chain.as_deref(), &spot.key(), cx)
-    });
-    let net = match chain.as_deref() {
-        Some(chain) => app.windows.read(cx).net_of_chain(chain, cx),
-        None => None,
-    };
-    if let Some(net) = &net {
-        app.windows.update(cx, |windows, cx| windows.bring(net, cx));
-    }
-    let windows = &app.windows;
-    match (spot, net) {
-        (Spot::Settings, _) => windows.update(cx, |windows, cx| windows.open_settings(None, cx)),
-        (Spot::Network(NetworkAction::Switch(node)), _) => {
-            windows.update(cx, |windows, cx| windows.front_network(node, cx))
-        }
-        (Spot::Network(action), _) => {
-            let from = app.session.clone();
-            windows.update(cx, |windows, cx| windows.act(action, &from, cx))
-        }
-        (Spot::Lock, _) => {
-            let nets = windows.read(cx).nets();
-            for net in nets {
-                net.account.update(cx, |account, cx| account.lock(cx));
-            }
-        }
-        (Spot::Appearance(mode), _) => app
-            .prefs
-            .update(cx, |prefs, cx| prefs.set_appearance(mode, cx)),
-        (Spot::Help, _) => windows.update(cx, |windows, cx| windows.help_asked(cx)),
-        (Spot::Link(link), _) => {
-            windows.update(cx, |windows, cx| windows.open_link(&link, None, cx))
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        (Spot::Notifications, _) => {
-            windows.update(cx, |windows, cx| windows.show_notifications(cx))
-        }
-        #[cfg(target_arch = "wasm32")]
-        (Spot::Notifications, _) => {}
-        (Spot::FillWindow, _) => {
-            if let Some((desk, _)) = framed_pane(cx) {
-                desk.update(cx, |desk, cx| desk.fill(cx));
-            }
-        }
-        (Spot::HoldWindow, _) => {
-            if let Some((desk, index)) = framed_pane(cx) {
-                desk.update(cx, |desk, cx| desk.hold(index, cx));
-            }
-        }
-        (Spot::KeepOnTop, _) => windows.update(cx, |windows, cx| {
-            if let Some(key) = windows.console() {
-                windows.toggle_on_top(key, cx);
-            }
-        }),
-        (Spot::Open(program), Some(net)) => {
-            windows.update(cx, |windows, cx| windows.select_view(program, &net, cx))
-        }
-        (Spot::Another(program), Some(net)) => windows.update(cx, |windows, cx| {
-            windows.open_another(program, &net, None, cx)
-        }),
-        (Spot::Account, Some(net)) => {
-            windows.update(cx, |windows, cx| windows.show_account_of(&net, cx))
-        }
-        (Spot::CreateAccount, Some(net)) => net
-            .account
-            .update(cx, |account, cx| account.create_account(cx)),
-        (Spot::Open(_) | Spot::Another(_) | Spot::Account | Spot::CreateAccount, None) => {}
-    }
 }
 
 impl Render for OverlayLayer {

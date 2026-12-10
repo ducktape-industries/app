@@ -2,9 +2,9 @@
 
 use super::super::super::ink::*;
 use super::super::fields;
-use super::{OverlayLayer, card_edge, dialog_fit, run, scrim};
+use super::{OverlayLayer, card_edge, dialog_fit, scrim};
 use crate::a11y::Control as _;
-use crate::shell::entities::{Overlay, Picked, Spot};
+use crate::shell::entities::{Overlay, Picked, Spot, actions};
 use gpui_kit::assets::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -121,7 +121,9 @@ impl OverlayLayer {
                     ))
                     .cursor_pointer()
                     .when(picked, |row| row.bg(ink.raised))
-                    .on_click(move |_, _, cx| run(&overlays, &app, Some(ran.clone()), cx))
+                    .on_click(move |_, _, cx| {
+                        actions::picked(&overlays, &app, Some(ran.clone()), cx)
+                    })
                     .child(
                         div()
                             .flex_none()
@@ -270,7 +272,7 @@ impl OverlayLayer {
                         ("enter", true) => match another.clone() {
                             Some(spot) => {
                                 cx.stop_propagation();
-                                return run(&runner, &entities, Some(spot), cx);
+                                return actions::picked(&runner, &entities, Some(spot), cx);
                             }
                             None => return,
                         },

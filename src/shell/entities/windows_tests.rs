@@ -1517,7 +1517,7 @@ fn a_link_a_later_launch_hands_over_reaches_its_pane_whole(cx: &mut TestAppConte
         panic!("the first launch holds the profile");
     };
     let (handed, launches) = std::sync::mpsc::channel();
-    profile.serve(move |launch| handed.send(launch).is_ok());
+    let _gateway = profile.serve(move |launch| handed.send(launch).is_ok());
     let token = "launcher-7_TIME4242";
     let later = crate::profile::Launch {
         args: vec![format!("duck://{PROGRAM}/channel-7/thread/42")],

@@ -9,7 +9,7 @@ use gpui_kit::{AnyWindowHandle, App, AsyncApp, Window, WindowId};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashMap;
-use std::io::{BufReader, Read as _, Write as _};
+use std::io::{Read as _, Write as _};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::rc::Rc;

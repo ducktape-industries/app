@@ -304,6 +304,59 @@ arguments are wrong. When the network is not in the Recent list, its node
 does not answer, or this device holds no key for the chain it runs, the
 command also lists the networks it can send to.
 
+## Sessions outside the app: the gateway
+
+A session on this device, such as Claude Code, Codex or aside, reaches the
+running app over its profile's gateway socket, a unix socket beside the
+profile socket that only this user can open. It reads queries and schemas,
+sends ops signed with the network's key the app holds, and opens and manages
+the app's windows and runs Spotlight's rows. Nothing about the node, the
+programs or the frames changes: the gateway signs and sends through the same
+host path as the app's own screens.
+
+```bash
+socket=$(ducktape-app gateway)
+curl --unix-socket "$socket" http://app/v1/networks
+curl --unix-socket "$socket" -X POST http://app/v1/grant \
+  -d '{"session": "Claude Code · ~/work", "network": "duckpond", "rights": "write", "app": true}'
+curl --unix-socket "$socket" -H "Authorization: Bearer $token" -X POST http://app/v1/query \
+  -d '{"program": "chat", "query": {...}}'
+```
+
+No socket means the app is not running under that profile; the connection
+fails at once.
+
+- `GET /v1/networks`: the networks the app has reached, as `send` names
+  them. It and `POST /v1/grant` are the only requests that need no token.
+- `POST /v1/grant {session, network, rights, app}`: the app shows a card
+  with the session, the chain (name and founding time) and the rights it
+  asks; `rights` is `read` (the default), `write` or `approve_each`, and
+  `app` (false by default) adds the app verbs below. The request waits until
+  the person answers: Allow gives `{token, chain, rights}`, Cancel gives
+  `denied`. A grant lasts until it is revoked, under Settings, Outside
+  sessions, or by the session with `DELETE /v1/grant`.
+- `POST /v1/schema {program, op?, query?, whole?, guide?, heading?}`: what `network_schema`
+  answers, read from the program's code.
+- `POST /v1/query {program, query}`: the reply as JSON.
+- `POST /v1/op {program, op}`: answers once a block carries the op, with
+  the frame id, the height, and `applied` (the output as JSON) or `refused`.
+  Under `approve_each` the app shows each op on a card first.
+- App verbs, with `app`: `POST /v1/open {link, as}` (`as` is `desk`, the
+  default, `window` or `pane`), `GET /v1/windows`, `POST /v1/windows/focus
+  {window}`, `POST /v1/windows/close {window}`, `GET /v1/actions?query=`
+  (Spotlight's one list across the networks this device knows, each row with
+  its `network` as Spotlight names it, null for a row of the whole app such
+  as Settings, and its fixed `key`), `POST /v1/actions/run {network, key}` (`network` is required, null
+  for a row of the whole app). Dialogs are never listed, focused or closed.
+- Lists take `limit` (20 if omitted) and `after`, and answer `next`.
+
+Every op, query and schema request checks that the node the app reaches for
+the grant's network still runs the grant's chain. A failure is
+`{error, sentence}`: `no_grant`, `read_only`, `no_app_right`, `denied`,
+`elsewhere`, `not_open` (open the network in the app), `locked` (unlock
+it in the app), `unreached`, `refused`, `unconverted`, `no_such_window`,
+`no_such_action` or `malformed`.
+
 ## Layout
 
 New to the code? Start with [ARCHITECTURE.md](ARCHITECTURE.md): the map of
@@ -326,7 +379,8 @@ tracking are [docs/ax.md](docs/ax.md) and [docs/perf/](docs/perf/README.md).
 | `crates/voice-call`, `crates/host/src/runtime/kernel/voice.rs` | a view's voice call (`voice.*`, feature `call`): `crates/voice-call` runs one WebRTC call (str0m: ICE, DTLS on the app's aws-lc-rs, SRTP, one SCTP text channel) on a thread of its own, the offer made there and the answer handed in; `kernel/voice.rs` answers the methods and bridges the app's one voice I/O (`ducktape_av::voice`), the microphone encoded as Opus into the call and its audio onto the speaker, the microphone released while muted or not yet connected; a call that loses its path says `Reconnecting` (`kernel/voice_items.rs`, to views at wire level 41 on) while it rebinds to the new route, and ends after 30 s without one; dropping `voice.open` hangs up; `kernel/voice_room.rs` lends a view's room to one `voice.join` call (the room's voices mixed into it, its audio onto the lent track), either end ending the other |
 | `crates/host/src/runtime.rs`, `runtime/` | the wasm view runtime: seats, loads, swaps, the kernel relay |
 | `crates/host/src/render.rs`, `render/` | the wire tree presenter, its text fields the kit's engine holds (IME, caret, clipboard, undo) |
-| `src/os.rs`, `src/backend/` | the desktop's `OsServices` impl (its directories, the freedesktop / macOS banners, invites with the node this machine runs) and what only the desktop runs: the device key, passkeys, recovery keys, `ducktape-app send` (`src/backend/send.rs`) |
+| `src/os.rs`, `src/backend/` | the desktop's `OsServices` impl (its directories, the freedesktop / macOS banners, invites with the node this machine runs) and what only the desktop runs: the device key, passkeys, recovery keys, `ducktape-app send` (`src/backend/send.rs`) and the JSON it and the gateway convert (`src/backend/convert.rs`) |
+| `src/gateway/` | the app gateway: the socket outside sessions reach, the grants (`grants.rs`), the routes, the chain half over the host's send and query paths, and the asks handed to the shell, whose router (`src/shell/entities/gateway.rs`) runs app verbs through Spotlight's one list (`src/shell/entities/actions.rs`) |
 | `src/shell.rs`, `shell/` | the native chrome: the app's state as entities (`shell/entities/`, each written by its own methods) and each window's root with its layers (`shell/layers/`: launcher, menu bar, panes, dialogs, footer) |
 | `src/ui/layout.rs`, `src/shell/entities/{desk,windows}.rs` | panes floating on the desk, popped out into their own windows and back |
 

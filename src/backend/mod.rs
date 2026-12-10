@@ -14,6 +14,8 @@ pub(crate) mod app_dirs;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod auth_page;
 #[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod convert;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod device_key;
 #[cfg(unix)]
 pub(crate) mod halos;

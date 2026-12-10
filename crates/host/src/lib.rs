@@ -55,6 +55,7 @@ pub mod files;
 pub mod fonts;
 #[cfg(feature = "ui")]
 pub mod frames;
+pub mod http1;
 #[cfg(feature = "ui")]
 pub mod kept;
 pub mod memory;

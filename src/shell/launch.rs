@@ -136,7 +136,32 @@ fn booted(
         let said = format!("A second launch of Ducktape can't hand over to this one: {error}");
         entities.toast.update(cx, |toast, cx| toast.show(said, cx));
     }
-    profile.serve(move |launch| handed.unbounded_send(launch).is_ok());
+    let gateway = profile.serve(move |launch| handed.unbounded_send(launch).is_ok());
+    let (gateway_asks, mut gateway_asked) =
+        futures::channel::mpsc::unbounded::<crate::gateway::Asked>();
+    let gateway = gateway.and_then(|listener| {
+        let grants = crate::gateway::grants_file(&crate::backend::config_dir()?);
+        crate::gateway::serve(listener, grants, gateway_asks)
+    });
+    if let Err(error) = gateway {
+        let said = format!("Sessions outside the app can't reach it: {error}");
+        entities.toast.update(cx, |toast, cx| toast.show(said, cx));
+    }
+    let gateway_app = entities.clone();
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        while let Some(asked) = gateway_asked.next().await {
+            cx.update(|cx| match asked {
+                crate::gateway::Asked::Verb { verb, answer } => {
+                    let answered = super::entities::gateway::answer(&gateway_app, verb, cx);
+                    let _ = answer.send(answered);
+                }
+                crate::gateway::Asked::GrantsChanged => gateway_app
+                    .sessions
+                    .update(cx, |sessions, cx| sessions.changed(cx)),
+            });
+        }
+    })
+    .detach();
     let launch_windows = windows.downgrade();
     cx.spawn(async move |cx: &mut AsyncApp| {
         while let Some(launch) = launches.next().await {

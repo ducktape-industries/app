@@ -129,42 +129,8 @@ impl OverlaySources {
         reads: &Reads,
     ) -> Option<Vec<SpotRow>> {
         let windows = reads.read(&self.windows.upgrade()?);
-        let headless = prefs.layout_or_default() == crate::backend::Layout::Headless;
-        let on_top =
-            (self.keeps_above).then(|| windows.console().is_some_and(|key| windows.on_top(key)));
-        let endpoints = &reads.read(&windows.home().session).get().recent_endpoints;
-        let known = ducktape_host::session::known_networks(endpoints);
-        let mut held: Vec<(String, Net)> = Vec::new();
-        for net in windows.nets() {
-            let chain = reads.read(&net.session).get().chain.clone();
-            let unheld = held.iter().all(|(other, _)| *other != chain);
-            if unheld & !chain.is_empty() {
-                held.push((chain, net));
-            }
-        }
-        let mut networks: Vec<SpotNetwork<'_>> = Vec::new();
-        for network in &known {
-            let at = (network.chain())
-                .and_then(|chain| held.iter().position(|(other, _)| *other == chain));
-            let net = at.map(|at| held.remove(at));
-            networks.push(SpotNetwork {
-                label: network.label(),
-                host: network.node_in_use().host().to_owned(),
-                node: network.node().to_owned(),
-                reached: net.map(|(chain, net)| reached(windows, chain, &net, headless, reads)),
-            });
-        }
-        for (chain, net) in held {
-            let state = reads.read(&net.session).get();
-            networks.push(SpotNetwork {
-                label: state.network.clone(),
-                host: state.connected_rpc.clone(),
-                node: state.connected_rpc.clone(),
-                reached: Some(reached(windows, chain, &net, headless, reads)),
-            });
-        }
         let framed = framed(reads.read(&self.desk).get());
-        let offered = listed(&networks, headless, framed, on_top);
+        let offered = offered(windows, prefs, self.keeps_above, framed, reads);
         Some(spotlight.found(offered, &prefs.spotlight_recent))
     }
 
@@ -174,6 +140,49 @@ impl OverlaySources {
             Derived::new(move |reads| read.drawn(reads), cx)
         })
     }
+}
+
+pub(crate) fn offered<'a>(
+    windows: &'a Windows,
+    prefs: &Prefs,
+    keeps_above: bool,
+    framed: bool,
+    reads: &Reads<'a>,
+) -> Vec<SpotRow> {
+    let headless = prefs.layout_or_default() == crate::backend::Layout::Headless;
+    let on_top = keeps_above.then(|| windows.console().is_some_and(|key| windows.on_top(key)));
+    let endpoints = &reads.read(&windows.home().session).get().recent_endpoints;
+    let known = ducktape_host::session::known_networks(endpoints);
+    let mut held: Vec<(String, Net)> = Vec::new();
+    for net in windows.nets() {
+        let chain = reads.read(&net.session).get().chain.clone();
+        let unheld = held.iter().all(|(other, _)| *other != chain);
+        if unheld & !chain.is_empty() {
+            held.push((chain, net));
+        }
+    }
+    let mut networks: Vec<SpotNetwork<'_>> = Vec::new();
+    for network in &known {
+        let at =
+            (network.chain()).and_then(|chain| held.iter().position(|(other, _)| *other == chain));
+        let net = at.map(|at| held.remove(at));
+        networks.push(SpotNetwork {
+            label: network.label(),
+            host: network.node_in_use().host().to_owned(),
+            node: network.node().to_owned(),
+            reached: net.map(|(chain, net)| reached(windows, chain, &net, headless, reads)),
+        });
+    }
+    for (chain, net) in held {
+        let state = reads.read(&net.session).get();
+        networks.push(SpotNetwork {
+            label: state.network.clone(),
+            host: state.connected_rpc.clone(),
+            node: state.connected_rpc.clone(),
+            reached: Some(reached(windows, chain, &net, headless, reads)),
+        });
+    }
+    listed(&networks, headless, framed, on_top)
 }
 
 fn reached<'a>(

@@ -230,101 +230,24 @@ fn accept(
 
 /// One connection to the door: its request read, routed and answered.
 fn serve(mut stream: TcpStream, token: &str, answer: &impl Fn(Request) -> Option<Reply>) {
-    let reply = match read_request(&stream, token) {
+    let holds_the_token = |_: &str, _: &str, bearer: Option<&str>| {
+        crate::http1::same(bearer.unwrap_or_default(), token)
+    };
+    let reply = match crate::http1::read_request(&stream, holds_the_token) {
         Err(_) => Reply::new(400, json!({ "error": "not an HTTP/1.1 request" })),
-        Ok((_, _, auth, _)) if !same(auth.as_deref().unwrap_or_default(), token) => {
+        Ok(request) if !holds_the_token("", "", request.bearer.as_deref()) => {
             Reply::new(401, json!({ "error": "the door's token is required" }))
         }
-        Ok((method, target, _, body)) => match route(&method, &target, &body) {
+        Ok(request) => match route(&request.method, &request.target, &request.body) {
             Ok(request) => answer(request)
                 .unwrap_or_else(|| Reply::new(503, json!({ "error": "the app is closing" }))),
             Err(reply) => reply,
         },
     };
-    let reason = match reply.status {
-        200 => "OK",
-        400 => "Bad Request",
-        401 => "Unauthorized",
-        403 => "Forbidden",
-        404 => "Not Found",
-        408 => "Request Timeout",
-        409 => "Conflict",
-        _ => "Service Unavailable",
-    };
     let revision = reply.revision.map_or(String::new(), |revision| {
         format!("X-Ax-Revision: {revision}\r\n")
     });
-    let _ = write!(
-        stream,
-        "HTTP/1.1 {} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{revision}Connection: close\r\n\r\n{}",
-        reply.status,
-        reply.body.len(),
-        reply.body
-    );
-}
-
-/// A token comparison that takes the same time wherever the first
-/// difference is.
-fn same(given: &str, token: &str) -> bool {
-    given.len() == token.len()
-        && given
-            .bytes()
-            .zip(token.bytes())
-            .fold(0, |diff, (a, b)| diff | (a ^ b))
-            == 0
-}
-
-/// One whole line into `line`. A line the source's end cut short is no
-/// line: never taken for the empty one that ends the head.
-fn whole_line(reader: &mut impl std::io::BufRead, line: &mut String) -> std::io::Result<()> {
-    line.clear();
-    reader.read_line(line)?;
-    match line.ends_with('\n') {
-        true => Ok(()),
-        false => Err(std::io::ErrorKind::InvalidData.into()),
-    }
-}
-
-/// Method, target, bearer token and body. The body is read only for the
-/// caller that holds `token`; any other gets it empty, unread.
-fn read_request(
-    source: impl std::io::Read,
-    token: &str,
-) -> std::io::Result<(String, String, Option<String>, Vec<u8>)> {
-    let invalid = || std::io::Error::from(std::io::ErrorKind::InvalidData);
-    let mut reader = BufReader::new(source);
-    let mut line = String::new();
-    whole_line(&mut reader, &mut line)?;
-    let mut parts = line.split_whitespace();
-    let (Some(method), Some(target)) = (parts.next(), parts.next()) else {
-        return Err(invalid());
-    };
-    let (method, target) = (method.to_owned(), target.to_owned());
-    let (mut auth, mut length) = (None, 0u64);
-    loop {
-        whole_line(&mut reader, &mut line)?;
-        let header = line.trim_end();
-        if header.is_empty() {
-            break;
-        }
-        if let Some((name, value)) = header.split_once(':') {
-            let value = value.trim();
-            if name.eq_ignore_ascii_case("authorization") {
-                auth = value.strip_prefix("Bearer ").map(str::to_owned);
-            } else if name.eq_ignore_ascii_case("content-length") {
-                length = value.parse().map_err(|_| invalid())?;
-            }
-        }
-    }
-    if !same(auth.as_deref().unwrap_or_default(), token) {
-        return Ok((method, target, auth, Vec::new()));
-    }
-    let mut body = Vec::new();
-    reader.take(length).read_to_end(&mut body)?;
-    match body.len() as u64 == length {
-        true => Ok((method, target, auth, body)),
-        false => Err(invalid()),
-    }
+    let _ = crate::http1::write_reply(&mut stream, reply.status, &revision, &reply.body);
 }
 
 fn route(method: &str, target: &str, body: &[u8]) -> Result<Request, Reply> {
@@ -791,21 +714,6 @@ mod tests {
             (Some("tab"), Some("console"))
         );
         assert_eq!(body("key --no-read")["keys"], "");
-    }
-
-    /// A head the source ends before its empty line is not a request, and
-    /// a body lands whole behind a long head.
-    #[test]
-    fn a_head_has_an_end() {
-        assert!(read_request(&b"GET /tree HTTP/1.1\r\nX-Pad: b\r\n"[..], TOKEN).is_err());
-        let body = "b".repeat(64 << 10);
-        let near = format!(
-            "POST /act HTTP/1.1\r\nAuthorization: Bearer {TOKEN}\r\nX-Pad: {}\r\nContent-Length: {}\r\n\r\n{body}",
-            "a".repeat(1 << 20),
-            body.len()
-        );
-        let (_, _, _, read) = read_request(near.as_bytes(), TOKEN).unwrap();
-        assert_eq!(read, body.as_bytes());
     }
 
     const TOKEN: &str = "0123456789abcdef0123456789abcdef";

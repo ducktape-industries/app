@@ -1182,24 +1182,49 @@ pub(super) fn submit(node: Node, ask: Vec<u8>, claim: Claim) -> Answered {
 /// (`rpc_client`), or refused outright by the node.
 async fn submitted(node: Node, target: String, payload: Vec<u8>, claim: Claim) -> Answer {
     let guest = node.on.get().and_then(|network| network.guest());
-    let signed = match &guest {
-        Some(guest) => guest_frame(&node, guest, &target, payload).await,
-        None => backend::seated_frame(&node.client, &node.network, &target, payload).await,
-    };
-    let frame = signed.map_err(|refusal| match transport_failed(&refusal) {
-        true => wire::Error::new(refusal::RPC_CLIENT, refusal.message),
-        false => refusal,
-    })?;
+    let frame = signed(
+        &node.client,
+        &node.network,
+        guest.as_ref(),
+        &target,
+        payload,
+    )
+    .await?;
     let (id, until) = (frame.body.id(), frame.body.until());
-    // from here the node may hold the frame: a request taken from this
-    // task now (a reconnect) answers in doubt, as a lost answer does
     claim.stand(Ok(methods::encode(&methods::Submitted::InDoubt {
         frame: id,
         until,
     })));
-    let taker = guest.as_ref().map_or(&node.client, |guest| &guest.home);
+    let submitted = preconfirmed(&node.client, guest.as_ref(), frame).await?;
+    Ok(methods::encode(&submitted))
+}
+
+async fn signed(
+    client: &RpcClient,
+    network: &str,
+    guest: Option<&super::super::roster::Guest>,
+    target: &str,
+    payload: Vec<u8>,
+) -> Result<noded::Frame, wire::Error> {
+    let signed = match guest {
+        Some(guest) => guest_frame(client, guest, target, payload).await,
+        None => backend::seated_frame(client, network, target, payload).await,
+    };
+    signed.map_err(|refusal| match transport_failed(&refusal) {
+        true => wire::Error::new(refusal::RPC_CLIENT, refusal.message),
+        false => refusal,
+    })
+}
+
+async fn preconfirmed(
+    client: &RpcClient,
+    guest: Option<&super::super::roster::Guest>,
+    frame: noded::Frame,
+) -> Result<methods::Submitted, wire::Error> {
+    let (id, until) = (frame.body.id(), frame.body.until());
+    let taker = guest.map_or(client, |guest| &guest.home);
     let submitted = match taker.preconfirm(frame.encode()).await {
-        Ok(receipt) => match (receipt.outcome, &guest) {
+        Ok(receipt) => match (receipt.outcome, guest) {
             (abi::Outcome::Applied { .. }, Some(_)) => {
                 methods::Submitted::InDoubt { frame: id, until }
             }
@@ -1227,16 +1252,63 @@ async fn submitted(node: Node, target: String, payload: Vec<u8>, claim: Claim) -
             | noded_client::Error::Decode(_),
         ) => methods::Submitted::InDoubt { frame: id, until },
     };
-    Ok(methods::encode(&submitted))
+    Ok(submitted)
+}
+
+/// What became of an op sent from outside a view and followed to its block.
+#[derive(Debug)]
+pub enum Sent {
+    /// A block carried the frame: the program's outcome there.
+    Landed {
+        frame: [u8; 32],
+        height: u64,
+        outcome: abi::Outcome,
+    },
+    /// The node's preconfirm refused it.
+    Refused {
+        frame: [u8; 32],
+        until: u64,
+        refusal: wire::Error,
+    },
+    /// The node may hold the frame, but its answer went missing, or a linked network took it.
+    InDoubt { frame: [u8; 32], until: u64 },
+}
+
+pub async fn send_landed(
+    client: RpcClient,
+    network: String,
+    guest: Option<super::super::roster::Guest>,
+    target: String,
+    payload: Vec<u8>,
+) -> Result<Sent, wire::Error> {
+    let frame = signed(&client, &network, guest.as_ref(), &target, payload).await?;
+    let (id, until) = (frame.body.id(), frame.body.until());
+    match preconfirmed(&client, guest.as_ref(), frame).await? {
+        methods::Submitted::Applied { .. } => {
+            let mut blocks = client.changes(noded::RECENT).await.map_err(refused)?;
+            let (height, outcome) = landed_receipt(&client, &mut blocks, id, until, None).await?;
+            Ok(Sent::Landed {
+                frame: id,
+                height,
+                outcome,
+            })
+        }
+        methods::Submitted::Refused { refusal, .. } => Ok(Sent::Refused {
+            frame: id,
+            until,
+            refusal,
+        }),
+        methods::Submitted::InDoubt { .. } => Ok(Sent::InDoubt { frame: id, until }),
+    }
 }
 
 async fn guest_frame(
-    node: &Node,
+    client: &RpcClient,
     guest: &super::super::roster::Guest,
     target: &str,
     op: Vec<u8>,
 ) -> Result<noded::Frame, wire::Error> {
-    let roles = node.client.status().await.map_err(refused)?.roles;
+    let roles = client.status().await.map_err(refused)?.roles;
     let port = roles
         .iter()
         .find(|(_, program)| program.as_str() == target)
@@ -1928,6 +2000,23 @@ async fn landed(
     until: u64,
     heard: Option<u64>,
 ) -> Result<u64, wire::Error> {
+    match landed_receipt(&node.client, blocks, id, until, heard).await? {
+        (_, abi::Outcome::Applied { output }) => abi::decode(&output).map_err(|refusal| {
+            wire::Error::new(view_wire::code::UNEXPECTED_REPLY, refusal.sentence)
+        }),
+        (_, abi::Outcome::Rejected(refusal)) => {
+            Err(wire::Error::new(refusal.reason, refusal.sentence))
+        }
+    }
+}
+
+async fn landed_receipt(
+    client: &RpcClient,
+    blocks: &mut (impl futures::Stream<Item = noded_client::Result<noded::Change>> + Unpin),
+    id: [u8; 32],
+    until: u64,
+    heard: Option<u64>,
+) -> Result<(u64, abi::Outcome), wire::Error> {
     use futures::StreamExt as _;
     let ask = noded::TxAsk {
         tx: noded::TxRef::Hash(id),
@@ -1937,16 +2026,13 @@ async fn landed(
     let mut heights = heard.chain(blocks.map(|change| change.map(|change| change.height)));
     while let Some(height) = heights.next().await {
         let height = height.map_err(refused)?;
-        let located = node.client.tx(&ask).await.map_err(refused)?;
-        if let Some(receipt) = located.and_then(|located| located.tx.receipt) {
-            return match receipt.outcome {
-                abi::Outcome::Applied { output } => abi::decode(&output).map_err(|refusal| {
-                    wire::Error::new(view_wire::code::UNEXPECTED_REPLY, refusal.sentence)
-                }),
-                abi::Outcome::Rejected(refusal) => {
-                    Err(wire::Error::new(refusal.reason, refusal.sentence))
-                }
-            };
+        let located = client.tx(&ask).await.map_err(refused)?;
+        let carried = located.and_then(|located| {
+            let receipt = located.tx.receipt?;
+            Some((located.height, receipt.outcome))
+        });
+        if let Some(carried) = carried {
+            return Ok(carried);
         }
         if height >= until {
             return Err(wire::Error::new(

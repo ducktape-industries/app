@@ -136,6 +136,10 @@ impl<T: PartialEq + 'static> Derived<T> {
     }
 }
 
+pub fn read_once<T>(derive: impl Fn(&Reads) -> T, cx: &App) -> T {
+    derived(&derive, cx).0
+}
+
 fn derived<T>(derive: &dyn Fn(&Reads) -> T, cx: &App) -> (T, Vec<(EntityId, Follow)>) {
     let reads = Reads {
         app: cx,

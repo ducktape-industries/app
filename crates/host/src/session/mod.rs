@@ -46,7 +46,7 @@ pub use prefs::{
 pub use rail::{Opening, Rail};
 pub use screen::{AccountStep, Screen};
 pub use seats::{Place, Seats, SeatsEvent};
-pub use slice::{Derived, Observed, Reads, Slice, on_runtime, spawn_on_runtime};
+pub use slice::{Derived, Observed, Reads, Slice, on_runtime, read_once, spawn_on_runtime};
 pub use teardown::{
     After, Phase, Row as TeardownRow, Step as TeardownStep, Teardown, TeardownState,
 };

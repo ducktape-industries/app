@@ -54,6 +54,38 @@ fn timed() -> Option<crate::perf::Timer> {
     crate::perf::time(crate::perf::Key::Shell, "reducer.desk")
 }
 
+fn lets_close(
+    windows: &WeakEntity<Windows>,
+    key: WindowKey,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let closes = windows
+        .update(cx, |this, cx| this.floated_closes(key, window, cx))
+        .unwrap_or(true);
+    if closes {
+        release_window_input(window, cx);
+    }
+    closes
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn close(windows: &Entity<Windows>, key: WindowKey, cx: &mut App) -> bool {
+    let Some(handle) = windows.read(cx).handles.get(&key).copied() else {
+        return false;
+    };
+    let windows = windows.downgrade();
+    handle
+        .update(cx, |_, window, cx| {
+            let closes = lets_close(&windows, key, window, cx);
+            if closes {
+                window.remove_window();
+            }
+            closes
+        })
+        .unwrap_or(false)
+}
+
 pub(crate) struct Windows {
     common: Common,
     home: Net,
@@ -93,6 +125,8 @@ pub(crate) struct Windows {
     /// The pop-outs' windows, derived (`popped_moved`): the console's
     /// chrome lists them.
     popped: Entity<Slice<Popped>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    sessions: Entity<super::Sessions>,
     /// The program in front: the focused pane's, wherever it is, or the
     /// one just opened. An untouched console desk opens it.
     active: Option<&'static str>,
@@ -251,6 +285,8 @@ impl Windows {
             slot_feed: None,
             menu_on_top: false,
             popped: cx.new(|_| Slice::new(Popped::default())),
+            #[cfg(not(target_arch = "wasm32"))]
+            sessions: cx.new(|_| super::Sessions::new()),
             active: None,
             desk_bounds: None,
             launcher,
@@ -828,7 +864,14 @@ impl Windows {
         Entities {
             shared: Shared::of(&self.common, net),
             windows: cx.entity(),
+            #[cfg(not(target_arch = "wasm32"))]
+            sessions: self.sessions(),
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn sessions(&self) -> Entity<super::Sessions> {
+        self.sessions.clone()
     }
 
     pub(crate) fn home(&self) -> &Net {
@@ -1288,13 +1331,7 @@ impl Windows {
                     this.watch_bounds(key, window, cx);
                 });
                 window.on_window_should_close(cx, move |window, cx| {
-                    let closes = closing
-                        .update(cx, |this, cx| this.floated_closes(key, window, cx))
-                        .unwrap_or(true);
-                    if closes {
-                        release_window_input(window, cx);
-                    }
-                    closes
+                    lets_close(&closing, key, window, cx)
                 });
                 // the self-update's healthy signal: the window drew, and the
                 // platform's frame loop came round for it
