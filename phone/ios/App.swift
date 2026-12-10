@@ -205,7 +205,8 @@ final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNo
     }
   }
 
-  /// Every notice under pushd's `tag` (each its own notification, the tag in its payload) out of the OS's list,
+  /// Every notice under pushd's `tag` (each its own notification, the tag in its payload or its thread, a
+  /// conversation's group) out of the OS's list,
   /// then `done`. Any thread.
   static func takeDown(_ tag: String, done: @escaping () -> Void = {}) {
     DispatchQueue.main.async {
@@ -214,7 +215,9 @@ final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNo
     let center = UNUserNotificationCenter.current()
     center.getDeliveredNotifications { delivered in
       center.removeDeliveredNotifications(
-        withIdentifiers: delivered.filter { $0.request.content.userInfo["tag"] as? String == tag }
+        withIdentifiers: delivered.filter {
+          $0.request.content.userInfo["tag"] as? String == tag || $0.request.content.threadIdentifier == tag
+        }
           .map { $0.request.identifier })
       done()
     }

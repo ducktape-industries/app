@@ -1836,3 +1836,29 @@ fn a_banners_row_is_the_one_its_post_wrote_whatever_came_later_from_other_clocks
         "the banner opens its own notice, not the carried row timed after it"
     );
 }
+
+#[test]
+fn a_notice_into_a_conversation_alerts_under_the_conversation() {
+    let notice = |link: &str, kind| Notice {
+        program: "chat".into(),
+        tag: "chat/message/m7".into(),
+        link: link.into(),
+        kind,
+        ..Notice::default()
+    };
+    let message = "duck://duckpond-725bcad1/@ducktape-industries/conversations/chat/room/r1/7";
+    assert_eq!(
+        notice(message, NoticeKind::Notice).group(),
+        "chat/chat/room/r1"
+    );
+    assert_eq!(
+        notice(message, NoticeKind::Call).group(),
+        "chat/message/m7",
+        "a call rings under its own tag"
+    );
+    let change = "duck://duckpond-725bcad1/forge/app/change/7";
+    assert_eq!(
+        notice(change, NoticeKind::Notice).group(),
+        "chat/message/m7"
+    );
+}

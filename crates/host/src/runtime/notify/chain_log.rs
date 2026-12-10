@@ -703,7 +703,7 @@ pub(crate) fn log_path(network: &str) -> Option<PathBuf> {
     Some(notifications_dir().join(format!("{file}.jsonl")))
 }
 
-fn message_of(link: &str) -> Option<(String, u64)> {
+pub(super) fn message_of(link: &str) -> Option<(String, u64)> {
     let link = ducklink::Link::parse(link).ok()?;
     if link.program != conversations::PROGRAM {
         return None;

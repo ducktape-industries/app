@@ -1,6 +1,6 @@
 //! `host.read_places`, `host.notice_counts` and `host.shown`: where the person has read each
-//! conversation to and how many of their notices linked into each are unread, as the centre keeps
-//! them from each `host.shown` a view tells and each notice it files, answered per program.
+//! conversation to and how many of their notices linked into each are unread, per program; a
+//! `host.shown` that moves a conversation's read place takes its alert down on every device.
 use super::*;
 
 type Moved = HashMap<String, tokio::sync::watch::Sender<u64>>;
@@ -30,6 +30,7 @@ fn keep(view: &mut View, place: &methods::ReadPlace) -> Option<bool> {
     let chain = view.connection.chain.clone();
     let moved_here = view.center().lock().shown(&chain, place);
     if moved_here {
+        super::super::notify::conversation_read(view, &place.conversation);
         view.intents.push(Intent::Notified);
         slot::watch(&mut moved(), &chain).send_modify(|count| *count += 1);
     }

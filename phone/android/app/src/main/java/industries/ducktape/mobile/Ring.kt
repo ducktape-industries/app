@@ -138,6 +138,7 @@ object Ring {
      */
     fun notice(context: Context, notice: Map<String, String>, own: Boolean = false): Boolean {
         val tag = notice["tag"] ?: return false
+        val group = notice["group"] ?: tag
         val id = notice["id"] ?: return false
         val until = notice["until"]?.toLongOrNull() ?: 0
         val now = System.currentTimeMillis()
@@ -172,7 +173,7 @@ object Ring {
             .setContentTitle(notice["title"].orEmpty())
             .setContentText(notice["body"].orEmpty())
             .setStyle(Notification.BigTextStyle().bigText(notice["body"].orEmpty()))
-            .setGroup(tag)
+            .setGroup(group)
             // quiet: a child that leaves alerting to its summary, which never alerts
             .setGroupAlertBehavior(
                 if (notice["quiet"] == "1") Notification.GROUP_ALERT_SUMMARY else Notification.GROUP_ALERT_ALL,
@@ -186,12 +187,12 @@ object Ring {
         val summary = Notification.Builder(context, NOTICES)
             .setSmallIcon(android.R.drawable.ic_dialog_email)
             .setContentTitle(notice["title"].orEmpty())
-            .setGroup(tag)
+            .setGroup(group)
             .setGroupSummary(true)
             .setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
             .setAutoCancel(true)
             .build()
-        manager.notify(tag, SUMMARY, summary)
+        manager.notify(group, SUMMARY, summary)
         return true
     }
 
@@ -214,11 +215,14 @@ object Ring {
         }
     }
 
-    /** The call under [tag], or every notice in its group with the group's summary, goes; a call's screen with it. */
+    /** The call under [tag], every notice in the group [tag] with its summary, or the notice of [tag], goes; a call's screen with it. */
     fun withdraw(context: Context, tag: String) {
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.cancel(tag, ID)
-        manager.activeNotifications.filter { it.notification.group == tag }.forEach { manager.cancel(it.tag, it.id) }
+        manager.activeNotifications.filter {
+            it.notification.group == tag ||
+                it.notification.extras.getString(PAYLOAD)?.let { payload -> JSONObject(payload).optString("tag") } == tag
+        }.forEach { manager.cancel(it.tag, it.id) }
         RingActivity.over(tag)
     }
 

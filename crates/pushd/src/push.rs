@@ -9,12 +9,15 @@
 //! high-priority data message the app shows (`Ring.kt`). Each notice is
 //! its own notification under its id, the hash of its tag and link
 //! (`Notice::os_id`: APNs's collapse id, Android's notification tag), and
-//! a tag's notices stack together (iOS's `thread-id` and Android's group
-//! are the tag): a chat room's messages stand side by side, and the same
-//! notice posted again (a run restarted) replaces itself. A second notice under a tag still standing goes quietly (no
-//! sound, a lower priority, `quiet` for Android). Taken down (the
-//! program's `notify.seen` of its tag, or its `until`), the tag is
-//! withdrawn, every notice under it at once: a background push to the
+//! a group's notices stack together (iOS's `thread-id` and Android's group
+//! are `Notice::group`: a conversation's messages, else the tag): a
+//! chat room's messages stand side by side, and the same notice posted
+//! again (a run restarted) replaces itself. A notice in a group still
+//! standing goes quietly (no sound, a lower priority, `quiet` for
+//! Android), so a conversation sounds once until it is read. Taken down
+//! (the program's `notify.seen` of its tag, a device's read of the
+//! conversation, or its `until`), the tag or group is withdrawn, every
+//! notice under it at once: a background push to the
 //! remote-notification token (never a second VoIP push, which iOS would
 //! ring) and `kind: withdraw` to Android, both naming the tag. Past its
 //! `until` a notice is dropped. Every notice is also one `log` line.
@@ -549,6 +552,7 @@ impl Push {
         let payload = |notice: &Notice| {
             let mut payload = self.payload(notice, "notice");
             payload["id"] = id.clone().into();
+            payload["group"] = notice.group().into();
             payload
         };
         let mut requests = Vec::new();
@@ -556,7 +560,7 @@ impl Push {
             let body = |notice: &Notice| {
                 let mut aps = serde_json::json!({
                     "alert": { "title": notice.title, "body": notice.body },
-                    "thread-id": notice.tag,
+                    "thread-id": notice.group(),
                 });
                 if notice.attention {
                     aps["interruption-level"] = "time-sensitive".into();
@@ -757,14 +761,19 @@ impl Push {
             tracing::info!(target: "pushd", account = self.account, tag = notice.tag, to = "desk", "routed");
             return true;
         }
-        let quiet = self.standing().contains_key(&notice.tag);
+        let group = notice.group();
+        let quiet = self.standing().contains_key(&group);
         let taken = match notice.kind {
             NoticeKind::Call => self.send(self.ring(notice, now)),
             NoticeKind::Notice => self.send(self.show(notice, now, quiet)),
         };
         let stands_on_the_phones = taken && !notice.tag.is_empty();
         if stands_on_the_phones {
-            self.standing().insert(notice.tag.clone(), notice.until);
+            {
+                let mut standing = self.standing();
+                standing.insert(notice.tag.clone(), notice.until);
+                standing.insert(group, notice.until);
+            }
             self.keep();
         }
         if taken {
@@ -1424,7 +1433,7 @@ mod tests {
     fn carried(notice: &Notice, id: &str) -> serde_json::Value {
         serde_json::json!({
             "kind": "notice", "chain": "testkit-0a1b2c3d", "program": notice.program,
-            "tag": notice.tag, "title": notice.title, "body": notice.body,
+            "tag": notice.tag, "group": notice.group(), "title": notice.title, "body": notice.body,
             "link": notice.link, "until": notice.until, "id": id,
         })
     }
@@ -1526,6 +1535,37 @@ mod tests {
                 })
             );
         }
+    }
+
+    #[test]
+    fn a_conversation_sounds_once_until_it_is_read() {
+        let (push, http) = push(&[("apns", "cd34"), ("fcm", "fcm-token")]);
+        let reply = |seq: u32| Notice {
+            tag: format!("chat/message/m{seq}"),
+            link: format!(
+                "duck://testkit-0a1b2c3d/@ducktape-industries/conversations/chat/room/r1/{seq}"
+            ),
+            ..message(seq)
+        };
+        let group = "chat/chat/room/r1";
+        for (seq, priority) in [(7, "10"), (8, "5")] {
+            assert!(push.post(&reply(seq), None));
+            let (apns, _) = sent(&http);
+            assert_eq!(header(&apns, "apns-priority"), priority);
+            let body: serde_json::Value = serde_json::from_slice(&apns.body).unwrap();
+            assert_eq!(body["aps"]["thread-id"], group);
+            assert_eq!(body["tag"], format!("chat/message/m{seq}"));
+        }
+        push.withdraw(CHAIN, group);
+        let (withdrawn, _) = sent(&http);
+        assert_eq!(header(&withdrawn, "apns-push-type"), "background");
+        assert!(push.post(&reply(9), None));
+        let (apns, _) = sent(&http);
+        assert_eq!(
+            header(&apns, "apns-priority"),
+            "10",
+            "read, the conversation sounds again"
+        );
     }
 
     #[test]

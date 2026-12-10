@@ -6,7 +6,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
-use super::chain_log::{Log, program_of, read_at};
+use super::chain_log::{Log, message_of, program_of, read_at};
 use super::settings::{Permission, Settings};
 use crate::runtime::WindowKey;
 use conversations::ReadPosition;
@@ -53,6 +53,14 @@ impl Notice {
         use sha2::Digest as _;
         let digest = sha2::Sha256::digest(format!("{}\n{}", self.tag, self.link));
         digest.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    pub fn group(&self) -> String {
+        let notice = self.kind == NoticeKind::Notice;
+        match notice.then(|| message_of(&self.link)).flatten() {
+            Some((conversation, _)) => format!("{}/{conversation}", self.program),
+            None => self.tag.clone(),
+        }
     }
 }
 

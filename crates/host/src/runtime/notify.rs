@@ -345,6 +345,12 @@ fn take_down(posting: &Posting, program: &str, tag: &str, read: bool) {
     });
 }
 
+pub(super) fn conversation_read(view: &View, conversation: &str) {
+    if let Some(program) = chain_log::program_of(conversation) {
+        take_down(&Posting::of(view), &program, conversation, true);
+    }
+}
+
 /// `notify.seen_all`: every row the view's program posted itself read, and their banners down.
 fn seen_all(view: &mut View, id: u64, payload: &[u8]) {
     if let Err(error) = methods::decode::<()>(payload) {
@@ -419,6 +425,8 @@ fn change(view: &mut View, id: u64, payload: &[u8]) {
         Box::pin(async move {
             let change = reader_change(&reads, seq, reader).await?;
             let object = &change.source.object;
+            let reaction = conversations::attributed::REACTION;
+            let reacted = change.reason == attribution::Reason::Defined(reaction.into());
             let tag = format!("{}/{}", object.kind, object.id);
             let stale = || Error::new(refusal::STALE_CONNECTION, STALE);
             let posted = match change.kind {
@@ -436,7 +444,7 @@ fn change(view: &mut View, id: u64, payload: &[u8]) {
                         title,
                         thread: named.thread,
                         attributed: true,
-                        read: !fresh,
+                        read: !fresh || reacted,
                         ..center::About::default()
                     };
                     let parts = (named.program.as_str(), name.as_str());
