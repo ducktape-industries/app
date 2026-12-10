@@ -704,3 +704,76 @@ fn a_seat_move_its_frame_does_not_draw_leaves_the_tree_around_it_still(
     cx.run_until_parked();
     assert_eq!(notified.get(), 0, "a seat move its frame does not draw");
 }
+
+fn page_ending_in_a_frame(above: f32, least: f32) -> wire::Node {
+    container_with_style(
+        "root",
+        {
+            let mut page = div().size_full().flex().flex_col();
+            page.style().overflow.y = Some(gpui_kit::Overflow::Scroll);
+            page.style().clone()
+        },
+        [
+            container_with_style(
+                "above",
+                div().w_full().flex_none().h(px(above)).style().clone(),
+                [],
+            ),
+            wire::Node::Embed {
+                id: named_id("frame"),
+                link: "test:frames-render".into(),
+                style: crate::render::test_style(
+                    div().w_full().flex_1().min_h(px(least)).style().clone(),
+                ),
+                given: Vec::new(),
+                on_ask: None,
+            },
+        ],
+    )
+}
+
+#[gpui_kit::test]
+fn a_frame_below_a_tall_page_keeps_its_least_height_and_shows_once_scrolled_to(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let network = crate::runtime::Network::new();
+    cx.update(gpui_kit::init);
+    let page = page_ending_in_a_frame(800., 160.);
+    let window = cx.open_window(size(px(300.), px(500.)), |_, _| ViewTree::new(page));
+    let tree = window.root(cx).unwrap();
+    let seat = cx.new(|cx| Seat::on(network.clone(), "frames-least", (1 << 45) + 1148, cx));
+    let (placed, _told) = told(&tree, cx);
+    let last = || {
+        placed
+            .borrow()
+            .last()
+            .map(|placed| (placed.visible, placed.height))
+    };
+    tree.update(cx, |tree, cx| {
+        tree.set_frames(HashMap::from([(path(), Framed::Asleep(None))]), cx)
+    });
+    let mut native = VisualTestContext::from_window(window.into(), cx);
+    native.update(crate::render::draw_frame);
+    native.run_until_parked();
+    assert_eq!(
+        last(),
+        Some((false, 160.)),
+        "below the window's end the frame is laid out at its least height, out of sight"
+    );
+    wheel(&mut native, point(px(150.), px(250.)), -1000.);
+    assert_eq!(
+        last(),
+        Some((true, 160.)),
+        "scrolled to the page's end, the frame shows at its least height"
+    );
+    tree.update(&mut native, |tree, cx| {
+        tree.set_frames(HashMap::from([(path(), Framed::Seated(seat))]), cx)
+    });
+    native.update(crate::render::draw_frame);
+    native.run_until_parked();
+    assert_eq!(
+        last(),
+        Some((true, 160.)),
+        "seated, the frame keeps its least height"
+    );
+}

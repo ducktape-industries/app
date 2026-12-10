@@ -131,8 +131,8 @@ impl ViewTree {
                 let asleep = div()
                     .id(native_id(id))
                     .relative()
-                    .refine_style(&style)
-                    .min_h(px(1.));
+                    .min_h(px(1.))
+                    .refine_style(&style);
                 let asleep = match height {
                     Some(height) => asleep.h(px(height.max(1.))),
                     None => asleep,
@@ -167,8 +167,8 @@ impl ViewTree {
         div()
             .id(native_id(id))
             .relative()
-            .refine_style(&style)
             .min_h(px(1.))
+            .refine_style(&style)
             .overflow_x_scroll()
             .overflow_y_scroll()
             .track_focus(&focus)
