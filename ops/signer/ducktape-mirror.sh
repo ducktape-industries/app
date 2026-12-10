@@ -102,7 +102,7 @@ newer_binaries = bool(handed["binaries"]) and (held is None or held_binaries is 
 merged = dict(held or {})
 order, times = [], []
 if newer_pack:
-    merged.update({key: record[key] for key in ("programs", "lab", "board", "pack", "programs_time") if key in record})
+    merged.update({key: record[key] for key in ("programs", "board", "pack", "programs_time") if key in record})
     order += handed["pack"]
     times.append(handed_pack)
 if newer_binaries:
