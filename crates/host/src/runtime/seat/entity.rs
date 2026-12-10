@@ -167,6 +167,7 @@ pub struct Seat {
     _tree_artifact: Option<Subscription>,
     _tree_drops: Option<Subscription>,
     _tree_framed: Option<Subscription>,
+    _tree_revealed: Option<Subscription>,
     /// A tick the tree has not drawn yet: turns wait for that draw.
     holding: bool,
     /// A turn asked for while holding or while a tick is in flight; it runs
@@ -311,6 +312,7 @@ impl Seat {
             _tree_artifact: None,
             _tree_drops: None,
             _tree_framed: None,
+            _tree_revealed: None,
             holding: false,
             owed: false,
             in_flight: None,
@@ -587,6 +589,21 @@ impl Seat {
             view.frame_stopped(handler, fault);
         }
         self.wake(cx);
+    }
+
+    pub(super) fn frame_reveal(
+        &mut self,
+        path: &crate::runtime::AuthoredPath,
+        (top, bottom): (f32, f32),
+        cx: &mut Context<Self>,
+    ) {
+        let row = gpui_kit::Bounds::from_corners(
+            gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(top)),
+            gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(bottom)),
+        );
+        if let Some(tree) = &self.tree {
+            tree.update(cx, |tree, cx| tree.reveal_around(path, row, cx));
+        }
     }
 
     fn hand_on(
@@ -1674,6 +1691,15 @@ impl Seat {
                 this.frame_placed(placed, cx)
             }),
         );
+        self._tree_revealed = Some(cx.subscribe(
+            &tree,
+            |this, _, above: &crate::render::RevealAbove, cx| {
+                if this.framed.flows {
+                    let (top, bottom) = (f32::from(above.0.top()), f32::from(above.0.bottom()));
+                    cx.emit(crate::runtime::Turn(vec![Intent::Reveal { top, bottom }]));
+                }
+            },
+        ));
         let shown = self.frames.shown();
         tree.update(cx, |tree, cx| tree.set_frames(shown, cx));
         self._tree_artifact = Some(cx.subscribe(

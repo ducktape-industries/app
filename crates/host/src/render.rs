@@ -47,7 +47,7 @@ mod floating;
 pub use floating::{Seated, seated};
 mod drawn;
 mod embedded;
-pub use embedded::FramePlaced;
+pub use embedded::{FramePlaced, RevealAbove};
 mod frame;
 pub(crate) mod gpui_of;
 pub use drawn::DrawnStyles;

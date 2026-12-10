@@ -24,6 +24,7 @@ pub(super) struct VariableList {
     reported: Option<wire::ListScroll>,
     settle_scheduled: bool,
     inferred: Option<Inferred>,
+    reveal: Option<Reveal>,
     #[cfg(test)]
     pub(super) remeasured: usize,
 }
@@ -175,6 +176,13 @@ impl ViewTree {
                 let _ = weak.update(cx, |this, cx| this.settle_list(&settle_key, handler, cx));
             });
         }
+        if list.reveal.is_some() {
+            let weak = cx.entity().downgrade();
+            let reveal_key = key.clone();
+            window.on_next_frame(move |_, cx| {
+                let _ = weak.update(cx, |this, cx| this.reveal_in_list(&reveal_key, cx));
+            });
+        }
         let interactivity = interactivity
             .as_deref()
             .unwrap_or(wire::Interactivity::none());
@@ -194,6 +202,12 @@ impl ViewTree {
         super::uniform::beside_its_bar(room, drawn, &scope, &state, scroll_inset, cx.entity_id())
             .into_any_element()
     }
+}
+
+#[derive(Clone, Copy)]
+enum Reveal {
+    End,
+    Item(usize),
 }
 
 #[derive(Clone, Copy)]
@@ -331,6 +345,7 @@ impl ViewTree {
                 reported: None,
                 settle_scheduled: false,
                 inferred: None,
+                reveal: None,
                 #[cfg(test)]
                 remeasured: 0,
             }
@@ -360,6 +375,26 @@ impl ViewTree {
                 trace.count_mismatch(previous_revision, host_count, before, &list.state);
             }
         }
+    }
+
+    fn reveal_in_list(&mut self, key: &AuthoredPath, cx: &mut Context<Self>) {
+        let Some(list) = self.variable_lists.get_mut(key) else {
+            return;
+        };
+        let Some(reveal) = list.reveal.take() else {
+            return;
+        };
+        if list.state.max_offset_for_scrollbar().y > px(0.) {
+            return;
+        }
+        let item = match reveal {
+            Reveal::End => list.item_count.checked_sub(1),
+            Reveal::Item(index) => Some(index),
+        };
+        let Some(row) = item.and_then(|item| list.state.bounds_for_item(item)) else {
+            return;
+        };
+        self.reveal_around(key, row, cx);
     }
 
     fn settle_list(&mut self, key: &AuthoredPath, handler: u32, cx: &mut Context<Self>) {
@@ -427,6 +462,16 @@ fn settled(state: &ListState, alignment: ListAlignment) -> wire::ListScroll {
 }
 
 fn scroll(list: &mut VariableList, command: &wire::ListCommand) {
+    list.reveal = match *command {
+        wire::ListCommand::ScrollToEnd => Some(Reveal::End),
+        wire::ListCommand::ScrollToRevealItem(index) => Some(Reveal::Item(index)),
+        wire::ListCommand::ScrollTo(_) => None,
+        wire::ListCommand::SetFollowMode { .. }
+        | wire::ListCommand::PauseFollowingTail
+        | wire::ListCommand::Reset { .. }
+        | wire::ListCommand::Splice { .. }
+        | wire::ListCommand::Remeasure { .. } => list.reveal,
+    };
     match *command {
         wire::ListCommand::ScrollTo(offset) => list.state.scroll_to(gpui_kit::ListOffset {
             item_ix: offset.item_ix,

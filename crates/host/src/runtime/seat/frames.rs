@@ -444,6 +444,7 @@ fn seat(
                     embedder.frame_asked(&path, *child, kind.clone(), body.clone(), cx)
                 }
                 Intent::Stopped(fault) => embedder.frame_stopped(&path, fault.clone(), cx),
+                Intent::Reveal { top, bottom } => embedder.frame_reveal(&path, (*top, *bottom), cx),
                 _ => {}
             }
         }
@@ -493,7 +494,8 @@ fn passes_up_from_a_frame(intent: &Intent) -> bool {
         | Intent::LinkShows(..)
         | Intent::Create(..)
         | Intent::MeasureText(..)
-        | Intent::Stopped(_) => false,
+        | Intent::Stopped(_)
+        | Intent::Reveal { .. } => false,
     }
 }
 

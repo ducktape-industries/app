@@ -328,7 +328,8 @@ impl Seats {
             | Intent::FrameAnswer(..)
             | Intent::LinkShows(..)
             | Intent::MeasureText(..)
-            | Intent::Stopped(_) => {}
+            | Intent::Stopped(_)
+            | Intent::Reveal { .. } => {}
         }
     }
 

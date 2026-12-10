@@ -181,6 +181,10 @@ pub enum Intent {
     Create(u64, String),
     MeasureText(u64, Vec<view_wire::methods::TextRun>),
     Stopped(String),
+    Reveal {
+        top: f32,
+        bottom: f32,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -15,6 +15,11 @@ pub struct FramePlaced {
 
 impl EventEmitter<FramePlaced> for ViewTree {}
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct RevealAbove(pub Bounds<Pixels>);
+
+impl EventEmitter<RevealAbove> for ViewTree {}
+
 #[derive(Default)]
 pub(super) struct Frames {
     shown: HashMap<AuthoredPath, Framed>,

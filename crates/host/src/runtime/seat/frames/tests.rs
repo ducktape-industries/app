@@ -683,3 +683,132 @@ fn a_frame_with_no_on_stopped_stops_unheard(cx: &mut TestAppContext) {
     stand_in(&child, Standin::from("out of fuel".to_owned()), cx);
     assert!(stops_told(&parent, cx).is_empty());
 }
+
+fn whole_list_asking_its_end() -> wire::Node {
+    let rows: Vec<wire::Node> = (0..20u64)
+        .map(|key| {
+            wire::Node::Container(view_wire::ContainerNode {
+                id: Some(wire::ElementIdWire::Integer(key)),
+                style: crate::render::test_style(div().w_full().h(px(40.)).style().clone()),
+                interactivity: Default::default(),
+                children: vec![],
+            })
+        })
+        .collect();
+    let list = wire::Node::List {
+        id: wire::ElementIdWire::Name("messages".into()),
+        path: vec![
+            wire::ElementIdWire::Name("pane".into()),
+            wire::ElementIdWire::Name("messages".into()),
+        ],
+        item_count: rows.len(),
+        alignment: wire::ListAlignment::Top,
+        overdraw: 32.,
+        sizing: wire::ListSizingBehavior::Infer,
+        following_tail: false,
+        revision: 1,
+        commands: vec![wire::ListCommand::ScrollToEnd],
+        request_handler: 41,
+        scroll_handler: None,
+        range_start: 0,
+        style: crate::render::test_style(div().w_full().style().clone()),
+        interactivity: Default::default(),
+        children: rows,
+    };
+    wire::Node::Container(view_wire::ContainerNode {
+        id: Some(wire::ElementIdWire::Name("pane".into())),
+        style: crate::render::test_style(div().w_full().flex().flex_col().style().clone()),
+        interactivity: Default::default(),
+        children: vec![list],
+    })
+}
+
+fn page_framing(child: &str, flows: bool) -> wire::Node {
+    let mut page = div().size_full().flex().flex_col();
+    page.style().overflow.y = Some(gpui_kit::Overflow::Scroll);
+    let above = div().w_full().flex_none().h(px(100.)).style().clone();
+    wire::Node::Container(view_wire::ContainerNode {
+        id: Some(wire::ElementIdWire::Name("root".into())),
+        style: crate::render::test_style(page.style().clone()),
+        interactivity: Default::default(),
+        children: vec![
+            wire::Node::Container(view_wire::ContainerNode {
+                id: Some(wire::ElementIdWire::Name("above".into())),
+                style: crate::render::test_style(above),
+                interactivity: Default::default(),
+                children: vec![],
+            }),
+            wire::Node::Embed {
+                id: wire::ElementIdWire::Name("frame-0".into()),
+                link: format!("test:{child}"),
+                style: crate::render::test_style(div().w_full().style().clone()),
+                given: Vec::new(),
+                on_ask: None,
+                on_stopped: None,
+                flows,
+            },
+        ],
+    })
+}
+
+fn page_scrolled_once_its_frame_asks_its_end(
+    cx: &mut TestAppContext,
+    (parent, child): (&'static str, &'static str),
+    flows: bool,
+) -> Option<f32> {
+    let network = crate::runtime::Network::new();
+    cx.update(gpui_kit::init);
+    crate::runtime::seat_drawing_for_test(&network, child, 320, whole_list_asking_its_end());
+    crate::runtime::seat_drawing_for_test(&network, parent, 320, page_framing(child, flows));
+    let window = cx.open_window(size(px(400.), px(300.)), |window, cx| {
+        let seat = cx.new(|cx| Seat::on(network.clone(), parent, instance(), cx));
+        let handle = window.window_handle();
+        seat.update(cx, |seat, cx| {
+            seat.set_opener(opener());
+            seat.place(handle, Some((400., 300.)), true, cx);
+        });
+        Root {
+            seat: seat.clone(),
+            _watch: cx.observe(&seat, |_, _, cx| cx.notify()),
+        }
+    });
+    let root = window.root(cx).unwrap();
+    let page = root.read_with(cx, |root, _| root.seat.clone());
+    let mut native = VisualTestContext::from_window(window.into(), cx);
+    native.run_until_parked();
+    let frame = |native: &mut VisualTestContext| {
+        native.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+        });
+        native.run_until_parked();
+    };
+    frame(&mut native);
+    frame(&mut native);
+    frame(&mut native);
+    frame(&mut native);
+    let tree = page
+        .read_with(&native, |seat, _| seat.tree())
+        .expect("the page's tree");
+    tree.read_with(&native, |tree, _| tree.scrolled_for_test(&at("root")))
+}
+
+#[gpui_kit::test]
+fn a_post_landing_in_a_flowing_frame_scrolls_the_page_to_it(cx: &mut TestAppContext) {
+    let pair = ("frames-page-flowing", "frames-talk-flowing");
+    assert_eq!(
+        page_scrolled_once_its_frame_asks_its_end(cx, pair, true),
+        Some(-600.),
+        "the page owns the scroll and reveals the end its frame's whole list asked for"
+    );
+}
+
+#[gpui_kit::test]
+fn a_pane_frame_keeps_its_reveals_to_itself(cx: &mut TestAppContext) {
+    let pair = ("frames-page-pane", "frames-talk-pane");
+    assert_eq!(
+        page_scrolled_once_its_frame_asks_its_end(cx, pair, false),
+        Some(0.),
+        "a frame that is a pane owns its scroll: the page around it stays"
+    );
+}

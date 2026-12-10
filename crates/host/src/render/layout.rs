@@ -174,11 +174,7 @@ impl ViewTree {
     /// view scrolls to the row it claims; only a plain scroller is the
     /// host's to move, and only vertically.
     fn reveal(&self, path: &[wire::ElementIdWire], row: Bounds<Pixels>) -> bool {
-        let nearest = (0..path.len()).rev().map(|end| &path[..end]).find(|above| {
-            self.scrolls.contains_key(*above)
-                || self.uniform_lists.contains_key(*above)
-                || self.variable_lists.contains_key(*above)
-        });
+        let nearest = self.nearest_above(path);
         let Some(scroller) = nearest.and_then(|above| self.scrolls.get(above)) else {
             return false;
         };
@@ -193,6 +189,37 @@ impl ViewTree {
         let offset = scroller.offset();
         scroller.set_offset(point(offset.x, offset.y + by));
         true
+    }
+
+    fn nearest_above<'a>(
+        &self,
+        path: &'a [wire::ElementIdWire],
+    ) -> Option<&'a [wire::ElementIdWire]> {
+        (0..path.len()).rev().map(|end| &path[..end]).find(|above| {
+            self.scrolls.contains_key(*above)
+                || self.uniform_lists.contains_key(*above)
+                || self.variable_lists.contains_key(*above)
+        })
+    }
+
+    pub(crate) fn reveal_around(
+        &mut self,
+        path: &[wire::ElementIdWire],
+        row: Bounds<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.nearest_above(path).is_none() {
+            cx.emit(RevealAbove(row));
+        } else if self.reveal(path, row) {
+            cx.notify();
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn scrolled_for_test(&self, path: &[wire::ElementIdWire]) -> Option<f32> {
+        self.scrolls
+            .get(path)
+            .map(|scroller| f32::from(scroller.offset().y))
     }
 }
 
