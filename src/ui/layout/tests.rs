@@ -128,7 +128,7 @@ fn the_first_window_opens_centred_and_later_ones_cascade_inside_it() {
 }
 
 #[test]
-fn frames_stay_grabbable_and_reject_invalid_input() {
+fn a_frame_stays_wholly_on_the_desk_and_invalid_input_is_refused() {
     let network = crate::runtime::Network::new();
     let mut layout = Layout::default();
     layout.split("chat");
@@ -141,16 +141,49 @@ fn frames_stay_grabbable_and_reject_invalid_input() {
     };
     assert!(layout.set_frame(0, far, DESK, &network));
     let kept = layout.panes[0].frame.unwrap();
-    assert_eq!((kept.w, kept.h), (MIN_WIDTH, MIN_HEIGHT));
-    assert!(kept.x <= DESK.0 - KEEP && kept.y >= 0.);
-    let left = Frame {
-        x: -300.,
-        y: -300.,
-        ..kept
+    assert_eq!(
+        kept,
+        Frame {
+            x: DESK.0 - MIN_WIDTH,
+            y: 0.,
+            w: MIN_WIDTH,
+            h: MIN_HEIGHT,
+        }
+    );
+    let window = Frame {
+        x: 200.,
+        y: 100.,
+        w: 600.,
+        h: 400.,
     };
-    assert!(layout.set_frame(0, left, DESK, &network));
+    for (past, inside) in [
+        (
+            Frame {
+                x: DESK.0 - 100.,
+                ..window
+            },
+            Frame {
+                x: DESK.0 - 600.,
+                ..window
+            },
+        ),
+        (
+            Frame {
+                y: DESK.1 - 100.,
+                ..window
+            },
+            Frame {
+                y: DESK.1 - 400.,
+                ..window
+            },
+        ),
+        (Frame { x: -300., ..window }, Frame { x: 0., ..window }),
+        (Frame { y: -300., ..window }, Frame { y: 0., ..window }),
+    ] {
+        assert!(layout.set_frame(0, past, DESK, &network));
+        assert_eq!(layout.panes[0].frame, Some(inside), "{past:?}");
+    }
     let kept = layout.panes[0].frame.unwrap();
-    assert_eq!((kept.x, kept.y), (0., 0.));
     let nan = Frame {
         x: f32::NAN,
         ..kept
@@ -158,9 +191,33 @@ fn frames_stay_grabbable_and_reject_invalid_input() {
     assert!(!layout.set_frame(0, nan, DESK, &network));
     assert!(!layout.set_frame(3, kept, DESK, &network));
     assert_eq!(layout.panes[0].frame, Some(kept));
-    layout.place((600., 400.), &network);
-    let shrunk = layout.panes[0].frame.unwrap();
-    assert!(shrunk.x <= 600. - KEEP);
+}
+
+#[test]
+fn a_desk_that_shrinks_brings_every_window_back_inside() {
+    let network = crate::runtime::Network::new();
+    let mut layout = Layout::default();
+    layout.split("chat");
+    layout.split("files");
+    layout.measure(DESK);
+    layout.settle(&network);
+    let corner = Frame {
+        x: DESK.0 - 700.,
+        y: DESK.1 - 500.,
+        w: 700.,
+        h: 500.,
+    };
+    assert!(layout.set_frame(1, corner, DESK, &network));
+    let small = (600., 400.);
+    layout.measure(small);
+    layout.settle(&network);
+    for frame in layout.panes.iter().filter_map(|pane| pane.frame) {
+        assert!(frame.x >= 0. && frame.y >= 0., "{frame:?}");
+        assert!(
+            frame.x + frame.w <= small.0 && frame.y + frame.h <= small.1,
+            "{frame:?} on {small:?}"
+        );
+    }
 }
 
 #[test]

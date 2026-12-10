@@ -3,7 +3,7 @@
 use super::Desk;
 use super::tests::notifies;
 use crate::runtime::Network;
-use crate::ui::layout::{Frame, Layout};
+use crate::ui::layout::{Frame, Layout, Pane};
 use gpui_kit::{AppContext as _, Entity, TestAppContext};
 use std::sync::Arc;
 
@@ -165,4 +165,30 @@ fn a_cleared_desk_keeps_its_measure_and_seeds_again(cx: &mut TestAppContext) {
     assert!(!cleared.initialized);
     desk.update(cx, |desk, cx| desk.seed("files", cx));
     assert_eq!(programs(&desk, cx), ["files"]);
+}
+
+#[gpui_kit::test]
+fn a_restored_window_past_the_desk_comes_back_inside(cx: &mut TestAppContext) {
+    let desk = desk(cx);
+    let mut pane = Pane::new("files");
+    let size = (600., 400.);
+    pane.frame = Some(Frame {
+        x: DESK.0 - 100.,
+        y: DESK.1 - 50.,
+        w: size.0,
+        h: size.1,
+    });
+    let kept = Layout::restored(vec![pane], 0, false, Some(DESK));
+    desk.update(cx, |desk, cx| desk.take_up(kept, cx));
+    let restored = layout(&desk, cx);
+    assert_eq!(restored.panes[0].program, "files");
+    assert_eq!(
+        restored.panes[0].frame,
+        Some(Frame {
+            x: DESK.0 - size.0,
+            y: DESK.1 - size.1,
+            w: size.0,
+            h: size.1,
+        })
+    );
 }

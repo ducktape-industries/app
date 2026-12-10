@@ -179,6 +179,7 @@ pub(super) struct Drag {
     from: (f32, f32),
     start: layout::Frame,
     min_w: f32,
+    desk: (f32, f32),
 }
 
 impl Drag {
@@ -190,13 +191,14 @@ impl Drag {
         from: (f32, f32),
     ) -> Option<Self> {
         let pane = layout.panes.get(index)?;
-        let desk = layout.desk().0.max(layout::MIN_WIDTH);
+        let desk = layout.desk();
         Some(Self {
             index,
             sides,
             from,
             start: pane.frame?,
-            min_w: pane.min_width(network).min(desk),
+            min_w: pane.min_width(network).min(desk.0.max(layout::MIN_WIDTH)),
+            desk,
         })
     }
 
@@ -215,10 +217,12 @@ impl Drag {
             frame.y += dy;
         }
         if right {
-            frame.w = (start.w + dx).max(self.min_w);
+            frame.w = (start.w + dx).min(self.desk.0 - start.x).max(self.min_w);
         }
         if bottom {
-            frame.h = (start.h + dy).max(layout::MIN_HEIGHT);
+            frame.h = (start.h + dy)
+                .min(self.desk.1 - start.y)
+                .max(layout::MIN_HEIGHT);
         }
         if left {
             frame.w = (start.w - dx).min(start.x + start.w).max(self.min_w);
@@ -330,6 +334,7 @@ mod drag_tests {
             from: (0., 0.),
             start,
             min_w: MIN_WIDTH,
+            desk: (1000., 800.),
         };
         let moved = drag(Sides::NONE).frame((30., -20.));
         assert_eq!(
@@ -375,6 +380,17 @@ mod drag_tests {
         assert_eq!(
             (past.x, past.y, past.x + past.w, past.y + past.h),
             (0., 0., 600., 500.)
+        );
+        let beyond = drag(Sides {
+            right: true,
+            bottom: true,
+            ..Sides::NONE
+        })
+        .frame((5000., 5000.));
+        assert_eq!(
+            (beyond.x, beyond.y, beyond.x + beyond.w, beyond.y + beyond.h),
+            (100., 100., 1000., 800.),
+            "a grip stops at the desk's edge"
         );
         let wide = Frame { w: 900., ..start };
         let left = Drag {

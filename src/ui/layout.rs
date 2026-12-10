@@ -3,7 +3,7 @@
 //! `shell::entities` slice) holds one and moves it by its methods; the
 //! shell draws it and reports the desk's size. The desk seats each
 //! program's view in a window of its own, free to move, resize and
-//! overlap: a frame on the desk and a place in the stacking order.
+//! overlap wholly inside the desk: a frame and a place in the stacking order.
 
 use crate::runtime::Network;
 use ducktape_host::session::TextSize;
@@ -11,7 +11,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 pub(crate) const MIN_WIDTH: f32 = 320.;
 pub(crate) const MIN_HEIGHT: f32 = 220.;
-pub(crate) const KEEP: f32 = 96.;
 const CASCADE: f32 = 28.;
 const NEW_WINDOW_DESK_SHARE: (f32, f32) = (0.6, 0.7);
 pub(crate) const INSET: f32 = 12.;
@@ -31,13 +30,9 @@ impl Frame {
     pub(crate) fn clamped(self, desk: (f32, f32), min_w: f32) -> Self {
         let w = self.w.max(min_w).min(desk.0.max(MIN_WIDTH));
         let h = self.h.max(MIN_HEIGHT).min(desk.1.max(MIN_HEIGHT));
-        let x = match w > self.w {
-            true => self.x.min(desk.0 - w).max(0.),
-            false => self.x,
-        };
         Self {
-            x: x.clamp(0., (desk.0 - KEEP).max(0.)),
-            y: self.y.clamp(0., (desk.1 - KEEP / 2.).max(0.)),
+            x: self.x.min(desk.0 - w).max(0.),
+            y: self.y.min(desk.1 - h).max(0.),
             w,
             h,
         }

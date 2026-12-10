@@ -131,12 +131,16 @@ fn a_hold_stops_at_the_desk_and_at_the_smallest_window(cx: &mut TestAppContext) 
     }
     settle(&mut native);
     let moved = frame(&mut native, &view, 1);
-    assert_eq!(moved.x, desk.0 - layout::KEEP, "{moved:?} on {desk:?}");
+    assert_eq!(moved.x + moved.w, desk.0, "{moved:?} on {desk:?}");
     for _ in 0..60 {
         key(&mut native, "alt-shift-right");
     }
     settle(&mut native);
-    assert!(frame(&mut native, &view, 1).w <= desk.0);
+    assert_eq!(
+        frame(&mut native, &view, 1),
+        moved,
+        "sizing at the desk's edge neither grows nor slides"
+    );
     for _ in 0..60 {
         key(&mut native, "alt-shift-left");
         key(&mut native, "alt-shift-up");
