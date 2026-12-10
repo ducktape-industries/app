@@ -106,6 +106,15 @@ pub trait OsServices: Send + Sync + 'static {
     fn open_web_page(&self, _url: &str) -> bool {
         false
     }
+    /// What a window the shell opens beside the one it shows is on this
+    /// host, asked with that window's address (a `duck://` link or a
+    /// `ducktape:` address): an OS window of its own (the desktop's, the
+    /// default), or the address shown by the host itself (a browser's tab
+    /// of its own).
+    #[cfg(feature = "ui")]
+    fn open_window(&self, _address: &str) -> NewWindow {
+        NewWindow::Os
+    }
     /// Facts that are constants per OS, read once.
     fn facts(&self) -> OsFacts;
     /// Values that differ by device and have a measured owner (SPEC §4.5).
@@ -555,6 +564,17 @@ pub enum EditAction {
     Paste,
     /// Select the field's whole text.
     SelectAll,
+}
+
+/// What the host made of a window the shell asked it to open
+/// ([`OsServices::open_window`]).
+#[cfg(feature = "ui")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NewWindow {
+    /// An OS window of its own, which the shell opens.
+    Os,
+    /// The host showed the window's address itself; the shell keeps no window for it.
+    Shown,
 }
 
 /// Constants per OS.
@@ -1057,6 +1077,35 @@ pub mod testing {
         MOTION.set(idiom);
     }
 
+    /// Which host this test thread's `open_window` plays ([`host_for_test`]).
+    #[cfg(feature = "ui")]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum TestHost {
+        /// A desktop: a new window is an OS window of its own.
+        Desktop,
+        /// A browser page: a new window is a tab of its own.
+        Web,
+    }
+
+    #[cfg(feature = "ui")]
+    thread_local! {
+        static HOST: std::cell::Cell<TestHost> = const { std::cell::Cell::new(TestHost::Desktop) };
+        static WINDOWS_ASKED: std::cell::RefCell<Vec<(TestHost, String)>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    /// The host this test thread's `open_window` plays from now on.
+    #[cfg(feature = "ui")]
+    pub fn host_for_test(host: TestHost) {
+        HOST.set(host);
+    }
+
+    /// The windows this test thread's shell asked its host to open since the
+    /// last read, each with the host that was asked.
+    #[cfg(feature = "ui")]
+    pub fn windows_asked_for_test() -> Vec<(TestHost, String)> {
+        WINDOWS_ASKED.take()
+    }
+
     #[cfg(feature = "ui")]
     thread_local! {
         static SOFT_KEYBOARD: std::cell::RefCell<Vec<SoftKeyboard>> = const { std::cell::RefCell::new(Vec::new()) };
@@ -1287,6 +1336,16 @@ pub mod testing {
         #[cfg(feature = "ui")]
         fn edit_menu(&self, _: &Window, menu: EditMenu) {
             EDIT_MENU.with_borrow_mut(|told| told.push(menu));
+        }
+
+        #[cfg(feature = "ui")]
+        fn open_window(&self, address: &str) -> NewWindow {
+            let host = HOST.get();
+            WINDOWS_ASKED.with_borrow_mut(|asked| asked.push((host, address.to_owned())));
+            match host {
+                TestHost::Desktop => NewWindow::Os,
+                TestHost::Web => NewWindow::Shown,
+            }
         }
 
         fn facts(&self) -> OsFacts {

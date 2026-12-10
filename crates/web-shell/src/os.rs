@@ -12,7 +12,7 @@ pub mod secrets;
 pub use banners::{ask_on_first_gesture, hear, permission};
 use ducktape_host::contract::{
     ArtifactFrames, Artifacts, Banners, Dirs, Files, KeyLevel, KeyRefusal, KeyStorage, Limits,
-    MintInvite, OsFacts, OsServices, Passkeys, Preload, Secrets, Videos,
+    MintInvite, NewWindow, OsFacts, OsServices, Passkeys, Preload, Secrets, Videos,
 };
 use ducktape_host::memory::{Figure, OsMemory};
 use ducktape_host::runtime::Answered;
@@ -127,6 +127,11 @@ impl OsServices for WebOs {
     fn open_web_page(&self, url: &str) -> bool {
         open_in_a_tab_of_its_own(url);
         true
+    }
+
+    fn open_window(&self, address: &str) -> NewWindow {
+        open_in_a_tab_of_its_own(&crate::page::page_of(address));
+        NewWindow::Shown
     }
 
     fn banners(&self) -> &dyn Banners {

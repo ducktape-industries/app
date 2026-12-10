@@ -108,7 +108,8 @@ phone shell; the rows below name its modules by their path inside
 the core's modules as `crate::render`, `crate::runtime`, … through `use`s at
 its root. What a shell gives the core is ONE file,
 `crates/host/src/contract.rs` (`OsServices`: directories, the reader key,
-banners, OS facts, invite minting; the view runner and the rest of the seam
+banners, OS facts, invite minting, what a new window is on this host; the view
+runner and the rest of the seam
 follow); `src/os.rs` is the desktop's impl, and `tools/dep-gate.sh` keeps
 the core free of every shell, OS and key crate.
 
@@ -746,6 +747,21 @@ draws nothing.
   `Notifications::refresh`, `Seated` → every desk holding the view
   settles (a window placed before its view came widens to it), `OpenLink`
   → `Windows::open_link`, from that pane. `Seats` holds `Windows` weakly.
+- **Where a new window opens** (`Windows::open_window`, `src/shell/address.rs`).
+  The first window is the host's own; every window opened beside it is the
+  host's to open (`OsServices::open_window`), asked with the window's
+  address: a view's or an artifact's pane by its duck link, the app's own
+  windows by a `ducktape:` address (ducktape:desk/CHAIN for a console,
+  ducktape:settings/PAGE or ducktape:settings/view/PROGRAM/ROUTE,
+  ducktape:help, ducktape:memory, ducktape:spotlight, ducktape:add-device,
+  ducktape:consent, ducktape:account, ducktape:notifications; a menu of the
+  bar is its console's). The desktop answers with an OS window, which
+  `Windows` opens; the web page opens the address in a tab of its own, and
+  `Windows` keeps no window for it. A launch handed such an address (the
+  page's path, a later launch's arguments: `Windows::hold_links`) opens that
+  window again once the desk is up (`Windows::open_address`), so a page
+  opened on one shows what the window showed. A link a view asks to open is
+  never read as one, so no view opens the app's own windows.
 - **Start** (`shell/launch.rs::run`, the part after the host is up in
   `shell/boot.rs`). Makes the entities over the host's `Shared` (the
   `Common` entities and the first network's `Net`; `Entities::new`), the
@@ -776,7 +792,7 @@ draws nothing.
   ⌘↵ opens another window of it, `Windows::open_another`). Nothing brings the
   console back on the desk: an artifact opens in a window of its own
   (`Windows::artifact_window`, raised when its page is already open);
-  Settings is a pop-out like any program's
+  Settings is a pop-out like any program's, addressed by its page
   (`layout::SETTINGS`, its pane drawing `OverlayLayer` alone over the one
   Settings `Overlays` that `Windows` keeps, so it cycles, carries the
   header and opens another as a program window does); whatever a

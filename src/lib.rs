@@ -20,6 +20,8 @@ mod ui;
 #[cfg(not(target_arch = "wasm32"))]
 mod update;
 
+pub use shell::address::ADDRESS_SCHEME;
+
 #[cfg(not(target_arch = "wasm32"))]
 pub fn main() {
     profile::take_ready_pipe();

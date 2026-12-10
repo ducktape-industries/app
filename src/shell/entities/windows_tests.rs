@@ -6,6 +6,7 @@ use super::{Entities, Overlay, SessionState, Windows};
 use crate::runtime::WindowKey;
 use crate::shell::WindowKind;
 use crate::ui::layout::{EMPTY, Frame};
+use ducktape_host::contract::testing::{TestHost, host_for_test, windows_asked_for_test};
 use gpui_kit::{AppContext as _, Bounds, TestAppContext, VisualTestContext, point, px, size};
 
 const DESK: (f32, f32) = (1280., 764.);
@@ -3253,4 +3254,98 @@ fn settings_opens_in_a_window_of_its_own_over_the_models_screen_the_desk_opened(
         Some((None, Some(Overlay::Settings(Default::default())))),
         "Settings was drawn over the models screen, not in a window of its own"
     );
+}
+
+const SETTINGS_ON_NOTIFICATIONS: &str = "ducktape:settings/notifications";
+
+fn settings_opened_on(host: TestHost, cx: &mut TestAppContext) -> (Entities, WindowKey) {
+    host_for_test(host);
+    let (app, console) = console(cx);
+    app.windows.update(cx, |windows, cx| {
+        windows.open_settings(Some(super::SettingsPage::Notifications), cx)
+    });
+    cx.run_until_parked();
+    (app, console)
+}
+
+fn ready(app: &Entities, cx: &mut TestAppContext) {
+    app.session.update(cx, |session, cx| {
+        let state = SessionState {
+            connected: true,
+            ..SessionState::default()
+        };
+        session.seed(state, cx)
+    });
+    listed(app, &["chat"], cx);
+    app.screen
+        .update(cx, |screen, cx| screen.set(super::Screen::Desk, cx));
+}
+
+#[gpui_kit::test]
+fn a_web_page_opens_settings_as_a_page_of_its_own(cx: &mut TestAppContext) {
+    let host = TestHost::Web;
+    let (app, console) = settings_opened_on(host, cx);
+    assert_eq!(
+        windows_asked_for_test(),
+        [(host, SETTINGS_ON_NOTIFICATIONS.to_owned())]
+    );
+    assert_eq!(window_count(&app, cx), 1, "the app keeps only its console");
+    let (settings, kept) = app.windows.read_with(cx, |windows, _| {
+        (settings_window(windows), windows.own(console).is_some())
+    });
+    assert_eq!((settings, kept), (None, true));
+}
+
+#[gpui_kit::test]
+fn a_desktop_opens_settings_in_an_os_window_of_the_apps_own(cx: &mut TestAppContext) {
+    let (app, _) = settings_opened_on(TestHost::Desktop, cx);
+    let asked = [(TestHost::Desktop, SETTINGS_ON_NOTIFICATIONS.to_owned())];
+    assert_eq!(windows_asked_for_test(), asked);
+    assert_eq!(window_count(&app, cx), 2);
+    let settings = app
+        .windows
+        .read_with(cx, |windows, _| settings_window(windows));
+    assert!(settings.is_some(), "Settings is a window of the app's own");
+}
+
+#[gpui_kit::test]
+fn a_launch_on_a_settings_address_opens_settings_on_its_page_again(cx: &mut TestAppContext) {
+    let (app, _) = console(cx);
+    ready(&app, cx);
+    let launch = vec![SETTINGS_ON_NOTIFICATIONS.to_owned()];
+    app.windows
+        .update(cx, |windows, cx| windows.hold_links(launch, cx));
+    cx.run_until_parked();
+    let settings = app.windows.read_with(cx, |windows, _| {
+        let at = settings_window(windows).expect("a Settings window");
+        windows.settings_over(at).unwrap().clone()
+    });
+    let shown = settings.read_with(cx, |it, _| *it.get());
+    let notifications = super::SettingsPage::Notifications;
+    assert_eq!(shown, Some(Overlay::Settings(notifications)));
+}
+
+#[gpui_kit::test]
+fn a_link_a_view_asks_for_never_opens_one_of_the_apps_own_windows(cx: &mut TestAppContext) {
+    let (app, console) = console(cx);
+    ready(&app, cx);
+    for address in [
+        SETTINGS_ON_NOTIFICATIONS,
+        "ducktape:add-device",
+        "ducktape:account",
+    ] {
+        app.windows.update(cx, |windows, cx| {
+            windows.open_link(address, Some(("chat", 1)), cx)
+        });
+        cx.run_until_parked();
+    }
+    assert_eq!(
+        window_count(&app, cx),
+        1,
+        "nothing opened beside the console"
+    );
+    let open = app.windows.read_with(cx, |windows, cx| {
+        *windows.own(console).unwrap().overlays.read(cx).get()
+    });
+    assert_eq!(open, None, "no dialog opened over the console");
 }

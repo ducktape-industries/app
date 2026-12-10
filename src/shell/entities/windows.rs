@@ -35,11 +35,13 @@ use super::{
 };
 use crate::runtime::notify::{CenterHandle, Entry};
 use crate::runtime::{ItemAsked, WindowKey};
+use crate::shell::address::{Address, SettingsAt};
 use crate::shell::layers::{self, WindowRoot};
 use crate::shell::windows::{release_window_input, remove};
 use crate::shell::{WindowKind, theme, windows};
 use crate::ui::layout::{self, Layout, Pane};
 use ducktape_host::backend::quickchat::{self as asking, Asked};
+use ducktape_host::contract::NewWindow;
 use ducktape_host::runtime::Link;
 use ducktape_host::session::Opening;
 use futures::StreamExt as _;
@@ -151,6 +153,7 @@ pub(crate) struct Windows {
     /// Links waiting for their network's console to be ready: a launch's
     /// (no chain) open in the console in front.
     held: Vec<(Option<String>, String)>,
+    held_addresses: Vec<Address>,
     links_asking_their_item: BTreeMap<u64, (&'static str, String, Opens)>,
     starting: Option<String>,
     /// Each Recent network's Net, by the node it was connected to.
@@ -303,6 +306,7 @@ impl Windows {
             parked: Vec::new(),
             links_asking_their_item: BTreeMap::new(),
             held: Vec::new(),
+            held_addresses: Vec::new(),
             starting: None,
             recent: BTreeMap::new(),
             resting: BTreeSet::new(),
@@ -1325,10 +1329,13 @@ impl Windows {
         let entities = self.entities(&net, cx);
         let this = cx.entity();
         cx.defer(move |cx| {
-            #[cfg(target_arch = "wasm32")]
-            if !this.read(cx).handles.is_empty() {
-                let chain = entities.session.read(cx).get().chain.clone();
-                return this.update(cx, |this, cx| this.open_in_a_tab(key, &chain, cx));
+            let beside_a_window = !this.read(cx).handles.is_empty();
+            if beside_a_window {
+                let address = this.read(cx).address_of(key, cx);
+                let new_window = ducktape_host::contract::os().open_window(&address);
+                if new_window == NewWindow::Shown {
+                    return this.update(cx, |this, cx| this.closed(key, cx));
+                }
             }
             let mut opened_view = None;
             let (root_entities, windows) = (entities.clone(), this.clone());
@@ -1393,20 +1400,41 @@ impl Windows {
         });
     }
 
-    /// A page has one window: a second (a new window, a pane popped out) opens as a tab of its
-    /// own on what it shows, the pane's link or the desk, and leaves this page.
-    #[cfg(target_arch = "wasm32")]
-    fn open_in_a_tab(&mut self, key: WindowKey, chain: &str, cx: &mut Context<Self>) {
-        let link = self.by_window.get(&key).and_then(|own| {
-            let desk = own.desk.read(cx).get();
-            desk.panes.iter().find_map(|pane| pane.link(chain))
-        });
-        let shown = link
-            .as_deref()
-            .and_then(|link| link.strip_prefix("duck://"));
-        let page = format!("/app/{}", shown.unwrap_or_default());
-        ducktape_host::contract::os().open_web_page(&page);
-        self.closed(key, cx);
+    fn address_of(&self, key: WindowKey, cx: &App) -> String {
+        let Some(own) = self.by_window.get(&key) else {
+            return Address::Desk(None).to_string();
+        };
+        let chain =
+            Some(own.net.session.read(cx).get().chain.clone()).filter(|chain| !chain.is_empty());
+        let address = match own.kind {
+            WindowKind::Console => Address::Desk(chain),
+            WindowKind::Dialog(asked) => {
+                let open = (*own.overlays.read(cx).get()).unwrap_or(asked);
+                Address::of_overlay(open, chain)
+            }
+            WindowKind::View {
+                program: layout::SETTINGS,
+            } => {
+                let page = match *self.settings.read(cx).get() {
+                    Some(Overlay::Settings(page)) => page,
+                    _ => SettingsPage::default(),
+                };
+                Address::Settings(SettingsAt::of(page))
+            }
+            WindowKind::View {
+                program: layout::HELP,
+            } => Address::Help,
+            WindowKind::View {
+                program: layout::MEMORY,
+            } => Address::Memory,
+            WindowKind::View { program } => {
+                let desk = own.desk.read(cx).get();
+                let pane = desk.panes.iter().find(|pane| pane.program == program);
+                let link = pane.and_then(|pane| pane.link(chain.as_deref().unwrap_or_default()));
+                link.map_or(Address::Desk(chain), Address::Link)
+            }
+        };
+        address.to_string()
     }
 
     /// Window `key` gains or loses the front: the front moves, the keys
@@ -1627,6 +1655,52 @@ impl Windows {
         }
         let net = self.net_showing(layout::SETTINGS, cx);
         self.own_window_seat(&net, layout::SETTINGS, None, false, None, cx);
+    }
+
+    fn open_address(&mut self, address: Address, cx: &mut Context<Self>) {
+        match address {
+            Address::Link(link) => self.open_link(&link, None, cx),
+            Address::Desk(chain) => {
+                let kept = chain.and_then(|chain| self.net_of_chain(&chain, cx));
+                match kept {
+                    Some(net) => self.front_console(&net, cx),
+                    None => self.raise_console(cx),
+                }
+            }
+            Address::Help => self.open_help(cx),
+            Address::Memory => self.open_memory(cx),
+            Address::Settings(at) => self.open_settings_at(at, cx),
+            Address::Spotlight => self.show_spotlight(cx),
+            Address::AddDevice => self.show_add_device(cx),
+            Address::Consent => self.sync_consent(cx),
+            Address::Account => {
+                let home = self.home.clone();
+                self.show_account_of(&home, cx);
+            }
+            Address::Notifications => self.show_notifications(cx),
+        }
+    }
+
+    fn open_settings_at(&mut self, at: SettingsAt, cx: &mut Context<Self>) {
+        let (program, route) = match at {
+            SettingsAt::Page(page) => return self.open_settings(Some(page), cx),
+            SettingsAt::View { program, route } => (program, route),
+        };
+        let listed = (self.home.rail.read(cx).rows().iter())
+            .find(|row| row.program == program)
+            .map(|row| row.program);
+        let Some(listed) = listed else {
+            return self.notice(format!("{program} is not a view on this network."), cx);
+        };
+        let page = SettingsPage::View {
+            program: listed,
+            route: None,
+        };
+        self.open_settings(Some(page), cx);
+        if let Some(route) = route {
+            let home = self.home.clone();
+            Overlays::route_hosted(&self.settings, route, &home, cx);
+        }
     }
 
     pub(crate) fn settings_entities(&self, key: WindowKey) -> Option<WindowEntities> {
@@ -1872,7 +1946,6 @@ impl Windows {
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn show_notifications(&mut self, cx: &mut Context<Self>) {
         if self.headless_desk() {
             self.in_dialog(Overlay::Menu(super::Popover::Notifications), cx);
@@ -2626,13 +2699,16 @@ impl Windows {
     }
 
     pub(crate) fn hold_links(&mut self, args: Vec<String>, cx: &mut Context<Self>) {
+        let addresses = args.iter().filter_map(|arg| Address::read(arg));
+        self.held_addresses.extend(addresses);
         let links = args.into_iter().filter(|arg| a_link(arg));
         self.held.extend(links.map(|link| (None, link)));
         self.open_held(cx);
     }
 
     fn open_held(&mut self, cx: &mut Context<Self>) {
-        if self.held.is_empty() {
+        let nothing_held = self.held.is_empty() & self.held_addresses.is_empty();
+        if nothing_held {
             return;
         }
         let session = self.home.session.read(cx).get();
@@ -2656,6 +2732,9 @@ impl Windows {
         self.held = later;
         for (_, link) in now {
             self.open_link(&link, None, cx);
+        }
+        for address in std::mem::take(&mut self.held_addresses) {
+            self.open_address(address, cx);
         }
     }
 

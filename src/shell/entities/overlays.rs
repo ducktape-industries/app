@@ -310,9 +310,13 @@ impl Overlays {
         if let SettingsPage::View {
             route: Some(route), ..
         } = page
-            && let Some(hosted) = this.read(cx).hosted()
         {
-            let route = route.to_owned();
+            Self::route_hosted(this, route.to_owned(), net, cx);
+        }
+    }
+
+    pub(crate) fn route_hosted(this: &Entity<Self>, route: String, net: &Net, cx: &mut App) {
+        if let Some(hosted) = this.read(cx).hosted() {
             crate::runtime::route_to(&net.network, hosted.program, hosted.instance, route);
         }
     }

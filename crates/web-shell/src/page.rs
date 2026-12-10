@@ -237,13 +237,19 @@ fn set_up_by_the_link(shared: &Shared, node: String, code: String, cx: &mut App)
         .update(cx, |founding, cx| founding.attach(node, code, cx));
 }
 
+pub(crate) fn page_of(address: &str) -> String {
+    let shown = address.strip_prefix("duck://").unwrap_or(address);
+    format!("{PAGE_PATH}/{shown}")
+}
+
 fn opened_by(path: &str) -> Vec<String> {
     let under_the_page = path
         .strip_prefix(PAGE_PATH)
         .filter(|link| link.is_empty() || link.starts_with('/'));
     match under_the_page.unwrap_or(path).trim_matches('/') {
         "" => Vec::new(),
-        path => vec![format!("duck://{path}")],
+        address if address.starts_with(ducktape_app::ADDRESS_SCHEME) => vec![address.to_owned()],
+        link => vec![format!("duck://{link}")],
     }
 }
 
@@ -266,6 +272,19 @@ mod tests {
             super::opened_by("/apple-7/chat"),
             vec!["duck://apple-7/chat".to_owned()]
         );
+    }
+
+    #[wasm_bindgen_test]
+    fn a_windows_page_opens_its_address_again() {
+        for address in [
+            "duck://duckpond-725bcad1/chat/room/7",
+            "ducktape:settings/notifications",
+        ] {
+            assert_eq!(
+                super::opened_by(&super::page_of(address)),
+                vec![address.to_owned()]
+            );
+        }
     }
 
     #[wasm_bindgen_test]

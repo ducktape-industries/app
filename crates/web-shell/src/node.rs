@@ -43,9 +43,13 @@ pub async fn served() -> Option<String> {
 }
 
 pub fn reached_before(links: &[String], recent: &[RecentEndpoint]) -> Option<String> {
+    let last_reached = || recent.first().map(|entry| entry.url.clone());
     let Some(link) = links.first() else {
-        return recent.first().map(|entry| entry.url.clone());
+        return last_reached();
     };
+    if link.starts_with(ducktape_app::ADDRESS_SCHEME) {
+        return last_reached();
+    }
     let chain = ducklink::Link::parse(link).ok()?.chain;
     ducktape_host::session::node_of_chain(recent, &chain.to_string())
 }
@@ -93,5 +97,18 @@ mod tests {
             Some("https://last.example")
         );
         assert_eq!(reached_before(&[], &[]), None);
+    }
+
+    #[wasm_bindgen_test]
+    fn an_app_address_opens_on_the_last_node_reached_as_no_link_does() {
+        let recent = [
+            reached("https://last.example", "lastpond", [1; 32]),
+            reached("https://pond.example", "pond", [2; 32]),
+        ];
+        let address = ["ducktape:settings/notifications".to_owned()];
+        assert_eq!(
+            reached_before(&address, &recent).as_deref(),
+            Some("https://last.example")
+        );
     }
 }
