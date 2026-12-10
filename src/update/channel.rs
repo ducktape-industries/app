@@ -913,7 +913,6 @@ fn bytes(size: u64) -> String {
 fn title(channel: Channel) -> &'static str {
     match channel {
         Channel::Stable => "Stable",
-        Channel::Nightly => "Nightly",
         Channel::Development => "Development",
     }
 }

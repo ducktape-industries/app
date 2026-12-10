@@ -27,7 +27,6 @@ pub const BASE_URL: &str = "https://dl.ducktape.industries/app/";
 pub enum Channel {
     #[default]
     Stable,
-    Nightly,
     Development,
 }
 
@@ -38,13 +37,12 @@ impl Channel {
     pub fn name(self) -> &'static str {
         match self {
             Channel::Stable => "stable",
-            Channel::Nightly => "nightly",
             Channel::Development => "development",
         }
     }
 
     pub fn of(name: &str) -> Option<Channel> {
-        [Channel::Stable, Channel::Nightly, Channel::Development]
+        Channel::ALL
             .into_iter()
             .find(|channel| channel.name() == name)
     }
@@ -83,8 +81,7 @@ mod tests {
     #[test]
     fn names_have_the_fixed_shape() {
         assert_eq!(Channel::Stable.file(), "stable.json");
-        assert_eq!(Channel::Nightly.file(), "nightly.json");
-        assert_eq!(Channel::of("nightly"), Some(Channel::Nightly));
+        assert_eq!(Channel::of("nightly"), None);
         assert_eq!(Channel::Development.file(), "development.json");
         assert_eq!(Channel::of("development"), Some(Channel::Development));
         assert_eq!(Channel::of("beta"), None);

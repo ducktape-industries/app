@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The signer's switch tool: `switch.sh <inputs> <out>`, once the switch workflow's contract job says duckpond answers contract N (`live N`), offers what was held for N on CHANNEL: stable, nightly or development copies app/contract/N/<channel>.json over the channel file installed apps read, with the download page, when it is newer; phone uploads the held archive to TestFlight through testflight.sh.
+# The signer's switch tool: `switch.sh <inputs> <out>`, once the switch workflow's contract job says duckpond answers contract N (`live N`), offers what was held for N on CHANNEL: stable or development copies app/contract/N/<channel>.json over the channel file installed apps read, with the download page, when it is newer; phone uploads the held archive to TestFlight through testflight.sh.
 # It reads what the mirror holds over HTTPS, checks the held archive against its record's sha256 first, and reads the R2 credentials from the keychain (ops/signer/README.md).
 ((BASH_VERSINFO[0] >= 5)) || { echo "switch: runs under bash 5 or later, as its tests do; this is bash $BASH_VERSION (ops/signer/README.md, Installing)" >&2; exit 1; }
 set -euo pipefail
@@ -20,7 +20,7 @@ sequence() {
   python3 -c 'import json, sys; print(json.loads(json.load(open(sys.argv[1]))["manifest"]).get("sequence", 0))' "$1"
 }
 case "$channel" in
-  stable | nightly | development)
+  stable | development)
     held="$work/$channel.json"
     curl -fsS "$publisher/app/contract/$contract/$channel.json" > "$held" || {
       echo "switch: no $channel release is held for contract $contract" >&2

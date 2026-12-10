@@ -321,14 +321,14 @@ class Rig:
         (programs / "release.json").write_text(json.dumps({"programs": "beef", "pack": name, "programs_time": programs_time}))
         return name
 
-    def published(self, channel, sequence=1792500000, job="publish"):
+    def published(self, channel, sequence=1792500000):
         self.release_inputs(sequence)
         ran = self.run("release-manifest.sh", SIGNER_ENV_CHANNEL=channel)
         assert ran.returncode == 0, said(ran)
-        shutil.move(self.out, self.inputs / job)
+        shutil.move(self.out, self.inputs / "publish")
         self.out.mkdir()
         self.log.unlink()
-        return (self.inputs / job / "upload-order").read_text().split()
+        return (self.inputs / "publish" / "upload-order").read_text().split()
 
 
 def said(ran):
@@ -391,7 +391,7 @@ class ReleaseManifest(unittest.TestCase):
         self.temp.cleanup()
 
     def test_it_builds_before_any_key_signs_and_records_and_touches_no_mirror(self):
-        ran = self.rig.run("release-manifest.sh", SIGNER_ENV_CHANNEL="nightly")
+        ran = self.rig.run("release-manifest.sh", SIGNER_ENV_CHANNEL="development")
         self.assertEqual(ran.returncode, 0, said(ran))
         tools = [entry["tool"] for entry in self.rig.entries()]
         self.assertNotIn("aws", tools, "a publish the signer may still refuse never reaches R2")
@@ -408,7 +408,7 @@ class ReleaseManifest(unittest.TestCase):
         argv = publish["argv"]
         flags = dict(zip(argv[::2], argv[1::2]))
         self.assertEqual((flags["--channel"], flags["--sequence"], flags["--display"], flags["--published-at"]),
-                         ("nightly", "1792500000", "0.1.0+c0ffeec", "2026-10-20T07:20:00Z"))
+                         ("development", "1792500000", "0.1.0+c0ffeec", "2026-10-20T07:20:00Z"))
         self.assertEqual(flags["--record"], "/shared/releases/app/")
         archives = [value for flag, value in zip(argv[::2], argv[1::2]) if flag == "--archive"]
         self.assertEqual(archives, [
@@ -418,9 +418,9 @@ class ReleaseManifest(unittest.TestCase):
         installers = [value for flag, value in zip(argv[::2], argv[1::2]) if flag == "--installer"]
         self.assertEqual(installers, [f"macos-aarch64={self.rig.inputs}/macos-sign/ducktape-app-aarch64-apple-darwin.dmg"])
         self.assertEqual(sorted(path.name for path in self.rig.out.iterdir()),
-                         ["nightly.json", "publish.json", "record.json", "upload-order"])
+                         ["development.json", "publish.json", "record.json", "upload-order"])
         order = (self.rig.out / "upload-order").read_text().split()
-        self.assertEqual(order[-1], "nightly.json")
+        self.assertEqual(order[-1], "development.json")
         self.assertEqual(len(order), 4, "publish-release's printed order, kept for r2-mirror")
         asked = json.loads((self.rig.out / "publish.json").read_text())
         for item in asked["files"]:
@@ -470,23 +470,16 @@ class Mirror(unittest.TestCase):
         self.assertEqual(Path(phone[2]).read_bytes(), (self.rig.inputs / "archive" / "Ducktape.xcarchive.tar.gz").read_bytes())
         self.assertEqual(phone[phone.index("--cache-control") + 1], "public, max-age=31536000, immutable")
 
-    def test_it_mirrors_the_channel_file_of_the_needed_job_that_wrote_it(self):
-        self.rig.published("nightly", job="publish-nightly")
-        ran = self.rig.run("r2-mirror.sh", SIGNER_ENV_CHANNEL="nightly")
-        self.assertEqual(ran.returncode, 0, said(ran))
-        sent = [entry["argv"][3] for entry in self.rig.entries("aws") if entry["argv"][:2] == ["s3", "cp"]]
-        self.assertIn("s3://ducktape-bucket/app/nightly.json", sent)
-
-    def test_a_channel_file_no_needed_job_wrote_mirrors_nothing(self):
+    def test_a_channel_file_the_publish_job_did_not_write_mirrors_nothing(self):
         self.rig.published("stable")
-        ran = self.rig.run("r2-mirror.sh", SIGNER_ENV_CHANNEL="nightly")
+        ran = self.rig.run("r2-mirror.sh", SIGNER_ENV_CHANNEL="development")
         self.assertNotEqual(ran.returncode, 0)
-        self.assertIn("no one needed job wrote nightly.json", ran.stderr)
+        self.assertIn("the publish job wrote no development.json", ran.stderr)
         self.assertEqual(self.rig.entries("aws"), [])
 
     def test_it_uploads_by_publish_releases_names_archives_first_then_the_channel_file(self):
-        order = self.rig.published("nightly")
-        ran = self.rig.run("r2-mirror.sh", SIGNER_ENV_CHANNEL="nightly")
+        order = self.rig.published("development")
+        ran = self.rig.run("r2-mirror.sh", SIGNER_ENV_CHANNEL="development")
         self.assertEqual(ran.returncode, 0, said(ran))
         uploads = self.rig.entries("aws")
         self.assertEqual(len(uploads), 7, "the release, the page, then the record's signature and the record")
@@ -497,11 +490,11 @@ class Mirror(unittest.TestCase):
             handed = next((self.rig.inputs / platform).glob(kind)).read_bytes()
             self.assertEqual(Path(entry["argv"][2]).read_bytes(), handed)
         sent = Path(uploads[4]["argv"][2]).read_text()
-        self.assertEqual(sent, (self.rig.inputs / "publish" / "nightly.json").read_text(), "the signed channel file, byte for byte")
+        self.assertEqual(sent, (self.rig.inputs / "publish" / "development.json").read_text(), "the signed channel file, byte for byte")
         self.assertEqual([entry["argv"][3] for entry in uploads[5:]],
-                         ["s3://ducktape-bucket/contract/11/desktop-nightly.json.sig", "s3://ducktape-bucket/contract/11/desktop-nightly.json"])
-        self.assertEqual(json.loads(uploads[6]["sent"]), {"client": "desktop-nightly", "contract": 11, "commit": COMMIT,
-                                                         "channel_file": "https://dl.ducktape.industries/app/nightly.json",
+                         ["s3://ducktape-bucket/contract/11/desktop-development.json.sig", "s3://ducktape-bucket/contract/11/desktop-development.json"])
+        self.assertEqual(json.loads(uploads[6]["sent"]), {"client": "desktop-development", "contract": 11, "commit": COMMIT,
+                                                         "channel_file": "https://dl.ducktape.industries/app/development.json",
                                                          "sequence": 1792500000})
         page = uploads[3]["argv"]
         self.assertEqual(page[3], "s3://ducktape-bucket/app/index.html")
@@ -561,7 +554,7 @@ class Mirror(unittest.TestCase):
         for platform in ("macos-aarch64", "linux-x86_64"):
             self.assertIn(f'href="{manifest["artifacts"][platform]["url"]}"', text)
         self.assertIn(manifest["artifacts"]["macos-aarch64"]["sha256"], text)
-        self.assertIn('id="app-nightly"', text, "the other channel, as the mirror holds it")
+        self.assertIn('id="app-development"', text, "the other channel, as the mirror holds it")
         self.assertIn(f'href="https://dl.ducktape.industries/app/Ducktape-{"ab" * 32}-macos-aarch64.tar.gz"', text,
                       "a channel file published before urls, linked by the mirror's name")
 
@@ -571,7 +564,7 @@ class Mirror(unittest.TestCase):
         self.assertEqual(ran.returncode, 0, said(ran))
         text = Path(self.rig.entries("aws")[3]["argv"][2]).read_text()
         self.assertIn('id="app-stable"', text)
-        self.assertNotIn('id="app-nightly"', text, "no button that would answer 404")
+        self.assertNotIn('id="app-development"', text, "no button that would answer 404")
 
     def test_the_page_lists_the_node_release_by_the_urls_its_release_json_names(self):
         self.rig.published("stable")
@@ -581,7 +574,7 @@ class Mirror(unittest.TestCase):
         self.assertEqual(ran.returncode, 0, said(ran))
         text = Path(self.rig.entries("aws")[3]["argv"][2]).read_text()
         self.assertIn('<section id="node-release"><h3>Release <span class="version">dde292a</span>', text)
-        self.assertIn('<section id="node-nightly"><h3>Nightly <span class="version">dde292a</span>', text)
+        self.assertIn('<section id="node-development"><h3>Development <span class="version">dde292a</span>', text)
         self.assertIn("19 Oct 2026, 08:53 UTC", text, "release.json's time, as a reader reads it")
         self.assertIn(f'href="{url}"', text)
         self.assertIn("cd" * 32, text)
@@ -594,7 +587,7 @@ class Mirror(unittest.TestCase):
         text = Path(self.rig.entries("aws")[3]["argv"][2]).read_text()
         for platform in DUCKTAPE_PLATFORMS:
             self.assertIn(f'href="https://dl.ducktape.industries/ducktape/ducktape-{platform}"', text)
-            self.assertIn(f'href="https://dl.ducktape.industries/ducktape/nightly/ducktape-{platform}"', text)
+            self.assertIn(f'href="https://dl.ducktape.industries/ducktape/development/ducktape-{platform}"', text)
 
     def test_a_failed_upload_leaves_the_channel_file_unsent_so_a_rerun_mirrors_it_all(self):
         self.rig.published("stable")
@@ -712,19 +705,6 @@ class DucktapeMirror(unittest.TestCase):
         ran = self.rig.run("ducktape-mirror.sh", STUB_BUCKET_RELEASE=json.dumps({"time": 1792499999}))
         self.assertEqual(ran.returncode, 0, said(ran))
         self.assertEqual(len(self.uploads()), 22)
-
-    def test_the_nightly_goes_under_ducktape_nightly_and_leaves_the_release_as_it_is(self):
-        self.rig.ducktape_release()
-        ran = self.rig.run("ducktape-mirror.sh", SIGNER_ENV_CHANNEL="nightly")
-        self.assertEqual(ran.returncode, 0, said(ran))
-        held = next(entry["argv"] for entry in self.rig.entries("aws") if entry["argv"][:2] == ["s3api", "get-object"])
-        self.assertEqual(held[held.index("--key") + 1], "ducktape/nightly/release.json")
-        for entry in self.uploads():
-            name = Path(entry["argv"][2]).name
-            self.assertEqual(entry["argv"][3], "s3://ducktape-bucket/app/index.html" if name == "index.html" else f"s3://ducktape-bucket/ducktape/nightly/{name}")
-        release = json.loads(Path(self.uploads()[-1]["argv"][2]).read_text())
-        self.assertEqual(release["binaries"]["macos-aarch64"]["url"], "https://dl.ducktape.industries/ducktape/nightly/ducktape-macos-aarch64")
-        self.assertIn('<section id="node-nightly"><h3>Nightly <span class="version">', Path(self.uploads()[-2]["argv"][2]).read_text())
 
     def test_development_goes_under_ducktape_development(self):
         self.rig.ducktape_release()
@@ -973,8 +953,8 @@ class Switch(unittest.TestCase):
         self.assertIn('href="https://dl.ducktape.industries/app/Release-1792500000.tar.gz"', uploads[0]["sent"])
 
     def test_it_offers_nothing_over_a_channel_file_as_new(self):
-        answers = {"/app/contract/12/nightly.json": channel_file(1792500000), "/app/nightly.json": channel_file(1792500000)}
-        ran = self.rig.run("switch.sh", SIGNER_ENV_CHANNEL="nightly", STUB_ANSWERS=json.dumps(answers))
+        answers = {"/app/contract/12/development.json": channel_file(1792500000), "/app/development.json": channel_file(1792500000)}
+        ran = self.rig.run("switch.sh", SIGNER_ENV_CHANNEL="development", STUB_ANSWERS=json.dumps(answers))
         self.assertEqual(ran.returncode, 0, said(ran))
         self.assertIn("not switched", ran.stdout)
         self.assertEqual(self.rig.entries("aws"), [])

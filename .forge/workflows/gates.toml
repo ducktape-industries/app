@@ -10,7 +10,7 @@ channel = "ci"
 # The one CI of this repository: no test file names the live node, the dependency-direction gate the
 # TestFlight archive runs (tools/dep-gate.sh) after its own test (tools/dep-gate-test.sh), then format and lint, and the unit tests, in jobs
 # that run at once on pods. No change waits on a Mac: Mac-only code (macOS and iOS) is built on main
-# by the nightly's macOS release build and the TestFlight archive. The unit job runs every library's unit tests;
+# by the stable release's macOS build and the TestFlight archive. The unit job runs every library's unit tests;
 # a test against an in-process fake on loopback is a unit test (orthory, dm-15-17/1105). A test the
 # pods sandbox cannot run (it allows no UDP and no unix socket) is #[ignore]d with that reason, and
 # integration.toml runs those on dispatch. `--workspace` covers the forks under vendor/ as well: the root

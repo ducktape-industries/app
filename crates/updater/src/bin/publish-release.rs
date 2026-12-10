@@ -3,7 +3,7 @@
 //! Given one archive per platform, it names each by its own sha256
 //! ([`ducktape_updater::layout::archive_name`]), seals the manifest of
 //! `--channel`, signs it with the seed in `RELEASE_SIGNING_KEY`, writes both
-//! into the channel's one file (`stable.json` or `nightly.json`) and checks
+//! into the channel's one file (`stable.json` or `development.json`) and checks
 //! that file the way the app does before it says done. An `--installer` (the
 //! macOS disk image) is named the same way and signed into the manifest's
 //! `installers`. Everything lands in `--out`, ready to upload: the archives
@@ -27,7 +27,7 @@ use ducktape_updater::{
     verify_manifest, verify_record,
 };
 
-const USAGE: &str = "usage: RELEASE_SIGNING_KEY=<64 hex> publish-release --channel stable|nightly|development \
+const USAGE: &str = "usage: RELEASE_SIGNING_KEY=<64 hex> publish-release --channel stable|development \
 --sequence <committer time> --display TEXT \
 --published-at TIME --out DIR --archive <os>-<arch>=PATH [--archive ...] \
 [--installer <os>-<arch>=PATH.EXT ...] [--notes-url URL] \
@@ -110,8 +110,7 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
         let value = args.next().ok_or(format!("{flag} needs a value"))?;
         match flag.as_str() {
             "--channel" => {
-                channel =
-                    Some(Channel::of(&value).ok_or("--channel is stable, nightly or development")?);
+                channel = Some(Channel::of(&value).ok_or("--channel is stable or development")?);
             }
             "--sequence" => {
                 sequence = Some(value.parse().map_err(|_| "--sequence takes a number")?);
@@ -328,7 +327,7 @@ mod tests {
 
     fn args(out: PathBuf, archive: PathBuf, expect: PublicKey) -> Args {
         Args {
-            channel: Channel::Nightly,
+            channel: Channel::Development,
             sequence: 7,
             display: "0.1.0+abc1234".into(),
             published_at: "2026-10-13T00:00:00Z".into(),
@@ -346,7 +345,7 @@ mod tests {
         let parsed = parse(
             [
                 "--channel",
-                "nightly",
+                "development",
                 "--sequence",
                 "7",
                 "--display",
@@ -364,7 +363,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(parsed.expect, RELEASE_KEY, "the pinned key unless told");
-        assert_eq!(parsed.channel, Channel::Nightly);
+        assert_eq!(parsed.channel, Channel::Development);
         assert_eq!(
             parsed.archives,
             vec![("linux-x86_64".into(), PathBuf::from("/a.tar.gz"))]
@@ -380,7 +379,7 @@ mod tests {
         let bad = parse(["--installer", "macos-aarch64=/d/image"].map(String::from)).unwrap_err();
         assert!(bad.contains("PATH.EXT"), "{bad}");
         let bad = parse(["--channel", "beta"].map(String::from)).unwrap_err();
-        assert!(bad.contains("stable, nightly or development"), "{bad}");
+        assert!(bad.contains("stable or development"), "{bad}");
         let unnamed = parse(["--archive", "linux-x86_64=/a"].map(String::from)).unwrap_err();
         assert_eq!(unnamed, "--channel is required");
     }
@@ -410,10 +409,11 @@ mod tests {
         let key = PublicKey::of(&signing_key_from_hex(&seed).unwrap());
         let summary = publish(&args(out.clone(), archive, key), &seed, None).unwrap();
         let name = layout::archive_name(&Sha::digest(b"archive"), &Platform::HOST.key());
-        assert_eq!(summary, format!("{name}\nnightly.json\n"));
+        assert_eq!(summary, format!("{name}\ndevelopment.json\n"));
         assert_eq!(std::fs::read(out.join(&name)).unwrap(), b"archive");
         let signed =
-            SignedManifest::from_file(&std::fs::read(out.join("nightly.json")).unwrap()).unwrap();
+            SignedManifest::from_file(&std::fs::read(out.join("development.json")).unwrap())
+                .unwrap();
         let keys = TrustedKeys {
             pinned: key,
             successor: None,
@@ -422,7 +422,7 @@ mod tests {
             verify_manifest(&signed, "stable", &keys).unwrap_err(),
             ducktape_updater::Refusal::ChannelMismatch
         );
-        let verified = verify_manifest(&signed, "nightly", &keys).unwrap();
+        let verified = verify_manifest(&signed, "development", &keys).unwrap();
         let artifact = verified.manifest.artifact_for(Platform::HOST).unwrap();
         assert_eq!(
             (artifact.sha256, artifact.size),
@@ -451,18 +451,18 @@ mod tests {
         let image_name = layout::installer_name(&image_sha, "macos-aarch64", "dmg");
         assert_eq!(
             summary,
-            format!("{archive_name}\n{image_name}\nnightly.json\n"),
+            format!("{archive_name}\n{image_name}\ndevelopment.json\n"),
             "archives, then installers, then the channel file"
         );
         assert_eq!(std::fs::read(out.join(&image_name)).unwrap(), b"image");
-        let file = std::fs::read_to_string(out.join("nightly.json")).unwrap();
+        let file = std::fs::read_to_string(out.join("development.json")).unwrap();
         let keys = TrustedKeys {
             pinned: key,
             successor: None,
         };
         let verified = verify_manifest(
             &SignedManifest::from_file(file.as_bytes()).unwrap(),
-            "nightly",
+            "development",
             &keys,
         )
         .unwrap();
@@ -476,7 +476,7 @@ mod tests {
         assert_ne!(tampered, file);
         assert!(
             SignedManifest::from_file(tampered.as_bytes())
-                .and_then(|signed| verify_manifest(&signed, "nightly", &keys))
+                .and_then(|signed| verify_manifest(&signed, "development", &keys))
                 .is_err(),
             "an installer is under the signature"
         );
@@ -513,7 +513,7 @@ mod tests {
         let name = layout::archive_name(&sha, &Platform::HOST.key());
         assert_eq!(
             summary,
-            format!("{name}\nnightly.json\n"),
+            format!("{name}\ndevelopment.json\n"),
             "the R2 upload order is unchanged"
         );
         let text = std::fs::read_to_string(out.join("record.json")).unwrap();
@@ -522,7 +522,7 @@ mod tests {
             pinned: key,
             successor: None,
         };
-        let verified = verify_record(&record, "nightly", &keys).unwrap();
+        let verified = verify_record(&record, "development", &keys).unwrap();
         assert_eq!(
             verified.record.artifacts[&Platform::HOST.key()].blob,
             input.blob
@@ -530,14 +530,14 @@ mod tests {
         assert_eq!((record.source.check, record.inputs), (1756, vec![input]));
         assert_eq!(
             record.channel_file,
-            std::fs::read_to_string(out.join("nightly.json")).unwrap(),
+            std::fs::read_to_string(out.join("development.json")).unwrap(),
             "the channel file R2 serves, byte for byte"
         );
         let asked_for: serde_json::Value =
             serde_json::from_slice(&std::fs::read(out.join("publish.json")).unwrap()).unwrap();
         let wanted = serde_json::json!({
             "files": [{"path": format!("/shared/releases/app/{sha}/{name}"), "from": format!("out/{name}")}],
-            "tag": {"name": "release/nightly/7", "message": text, "time": 7},
+            "tag": {"name": "release/development/7", "message": text, "time": 7},
         });
         assert_eq!(asked_for, wanted);
         let stranger = Handed {

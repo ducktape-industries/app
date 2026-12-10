@@ -329,11 +329,11 @@ mod tests {
     #[test]
     fn refuses_channel_mismatch_from_the_signed_body() {
         let mut m = manifest(17);
-        m.channel = "nightly".into();
+        m.channel = "development".into();
         let f = fixture(m.sealed());
         let error = verify_manifest(&f.signed, CHANNEL, &f.keys).unwrap_err();
         assert_eq!(error, Refusal::ChannelMismatch);
-        assert!(verify_manifest(&f.signed, "nightly", &f.keys).is_ok());
+        assert!(verify_manifest(&f.signed, "development", &f.keys).is_ok());
     }
 
     #[test]

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The signer's r2-mirror tool: `r2-mirror.sh <inputs> <out>` uploads a published release to the R2 mirror once the needed job that wrote CHANNEL's channel file has recorded and tagged it: the archives and installers, the phone's App Store archive among them when the archive job ran, then on the contract job's `live N` (inputs/contract/contract.txt) the download page (download-page.py) and the channel file installed apps read after them.
+# The signer's r2-mirror tool: `r2-mirror.sh <inputs> <out>` uploads a published release to the R2 mirror once the publish job has recorded CHANNEL's channel file and tagged it: the archives and installers, the phone's App Store archive among them when the archive job ran, then on the contract job's `live N` (inputs/contract/contract.txt) the download page (download-page.py) and the channel file installed apps read after them.
 # On `held N` the channel file goes to app/contract/N/ instead, for the switch tool to offer at the roll; either way the record a roll onto N waits on (r2.sh) follows it. It mirrors only over an older sequence at the same place, writes only the record over the same one, and reads the R2 credentials from the keychain (ops/signer/README.md).
 ((BASH_VERSINFO[0] >= 5)) || { echo "r2-mirror: runs under bash 5 or later, as its tests do; this is bash $BASH_VERSION (ops/signer/README.md, Installing)" >&2; exit 1; }
 set -euo pipefail
@@ -14,9 +14,8 @@ case "$verdict" in
   *) echo "r2-mirror: the contract job says $verdict, not live or held: not mirrored" >&2; exit 1 ;;
 esac
 mirror=$publisher/app
-published=("$inputs"/*/"$channel.json")
-[[ ${#published[@]} -eq 1 && -f "${published[0]}" ]] || { echo "r2-mirror: no one needed job wrote $channel.json: not mirrored" >&2; exit 1; }
-channel_file=${published[0]}
+channel_file=$inputs/publish/$channel.json
+[[ -f "$channel_file" ]] || { echo "r2-mirror: the publish job wrote no $channel.json: not mirrored" >&2; exit 1; }
 phone=()
 if [[ -d "$inputs/archive" ]]; then phone=(installers:ios-aarch64="$inputs/archive/Ducktape.xcarchive.tar.gz"); fi
 staged="$(dirname "$out")/mirrored"

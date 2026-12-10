@@ -1,4 +1,4 @@
-# The switch at a contract roll: a `switch` dispatch, once duckpond answers the dispatched commit's NODE_CONTRACT, offers each build the release workflows held for it (ops/contract-gate.py `held`): the stable, nightly and development channel files installed apps read, and the phone archive to TestFlight.
+# The switch at a contract roll: a `switch` dispatch, once duckpond answers the dispatched commit's NODE_CONTRACT, offers each build the release workflows held for it (ops/contract-gate.py `held`): the stable and development channel files installed apps read, and the phone archive to TestFlight.
 # Its contract job passes only on `live`, so a dispatch before the roll offers nothing; each channel is its own job, so one rerun redoes one. ops/signer/README.md has the signer's half.
 name = "switch"
 
@@ -28,16 +28,6 @@ steps = ["switch"]
 
 [jobs.env]
 CHANNEL = "stable"
-
-[[jobs]]
-id = "nightly"
-runs-on = ["sign:dev.ducktape.app"]
-runners = [63]
-needs = ["contract"]
-steps = ["switch"]
-
-[jobs.env]
-CHANNEL = "nightly"
 
 [[jobs]]
 id = "development"

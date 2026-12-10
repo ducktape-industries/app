@@ -73,7 +73,7 @@ mod tests {
                 staged: b,
                 sequence: 18,
                 display: "0.1.0+abc".into(),
-                channel: "nightly".into(),
+                channel: "development".into(),
                 refused: None,
                 asked: true,
             }),

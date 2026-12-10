@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The signer's ducktape-mirror tool: `ducktape-mirror.sh <inputs> <out>` uploads a ducktape release to the R2 mirror under ducktape/, ducktape/nightly/ or ducktape/development/ for CHANNEL: the programs pack (programs' pack or core's release-ducktape workflows), the web pack with each node, halo and ducktape-found binary and its .sha256 (core's), the download page (download-page.py), and release.json last.
+# The signer's ducktape-mirror tool: `ducktape-mirror.sh <inputs> <out>` uploads a ducktape release to the R2 mirror under ducktape/ or ducktape/development/ for CHANNEL: the programs pack (programs' pack or core's release-ducktape workflows), the web pack with each node, halo and ducktape-found binary and its .sha256 (core's), the download page (download-page.py), and release.json last.
 # Each part goes up only over an older one the bucket's release.json holds (the pack by its programs commit's time, the binaries by core's), and release.json keeps the newer of each; it stops on any other read, and reads the R2 credentials from the keychain (README.md).
 ((BASH_VERSINFO[0] >= 5)) || { echo "ducktape-mirror: runs under bash 5 or later, as its tests do; this is bash $BASH_VERSION (ops/signer/README.md, Installing)" >&2; exit 1; }
 set -euo pipefail
@@ -7,7 +7,6 @@ inputs=${1:?the inputs folder the signer hands over}
 out=${2:?the folder the signer keeps}
 case "${SIGNER_ENV_CHANNEL:-}" in
   "" | stable) folder=ducktape ;;
-  nightly) folder=ducktape/nightly ;;
   development) folder=ducktape/development ;;
   *) echo "ducktape-mirror: no node release is published on channel $SIGNER_ENV_CHANNEL" >&2; exit 1 ;;
 esac

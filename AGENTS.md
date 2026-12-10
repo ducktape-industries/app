@@ -42,7 +42,7 @@ blob is successfully held. no local."
   change lands, each job a required status. A push to `main` or to a change runs nothing.
   The workflow invokes Cargo fmt, clippy and tests directly, including its named feature and platform checks,
   as jobs that run at once on pods (`gates`, `unit`, `host-features`, `wasm`, `setup-wire`). No change
-  waits on a Mac: Mac-only code (macOS and iOS) is built on `main` by the nightly's macOS release build
+  waits on a Mac: Mac-only code (macOS and iOS) is built on `main` by the stable release's macOS build
   (`ops/release-macos.sh`) and the TestFlight archive (`ops/testflight-archive.sh`). Android's Rust is checked by no job: its C dependencies need the NDK, which no runner holds.
   It does not clone tools or invoke a shared execution wrapper.
   Failed or errored checks are posted to #ci.
