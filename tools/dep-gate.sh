@@ -2,20 +2,38 @@
 # The dependency-direction gate (wasm-mobile SPEC §3.4): the host core names
 # no shell, OS, or runtime crate other than wasmtime; the phone shell names
 # no desktop; no wasmtime on iOS; at most one gpui-pre fork rev; one programs rev; bans and
-# licenses. Every row prints PASS or FAIL with what it found; a FAIL fails
-# the script. Rows whose subject does not exist yet (the phone crate, the
-# views lock) say SKIP.
+# licenses. Every row prints PASS or FAIL with what it found; a row whose
+# command errors (a file it cannot read, a tool that fails) prints FAIL, never
+# an empty, passing result, and a FAIL fails the script. Rows whose subject
+# does not exist yet (the phone crate, the views lock) say SKIP.
 #
-# The gates workflow's first job runs it on every push and change, and the
+# The gates workflow's first job runs it after tools/dep-gate-test.sh, and the
 # TestFlight archive before it builds; by hand, from the repository root:
 #   tools/dep-gate.sh
 set -uo pipefail
-cd "$(git rev-parse --show-toplevel)"
+root=$(git rev-parse --show-toplevel) || { printf 'FAIL  git rev-parse --show-toplevel failed: not run inside the repository\n'; exit 1; }
+cd "$root"
 
 status=0
 pass() { printf 'PASS  %s\n' "$1"; }
 fail() { printf 'FAIL  %s\n' "$1"; status=1; }
 skip() { printf 'SKIP  %s\n' "$1"; }
+
+hits() {
+    "$@"
+    local code=$?
+    [ "$code" -le 1 ] || return "$code"
+}
+
+names_in() {
+    local lines=$'\n'$1$'\n' crate
+    shift
+    for crate in "$@"; do
+        case $lines in
+            *$'\n'"$crate"$'\n'*) printf '%s ' "$crate" ;;
+        esac
+    done
+}
 
 # `cargo tree -p <crate> -e normal --target <t>`: the crate's normal (not
 # dev, not build) dependency graph for one target. Resolution only, no
@@ -41,13 +59,13 @@ tree() {
 # features the shells that ship them turn on (`passkey`: keyscheme, and
 # `recovery`: keystore and commonware's ed25519, for the desktop and the web
 # shell; `light`: core's light client, for the web shell).
-host_banned='ducktape-app ducktape-phone ducktape-host-jsc ducktape-updater updater tray-icon keyring commonware-cryptography keystore keyscheme ducktape-home cef ducktape-gpui-ios gpui-pre-mobile jni ndk objc2-web-kit'
-host_direct_banned='gpui-pre-linux gpui-pre-macos zbus'
+host_banned=(ducktape-app ducktape-phone ducktape-host-jsc ducktape-updater updater tray-icon keyring commonware-cryptography keystore keyscheme ducktape-home cef ducktape-gpui-ios gpui-pre-mobile jni ndk objc2-web-kit)
+host_direct_banned=(gpui-pre-linux gpui-pre-macos zbus)
 for target in x86_64-unknown-linux-gnu aarch64-apple-darwin aarch64-apple-ios aarch64-linux-android wasm32-unknown-unknown; do
     all=$(tree ducktape-host "$target") || { fail "cargo tree -p ducktape-host --target $target failed"; continue; }
     near=$(tree ducktape-host "$target" "--depth 1") || { fail "cargo tree -p ducktape-host --target $target --depth 1 failed"; continue; }
-    found=$(grep -xF -f <(tr ' ' '\n' <<<"$host_banned") <<<"$all" | tr '\n' ' ')
-    direct=$(grep -xF -f <(tr ' ' '\n' <<<"$host_direct_banned") <<<"$near" | tr '\n' ' ')
+    found=$(names_in "$all" "${host_banned[@]}")
+    direct=$(names_in "$near" "${host_direct_banned[@]}")
     if [ -z "$found$direct" ]; then
         pass "host tree on $target (default features) names no shell, OS or runtime crate"
     else
@@ -58,16 +76,22 @@ done
 # Row 2: host is OS-blind in source (test modules excluded). Each
 # `cfg(...)`, `cfg!(...)` and `cfg_attr(...)` is read whole, to its closing
 # parenthesis, so a predicate rustfmt split over lines is read too.
-cfgs=$(find crates/host/src -name '*.rs' ! -name tests.rs ! -name '*_tests.rs' ! -path '*/tests/*' -print0 |
-    xargs -0 perl -0777 -ne '
-        while (/\b(?:cfg!?|cfg_attr)\s*(\((?:[^()]++|(?1))*\))/g) {
-            my ($whole, $at, $args) = ($&, $-[0], $1);
-            next unless $args =~ /\b(?:target_os|target_family|target_vendor|unix|windows)\b/;
-            my $line = 1 + (substr($_, 0, $at) =~ tr/\n//);
-            $whole =~ s/\s+/ /g;
-            print "$ARGV:$line: $whole\n";
-        }')
-if [ -z "$cfgs" ]; then
+if ! cfgs=$(find crates/host/src -name '*.rs' ! -name tests.rs ! -name '*_tests.rs' ! -path '*/tests/*' -print0 |
+    xargs -0 perl -e '
+        $/ = undef;
+        for my $path (@ARGV) {
+            open(my $file, "<", $path) or die "$path: $!\n";
+            defined($_ = <$file>) or die "$path: $!\n";
+            while (/\b(?:cfg!?|cfg_attr)\s*(\((?:[^()]++|(?1))*\))/g) {
+                my ($whole, $at, $args) = ($&, $-[0], $1);
+                next unless $args =~ /\b(?:target_os|target_family|target_vendor|unix|windows)\b/;
+                my $line = 1 + (substr($_, 0, $at) =~ tr/\n//);
+                $whole =~ s/\s+/ /g;
+                print "$path:$line: $whole\n";
+            }
+        }'); then
+    fail "host source could not be read for OS cfgs (find or perl failed)"
+elif [ -z "$cfgs" ]; then
     pass "host source carries no OS cfg (target_os, target_family, target_vendor, unix, windows) outside test modules"
 else
     fail "host source carries an OS cfg:"
@@ -76,10 +100,10 @@ fi
 
 # Row 3: phone shell names no desktop. Row 4: no wasmtime on iOS.
 if [ -d crates/phone ]; then
-    phone_banned='ducktape-app ducktape-updater updater tray-icon keyring zbus cef commonware-cryptography'
+    phone_banned=(ducktape-app ducktape-updater updater tray-icon keyring zbus cef commonware-cryptography)
     for target in aarch64-apple-ios aarch64-linux-android; do
         all=$(tree ducktape-phone "$target") || { fail "cargo tree -p ducktape-phone --target $target failed"; continue; }
-        found=$(grep -xF -f <(tr ' ' '\n' <<<"$phone_banned") <<<"$all" | tr '\n' ' ')
+        found=$(names_in "$all" "${phone_banned[@]}")
         if [ -z "$found" ]; then
             pass "phone tree on $target names no desktop crate"
         else
@@ -88,7 +112,7 @@ if [ -d crates/phone ]; then
     done
     if ! ios=$(tree ducktape-phone aarch64-apple-ios); then
         fail "cargo tree -p ducktape-phone --target aarch64-apple-ios failed"
-    elif grep -qx wasmtime <<<"$ios"; then
+    elif [ -n "$(names_in "$ios" wasmtime)" ]; then
         fail "phone tree on aarch64-apple-ios links wasmtime"
     else
         pass "no wasmtime on aarch64-apple-ios"
@@ -99,7 +123,9 @@ fi
 
 # Row 4b: the workspace `describe` entry enables no `host` feature for
 # every member; each crate that runs describe modules enables it itself.
-if grep -E '^describe = .*features = \[.*"host".*\]' Cargo.toml >/dev/null; then
+if ! describe_host=$(hits grep -E '^describe = .*features = \[.*"host".*\]' Cargo.toml); then
+    fail "Cargo.toml could not be read for the workspace describe entry"
+elif [ -n "$describe_host" ]; then
     fail "the workspace describe entry enables features = [\"host\"] for every member"
 else
     pass "the workspace describe entry enables no host feature"
@@ -107,24 +133,30 @@ fi
 
 # Row 5: at most one fork rev across the gpui-pre [patch.crates-io] entries;
 # none when gpui-pre comes from crates.io.
-revs=$(grep -E '(github\.com/ducktape-industries|duck://duckpond-725bcad1/forge)/gpui-pre"' Cargo.toml | grep -oE 'rev = "[0-9a-f]+"' | sort -u | wc -l)
-if [ "$revs" -le 1 ]; then
+if ! revs=$(hits grep -E '(github\.com/ducktape-industries|duck://duckpond-725bcad1/forge)/gpui-pre"' Cargo.toml | hits grep -oE 'rev = "[0-9a-f]+"' | sort -u | wc -l); then
+    fail "Cargo.toml could not be read for gpui-pre fork revs"
+elif [ "$revs" -le 1 ]; then
     pass "$revs gpui-pre fork rev in Cargo.toml (at most one)"
 else
     fail "$revs gpui-pre fork revs in Cargo.toml"
 fi
 
 # Row 6: one programs rev in every programs entry (and the views lock).
-revs=$(grep -E '(github\.com/ducktape-industries|duck://duckpond-725bcad1/forge)/programs"' Cargo.toml crates/*/Cargo.toml | grep -oE 'rev = "[0-9a-f]+"' | sort -u)
-count=$(printf '%s\n' "$revs" | grep -c .)
-if [ "$count" -eq 1 ]; then
+if ! revs=$(hits grep -E '(github\.com/ducktape-industries|duck://duckpond-725bcad1/forge)/programs"' Cargo.toml crates/*/Cargo.toml | hits grep -oE 'rev = "[0-9a-f]+"' | sort -u); then
+    fail "the manifests could not be read for programs revs"
+elif ! count=$(printf '%s\n' "$revs" | hits grep -c .); then
+    fail "the manifests' programs revs could not be counted"
+elif [ "$count" -eq 1 ]; then
     pass "one programs rev across every manifest ($(printf '%s' "$revs" | grep -oE '[0-9a-f]{8}' | head -1))"
 else
     fail "$count programs revs across the manifests: $(printf '%s ' $revs)"
 fi
 if [ -f phone/views.lock ]; then
-    lock_rev=$(grep -oE '[0-9a-f]{40}' phone/views.lock | sort -u | tr '\n' ' ')
-    if printf '%s' "$revs" | grep -q "$lock_rev"; then
+    if ! lock_rev=$(hits grep -oE '[0-9a-f]{40}' phone/views.lock | sort -u | tr '\n' ' '); then
+        fail "phone/views.lock could not be read"
+    elif [ -z "$lock_rev" ]; then
+        fail "phone/views.lock names no programs rev"
+    elif printf '%s' "$revs" | grep -q "$lock_rev"; then
         pass "phone/views.lock is at the manifests' programs rev"
     else
         fail "phone/views.lock rev ($lock_rev) differs from the manifests'"
@@ -148,8 +180,9 @@ else
     skip "cargo-deny is not installed (row 7)"
 fi
 
-drawn=$(git grep -n -E '\.render_frame\(' -- '*.rs' ':!vendor/' | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)
-if [ -z "$drawn" ]; then
+if ! drawn=$(hits git grep -n -E '\.render_frame\(' -- '*.rs' ':!vendor/' | hits grep -vE '^[^:]+:[0-9]+:[[:space:]]*//'); then
+    fail "the Rust sources could not be read for render_frame calls (git grep or grep failed)"
+elif [ -z "$drawn" ]; then
     pass "no Rust code calls the kit's render_frame: tests draw with render::draw_frame or refresh_and_draw, which keep a frame's cache replay"
 else
     fail "the kit's render_frame refreshes before it draws, which hides a cache replay that a real frame takes; use render::draw_frame or refresh_and_draw:"
