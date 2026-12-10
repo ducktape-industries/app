@@ -434,7 +434,10 @@ A unit test the pods sandbox cannot run (it allows no UDP, no unix socket and no
 Chromium) is `#[ignore]`d with that reason, and
 `.forge/workflows/integration.toml` runs those with `-- --ignored` on the Mac
 runner, on an `integration` dispatch only, each step with the CMake and Ninja
-`ops/cef-tools-macos.sh` fetches first on `PATH`.
+`ops/cef-tools-macos.sh` fetches first on `PATH`. Every pods job that builds,
+here and in the release workflows, runs cargo as the rust toolchain's
+`target-used cargo` and ends with `target-used sweep`, so its cache line keeps
+only the units its build used.
 
 The stable and nightly channels (see [Install](#install)) are
 built on forge by `.forge/workflows/release-stable.toml`
