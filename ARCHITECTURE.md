@@ -340,7 +340,9 @@ roster ─► blob ─► ducktape.view ─► compile ─► seat ─► tick �
    A text field (`Node::Field`, one line or many) is the kit's editing
    engine's (`render/inputs.rs`): every key, selection, IME preedit and
    undo is the engine's, the view hears each change as `Event::Text` at
-   the host's `revision`, and asks for an edit with `host.widget`'s
+   the host's `revision` with every mark but a find's `Found`, which the
+   host only draws (`Mark::reported`), and asks for an edit with
+   `host.widget`'s
    `Replace` against the revision it has seen; a stale ask is carried over
    what was typed since (`view_wire::rebase`), never dropped. The view's
    own text is adopted only on a fresh mount or when its `generation`

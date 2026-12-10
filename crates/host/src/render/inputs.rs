@@ -79,7 +79,7 @@ enum Painted {
 struct MarkColors {
     code: Hsla,
     link: Hsla,
-    comment: Hsla,
+    warning: Hsla,
     markup: Hsla,
 }
 
@@ -89,7 +89,7 @@ impl MarkColors {
         Self {
             code: crate::theme::hsla(crate::theme::palette(cx).code),
             link: theme.link,
-            comment: theme.warning,
+            warning: theme.warning,
             markup: theme.muted_foreground,
         }
     }
@@ -969,7 +969,7 @@ impl Field {
                 cursor,
                 preedit,
                 tokens,
-                marks: Some(self.marks.clone()),
+                marks: Some(reported(&self.marks)),
             },
         });
         Some((event, changed))
@@ -1291,12 +1291,20 @@ fn mark_decoration(mark: &wire::TextMark, text: &str, colors: MarkColors) -> Tex
     }
 }
 
+fn reported(marks: &[wire::TextMark]) -> Vec<wire::TextMark> {
+    (marks.iter())
+        .filter(|mark| mark.mark.reported())
+        .cloned()
+        .collect()
+}
+
 fn mark_style(mark: &wire::Mark, colors: MarkColors) -> gpui_kit::HighlightStyle {
     let line = |color| gpui_kit::UnderlineStyle {
         thickness: px(1.),
         color: Some(color),
         wavy: false,
     };
+    let wash = |strong: bool| colors.warning.opacity(if strong { 0.4 } else { 0.18 });
     match mark {
         wire::Mark::Strong => gpui_kit::HighlightStyle {
             font_weight: Some(gpui_kit::FontWeight::BOLD),
@@ -1320,8 +1328,12 @@ fn mark_style(mark: &wire::Mark, colors: MarkColors) -> gpui_kit::HighlightStyle
             ..Default::default()
         },
         wire::Mark::Comment { chosen } => gpui_kit::HighlightStyle {
-            background_color: Some(colors.comment.opacity(if *chosen { 0.4 } else { 0.18 })),
-            underline: Some(line(colors.comment)),
+            background_color: Some(wash(*chosen)),
+            underline: Some(line(colors.warning)),
+            ..Default::default()
+        },
+        wire::Mark::Found { current } => gpui_kit::HighlightStyle {
+            background_color: Some(wash(*current)),
             ..Default::default()
         },
     }
@@ -1616,7 +1628,7 @@ fn bound_within(keystroke: &Keystroke, stack: &[KeyContext], cx: &App) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{field_rows, indent};
+    use super::{MarkColors, field_rows, indent, mark_style, reported, wire};
     use gpui_kit::{Styled as _, TextStyle, div, px, rems};
 
     #[test]
@@ -1680,6 +1692,46 @@ mod tests {
         assert_eq!(
             field_rows(unbounded.style(), &ambient, None, rem_size),
             None
+        );
+    }
+
+    #[test]
+    fn a_find_mark_is_a_wash_without_a_line_and_is_never_reported_back() {
+        let colour = gpui_kit::hsla(0.12, 0.9, 0.5, 1.);
+        let colors = MarkColors {
+            code: colour,
+            link: colour,
+            warning: colour,
+            markup: colour,
+        };
+        let found = |current| mark_style(&wire::Mark::Found { current }, colors);
+        let comment = mark_style(&wire::Mark::Comment { chosen: false }, colors);
+        assert!(found(false).underline.is_none() && found(true).underline.is_none());
+        assert!(
+            comment.underline.is_some(),
+            "a comment keeps its line, so a match on commented words still shows both"
+        );
+        let wash = |style: gpui_kit::HighlightStyle| style.background_color.map(|color| color.a);
+        assert!(
+            wash(found(true)) > wash(found(false)),
+            "the current match is the stronger wash"
+        );
+        let mark = |start, end, mark| wire::TextMark {
+            range: wire::TextRange { start, end },
+            mark,
+        };
+        let held = [
+            mark(0, 3, wire::Mark::Found { current: true }),
+            mark(0, 5, wire::Mark::Comment { chosen: false }),
+            mark(6, 9, wire::Mark::Found { current: false }),
+            mark(6, 9, wire::Mark::Strong),
+        ];
+        assert_eq!(
+            reported(&held),
+            vec![
+                mark(0, 5, wire::Mark::Comment { chosen: false }),
+                mark(6, 9, wire::Mark::Strong),
+            ]
         );
     }
 
