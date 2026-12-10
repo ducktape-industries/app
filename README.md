@@ -92,12 +92,12 @@ provided by views; review the capture before sharing it.
 ## Install
 
 Releases are published to `https://dl.ducktape.industries/app/`: one
-channel file per channel (`stable.json` is `main`, `nightly.json` is `dev`
-once a day, `development.json` is `dev` at each `development` dispatch) naming each platform's archive by its sha256, size and url, all
+channel file per channel (`nightly.json` is `main` once a day,
+`development.json` is `main` at each `development` dispatch, and `stable.json` the last stable cut) naming each platform's archive by its sha256, size and url, all
 under the release signature (`index.html` there links each channel's
 newest archives, and the newest `ducktape` node binaries, released,
 nightly and development, by the urls their `release.json` names). An installed app keeps itself up to date from the url
-its channel names; Settings › Updates picks the channel. The node the app installs to found a network on this computer is the `ducktape` release its build names: each release workflow builds with its channel in `DUCKTAPE_CHANNEL`, `build.rs` stamps the node release `ops/node-release.sh` names for it, and a build without one (a local `cargo build`) offers no node on this computer. Each release's `setup-wire` job, and dev's gates against nightly, fail when the app sends a setup ask that node does not read (`ops/setup-wire-check.sh`).
+its channel names; Settings › Updates picks the channel. The node the app installs to found a network on this computer is the `ducktape` release its build names: each release workflow builds with its channel in `DUCKTAPE_CHANNEL`, `build.rs` stamps the node release `ops/node-release.sh` names for it, and a build without one (a local `cargo build`) offers no node on this computer. Each release's `setup-wire` job, and main's gates against nightly, fail when the app sends a setup ask that node does not read (`ops/setup-wire-check.sh`).
 Its "Update automatically" switch (on unless turned off) stops that: off,
 the app still checks and says what is newer, but downloads and installs
 nothing until you press Update now there.
@@ -371,7 +371,7 @@ CEF is included without extra feature flags. To build the desktop without CEF
 while retaining calls, use `--no-default-features --features av,call`; web and
 artifact pieces then show links and HTTPS opens in the system browser.
 
-CI is `.forge/workflows/gates.toml`, on every push to `dev` and `main` and every
+CI is `.forge/workflows/gates.toml`, on every push to `main` and every
 change: format, clippy (`-D warnings`, native, the host features and
 the wasm crates) and the unit tests, `cargo test --locked --workspace --lib`,
 then the view-wire scenario replay on its own (`every_view_wire_scenario` with
@@ -382,10 +382,10 @@ Chromium) is `#[ignore]`d with that reason, and
 runner, on an `integration` dispatch only, each step with the CMake and Ninja
 `ops/cef-tools-macos.sh` fetches first on `PATH`.
 
-The stable (`main`) and nightly (`dev`) channels (see [Install](#install)) are
+The stable and nightly channels (see [Install](#install)) are
 built on forge by `.forge/workflows/release-stable.toml`
-(each push to `main`) and `release-nightly.toml` (a `nightly` dispatch, once a
-day at `dev`'s head): Linux in a pods check (`ops/release-linux.sh`, whose CEF
+(which runs on no event: a stable is cut only by an explicit dispatch once one is wired)
+and `release-nightly.toml` (a `nightly` dispatch, once a day at `main`'s head): Linux in a pods check (`ops/release-linux.sh`, whose CEF
 `ops/cef-linux.sh` fetches into the build cache once per version, resuming a
 cut download, so cef-dll-sys's build script fetches nothing), macOS on
 the mac relay (`ops/release-macos.sh`, keyless, which also keeps the app

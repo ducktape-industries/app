@@ -99,12 +99,12 @@ commands from the Mac at `TEST_RUNNER_DUCKTAPE_DRIVER`, tapping the first elemen
 
 ## How a build reaches TestFlight
 
-`.forge/workflows/testflight.toml`, on a forge `Dispatch` of `testflight` on `dev` (or `main`), which runs at that
+`.forge/workflows/testflight.toml`, on a forge `Dispatch` of `testflight` on `main`, which runs at that
 branch's head:
 
 1. **archive** (the mac relay, account 44): `ops/testflight-archive.sh` takes the commit's committer time
    (`git show -s --format=%ct`) as the build number, as the desktop release's sequence. One commit is always one
-   number, a later `dev` commit a higher one, all far above the Expo builds' 2 and 3. It runs `tools/dep-gate.sh`,
+   number, a later `main` commit a higher one, all far above the Expo builds' 2 and 3. It runs `tools/dep-gate.sh`,
    sources `ops/neutral-paths.sh` (the build machine's paths compile as neutral ones, and the archived binary is
    checked to hold none of them), then `make -C phone ios-archive BUILD=<build>`, which builds the phone's library for `aarch64-apple-ios` (its AX door
    opens only while Debug mode is on) and archives the app unsigned; the app must link WebKit, and `ios/privacy-scan.sh` fails the run if the binary
@@ -131,7 +131,7 @@ distribution certificates); notarization alone works with less.
 
 ### Running it by hand
 
-- Forge `Dispatch` of `testflight` on `app`'s `dev`.
+- Forge `Dispatch` of `testflight` on `app`'s `main`.
 - On a Mac with Xcode, XcodeGen and the Rust targets: `make -C phone ios-archive BUILD=1` gives
   `phone/ios/build/Ducktape.xcarchive`; Xcode's Organizer (or `xcodebuild -exportArchive`) signs and uploads it.
 

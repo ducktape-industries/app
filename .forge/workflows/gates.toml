@@ -1,7 +1,7 @@
 name = "gates"
 
 [on]
-push = ["dev", "main"]
+push = ["main"]
 change = ["opened", "updated"]
 
 [notify]

@@ -34,11 +34,11 @@ blob is successfully held. no local."
 
 ## Delivery
 
-- This repository lives on duckpond's forge as `app`, and forge's `dev`
-  and `main` are its branches of record. Its CI, desktop releases and
+- This repository lives on duckpond's forge as `app`, and forge's `main`
+  is its one branch of record. Its CI, desktop releases and
   TestFlight builds run on forge (`.forge/workflows/`); nothing is mirrored to
   GitHub, and nobody opens a pull request or an issue there.
-- Forge runs `.forge/workflows/gates.toml` on changes and pushes to `dev` and `main`.
+- Forge runs `.forge/workflows/gates.toml` on changes and pushes to `main`.
   The workflow invokes Cargo fmt, clippy and tests directly, including its named feature and platform checks,
   as four jobs that run at once (`gates`, `host-features`, `wasm` on pods, and `macos`, a `cargo check`
   of `ducktape-host` and `ducktape-av`, a `cargo clippy` of `ducktape-app` with CEF's tools from
@@ -47,10 +47,10 @@ blob is successfully held. no local."
   It does not clone tools or invoke a shared execution wrapper.
   Failed or errored checks are posted to #ci.
   No job states a time limit: a check ends when its run passes, fails or is lost.
-- Nobody pushes to forge's `dev` or `main`. Every piece of work, from anyone,
+- Nobody pushes to forge's `main`. Every piece of work, from anyone,
   lands through a forge change: push the work as a branch, open a change from
-  that branch into `dev`, and merge the change. The merge's result is ONE
-  squash commit on the current `dev`, with a single parent; its subject is the
+  that branch into `main`, and merge the change. The merge's result is ONE
+  squash commit on the current `main`, with a single parent; its subject is the
   change's title followed by `(change N)`, and its body says what changed,
   why, and the gates run. The body also holds a line of its own that starts
   `Release note:` and says in one sentence what changed for the people using
@@ -59,16 +59,16 @@ blob is successfully held. no local."
   release channel's last entry, into that channel's daily entry in chat
   `release` (core `ops/README.md`); a change with no such line shows its
   title there. No merge commits. Forge cannot force-update a
-  branch and keeps every branch pushed to it, so when `dev` has moved and the
-  branch no longer merges cleanly, rebase it onto `forge/dev`, push it as a
+  branch and keeps every branch pushed to it, so when `main` has moved and the
+  branch no longer merges cleanly, rebase it onto `forge/main`, push it as a
   new branch and open a new change.
 - Duckpond's agents open changes with their harness tools. Operator
   workers use `forge-change.sh` in the operator workspace
   (`/mnt/data/code/qa/.local/duckpond/operator`), run from a worktree forked
-  from `forge/dev`: `forge-change.sh open app SLUG TITLE BODY_FILE` pushes
-  HEAD as `operator/SLUG` and opens its change into `dev`, the title and body
+  from `forge/main`: `forge-change.sh open app SLUG TITLE BODY_FILE` pushes
+  HEAD as `operator/SLUG` and opens its change into `main`, the title and body
   being the squash commit's subject and body; `forge-change.sh merge app N`
-  builds the squash commit on the current `dev`, publishes it as
+  builds the squash commit on the current `main`, publishes it as
   `operator/SLUG-merge`, merges change N and waits until forge confirms the
   merge.
 - Who merges a change: a change from duckpond's agents is landed by its
@@ -78,11 +78,9 @@ blob is successfully held. no local."
   Operator workers merge their own changes. eddy (account 18) merges his own
   changes, and the changes brought over from his GitHub pull requests are his
   to land; chief merges one of them only if eddy agrees.
-- `main` moves only on an explicit, user-requested release of `dev`: a forge
-  change from `dev` into `main`. Its `Release note:` line is the whole
-  stable entry watch posts in chat `release` (merges and dev's own changes
-  are left out there), so it sums up in one sentence what people get since
-  the last stable.
+- Releases are records, not branches: the nightly and development channels
+  build `main`'s commit, and `release-stable.toml` runs on no event, so a
+  stable is cut only by an explicit dispatch once one is wired.
 - A checkout reaches forge through a remote `forge`, with git-remote-duck
   (a link of that name to a release `ducktape`, which acts as the helper under it) on `PATH`:
   `git remote add forge duck://duckpond-725bcad1/forge/app` and

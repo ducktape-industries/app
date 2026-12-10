@@ -1,10 +1,9 @@
-# The stable release: each push to main builds Linux in a pod and macOS on the mac relay, the signer Developer ID signs the Mac app and publishes the release record as tag release/stable/<sequence>, then mirrors it to R2.
-# A newer push supersedes a run no runner has taken yet, and a taken run goes on to its end unless a newer run of this file passes whole first; ops/signer/README.md has the signer's half.
+# The stable release, which runs on no event: main is the one line every merge lands on, so a push no longer cuts a stable, and it is cut only by an explicit dispatch once one is wired.
+# A run builds Linux in a pod and macOS on the mac relay, the signer Developer ID signs the Mac app and publishes the release record as tag release/stable/<sequence>, then mirrors it to R2; ops/signer/README.md has the signer's half.
 # publish and mirror wait on the contract job, run once linux and macos-sign are done (ops/contract-gate.py): `live`, while duckpond's /v1/status answers this commit's NODE_CONTRACT, offers the release; `held`, while duckpond is on an older one, mirrors it under app/contract/<N>/ for switch.toml to offer at the roll.
 name = "release-stable"
 
 [on]
-push = ["main"]
 trigger = false
 supersede = "unstarted"
 

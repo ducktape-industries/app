@@ -2,7 +2,7 @@
 
 The guide a new engineer reads first. It names code by directory, file and
 symbol, never by line: the tree is about to be split and line numbers rot.
-Every claim here was checked against `dev` on the day it was written; when
+Every claim here was checked against `main` on the day it was written; when
 the code and this file disagree, fix one of them.
 
 Companion documents: [README.md](README.md) (what the app is, how to run
