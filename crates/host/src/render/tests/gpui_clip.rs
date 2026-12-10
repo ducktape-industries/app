@@ -251,3 +251,69 @@ fn a_tooltip_and_a_popup_on_a_scrolled_lists_last_row_draw_whole(
         });
     }
 }
+
+#[gpui_kit::test]
+fn a_layer_drawn_over_the_window_fits_its_popup_to_the_window(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    struct Pane {
+        tree: Entity<ViewTree>,
+    }
+    impl Render for Pane {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .child(div().w(px(200.)).h_full().child(self.tree.clone()))
+        }
+    }
+    let mut style = div().w(px(100.)).h(px(50.)).style().clone();
+    style.background = Some(rgb(0xff00ff).into());
+    let popup = wire::Node::Container(view_wire::ContainerNode {
+        id: Some(wire::ElementIdWire::Integer(1)),
+        style: crate::render::test_style(style),
+        interactivity: Default::default(),
+        children: vec![],
+    });
+    let anchored = wire::Node::Anchored {
+        anchor: wire::Anchor::TopLeft,
+        fit: wire::AnchoredFitMode::SnapToWindowWithMargin([8.; 4]),
+        position: Some([180., 20.]),
+        position_mode: wire::AnchoredPositionMode::Window,
+        offset: None,
+        children: vec![popup],
+    };
+    let root = wire::Node::Deferred {
+        priority: 1,
+        content: Box::new(anchored),
+    };
+    let window = cx.open_window(size(px(400.), px(200.)), move |_, cx| Pane {
+        tree: cx.new(|cx| {
+            let mut tree = ViewTree::new(root);
+            tree.set_over_window(true, cx);
+            tree
+        }),
+    });
+    cx.update_window(window.into(), |_, window, cx| {
+        window.draw(cx).clear(cx);
+        let scale = window.scale_factor();
+        let quad = window
+            .painted_quads()
+            .into_iter()
+            .find(|quad| quad.background.as_solid() == Some(rgb(0xff00ff).into()))
+            .expect("the popup paints");
+        let (x, y) = (
+            quad.bounds.origin.x.0 / scale,
+            quad.bounds.origin.y.0 / scale,
+        );
+        assert_eq!(
+            (x, y),
+            (180., 20.),
+            "it stays where it was asked, past its pane: {quad:?}"
+        );
+        let mask = quad.content_mask.bounds;
+        assert!(
+            (mask.origin.x.0 + mask.size.width.0) / scale >= 280.,
+            "and paints whole over the pane beside it"
+        );
+    })
+    .unwrap();
+}

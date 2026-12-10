@@ -136,6 +136,7 @@ impl DeskSeats {
                         keeps_above,
                         hidden: !windows.presented(*key),
                         text_size: None,
+                        over_window: false,
                     };
                     let layout = own.desk.read(cx).get().clone();
                     let hosted = windows
@@ -185,7 +186,11 @@ impl DeskSeats {
             }
             if let Some(sidebar) = sidebar {
                 let window = window.map(|window| (window, sidebar.body, in_front));
-                places.insert(sidebar.instance, (sidebar.program, window, *placed));
+                let placed = Placed {
+                    over_window: true,
+                    ..*placed
+                };
+                places.insert(sidebar.instance, (sidebar.program, window, placed));
                 let number = u32::try_from(key.0).unwrap_or(u32::MAX);
                 slotted.insert((sidebar.program, sidebar.instance), (chain.clone(), number));
             }

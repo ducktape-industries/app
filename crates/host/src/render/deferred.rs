@@ -20,6 +20,12 @@ pub const HOST_BAND: usize = usize::MAX / 2;
 
 pub(super) const VIEW_CEILING: usize = 16;
 
+pub(super) const CHROME_LAYER: usize = HOST_BAND - 1;
+
+pub(super) fn over_window(layer: Portaled) -> gpui_kit::Deferred {
+    gpui_kit::deferred(layer.into_any_element()).with_priority(CHROME_LAYER)
+}
+
 thread_local! {
     static INSIDE: Cell<bool> = const { Cell::new(false) };
 }

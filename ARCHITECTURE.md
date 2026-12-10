@@ -1180,6 +1180,10 @@ House words, and where one word means several things.
   by the pane's portal (`deferred::Portaled`, the clip's last child); a named
   dialog drawn in place draws its own deferred draws in a portal of its own,
   its layer's last child, so they sit under its node and inside its focus trap.
+  The sidebar's chrome slot draws its layer over the whole window instead
+  (`ViewTree::set_over_window`, `deferred::over_window`), at `CHROME_LAYER`,
+  over every window and under the host's band, so its popups fit the window
+  and lie over the panes beside it.
 - **generation** — the seat's load counter; a finished load installs only
   if it is still current, and `Seat.generation` names the
   view instance it drew. Unrelated: the `generation` the identity program

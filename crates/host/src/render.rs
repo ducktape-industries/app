@@ -454,6 +454,7 @@ pub struct ViewTree {
     send_trace: bool,
     trace_revision: u64,
     portal: Option<deferred::Portal>,
+    over_window: bool,
     tip: Option<tips::Tip>,
     boundaries: HashMap<AuthoredPath, Entity<boundary::Boundary>>,
     places: HashMap<AuthoredPath, boundary::Place>,
@@ -569,6 +570,7 @@ impl ViewTree {
             send_trace: crate::send_trace::enabled(),
             trace_revision: 0,
             portal: Some(Default::default()),
+            over_window: false,
             tip: None,
             boundaries: HashMap::new(),
             places,
@@ -610,6 +612,15 @@ impl ViewTree {
     ) {
         if self.text_size != text_size {
             self.text_size = text_size;
+            cx.notify();
+        }
+    }
+
+    /// Draws this tree's layer (its deferred draws and tooltip) over the whole window, fitted to
+    /// it, rather than inside its pane: the chrome slot, whose popups lie over the panes beside it.
+    pub fn set_over_window(&mut self, over_window: bool, cx: &mut Context<Self>) {
+        if self.over_window != over_window {
+            self.over_window = over_window;
             cx.notify();
         }
     }
@@ -930,7 +941,13 @@ impl Render for ViewTree {
         self.frames_seated(cx);
         // Host-owned clip box around the view root (view style never
         // reaches it): the pane's mask, which the view's layer (its
-        // tooltips and deferred draws) is fitted and clipped to.
+        // tooltips and deferred draws) is fitted and clipped to, unless that
+        // layer is drawn over the window (`set_over_window`).
+        let layer = (self.portal.clone()).map(|portal| deferred::Portaled(portal, tip));
+        let (in_pane, over_window) = match self.over_window {
+            false => (layer, None),
+            true => (None, layer.map(deferred::over_window)),
+        };
         div()
             .when_some(self.text_scale, |node, by| {
                 node.text_size(gpui_kit::rems(by))
@@ -946,11 +963,8 @@ impl Render for ViewTree {
             ))
             // over the whole body, in the view's layer like the rest
             .children(sheet.map(|sheet| deferred::Layer(sheet, None)))
-            .children(
-                self.portal
-                    .clone()
-                    .map(|portal| deferred::Portaled(portal, tip)),
-            )
+            .children(in_pane)
+            .children(over_window)
             .into_any_element()
     }
 }

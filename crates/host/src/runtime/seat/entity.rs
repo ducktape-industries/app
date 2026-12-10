@@ -232,6 +232,8 @@ pub struct Placed {
     pub keeps_above: bool,
     pub hidden: bool,
     pub text_size: Option<crate::session::TextSize>,
+    /// Its view's layer draws over the whole window, as the chrome slot's does.
+    pub over_window: bool,
 }
 
 /// The view's root, sized to the seat: a wire root that names no size
@@ -726,6 +728,7 @@ impl Seat {
                 tree.update(cx, |tree, cx| {
                     tree.set_hidden(placed.hidden, cx);
                     tree.set_text_size(placed.text_size, cx);
+                    tree.set_over_window(placed.over_window, cx);
                 });
             }
             self.frames.set_text_size(placed.text_size, cx);
@@ -1572,11 +1575,13 @@ impl Seat {
         });
         let (hidden, covered) = (self.placed.hidden, self.web_covered);
         let text_size = self.placed.text_size;
+        let over_window = self.placed.over_window;
         tree.update(cx, |tree, cx| {
             tree.set_pictures(pictures);
             tree.set_hidden(hidden, cx);
             tree.set_web_covered(covered, cx);
             tree.set_text_size(text_size, cx);
+            tree.set_over_window(over_window, cx);
         });
         let seat = self.mounted.clone();
         let (drops, alive_drops) = (seat.clone(), alive.clone());
