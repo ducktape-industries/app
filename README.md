@@ -425,8 +425,8 @@ CEF is included without extra feature flags. To build the desktop without CEF
 while retaining calls, use `--no-default-features --features av,call`; web and
 artifact pieces then show links and HTTPS opens in the system browser.
 
-CI is `.forge/workflows/gates.toml`, on every push to `main` and every
-change: format, clippy (`-D warnings`, native, the host features and
+CI is `.forge/workflows/gates.toml`, run once in `main`'s merge line on the
+squash commit a change lands, never on a push: format, clippy (`-D warnings`, native, the host features and
 the wasm crates) and the unit tests, `cargo test --locked --workspace --lib`,
 then the view-wire scenario replay on its own (`every_view_wire_scenario` with
 `-- --ignored`): it reads the kernel's slot feeds, which are one per process.

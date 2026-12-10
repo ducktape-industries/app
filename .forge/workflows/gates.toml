@@ -1,12 +1,12 @@
 name = "gates"
 
 [on]
-push = ["main"]
-change = ["opened", "updated"]
 
 [notify]
 channel = "ci"
 
+# Checked in the merge line only: forge's merge line runs these jobs, each a required status, once on the squash
+# commit a change lands on main; a push to main or to a change runs nothing.
 # The one CI of this repository: no test file names the live node, the dependency-direction gate the
 # TestFlight archive runs (tools/dep-gate.sh), then format and lint, and the unit tests, in jobs
 # that run at once on pods. No change waits on a Mac: Mac-only code (macOS and iOS) is built on main

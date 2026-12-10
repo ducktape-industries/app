@@ -38,7 +38,8 @@ blob is successfully held. no local."
   is its one branch of record. Its CI, desktop releases and
   TestFlight builds run on forge (`.forge/workflows/`); nothing is mirrored to
   GitHub, and nobody opens a pull request or an issue there.
-- Forge runs `.forge/workflows/gates.toml` on changes and pushes to `main`.
+- Forge runs `.forge/workflows/gates.toml` in `main`'s merge line only: once, on the squash commit a
+  change lands, each job a required status. A push to `main` or to a change runs nothing.
   The workflow invokes Cargo fmt, clippy and tests directly, including its named feature and platform checks,
   as jobs that run at once on pods (`gates`, `unit`, `host-features`, `wasm`, `setup-wire`). No change
   waits on a Mac: Mac-only code (macOS and iOS) is built on `main` by the nightly's macOS release build
