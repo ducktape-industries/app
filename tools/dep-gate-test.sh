@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs tools/dep-gate.sh in scratch repositories over a stub cargo: a clean tree passes, a banned crate fails, and a row whose
+# Runs tools/dep-gate.sh in scratch repositories over a stub cargo: a clean tree passes, a banned crate fails, a views lock at another rev fails, and a row whose
 # command errors (grep failing, the host source missing or a file of it unreadable) fails rather than passing. `tools/dep-gate-test.sh`
 set -euo pipefail
 gate=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/dep-gate.sh
@@ -9,7 +9,7 @@ failures=0
 
 fixture() {
     local repo=$scratch/$1
-    mkdir -p "$repo/tools" "$repo/crates/host/src" "$repo/stubs" "$repo/broken"
+    mkdir -p "$repo/tools" "$repo/crates/host/src" "$repo/stubs" "$repo/broken" "$repo/phone"
     cp "$gate" "$repo/tools/dep-gate.sh"
     printf '[workspace]\nmembers = ["crates/host"]\n' >"$repo/Cargo.toml"
     printf '[package]\nname = "ducktape-host"\n\n[dependencies]\nprogram = { git = "https://github.com/ducktape-industries/programs", rev = "0123456789abcdef0123456789abcdef01234567" }\n' >"$repo/crates/host/Cargo.toml"
@@ -48,6 +48,18 @@ fixture clean
 run_gate clean "$scratch/clean/stubs:$PATH" 'ducktape-host serde'
 check clean 'the gate exits 0' [ "$gate_exit" -eq 0 ]
 check clean 'the host tree row passes' printed clean 'PASS  host tree on x86_64-unknown-linux-gnu (default features) names no shell, OS or runtime crate'
+
+fixture lock-matches
+printf 'programs 0123456789abcdef0123456789abcdef01234567\n' >"$scratch/lock-matches/phone/views.lock"
+run_gate lock-matches "$scratch/lock-matches/stubs:$PATH" 'ducktape-host serde'
+check lock-matches 'the gate exits 0' [ "$gate_exit" -eq 0 ]
+check lock-matches 'the views lock row passes' printed lock-matches "PASS  phone/views.lock is at the manifests' programs rev"
+
+fixture lock-differs
+printf 'programs fedcba9876543210fedcba9876543210fedcba98\n' >"$scratch/lock-differs/phone/views.lock"
+run_gate lock-differs "$scratch/lock-differs/stubs:$PATH" 'ducktape-host serde'
+check lock-differs 'the gate exits 1' [ "$gate_exit" -eq 1 ]
+check lock-differs 'the views lock row names both revs' printed lock-differs 'FAIL  phone/views.lock names fedcba9876543210fedcba9876543210fedcba98 where the manifests name 0123456789abcdef0123456789abcdef01234567 '
 
 fixture banned
 run_gate banned "$scratch/banned/stubs:$PATH" 'ducktape-host tray-icon'

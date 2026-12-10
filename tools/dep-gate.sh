@@ -152,14 +152,15 @@ else
     fail "$count programs revs across the manifests: $(printf '%s ' $revs)"
 fi
 if [ -f phone/views.lock ]; then
-    if ! lock_rev=$(hits grep -oE '[0-9a-f]{40}' phone/views.lock | sort -u | tr '\n' ' '); then
+    manifest_revs=$(printf '%s\n' "$revs" | sed -n 's/^rev = "\([0-9a-f]*\)"$/\1/p')
+    if ! lock_revs=$(hits grep -oE '[0-9a-f]{40}' phone/views.lock | sort -u); then
         fail "phone/views.lock could not be read"
-    elif [ -z "$lock_rev" ]; then
+    elif [ -z "$lock_revs" ]; then
         fail "phone/views.lock names no programs rev"
-    elif printf '%s' "$revs" | grep -q "$lock_rev"; then
+    elif [ "$lock_revs" = "$manifest_revs" ]; then
         pass "phone/views.lock is at the manifests' programs rev"
     else
-        fail "phone/views.lock rev ($lock_rev) differs from the manifests'"
+        fail "phone/views.lock names $(printf '%s ' $lock_revs)where the manifests name $(printf '%s ' $manifest_revs)"
     fi
 else
     skip "phone/views.lock does not exist yet (row 6, lock half)"
