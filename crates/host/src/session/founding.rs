@@ -959,23 +959,35 @@ impl Founding {
         let named = network.clone();
         let making = async move { founder_key(&named, founded).await };
         self.call = Some(spawn_on_runtime(cx, making, move |this, made, cx| {
-            this.call = None;
-            let signer = match made {
-                Ok(signer) => signer,
-                Err(error) => return this.fail(error, cx),
-            };
-            let key = signer.public_key().to_vec();
-            let consent = Consent {
-                network,
-                founded,
-                key: key.clone(),
-            };
-            this.founder = Some(Founder { consent, signer });
-            match tell {
-                true => this.tell(Said::Keyed(key), cx),
-                false => this.watch(first_watch(), cx),
-            }
+            this.keyed(network, founded, tell, made, cx)
         }));
+    }
+
+    fn keyed(
+        &mut self,
+        network: String,
+        founded: u64,
+        tell: bool,
+        made: Result<Arc<dyn Signer>, String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.call = None;
+        let signer = match made {
+            Ok(signer) => signer,
+            Err(error) => return self.fail(error, cx),
+        };
+        self.edit(|state| state.busy = false, cx);
+        let key = signer.public_key().to_vec();
+        let consent = Consent {
+            network,
+            founded,
+            key: key.clone(),
+        };
+        self.founder = Some(Founder { consent, signer });
+        match tell {
+            true => self.tell(Said::Keyed(key), cx),
+            false => self.watch(first_watch(), cx),
+        }
     }
 
     pub fn restart(&mut self, cx: &mut Context<Self>) {

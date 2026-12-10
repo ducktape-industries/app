@@ -618,3 +618,56 @@ fn a_founding_kept_by_an_older_build_looks_for_its_node_only_on_this_computer() 
     assert!(on_this_computer("http://localhost:8844"));
     assert!(!on_this_computer("https://example.org"));
 }
+
+#[gpui_kit::test]
+fn a_resumed_founding_whose_node_is_silent_can_try_again_or_be_forgotten(cx: &mut TestAppContext) {
+    let at = Attaching::new(cx);
+    let network = at.network.clone();
+    at.founding.update(cx, |founding, cx| {
+        founding.begin(cx);
+        let signer: std::sync::Arc<dyn noded_client::Signer> =
+            std::sync::Arc::new(crate::contract::testing::FakeKey([5; 32]));
+        founding.keyed(network, 7, false, Ok(signer), cx);
+        let silent = "error sending request for url (http://127.0.0.1:61785/v1/setup)";
+        founding.stop(silent.to_owned(), cx);
+    });
+    let state = at
+        .founding
+        .read_with(cx, |founding, _| founding.get().clone());
+    assert!(
+        !state.busy,
+        "the key is made: nothing of the founder's is in flight"
+    );
+    assert_eq!(
+        courses(&state),
+        [Course::TryAgain, Course::Back, Course::Remove]
+    );
+}
+
+#[gpui_kit::test]
+fn a_resumed_founding_whose_key_cannot_be_read_says_why_and_can_be_forgotten(
+    cx: &mut TestAppContext,
+) {
+    let at = Attaching::new(cx);
+    let network = at.network.clone();
+    let lost = "The keychain refused the key.";
+    at.founding.update(cx, |founding, cx| {
+        founding.begin(cx);
+        founding.keyed(network, 7, false, Err(lost.to_owned()), cx);
+    });
+    let (state, founder, watching) = at.founding.read_with(cx, |founding, _| {
+        let state = founding.get().clone();
+        (
+            state,
+            founding.founder.is_some(),
+            founding.watching.is_some(),
+        )
+    });
+    assert!(!state.busy);
+    assert_eq!(state.error, lost);
+    assert!(
+        !founder && !watching,
+        "no key, so the node is not watched as its founder"
+    );
+    assert_eq!(courses(&state), [Course::Back, Course::Remove]);
+}
