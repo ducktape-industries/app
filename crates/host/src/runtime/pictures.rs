@@ -17,6 +17,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 use view_wire as wire;
 
+use crate::backend::blobs::{Blob, Fetch, kept_bytes_each};
+
 /// A seat's picture bytes by content hash, each held once: the seat's
 /// store (this module) owns and evicts them, and hands every tree it draws
 /// this map to resolve the hashes it names (`render::pictures`).
@@ -140,26 +142,77 @@ pub fn blob_id(id: &str) -> Option<abi::BlobId> {
     Some(abi::BlobId::Sha256(digest.try_into().ok()?))
 }
 
-async fn read_blobs(on: super::roster::On, ids: Vec<abi::BlobId>) -> Result<Vec<u8>, String> {
-    let unread = |error| crate::backend::refused(error).message;
-    let client = on
-        .get()
+const UNANSWERED: &str = "the blob store answered no read for a blob";
+
+fn client_of(on: &super::roster::On) -> Result<crate::backend::RpcClient, String> {
+    on.get()
         .and_then(|network| network.connection.lock().expect("views rpc").client.clone())
-        .ok_or_else(|| "the app is on no network".to_owned())?;
-    let mut blobs = client.blobs_stream(&ids).await.map_err(unread)?;
-    let mut gathered = Gathered::new(crate::backend::memory_bounds().picture_bytes);
-    for _ in &ids {
-        match blobs.next_blob().await.map_err(unread)? {
-            Some(true) => {}
-            Some(false) => return Err("the node holds no such blob".into()),
-            None => return Err("the node's answer ended before every blob".into()),
-        }
-        while let Some(piece) = blobs.piece().await.map_err(unread)? {
-            gathered.take(&piece)?;
-        }
-        gathered.blob_end()?;
+        .ok_or_else(|| "the app is on no network".to_owned())
+}
+
+/// One asked blob's place in a read, in the order it was asked.
+enum Slot {
+    /// Not answered yet.
+    Waiting,
+    /// Answered, not handed on yet.
+    Landed(Result<Blob, Fetch>),
+    /// Handed on.
+    Handed,
+}
+
+fn land(ids: &[abi::BlobId], slots: &mut [Slot], id: abi::BlobId, answer: Result<Blob, Fetch>) {
+    let waiting = (ids.iter().zip(slots.iter_mut()))
+        .find(|(asked, slot)| **asked == id && matches!(slot, Slot::Waiting))
+        .map(|(_, slot)| slot);
+    if let Some(slot) = waiting {
+        *slot = Slot::Landed(answer);
     }
-    Ok(gathered.picture)
+}
+
+fn next_landed(slots: &mut [Slot], at: usize) -> Option<Result<Blob, Fetch>> {
+    let slot = slots.get_mut(at)?;
+    match std::mem::replace(slot, Slot::Handed) {
+        Slot::Landed(answer) => Some(answer),
+        unlanded => {
+            *slot = unlanded;
+            None
+        }
+    }
+}
+
+async fn read_blobs(on: super::roster::On, ids: Vec<abi::BlobId>) -> Result<Vec<u8>, String> {
+    let client = client_of(&on)?;
+    let mut slots: Vec<Slot> = ids.iter().map(|_| Slot::Waiting).collect();
+    kept_bytes_each(
+        &client,
+        &ids,
+        |_| {},
+        |id, answer| {
+            land(&ids, &mut slots, id, answer.map(|(body, _)| body));
+        },
+    )
+    .await;
+    let bodies = (slots.into_iter())
+        .map(|slot| match slot {
+            Slot::Landed(answer) => answer.map_err(|fetch| fetch.to_string()),
+            Slot::Waiting | Slot::Handed => Err(UNANSWERED.to_owned()),
+        })
+        .collect::<Result<Vec<Blob>, String>>()?;
+    joined_within(&bodies, crate::backend::memory_bounds().picture_bytes)
+}
+
+fn joined_within<B: std::ops::Deref<Target = [u8]>>(
+    bodies: &[B],
+    budget: u64,
+) -> Result<Vec<u8>, String> {
+    let whole: u64 = bodies.iter().map(|body| body.len() as u64).sum();
+    if whole > budget {
+        return Err("the picture is past the device's picture memory setting".into());
+    }
+    Ok(bodies
+        .iter()
+        .flat_map(|body| body.iter().copied())
+        .collect())
 }
 
 async fn stream_blobs(
@@ -170,60 +223,32 @@ async fn stream_blobs(
     if ids.is_empty() {
         return Ok(());
     }
-    let unread = |error| crate::backend::refused(error).message;
-    let client = on
-        .get()
-        .and_then(|network| network.connection.lock().expect("views rpc").client.clone())
-        .ok_or_else(|| "the app is on no network".to_owned())?;
-    let mut blobs = client.blobs_stream(&ids).await.map_err(unread)?;
-    for _ in &ids {
-        match blobs.next_blob().await.map_err(unread)? {
-            Some(true) => {}
-            Some(false) => return Err("the node holds no such blob".into()),
-            None => return Err("the node's answer ended before every blob".into()),
-        }
-        let mut gathered = Gathered::new(u64::MAX);
-        while let Some(piece) = blobs.piece().await.map_err(unread)? {
-            gathered.take(&piece)?;
-        }
-        gathered.blob_end()?;
-        each(gathered.picture);
+    let client = client_of(&on)?;
+    let mut slots: Vec<Slot> = ids.iter().map(|_| Slot::Waiting).collect();
+    let (mut handed, mut failed) = (0, None);
+    kept_bytes_each(
+        &client,
+        &ids,
+        |_| {},
+        |id, answer| {
+            land(&ids, &mut slots, id, answer.map(|(body, _)| body));
+            while let Some(answer) = next_landed(&mut slots, handed) {
+                handed += 1;
+                match (answer, &failed) {
+                    (Ok(body), None) => each(body.to_vec()),
+                    (Err(fetch), None) => failed = Some(fetch.to_string()),
+                    (_, Some(_)) => {}
+                }
+            }
+        },
+    )
+    .await;
+    if let Some(failed) = failed {
+        return Err(failed);
     }
-    Ok(())
-}
-
-pub(crate) struct Gathered {
-    picture: Vec<u8>,
-    framed: Vec<u8>,
-    budget: u64,
-}
-
-impl Gathered {
-    pub(crate) fn new(budget: u64) -> Self {
-        Self {
-            picture: Vec::new(),
-            framed: Vec::new(),
-            budget,
-        }
-    }
-
-    pub(crate) fn take(&mut self, piece: &[u8]) -> Result<(), String> {
-        self.framed.extend_from_slice(piece);
-        let head = (self.framed.iter())
-            .position(|byte| *byte == 0)
-            .map_or(0, |at| at + 1);
-        let held = self.picture.len() + self.framed.len() - head;
-        match held as u64 <= self.budget {
-            true => Ok(()),
-            false => Err("the picture is past the device's picture memory setting".into()),
-        }
-    }
-
-    pub(crate) fn blob_end(&mut self) -> Result<(), String> {
-        let framed = std::mem::take(&mut self.framed);
-        let body = noded_client::wire::unframe(&framed).ok_or("a blob has no header")?;
-        self.picture.extend_from_slice(body);
-        Ok(())
+    match handed == ids.len() {
+        true => Ok(()),
+        false => Err(UNANSWERED.to_owned()),
     }
 }
 
@@ -421,43 +446,30 @@ mod tests {
     }
 
     #[test]
-    fn one_blob_past_the_picture_budget_is_refused_at_the_piece_that_crosses_it() {
-        let mut gathered = Gathered::new(1000);
-        gathered
-            .take(b"chunk 4000\0")
-            .expect("the header holds no picture");
-        let mut taken = 0;
-        let refused = loop {
-            match gathered.take(&[7; 300]) {
-                Ok(()) => taken += 1,
-                Err(why) => break why,
-            }
-            assert!(taken <= 4, "4000 bytes past a budget of 1000 never refused");
-        };
-        assert_eq!(taken, 3, "three pieces fit, the fourth crosses the budget");
-        assert!(refused.contains("picture memory"), "{refused}");
+    fn blobs_landing_out_of_order_are_handed_in_order_and_a_repeated_id_fills_each_place() {
+        let (one, two) = (abi::BlobId::Sha256([1; 32]), abi::BlobId::Sha256([2; 32]));
+        let ids = [one, two, one];
+        let mut slots: Vec<Slot> = ids.iter().map(|_| Slot::Waiting).collect();
+        let body = |bytes: &[u8]| Ok(Blob::from(bytes.to_vec()));
+        land(&ids, &mut slots, two, body(b"b"));
         assert!(
-            gathered.framed.len() <= 1000 + 300 + 11,
-            "held at most one piece past it"
+            next_landed(&mut slots, 0).is_none(),
+            "the first has not landed"
         );
+        land(&ids, &mut slots, one, body(b"a"));
+        land(&ids, &mut slots, one, body(b"c"));
+        let handed: Vec<Vec<u8>> = (0..3)
+            .map(|at| next_landed(&mut slots, at).unwrap().unwrap().to_vec())
+            .collect();
+        assert_eq!(handed, [b"a".to_vec(), b"b".to_vec(), b"c".to_vec()]);
     }
 
     #[test]
-    fn blobs_within_the_budget_gather_whole_in_order_and_one_past_it_is_refused() {
-        let framed = |body: &[u8]| [format!("chunk {}\0", body.len()).as_bytes(), body].concat();
-        let mut gathered = Gathered::new(6);
-        for body in [&b"abc"[..], b"de"] {
-            let framed = framed(body);
-            let (head, tail) = framed.split_at(framed.len() - 1);
-            gathered.take(head).expect("within the budget");
-            gathered.take(tail).expect("within the budget");
-            gathered.blob_end().expect("a framed blob");
-        }
-        assert_eq!(gathered.picture, b"abcde");
-        assert!(
-            gathered.take(&framed(b"fg")).is_err(),
-            "seven bytes past six"
-        );
+    fn bodies_within_the_picture_budget_join_in_order_and_one_past_it_is_refused() {
+        let bodies = [b"abc".to_vec(), b"de".to_vec()];
+        assert_eq!(joined_within(&bodies, 5).unwrap(), b"abcde");
+        let refused = joined_within(&bodies, 4).unwrap_err();
+        assert!(refused.contains("picture memory"), "{refused}");
     }
 
     #[test]

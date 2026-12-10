@@ -1,5 +1,6 @@
 //! Connection-owned view/notifier sources and their separately namespaced raw section cache.
-use super::{Blob, Fetch, NOTIFY_SECTION, RpcClient, VIEW_SECTION};
+use super::{NOTIFY_SECTION, RpcClient, VIEW_SECTION};
+use crate::backend::blobs::{self, Blob, Fetch};
 use abi::BlobId;
 use programs::{PageRequest, Query, Reply, SectionLayout};
 use std::{collections::BTreeMap, path::PathBuf, sync::Mutex};
@@ -201,7 +202,7 @@ impl Components {
                 ids.push(*code);
             }
         }
-        super::programs_bytes(&self.client, &ids, &mut asking, |code, result| {
+        blobs::kept_bytes_each(&self.client, &ids, &mut asking, |code, result| {
             for (_, bare) in whole.iter().filter(|(id, _)| *id == code) {
                 done(
                     (code, *bare),
@@ -240,7 +241,7 @@ fn unread(error: std::io::Error) -> Fetch {
 
 async fn cached(range: &Range) -> Result<Option<Blob>, Fetch> {
     let (path, len) = (range.path.clone(), range.len);
-    super::blocking(move || {
+    blobs::blocking(move || {
         let metadata = match std::fs::metadata(&path) {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -267,7 +268,7 @@ async fn read_ranges(
     let mut sharing = Vec::new();
     for range in ranges {
         let mut told = None;
-        let fetch = super::joined(&range.path, || {
+        let fetch = blobs::joined(&range.path, || {
             let (tell, heard) = futures::channel::oneshot::channel();
             told = Some(tell);
             Box::pin(async move {
@@ -276,11 +277,11 @@ async fn read_ranges(
                         "the component stream stopped".into(),
                     )))
                 })
-            }) as super::Pending
+            }) as blobs::Pending
         });
         if let Ok(Some(blob)) = cached(&range).await {
             if let Some(tell) = told.take() {
-                let _ = tell.send(Ok(Ok(super::Ready::Bytes(blob.clone()))));
+                let _ = tell.send(Ok(Ok(blobs::Ready::Bytes(blob.clone()))));
             }
             each(range.code, Ok(Some((blob, "disk"))));
             continue;
@@ -300,7 +301,7 @@ async fn read_ranges(
             continue;
         }
         let (partial, len) = (range.partial(), range.len);
-        let prefix = super::blocking(move || {
+        let prefix = blobs::blocking(move || {
             let readable = std::fs::metadata(&partial)
                 .is_ok_and(|metadata| metadata.is_file() && metadata.len() <= len);
             let bytes = if readable {
@@ -332,7 +333,7 @@ async fn read_ranges(
         let mut answer = client
             .blob_ranges_stream(&requests)
             .await
-            .map_err(super::fetch_error);
+            .map_err(blobs::fetch_error);
         for (range, prefix, tell, _fetch) in planned {
             let read = match &mut answer {
                 Ok(stream) => arrived(stream, &range, prefix).await,
@@ -344,7 +345,7 @@ async fn read_ranges(
             }
             let outcome = read
                 .as_ref()
-                .map(|blob| super::Ready::Bytes(blob.clone()))
+                .map(|blob| blobs::Ready::Bytes(blob.clone()))
                 .map_err(Clone::clone);
             let _ = tell.send(Ok(outcome));
             each(range.code, read.map(|blob| Some((blob, "node"))));
@@ -352,10 +353,10 @@ async fn read_ranges(
     }
     for (range, fetch) in sharing {
         let read = match fetch.await {
-            Ok(Ok(super::Ready::Bytes(blob))) => Ok(Some((blob, "node"))),
+            Ok(Ok(blobs::Ready::Bytes(blob))) => Ok(Some((blob, "node"))),
             Ok(Err(error)) => Err(error),
             Err(error) => Err(Fetch::Unreadable(error.to_string())),
-            Ok(Ok(super::Ready::Kept)) => Err(Fetch::Unreadable(
+            Ok(Ok(blobs::Ready::Kept)) => Err(Fetch::Unreadable(
                 "the component stream supplied no bytes".into(),
             )),
         };
@@ -369,7 +370,7 @@ async fn arrived(
     prefix: Vec<u8>,
 ) -> Result<Blob, Fetch> {
     use std::io::Write as _;
-    match stream.next_blob().await.map_err(super::fetch_error)? {
+    match stream.next_blob().await.map_err(blobs::fetch_error)? {
         Some(true) => {}
         Some(false) => return Err(Fetch::NotHeld),
         None => {
@@ -381,7 +382,7 @@ async fn arrived(
     let offset = prefix.len() as u64;
     let partial = range.partial();
     let path = partial.clone();
-    let mut file = super::blocking(move || {
+    let mut file = blobs::blocking(move || {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(unread)?;
         }
@@ -402,11 +403,11 @@ async fn arrived(
     .await
     .ok();
     let mut whole = prefix;
-    while let Some(piece) = stream.piece().await.map_err(super::fetch_error)? {
+    while let Some(piece) = stream.piece().await.map_err(blobs::fetch_error)? {
         whole.extend_from_slice(&piece);
         if let Some(writer) = file.clone() {
             let written =
-                super::blocking(move || (&*writer).write_all(&piece).map_err(unread)).await;
+                blobs::blocking(move || (&*writer).write_all(&piece).map_err(unread)).await;
             if written.is_err() {
                 file = None;
             }
@@ -420,7 +421,7 @@ async fn arrived(
     let kept = match file {
         Some(file) => {
             drop(file);
-            match super::rename_landing(&partial, &range.path).await {
+            match blobs::rename_landing(&partial, &range.path).await {
                 Ok(()) => cached(range).await.ok().flatten(),
                 Err(_) => None,
             }

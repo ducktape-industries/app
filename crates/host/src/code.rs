@@ -5,7 +5,7 @@
 pub mod palette;
 
 use crate::backend::RpcClient;
-use crate::backend::views::{self, Fetch};
+use crate::backend::blobs::{self, Fetch};
 use crate::contract::KeptModule;
 use sha2::Digest as _;
 use std::collections::HashMap;
@@ -89,14 +89,12 @@ fn kept() -> &'static Mutex<HashMap<abi::BlobId, Kept>> {
 
 async fn module(client: &RpcClient, id: abi::BlobId) -> Result<Arc<dyn KeptModule>, Read> {
     made(id, || async {
-        views::program_bytes(client, &id)
-            .await
-            .map(|(blob, _)| blob)
+        blobs::kept_bytes(client, &id).await.map(|(blob, _)| blob)
     })
     .await
 }
 
-async fn made<F: Future<Output = Result<views::Blob, Fetch>>>(
+async fn made<F: Future<Output = Result<blobs::Blob, Fetch>>>(
     id: abi::BlobId,
     fetch: impl FnOnce() -> F,
 ) -> Result<Arc<dyn KeptModule>, Read> {
@@ -218,7 +216,7 @@ mod tests {
     fn only_a_module_made_is_kept_and_a_network_without_it_asks_again() {
         let id = abi::BlobId::Sha256([0x5e; 32]);
         let ask = |fetched: Result<Vec<u8>, Fetch>| {
-            futures::executor::block_on(made(id, || async move { fetched.map(views::Blob::from) }))
+            futures::executor::block_on(made(id, || async move { fetched.map(blobs::Blob::from) }))
         };
         assert!(matches!(ask(Err(Fetch::NotHeld)), Err(Read::Plain)));
         assert!(matches!(

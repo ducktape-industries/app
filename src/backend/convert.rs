@@ -9,7 +9,7 @@ use borsh_json::{Fault, Interface, SECTION, Unreadable};
 use serde_json::Value;
 
 use super::RpcClient;
-use super::views::{Blob, Fetch};
+use super::blobs::{Blob, Fetch};
 
 const TOOLS_SECTION: &str = "ducktape.tools";
 const GUIDE_SECTION: &str = "ducktape.guide";
@@ -86,7 +86,7 @@ pub(crate) async fn code_of(
         .iter()
         .find(|entry| (entry.name == program) & !entry.bare)
         .ok_or_else(|| Unconverted::Unlisted(program.to_owned()))?;
-    let (code, _) = super::views::program_bytes(client, &listed.code)
+    let (code, _) = super::blobs::kept_bytes(client, &listed.code)
         .await
         .map_err(|fetch| Unconverted::Uncoded {
             program: program.to_owned(),

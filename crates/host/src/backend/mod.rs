@@ -3,7 +3,8 @@
 //! with the phone; here is the one signing key held in memory and the
 //! frames it signs ([`session`]); the identity flows onto an account
 //! ([`identity`]), joining it from another device ([`join`]), with a passkey ([`passkey`]) or with a
-//! recovery key (`recovery`, feature `recovery`); a view's
+//! recovery key (`recovery`, feature `recovery`); the blobs read from the
+//! node, kept on disk by their ids ([`blobs`]); a view's
 //! wasm out of its program's blob ([`views`]); prefs.json ([`prefs`]) and
 //! the recent-nodes list ([`endpoints`]); where the host keeps its files
 //! ([`dirs`], the shell's word). What only the desktop runs (this device's
@@ -12,6 +13,7 @@
 //! runs) stays in the desktop shell's `backend/`.
 
 pub mod app_log;
+pub mod blobs;
 mod endpoints;
 pub mod founding;
 pub mod identity;

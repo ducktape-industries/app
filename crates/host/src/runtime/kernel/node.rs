@@ -1512,7 +1512,7 @@ async fn picture_copied(
 ) -> Answer {
     let ids: Vec<_> = blobs.into_iter().map(abi::BlobId::Sha256).collect();
     let mut loaded = std::collections::BTreeMap::new();
-    crate::backend::views::programs_bytes(
+    crate::backend::blobs::kept_bytes_each(
         &node.client,
         &ids,
         |_| {},
@@ -1575,7 +1575,7 @@ async fn previewed(
         .collect();
     let ids: Vec<_> = ids.into_iter().collect();
     let mut loaded = std::collections::BTreeMap::new();
-    crate::backend::views::programs_bytes(
+    crate::backend::blobs::kept_bytes_each(
         &node.client,
         &ids,
         |_| {},
@@ -1648,18 +1648,12 @@ fn blob_bodies(
 
 #[cfg(feature = "ui")]
 async fn blob_body(node: &Node, digest: [u8; 32]) -> Result<Vec<u8>, wire::Error> {
-    let Some(framed) = node
-        .client
-        .blob(abi::BlobId::Sha256(digest))
-        .await
-        .map_err(refused)?
-    else {
+    let read = backend::blobs::kept_bytes(&node.client, &abi::BlobId::Sha256(digest)).await;
+    let Some(body) = held_or_refused(read.map(|(body, _)| body))? else {
         let hex = noded_client::hex::hex_encode(&digest);
         let missing = format!("the node holds no blob sha256:{hex}");
         return Err(wire::Error::new(refusal::NODE_FAILED, missing));
     };
-    let body =
-        noded_client::wire::unframe(&framed).ok_or_else(|| host_fault("blob has no header"))?;
     Ok(body.to_vec())
 }
 
@@ -2067,10 +2061,8 @@ fn blob_named(id: &str) -> Result<abi::BlobId, wire::Error> {
     })
 }
 
-/// `blob.manifest`: any blob, as `blob.get` reads any blob, read as a seat
-/// reads it: code a listed program runs through the seats' cache
-/// (`views::program_bytes`, kept under its id), any other blob (an upload,
-/// a scheduled change's code) kept nowhere (`views::unkept_bytes`). The
+/// `blob.manifest`: any blob, as `blob.get` reads any blob, through the
+/// blob store (`blobs::kept_bytes`, kept under its id). The
 /// view in its `ducktape.view` section or the blob itself for a view-only
 /// entry, and
 /// that view's manifest as `manifest_of` would read it. A blob is a view by
@@ -2082,7 +2074,7 @@ pub(super) fn blob_manifest(node: Node, ask: Vec<u8>) -> Answered {
         use backend::views::{VIEW_SECTION, section};
         use view_wire::manifest::{MANIFEST_SECTION, read_manifest};
         let id = blob_id(&ask)?;
-        let Some(bytes) = read_as_a_seat_reads(&node, &id).await? else {
+        let Some(bytes) = kept_blob(&node, &id).await? else {
             return Ok(methods::encode(&None::<methods::Manifested>));
         };
         let view = section(&bytes, VIEW_SECTION)
@@ -2103,7 +2095,7 @@ pub(super) fn blob_section(node: Node, ask: Vec<u8>) -> Answered {
     Box::pin(async move {
         let asked: methods::SectionAsk = methods::decode(&ask).map_err(malformed)?;
         let id = blob_named(&asked.id)?;
-        let Some(bytes) = read_as_a_seat_reads(&node, &id).await? else {
+        let Some(bytes) = kept_blob(&node, &id).await? else {
             return Ok(methods::encode(&None::<methods::Sectioned>));
         };
         let section = backend::views::section(&bytes, &asked.name).map(<[u8]>::to_vec);
@@ -2111,17 +2103,18 @@ pub(super) fn blob_section(node: Node, ask: Vec<u8>) -> Answered {
     })
 }
 
-async fn read_as_a_seat_reads(
+async fn kept_blob(
     node: &Node,
     id: &abi::BlobId,
-) -> Result<Option<backend::views::Blob>, wire::Error> {
-    use backend::views::{Fetch, program_bytes, unkept_bytes};
-    let read = match node.roster().runs(id) {
-        true => program_bytes(&node.client, id)
-            .await
-            .map(|(bytes, _)| bytes),
-        false => unkept_bytes(&node.client, id).await,
-    };
+) -> Result<Option<backend::blobs::Blob>, wire::Error> {
+    let read = backend::blobs::kept_bytes(&node.client, id).await;
+    held_or_refused(read.map(|(bytes, _)| bytes))
+}
+
+fn held_or_refused(
+    read: Result<backend::blobs::Blob, backend::blobs::Fetch>,
+) -> Result<Option<backend::blobs::Blob>, wire::Error> {
+    use backend::blobs::Fetch;
     match read {
         Ok(bytes) => Ok(Some(bytes)),
         Err(Fetch::NotHeld) => Ok(None),
@@ -2133,13 +2126,9 @@ async fn read_as_a_seat_reads(
 pub(super) fn blob_get(node: Node, ask: Vec<u8>) -> Answered {
     Box::pin(async move {
         let id = blob_id(&ask)?;
-        // absent is `None`, never a refusal: the ask itself did not fail
-        let Some(framed) = node.client.blob(id).await.map_err(refused)? else {
-            return Ok(methods::encode(&None::<Vec<u8>>));
-        };
-        let body =
-            noded_client::wire::unframe(&framed).ok_or_else(|| host_fault("blob has no header"))?;
-        Ok(methods::encode(&Some(body.to_vec())))
+        let read = backend::blobs::kept_bytes(&node.client, &id).await;
+        let body = held_or_refused(read.map(|(body, _)| body))?;
+        Ok(methods::encode(&body.map(|body| body.to_vec())))
     })
 }
 

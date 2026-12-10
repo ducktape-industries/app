@@ -749,15 +749,16 @@ pub(crate) fn serial() -> std::sync::MutexGuard<'static, ()> {
 /// and a set's cold start left megabytes so.
 #[test]
 fn a_cold_notifier_read_holds_no_piece_on_its_thread() {
-    use crate::backend::views::{cache_path, notifier_of};
+    use crate::backend::blobs::kept_path;
+    use crate::backend::views::notifier_of;
     let notifier = vec![7; 1 << 20];
     let blob = blob_carrying(&notifier);
     let code = blob_id(&blob);
-    let _ = std::fs::remove_file(cache_path(&code));
+    let _ = std::fs::remove_file(kept_path(&code));
     let node = FakeNode::new(Vec::new(), Vec::new(), vec![blob]);
     let client = node.asked_of.client.clone().unwrap();
     let (read, largest) = largest::watching(|| handle().block_on(notifier_of(&client, &code)));
-    let _ = std::fs::remove_file(cache_path(&code));
+    let _ = std::fs::remove_file(kept_path(&code));
     assert_eq!(read.unwrap().as_deref(), Some(&notifier[..]));
     assert!(
         largest < 64 << 10,
@@ -774,11 +775,12 @@ fn a_cold_notifier_read_holds_no_piece_on_its_thread() {
 /// memory back, for the whole process and for good.
 #[test]
 fn a_cold_view_read_holds_no_blob_in_the_heap() {
-    use crate::backend::views::{VIEW_SECTION, cache_path, view_of};
+    use crate::backend::blobs::kept_path;
+    use crate::backend::views::{VIEW_SECTION, view_of};
     let view = vec![7; 2 << 20];
     let blob = blob_with(VIEW_SECTION, &view);
     let id = blob_id(&blob);
-    let kept = cache_path(&id);
+    let kept = kept_path(&id);
     let _ = std::fs::remove_file(&kept);
     let node = FakeNode::new(Vec::new(), Vec::new(), vec![blob]);
     let client = node.asked_of.client.clone().unwrap();

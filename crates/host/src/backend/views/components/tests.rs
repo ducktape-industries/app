@@ -1,5 +1,5 @@
-use super::super::tests::{Served, framed};
 use super::*;
+use crate::backend::blobs::tests::{Served, framed};
 
 fn program() -> (BlobId, Vec<u8>, u64) {
     let name = VIEW_SECTION.as_bytes();

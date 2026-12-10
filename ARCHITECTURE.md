@@ -193,7 +193,9 @@ roster ─► blob ─► ducktape.view ─► compile ─► seat ─► tick �
    follower is told to re-read first), and its other tasks of the previous
    connection are refused `stale_connection`.
 2. **Blob → section.** `backend::views::view_of` fetches the program's code
-   blob (`/v1/blob/get`, a disk cache under `cache_dir()/programs/` that
+   blob (`/v1/blob/get`, through the blob store `backend::blobs`, a disk
+   cache under `cache_dir()/blobs/`, which takes over the `programs/` folder
+   earlier releases kept code in the first time it opens, that
    keeps it framed as the node does, `program <len>\0<body>`, since its id
    hashes the frame and the id alone cannot give the kind back),
    checks the hash, strips the git-style header (`unframe`) and returns the
@@ -535,12 +537,18 @@ instance, caches every answer by (code id, op hash), and
 answers `None` on any failure but a transport one, which becomes
 `rpc_client`, the answer as for any node call.
 
-`blob.manifest` (`kernel/node.rs`) reads any blob the same way, as
-`blob.get` reads any blob, through the seat path's cache
-(`views::program_bytes`), and answers the blob's size, whether it carries
+`blob.manifest` (`kernel/node.rs`) reads any blob the same way, through
+the blob store (`blobs::kept_bytes`), and answers the blob's size, whether it carries
 a view (its `ducktape.view` section, or the blob itself when it is a
 view-only entry, known by its manifest section) and that view's manifest
 as the loader reads it. The bytes stay on the host.
+
+`blob.get`, `file.save`, a phone's file keep and `sound.play`
+(`kernel/node.rs`), `link.read` of a `duck://` blob (`node/artifact.rs`),
+and the pictures and video a view names by their blobs
+(`runtime/pictures.rs`) read through the blob store too: a blob read once is kept on disk under its id and read from there
+after, by every view, every seat and the next launch. A blob's bytes never
+change, so nothing is evicted.
 
 `blob.section` (`kernel/node.rs`) reads a blob the same way and answers
 one custom section of it by name (a program's `ducktape.schema`), `None`

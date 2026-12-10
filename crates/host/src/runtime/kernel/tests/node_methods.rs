@@ -564,22 +564,43 @@ async fn range_methods_carry_facts_and_summaries_as_method_types() {
 }
 
 #[tokio::test]
-async fn blob_get_answers_the_blob_or_none() {
-    let mut framed = b"sha256\0".to_vec();
-    framed.extend_from_slice(b"blob body bytes");
-    let ask = methods::encode(&format!("sha256:{}", "00".repeat(32)));
+async fn blob_get_reads_a_blob_from_the_node_once_and_from_disk_after() {
+    use sha2::Digest as _;
+    use std::sync::atomic::Ordering::SeqCst;
+    let body = b"a picture blob.get reads once";
+    let mut framed = format!("blob {}\0", body.len()).into_bytes();
+    framed.extend_from_slice(body);
+    let id = abi::BlobId::Sha256(sha2::Sha256::digest(&framed).into());
+    let kept = crate::backend::blobs::kept_path(&id);
+    let _ = std::fs::remove_file(&kept);
+    let ask = |id: &abi::BlobId| {
+        methods::encode(&format!(
+            "sha256:{}",
+            noded_client::hex::hex_encode(id.digest())
+        ))
+    };
     let held = fake_node(vec![(
         noded_client::wire::route::BLOB_GET,
         Mode::Answer(abi::encode(&Some(framed))),
     )]);
-    let answer = blob_get(held.node.clone(), ask.clone()).await.unwrap();
-    let decoded: Option<Vec<u8>> = methods::decode(&answer).unwrap();
-    assert_eq!(decoded.as_deref(), Some(&b"blob body bytes"[..]));
+    for _ in 0..2 {
+        let answer = blob_get(held.node.clone(), ask(&id)).await.unwrap();
+        let decoded: Option<Vec<u8>> = methods::decode(&answer).unwrap();
+        assert_eq!(decoded.as_deref(), Some(&body[..]));
+    }
+    assert_eq!(
+        held.accepted.load(SeqCst),
+        1,
+        "the second ask read the disk"
+    );
+    assert!(kept.exists(), "the blob is kept under its id");
+    let _ = std::fs::remove_file(&kept);
+    let unheld = abi::BlobId::Sha256(sha2::Sha256::digest(b"blob 0\0held by no node").into());
     let absent = fake_node(vec![(
         noded_client::wire::route::BLOB_GET,
         Mode::Answer(abi::encode(&None::<Vec<u8>>)),
     )]);
-    let answer = blob_get(absent.node.clone(), ask).await.unwrap();
+    let answer = blob_get(absent.node.clone(), ask(&unheld)).await.unwrap();
     assert_eq!(methods::decode::<Option<Vec<u8>>>(&answer).unwrap(), None);
 }
 
@@ -745,6 +766,9 @@ async fn blob_section_answers_the_named_section_of_a_blob() {
         noded_client::wire::route::BLOB_GET,
         Mode::Answer(abi::encode(&None::<Vec<u8>>)),
     )]);
+    let digest: [u8; 32] = sha2::Sha256::digest(&framed).into();
+    let kept = crate::backend::blobs::kept_path(&abi::BlobId::Sha256(digest));
+    let _ = std::fs::remove_file(kept);
     let answer = blob_section(absent.node.clone(), ask("ducktape.schema"))
         .await
         .unwrap();
@@ -756,14 +780,14 @@ async fn blob_section_answers_the_named_section_of_a_blob() {
 }
 
 #[tokio::test]
-async fn blob_manifest_keeps_only_code_the_network_runs() {
+async fn blob_manifest_reads_any_blob_once_and_answers_it_from_disk_after() {
     use sha2::Digest as _;
     use std::sync::atomic::Ordering::SeqCst;
     let program = module(&[("ducktape.describe", b"named by nothing")]);
     let mut framed = format!("program {}\0", program.len()).into_bytes();
     framed.extend_from_slice(&program);
     let id = abi::BlobId::Sha256(sha2::Sha256::digest(&framed).into());
-    let kept = crate::backend::views::cache_path(&id);
+    let kept = crate::backend::blobs::kept_path(&id);
     let _ = std::fs::remove_file(&kept);
     let ask = methods::encode(&format!(
         "sha256:{}",
@@ -778,33 +802,12 @@ async fn blob_manifest_keeps_only_code_the_network_runs() {
         noded_client::wire::route::BLOB_GET,
         Mode::Answer(abi::encode(&Some(framed.clone()))),
     )]);
-    for _ in 0..2 {
-        let answer = blob_manifest(held.node.clone(), ask.clone()).await.unwrap();
-        assert_eq!(size(answer), Some(program.len() as u64));
-        assert!(!kept.exists(), "a blob no program runs was kept");
-    }
-    assert_eq!(held.accepted.load(SeqCst), 2, "each ask read the node");
-
-    let network = crate::runtime::roster::Network::new();
-    network.roster.lock().push(crate::backend::views::Program {
-        name: "listed".into(),
-        code: id,
-        bare: false,
-    });
-    let apart = crate::runtime::roster::On::of(&network);
-    let listed = node::Node {
-        on: apart.clone(),
-        ..held.node.clone()
-    };
-    let answer = blob_manifest(listed, ask.clone()).await.unwrap();
+    let answer = blob_manifest(held.node.clone(), ask.clone()).await.unwrap();
     assert_eq!(size(answer), Some(program.len() as u64));
-    assert!(kept.exists(), "code a program runs was not kept");
+    assert!(kept.exists(), "a blob no program runs is kept too");
+    assert_eq!(held.accepted.load(SeqCst), 1);
     let empty = fake_node(Vec::new());
-    let from_disk = node::Node {
-        on: apart,
-        ..empty.node.clone()
-    };
-    let answer = blob_manifest(from_disk, ask).await;
+    let answer = blob_manifest(empty.node.clone(), ask).await;
     let _ = std::fs::remove_file(&kept);
     assert_eq!(
         answer.map(size),

@@ -353,11 +353,12 @@ async fn a_node_that_hangs_up_is_asked_once() {
 async fn a_large_blob_is_read_whole() {
     let body = vec![7u8; 17 << 20];
     let framed = [format!("blob {}\0", body.len()).as_bytes(), &body].concat();
+    let id = blob::id_of(abi::HashKind::Sha256, &framed).unwrap();
     let fake = fake_node(vec![(
         noded::route::BLOB_GET,
         Mode::Answer(abi::encode(&Some(framed))),
     )]);
-    let ask = methods::encode(&format!("sha256:{}", "00".repeat(32)));
+    let ask = methods::encode(&format!("sha256:{}", abi::hex(id.digest())));
     let answer = blob_get(fake.node.clone(), ask).await.unwrap();
     assert_eq!(
         methods::decode::<Option<Vec<u8>>>(&answer).unwrap(),
@@ -389,10 +390,14 @@ async fn a_failed_save_leaves_the_file_it_would_replace() {
     let beside = std::fs::read_dir(dir.path()).unwrap().count();
     assert_eq!(beside, 1, "nothing is left beside it");
 
-    let framed = abi::encode(&Some(b"blob 3\0new".to_vec()));
+    let new = b"blob 3\0new";
+    let abi::BlobId::Sha256(digest) = blob::id_of(abi::HashKind::Sha256, new).unwrap() else {
+        panic!("a sha256 id");
+    };
+    let framed = abi::encode(&Some(new.to_vec()));
     let holding = fake_node(vec![(noded::route::BLOB_GET, Mode::Answer(framed))]);
     let chosen = std::future::ready(Ok(Some(path.clone())));
-    let answer = saved(holding.node.clone(), save(vec![[1; 32], [2; 32]]), chosen).await;
+    let answer = saved(holding.node.clone(), save(vec![digest, digest]), chosen).await;
     assert_eq!(answer, Ok(methods::encode(&true)));
     assert_eq!(std::fs::read(&path).unwrap(), b"newnew");
     let beside = std::fs::read_dir(dir.path()).unwrap().count();

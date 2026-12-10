@@ -493,8 +493,8 @@ impl Failure {
 }
 
 impl Failure {
-    pub(super) fn of(error: crate::backend::views::Fetch) -> Failure {
-        use crate::backend::views::Fetch;
+    pub(super) fn of(error: crate::backend::blobs::Fetch) -> Failure {
+        use crate::backend::blobs::Fetch;
         let reason = error.to_string();
         match error {
             Fetch::Unreachable(_) | Fetch::NotHeld => Failure::Unreachable(reason),
@@ -788,10 +788,11 @@ enum Source {
 }
 
 type ViewBytes =
-    Result<Option<(crate::backend::views::Blob, &'static str)>, crate::backend::views::Fetch>;
+    Result<Option<(crate::backend::blobs::Blob, &'static str)>, crate::backend::blobs::Fetch>;
 
 async fn read_every(loads: Vec<Load>) -> Vec<(Load, Read, LoadTiming)> {
-    use crate::backend::views::{programs_bytes, view_in, view_of};
+    use crate::backend::blobs::kept_bytes_each;
+    use crate::backend::views::{view_in, view_of};
     let mut read = Vec::with_capacity(loads.len());
     let mut asked = Vec::new();
     for load in loads {
@@ -854,7 +855,7 @@ async fn read_every(loads: Vec<Load>) -> Vec<(Load, Read, LoadTiming)> {
         }
     }
     let mut again = Vec::new();
-    programs_bytes(&client, &codes, &fetching, |code, bytes| {
+    kept_bytes_each(&client, &codes, &fetching, |code, bytes| {
         let mut bytes = Some(bytes);
         let theirs: Vec<_> = asked.extract_if(.., |asked| asked.2 == code).collect();
         for (load, mut timing, _, bare, _) in theirs {

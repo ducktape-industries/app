@@ -8,7 +8,7 @@ use noded_client::Signer;
 use noded_client::wire::Layer;
 use serde_json::Value;
 
-use super::{RpcClient, Seated, seated_signer, views};
+use super::{RpcClient, Seated, blobs, seated_signer, views};
 
 pub async fn founder_key(network: &str, founded: u64) -> Result<Arc<dyn Signer>, String> {
     let os = crate::contract::os();
@@ -57,7 +57,7 @@ impl Seat {
             .iter()
             .find(|entry| entry.name == program && !entry.bare)
             .ok_or_else(|| unasked(format!("the network runs no {program}")))?;
-        let (code, _) = views::program_bytes(&self.client, &listed.code)
+        let (code, _) = blobs::kept_bytes(&self.client, &listed.code)
             .await
             .map_err(|fetch| unasked(fetch.to_string()))?;
         let section = views::section(&code, borsh_json::SECTION)

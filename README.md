@@ -225,7 +225,7 @@ newest Linux archive of each channel.
   `program.query`/`op.submit`/`program.watch` `Call{target, body}` (`program.watch`: a standing
   query the node answers again with each block that moves it), `program.changes <program>`,
   `program.describe`, `chain.status`/`block`/`blocks`/`heads`, `invite.create`,
-  `blob.get`, `blob.manifest`, `blob.section` (one custom section of a blob, read through the seats' code cache), `link.open`, `link.window`, `link.pane` (a new pane beside the view, a window of its own in the headless layout; a phone's goes over it), `link.read` (what a link holds, a range at a time: a `duck://` file or blob off the node its chain names, or an `http(s)` link at a public address, fetched from this machine), `host.widget` (the one MessagePack method: a tree
+  `blob.get` (a blob's body, kept on disk by its id once read), `blob.manifest`, `blob.section` (one custom section of a blob), each read through the host's blob store, `link.open`, `link.window`, `link.pane` (a new pane beside the view, a window of its own in the headless layout; a phone's goes over it), `link.read` (what a link holds, a range at a time: a `duck://` file or blob off the node its chain names, or an `http(s)` link at a public address, fetched from this machine), `host.widget` (the one MessagePack method: a tree
   command), `live.*` (`publish`/`send`/`subscribe`/`tracks`: a view's live
   tracks through the node's relay, off consensus, on one QUIC or websocket
   session per connection, `crates/host/src/backend/live.rs`), and the app's own

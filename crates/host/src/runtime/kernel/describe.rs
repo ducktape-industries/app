@@ -15,7 +15,7 @@ use tokio::sync::OnceCell;
 
 use super::node::{Answered, Node};
 use super::*;
-use crate::backend::views::{self, Fetch};
+use crate::backend::blobs::{self, Fetch};
 
 type Description = Option<methods::Description>;
 
@@ -77,7 +77,7 @@ async fn module(node: &Node, code: abi::BlobId) -> Result<Module, wire::Error> {
         .clone();
     let kept = compiled
         .get_or_try_init(|| async {
-            let blob = match views::program_bytes(&node.client, &code).await {
+            let blob = match blobs::kept_bytes(&node.client, &code).await {
                 Ok((blob, _)) => blob,
                 Err(Fetch::Unreachable(reason)) => {
                     return Err(Some(wire::Error::new(refusal::RPC_CLIENT, reason)));
@@ -279,7 +279,8 @@ mod stage {
         let endpoint = std::env::var("DESCRIBE_STAGE").expect("DESCRIBE_STAGE names the node");
         let client = RpcClient::new(endpoint);
         let network = client.status().await.expect("the stage answers").network;
-        let programs = views::programs(&client, &network, &*crate::backend::query_signer(&network))
+        let signer = crate::backend::query_signer(&network);
+        let programs = crate::backend::views::programs(&client, &network, &*signer)
             .await
             .expect("its roster");
         let listing = crate::runtime::roster::Network::new();

@@ -1515,7 +1515,7 @@ fn a_program_read_once_is_read_off_the_disk() {
     let client = node.asked_of.client.clone().unwrap();
     let read = || {
         handle()
-            .block_on(crate::backend::views::program_bytes(&client, &code))
+            .block_on(crate::backend::blobs::kept_bytes(&client, &code))
             .map(|(blob, from)| (blob.to_vec(), from))
     };
     let first = read();
@@ -1538,7 +1538,7 @@ fn a_program_the_cache_cannot_keep_is_read_all_the_same() {
     std::fs::write(&programs, b"not a folder").unwrap();
     let node = FakeNode::new(Vec::new(), Vec::new(), vec![body.clone()]);
     let client = node.asked_of.client.clone().unwrap();
-    let read = handle().block_on(crate::backend::views::program_bytes(&client, &code));
+    let read = handle().block_on(crate::backend::blobs::kept_bytes(&client, &code));
     let _ = std::fs::remove_file(&programs);
     let (read, from) = read.unwrap();
     assert_eq!((&*read, from), (&body[..], "node"));
@@ -1602,9 +1602,9 @@ fn a_program_is_streamed_into_the_cache_and_kept_only_whole() {
     let read = {
         let client = client.clone();
         std::thread::spawn(move || {
-            path.send(crate::backend::views::cache_path(&code)).unwrap();
+            path.send(crate::backend::blobs::kept_path(&code)).unwrap();
             handle()
-                .block_on(crate::backend::views::program_bytes(&client, &code))
+                .block_on(crate::backend::blobs::kept_bytes(&client, &code))
                 .map(|(blob, from)| (blob.to_vec(), from))
         })
     };
@@ -1618,11 +1618,11 @@ fn a_program_is_streamed_into_the_cache_and_kept_only_whole() {
     release.send(()).unwrap();
     assert_eq!(read.join().unwrap().unwrap(), (body, "node"));
     assert!(there.exists() && landing(&there).is_empty());
-    let kept = crate::backend::views::cache_path(&code);
+    let kept = crate::backend::blobs::kept_path(&code);
     for bad in ["other bytes", "fewer bytes"] {
-        use crate::backend::views::Fetch;
+        use crate::backend::blobs::Fetch;
         let read = handle()
-            .block_on(crate::backend::views::program_bytes(&client, &code))
+            .block_on(crate::backend::blobs::kept_bytes(&client, &code))
             .map(|(blob, from)| (blob.len(), from));
         let refused = match bad {
             "other bytes" => matches!(read, Err(Fetch::Corrupt)),

@@ -508,10 +508,10 @@ async fn carried(
     code: &abi::BlobId,
     bare: bool,
     asked_of: &Connection,
-) -> Result<Option<(crate::backend::views::Blob, Entries)>, crate::backend::views::Fetch> {
+) -> Result<Option<(crate::backend::blobs::Blob, Entries)>, crate::backend::blobs::Fetch> {
     use crate::backend::views::{Component, section};
     let view = component(code, bare, Component::View, asked_of).await?;
-    let in_view = |view: &crate::backend::views::Blob| {
+    let in_view = |view: &crate::backend::blobs::Blob| {
         section(view, view_wire::manifest::NOTIFIER_MANIFEST_SECTION).is_some()
     };
     if let Some(view) = view.filter(in_view) {
@@ -528,7 +528,7 @@ async fn component(
     bare: bool,
     kind: crate::backend::views::Component,
     asked_of: &Connection,
-) -> Result<Option<crate::backend::views::Blob>, crate::backend::views::Fetch> {
+) -> Result<Option<crate::backend::blobs::Blob>, crate::backend::blobs::Fetch> {
     use crate::backend::views::{Component, notifier_of, view_of};
     if let Some(components) = &asked_of.components {
         let read = components.one(*code, bare, kind, |_| {}).await?;
