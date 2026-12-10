@@ -13,6 +13,7 @@ use gpui_kit::*;
 impl LauncherLayer {
     pub(super) fn connect(&self, window: &mut Window, cx: &App) -> AnyElement {
         let session = self.session.read(cx).get();
+        let known = self.known.read(cx).get();
         let ink = Ink::of(
             ducktape_host::theme::chosen(cx),
             self.prefs.read(cx).get().dark(),
@@ -66,7 +67,7 @@ impl LauncherLayer {
             below,
             &ink,
         );
-        let networks = ducktape_host::session::networks_of(session);
+        let networks = ducktape_host::session::networks_of(known, session);
         let rows = networks.iter().map(|network| {
             let entry = network.node_in_use();
             let pick_windows = self.windows.clone();
@@ -136,7 +137,7 @@ impl LauncherLayer {
                 .child(crate::a11y::keyboard(pick, ink.ink))
                 .child(crate::a11y::keyboard(forget, ink.ink))
         });
-        let recent = (!session.recent_endpoints.is_empty()).then(|| {
+        let recent = (!known.recent_endpoints.is_empty()).then(|| {
             div()
                 .id("recent")
                 .flex()
@@ -161,7 +162,7 @@ impl LauncherLayer {
             &ink,
         )
         .into_any_element();
-        let caption = match session.recent_endpoints.is_empty() {
+        let caption = match known.recent_endpoints.is_empty() {
             true => "No network yet.",
             false => "A node, drawn in characters.",
         };

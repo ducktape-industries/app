@@ -14,8 +14,9 @@ pub(crate) fn rows(app: &Entities, query: &str, cx: &App) -> Vec<super::SpotRow>
             let console = windows.console().and_then(|key| windows.own(key));
             let framed = console
                 .is_some_and(|own| super::overlay_drawn::framed(reads.read(&own.desk).get()));
+            let known = reads.read(&app.common.known).get();
             let prefs = reads.read(&app.prefs).get();
-            super::overlay_drawn::offered(windows, prefs, keeps_above, framed, reads)
+            super::overlay_drawn::offered(windows, known, prefs, keeps_above, framed, reads)
         },
         cx,
     );

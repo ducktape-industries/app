@@ -243,6 +243,7 @@ impl Registrar {
         let registrar = cx.new(|cx| {
             let observing = vec![
                 cx.observe(&shared.session, |this: &mut Self, _, cx| this.sync(cx)),
+                cx.observe(&shared.known, |this: &mut Self, _, cx| this.sync(cx)),
                 cx.observe(&shared.account, |this: &mut Self, _, cx| this.sync(cx)),
                 cx.observe_global::<Backgrounded>(|this: &mut Self, cx| {
                     if !cx.global::<Backgrounded>().0 {
@@ -287,10 +288,7 @@ impl Registrar {
     /// not tried yet, then one that missed; the most recent first among
     /// each.
     pub fn node_of(&self, chain: &str, cx: &App) -> Option<String> {
-        let session = self.shared.session.read(cx).get();
-        session
-            .recent_endpoints
-            .iter()
+        (self.shared.known.read(cx).get().recent_endpoints.iter())
             .map(|node| &node.url)
             .filter(|url| self.nodes.get(*url).is_some_and(|known| known == chain))
             .min_by_key(|url| (!self.reached.contains_key(*url), self.missed.contains(*url)))
@@ -320,7 +318,8 @@ impl Registrar {
             .account
             .as_ref()
             .and_then(|found| found.as_ref().map(|(number, _)| *number));
-        let mut listed: Vec<String> = ducktape_host::session::networks_of(&session)
+        let known = self.shared.known.read(cx).get().clone();
+        let mut listed: Vec<String> = ducktape_host::session::networks_of(&known, &session)
             .iter()
             .map(|network| network.node_in_use().url.clone())
             .collect();
@@ -1020,23 +1019,23 @@ mod tests {
 
     #[gpui_kit::test]
     fn a_refused_send_waits_on_its_inputs(cx: &mut gpui_kit::TestAppContext) {
-        use ducktape_host::session::SessionState;
+        use ducktape_host::session::KnownState;
         let (shared, registrar) = registrar(cx);
         let refused = want("away#0b0b0b0b", "a1");
         registrar.update(cx, |this, cx| {
             this.landed(refused.clone(), Err(Failed::Stopped("404".into())), cx);
             assert_eq!(this.next(vec![refused.clone()]), None);
         });
-        shared.session.update(cx, |session, cx| {
-            let moved = SessionState {
+        shared.known.update(cx, |known, cx| {
+            let moved = KnownState {
                 recent_endpoints: vec![ducktape_host::backend::RecentEndpoint {
                     url: "http://127.0.0.1:1".into(),
                     network: "testkit".into(),
                     ..Default::default()
                 }],
-                ..SessionState::default()
+                ..KnownState::default()
             };
-            session.seed(moved, cx)
+            known.seed(moved, cx)
         });
         registrar.update(cx, |this, _| {
             assert_eq!(
@@ -1100,14 +1099,14 @@ mod tests {
     #[gpui_kit::test]
     fn a_tap_switches_to_a_node_that_answered(cx: &mut gpui_kit::TestAppContext) {
         use ducktape_host::backend::RecentEndpoint;
-        use ducktape_host::session::SessionState;
+        use ducktape_host::session::KnownState;
         let (shared, registrar) = registrar(cx);
         let [b1, b2, b3] = [
             "http://127.0.0.1:1",
             "http://127.0.0.1:2",
             "http://127.0.0.1:3",
         ];
-        let listed = SessionState {
+        let listed = KnownState {
             recent_endpoints: [b1, b2, b3]
                 .map(|url| RecentEndpoint {
                     url: url.into(),
@@ -1115,11 +1114,9 @@ mod tests {
                     ..Default::default()
                 })
                 .into(),
-            ..SessionState::default()
+            ..KnownState::default()
         };
-        shared
-            .session
-            .update(cx, |session, cx| session.seed(listed, cx));
+        shared.known.update(cx, |known, cx| known.seed(listed, cx));
         let away = "away#0b0b0b0b";
         registrar.update(cx, |this, cx| {
             this.nodes = [b1, b2, b3].map(|url| (url.into(), away.into())).into();
@@ -1134,20 +1131,18 @@ mod tests {
     #[gpui_kit::test]
     fn a_missed_node_is_tried_again_back_in_front(cx: &mut gpui_kit::TestAppContext) {
         use ducktape_host::backend::RecentEndpoint;
-        use ducktape_host::session::SessionState;
+        use ducktape_host::session::KnownState;
         let (shared, registrar) = registrar(cx);
         let node = "http://127.0.0.1:1".to_owned();
-        let listed = SessionState {
+        let listed = KnownState {
             recent_endpoints: vec![RecentEndpoint {
                 url: node.clone(),
                 network: "away".into(),
                 ..Default::default()
             }],
-            ..SessionState::default()
+            ..KnownState::default()
         };
-        shared
-            .session
-            .update(cx, |session, cx| session.seed(listed, cx));
+        shared.known.update(cx, |known, cx| known.seed(listed, cx));
         let missed = |cx: &mut gpui_kit::TestAppContext| {
             registrar.update(cx, |this, _| {
                 this.busy = None;

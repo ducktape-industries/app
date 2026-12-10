@@ -1,13 +1,23 @@
 //! What one window's chrome draws, derived at the top from the entities it reads: the bar, the
-//! sidebar slot's seat, and the states the open menu shows while one of the chrome's menus is open.
+//! sidebar slot's seat, the network rail's tiles, and the states the open menu shows while one of
+//! the chrome's menus is open.
 use super::{
-    Account, Chain, Front, Listed, Notifications, Overlay, Overlays, Popped, Prefs, Rail, Seats,
-    Session, SidebarSlot, Slice,
+    Account, Chain, Front, Known, Listed, Net, Notifications, Overlay, Overlays, Popped, Prefs,
+    Rail, Seats, Session, SidebarSlot, Slice,
 };
 use crate::runtime::{RailRow, Seat};
-use ducktape_host::session::{AccountState, Derived, Link, Reads, SessionState};
+use ducktape_host::session::{
+    AccountState, Derived, KnownNetwork, KnownState, Link, Reads, SessionState, networks_of,
+};
 use gpui_kit::{App, AppContext as _, Entity};
 use std::collections::BTreeMap;
+
+#[derive(Clone, PartialEq)]
+pub(crate) struct NetworkTile {
+    pub(crate) network: KnownNetwork,
+    pub(crate) unread: usize,
+    pub(crate) connecting: bool,
+}
 
 /// The bar's buttons and rows, and the prefs the chrome lays itself out and breathes by.
 #[derive(Clone, PartialEq)]
@@ -28,6 +38,7 @@ pub(crate) struct Bar {
     pub(crate) listed: Vec<Listed>,
     pub(crate) rows: Vec<RailRow>,
     pub(crate) badges: BTreeMap<&'static str, i64>,
+    pub(crate) networks: Vec<NetworkTile>,
 }
 
 impl Bar {
@@ -40,6 +51,7 @@ impl Bar {
 #[derive(Clone, PartialEq)]
 pub(crate) struct MenuStates {
     pub(crate) session: SessionState,
+    pub(crate) known: KnownState,
     pub(crate) chain: Chain,
     pub(crate) account: AccountState,
     pub(crate) notices: usize,
@@ -68,14 +80,17 @@ pub(crate) struct ChromeSources {
     pub(crate) popped: Entity<Slice<Popped>>,
     pub(crate) sidebar: Entity<SidebarSlot>,
     pub(crate) seats: Entity<Seats>,
+    pub(crate) held_nets: Entity<Slice<Vec<Net>>>,
+    pub(crate) known: Entity<Known>,
 }
 
 impl ChromeSources {
     fn drawn(&self, reads: &Reads) -> ChromeDrawn {
-        let (session, account, prefs) = (
+        let (session, account, prefs, known) = (
             reads.read(&self.session).get(),
             reads.read(&self.account).get(),
             reads.read(&self.prefs).get(),
+            reads.read(&self.known).get(),
         );
         let (rail, notifications) = (reads.read(&self.rail), reads.read(&self.notifications));
         let (front, popped) = (
@@ -100,10 +115,12 @@ impl ChromeSources {
             listed: [&front.open[..], &popped.open[..]].concat(),
             rows: rail.rows().to_vec(),
             badges: rail.badges().clone(),
+            networks: self.network_tiles(known, session, prefs.layout_or_default(), reads),
         };
         let a_menu_is_open = matches!(open, Some(Overlay::Menu(_) | Overlay::Network));
         let menu = a_menu_is_open.then(|| MenuStates {
             session: session.clone(),
+            known: known.clone(),
             chain: reads.read(&self.chain).clone(),
             account: account.clone(),
             notices: notifications.row_count(),
@@ -117,6 +134,37 @@ impl ChromeSources {
             }),
             menu,
         }
+    }
+
+    fn network_tiles(
+        &self,
+        known: &KnownState,
+        session: &SessionState,
+        layout: crate::backend::Layout,
+        reads: &Reads,
+    ) -> Vec<NetworkTile> {
+        if layout == crate::backend::Layout::Headless {
+            return Vec::new();
+        }
+        let nets = reads.read(&self.held_nets).get();
+        networks_of(known, session)
+            .into_iter()
+            .map(|network| {
+                let chain = network.chain();
+                let held = nets.iter().find(|net| {
+                    let state = reads.read(&net.session).get();
+                    let same_chain = chain.as_deref() == Some(state.chain.as_str());
+                    let its_node = (network.nodes.iter())
+                        .any(|node| node.url == state.connected_rpc || node.url == state.reaching);
+                    same_chain || its_node
+                });
+                NetworkTile {
+                    unread: held.map_or(0, |net| reads.read(&net.notifications).unread()),
+                    connecting: held.is_some_and(|net| reads.read(&net.session).get().connecting),
+                    network,
+                }
+            })
+            .collect()
     }
 
     pub(crate) fn derive(self, cx: &mut App) -> Entity<Derived<ChromeDrawn>> {

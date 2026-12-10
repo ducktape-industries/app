@@ -19,7 +19,8 @@ use super::super::entities::{
 };
 use super::super::{WindowKey, WindowKind, ink, layout, theme};
 use super::{
-    BAR, Chrome, LauncherLayer, OverlayLayer, PaneLayer, StatusDot, ToastView, sidebar_width_of,
+    BAR, Chrome, LauncherLayer, NETWORK_RAIL, OverlayLayer, PaneLayer, StatusDot, ToastView,
+    sidebar_width_of,
 };
 use crate::a11y::Named as _;
 use crate::render::deferred::HOST_BAND;
@@ -306,15 +307,17 @@ impl Render for WindowRoot {
                 let wide = sidebar_width_of(drawn.sidebar_width, window);
                 let headless = drawn.layout == crate::backend::Layout::Headless;
                 let console_chrome = self.kind == WindowKind::Console;
+                let railed = console_chrome && drawn.layout == crate::backend::Layout::MenuBar;
                 let chrome = self
                     .chrome
                     .clone()
                     .filter(|_| console_chrome)
                     .map(|chrome| {
                         let style = StyleRefinement::default().flex_shrink_0();
-                        AnyView::from(chrome).cached(match side {
-                            false => style.w_full().h(px(BAR)),
-                            true => style.w(px(wide)).h_full(),
+                        AnyView::from(chrome).cached(match (side, railed) {
+                            (true, _) => style.w(px(NETWORK_RAIL + wide)).h_full(),
+                            (false, true) => style.absolute().inset_0(),
+                            (false, false) => style.w_full().h(px(BAR)),
                         })
                     });
                 let desk = match drawn.waits_on_key {
@@ -323,9 +326,13 @@ impl Render for WindowRoot {
                 };
                 let console = div().id("console").size_full().flex();
                 let seat = div().id("seat").flex_1();
-                let (console, seat) = match side {
-                    false => (console.flex_col(), seat.min_h_0().w_full()),
-                    true => (console.flex_row(), seat.min_w_0().h_full()),
+                let (console, seat) = match (side, railed) {
+                    (true, _) => (console.flex_row(), seat.min_w_0().h_full()),
+                    (false, true) => (
+                        console.flex_row().pt(px(BAR)).pl(px(NETWORK_RAIL)),
+                        seat.min_w_0().h_full(),
+                    ),
+                    (false, false) => (console.flex_col(), seat.min_h_0().w_full()),
                 };
                 console
                     .child(crate::render::pointer::Layer)

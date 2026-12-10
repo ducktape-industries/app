@@ -25,7 +25,7 @@ pub(super) use artifact_pane::ArtifactPane;
 #[cfg(test)]
 pub(super) use chrome::SIDEBAR;
 pub(super) use chrome::{
-    BAR, Chrome, Inset, chrome_inset, sidebar_width, sidebar_width_of, tab_label,
+    BAR, Chrome, Inset, NETWORK_RAIL, chrome_inset, sidebar_width, sidebar_width_of, tab_label,
 };
 pub(super) use dot::StatusDot;
 pub(super) use empty_pane::{CHAT_READY, CONTEXT, EmptyPane};

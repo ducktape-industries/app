@@ -3,7 +3,9 @@
 //! window only when what is on screen changes.
 use super::join;
 use ducktape_host::runtime::RailRow;
-use ducktape_host::session::{AnsweringAgents, Derived, Link, Reads, SessionState, Shared};
+use ducktape_host::session::{
+    AnsweringAgents, Derived, KnownState, Link, Reads, SessionState, Shared,
+};
 use gpui_kit::{App, AppContext as _, Entity};
 use std::collections::BTreeMap;
 
@@ -23,8 +25,10 @@ pub(super) struct Heading {
 /// What the Account tab draws beyond its heading and the rail's rows.
 #[derive(Clone, Default, PartialEq)]
 pub(super) struct AccountDrawn {
-    /// The session as the Networks rows read it: its known nodes and the one in hand.
+    /// The session as the Networks rows read it: the one in hand.
     pub(super) networks: SessionState,
+    /// The device's known networks and their order.
+    pub(super) known: KnownState,
     pub(super) signer_key: String,
     pub(super) keyring: String,
     /// The agents that answer this account, once read on the network in hand.
@@ -143,9 +147,9 @@ fn account(shared: &Shared, reads: &Reads) -> AccountDrawn {
             verify_everything: session.verify_everything,
             network: session.network.clone(),
             chain: session.chain.clone(),
-            recent_endpoints: session.recent_endpoints.clone(),
             ..SessionState::default()
         },
+        known: reads.read(&shared.known).get().clone(),
         signer_key: account.get().signer_key().to_owned(),
         keyring: account.keyring().to_owned(),
         answering,

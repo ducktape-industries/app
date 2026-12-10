@@ -8,7 +8,7 @@
 //! already reached (`Session::seed_connected`); the take-up itself is
 //! `Account::take_up`'s row in account_tests.rs and the kit's.
 use super::tests::{Heads, heads, notifies, session, source, status};
-use super::{AccountStep, Link, Screen, Session, SessionEvent, SessionState};
+use super::{AccountStep, KnownState, Link, Screen, Session, SessionEvent, SessionState};
 use crate::backend::NodeStatus;
 use gpui_kit::{Entity, Subscription, TestAppContext};
 use std::cell::{Cell, RefCell};
@@ -59,7 +59,7 @@ fn on_node() -> SessionState {
         endpoint: ORIGIN.into(),
         network: "session-test".into(),
         chain: "session-test".into(),
-        ..SessionState::booted()
+        ..SessionState::booted(&KnownState::load())
     }
 }
 
@@ -575,6 +575,8 @@ fn a_second_node_of_the_network_in_hand_keeps_the_screen_it_was_on(cx: &mut Test
     let before = screen(&session, cx);
     assert!(!on_desk(before), "{before:?}");
     saved(SECOND, true, [0; 32]);
+    let known = session.read_with(cx, |session, _| session.known());
+    known.update(cx, |known, cx| known.reread(cx));
     let (second, _) = source(|_| Ok(status(7)));
     session.update(cx, |session, cx| {
         session.connect_through(SECOND.into(), second, cx)

@@ -209,7 +209,7 @@ fn a_window_keeps_its_door_name(cx: &mut TestAppContext) {
 fn a_link_opens_the_seat_and_a_bad_one_toasts(cx: &mut TestAppContext) {
     let (app, key) = console(cx);
     app.session.update(cx, |session, cx| {
-        let mut state = SessionState::booted();
+        let mut state = SessionState::booted(&ducktape_host::session::KnownState::load());
         state.chain = "testkit#0a1b2c3d".into();
         session.seed(state, cx);
     });

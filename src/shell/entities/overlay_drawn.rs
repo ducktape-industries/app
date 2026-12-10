@@ -3,11 +3,14 @@
 //! and Spotlight's rows, best fit first. With none open it holds nothing, so nothing moves it.
 use super::spotlight::SpotlightState;
 use super::{
-    Account, Chain, Desk, Hosted, Net, Notifications, Overlay, Overlays, Prefs, Rail, Reached,
-    Screen, Seats, Session, Slice, SpotNetwork, SpotRow, Spotlight, Teardown, Windows, listed,
+    Account, Chain, Desk, Hosted, Known, Net, Notifications, Overlay, Overlays, Prefs, Rail,
+    Reached, Screen, Seats, Session, Slice, SpotNetwork, SpotRow, Spotlight, Teardown, Windows,
+    listed,
 };
 use crate::runtime::{RailRow, Seat};
-use ducktape_host::session::{AccountState, Derived, Reads, SessionState, TeardownState};
+use ducktape_host::session::{
+    AccountState, Derived, KnownState, Reads, SessionState, TeardownState,
+};
 use gpui_kit::{App, AppContext as _, Entity, WeakEntity};
 use std::collections::BTreeMap;
 
@@ -15,6 +18,7 @@ use std::collections::BTreeMap;
 #[derive(Clone, PartialEq)]
 pub(crate) struct DialogStates {
     pub(crate) session: SessionState,
+    pub(crate) known: KnownState,
     pub(crate) account: AccountState,
     pub(crate) prefs: Prefs,
     pub(crate) screen: Screen,
@@ -64,6 +68,7 @@ pub(crate) struct OverlaySources {
     pub(crate) notifications: Entity<Notifications>,
     pub(crate) chain: Entity<Chain>,
     pub(crate) seats: Entity<Seats>,
+    pub(crate) known: Entity<Known>,
     pub(crate) keeps_above: bool,
 }
 
@@ -98,6 +103,7 @@ impl OverlaySources {
             framing,
             states: Some(DialogStates {
                 session: reads.read(&self.session).get().clone(),
+                known: reads.read(&self.known).get().clone(),
                 account: reads.read(&self.account).get().clone(),
                 prefs: prefs.clone(),
                 screen: *reads.read(&self.screen).get(),
@@ -130,7 +136,8 @@ impl OverlaySources {
     ) -> Option<Vec<SpotRow>> {
         let windows = reads.read(&self.windows.upgrade()?);
         let framed = framed(reads.read(&self.desk).get());
-        let offered = offered(windows, prefs, self.keeps_above, framed, reads);
+        let known = reads.read(&self.known).get();
+        let offered = offered(windows, known, prefs, self.keeps_above, framed, reads);
         Some(spotlight.found(offered, &prefs.spotlight_recent))
     }
 
@@ -144,6 +151,7 @@ impl OverlaySources {
 
 pub(crate) fn offered<'a>(
     windows: &'a Windows,
+    known: &KnownState,
     prefs: &Prefs,
     keeps_above: bool,
     framed: bool,
@@ -151,8 +159,8 @@ pub(crate) fn offered<'a>(
 ) -> Vec<SpotRow> {
     let headless = prefs.layout_or_default() == crate::backend::Layout::Headless;
     let on_top = keeps_above.then(|| windows.console().is_some_and(|key| windows.on_top(key)));
-    let endpoints = &reads.read(&windows.home().session).get().recent_endpoints;
-    let known = ducktape_host::session::known_networks(endpoints);
+    let known =
+        ducktape_host::session::networks_of(known, reads.read(&windows.home().session).get());
     let mut held: Vec<(String, Net)> = Vec::new();
     for net in windows.nets() {
         let chain = reads.read(&net.session).get().chain.clone();

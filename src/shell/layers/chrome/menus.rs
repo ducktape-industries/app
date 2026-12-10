@@ -152,7 +152,7 @@ impl Chrome {
         let Some(states) = self.drawn.read(cx).get().menu.clone() else {
             return Vec::new();
         };
-        let networks = networks_of(&states.session);
+        let networks = networks_of(&states.known, &states.session);
         let Some(current) = networks.into_iter().find(|network| network.current()) else {
             return Vec::new();
         };
@@ -326,7 +326,7 @@ impl Chrome {
                 ink.ink,
             )
         };
-        let networks = networks_of(session);
+        let networks = networks_of(&states.known, session);
         let rows: Vec<_> = networks
             .iter()
             .map(|network| {
@@ -440,7 +440,7 @@ impl Chrome {
             "network-menu",
             Role::Menu,
             "Networks",
-            Anchor::TopLeft,
+            super::Hang::From(Anchor::TopLeft),
             if narrow { 300. } else { 400. },
             body,
             ink,

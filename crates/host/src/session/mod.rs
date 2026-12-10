@@ -1,5 +1,6 @@
 //! The app-wide state every shell draws from, as entities the shell's
 //! layers observe, each written by its own methods and by nothing else:
+//! app-wide, `Known` (the networks this device knows and their rail order);
 //! per network (`Net`), `Session` (its node), `Chain`, `Account` (this device's key and
 //! the account it holds), `Screen` (which launcher step, or the desk),
 //! `Rail` (the programs the network lists), `Notifications`, `Toast`,
@@ -12,6 +13,7 @@ mod account;
 mod chain;
 mod founding;
 mod halo;
+mod known;
 mod networks;
 mod node;
 mod notifications;
@@ -32,6 +34,7 @@ pub use founding::{
     courses, model_name, newest, provider_named, providers_matching,
 };
 pub use halo::{Halo, HaloState, Hosted, Ruled, Run as HaloRun, Slot, Switch};
+pub use known::{Known, KnownState};
 pub use networks::{
     KnownNetwork, NetworkAction, SWITCHER_TAIL, Surface, chain_of_node, known_networks,
     networks_of, node_of_chain,
@@ -64,11 +67,13 @@ use gpui_kit::{App, AppContext as _, Entity};
 use std::sync::Arc;
 
 /// What every window draws from, whichever network it shows: the toast,
-/// the prefs, the notification centre and the rails' wakes.
+/// the prefs, the networks this device knows, the notification centre and
+/// the rails' wakes.
 #[derive(Clone)]
 pub struct Common {
     pub toast: Entity<Toast>,
     pub prefs: Entity<Slice<Prefs>>,
+    pub known: Entity<Known>,
     pub wakes: Entity<Wakes>,
     pub center: CenterHandle,
 }
@@ -81,10 +86,12 @@ impl Common {
         let look = prefs.read(cx).get().look;
         crate::theme::choose(look, cx);
         let toast = cx.new(|_| Toast::new());
+        let known = cx.new(|_| Known::load());
         let wakes = cx.new(|cx| Wakes::new(changes, cx));
         Self {
             toast,
             prefs,
+            known,
             wakes,
             center,
         }
@@ -124,11 +131,15 @@ impl Net {
     fn over(common: &Common, network: Arc<Network>, roster: Roster, cx: &mut App) -> Self {
         let chain = cx.new(|_| Chain::default());
         let screen = cx.new(|_| Slice::new(Screen::Connect));
-        let account = cx.new(|_| Account::new(screen.clone(), common.prefs.clone()));
+        let account = {
+            let (screen, prefs, known) =
+                (screen.clone(), common.prefs.clone(), common.known.clone());
+            cx.new(|_| Account::new(screen, prefs, known))
+        };
         let session = {
             let (chain, account, screen) = (chain.clone(), account.clone(), screen.clone());
-            let (network, roster) = (network.clone(), roster.clone());
-            cx.new(|_| Session::new(chain, account, screen, network, roster))
+            let (network, roster, known) = (network.clone(), roster.clone(), common.known.clone());
+            cx.new(|cx| Session::new(chain, account, screen, network, roster, known, cx))
         };
         let founding = {
             let (screen, session, account) = (screen.clone(), session.clone(), account.clone());
@@ -183,6 +194,7 @@ pub struct Shared {
     pub notifications: Entity<Notifications>,
     pub toast: Entity<Toast>,
     pub prefs: Entity<Slice<Prefs>>,
+    pub known: Entity<Known>,
     pub seats: Entity<Seats>,
     pub common: Common,
     pub net: Net,
@@ -199,6 +211,7 @@ impl Shared {
             notifications: net.notifications.clone(),
             toast: common.toast.clone(),
             prefs: common.prefs.clone(),
+            known: common.known.clone(),
             seats: net.seats.clone(),
             common: common.clone(),
             net: net.clone(),
@@ -248,10 +261,11 @@ pub mod tests {
         let chain = cx.new(|_| Chain::default());
         let screen = cx.new(|_| Slice::new(Screen::Connect));
         let prefs = cx.new(|_| Slice::new(Prefs::load()));
-        let account = cx.new(|_| Account::new(screen.clone(), prefs));
-        cx.new(|_| {
-            let mut session =
-                Session::new(chain, account, screen, Network::new(), Roster::default());
+        let known = cx.new(|_| Known::load());
+        let account = cx.new(|_| Account::new(screen.clone(), prefs, known.clone()));
+        cx.new(|cx| {
+            let (network, roster) = (Network::new(), Roster::default());
+            let mut session = Session::new(chain, account, screen, network, roster, known, cx);
             session.apart_from_runtime();
             session.heads_through(quiet());
             session

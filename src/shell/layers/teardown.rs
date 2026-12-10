@@ -466,7 +466,7 @@ mod tests {
     ) -> (Entities, &'static TestComputer, VisualTestContext) {
         let computer = computer_for_test(node, vec![keys]);
         let mut seed = Seed::boot();
-        seed.session.recent_endpoints = vec![RecentEndpoint {
+        seed.known.recent_endpoints = vec![RecentEndpoint {
             url: NODE.to_owned(),
             network: "home-net".to_owned(),
             founded: 1,

@@ -18,7 +18,7 @@
 //! account or a network's founder (`Welcome`, `Windows`), "Add a device…" closing once approved
 //! (`Approved`, `Windows`).
 
-use super::{AccountStep, Prefs, Screen, Slice, spawn_on_runtime};
+use super::{AccountStep, Known, Prefs, Screen, Slice, spawn_on_runtime};
 use crate::backend;
 use crate::contract;
 use gpui_kit::{Context, Entity, EventEmitter, Task};
@@ -101,6 +101,7 @@ pub struct Account {
     state: AccountState,
     screen: Entity<Slice<Screen>>,
     prefs: Entity<Slice<Prefs>>,
+    known: Entity<Known>,
     phrase: Option<Secret>,
     client: backend::RpcClient,
     network: String,
@@ -122,11 +123,16 @@ fn timed() -> Option<crate::perf::Timer> {
 }
 
 impl Account {
-    pub fn new(screen: Entity<Slice<Screen>>, prefs: Entity<Slice<Prefs>>) -> Self {
+    pub fn new(
+        screen: Entity<Slice<Screen>>,
+        prefs: Entity<Slice<Prefs>>,
+        known: Entity<Known>,
+    ) -> Self {
         Self {
             state: AccountState::default(),
             screen,
             prefs,
+            known,
             phrase: None,
             client: backend::rpc_client(""),
             network: String::new(),
@@ -580,7 +586,8 @@ impl Account {
             return;
         }
         if self.guest.is_none() {
-            backend::note_signed_in(node, account.is_some());
+            let signed_in = account.is_some();
+            (self.known.clone()).update(cx, |known, cx| known.note_signed_in(node, signed_in, cx));
         }
         let was_presumed = self.state.presumed_signed_in;
         self.edit(|state| state.presumed_signed_in = false, cx);

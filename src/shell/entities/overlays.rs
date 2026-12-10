@@ -29,7 +29,7 @@ impl Overlay {
     pub(crate) fn alone(self) -> bool {
         !matches!(
             self,
-            Self::Network | Self::Menu(Popover::Node | Popover::Group(_))
+            Self::Network | Self::Menu(Popover::Node | Popover::Group(_) | Popover::NetworkTile(_))
         )
     }
 
@@ -52,6 +52,8 @@ pub(crate) enum Popover {
     Account,
     Notifications,
     Group(&'static str),
+    /// A network rail tile's menu, by the tile's place.
+    NetworkTile(usize),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -102,6 +104,7 @@ fn network_key(action: &ducktape_host::session::NetworkAction) -> String {
         NetworkAction::Add => "add-network".into(),
         NetworkAction::Manage => "manage-networks".into(),
         NetworkAction::Apart(url) => format!("apart/{url}"),
+        NetworkAction::Move(url, to) => format!("move/{url}/{to}"),
         NetworkAction::Forget(url) => format!("forget/{url}"),
         NetworkAction::Verify(on) => format!("verify/{on}"),
     }

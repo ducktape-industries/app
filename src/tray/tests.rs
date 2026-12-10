@@ -48,6 +48,7 @@ fn snapshot_as(account: &AccountState, entries: &[Entry], paused_until: u64, now
     };
     Snapshot::of(&Seen {
         session: &session,
+        known: &crate::shell::entities::KnownState::default(),
         account,
         entries,
         paused_until,
@@ -290,6 +291,7 @@ fn headless_offers_open_and_the_open_windows_in_place_of_open_ducktape() {
     let windows = [(4, "Chat".to_owned())];
     let menu = Snapshot::of(&Seen {
         session: &session,
+        known: &crate::shell::entities::KnownState::default(),
         account: &AccountState::default(),
         entries: &[],
         paused_until: 0,

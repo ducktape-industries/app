@@ -4,7 +4,7 @@
 //! build theirs; and the calls the tests make on the entities, as the
 //! controls make them.
 use super::super::entities::{
-    self, AccountState, Chain, Entities, Overlay, Prefs, Screen, Secret, SessionState,
+    self, AccountState, Chain, Entities, KnownState, Overlay, Prefs, Screen, Secret, SessionState,
 };
 use super::super::{PaneMessage, WindowKey, WindowKind, keys};
 use super::WindowRoot;
@@ -20,6 +20,7 @@ use view_wire as wire;
 pub(in crate::shell) struct Seed {
     pub(in crate::shell) roster: Roster,
     pub(in crate::shell) center: CenterHandle,
+    pub(in crate::shell) known: KnownState,
     pub(in crate::shell) session: SessionState,
     pub(in crate::shell) chain: Chain,
     pub(in crate::shell) account: AccountState,
@@ -34,10 +35,12 @@ pub(in crate::shell) struct Seed {
 
 impl Seed {
     pub(in crate::shell) fn boot() -> Self {
+        let known = KnownState::load();
         Self {
             roster: Default::default(),
             center: Default::default(),
-            session: SessionState::booted(),
+            session: SessionState::booted(&known),
+            known,
             chain: Chain::default(),
             account: AccountState::default(),
             screen: Screen::Connect,
@@ -113,6 +116,7 @@ fn seeded(seed: Seed, cx: &mut gpui_kit::App) -> (Entities, Option<Layout>) {
     let Seed {
         roster,
         center,
+        known,
         session,
         chain,
         account,
@@ -126,6 +130,7 @@ fn seeded(seed: Seed, cx: &mut gpui_kit::App) -> (Entities, Option<Layout>) {
     } = seed;
     let app = entities::Entities::for_test(roster, center, cx);
     entities::Windows::forget_closed(&app.windows, cx);
+    app.known.update(cx, |it, cx| it.seed(known, cx));
     app.session.update(cx, |it, cx| it.seed(session, cx));
     app.chain.update(cx, |it, cx| {
         it.set(chain, cx);

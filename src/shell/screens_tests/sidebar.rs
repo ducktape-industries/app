@@ -6,6 +6,8 @@ use crate::shell::PaneMessage;
 use crate::shell::layers::tests::pane;
 use crate::ui::layout::HELP;
 
+const RAIL: f32 = crate::shell::layers::NETWORK_RAIL;
+
 pub(super) fn sidebar(programs: &[&str], windows: &[(&'static str, Option<&str>)]) -> Seed {
     let mut seed = seeds::desk();
     seed.prefs.layout = Some(crate::backend::Layout::Sidebar);
@@ -16,7 +18,7 @@ pub(super) fn sidebar(programs: &[&str], windows: &[(&'static str, Option<&str>)
         let instance = layout.panes[layout.focused].instance;
         layout.set_title(instance, title.map(Into::into));
     }
-    layout.measure((1060., 800.));
+    layout.measure((1280. - RAIL - crate::shell::layers::SIDEBAR, 800.));
     layout.settle(&crate::runtime::Network::new());
     layout.initialized = true;
     seed.layout = Some(layout);
@@ -97,17 +99,21 @@ fn the_desk_and_the_dot_follow_the_sidebar(cx: &mut TestAppContext) {
     let (desk, dot) = placed(&mut native);
     assert_eq!(
         desk,
-        Some((1280. - 220., 800.)),
+        Some((1280. - RAIL - 220., 800.)),
         "the desk beside the column"
     );
     let (x, y) = (f32::from(dot.origin.x), f32::from(dot.origin.y));
-    assert!(x < 220. && y > 800. - 40., "the dot at {dot:?}");
+    assert!(x < RAIL + 220. && y > 800. - 40., "the dot at {dot:?}");
     let app = entities(&view, &mut native);
     app.prefs.update(&mut native, |prefs, cx| {
         prefs.set_layout(Layout::MenuBar, cx)
     });
     let (desk, dot) = placed(&mut native);
-    assert_eq!(desk, Some((1280., 800. - 36.)), "the desk under the bar");
+    assert_eq!(
+        desk,
+        Some((1280. - RAIL, 800. - 36.)),
+        "the desk under the bar, beside the rail"
+    );
     assert!(
         f32::from(dot.origin.y) < 36. && f32::from(dot.origin.x) > 220.,
         "the dot at {dot:?}"
@@ -127,18 +133,18 @@ fn a_window_dragged_left_stops_at_the_sidebar(cx: &mut TestAppContext) {
         view.read_with(native, |view, cx| view.layout(cx).panes[0].frame.unwrap())
     };
     let start = frame(&mut native);
-    let title = (220. + start.x + 100., start.y + 15.);
+    let title = (RAIL + 220. + start.x + 100., start.y + 15.);
     drag(&mut native, title, (-500., title.1));
     let stopped = frame(&mut native);
     assert_eq!((stopped.x, stopped.y, stopped.w), (0., start.y, start.w));
     native.update(drawn);
     assert_eq!(
         crate::shell::layers::tests::edges(&mut native, "pane/0")[0],
-        220,
+        (RAIL + 220.) as i32,
         "at the column's edge"
     );
     pane(&view, PaneMessage::Focus(1), &mut native);
-    let column = (218., stopped.y + stopped.h / 2.);
+    let column = (RAIL + 218., stopped.y + stopped.h / 2.);
     drag(&mut native, column, (column.0 + 80., column.1));
     let app = entities(&view, &mut native);
     assert_eq!(
@@ -153,7 +159,11 @@ fn a_window_dragged_left_stops_at_the_sidebar(cx: &mut TestAppContext) {
         "kept once it was let go"
     );
     let desk = view.read_with(&native, |view, cx| view.layout(cx).desk);
-    assert_eq!(desk, Some((1280. - 300., 800.)), "the desk beside it");
+    assert_eq!(
+        desk,
+        Some((1280. - RAIL - 300., 800.)),
+        "the desk beside it"
+    );
     assert_eq!(front(&view, &mut native), at[1], "the column raised it");
 }
 
@@ -165,33 +175,41 @@ fn a_wide_column_gives_way_when_the_window_narrows(cx: &mut TestAppContext) {
         &[("side-left", None), ("side-front", None)],
     );
     let (view, mut native) = open(seed, cx);
-    drag(&mut native, (218., 400.), (1200., 400.));
+    drag(&mut native, (RAIL + 218., 400.), (1200., 400.));
     let (least, side) = (crate::ui::layout::MIN_WIDTH, crate::shell::layers::SIDEBAR);
     let desk = view.read_with(&native, |view, cx| view.layout(cx).desk);
+    let column = (1280. - RAIL - least).max(side);
     assert_eq!(
         desk.map(|desk| desk.0),
-        Some(1280. - (1280. - least).max(side)),
+        Some(1280. - RAIL - column),
         "the drag left the desk its least"
     );
     native.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(800.)));
     let _ = native.update(drawn);
-    let column = (1000. - least).max(side);
+    let column = (1000. - RAIL - least).max(side);
     let desk = view.read_with(&native, |view, cx| view.layout(cx).desk);
     assert_eq!(
         desk.map(|desk| desk.0),
-        Some(1000. - column),
+        Some(1000. - RAIL - column),
         "the kept width gave way to the narrower window"
     );
 }
 
 #[gpui_kit::test]
 fn the_sidebars_menus_hang_beside_it(cx: &mut TestAppContext) {
-    let [x0, y0, _, _] = {
-        let (_view, mut native) = open((sidebar(&[], &[]), Overlay::Network), cx);
-        native.update(drawn);
-        crate::shell::layers::tests::edges(&mut native, "network-menu").map(|at| at as f32)
-    };
-    assert_eq!((x0, y0), (224., 0.), "the network's menu");
+    {
+        let tile = Overlay::Menu(Popover::NetworkTile(1));
+        let (_view, mut native) = open((seeds::with_another(sidebar(&[], &[])), tile), cx);
+        let nodes = native.update(drawn);
+        let face = format!("shell:network-rail/{}", seeds::ANOTHER);
+        let [_, top, right, bottom] = bounds(&nodes, &face);
+        let [x0, y0, ..] = (crate::shell::layers::tests::edges(&mut native, "network-tile-menu"))
+            .map(|at| at as f32);
+        assert!(
+            x0 >= right && (y0 - top).abs() <= 1. && y0 < bottom,
+            "the tile's menu beside it, level with its top: {x0},{y0} by {right},{top}..{bottom}"
+        );
+    }
     for (menu, card, button) in [
         (
             Popover::Notifications,

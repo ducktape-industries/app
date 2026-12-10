@@ -103,7 +103,7 @@ impl Join {
     /// The join over the host's entities, its address field in `window`.
     pub fn new(shared: Shared, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let last = shared
-            .session
+            .known
             .read(cx)
             .get()
             .recent_endpoints
@@ -197,7 +197,7 @@ impl Join {
         self.scroll.set_offset(Default::default());
         let last = self
             .shared
-            .session
+            .known
             .read(cx)
             .get()
             .recent_endpoints
@@ -488,7 +488,8 @@ impl Join {
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .child(top);
-        if !session.recent_endpoints.is_empty() {
+        let known = self.shared.known.read(cx).get().clone();
+        if !known.recent_endpoints.is_empty() {
             body = body.child(
                 div()
                     .min_h(px(40.))
@@ -502,7 +503,7 @@ impl Join {
                     ),
             );
         }
-        let networks = ducktape_host::session::networks_of(&session);
+        let networks = ducktape_host::session::networks_of(&known, &session);
         for (at, network) in networks.iter().enumerate() {
             let node = network.node_in_use();
             body = body.child(self.recent(at, node, &session.connected_rpc, palette, cx));
@@ -1290,15 +1291,16 @@ pub(super) mod tests {
         cx.run_until_parked();
         assert_eq!(screen(cx), Screen::Connect);
         let recent = shared
-            .session
-            .read_with(cx, |session, _| session.get().recent_endpoints.clone());
+            .known
+            .read_with(cx, |known, _| known.get().recent_endpoints.clone());
         assert_eq!(recent.first().map(|node| node.url.as_str()), Some(ORIGIN));
 
         press(cx, "join/forget/0");
         let after = shared
             .session
             .read_with(cx, |session, _| session.get().clone());
-        assert!(after.recent_endpoints.is_empty(), "× forgot nothing");
+        let known = shared.known.read_with(cx, |known, _| known.get().clone());
+        assert!(known.recent_endpoints.is_empty(), "× forgot nothing");
         assert!(
             !after.connecting && !after.connected,
             "× reached the node it forgot"

@@ -1,5 +1,6 @@
 //! The node addresses this device connected to, most recent first, kept in prefs.json with the
-//! network each reported until one is forgotten. What an address is: `noded_client::endpoint`.
+//! network each reported until one is forgotten, and the order those networks stand in on the rail.
+//! What an address is: `noded_client::endpoint`.
 
 use noded_client::endpoint::host_of;
 
@@ -33,6 +34,106 @@ impl RecentEndpoint {
     pub fn label(&self) -> String {
         format!("{} · {}", self.network, self.host())
     }
+}
+
+/// One network's place on the rail: the name, founding and genesis that tell it from another.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NetworkPlace {
+    pub network: String,
+    pub founded: u64,
+    pub genesis: Option<[u8; 32]>,
+}
+
+impl NetworkPlace {
+    fn of(node: &RecentEndpoint) -> Self {
+        Self {
+            network: node.network.clone(),
+            founded: node.founded,
+            genesis: node.genesis,
+        }
+    }
+
+    /// `other` is this network: one name and founding, unless both carry a genesis and they differ.
+    pub fn is(&self, other: &NetworkPlace) -> bool {
+        let same_name = self.network == other.network && self.founded == other.founded;
+        let genesis_differs = matches!(
+            (self.genesis, other.genesis),
+            (Some(ours), Some(theirs)) if ours != theirs
+        );
+        same_name && !genesis_differs
+    }
+
+    /// `node` is a node of this network.
+    pub fn holds(&self, node: &RecentEndpoint) -> bool {
+        self.is(&Self::of(node))
+    }
+}
+
+/// The networks this device knows, in the order they stand on the rail.
+pub fn network_order() -> Vec<NetworkPlace> {
+    order_in(&read_prefs().unwrap_or_default())
+}
+
+/// The network `node` is of moves to stand before the network at place `before` on the rail, as it
+/// stands now; at the end when `before` is past the last.
+pub fn move_network(node: &str, before: usize) {
+    edit_prefs(|prefs| moved(prefs, node, before));
+}
+
+fn moved(prefs: &mut serde_json::Value, node: &str, before: usize) {
+    let recent = endpoints_of(prefs);
+    let mut order = placed(order_in(prefs), &recent);
+    let held = recent.iter().find(|known| known.url == node);
+    let from = held.and_then(|node| order.iter().position(|place| place.holds(node)));
+    if let Some(from) = from {
+        let place = order.remove(from);
+        let to = match from < before {
+            true => before - 1,
+            false => before,
+        };
+        order.insert(to.min(order.len()), place);
+    }
+    prefs["network_order"] = serde_json::Value::Array(order.iter().map(place_entry).collect());
+}
+
+/// The stored order, or before one was ever stored, the networks in the order the list names them.
+fn order_in(prefs: &serde_json::Value) -> Vec<NetworkPlace> {
+    match prefs["network_order"].as_array() {
+        Some(list) => list.iter().filter_map(place_of_json).collect(),
+        None => placed(Vec::new(), &endpoints_of(prefs)),
+    }
+}
+
+/// `order` kept for the networks `recent` still holds, each genesis learned, and a place at its
+/// end for each network of `recent` it has none for.
+fn placed(order: Vec<NetworkPlace>, recent: &[RecentEndpoint]) -> Vec<NetworkPlace> {
+    let mut kept: Vec<NetworkPlace> = order
+        .into_iter()
+        .filter(|place| recent.iter().any(|node| place.holds(node)))
+        .collect();
+    for node in recent {
+        match kept.iter_mut().find(|place| place.holds(node)) {
+            Some(place) => place.genesis = place.genesis.or(node.genesis),
+            None => kept.push(NetworkPlace::of(node)),
+        }
+    }
+    kept
+}
+
+fn place_of_json(value: &serde_json::Value) -> Option<NetworkPlace> {
+    Some(NetworkPlace {
+        network: value.get("network")?.as_str()?.to_owned(),
+        founded: value["founded"].as_u64().unwrap_or_default(),
+        genesis: value["genesis"].as_str().and_then(genesis_of),
+    })
+}
+
+fn place_entry(place: &NetworkPlace) -> serde_json::Value {
+    serde_json::json!({
+        "network": place.network,
+        "founded": place.founded,
+        "genesis": place.genesis.map(|genesis| noded_client::hex::hex_encode(&genesis)),
+    })
 }
 
 /// Node URLs this device connected to, most recent first. An entry that
@@ -113,11 +214,16 @@ pub fn forget_endpoint(endpoint: &str) {
 }
 
 fn edit_endpoints(change: impl FnOnce(&mut Vec<RecentEndpoint>)) {
-    edit_prefs(|prefs| {
-        let mut recent = endpoints_of(prefs);
-        change(&mut recent);
-        prefs["endpoints"] = serde_json::Value::Array(entries_of(&recent));
-    });
+    edit_prefs(|prefs| edit_known(prefs, change));
+}
+
+fn edit_known(prefs: &mut serde_json::Value, change: impl FnOnce(&mut Vec<RecentEndpoint>)) {
+    let order = order_in(prefs);
+    let mut recent = endpoints_of(prefs);
+    change(&mut recent);
+    let order = placed(order, &recent);
+    prefs["network_order"] = serde_json::Value::Array(order.iter().map(place_entry).collect());
+    prefs["endpoints"] = serde_json::Value::Array(entries_of(&recent));
 }
 
 fn entries_of(recent: &[RecentEndpoint]) -> Vec<serde_json::Value> {
@@ -161,6 +267,122 @@ mod tests {
                 network: "testkit".into(),
                 ..RecentEndpoint::default()
             }]
+        );
+    }
+
+    fn reached(url: &str, network: &str, founded: u64) -> RecentEndpoint {
+        RecentEndpoint {
+            url: url.into(),
+            network: network.into(),
+            founded,
+            ..RecentEndpoint::default()
+        }
+    }
+
+    fn rail(prefs: &serde_json::Value) -> Vec<String> {
+        order_in(prefs)
+            .into_iter()
+            .map(|place| place.network)
+            .collect()
+    }
+
+    #[test]
+    fn the_rail_takes_the_list_order_once_and_reaching_a_node_moves_no_network() {
+        let mut prefs = serde_json::json!({});
+        edit_known(&mut prefs, |recent| {
+            note(recent, reached("http://b", "beta", 2));
+            note(recent, reached("http://a", "alpha", 1));
+        });
+        prefs.as_object_mut().unwrap().remove("network_order");
+        assert_eq!(
+            rail(&prefs),
+            ["alpha", "beta"],
+            "× before any order is kept, the list's"
+        );
+        edit_known(&mut prefs, |recent| {
+            note(recent, reached("http://b", "beta", 2))
+        });
+        assert_eq!(rail(&prefs), ["alpha", "beta"], "× reaching beta moved it");
+        assert_eq!(
+            endpoints_of(&prefs)[0].url,
+            "http://b",
+            "× the node list keeps recency"
+        );
+    }
+
+    #[test]
+    fn a_new_network_stands_last_and_a_forgotten_one_leaves_the_rail() {
+        let mut prefs = serde_json::json!({});
+        edit_known(&mut prefs, |recent| {
+            note(recent, reached("http://a", "alpha", 1))
+        });
+        edit_known(&mut prefs, |recent| {
+            note(recent, reached("http://b", "beta", 2))
+        });
+        edit_known(&mut prefs, |recent| {
+            note(recent, reached("http://a2", "alpha", 1))
+        });
+        assert_eq!(
+            rail(&prefs),
+            ["alpha", "beta"],
+            "× a second node made a second place"
+        );
+        edit_known(&mut prefs, |recent| {
+            recent.retain(|known| !known.url.starts_with("http://a"))
+        });
+        assert_eq!(
+            rail(&prefs),
+            ["beta"],
+            "× a network with no node left kept its place"
+        );
+    }
+
+    #[test]
+    fn a_network_moved_on_the_rail_keeps_its_place_and_learns_its_genesis() {
+        let mut prefs = serde_json::json!({});
+        for (url, network, founded) in [
+            ("http://a", "alpha", 1),
+            ("http://b", "beta", 2),
+            ("http://c", "gamma", 3),
+        ] {
+            edit_known(&mut prefs, |recent| {
+                note(recent, reached(url, network, founded))
+            });
+        }
+        moved(&mut prefs, "http://c", 0);
+        assert_eq!(rail(&prefs), ["gamma", "alpha", "beta"]);
+        moved(&mut prefs, "http://c", 2);
+        assert_eq!(
+            rail(&prefs),
+            ["alpha", "gamma", "beta"],
+            "× dropped down before beta, it did not stand before beta"
+        );
+        moved(&mut prefs, "http://c", 9);
+        assert_eq!(
+            rail(&prefs),
+            ["alpha", "beta", "gamma"],
+            "× past the end is not the last place"
+        );
+        moved(&mut prefs, "http://a", 1);
+        assert_eq!(
+            rail(&prefs),
+            ["alpha", "beta", "gamma"],
+            "× dropped before the tile under it, it moved"
+        );
+        let with_genesis = RecentEndpoint {
+            genesis: Some([7; 32]),
+            ..reached("http://b", "beta", 2)
+        };
+        edit_known(&mut prefs, |recent| note(recent, with_genesis));
+        assert_eq!(
+            rail(&prefs),
+            ["alpha", "beta", "gamma"],
+            "× reaching beta again moved it"
+        );
+        assert_eq!(
+            order_in(&prefs)[1].genesis,
+            Some([7; 32]),
+            "× the genesis was not learned"
         );
     }
 

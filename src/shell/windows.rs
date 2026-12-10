@@ -930,7 +930,10 @@ mod tests {
             POPOUT_MIN,
             popout_extent(&crate::runtime::Network::new(), None),
         );
-        assert_eq!(at, frame(300., 100. + bar.top + 50., 900., 600.));
+        assert_eq!(
+            at,
+            frame(200. + bar.left + 100., 100. + bar.top + 50., 900., 600.)
+        );
         assert!(
             at.origin.y >= px(100. + bar.top),
             "the console's bar stays uncovered"

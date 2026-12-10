@@ -36,6 +36,10 @@ fn show(view: &Entity<WindowRoot>, native: &mut VisualTestContext, overlay: Opti
     native.update(draw);
 }
 
+fn two_networks() -> Seed {
+    seeds::with_another(seeds::desk())
+}
+
 #[gpui_kit::test]
 fn every_overlay_takes_the_keys_as_it_opens_and_gives_them_back(cx: &mut TestAppContext) {
     let overlays = [
@@ -50,7 +54,7 @@ fn every_overlay_takes_the_keys_as_it_opens_and_gives_them_back(cx: &mut TestApp
     .into_iter()
     .chain(MENUS);
     for (overlay, role, name) in overlays {
-        let (view, mut native) = open(seeds::desk(), cx);
+        let (view, mut native) = open(two_networks(), cx);
         native.update(draw);
         native.simulate_keystrokes("tab");
         let before = native.update(|window, cx| {
@@ -101,7 +105,11 @@ fn every_overlay_takes_the_keys_as_it_opens_and_gives_them_back(cx: &mut TestApp
 }
 
 const MENUS: [(Overlay, Role, &str); 4] = [
-    (Overlay::Network, Role::Menu, "Networks"),
+    (
+        Overlay::Menu(Popover::NetworkTile(1)),
+        Role::Menu,
+        "Network",
+    ),
     (Overlay::Menu(Popover::Node), Role::Dialog, "Node status"),
     (Overlay::Menu(Popover::Account), Role::Dialog, "Account"),
     (
@@ -115,7 +123,7 @@ const MENUS: [(Overlay, Role, &str); 4] = [
 fn a_menu_closes_when_the_keys_leave_it(cx: &mut TestAppContext) {
     for (overlay, role, name) in MENUS {
         for (out, presses) in [("shift-tab", 1), ("tab", 30)] {
-            let (view, mut native) = open(seeds::desk(), cx);
+            let (view, mut native) = open(two_networks(), cx);
             native.update(draw);
             show(
                 &view,
@@ -150,7 +158,7 @@ fn a_menu_closes_when_the_keys_leave_it(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_click_outside_a_menu_closes_it(cx: &mut TestAppContext) {
     for (overlay, _, name) in MENUS {
-        let (view, mut native) = open(seeds::desk(), cx);
+        let (view, mut native) = open(two_networks(), cx);
         super::activate(&mut native);
         native.update(draw);
         show(&view, &mut native, Some(overlay));
@@ -306,7 +314,7 @@ fn bar_button(native: &mut VisualTestContext, id: &str) -> gpui_kit::Point<Pixel
 #[gpui_kit::test]
 fn a_menu_left_by_tab_does_not_pull_the_keys_back(cx: &mut TestAppContext) {
     for (overlay, role, name) in MENUS {
-        let (view, mut native) = open(seeds::desk(), cx);
+        let (view, mut native) = open(two_networks(), cx);
         let root = native.update(|window, cx| {
             draw(window, cx);
             view.read(cx).focus.clone()
@@ -343,7 +351,7 @@ fn a_menu_left_by_tab_does_not_pull_the_keys_back(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn opening_a_menu_does_not_close_it(cx: &mut TestAppContext) {
     for (overlay, role, name) in MENUS {
-        let (view, mut native) = open(seeds::desk(), cx);
+        let (view, mut native) = open(two_networks(), cx);
         super::activate(&mut native);
         native.update(draw);
         show(&view, &mut native, Some(overlay));
@@ -435,7 +443,6 @@ fn the_bells_settings_row_opens_the_notifications_page(cx: &mut TestAppContext) 
 #[gpui_kit::test]
 fn a_menu_hangs_four_pixels_under_the_bar_at_every_scale(cx: &mut TestAppContext) {
     for (overlay, name) in [
-        (Overlay::Network, "network-menu"),
         (Overlay::Menu(Popover::Node), "node-status"),
         (Overlay::Menu(Popover::Notifications), "notifications"),
     ] {

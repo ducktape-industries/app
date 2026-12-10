@@ -2,7 +2,7 @@
 //! holds what the shell draws of it and owns the work that moves it, each a task dropped with
 //! the attempt it belongs to; it writes `Chain` from each head and each status answered.
 
-use super::{Account, Chain, Screen, Slice, on_runtime, spawn_on_runtime};
+use super::{Account, Chain, Known, KnownState, Screen, Slice, on_runtime, spawn_on_runtime};
 use crate::backend;
 use crate::runtime::{Roster, notify};
 use futures::future::LocalBoxFuture;
@@ -36,7 +36,6 @@ pub struct SessionState {
     pub endpoint: String,
     /// The typed address refused before it was tried ([`noded_client::endpoint::ENDPOINT_REFUSAL`]).
     pub endpoint_error: String,
-    pub recent_endpoints: Vec<backend::RecentEndpoint>,
     /// The network shares its name with another chain met first: its keys
     /// are its own, and the sign-in screen says so.
     pub other_chain: bool,
@@ -86,18 +85,17 @@ fn verification_at(recent: &[backend::RecentEndpoint], origin: &str) -> bool {
 }
 
 impl SessionState {
-    /// The state at launch: the nodes reached before, the last of them in
-    /// the address field (or the default node).
-    pub fn booted() -> Self {
-        let recent = backend::recent_endpoints();
+    /// The state at launch: the last node `known` names in the address
+    /// field (or the default node).
+    pub fn booted(known: &KnownState) -> Self {
+        let recent = &known.recent_endpoints;
         let endpoint = recent
             .first()
             .map(|entry| entry.url.clone())
             .unwrap_or_else(|| noded_client::endpoint::DEFAULT_ENDPOINT.to_owned());
         Self {
-            join_verify: verification_at(&recent, &endpoint),
+            join_verify: verification_at(recent, &endpoint),
             endpoint,
-            recent_endpoints: recent,
             ..Self::default()
         }
     }
@@ -132,6 +130,7 @@ pub type HeadsSource =
 
 pub struct Session {
     state: SessionState,
+    known: Entity<Known>,
     chain: Entity<Chain>,
     account: Entity<Account>,
     screen: Entity<Slice<Screen>>,
@@ -166,9 +165,12 @@ impl Session {
         screen: Entity<Slice<Screen>>,
         network: std::sync::Arc<crate::runtime::Network>,
         roster: Roster,
+        known: Entity<Known>,
+        cx: &gpui_kit::App,
     ) -> Self {
         Self {
-            state: SessionState::booted(),
+            state: SessionState::booted(known.read(cx).get()),
+            known,
             chain,
             account,
             screen,
@@ -479,9 +481,9 @@ impl Session {
         };
         let verify = if changed {
             self.join_choice = None;
-            origin
-                .as_ref()
-                .is_some_and(|origin| verification_at(&self.state.recent_endpoints, origin))
+            origin.as_ref().is_some_and(|origin| {
+                verification_at(&self.known.read(cx).get().recent_endpoints, origin)
+            })
         } else {
             self.state.join_verify
         };
@@ -552,10 +554,11 @@ impl Session {
             },
             cx,
         );
+        let saved = (self.known.read(cx).get().recent_endpoints.iter())
+            .find(|entry| entry.url == origin)
+            .cloned();
         if !self.state.connected
-            && let Some(saved) = backend::recent_endpoints()
-                .into_iter()
-                .find(|entry| entry.url == origin)
+            && let Some(saved) = saved
         {
             self.presume(&origin, saved, cx);
         }
@@ -637,20 +640,15 @@ impl Session {
         cx: &mut Context<Self>,
     ) {
         self.confirming = false;
-        backend::note_endpoint(backend::RecentEndpoint {
+        let reached = backend::RecentEndpoint {
             url: origin,
             network: status.network.clone(),
             founded: status.time,
             genesis: Some(status.genesis),
             signed_in: false,
-        });
-        self.edit(
-            |state| {
-                state.recent_endpoints = backend::recent_endpoints();
-                state.link = Link::Connected;
-            },
-            cx,
-        );
+        };
+        (self.known.clone()).update(cx, |known, cx| known.note(reached, cx));
+        self.edit(|state| state.link = Link::Connected, cx);
         self.apply_status(status, cx);
         self.follow_roles(&status.roles, cx);
         if self.follow.is_none() {
@@ -719,7 +717,7 @@ impl Session {
             return;
         }
         self.attempt_choice = None;
-        let signed_in = backend::recent_endpoints().iter().any(|known| {
+        let signed_in = (self.known.read(cx).get().recent_endpoints.iter()).any(|known| {
             known.url == origin
                 && known.network == network
                 && known.genesis == Some(status.genesis)
@@ -728,16 +726,16 @@ impl Session {
         let left = self.account.update(cx, |account, cx| {
             account.take_up(keyring, client.clone(), network.clone(), cx)
         });
-        backend::note_endpoint(backend::RecentEndpoint {
+        let reached = backend::RecentEndpoint {
             url: origin.clone(),
             network: network.clone(),
             founded: status.time,
             genesis: Some(status.genesis),
             signed_in: false,
-        });
+        };
+        (self.known.clone()).update(cx, |known, cx| known.note(reached, cx));
         self.edit(
             |state| {
-                state.recent_endpoints = backend::recent_endpoints();
                 state.connected_rpc = origin.clone();
                 state.network = network.clone();
                 state.founded = status.time;
@@ -768,18 +766,16 @@ impl Session {
 
     fn unreadable(&mut self, origin: String, sentence: String, cx: &mut Context<Self>) {
         self.disconnect(cx);
-        let who = self.who(&origin);
+        let who = self.who(&origin, cx);
         self.connect_failed(origin, format!("{who}: {sentence}"), cx);
     }
 
-    fn who(&self, origin: &str) -> String {
+    fn who(&self, origin: &str, cx: &gpui_kit::App) -> String {
         let host = origin
             .strip_prefix("https://")
             .or_else(|| origin.strip_prefix("http://"))
             .unwrap_or(origin);
-        self.state
-            .recent_endpoints
-            .iter()
+        (self.known.read(cx).get().recent_endpoints.iter())
             .find(|entry| entry.url == origin && !entry.network.is_empty())
             .map_or_else(
                 || host.to_owned(),
@@ -788,7 +784,7 @@ impl Session {
     }
 
     fn connect_failed(&mut self, origin: String, error: String, cx: &mut Context<Self>) {
-        let error = backend::connect_error(&self.who(&origin), error);
+        let error = backend::connect_error(&self.who(&origin, cx), error);
         if self.state.connected {
             self.edit(|state| state.endpoint = state.connected_rpc.clone(), cx);
             cx.emit(SessionEvent::Toast(error));
@@ -1100,11 +1096,7 @@ impl Session {
     /// A node taken off the Recent list.
     pub fn forget(&mut self, url: &str, cx: &mut Context<Self>) {
         let _timed = timed();
-        backend::forget_endpoint(url);
-        self.edit(
-            |state| state.recent_endpoints = backend::recent_endpoints(),
-            cx,
-        );
+        (self.known.clone()).update(cx, |known, cx| known.forget(url, cx));
     }
 
     /// A failure said under the address field (a window that would not
@@ -1121,6 +1113,11 @@ impl Session {
             self.account.clone(),
             self.screen.clone(),
         )
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn known(&self) -> Entity<Known> {
+        self.known.clone()
     }
 
     /// `--live`: a node already reached at `origin`, whose `status` is in

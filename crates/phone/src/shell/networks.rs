@@ -173,6 +173,9 @@ impl Root {
             NetworkAction::Verify(on) => {
                 session.update(cx, |session, cx| session.set_verification(on, cx))
             }
+            NetworkAction::Move(node, to) => {
+                (self.shared.known).update(cx, |known, cx| known.move_network(&node, to, cx))
+            }
             NetworkAction::Apart(_) => {}
         }
     }
@@ -204,7 +207,10 @@ impl Root {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let width = drawer_width(width);
-        let networks = networks_of(self.shared.session.read(cx).get());
+        let networks = networks_of(
+            self.shared.known.read(cx).get(),
+            self.shared.session.read(cx).get(),
+        );
         let rows: Vec<_> = networks
             .iter()
             .enumerate()

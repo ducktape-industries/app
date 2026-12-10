@@ -256,6 +256,92 @@ fn another_networks_notice_opens_its_own_console_and_the_front_one_stays(cx: &mu
     );
 }
 
+fn rail_of(two: &Two, cx: &TestAppContext) -> Vec<(String, bool, usize)> {
+    two.app.windows.read_with(cx, |windows, cx| {
+        let chrome = &windows.own(two.console).expect("the console").chrome;
+        (chrome.read(cx).get().bar.networks.iter())
+            .map(|tile| {
+                let network = &tile.network;
+                (network.name.clone(), network.current(), tile.unread)
+            })
+            .collect()
+    })
+}
+
+fn names_on_rail(two: &Two, cx: &TestAppContext) -> Vec<String> {
+    (rail_of(two, cx).into_iter())
+        .map(|(name, _, _)| name)
+        .collect()
+}
+
+fn on_the_menu_bar(two: &Two, cx: &mut TestAppContext) {
+    two.app.prefs.update(cx, |prefs, cx| {
+        prefs.set_layout(crate::backend::Layout::MenuBar, cx)
+    });
+    cx.run_until_parked();
+}
+
+fn act(
+    two: &Two,
+    action: ducktape_host::session::NetworkAction,
+    from: &Net,
+    cx: &mut TestAppContext,
+) {
+    (two.app.windows).update(cx, |windows, cx| windows.act(action, &from.session, cx));
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn the_rail_tiles_each_network_with_its_own_unread_and_a_dropped_tile_takes_its_place(
+    cx: &mut TestAppContext,
+) {
+    use ducktape_host::session::NetworkAction::Move;
+    let two = two("nets-rail-seed", cx);
+    on_the_menu_bar(&two, cx);
+    let settings = ducktape_host::runtime::notify::Settings {
+        banners: false,
+        in_front: false,
+        views: Default::default(),
+        unasked: None,
+    };
+    let post = view_wire::methods::Notification {
+        title: "a".into(),
+        body: "b".into(),
+        ..Default::default()
+    };
+    let chain = chain_of(&two.a, cx);
+    let _ = (two.app.common.center.lock()).post(&chain, &settings, "chat", "Chat", post, 0);
+    two.a
+        .notifications
+        .update(cx, |notifications, cx| _ = notifications.refresh(cx));
+    cx.run_until_parked();
+    assert_eq!(
+        rail_of(&two, cx),
+        [
+            ("nets-a".to_owned(), false, 1),
+            ("nets-b".to_owned(), true, 0)
+        ]
+    );
+    act(&two, Move(B.into(), 0), &two.b, cx);
+    assert_eq!(
+        names_on_rail(&two, cx),
+        ["nets-b", "nets-a"],
+        "× the dropped tile did not take the first place"
+    );
+    act(&two, Move(B.into(), 1), &two.b, cx);
+    assert_eq!(
+        names_on_rail(&two, cx),
+        ["nets-b", "nets-a"],
+        "× a tile dropped on the one below it moved"
+    );
+    act(&two, Move(B.into(), 2), &two.b, cx);
+    assert_eq!(
+        names_on_rail(&two, cx),
+        ["nets-a", "nets-b"],
+        "× a tile dropped past the last did not go last"
+    );
+}
+
 fn resize(app: &Entities, key: WindowKey, w: f32, h: f32, cx: &mut TestAppContext) -> (f32, f32) {
     let handle = app
         .windows
@@ -339,6 +425,20 @@ fn a_parked_networks_console_keeps_its_place_as_it_moves(cx: &mut TestAppContext
         kept_size(&two.app, &chain_of(&two.b, cx), true, cx),
         Some(moved),
         "B's console, parked behind A's, was not kept under B"
+    );
+}
+
+#[gpui_kit::test]
+fn a_network_forgotten_from_another_net_leaves_the_consoles_rail(cx: &mut TestAppContext) {
+    use ducktape_host::session::NetworkAction::Forget;
+    let two = two("nets-forget-seed", cx);
+    on_the_menu_bar(&two, cx);
+    assert_eq!(names_on_rail(&two, cx), ["nets-a", "nets-b"]);
+    act(&two, Forget(A.into()), &two.a, cx);
+    assert_eq!(
+        names_on_rail(&two, cx),
+        ["nets-b"],
+        "× the console's rail kept a network A's Net forgot"
     );
 }
 

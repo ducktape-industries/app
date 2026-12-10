@@ -4,7 +4,9 @@
 
 use crate::runtime::WindowKey;
 use crate::runtime::notify::Entry;
-use crate::shell::entities::{AccountState, Entities, Net, Prefs, SessionState, Slice, Windows};
+use crate::shell::entities::{
+    AccountState, Entities, Known, KnownState, Net, Prefs, SessionState, Slice, Windows,
+};
 use ducktape_host::session::Link;
 use futures::channel::mpsc::{UnboundedReceiver, unbounded};
 use gpui_kit::{App, AppContext as _, Context, Entity, Subscription};
@@ -172,6 +174,7 @@ fn said(title: &str, body: &str) -> String {
 
 pub(crate) struct Seen<'a> {
     pub(crate) session: &'a SessionState,
+    pub(crate) known: &'a KnownState,
     pub(crate) account: &'a AccountState,
     pub(crate) entries: &'a [Entry],
     pub(crate) paused_until: u64,
@@ -245,7 +248,7 @@ fn you(seen: &Seen, place: &str) -> Item {
         _ => place.to_owned(),
     };
     let mut items = vec![Item::Header("Networks".into())];
-    items.extend(networks_of(session).into_iter().map(|network| {
+    items.extend(networks_of(seen.known, session).into_iter().map(|network| {
         let pick = network
             .offers(Surface::Switcher, false)
             .into_iter()
@@ -488,10 +491,12 @@ pub struct Tray {
     net: Net,
     windows: Entity<Windows>,
     prefs: Entity<Slice<Prefs>>,
+    known: Entity<Known>,
     named: bool,
     _follows: [Subscription; 4],
     _windows: Subscription,
     _prefs: Subscription,
+    _known: Subscription,
 }
 
 fn follows(net: &Net, cx: &mut Context<Tray>) -> [Subscription; 4] {
@@ -542,11 +547,13 @@ pub(crate) fn init(app: &Entities, cx: &mut App) -> (Entity<Tray>, UnboundedRece
             net,
             windows: app.windows.clone(),
             prefs: app.prefs.clone(),
+            known: app.known.clone(),
             named: !crate::backend::config_is_default(),
             _windows: cx.observe(&app.windows, |tray: &mut Tray, windows, cx| {
                 tray.console_moved(&windows, cx)
             }),
             _prefs: cx.observe(&app.prefs, |tray: &mut Tray, _, cx| tray.follow(cx)),
+            _known: cx.observe(&app.known, |tray: &mut Tray, _, cx| tray.follow(cx)),
         };
         tray.follow(cx);
         tray
@@ -577,6 +584,7 @@ impl Tray {
         let listed = self.windows.read(cx).titled(cx);
         let next = Snapshot::of(&Seen {
             session: self.net.session.read(cx).get(),
+            known: self.known.read(cx).get(),
             account: self.net.account.read(cx).get(),
             entries: &entries,
             paused_until,

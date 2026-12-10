@@ -125,6 +125,8 @@ pub(crate) struct Windows {
     /// The pop-outs' windows, derived (`popped_moved`): the console's
     /// chrome lists them.
     popped: Entity<Slice<Popped>>,
+    /// Every Net held, as the chrome's network rail reads them (`held_moved`).
+    held_nets: Entity<Slice<Vec<Net>>>,
     #[cfg(not(target_arch = "wasm32"))]
     sessions: Entity<super::Sessions>,
     /// The program in front: the focused pane's, wherever it is, or the
@@ -261,6 +263,7 @@ impl Windows {
                 this.stop_keeping(cx);
                 async {}
             }),
+            cx.observe(&common.known, |this, _, cx| this.sync_recent(cx)),
         ];
         let mut this = Self {
             common,
@@ -285,6 +288,7 @@ impl Windows {
             slot_feed: None,
             menu_on_top: false,
             popped: cx.new(|_| Slice::new(Popped::default())),
+            held_nets: cx.new(|_| Slice::new(Vec::new())),
             #[cfg(not(target_arch = "wasm32"))]
             sessions: cx.new(|_| super::Sessions::new()),
             active: None,
@@ -360,6 +364,7 @@ impl Windows {
             }),
         ];
         self.nets.push((net.clone(), heard));
+        self.held_moved(cx);
         cx.notify();
     }
 
@@ -592,8 +597,8 @@ impl Windows {
         if self.home.session.read(cx).get().connecting {
             return;
         }
-        let recent = ducktape_host::backend::recent_endpoints();
-        let known = ducktape_host::session::known_networks(&recent)
+        let recent = &self.common.known.read(cx).get().recent_endpoints;
+        let known = ducktape_host::session::known_networks(recent)
             .into_iter()
             .map(|network| network.node().to_owned());
         let reopened = (self.kept.records())
@@ -664,6 +669,7 @@ impl Windows {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn take_move(&mut self, moved: crate::migrate::Moved, cx: &mut Context<Self>) {
         use crate::migrate::Moved;
+        (self.common.known.clone()).update(cx, |known, cx| known.reread(cx));
         match moved {
             Moved::Held { profile, socket } => {
                 self.copies.insert(profile, socket);
@@ -852,8 +858,8 @@ impl Windows {
 
     /// `node`'s chain, as Recent knows it or a kept network names it.
     fn chain_of_node(&self, node: &str, cx: &App) -> Option<String> {
-        let state = self.home.session.read(cx).get();
-        ducktape_host::session::chain_of_node(&state.recent_endpoints, node).or_else(|| {
+        let recent = &self.common.known.read(cx).get().recent_endpoints;
+        ducktape_host::session::chain_of_node(recent, node).or_else(|| {
             (self.kept.records())
                 .find(|(_, kept)| kept.node.as_deref() == Some(node))
                 .map(|(chain, _)| chain.to_owned())
@@ -1061,6 +1067,8 @@ impl Windows {
             popped: self.popped.clone(),
             sidebar: sidebar.clone(),
             seats: net.seats.clone(),
+            held_nets: self.held_nets.clone(),
+            known: self.common.known.clone(),
         }
         .derive(cx);
         let overlay = super::OverlaySources {
@@ -1081,6 +1089,7 @@ impl Windows {
             notifications: net.notifications.clone(),
             chain: net.chain.clone(),
             seats: net.seats.clone(),
+            known: self.common.known.clone(),
             keeps_above: crate::shell::windows::can_keep_above(cx),
         }
         .derive(cx);
@@ -1492,6 +1501,11 @@ impl Windows {
 
     /// `Popped` again: every desk's windows but the console's, and the one
     /// in front while a pop-out is.
+    fn held_moved(&self, cx: &mut App) {
+        let held = self.nets();
+        (self.held_nets).update(cx, |slice, cx| _ = slice.set(held, cx));
+    }
+
     fn popped_moved(&self, cx: &mut App) {
         let mut popped = Popped::default();
         for (key, own) in &self.by_window {
@@ -2672,11 +2686,11 @@ impl Windows {
     }
 
     fn visit_as_guest(&mut self, link: &str, there: &str, cx: &mut Context<Self>) -> bool {
-        let known =
-            ducktape_host::session::known_networks(&ducktape_host::backend::recent_endpoints())
-                .into_iter()
-                .find(|network| network.chain().as_deref() == Some(there))
-                .and_then(|network| Some((network.node().to_owned(), network.genesis?)));
+        let recent = &self.common.known.read(cx).get().recent_endpoints;
+        let known = ducktape_host::session::known_networks(recent)
+            .into_iter()
+            .find(|network| network.chain().as_deref() == Some(there))
+            .and_then(|network| Some((network.node().to_owned(), network.genesis?)));
         let account = self.home.account.read(cx).get().account.clone().flatten();
         let home = self.home.network.reached_client();
         let seen = (known.is_some(), account.is_some(), home.is_some());
@@ -3188,6 +3202,8 @@ impl Windows {
             NetworkAction::Add => self.leave(cx),
             NetworkAction::Manage => self.open_settings(Some(SettingsPage::Networks), cx),
             NetworkAction::Apart(node) => self.open_apart(node, cx),
+            NetworkAction::Move(node, before) => (self.common.known.clone())
+                .update(cx, |known, cx| known.move_network(&node, before, cx)),
             NetworkAction::Forget(node) => from.update(cx, |session, cx| session.forget(&node, cx)),
             NetworkAction::Verify(on) => {
                 from.update(cx, |session, cx| session.set_verification(on, cx))
@@ -3322,6 +3338,7 @@ impl Windows {
         self.nets = kept;
         self.keeping
             .retain(|(net, _)| !gone.iter().any(|(gone, _)| gone == net));
+        self.held_moved(cx);
         cx.notify();
         for (net, heard) in gone {
             drop(heard);

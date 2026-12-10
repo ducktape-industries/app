@@ -21,7 +21,7 @@
 //! a network is one call on `Windows` (`on_windows`), its one owner.
 
 use super::super::entities::{
-    Account, Entities, Founding, Observed, Prefs, Progress, Screen, Session, Slice, Windows,
+    Account, Entities, Founding, Known, Observed, Prefs, Progress, Screen, Session, Slice, Windows,
 };
 use super::super::figure::Figure;
 use super::super::ink::{self, *};
@@ -278,6 +278,7 @@ pub(in crate::shell) struct LauncherLayer {
     founding: Observed<Founding>,
     windows: Entity<Windows>,
     prefs: Observed<Slice<Prefs>>,
+    known: Observed<Known>,
     pub(in crate::shell) spin: Entity<Spin>,
     pub(in crate::shell) fields: Fields,
     endpoint: String,
@@ -448,6 +449,7 @@ impl LauncherLayer {
             founding: Observed::new(&founding, cx),
             windows: entities.windows.clone(),
             prefs: Observed::new(&prefs, cx),
+            known: Observed::new(&entities.known, cx),
             key,
             spin,
             fields,

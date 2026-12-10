@@ -27,7 +27,7 @@
 //!   implements. Read it first.
 //! - [`session`]: the entities every shell draws from (`Session`,
 //!   `Account`, `Chain`, `Screen`, `Rail`, `Seats`, `Notifications`,
-//!   `Prefs`, `Toast`).
+//!   `Prefs`, `Toast`, and `Known`, the networks this device knows).
 //! - [`start`]: `start(Boot) -> (Host, Inbound)`, the stores and entities
 //!   made, the inbound drain spawned.
 //!

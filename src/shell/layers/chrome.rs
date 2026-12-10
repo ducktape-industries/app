@@ -1,5 +1,5 @@
 //! The console's chrome, in the layout the prefs pick: the menu bar across
-//! the window's top (the network, the programs as tabs, then Search (⌘K),
+//! the window's top (the programs as tabs, then Search (⌘K),
 //! the bell, the node's breath, who is signed in, and Settings), or the
 //! sidebar down its left (`sidebar.rs`: the same buttons, and under each
 //! program the windows it has open, its pop-outs too); and the menus
@@ -10,7 +10,8 @@
 //! alone, and a pane's tick never reaches it. It writes one thing,
 //! `DotSlot`: where the node button's 12px well was laid out, read at
 //! prepaint and committed after the frame when it moved. What is placed
-//! against the chrome reads where it sits off `chrome_inset`.
+//! against the chrome reads where it sits off `chrome_inset`. In both layouts the network rail
+//! (`network_rail.rs`) stands down the window's left edge; Headless keeps the network button.
 //!
 //! Each open menu hangs beside its button (`footed`), deferred and
 //! anchored to the button's corner 4px past the chrome; the backdrop under
@@ -35,7 +36,10 @@ use gpui_kit::*;
 
 mod bell;
 mod menus;
+mod network_rail;
 mod sidebar;
+
+pub(in crate::shell) use network_rail::NETWORK_RAIL;
 
 pub(in crate::shell) const BAR: f32 = 36.;
 const HANGING_EDGE: f32 = 1.;
@@ -43,6 +47,15 @@ const HANGING_EDGE: f32 = 1.;
 pub(in crate::shell) const MENU_SIZE: (f32, f32) = (400., 560.);
 pub(in crate::shell) const SIDEBAR: f32 = 220.;
 const SIDEBAR_FOOTER_HEIGHT: f32 = 40.;
+
+/// Where a menu hangs from what opened it.
+#[derive(Clone, Copy)]
+enum Hang {
+    /// From a button, as the layout places its menus.
+    From(Anchor),
+    /// Beside a rail tile, whatever the layout.
+    Beside,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(in crate::shell) struct Inset {
@@ -62,12 +75,19 @@ pub(in crate::shell) fn sidebar_width_of(chosen: Option<f32>, window: &Window) -
 }
 
 pub(in crate::shell) fn sidebar_fitted(width: f32, room: f32) -> f32 {
-    width.clamp(SIDEBAR, (room - crate::ui::layout::MIN_WIDTH).max(SIDEBAR))
+    let beside = room - NETWORK_RAIL - crate::ui::layout::MIN_WIDTH;
+    width.clamp(SIDEBAR, beside.max(SIDEBAR))
 }
 
 pub(in crate::shell) fn chrome_inset(layout: crate::backend::Layout, sidebar: f32) -> Inset {
     match layout {
-        crate::backend::Layout::MenuBar | crate::backend::Layout::Headless => Inset {
+        crate::backend::Layout::MenuBar => Inset {
+            top: BAR,
+            left: NETWORK_RAIL,
+            menus: BAR,
+            alone: false,
+        },
+        crate::backend::Layout::Headless => Inset {
             top: BAR,
             left: 0.,
             menus: BAR,
@@ -75,7 +95,7 @@ pub(in crate::shell) fn chrome_inset(layout: crate::backend::Layout, sidebar: f3
         },
         crate::backend::Layout::Sidebar => Inset {
             top: 0.,
-            left: sidebar,
+            left: NETWORK_RAIL + sidebar,
             menus: SIDEBAR_FOOTER_HEIGHT,
             alone: false,
         },
@@ -402,7 +422,7 @@ impl Chrome {
         id: &'static str,
         role: Role,
         name: &'static str,
-        anchor: Anchor,
+        hang: Hang,
         width: f32,
         body: impl IntoElement,
         ink: &Ink,
@@ -453,13 +473,18 @@ impl Chrome {
                 this.keys_left(window, cx);
             }));
         use crate::backend::Layout;
-        let (anchor, corner) = match (self.drawn.read(cx).get().bar.layout, anchor) {
-            (Layout::MenuBar | Layout::Headless, Anchor::TopLeft) => {
-                (anchor, corner.bottom(px(-5.)).left_0())
+        let (anchor, corner) = match (self.drawn.read(cx).get().bar.layout, hang) {
+            (_, Hang::Beside) => (Anchor::TopLeft, corner.top_0().right(px(-5.))),
+            (Layout::MenuBar | Layout::Headless, Hang::From(Anchor::TopLeft)) => {
+                (Anchor::TopLeft, corner.bottom(px(-5.)).left_0())
             }
-            (Layout::MenuBar | Layout::Headless, _) => (anchor, corner.bottom(px(-5.)).right_0()),
-            (Layout::Sidebar, Anchor::TopLeft) => (anchor, corner.top_0().right(px(-5.))),
-            (Layout::Sidebar, _) => (Anchor::BottomLeft, corner.top(px(-5.)).left_0()),
+            (Layout::MenuBar | Layout::Headless, Hang::From(anchor)) => {
+                (anchor, corner.bottom(px(-5.)).right_0())
+            }
+            (Layout::Sidebar, Hang::From(Anchor::TopLeft)) => {
+                (Anchor::TopLeft, corner.top_0().right(px(-5.)))
+            }
+            (Layout::Sidebar, Hang::From(_)) => (Anchor::BottomLeft, corner.top(px(-5.)).left_0()),
         };
         deferred(
             corner.child(
@@ -505,6 +530,7 @@ impl Chrome {
             Popover::Account => ("account-menu", "Account"),
             Popover::Notifications => ("notifications", "Notifications"),
             Popover::Group(group) => ("group-menu", group),
+            Popover::NetworkTile(_) => ("network-tile-menu", "Network"),
         };
         if self.alone(cx) {
             return self.alone_card(id, Role::Dialog, name, body, ink);
@@ -519,7 +545,7 @@ impl Chrome {
             id,
             Role::Dialog,
             name,
-            Anchor::TopRight,
+            Hang::From(Anchor::TopRight),
             width,
             body,
             ink,
@@ -844,6 +870,7 @@ impl Chrome {
                     Popover::Account => "account-menu",
                     Popover::Notifications => "notifications",
                     Popover::Group(_) => "group-menu",
+                    Popover::NetworkTile(_) => "network-tile-menu",
                 };
                 Some(self.backdrop(id, Overlay::Menu(which), window, cx))
             }
@@ -898,8 +925,16 @@ impl Render for Chrome {
             return self.header(bar, &ink, window, cx);
         }
         match bar.layout {
-            crate::backend::Layout::MenuBar | crate::backend::Layout::Headless => {
-                self.bar(bar, &ink, window, cx)
+            crate::backend::Layout::Headless => self.bar(bar, &ink, window, cx),
+            crate::backend::Layout::MenuBar => {
+                let rail = self.network_rail(&bar, &ink, cx).flex_1().min_h_0();
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .child(self.bar(bar, &ink, window, cx))
+                    .child(rail)
+                    .into_any_element()
             }
             crate::backend::Layout::Sidebar => self.sidebar(bar, &ink, window, cx),
         }
@@ -1063,6 +1098,18 @@ impl Chrome {
             .collect();
         let titlebar = theme::traffic_lights(window);
         let moved = cx.entity().downgrade();
+        let network: Vec<AnyElement> = match bar.layout {
+            crate::backend::Layout::Headless => vec![
+                Self::hung(self.network(&bar, narrow, ink, cx)),
+                div()
+                    .w(px(1.))
+                    .h(px(16.))
+                    .mx(px(6.))
+                    .bg(ink.line)
+                    .into_any_element(),
+            ],
+            _ => Vec::new(),
+        };
         div()
             .id("menubar")
             .control(Role::MenuBar, "Ducktape")
@@ -1077,8 +1124,7 @@ impl Chrome {
             .border_color(ink.line)
             .bg(ink.bg)
             .children(self.menu_backdrop(&bar, window, cx))
-            .child(Self::hung(self.network(&bar, narrow, ink, cx)))
-            .child(div().w(px(1.)).h(px(16.)).mx(px(6.)).bg(ink.line))
+            .children(network)
             .child(
                 crate::a11y::roving(
                     div().id("rail-rows").control(Role::TabList, "Programs"),
@@ -1255,7 +1301,7 @@ impl Chrome {
             "group-menu",
             Role::Menu,
             group,
-            Anchor::TopLeft,
+            Hang::From(Anchor::TopLeft),
             240.,
             div().py(px(4.)).children(rows),
             ink,

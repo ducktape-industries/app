@@ -28,7 +28,8 @@ use ducktape_host::backend::{Appearance, WebLinks};
 use ducktape_host::contract::{KeyLevel, KeyStorage};
 use ducktape_host::runtime::RailRow;
 use ducktape_host::session::{
-    NetworkAction, SessionState, Shared, Surface, networks_of, view_bytes_typed, view_mib,
+    KnownState, NetworkAction, SessionState, Shared, Surface, networks_of, view_bytes_typed,
+    view_mib,
 };
 use ducktape_host::text_input::TextInput;
 use gpui_kit::base::input::InputMode;
@@ -336,7 +337,14 @@ pub fn tab(
     .active(|style| style.opacity(look::PRESSED))
     .on_click(cx.listener(|root, _, _, cx| root.share_log(cx)));
     let quickchat_agent = quickchat_agent_rows(shared, &heading, &drawn, palette, cx);
-    let networks = managed_networks(&drawn.networks, drawn.founded, quickchat_agent, palette, cx);
+    let networks = managed_networks(
+        &drawn.known,
+        &drawn.networks,
+        drawn.founded,
+        quickchat_agent,
+        palette,
+        cx,
+    );
     let add_network = row(
         "account/add-network",
         "icons/plus.svg",
@@ -802,6 +810,7 @@ fn quickchat_agent_rows(
 }
 
 fn managed_networks(
+    known: &KnownState,
     session: &SessionState,
     founded: Option<u64>,
     mut quickchat_agent: Vec<Stateful<Div>>,
@@ -809,7 +818,7 @@ fn managed_networks(
     cx: &mut Context<Root>,
 ) -> Vec<Stateful<Div>> {
     let mut rows = Vec::new();
-    for (at, network) in networks_of(session).into_iter().enumerate() {
+    for (at, network) in networks_of(known, session).into_iter().enumerate() {
         let node = network.node_in_use().clone();
         let said = match (network.current(), founded) {
             (true, Some(founded)) => format!("{} · founded {}", node.host(), day(founded)),

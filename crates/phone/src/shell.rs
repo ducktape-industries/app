@@ -4193,13 +4193,17 @@ mod tests {
             connected: true,
             connected_rpc: ORIGIN.into(),
             network: "testkit".into(),
+            ..SessionState::default()
+        };
+        let known = ducktape_host::session::KnownState {
             recent_endpoints: vec![RecentEndpoint {
                 url: ORIGIN.into(),
                 network: "testkit".into(),
                 ..RecentEndpoint::default()
             }],
-            ..SessionState::default()
+            ..Default::default()
         };
+        shared.known.update(cx, |it, cx| it.seed(known, cx));
         shared
             .session
             .update(cx, |session, cx| session.seed(connected, cx));
@@ -4346,26 +4350,32 @@ mod tests {
             network: network.into(),
             ..RecentEndpoint::default()
         };
-        let on = |url: &str, network: &str, chain: &str, recent| SessionState {
+        let on = |url: &str, network: &str, chain: &str| SessionState {
             connected: true,
             connected_rpc: url.into(),
             network: network.into(),
             chain: chain.into(),
-            recent_endpoints: recent,
             ..SessionState::default()
+        };
+        let listed = |recent| ducktape_host::session::KnownState {
+            recent_endpoints: recent,
+            ..Default::default()
         };
         // there is testkit as `status` answers it; the phone was on it
         // before, and is on home now
         let there = ducklink::ChainId::of("testkit", &[0; 32])
             .unwrap()
             .to_string();
-        let before = on(THERE, "testkit", &there, vec![node(THERE, "testkit")]);
+        let before = on(THERE, "testkit", &there);
+        let known = listed(vec![node(THERE, "testkit")]);
+        shared.known.update(cx, |it, cx| it.seed(known, cx));
         shared
             .session
             .update(cx, |session, cx| session.seed(before, cx));
         cx.run_until_parked();
-        let recent = vec![node(HERE, "home"), node(THERE, "testkit")];
-        let now = on(HERE, "home", "home#0a0a0a0a", recent);
+        let known = listed(vec![node(HERE, "home"), node(THERE, "testkit")]);
+        shared.known.update(cx, |it, cx| it.seed(known, cx));
+        let now = on(HERE, "home", "home#0a0a0a0a");
         shared
             .session
             .update(cx, |session, cx| session.seed(now, cx));
@@ -4496,9 +4506,13 @@ mod tests {
             connected_rpc: THERE.into(),
             network: "testkit".into(),
             chain: there.clone(),
-            recent_endpoints: vec![node(THERE, "testkit")],
             ..SessionState::default()
         };
+        let known = ducktape_host::session::KnownState {
+            recent_endpoints: vec![node(THERE, "testkit")],
+            ..Default::default()
+        };
+        shared.known.update(cx, |it, cx| it.seed(known, cx));
         shared
             .session
             .update(cx, |session, cx| session.seed(before, cx));
@@ -4508,12 +4522,16 @@ mod tests {
             connected_rpc: HERE.into(),
             network: "home".into(),
             chain: "home#0a0a0a0a".into(),
-            recent_endpoints: vec![node(HERE, "home"), node(THERE, "testkit")],
             ..SessionState::default()
+        };
+        let known = ducktape_host::session::KnownState {
+            recent_endpoints: vec![node(HERE, "home"), node(THERE, "testkit")],
+            ..Default::default()
         };
         shared
             .session
             .update(cx, |session, cx| session.seed(now, cx));
+        shared.known.update(cx, |it, cx| it.seed(known, cx));
         cx.run_until_parked();
         ducktape_host::runtime::seat_for_test(&shared.net.network, PROGRAM, 320);
         list(cx);
@@ -4547,16 +4565,7 @@ mod tests {
 
         // far listed too; the tap's switch to it taken over by the
         // reader's own, to another node of the chain in hand
-        ducktape_host::backend::note_endpoint(node(FAR, "far"));
-        let listed = SessionState {
-            recent_endpoints: ducktape_host::backend::recent_endpoints(),
-            ..shared
-                .session
-                .read_with(cx, |session, _| session.get().clone())
-        };
-        shared
-            .session
-            .update(cx, |session, cx| session.seed(listed, cx));
+        (shared.known).update(cx, |known, cx| known.note(node(FAR, "far"), cx));
         registrar.update(cx, |this, _| this.heard(FAR, &far));
         let to_far = ducklink::mint(&far, PROGRAM, &[]).unwrap();
         tap(&to_far, cx);
@@ -5233,17 +5242,15 @@ mod tests {
         use ducktape_host::backend::RecentEndpoint;
         let (root, _, cx) = phone(cx);
         let shared = root.read_with(cx, |root, _| root.shared.clone());
-        let mut known = shared
-            .session
-            .read_with(cx, |session, _| session.get().clone());
-        known.recent_endpoints = vec![RecentEndpoint {
-            url: "http://127.0.0.1:1".into(),
-            network: "testkit".into(),
-            ..RecentEndpoint::default()
-        }];
-        shared
-            .session
-            .update(cx, |session, cx| session.seed(known, cx));
+        let known = ducktape_host::session::KnownState {
+            recent_endpoints: vec![RecentEndpoint {
+                url: "http://127.0.0.1:1".into(),
+                network: "testkit".into(),
+                ..RecentEndpoint::default()
+            }],
+            ..Default::default()
+        };
+        shared.known.update(cx, |it, cx| it.seed(known, cx));
         run_out(cx);
         let width = root.read_with(cx, |root, _| root.width);
         root.update(cx, |root, cx| root.drag(width * 0.75, 0., cx));

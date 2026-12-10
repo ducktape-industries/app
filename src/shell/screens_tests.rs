@@ -262,7 +262,7 @@ fn the_key_step_asks_nothing_about_accounts_and_the_account_step_does(cx: &mut T
 #[gpui_kit::test]
 fn recent_endpoint_rows_and_their_forget_buttons_are_tab_reachable(cx: &mut TestAppContext) {
     let mut seed = Seed::boot();
-    seed.session.recent_endpoints = vec![crate::backend::RecentEndpoint {
+    seed.known.recent_endpoints = vec![crate::backend::RecentEndpoint {
         url: "http://127.0.0.1:9000".to_string(),
         network: "testkit".to_string(),
         ..Default::default()
@@ -541,32 +541,8 @@ fn add_a_device_opens_with_its_code_field_empty(cx: &mut TestAppContext) {
 fn the_network_switcher_names_the_network_and_its_menu_marks_the_current_one(
     cx: &mut TestAppContext,
 ) {
-    let mut seed = Seed::boot();
-    seed.roster = Default::default();
-    seed.screen = Screen::Desk;
-    seed.session.connected = true;
-    seed.session.network = "testkit".into();
-    seed.session.connected_rpc = "http://127.0.0.1:1".into();
-    seed.session.recent_endpoints = vec![
-        crate::backend::RecentEndpoint {
-            url: "http://127.0.0.1:1".into(),
-            network: "testkit".into(),
-            founded: 1,
-            ..Default::default()
-        },
-        crate::backend::RecentEndpoint {
-            url: "http://127.0.0.1:2".into(),
-            network: "testkit".into(),
-            founded: 2,
-            ..Default::default()
-        },
-        crate::backend::RecentEndpoint {
-            url: "http://127.0.0.1:3".into(),
-            network: "testkit".into(),
-            founded: 1,
-            ..Default::default()
-        },
-    ];
+    let mut seed = two_testkits();
+    seed.prefs.layout = Some(crate::backend::Layout::Headless);
     let (_view, mut native) = open((seed, Overlay::Network), cx);
     let nodes = native.update(draw);
     let switcher = find(&nodes, "Button", "Network: testkit");
@@ -586,6 +562,68 @@ fn the_network_switcher_names_the_network_and_its_menu_marks_the_current_one(
 }
 
 #[gpui_kit::test]
+fn the_rail_has_a_tile_per_network_in_place_of_the_switcher(cx: &mut TestAppContext) {
+    let mut seed = two_testkits();
+    seed.prefs.layout = Some(crate::backend::Layout::MenuBar);
+    let (_view, mut native) = open(seed, cx);
+    let nodes = native.update(draw);
+    let named = |role: &str| -> Vec<String> {
+        (nodes.as_array().unwrap().iter())
+            .filter(|node| node["role"] == role)
+            .filter_map(|node| node["name"].as_str().map(str::to_owned))
+            .collect()
+    };
+    assert!(
+        !named("Button")
+            .iter()
+            .any(|name| name.starts_with("Network:")),
+        "the rail stands in for the switcher"
+    );
+    find(&nodes, "Toolbar", "Networks");
+    find(&nodes, "Button", "testkit · 127.0.0.1:1, current network");
+    find(&nodes, "Button", "testkit · 127.0.0.1:2");
+    let tiles = (nodes.as_array().unwrap().iter())
+        .filter(|node| {
+            let id = node["id"].as_str().unwrap_or_default();
+            id.starts_with("shell:network-rail/http")
+        })
+        .count();
+    assert_eq!(tiles, 2, "the network's second node got a tile of its own");
+    find(&nodes, "Button", "Add a network…");
+    find(&nodes, "Button", "Manage networks…");
+}
+
+fn two_testkits() -> Seed {
+    let mut seed = Seed::boot();
+    seed.roster = Default::default();
+    seed.screen = Screen::Desk;
+    seed.session.connected = true;
+    seed.session.network = "testkit".into();
+    seed.session.connected_rpc = "http://127.0.0.1:1".into();
+    seed.known.recent_endpoints = vec![
+        crate::backend::RecentEndpoint {
+            url: "http://127.0.0.1:1".into(),
+            network: "testkit".into(),
+            founded: 1,
+            ..Default::default()
+        },
+        crate::backend::RecentEndpoint {
+            url: "http://127.0.0.1:2".into(),
+            network: "testkit".into(),
+            founded: 2,
+            ..Default::default()
+        },
+        crate::backend::RecentEndpoint {
+            url: "http://127.0.0.1:3".into(),
+            network: "testkit".into(),
+            founded: 1,
+            ..Default::default()
+        },
+    ];
+    seed
+}
+
+#[gpui_kit::test]
 fn settings_networks_offers_each_network_and_each_of_its_nodes(cx: &mut TestAppContext) {
     let mut seed = Seed::boot();
     seed.roster = Default::default();
@@ -599,7 +637,7 @@ fn settings_networks_offers_each_network_and_each_of_its_nodes(cx: &mut TestAppC
         founded,
         ..Default::default()
     };
-    seed.session.recent_endpoints = vec![
+    seed.known.recent_endpoints = vec![
         node("http://127.0.0.1:1", "testkit", 1),
         node("http://127.0.0.1:2", "away", 2),
         node("http://127.0.0.1:3", "testkit", 1),

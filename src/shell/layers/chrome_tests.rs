@@ -309,7 +309,7 @@ fn a_folded_tab_with_no_icon_to_draw_is_its_initial(cx: &mut TestAppContext) {
         })
     };
     let whole = widths(&mut native);
-    native.simulate_resize(size(px(480.), px(800.)));
+    native.simulate_resize(size(px(400.), px(800.)));
     native.run_until_parked();
     let folded = widths(&mut native);
     assert!(folded[1] < whole[1], "the bar did not fold: {folded:?}");

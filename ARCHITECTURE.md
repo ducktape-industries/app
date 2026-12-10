@@ -582,7 +582,7 @@ items and busy frame), so with motion off an app with nothing moving
 draws nothing.
 
 - **Session** (`crates/host/src/session/node.rs`). `SessionState`, compared
-  before it notifies: the endpoint being typed and the recent ones, the
+  before it notifies: the endpoint being typed, the
   node reached (`connected_rpc`, `network`, `chain`, `other_chain`),
   `connecting` and the node it reaches for (`reaching`: the address the
   attempt was started with, not the field's text), `link` (`Link`:
@@ -600,6 +600,25 @@ draws nothing.
   `Screen`, and pushes the network into `Account::take_up`. Strictly one
   way — Session → Account → Screen — because an entity read under its own
   `update` panics: `Account` never reads `Session`.
+- **Nets** (`shell/entities/windows.rs`). One app process holds every
+  network this device knows at once. `Windows` keeps a `Net` for each (its
+  own `Session`, `Account`, `Chain`, `Rail`, `Notifications`, `Seats`),
+  connected whether a window shows it or not (`sync_recent`); a network
+  whose node does not answer rests until the retry. A console shows one
+  Net (`home`): switching to a network already held moves the console to
+  its Net, or brings that network's own console forward, without
+  connecting again (`switch_by`), and Open separately gives a network a
+  console of its own (`open_apart`). The Nets held are a slice of their
+  own (`held_nets`), from which the network rail reads each network's unread
+  count and whether it is connecting (`chrome_drawn.rs`, `NetworkTile`).
+- **Known** (`crates/host/src/session/known.rs`). The one owner of the
+  networks this device knows, for every Net and window: `KnownState`, the
+  nodes reached (most recent first, the boot node first) and the rail's
+  order, as prefs.json keeps them. Every write of them (a node reached, a
+  sign-in noted, a forget, a move) goes through `Known`, which writes
+  prefs.json, reads it back and notifies only when it moved; every list of
+  networks and every `Session` reads it, so a forget on one Net reaches
+  each window's rail at once.
 - **Account** (`crates/host/src/session/account.rs`). `AccountState`: `key`
   (the seat's `KeySeat` for the network, copied only by `seat_moved`),
   `account`, `busy`, `error`, `approve`,
@@ -766,13 +785,20 @@ draws nothing.
   `native::dock` keeps a Dock icon only while a window is open; adding a
   network ("Add a network…" in the Networks menu, Settings › Networks, the tray or
   Spotlight, each `NetworkAction::Add` to `Windows::act`, which calls `Windows::leave`) opens
-  the console on the launcher of the network it starts. Every list of networks (the Networks
-  menu, Spotlight, the tray, Settings › Networks, Connect, the phone's drawer and Settings tab)
-  draws `ducktape_host::session::networks_of`, one row per network with its nodes, and hands
-  its pick to its shell's one handler (`Windows::act`, the phone's `Root::act`). The switchers
-  only switch, add and open the manager; the manager (Settings › Networks, the phone's Settings
-  tab) also opens a network separately, sets verification and uses or forgets each node, and
-  Connect forgets the node a row shows.
+  the console on the launcher of the network it starts. Every list of networks (the network
+  rail, the Networks menu, Spotlight, the tray, Settings › Networks, Connect, the phone's drawer
+  and Settings tab) draws `ducktape_host::session::networks_of`, one row per network with its
+  nodes, read off `Known`, in the order the rail keeps (`backend::network_order`, kept in
+  prefs.json beside the nodes: a network reached first takes the last place, a forgotten one
+  leaves, a rail tile dropped on another stands before it and one dropped below the last goes
+  last, `NetworkAction::Move`), and hands its pick to its shell's
+  one handler (`Windows::act`, the phone's `Root::act`). The network rail
+  (`layers/chrome/network_rail.rs`) stands down the console's left in the Sidebar and MenuBar
+  layouts, in place of their network button; Headless and a pop-out's header keep the button
+  and its Networks menu. The switchers only switch, add and open the manager; a rail tile's
+  menu also opens its network separately; the manager (Settings › Networks, the phone's
+  Settings tab) also opens a network separately, sets verification and uses or forgets each
+  node, and Connect forgets the node a row shows.
 - **Layers.** `layers::WindowRoot` (`layers/root.rs`, one thin uncached
   view per OS window) holds `Entities` (every app-wide entity and
   `Windows`) and lays the window's layers out as siblings. Before the desk

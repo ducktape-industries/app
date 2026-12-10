@@ -1,10 +1,11 @@
 //! The sidebar (the Sidebar layout): the chrome as a column down the console's left, `SIDEBAR` wide
-//! or as wide as its right edge was dragged. Top to bottom: the network, Search, the view of the
-//! network's `sidebar` program in its slot, and a footer with the bell, the node, who and the gear.
+//! or as wide as its right edge was dragged, beside the network rail. Top to bottom: the network's
+//! name, Search, the view of its `sidebar` program in its slot, and a footer with the bell, the
+//! node, who and the gear.
 
 use super::{Bar, Chrome, SIDEBAR_FOOTER_HEIGHT, drag_handle, sidebar_fitted, sidebar_width};
 use crate::a11y::Control as _;
-use crate::shell::ink::Ink;
+use crate::shell::ink::{Ink, sans};
 use crate::shell::{layout, theme};
 use gpui_kit::*;
 
@@ -18,17 +19,21 @@ impl Chrome {
     ) -> AnyElement {
         self.bar_drawn = None;
         let titlebar = theme::traffic_lights(window);
-        let (network, menu) = self.network(&bar, false, ink, cx);
         let network = div()
             .relative()
             .h(px(super::BAR))
             .flex_shrink_0()
             .flex()
             .items_center()
-            .pl(px(titlebar.unwrap_or(14.) - 10.))
-            .child(network)
-            .child(drag_handle("sidebar-handle", titlebar))
-            .children(menu);
+            .pl(px(titlebar.unwrap_or(14.)))
+            .child(
+                sans(500, 13.)
+                    .text_color(ink.ink)
+                    .truncate()
+                    .child(bar.network.clone()),
+            )
+            .child(drag_handle("sidebar-handle", titlebar));
+        let rail = self.network_rail(&bar, ink, cx);
         let search = self
             .search(false, ink)
             .w_full()
@@ -68,10 +73,19 @@ impl Chrome {
             .bg(ink.bg)
             .children(self.menu_backdrop(&bar, window, cx))
             .child(network)
-            .child(search)
-            .child(line())
-            .child(self.slot(cx))
-            .child(footer)
+            .child(
+                div().flex_1().min_h_0().flex().child(rail).child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(search)
+                        .child(line())
+                        .child(self.slot(cx))
+                        .child(footer),
+                ),
+            )
             .child(self.sidebar_grip(cx))
             .into_any_element()
     }
@@ -173,12 +187,12 @@ fn dragged(start: f32, by: f32, room: f32) -> f32 {
 
 #[cfg(test)]
 mod grip_tests {
-    use super::super::SIDEBAR;
+    use super::super::{NETWORK_RAIL, SIDEBAR};
     use super::{dragged, layout, sidebar_fitted};
 
     #[test]
     fn a_kept_width_gives_way_to_a_narrower_window() {
-        let room = SIDEBAR + layout::MIN_WIDTH + 200.;
+        let room = NETWORK_RAIL + SIDEBAR + layout::MIN_WIDTH + 200.;
         assert_eq!(sidebar_fitted(1500., room), SIDEBAR + 200.);
         assert_eq!(sidebar_fitted(1500., SIDEBAR), SIDEBAR);
         assert_eq!(sidebar_fitted(SIDEBAR + 50., room), SIDEBAR + 50.);
@@ -186,7 +200,7 @@ mod grip_tests {
 
     #[test]
     fn a_dragged_sidebar_stays_between_its_own_width_and_the_desks_least() {
-        let room = SIDEBAR + layout::MIN_WIDTH + 200.;
+        let room = NETWORK_RAIL + SIDEBAR + layout::MIN_WIDTH + 200.;
         assert_eq!(dragged(SIDEBAR, 80., room), SIDEBAR + 80.);
         assert_eq!(dragged(SIDEBAR + 80., -500., room), SIDEBAR);
         assert_eq!(dragged(SIDEBAR, 5000., room), SIDEBAR + 200.);

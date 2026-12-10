@@ -29,19 +29,19 @@ mod spotlight;
 mod toast_drawn;
 mod windows;
 
-pub(crate) use chrome_drawn::{Bar, ChromeDrawn, ChromeSources};
+pub(crate) use chrome_drawn::{Bar, ChromeDrawn, ChromeSources, NetworkTile};
 pub(crate) use desk::Desk;
 pub(crate) use dot::{DotDrawn, DotSlot, DotSources};
 #[cfg(test)]
 pub(crate) use ducktape_host::session::AccountStep;
 pub(crate) use ducktape_host::session::{
-    Account, AccountEvent, Adding, Chain, Common, Derived, Founding, FoundingState, Net, NodeAt,
-    Notifications, Observed, Phase, Prefs, Progress, Provider, Rail, Reads, Screen, Seats, Session,
-    SessionEvent, SessionState, Shared, Slice, Teardown, TeardownRow, TeardownState, TeardownStep,
-    Toast, Way, permission, spawn_on_runtime,
+    Account, AccountEvent, Adding, Chain, Common, Derived, Founding, FoundingState, Known, Net,
+    NodeAt, Notifications, Observed, Phase, Prefs, Progress, Provider, Rail, Reads, Screen, Seats,
+    Session, SessionEvent, SessionState, Shared, Slice, Teardown, TeardownRow, TeardownState,
+    TeardownStep, Toast, Way, permission, spawn_on_runtime,
 };
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use ducktape_host::session::{AccountState, Secret};
+pub(crate) use ducktape_host::session::{AccountState, KnownState, Secret};
 pub(crate) use front::{Front, Listed, Popped};
 pub(crate) use help_drawn::{HelpDrawn, HelpSources};
 pub(crate) use overlay_drawn::{DialogStates, OverlayDrawn, OverlaySources};

@@ -130,7 +130,10 @@ fn a_press_on_a_window_behind_brings_it_to_the_front(cx: &mut TestAppContext) {
     });
     // the second cascades down and right of the first: the first's
     // top-left corner stays uncovered
-    let behind = gpui_kit::point(px(first.x + 14.), px(layers::BAR + first.y + 14.));
+    let behind = gpui_kit::point(
+        px(layers::NETWORK_RAIL + first.x + 14.),
+        px(layers::BAR + first.y + 14.),
+    );
     // over a menu's backdrop the press closes the menu, and raises nothing
     show(&view, Some(Overlay::Menu(Popover::Account)), &mut native);
     native.update(|window, cx| {
@@ -256,14 +259,14 @@ fn a_filled_window_covers_the_desk_and_restore_puts_it_back(cx: &mut TestAppCont
         (layout.focused, pane.frame.unwrap(), pane.instance)
     });
     let (width, height) = layers::tests::WINDOW;
-    let bar = layers::BAR;
+    let (bar, rail) = (layers::BAR, layers::NETWORK_RAIL);
     pane(&view, PaneMessage::Fill, &mut native);
-    let whole = [0, bar as i64, width as i64, height as i64];
+    let whole = [rail as i64, bar as i64, width as i64, height as i64];
     assert_eq!(pane_box(&mut native, index), whole);
     assert_eq!(
         bounds(&mut native, &format!("pane/{index}/view")),
         [
-            0,
+            rail as i64,
             (bar + layers::FILL_STRIP) as i64,
             width as i64,
             height as i64
@@ -273,7 +276,7 @@ fn a_filled_window_covers_the_desk_and_restore_puts_it_back(cx: &mut TestAppCont
     let seat = native.update(|_, cx| app.seats.read(cx).seat(instance).unwrap());
     assert_eq!(
         native.update(|_, cx| seat.read(cx).body()),
-        Some((width, height - bar - layers::FILL_STRIP)),
+        Some((width - rail, height - bar - layers::FILL_STRIP)),
         "its view is laid out at the filled size"
     );
     // its right edge sizes nothing, its strip moves nothing
@@ -322,7 +325,7 @@ fn a_filled_window_covers_the_desk_and_restore_puts_it_back(cx: &mut TestAppCont
     native.update(|window, cx| press(&format!("pane/{index}/restore"), window, cx));
     settle(&mut native);
     assert!(!native.update(|_, cx| view.read(cx).layout(cx).filled));
-    let at = |x: f32, y: f32| [x as i64, (bar + y) as i64];
+    let at = |x: f32, y: f32| [(rail + x) as i64, (bar + y) as i64];
     let [x0, y0] = at(frame.x, frame.y);
     let [x1, y1] = at(frame.x + frame.w, frame.y + frame.h);
     assert_eq!(
@@ -752,7 +755,10 @@ fn settings_moves_by_its_title_strip_and_stays_inside(cx: &mut TestAppContext) {
     // past the top left: 12px inside the scrim's corner, as far as it goes
     drag(&mut native, strip(moved), (-5000., -5000.));
     let [x0, y0, ..] = card(&mut native);
-    assert_eq!([x0, y0], [12, layers::BAR as i64 + 12]);
+    assert_eq!(
+        [x0, y0],
+        [layers::NETWORK_RAIL as i64 + 12, layers::BAR as i64 + 12]
+    );
     // a taller window, past the bottom right: the whole dialog 12px
     // inside that corner, its body too
     let (width, height) = layers::tests::WINDOW;
@@ -927,7 +933,12 @@ fn a_view_that_draws_widens_the_window_it_came_to(cx: &mut TestAppContext) {
     let width = |native: &mut VisualTestContext| {
         native.update(|_, cx| view.read(cx).layout(cx).panes[0].frame.unwrap().w)
     };
-    assert_eq!(width(&mut native), 768., "60% of the desk, no view yet");
+    let desk = layers::tests::WINDOW.0 - layers::NETWORK_RAIL;
+    assert_eq!(
+        width(&mut native),
+        (desk * 0.6).round(),
+        "60% of the desk, no view yet"
+    );
     let tab = native.update(|_, cx| {
         let instance = view.read(cx).layout(cx).panes[0].instance;
         app.seats
@@ -2357,7 +2368,8 @@ fn the_desk_size_is_committed_after_the_frame_not_during_it(cx: &mut TestAppCont
     let desk =
         |native: &mut VisualTestContext| native.update(|_, cx| view.read(cx).layout(cx).desk);
     // the fixture delivered the first frame's callback
-    assert_eq!(desk(&mut native), Some((1280., 800. - layers::BAR)));
+    let rail = layers::NETWORK_RAIL;
+    assert_eq!(desk(&mut native), Some((1280. - rail, 800. - layers::BAR)));
     native.simulate_resize(size(px(1000.), px(700.)));
     native.run_until_parked();
     // the window drew at its new size; the model still has the old one
@@ -2366,12 +2378,12 @@ fn the_desk_size_is_committed_after_the_frame_not_during_it(cx: &mut TestAppCont
     });
     assert_eq!(
         desk(&mut native),
-        Some((1280., 800. - layers::BAR)),
+        Some((1280. - rail, 800. - layers::BAR)),
         "the draw itself moved the desk"
     );
     let ran = native.update(|window, cx| window.simulate_next_frame(cx));
     assert!(ran > 0, "the frame asked for no callback");
-    assert_eq!(desk(&mut native), Some((1000., 700. - layers::BAR)));
+    assert_eq!(desk(&mut native), Some((1000. - rail, 700. - layers::BAR)));
     // the same size again: nothing to commit, no callback asked for
     native.update(|window, cx| {
         ducktape_host::render::draw_frame(window, cx);
@@ -2381,7 +2393,7 @@ fn the_desk_size_is_committed_after_the_frame_not_during_it(cx: &mut TestAppCont
         0,
         "a frame at the same size asked for a callback"
     );
-    assert_eq!(desk(&mut native), Some((1000., 700. - layers::BAR)));
+    assert_eq!(desk(&mut native), Some((1000. - rail, 700. - layers::BAR)));
 }
 
 /// What opens or closes over the desk reaches the panes by their window's

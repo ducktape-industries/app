@@ -2,8 +2,8 @@
 //! hand marked, and what a switcher or the manager offers on each row. Every shell draws these rows
 //! and hands what is picked, as a `NetworkAction`, to its one handler.
 
-use super::SessionState;
-use crate::backend::RecentEndpoint;
+use super::{KnownState, SessionState};
+use crate::backend::{NetworkPlace, RecentEndpoint};
 
 /// One network this device reached, with its nodes most recent first.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,7 +27,7 @@ pub struct KnownNetwork {
 /// What a row hands its shell's handler.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NetworkAction {
-    /// Reach this node; the network in hand is left once it answers.
+    /// Show this node's network: the one the shell already holds, else reached anew.
     Switch(String),
     /// Leave for Connect, where a network is added.
     Add,
@@ -35,17 +35,22 @@ pub enum NetworkAction {
     Manage,
     /// Open this node's network in a copy of the app of its own.
     Apart(String),
+    /// Stand this node's network before the network at this place on the rail, last past the end.
+    Move(String, usize),
     /// Take this node off the list.
     Forget(String),
     /// Verify everything on the node in hand, or stop.
     Verify(bool),
 }
 
-/// Where rows are drawn: a switcher only switches, the manager does everything.
+/// Where rows are drawn: a switcher only switches, the rail's tile menu switches and opens apart,
+/// the manager does everything.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Surface {
     /// The header menu, Spotlight, the tray, the phone's drawer.
     Switcher,
+    /// The menu a tile of the desktop's network rail opens.
+    Rail,
     /// Settings › Networks, the phone's settings.
     Manager,
 }
@@ -83,9 +88,10 @@ pub fn known_networks(recent: &[RecentEndpoint]) -> Vec<KnownNetwork> {
     networks
 }
 
-/// The session's networks, the node in hand and its verification marked on its row.
-pub fn networks_of(state: &SessionState) -> Vec<KnownNetwork> {
-    let mut networks = known_networks(&state.recent_endpoints);
+/// The networks `known` lists in the order they stand on the rail, the session's node in hand and
+/// its verification marked on its row.
+pub fn networks_of(known: &KnownState, state: &SessionState) -> Vec<KnownNetwork> {
+    let mut networks = known_networks(&known.recent_endpoints);
     for network in &mut networks {
         let holds_the_node_in_hand = network
             .nodes
@@ -96,6 +102,13 @@ pub fn networks_of(state: &SessionState) -> Vec<KnownNetwork> {
             network.verifying = state.connected.then_some(state.verify_everything);
         }
     }
+    let order = &known.network_order;
+    networks.sort_by_key(|network| {
+        let place = network.place();
+        (order.iter())
+            .position(|placed| placed.is(&place))
+            .unwrap_or(order.len())
+    });
     networks
 }
 
@@ -117,12 +130,16 @@ pub fn chain_of_node(recent: &[RecentEndpoint], url: &str) -> Option<String> {
 
 impl KnownNetwork {
     fn holds(&self, node: &RecentEndpoint) -> bool {
-        let same_name = self.name == node.network && self.founded == node.founded;
-        let genesis_differs = matches!(
-            (self.genesis, node.genesis),
-            (Some(ours), Some(theirs)) if ours != theirs
-        );
-        same_name && !genesis_differs
+        self.place().holds(node)
+    }
+
+    /// Its place on the rail: the name, founding and genesis that tell it apart.
+    pub fn place(&self) -> NetworkPlace {
+        NetworkPlace {
+            network: self.name.clone(),
+            founded: self.founded,
+            genesis: self.genesis,
+        }
     }
 
     /// The node a path that wants one node of this network reaches: its most recent.
@@ -167,11 +184,13 @@ impl KnownNetwork {
     pub fn offers(&self, surface: Surface, separable: bool) -> Vec<NetworkAction> {
         let switch = (!self.current()).then(|| NetworkAction::Switch(self.node().to_owned()));
         let opens_apart = separable && !self.current() && self.chain().is_some();
+        let apart = opens_apart.then(|| NetworkAction::Apart(self.node().to_owned()));
         match surface {
             Surface::Switcher => switch.into_iter().collect(),
+            Surface::Rail => switch.into_iter().chain(apart).collect(),
             Surface::Manager => switch
                 .into_iter()
-                .chain(opens_apart.then(|| NetworkAction::Apart(self.node().to_owned())))
+                .chain(apart)
                 .chain(self.verifying.map(|on| NetworkAction::Verify(!on)))
                 .collect(),
         }
@@ -212,13 +231,84 @@ mod tests {
         }
     }
 
-    fn session(recent: Vec<RecentEndpoint>, in_hand: &str) -> SessionState {
+    fn session(in_hand: &str) -> SessionState {
         SessionState {
             connected: true,
             connected_rpc: in_hand.into(),
-            recent_endpoints: recent,
             ..SessionState::default()
         }
+    }
+
+    fn known(recent: Vec<RecentEndpoint>) -> KnownState {
+        KnownState {
+            recent_endpoints: recent,
+            network_order: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn networks_stand_in_the_rail_order_whichever_node_was_reached_last() {
+        let recent = vec![
+            node("http://b", "beta", 2, Some(2)),
+            node("http://a", "alpha", 1, None),
+        ];
+        let state = session("http://b");
+        let mut known = known(recent);
+        let names = |known: &KnownState| -> Vec<String> {
+            networks_of(known, &state)
+                .into_iter()
+                .map(|network| network.name)
+                .collect()
+        };
+        assert_eq!(
+            names(&known),
+            ["beta", "alpha"],
+            "× with no order kept, the list's"
+        );
+        known.network_order = vec![
+            NetworkPlace {
+                network: "alpha".into(),
+                founded: 1,
+                genesis: Some([1; 32]),
+            },
+            NetworkPlace {
+                network: "beta".into(),
+                founded: 2,
+                genesis: None,
+            },
+        ];
+        assert_eq!(names(&known), ["alpha", "beta"]);
+    }
+
+    #[test]
+    fn a_rail_tile_switches_and_opens_apart_where_the_shell_can() {
+        let recent = vec![
+            node("http://here", "home", 1, Some(1)),
+            node("http://there", "away", 2, Some(2)),
+            node("http://nowhere", "unsaid", 3, None),
+        ];
+        let networks = networks_of(&known(recent), &session("http://here"));
+        assert!(
+            networks[0].offers(Surface::Rail, true).is_empty(),
+            "× the current tile offers"
+        );
+        assert_eq!(
+            networks[1].offers(Surface::Rail, true),
+            [
+                NetworkAction::Switch("http://there".into()),
+                NetworkAction::Apart("http://there".into()),
+            ]
+        );
+        assert_eq!(
+            networks[1].offers(Surface::Rail, false),
+            [NetworkAction::Switch("http://there".into())],
+            "× a shell that opens nothing apart offered it"
+        );
+        assert_eq!(
+            networks[2].offers(Surface::Rail, true),
+            [NetworkAction::Switch("http://nowhere".into())],
+            "× a network with no genesis opened apart"
+        );
     }
 
     #[test]
@@ -269,7 +359,7 @@ mod tests {
             node("http://there", "away", 2, Some(2)),
             node("http://here2", "home", 1, Some(1)),
         ];
-        let networks = networks_of(&session(recent, "http://here"));
+        let networks = networks_of(&known(recent), &session("http://here"));
         let (home, away) = (&networks[0], &networks[1]);
         assert!(home.current());
         assert_eq!(home.verifying, Some(false));
@@ -314,9 +404,9 @@ mod tests {
             node("http://here", "home", 1, Some(1)),
             node("http://there", "away", 2, None),
         ];
-        let mut state = session(recent, "http://here");
+        let mut state = session("http://here");
         state.connected = false;
-        let networks = networks_of(&state);
+        let networks = networks_of(&known(recent), &state);
         assert_eq!(networks[0].verifying, None);
         assert!(networks[0].offers(Surface::Manager, true).is_empty());
         assert_eq!(

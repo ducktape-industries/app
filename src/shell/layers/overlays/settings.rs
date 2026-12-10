@@ -1537,7 +1537,7 @@ impl OverlayLayer {
             )
         };
         let separable = cfg!(not(target_arch = "wasm32"));
-        let networks = networks_of(session);
+        let networks = networks_of(&states.known, session);
         let blocks: Vec<Div> = networks
             .iter()
             .map(|network| {

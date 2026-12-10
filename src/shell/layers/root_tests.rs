@@ -1,11 +1,11 @@
 //! The window's layers, counted: each draws for what it observes and for
 //! nothing else (P1, P6 in the app), and the root lays them out as the
 //! window's kind and screen say (docs/perf/shell.md).
-use super::BAR;
 use super::tests::{
     Seed, frame, line, open_console, pane, polled, pop_out, reconnecting, set_motion, set_screen,
     toast, tree_renders,
 };
+use super::{BAR, NETWORK_RAIL as RAIL};
 use crate::shell::PaneMessage;
 use crate::shell::entities::tests::{source, status};
 use crate::shell::entities::{Overlay, Popover, Screen};
@@ -86,7 +86,7 @@ fn a_still_chain_draws_no_frame(cx: &mut TestAppContext) {
             connected: true,
             network: "testkit".into(),
             chain: "testkit".into(),
-            ..SessionState::booted()
+            ..SessionState::booted(&ducktape_host::session::KnownState::load())
         };
         session.heads_through(fed);
         session.seed_connected(on_node, source, cx)
@@ -806,8 +806,8 @@ fn a_cached_dialog_dims_the_panes(cx: &mut TestAppContext) {
                     scrim.bounds.size.width.0,
                     scrim.bounds.size.height.0,
                 ),
-                (BAR * scale, 1280. * scale, (800. - BAR) * scale),
-                "{overlay:?}'s scrim fills the window under the bar"
+                (BAR * scale, (1280. - RAIL) * scale, (800. - BAR) * scale),
+                "{overlay:?}'s scrim fills the window under the bar, beside the rail"
             );
             let pane = quads
                 .iter()
@@ -868,19 +868,28 @@ fn a_dialog_follows_the_chrome_when_the_layout_switches(cx: &mut TestAppContext)
     };
     assert_eq!(
         placed(&mut native),
-        ([0., BAR, 1280., 800. - BAR], [260., BAR + 72.]),
-        "under the bar"
+        (
+            [RAIL, BAR, 1280. - RAIL, 800. - BAR],
+            [260. + RAIL / 2., BAR + 72.]
+        ),
+        "under the bar, beside the rail"
     );
     switch(Layout::Sidebar, &mut native);
     assert_eq!(
         placed(&mut native),
-        ([220., 0., 1060., 800.], [220. + 150., 74.]),
+        (
+            [RAIL + 220., 0., 1060. - RAIL, 800.],
+            [220. + 150. + RAIL / 2., 74.]
+        ),
         "right of the sidebar"
     );
     switch(Layout::MenuBar, &mut native);
     assert_eq!(
         placed(&mut native),
-        ([0., BAR, 1280., 800. - BAR], [260., BAR + 72.]),
+        (
+            [RAIL, BAR, 1280. - RAIL, 800. - BAR],
+            [260. + RAIL / 2., BAR + 72.]
+        ),
         "under the bar again"
     );
     assert_eq!(super::tests::open_now(&view, &mut native), Some(settings));
