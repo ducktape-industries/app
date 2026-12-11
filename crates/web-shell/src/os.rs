@@ -11,8 +11,8 @@ pub mod secrets;
 
 pub use banners::{ask_on_first_gesture, hear, permission};
 use ducktape_host::contract::{
-    ArtifactFrames, Artifacts, Banners, Dirs, Files, KeyKind, KeyLevel, KeyOpen, KeyRefusal,
-    KeyStorage, Limits, MintInvite, NewWindow, OsFacts, OsServices, Passkeys, Preload, Secrets,
+    ArtifactFrames, Artifacts, Banners, Dirs, Files, KeyKind, KeyLevel, KeyRefusal, KeyStorage,
+    Limits, MintInvite, NetworkKeys, NewWindow, OsFacts, OsServices, Passkeys, Preload, Secrets,
     Videos,
 };
 use ducktape_host::memory::{Figure, OsMemory};
@@ -90,18 +90,33 @@ impl OsServices for WebOs {
         &self.disk
     }
 
-    fn device_key(
+    fn network_keys(
         &self,
         keyring: &str,
+        _network: &str,
+    ) -> rt::Fut<'static, Result<NetworkKeys, KeyRefusal>> {
+        let chain = self.chain_of(keyring);
+        Box::pin(async move {
+            let chain = chain?;
+            Ok(NetworkKeys {
+                classical: key::open(&chain, key::KeyOpen::Held).await?,
+                moved: key::open_moved(&chain, key::KeyOpen::Held).await?,
+            })
+        })
+    }
+
+    fn make_device_key(
+        &self,
+        keyring: &str,
+        _network: &str,
         kind: KeyKind,
-        open: KeyOpen,
     ) -> rt::Fut<'static, Result<Option<Arc<dyn noded_client::Signer>>, KeyRefusal>> {
         let chain = self.chain_of(keyring);
         Box::pin(async move {
             let chain = chain?;
             match kind {
-                KeyKind::Ed25519 => key::open(&chain, open).await,
-                KeyKind::MlDsa65 => key::open_moved(&chain, open).await,
+                KeyKind::Ed25519 => key::open(&chain, key::KeyOpen::Made).await,
+                KeyKind::MlDsa65 => key::open_moved(&chain, key::KeyOpen::Made).await,
             }
         })
     }
@@ -251,7 +266,7 @@ mod tests {
         let keyring = noded_client::keyring::bind(&os.disk, &os.dirs.remotes, "tabs", founded)
             .expect("bound");
         let key = os
-            .device_key(&keyring.dir, KeyKind::Ed25519, KeyOpen::Made)
+            .make_device_key(&keyring.dir, "tabs", KeyKind::Ed25519)
             .await
             .expect("a key");
         key.expect("made").public_key()

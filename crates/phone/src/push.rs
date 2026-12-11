@@ -533,10 +533,12 @@ async fn reach(url: String) -> Result<Network, String> {
         noded_client::keyring::bind(os.disk(), &os.dirs().remotes, &status.network, status.time)?
             .dir;
     let reader = os.reader();
+    let keys = ducktape_host::backend::upgrade::network_keys(&status.network, &keyring).await?;
     let public = match ducktape_host::backend::upgrade::account_key(
         &client,
         &status.network,
         &keyring,
+        &keys,
         &*reader,
     )
     .await?
@@ -563,21 +565,19 @@ const NO_KEY: &str = "this phone keeps no key for that network";
 
 async fn signer_for(
     keyring: &str,
+    network: &str,
     key: &str,
 ) -> Result<Option<std::sync::Arc<dyn noded_client::Signer>>, ducktape_host::contract::KeyRefusal> {
-    use ducktape_host::contract::{KeyKind, KeyOpen};
+    use ducktape_host::contract::KeyKind;
     let os = ducktape_host::contract::os();
-    let moved = os
-        .device_key(keyring, KeyKind::MlDsa65, KeyOpen::Held)
-        .await?;
-    let registered =
-        moved.filter(|moved| noded_client::hex::hex_encode(&moved.public_key()) == key);
-    match registered {
-        Some(moved) => Ok(Some(moved)),
-        None => {
-            os.device_key(keyring, KeyKind::Ed25519, KeyOpen::Made)
-                .await
-        }
+    let kept = os.network_keys(keyring, network).await?;
+    let registered = kept
+        .moved
+        .filter(|moved| noded_client::hex::hex_encode(&moved.public_key()) == key);
+    match (registered, kept.classical) {
+        (Some(moved), _) => Ok(Some(moved)),
+        (None, Some(classical)) => Ok(Some(classical)),
+        (None, None) => os.make_device_key(keyring, network, KeyKind::Ed25519).await,
     }
 }
 
@@ -699,7 +699,7 @@ async fn send(
         want.key.clone(),
         registration.preimage(),
     );
-    let opened = signer_for(&keyring, &key).await;
+    let opened = signer_for(&keyring, &want.chain, &key).await;
     if let Ok(Some(signer)) = &opened {
         registration.scheme = push::KeyScheme::of(signer.scheme()).ok_or_else(|| {
             Failed::Stopped("this device's key can't sign for the push server".into())
@@ -1002,10 +1002,10 @@ mod tests {
                 "another key is kept for that network now".into()
             ))
         );
-        let key = block_on(ducktape_host::contract::os().device_key(
+        let key = block_on(ducktape_host::contract::os().make_device_key(
+            "testkit",
             "testkit",
             ducktape_host::contract::KeyKind::Ed25519,
-            ducktape_host::contract::KeyOpen::Made,
         ))
         .unwrap()
         .unwrap();
@@ -1015,25 +1015,25 @@ mod tests {
 
     #[test]
     fn a_registration_signs_with_the_kept_key_it_names() {
-        use ducktape_host::contract::{KeyKind, KeyOpen};
+        use ducktape_host::contract::KeyKind;
         use futures::executor::block_on;
         let os = ducktape_host::contract::os();
         let named = |key: &std::sync::Arc<dyn noded_client::Signer>| hex_encode(&key.public_key());
-        let classical = block_on(os.device_key("signer-for", KeyKind::Ed25519, KeyOpen::Made))
+        let classical = block_on(os.make_device_key("signer-for", "signer-for", KeyKind::Ed25519))
             .unwrap()
             .unwrap();
-        let alone = block_on(signer_for("signer-for", &named(&classical)))
+        let alone = block_on(signer_for("signer-for", "signer-for", &named(&classical)))
             .unwrap()
             .unwrap();
         assert_eq!(named(&alone), named(&classical));
-        let moved = block_on(os.device_key("signer-for", KeyKind::MlDsa65, KeyOpen::Made))
+        let moved = block_on(os.make_device_key("signer-for", "signer-for", KeyKind::MlDsa65))
             .unwrap()
             .unwrap();
-        let chosen = block_on(signer_for("signer-for", &named(&moved)))
+        let chosen = block_on(signer_for("signer-for", "signer-for", &named(&moved)))
             .unwrap()
             .unwrap();
         assert_eq!(named(&chosen), named(&moved));
-        let chosen = block_on(signer_for("signer-for", &named(&classical)))
+        let chosen = block_on(signer_for("signer-for", "signer-for", &named(&classical)))
             .unwrap()
             .unwrap();
         assert_eq!(named(&chosen), named(&classical));

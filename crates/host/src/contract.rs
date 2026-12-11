@@ -48,20 +48,27 @@ pub trait OsServices: Send + Sync + 'static {
     /// notification log, socket approvals, the keyring mark), each read and
     /// written whole: `noded_client::fs::Native` on a desktop and a phone.
     fn disk(&self) -> &dyn noded_client::fs::Disk;
-    /// This device's key of `kind` for `keyring`, made on first ask when
-    /// `open` is `KeyOpen::Made`; with `KeyOpen::Held`, `Ok(None)` when the
-    /// store holds none. It signs and never hands the key out. A store call that may block or prompt runs
-    /// on `rt::task::blocking`, never in this call or in its future itself:
-    /// the caller awaits it on the kernel's one thread. `Ok(None)`: no
-    /// OS-kept key, but a key from before keys
-    /// moved into the OS is here under a password; the shell asks for it
-    /// and seats it itself (the desktop's `shell::sign_in`). A phone never
-    /// answers `None`.
-    fn device_key(
+    /// Every key this device keeps for `keyring`, read in one open: a store
+    /// that asks the person before a key is read (Touch ID on a Mac) asks
+    /// once, naming `network`. Each key signs and is never handed out. A
+    /// store call that may block or prompt runs on `rt::task::blocking`,
+    /// never in this call or in its future itself: the caller awaits it on
+    /// the kernel's one thread.
+    fn network_keys(
         &self,
         keyring: &str,
+        network: &str,
+    ) -> rt::Fut<'static, Result<NetworkKeys, KeyRefusal>>;
+    /// This device's key of `kind` for `keyring`, made and kept when the
+    /// store keeps none, else read as `network_keys` reads it. `Ok(None)`:
+    /// no OS-kept classical key, but a key from before keys moved into the
+    /// OS is here under a password; the shell asks for it and seats it
+    /// itself (the desktop's `shell::sign_in`). A phone never answers `None`.
+    fn make_device_key(
+        &self,
+        keyring: &str,
+        network: &str,
         kind: KeyKind,
-        open: KeyOpen,
     ) -> rt::Fut<'static, Result<Option<Arc<dyn noded_client::Signer>>, KeyRefusal>>;
     /// Where that key is kept, in the store's own words (the Settings row
     /// "Key storage").
@@ -546,13 +553,13 @@ pub enum KeyKind {
     MlDsa65,
 }
 
-/// Whether `device_key` makes the key when the store holds none.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum KeyOpen {
-    /// Opened, or made and kept on first ask.
-    Made,
-    /// Opened only if the store already holds it.
-    Held,
+/// The keys a device keeps for one network, read in one open.
+#[derive(Clone, Default)]
+pub struct NetworkKeys {
+    /// The classical key, when the store keeps one.
+    pub classical: Option<Arc<dyn noded_client::Signer>>,
+    /// The ML-DSA-65 key, when the store keeps one.
+    pub moved: Option<Arc<dyn noded_client::Signer>>,
 }
 
 /// The store a device key is kept in (the mobile `DeviceKeyStore`'s
@@ -1319,9 +1326,19 @@ pub mod testing {
             const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
     }
 
-    /// Whether this test thread's `device_key` made a key of `kind` for `keyring`.
+    /// Whether this test thread's `make_device_key` made a key of `kind` for `keyring`.
     pub fn held_key_for_test(keyring: &str, kind: KeyKind) -> bool {
         HELD_KEYS.with_borrow(|held| held.contains(&(keyring.to_owned(), kind)))
+    }
+
+    thread_local! {
+        static NETWORK_KEY_READS: std::cell::RefCell<std::collections::BTreeMap<String, usize>> =
+            const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
+    }
+
+    /// How many times this test thread's `network_keys` read `keyring`.
+    pub fn network_key_reads_for_test(keyring: &str) -> usize {
+        NETWORK_KEY_READS.with_borrow(|reads| reads.get(keyring).copied().unwrap_or(0))
     }
 
     fn fake_key(keyring: &str, kind: KeyKind) -> Arc<dyn noded_client::Signer> {
@@ -1467,23 +1484,29 @@ pub mod testing {
             Some(64 << 20)
         }
 
-        fn device_key(
+        fn network_keys(
             &self,
             keyring: &str,
-            kind: KeyKind,
-            open: KeyOpen,
-        ) -> rt::Fut<'static, Result<Option<Arc<dyn noded_client::Signer>>, KeyRefusal>> {
-            let entry = (keyring.to_owned(), kind);
-            let held = HELD_KEYS.with_borrow_mut(|held| match open {
-                KeyOpen::Made => {
-                    held.insert(entry);
-                    true
-                }
-                KeyOpen::Held => held.contains(&entry),
+            _: &str,
+        ) -> rt::Fut<'static, Result<NetworkKeys, KeyRefusal>> {
+            NETWORK_KEY_READS.with_borrow_mut(|reads| {
+                *reads.entry(keyring.to_owned()).or_default() += 1;
             });
-            Box::pin(std::future::ready(
-                Ok(held.then(|| fake_key(keyring, kind))),
-            ))
+            let kept = |kind| held_key_for_test(keyring, kind).then(|| fake_key(keyring, kind));
+            Box::pin(std::future::ready(Ok(NetworkKeys {
+                classical: kept(KeyKind::Ed25519),
+                moved: kept(KeyKind::MlDsa65),
+            })))
+        }
+
+        fn make_device_key(
+            &self,
+            keyring: &str,
+            _: &str,
+            kind: KeyKind,
+        ) -> rt::Fut<'static, Result<Option<Arc<dyn noded_client::Signer>>, KeyRefusal>> {
+            HELD_KEYS.with_borrow_mut(|held| held.insert((keyring.to_owned(), kind)));
+            Box::pin(std::future::ready(Ok(Some(fake_key(keyring, kind)))))
         }
 
         fn key_storage(&self, _: &str, _: KeyKind) -> Result<KeyStorage, KeyRefusal> {

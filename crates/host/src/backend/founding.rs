@@ -9,13 +9,13 @@ use noded_client::wire::Layer;
 use serde_json::Value;
 
 use super::{RpcClient, Seated, blobs, seated_signer, views};
-use crate::contract::{KeyKind, KeyOpen};
+use crate::contract::KeyKind;
 
 pub async fn founder_key(network: &str, founded: u64) -> Result<(String, Arc<dyn Signer>), String> {
     let os = crate::contract::os();
     let keyring = noded_client::keyring::bind(os.disk(), &os.dirs().remotes, network, founded)?;
     match os
-        .device_key(&keyring.dir, KeyKind::Ed25519, KeyOpen::Made)
+        .make_device_key(&keyring.dir, network, KeyKind::Ed25519)
         .await
     {
         Ok(Some(key)) => Ok((keyring.dir, key)),
@@ -44,8 +44,9 @@ pub async fn held_founder_key(
             .ok_or_else(gone)?,
     };
     match os
-        .device_key(&keyring, KeyKind::Ed25519, KeyOpen::Held)
+        .network_keys(&keyring, network)
         .await
+        .map(|keys| keys.classical)
     {
         Ok(Some(key)) => Ok((keyring, key)),
         Ok(None) => Err(gone()),

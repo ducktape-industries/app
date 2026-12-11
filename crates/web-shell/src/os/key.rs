@@ -2,7 +2,7 @@
 //! `keys` store under its chain (`<name>+<founded>`), signing commonware's `union_unique(namespace, message)` as the node checks it.
 
 use crate::idb;
-use ducktape_host::contract::{KeyOpen, KeyRefusal};
+use ducktape_host::contract::KeyRefusal;
 use js_sys::{Array, Object, Reflect, Uint8Array};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -20,6 +20,15 @@ thread_local! {
 
 const SEAL: &str = "AES-GCM";
 const IV_LEN: usize = 12;
+
+/// Whether an open makes the key when this browser keeps none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyOpen {
+    /// Opened, or made and kept on first ask.
+    Made,
+    /// Opened only if this browser already keeps it.
+    Held,
+}
 
 pub struct BrowserKey {
     keyring: String,

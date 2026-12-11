@@ -145,6 +145,7 @@ pub struct Account {
     passkey: Option<Task<()>>,
     key_move: Option<Task<()>>,
     key_moved_from: String,
+    opened_keys: Option<crate::contract::NetworkKeys>,
     unanswered: bool,
     guest: Option<Visit>,
     holds_key: bool,
@@ -179,6 +180,7 @@ impl Account {
             passkey: None,
             key_move: None,
             key_moved_from: String::new(),
+            opened_keys: None,
             unanswered: false,
             guest: None,
             holds_key: false,
@@ -334,6 +336,10 @@ impl Account {
             cx,
         );
         let key = backend::key_seat(&self.network);
+        let seat_open = matches!(key, backend::KeySeat::Open(_));
+        if !seat_open {
+            self.opened_keys = None;
+        }
         if key == self.state.key {
             return;
         }
@@ -421,7 +427,11 @@ impl Account {
         else {
             return;
         };
-        spawn_on_runtime(cx, work, |this, _, cx| this.seat_moved(cx)).detach();
+        spawn_on_runtime(cx, work, |this, keys, cx| {
+            this.opened_keys = keys.flatten();
+            this.seat_moved(cx)
+        })
+        .detach();
         self.seat_moved(cx);
     }
 
@@ -676,6 +686,7 @@ impl Account {
     }
 
     fn move_key(&mut self, account: u64, cx: &mut Context<Self>) {
+        let opened_keys = self.opened_keys.take();
         let seated = self.state.signer_key().to_owned();
         let moves =
             self.guest.is_none() && !self.keyring.is_empty() && self.key_moved_from != seated;
@@ -685,8 +696,9 @@ impl Account {
         self.key_moved_from = seated;
         let (client, network, keyring) =
             (self.client(), self.network.clone(), self.keyring.clone());
-        let work =
-            async move { backend::upgrade::move_key(&client, &network, &keyring, account).await };
+        let work = async move {
+            backend::upgrade::move_key(&client, &network, &keyring, account, opened_keys).await
+        };
         self.key_move = Some(spawn_on_runtime(
             cx,
             work,

@@ -29,10 +29,11 @@ pub(crate) fn key_exists(keyring: &str) -> bool {
 
 pub(crate) fn open_password_locked(
     keyring: &str,
+    network: &str,
     password: &str,
 ) -> Result<commonware_cryptography::ed25519::PrivateKey, String> {
     let key = keystore::userkey::open_user_key_at(&session_key_path(keyring)?, password)?;
-    if let Err(error) = super::device_key::save(keyring, &key) {
+    if let Err(error) = super::device_key::save(keyring, network, &key) {
         tracing::info!(target: "ducktape::keys", %error, "password-locked key not moved into the OS");
     }
     Ok(key)

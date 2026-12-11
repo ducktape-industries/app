@@ -314,17 +314,22 @@ pub(crate) fn send(ask: &Ask) -> Result<Sent, Failure> {
     )
     .map_err(Failure::Keyring)?;
     let reader = ducktape_host::contract::os().reader();
+    let kept = super::device_key::open_all(
+        &keyring.dir,
+        &super::device_key::Prompt::new(&status.network),
+    )
+    .map_err(Failure::Key)?;
     let moved = runtime
         .block_on(ducktape_host::backend::upgrade::moved_key(
             &client,
             &status.network,
-            &keyring.dir,
+            kept.moved,
             &*reader,
         ))
         .map_err(Failure::Key)?;
     let key = match moved {
         Some(key) => key,
-        None => open_key(&keyring.dir, &target.url, &status)?,
+        None => open_key(kept.classical, &keyring.dir, &target.url, &status)?,
     };
     runtime.block_on(submit(&client, &status, key, &ask.program, &ask.call))
 }
@@ -343,15 +348,15 @@ async fn reach(client: &RpcClient, target: &Target) -> Result<Status, Failure> {
 }
 
 fn open_key(
+    kept: Option<Arc<dyn noded_client::Signer>>,
     keyring: &str,
     url: &str,
     status: &Status,
 ) -> Result<Arc<dyn noded_client::Signer>, Failure> {
-    let kept = super::device_key::open_kept(keyring).map_err(Failure::Key)?;
     let password_locked = super::key_exists(keyring);
     match (kept, password_locked) {
-        (Some(key), _) => Ok(Arc::new(key)),
-        (None, true) => unlock(keyring),
+        (Some(key), _) => Ok(key),
+        (None, true) => unlock(keyring, &status.network),
         (None, false) => Err(Failure::NoKey {
             url: url.to_owned(),
             chain: format!("{}+{}", status.network, status.time),
@@ -359,12 +364,12 @@ fn open_key(
     }
 }
 
-fn unlock(keyring: &str) -> Result<Arc<dyn noded_client::Signer>, Failure> {
+fn unlock(keyring: &str, network: &str) -> Result<Arc<dyn noded_client::Signer>, Failure> {
     let password = zeroize::Zeroizing::new(
         rpassword::prompt_password("This device's key is locked with a password. Password: ")
             .map_err(Failure::Password)?,
     );
-    let key = super::open_password_locked(keyring, &password)
+    let key = super::open_password_locked(keyring, network, &password)
         .map_err(|error| Failure::Key(super::user_error(error)))?;
     Ok(Arc::new(key))
 }

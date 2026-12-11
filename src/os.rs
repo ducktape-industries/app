@@ -7,9 +7,10 @@
 //! updater's own notice ([`post_host`], [`withdraw_host`]) is the
 //! desktop's too.
 
+use crate::backend::device_key::Prompt;
 use ducktape_host::contract::{
-    Banners, Dirs, Inbound, KeyKind, KeyOpen, KeyRefusal, KeyStorage, Limits, MintInvite, OsFacts,
-    OsServices, Passkeys, Preload, Secrets, Signal, SoftKeyboard,
+    Banners, Dirs, Inbound, KeyKind, KeyRefusal, KeyStorage, Limits, MintInvite, NetworkKeys,
+    OsFacts, OsServices, Passkeys, Preload, Secrets, Signal, SoftKeyboard,
 };
 use ducktape_host::runtime::Answered;
 use ducktape_host::runtime::notify::{Click, Notice, Settings};
@@ -152,6 +153,27 @@ impl ducktape_host::contract::Videos for Movies {
     }
 }
 
+fn opened_once<T: Send + 'static>(
+    keyring: &str,
+    network: &str,
+    open: impl FnOnce(&str, &Prompt) -> Result<T, String> + Send + 'static,
+) -> rt::Fut<'static, Result<T, KeyRefusal>> {
+    let keyring = keyring.to_owned();
+    let prompt = Prompt::new(network);
+    let asked = prompt.clone();
+    Box::pin(async move {
+        let _one_question_at_a_time = crate::backend::device_key::turn().await;
+        let _prompt_ends_with_this_open = prompt.ends_when_dropped();
+        match rt::task::blocking(move || open(&keyring, &asked)).await {
+            Ok(Ok(opened)) => Ok(opened),
+            Ok(Err(sentence)) => Err(KeyRefusal::Denied(sentence)),
+            Err(_) => Err(KeyRefusal::Broken(
+                "opening this device's key did not finish".into(),
+            )),
+        }
+    })
+}
+
 impl OsServices for DesktopOs {
     fn dirs(&self) -> &Dirs {
         &self.dirs
@@ -161,42 +183,22 @@ impl OsServices for DesktopOs {
         &noded_client::fs::Native
     }
 
-    /// The OS store's key for `keyring` (`backend::device_key`: on macOS
-    /// the data protection keychain, read with Touch ID), or the file it
-    /// falls back to; a password-locked key from before keys moved into
-    /// the OS is `None`, which `shell::sign_in` opens with its password
-    /// once. The store's refusal sentences are one string today, so each
-    /// reads as `Denied`.
-    fn device_key(
+    fn network_keys(
         &self,
         keyring: &str,
+        network: &str,
+    ) -> rt::Fut<'static, Result<NetworkKeys, KeyRefusal>> {
+        opened_once(keyring, network, crate::backend::device_key::open_all)
+    }
+
+    fn make_device_key(
+        &self,
+        keyring: &str,
+        network: &str,
         kind: KeyKind,
-        open: KeyOpen,
     ) -> rt::Fut<'static, Result<Option<Arc<dyn noded_client::Signer>>, KeyRefusal>> {
-        let keyring = keyring.to_owned();
-        let prompt = crate::backend::device_key::Prompt::new();
-        let asked = prompt.clone();
-        Box::pin(async move {
-            let _one_question_at_a_time = crate::backend::device_key::turn().await;
-            let _prompt_ends_with_this_open = prompt.ends_when_dropped();
-            let opened = rt::task::blocking(move || match (kind, open) {
-                (KeyKind::Ed25519, open) => {
-                    let held_only = open == KeyOpen::Held || crate::backend::key_exists(&keyring);
-                    crate::backend::device_key::open(&keyring, held_only, &asked)
-                        .map(|key| key.map(|key| Arc::new(key) as Arc<dyn noded_client::Signer>))
-                }
-                (KeyKind::MlDsa65, open) => {
-                    crate::backend::device_key::open_mldsa(&keyring, &asked, open)
-                        .map(|key| key.map(|key| Arc::new(key) as Arc<dyn noded_client::Signer>))
-                }
-            });
-            match opened.await {
-                Ok(Ok(key)) => Ok(key),
-                Ok(Err(sentence)) => Err(KeyRefusal::Denied(sentence)),
-                Err(_) => Err(KeyRefusal::Broken(
-                    "opening this device's key did not finish".into(),
-                )),
-            }
+        opened_once(keyring, network, move |keyring: &str, prompt: &Prompt| {
+            crate::backend::device_key::make(keyring, kind, prompt)
         })
     }
 

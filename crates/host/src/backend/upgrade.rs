@@ -9,19 +9,33 @@ use noded_client::Signer;
 use noded_client::identity::{account_by_number, account_of_key, admission, submit_signed};
 
 use super::{RpcClient, note_device_key, query_signer, seat_key, seated_signer};
-use crate::contract::{KeyKind, KeyOpen};
+use crate::contract::{KeyKind, NetworkKeys};
+
+pub async fn network_keys(network: &str, keyring: &str) -> Result<NetworkKeys, String> {
+    crate::contract::os()
+        .network_keys(keyring, network)
+        .await
+        .map_err(|refused| refused.sentence())
+}
+
+async fn made_key(
+    network: &str,
+    keyring: &str,
+    kind: KeyKind,
+) -> Result<Option<Arc<dyn Signer>>, String> {
+    crate::contract::os()
+        .make_device_key(keyring, network, kind)
+        .await
+        .map_err(|refused| refused.sentence())
+}
 
 pub async fn moved_key(
     client: &RpcClient,
     network: &str,
-    keyring: &str,
+    moved: Option<Arc<dyn Signer>>,
     reader: &dyn Signer,
 ) -> Result<Option<Arc<dyn Signer>>, String> {
-    let held = crate::contract::os()
-        .device_key(keyring, KeyKind::MlDsa65, KeyOpen::Held)
-        .await
-        .map_err(|refused| refused.sentence())?;
-    let Some(moved) = held else {
+    let Some(moved) = moved else {
         return Ok(None);
     };
     let account = account_of_key(client, network, moved.public_key(), reader).await?;
@@ -32,15 +46,16 @@ pub async fn account_key(
     client: &RpcClient,
     network: &str,
     keyring: &str,
+    keys: &NetworkKeys,
     reader: &dyn Signer,
 ) -> Result<Option<Arc<dyn Signer>>, String> {
-    if let Some(moved) = moved_key(client, network, keyring, reader).await? {
+    if let Some(moved) = moved_key(client, network, keys.moved.clone(), reader).await? {
         return Ok(Some(moved));
     }
-    crate::contract::os()
-        .device_key(keyring, KeyKind::Ed25519, KeyOpen::Made)
-        .await
-        .map_err(|refused| refused.sentence())
+    match &keys.classical {
+        Some(classical) => Ok(Some(classical.clone())),
+        None => made_key(network, keyring, KeyKind::Ed25519).await,
+    }
 }
 
 /// Where a device's move stands on its account, from the keys the account holds.
@@ -71,11 +86,12 @@ pub async fn move_key(
     network: &str,
     keyring: &str,
     account: u64,
+    opened: Option<NetworkKeys>,
 ) -> Result<(), String> {
     let seated = seated_signer(network).map_err(|refusal| refusal.message)?;
     match seated.scheme() {
-        abi::Scheme::MlDsa65 => finish(client, network, keyring, account, &seated).await,
-        _ => start(client, network, keyring, account, &seated).await,
+        abi::Scheme::MlDsa65 => finish(client, network, keyring, account, &seated, opened).await,
+        _ => start(client, network, keyring, account, &seated, opened).await,
     }
 }
 
@@ -85,6 +101,7 @@ async fn finish(
     keyring: &str,
     account: u64,
     moved: &dyn Signer,
+    opened: Option<NetworkKeys>,
 ) -> Result<(), String> {
     let held = account_by_number(client, network, account, &*query_signer(network)).await?;
     let moved_key = moved.public_key();
@@ -96,10 +113,10 @@ async fn finish(
     if !left_behind(held.keys(), &label) {
         return Ok(());
     }
-    let classical = crate::contract::os()
-        .device_key(keyring, KeyKind::Ed25519, KeyOpen::Held)
-        .await
-        .map_err(|refused| refused.sentence())?;
+    let classical = match opened {
+        Some(opened) => opened.classical,
+        None => network_keys(network, keyring).await?.classical,
+    };
     let Some(classical) = classical else {
         return Ok(());
     };
@@ -120,12 +137,14 @@ async fn start(
     keyring: &str,
     account: u64,
     classical: &dyn Signer,
+    opened: Option<NetworkKeys>,
 ) -> Result<(), String> {
-    let moved = crate::contract::os()
-        .device_key(keyring, KeyKind::MlDsa65, KeyOpen::Made)
-        .await
-        .map_err(|refused| refused.sentence())?
-        .ok_or("This device's key store made no ML-DSA-65 key.")?;
+    let moved = match opened.and_then(|opened| opened.moved) {
+        Some(moved) => moved,
+        None => made_key(network, keyring, KeyKind::MlDsa65)
+            .await?
+            .ok_or("This device's key store made no ML-DSA-65 key.")?,
+    };
     let (classical_key, moved_key) = (classical.public_key(), moved.public_key());
     let held = account_by_number(client, network, account, &*query_signer(network)).await?;
     match step(held.keys(), &classical_key, &moved_key) {

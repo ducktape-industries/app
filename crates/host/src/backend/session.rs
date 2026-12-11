@@ -149,12 +149,16 @@ pub fn open_key(
     network: &str,
     keyring: &str,
     unlock: bool,
-) -> Option<impl Future<Output = Option<()>> + 'static> {
+) -> Option<impl Future<Output = Option<Option<crate::contract::NetworkKeys>>> + 'static> {
     let (keyring, asked) = (keyring.to_owned(), network.to_owned());
     open_with(network, unlock, async move {
+        let keys = match super::upgrade::network_keys(&asked, &keyring).await {
+            Ok(keys) => keys,
+            Err(sentence) => return (Err(sentence), None),
+        };
         let reader = query_signer(&asked);
-        let opened = super::upgrade::account_key(&client, &asked, &keyring, &*reader).await;
-        (opened, ())
+        let opened = super::upgrade::account_key(&client, &asked, &keyring, &keys, &*reader).await;
+        (opened, Some(keys))
     })
 }
 
@@ -432,7 +436,7 @@ mod tests {
         network: &str,
         keyring: &str,
         unlock: bool,
-    ) -> Option<impl Future<Output = Option<()>> + 'static> {
+    ) -> Option<impl Future<Output = Option<Option<crate::contract::NetworkKeys>>> + 'static> {
         super::open_key(super::super::rpc_client(""), network, keyring, unlock)
     }
 
@@ -653,5 +657,27 @@ mod tests {
         settle("a", third, key());
         assert!(matches!(key_seat("a"), KeySeat::Open(_)));
         assert!(seated("a"));
+    }
+
+    #[tokio::test]
+    async fn an_open_reads_its_networks_keys_once_and_hands_them_on() {
+        let _serial = seat_serial();
+        let keyring = "read-once";
+        crate::contract::os()
+            .make_device_key(keyring, "once", crate::contract::KeyKind::Ed25519)
+            .await
+            .expect("a key is made");
+        let open = open_key("once", keyring, false).expect("an open starts");
+        let handed = open.await.flatten().and_then(|keys| keys.classical);
+        assert_eq!(
+            crate::contract::testing::network_key_reads_for_test(keyring),
+            1,
+            "an open read its network's keys more than once"
+        );
+        assert_eq!(
+            handed.map(|key| key.public_key()),
+            key_of("once").map(|key| key.public_key()),
+            "the open handed on another key than it seated"
+        );
     }
 }

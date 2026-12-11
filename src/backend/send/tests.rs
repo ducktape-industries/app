@@ -358,7 +358,7 @@ fn a_full_name_whose_node_now_runs_another_chain_is_refused() {
 fn a_send_signs_one_frame_with_the_bound_key_and_reads_its_block() {
     let _seat = crate::backend::seat_serial();
     let key = ed25519::PrivateKey::from_seed(41);
-    crate::backend::device_key::save("test-network", &key).unwrap();
+    crate::backend::device_key::save("test-network", "test-network", &key).unwrap();
     let output = vec![4, 2];
     let (url, requests) = node_running(
         "test-network",
@@ -422,7 +422,7 @@ fn a_send_signs_one_frame_with_the_bound_key_and_reads_its_block() {
 fn a_frame_refused_at_preconfirm_is_its_refusal_and_waits_for_no_block() {
     let _seat = crate::backend::seat_serial();
     let key = ed25519::PrivateKey::from_seed(42);
-    crate::backend::device_key::save("test-network", &key).unwrap();
+    crate::backend::device_key::save("test-network", "test-network", &key).unwrap();
     let refusal = abi::Refusal::new("unauthorized", "this key manages no such account");
     let (url, requests) = node_running(
         "test-network",
@@ -502,7 +502,7 @@ fn node_running_identity(code: Vec<u8>) -> (String, mpsc::Receiver<(String, Vec<
 fn a_json_op_is_encoded_through_the_programs_own_schema_and_sent_as_its_bytes() {
     let _seat = crate::backend::seat_serial();
     let key = ed25519::PrivateKey::from_seed(43);
-    crate::backend::device_key::save("test-network", &key).unwrap();
+    crate::backend::device_key::save("test-network", "test-network", &key).unwrap();
     let (url, requests) = node_running_identity(identity_code());
     crate::backend::note_endpoint(recent(&url, "test-network", 1));
     let op = r#"{"set_name": {"account": 12, "name": "chat"}}"#;
@@ -530,7 +530,7 @@ fn a_json_op_is_encoded_through_the_programs_own_schema_and_sent_as_its_bytes() 
 fn a_json_op_for_a_program_the_network_does_not_run_sends_nothing() {
     let _seat = crate::backend::seat_serial();
     let key = ed25519::PrivateKey::from_seed(44);
-    crate::backend::device_key::save("test-network", &key).unwrap();
+    crate::backend::device_key::save("test-network", "test-network", &key).unwrap();
     let (url, requests) = node_running_identity(identity_code());
     crate::backend::note_endpoint(recent(&url, "test-network", 1));
     let ask = Ask::parse(&args(&["test-network", "chat", r#"{"post": {}}"#])).unwrap();

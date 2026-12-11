@@ -956,14 +956,15 @@ Connect ─► /v1/status ─► keyring::bind ─► device key ─► account?
    in parallel, and the follow of the node's `/v1/heads` starts: a lost
    socket reads as `Link::after` its error says, and the next head recovers.
 2. **Device key** (`backend/device_key.rs`, `Account::open_device_key`).
-   `DesktopOs::device_key` runs `device_key::open(keyring, legacy)` on the
+   An open reads every key the network's keyring keeps at once
+   (`OsServices::network_keys`; on the desktop `device_key::open_all`) on the
    blocking pool, one open at a time (`device_key::turn`: macOS cancels a
    key question asked while another is up without showing it)
    (`rt::task::blocking`; the phone's `PhoneOs` opens its
    store the same way): it reads the OS
    store (Keychain, Credential Manager, Secret Service via the `keyring`
-   crate; a 0600 file with `DUCKTAPE_DEVICE_KEY_STORE=file`) and makes an
-   ed25519 key only when the store answers that it holds none — unless a
+   crate; a 0600 file with `DUCKTAPE_DEVICE_KEY_STORE=file`), and
+   `make_device_key` makes an ed25519 key only when the store answers that it holds none — unless a
    **legacy** password-locked keystore file is here (`KeySeat::Password`), in
    which case nothing is made and the key screen asks for its password. A
    store that errors is never taken for an empty one: its sentence lands on
@@ -974,9 +975,11 @@ Connect ─► /v1/status ─► keyring::bind ─► device key ─► account?
    an Unlock, which replaces an open that never answered), an answer settles
    only the newest open, and an open lives only while its `Opening` does: an
    Unlock that replaces it, a Lock or the last session leaving drops it, and
-   on macOS that ends its Touch ID question (`device_key::Prompt`, asked with
-   `LAContext.evaluateAccessControl` on the access control the item is made
-   with, before the item is read without asking).
+   on macOS that ends its Touch ID question (`device_key::Prompt`: the one
+   question an open asks, naming the network, with
+   `LAContext.evaluateAccessControl` on the access control the items are made
+   with, before each item is read without asking). The keys an open read go
+   on to `Account::move_key`, so a move reads none again.
    `open_with` opens the legacy password key the same way; `seat_key` seats a
    key opened another way (`--live`, a founder), and `lock_signer` locks every
    network.
@@ -1053,10 +1056,10 @@ Connect ─► /v1/status ─► keyring::bind ─► device key ─► account?
    key's frame; the device stays classical and tries again on its next run.
    The seat then holds the new key. Which key a start seats is read from
    identity alone (`upgrade::account_key`): the store's ML-DSA-65 key when
-   it holds one (`KeyOpen::Held`, never made there) and identity answers an
-   account for it, else the classical key. A moved seat whose account still
-   holds an ed25519 key under its own label opens the classical key, held
-   only, and lets it remove itself (`upgrade::finish`), so a move cut short
+   it holds one (read with the classical key, never made there) and identity
+   answers an account for it, else the classical key. A moved seat whose
+   account still holds an ed25519 key under its own label takes the classical
+   key the open read, held only, and lets it remove itself (`upgrade::finish`), so a move cut short
    ends on the next run. Push registrations carry the key's scheme
    (`push::KeyScheme`) and sign with the kept key they registered. The account's
    recovery words keep their ed25519 key until they are typed once more:

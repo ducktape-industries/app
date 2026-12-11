@@ -26,10 +26,11 @@
 //! store answers that it holds nothing.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use commonware_codec::{DecodeExt as _, Encode as _};
 use commonware_cryptography::{Signer as _, ed25519};
-use ducktape_host::contract::{KeyKind, KeyLevel, KeyOpen};
+use ducktape_host::contract::{KeyKind, KeyLevel, NetworkKeys};
 use zeroize::Zeroizing;
 
 const SERVICE: &str = "dev.ducktape.app";
@@ -84,7 +85,13 @@ trait Keychain {
 
 type Stores = Option<(Option<Box<dyn Keychain>>, keyring::Entry)>;
 
-/// The Touch ID question one open asks; ending it dismisses the question and fails its read.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum KeyOpen {
+    Made,
+    Held,
+}
+
+/// The one Touch ID question an open of a network asks, naming it; ending it fails its reads.
 #[derive(Clone)]
 pub(crate) struct Prompt {
     #[cfg(target_os = "macos")]
@@ -92,10 +99,12 @@ pub(crate) struct Prompt {
 }
 
 impl Prompt {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(network: &str) -> Self {
+        #[cfg(not(target_os = "macos"))]
+        let _ = network;
         Self {
             #[cfg(target_os = "macos")]
-            context: std::sync::Arc::new(keychain::Context::new()),
+            context: std::sync::Arc::new(keychain::Context::new(network)),
         }
     }
 
@@ -127,7 +136,7 @@ pub(crate) async fn turn() -> futures::lock::MutexGuard<'static, ()> {
 fn stores(
     keyring: &str,
     kind: KeyKind,
-    #[cfg_attr(not(target_os = "macos"), allow(unused_variables))] prompt: &Prompt,
+    #[cfg_attr(not(target_os = "macos"), allow(unused_variables))] prompt: Option<&Prompt>,
 ) -> Result<Stores, String> {
     if file_only() {
         return Ok(None);
@@ -144,7 +153,7 @@ fn stores(
     let keychain: Option<Box<dyn Keychain>> = Some(Box::new(keychain::Item::new(
         SERVICE,
         account,
-        prompt.context.clone(),
+        prompt.map(|prompt| prompt.context.clone()),
     )));
     #[cfg(not(target_os = "macos"))]
     let keychain = None;
@@ -160,7 +169,7 @@ fn split(stores: &Stores) -> (Option<&dyn Keychain>, Option<&keyring::Entry>) {
 pub(crate) fn forget(keyring: &str) -> Result<bool, String> {
     let mut held = false;
     for kind in [KeyKind::Ed25519, KeyKind::MlDsa65] {
-        let stores = stores(keyring, kind, &Prompt::new())?;
+        let stores = stores(keyring, kind, None)?;
         let (keychain, entry) = split(&stores);
         held |= forget_in(keychain, entry)?;
     }
@@ -244,33 +253,49 @@ fn decode(seed: &[u8]) -> Result<ed25519::PrivateKey, String> {
     ed25519::PrivateKey::decode(seed).map_err(|_| "this device's key is damaged".to_string())
 }
 
-pub(crate) fn open(
+fn open(
     keyring: &str,
     legacy: bool,
     prompt: &Prompt,
 ) -> Result<Option<ed25519::PrivateKey>, String> {
     #[cfg(test)]
     tests::opened_on(keyring);
-    let stores = stores(keyring, KeyKind::Ed25519, prompt)?;
+    let stores = stores(keyring, KeyKind::Ed25519, Some(prompt))?;
     let (keychain, entry) = split(&stores);
     open_in(keychain, entry, &file(keyring, KeyKind::Ed25519)?, legacy)
 }
 
-pub(crate) fn open_kept(keyring: &str) -> Result<Option<ed25519::PrivateKey>, String> {
-    let stores = stores(keyring, KeyKind::Ed25519, &Prompt::new())?;
-    let (keychain, entry) = split(&stores);
-    open_in(keychain, entry, &file(keyring, KeyKind::Ed25519)?, true)
-}
-
-pub(crate) fn open_mldsa(
+fn open_mldsa(
     keyring: &str,
     prompt: &Prompt,
     open: KeyOpen,
 ) -> Result<Option<mldsa::SigningKey>, String> {
-    let stores = stores(keyring, KeyKind::MlDsa65, prompt)?;
+    let stores = stores(keyring, KeyKind::MlDsa65, Some(prompt))?;
     let (keychain, entry) = split(&stores);
     let seed = open_seed_in(keychain, entry, &file(keyring, KeyKind::MlDsa65)?, open)?;
     Ok(seed.map(|seed| mldsa::SigningKey::from_seed(&seed)))
+}
+
+fn signer(key: impl noded_client::Signer + 'static) -> Arc<dyn noded_client::Signer> {
+    Arc::new(key)
+}
+
+pub(crate) fn open_all(keyring: &str, prompt: &Prompt) -> Result<NetworkKeys, String> {
+    Ok(NetworkKeys {
+        classical: open(keyring, true, prompt)?.map(signer),
+        moved: open_mldsa(keyring, prompt, KeyOpen::Held)?.map(signer),
+    })
+}
+
+pub(crate) fn make(
+    keyring: &str,
+    kind: KeyKind,
+    prompt: &Prompt,
+) -> Result<Option<Arc<dyn noded_client::Signer>>, String> {
+    match kind {
+        KeyKind::Ed25519 => Ok(open(keyring, super::key_exists(keyring), prompt)?.map(signer)),
+        KeyKind::MlDsa65 => Ok(open_mldsa(keyring, prompt, KeyOpen::Made)?.map(signer)),
+    }
 }
 
 fn open_seed_in(
@@ -427,8 +452,8 @@ fn load_file(path: &Path) -> Result<Option<ed25519::PrivateKey>, String> {
     }
 }
 
-pub(crate) fn save(keyring: &str, key: &ed25519::PrivateKey) -> Result<(), String> {
-    let stores = stores(keyring, KeyKind::Ed25519, &Prompt::new())?;
+pub(crate) fn save(keyring: &str, network: &str, key: &ed25519::PrivateKey) -> Result<(), String> {
+    let stores = stores(keyring, KeyKind::Ed25519, Some(&Prompt::new(network)))?;
     let (keychain, entry) = split(&stores);
     save_in(keychain, entry, &file(keyring, KeyKind::Ed25519)?, key)
 }
@@ -474,7 +499,7 @@ fn mint(
 }
 
 pub(crate) fn level(keyring: &str, kind: KeyKind) -> Result<KeyLevel, String> {
-    match stores(keyring, kind, &Prompt::new())? {
+    match stores(keyring, kind, None)? {
         Some((keychain, _)) => level_in(keychain.as_deref()),
         None => Ok(KeyLevel::File),
     }
@@ -520,7 +545,6 @@ mod keychain {
     use zeroize::Zeroizing;
 
     const RELEASE_SIGNING_TEAM: &str = "8464KRUNQG";
-    const KEYCHAIN_READ_REASON: &str = "unlock this device's key";
     const LA_ACCESS_CONTROL_OPERATION_USE_ITEM: isize = 1;
     const LA_ERROR_AUTHENTICATION_FAILED: isize = -1;
     const LA_ERROR_USER_CANCEL: isize = -2;
@@ -536,8 +560,12 @@ mod keychain {
         static kSecUseAuthenticationUIFail: CFStringRef;
     }
 
-    /// One open's `LAContext`: the question it asks, and the read it authorizes.
-    pub(super) struct Context(Retained<AnyObject>);
+    /// One open's `LAContext`: its one question, naming the network, and every read it allows.
+    pub(super) struct Context {
+        context: Retained<AnyObject>,
+        reason: String,
+        answer: std::sync::OnceLock<Result<(), i32>>,
+    }
 
     // SAFETY: LocalAuthentication lets an LAContext be evaluated, read and invalidated from any thread
     unsafe impl Send for Context {}
@@ -554,17 +582,25 @@ mod keychain {
     }
 
     impl Context {
-        pub(super) fn new() -> Self {
-            // SAFETY: `LAContext` is linked above; `new` is its own
-            Self(unsafe { msg_send_id![class!(LAContext), new] })
+        pub(super) fn new(network: &str) -> Self {
+            Self {
+                // SAFETY: `LAContext` is linked above; `new` is its own
+                context: unsafe { msg_send_id![class!(LAContext), new] },
+                reason: format!("sign in to {network} with this device's key"),
+                answer: std::sync::OnceLock::new(),
+            }
         }
 
         pub(super) fn invalidate(&self) {
             // SAFETY: LAContext's own `invalidate`
-            let () = unsafe { msg_send![&*self.0, invalidate] };
+            let () = unsafe { msg_send![&*self.context, invalidate] };
         }
 
         fn evaluate(&self, access: &CFType) -> Result<(), i32> {
+            *self.answer.get_or_init(|| self.ask(access))
+        }
+
+        fn ask(&self, access: &CFType) -> Result<(), i32> {
             let (answer, answered) = std::sync::mpsc::channel();
             let reply = RcBlock::new(move |granted: Bool, error: *mut AnyObject| {
                 let outcome = match granted.as_bool() {
@@ -573,13 +609,13 @@ mod keychain {
                 };
                 let _ = answer.send(outcome);
             });
-            let reason = NSString::from_str(KEYCHAIN_READ_REASON);
+            let reason = NSString::from_str(&self.reason);
             let access = AccessControl(access.as_CFTypeRef());
             // SAFETY: LAContext's own method; the access control outlives the call, and the
             // block is copied by it
             let () = unsafe {
                 msg_send![
-                    &*self.0,
+                    &*self.context,
                     evaluateAccessControl: access,
                     operation: LA_ACCESS_CONTROL_OPERATION_USE_ITEM,
                     localizedReason: &*reason,
@@ -588,13 +624,13 @@ mod keychain {
             };
             let outcome = answered.recv().unwrap_or(Err(errSecParam));
             // SAFETY: LAContext's own setter
-            let () = unsafe { msg_send![&*self.0, setInteractionNotAllowed: Bool::YES] };
+            let () = unsafe { msg_send![&*self.context, setInteractionNotAllowed: Bool::YES] };
             outcome
         }
 
         fn cf_type(&self) -> CFType {
             // SAFETY: an Objective-C object is a CF type; CF retains it here
-            unsafe { CFType::wrap_under_get_rule(Retained::as_ptr(&self.0).cast()) }
+            unsafe { CFType::wrap_under_get_rule(Retained::as_ptr(&self.context).cast()) }
         }
     }
 
@@ -616,11 +652,11 @@ mod keychain {
     pub(super) struct Item {
         service: String,
         account: String,
-        context: Arc<Context>,
+        context: Option<Arc<Context>>,
     }
 
     impl Item {
-        pub(super) fn new(service: &str, account: String, context: Arc<Context>) -> Self {
+        pub(super) fn new(service: &str, account: String, context: Option<Arc<Context>>) -> Self {
             Self {
                 service: service.to_owned(),
                 account,
@@ -695,12 +731,13 @@ mod keychain {
                 Ok(_) | Err(super::LOCKED) => {}
                 Err(status) => return Err(status),
             }
-            self.context.evaluate(&protection()?)?;
+            let context = self.context.as_ref().ok_or(errSecParam)?;
+            context.evaluate(&protection()?)?;
             // SAFETY: the Security framework's constant keys
             let found = self.matching(unsafe {
                 [
                     (kSecReturnData, CFBoolean::true_value().into_CFType()),
-                    (kSecUseAuthenticationContext, self.context.cf_type()),
+                    (kSecUseAuthenticationContext, context.cf_type()),
                 ]
             })?;
             let seed = found.downcast_into::<CFData>().ok_or(errSecParam)?;
@@ -787,7 +824,7 @@ mod tests {
         };
         let os = crate::os::DesktopOs::new().unwrap();
         let asked = rt::task::handle().block_on(turn());
-        let mut open = os.device_key(keyring, KeyKind::Ed25519, KeyOpen::Made);
+        let mut open = os.make_device_key(keyring, keyring, KeyKind::Ed25519);
         let waker = futures::task::noop_waker();
         let polled = open
             .as_mut()
@@ -810,7 +847,7 @@ mod tests {
         let os = crate::os::DesktopOs::new().unwrap();
         let caller = std::thread::current().id();
         let opened =
-            rt::task::handle().block_on(os.device_key(keyring, KeyKind::Ed25519, KeyOpen::Made));
+            rt::task::handle().block_on(os.make_device_key(keyring, keyring, KeyKind::Ed25519));
         assert!(matches!(opened, Ok(Some(_))), "no key opened");
         let on: Vec<_> = OPENED
             .lock()
@@ -1272,7 +1309,7 @@ mod tests {
         let item = keychain::Item::new(
             service,
             account.clone(),
-            std::sync::Arc::new(keychain::Context::new()),
+            Some(std::sync::Arc::new(keychain::Context::new("probe"))),
         );
         assert_eq!(item.copy().map(drop), Err(NOT_ENTITLED));
         assert_eq!(item.find(), Err(NOT_ENTITLED));

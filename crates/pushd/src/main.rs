@@ -59,7 +59,7 @@ use std::time::Duration;
 
 use ducktape_host::backend;
 use ducktape_host::contract::{
-    self, Banners, Dirs, KeyKind, KeyOpen, KeyRefusal, KeyStorage, Limits, MintInvite, OsFacts,
+    self, Banners, Dirs, KeyKind, KeyRefusal, KeyStorage, Limits, MintInvite, NetworkKeys, OsFacts,
     OsServices, Preload, Secrets,
 };
 use ducktape_host::runtime::notify::{
@@ -640,11 +640,17 @@ impl OsServices for Headless {
         &noded_client::fs::Native
     }
 
-    fn device_key(
+    fn network_keys(&self, _: &str, _: &str) -> rt::Fut<'static, Result<NetworkKeys, KeyRefusal>> {
+        Box::pin(std::future::ready(Err(KeyRefusal::NoStore(
+            "pushd holds no keys".into(),
+        ))))
+    }
+
+    fn make_device_key(
         &self,
         _: &str,
+        _: &str,
         _: KeyKind,
-        _: KeyOpen,
     ) -> rt::Fut<'static, Result<Option<Arc<dyn noded_client::Signer>>, KeyRefusal>> {
         Box::pin(std::future::ready(Err(KeyRefusal::NoStore(
             "pushd holds no keys".into(),

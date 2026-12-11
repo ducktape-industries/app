@@ -100,7 +100,7 @@ use ducktape_host::backend::Appearance;
 use ducktape_host::backend::app_log::{self, Launches};
 #[cfg(not(target_arch = "wasm32"))]
 use ducktape_host::contract::{
-    Banners, EditMenu, KeyKind, KeyOpen, KeyRefusal, KeyStorage, Limits, MintInvite, OsFacts,
+    Banners, EditMenu, KeyKind, KeyRefusal, KeyStorage, Limits, MintInvite, NetworkKeys, OsFacts,
     OsServices, Preload, RunnerConfig, Secrets, SoftKeyboard, TextFrame, ViewRunner,
 };
 use ducktape_host::contract::{Dirs, Inbound, Signal};
@@ -734,6 +734,45 @@ impl ducktape_host::contract::Videos for Movies {
     }
 }
 
+#[cfg(any(target_os = "ios", target_os = "android"))]
+fn on_key_store<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, KeyRefusal> + Send + 'static,
+) -> rt::Fut<'static, Result<T, KeyRefusal>> {
+    Box::pin(async move {
+        rt::task::blocking(work).await.unwrap_or_else(|_| {
+            Err(KeyRefusal::Broken(
+                "opening this device's key did not finish".into(),
+            ))
+        })
+    })
+}
+
+#[cfg(any(target_os = "ios", target_os = "android"))]
+fn kept_key(
+    keyring: &str,
+    kind: KeyKind,
+) -> Result<Option<Arc<dyn noded_client::Signer>>, KeyRefusal> {
+    match crate::key::held(keyring, kind).map_err(KeyRefusal::Denied)? {
+        true => opened_key(keyring, kind).map(Some),
+        false => Ok(None),
+    }
+}
+
+#[cfg(any(target_os = "ios", target_os = "android"))]
+fn opened_key(keyring: &str, kind: KeyKind) -> Result<Arc<dyn noded_client::Signer>, KeyRefusal> {
+    let key: Arc<dyn noded_client::Signer> = match kind {
+        KeyKind::Ed25519 => {
+            Arc::new(crate::key::DeviceKey::open(keyring).map_err(KeyRefusal::Denied)?)
+        }
+        KeyKind::MlDsa65 => {
+            Arc::new(crate::key::MovedKey::open(keyring).map_err(KeyRefusal::Denied)?)
+        }
+    };
+    let public = noded_client::hex::hex_encode(&key.public_key());
+    tracing::info!(target: "ducktape::phone", keyring, ?kind, %public, "this device's key opened");
+    Ok(key)
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 impl OsServices for PhoneOs {
     fn dirs(&self) -> &Dirs {
@@ -744,51 +783,44 @@ impl OsServices for PhoneOs {
         &noded_client::fs::Native
     }
 
-    /// Always an OS-kept key (made on first ask): a phone never had the
-    /// desktop's password-locked key files.
-    fn device_key(
+    fn network_keys(
         &self,
         keyring: &str,
-        kind: KeyKind,
-        open: KeyOpen,
-    ) -> rt::Fut<'static, Result<Option<Arc<dyn noded_client::Signer>>, KeyRefusal>> {
+        _network: &str,
+    ) -> rt::Fut<'static, Result<NetworkKeys, KeyRefusal>> {
         #[cfg(any(target_os = "ios", target_os = "android"))]
         {
             let keyring = keyring.to_owned();
-            Box::pin(async move {
-                let opened = rt::task::blocking(move || {
-                    let absent = match open {
-                        KeyOpen::Made => false,
-                        KeyOpen::Held => {
-                            !crate::key::held(&keyring, kind).map_err(KeyRefusal::Denied)?
-                        }
-                    };
-                    if absent {
-                        return Ok(None);
-                    }
-                    let key: Arc<dyn noded_client::Signer> = match kind {
-                        KeyKind::Ed25519 => Arc::new(
-                            crate::key::DeviceKey::open(&keyring).map_err(KeyRefusal::Denied)?,
-                        ),
-                        KeyKind::MlDsa65 => Arc::new(
-                            crate::key::MovedKey::open(&keyring).map_err(KeyRefusal::Denied)?,
-                        ),
-                    };
-                    let public = noded_client::hex::hex_encode(&key.public_key());
-                    let keyring = keyring.as_str();
-                    tracing::info!(target: "ducktape::phone", keyring, ?kind, %public, "this device's key opened");
-                    Ok(Some(key))
-                });
-                opened.await.unwrap_or_else(|_| {
-                    Err(KeyRefusal::Broken(
-                        "opening this device's key did not finish".into(),
-                    ))
+            on_key_store(move || {
+                Ok(NetworkKeys {
+                    classical: kept_key(&keyring, KeyKind::Ed25519)?,
+                    moved: kept_key(&keyring, KeyKind::MlDsa65)?,
                 })
             })
         }
         #[cfg(not(any(target_os = "ios", target_os = "android")))]
         {
-            let _ = (keyring, kind, open);
+            let _ = keyring;
+            Box::pin(std::future::ready(Err(KeyRefusal::NoStore(
+                NO_STORE.into(),
+            ))))
+        }
+    }
+
+    fn make_device_key(
+        &self,
+        keyring: &str,
+        _network: &str,
+        kind: KeyKind,
+    ) -> rt::Fut<'static, Result<Option<Arc<dyn noded_client::Signer>>, KeyRefusal>> {
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        {
+            let keyring = keyring.to_owned();
+            on_key_store(move || opened_key(&keyring, kind).map(Some))
+        }
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        {
+            let _ = (keyring, kind);
             Box::pin(std::future::ready(Err(KeyRefusal::NoStore(
                 NO_STORE.into(),
             ))))
