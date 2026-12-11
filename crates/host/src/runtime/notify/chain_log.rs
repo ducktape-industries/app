@@ -10,7 +10,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use conversations::ReadPosition;
 use view_wire::methods::Notification;
 
-use super::center::{About, CARRIED_KEPT, Entry, Notice, WEEK, notifications_dir, ringing_until};
+use super::center::{
+    About, CARRIED_KEPT, Entry, Notice, UnreadItem, WEEK, notifications_dir, ringing_until,
+};
 
 pub(super) const READ_KEPT_FOR: i64 = WEEK;
 
@@ -40,6 +42,7 @@ pub(super) struct Rows {
     by_arrival: BTreeMap<(i64, u64), Entry>,
     key_of: HashMap<u64, (i64, u64)>,
     in_conversation: HashMap<String, BTreeMap<u64, u64>>,
+    by_item: HashMap<(String, String), BTreeSet<u64>>,
     arrivals: u64,
     changed: BTreeSet<u64>,
     unread: Unread,
@@ -49,6 +52,7 @@ pub(super) struct Rows {
 struct Unread {
     total: usize,
     in_conversation: BTreeMap<(String, String), u32>,
+    items: BTreeMap<(String, String), UnreadItem>,
     moved: BTreeSet<(u64, String, String)>,
     moved_at: HashMap<(String, String), u64>,
     moves: u64,
@@ -60,12 +64,13 @@ fn linked(entry: &Entry) -> Option<(String, String)> {
 }
 
 impl Unread {
-    fn tally(&mut self, linked: Option<(String, String)>, up: bool) {
+    fn tally(&mut self, entry: &Entry, up: bool) {
         match up {
             true => self.total += 1,
             false => self.total -= 1,
         }
-        let Some(at) = linked else {
+        self.tally_item(entry, up);
+        let Some(at) = linked(entry) else {
             return;
         };
         let count = self.in_conversation.entry(at.clone()).or_default();
@@ -81,6 +86,31 @@ impl Unread {
             self.moved.remove(&(was, at.0.clone(), at.1.clone()));
         }
         self.moved.insert((self.moves, at.0, at.1));
+    }
+
+    fn tally_item(&mut self, entry: &Entry, up: bool) {
+        if entry.item.is_empty() {
+            return;
+        }
+        let key = (entry.program.clone(), entry.item.clone());
+        let item = self.items.entry(key.clone()).or_insert_with(|| UnreadItem {
+            program: entry.program.clone(),
+            item: entry.item.clone(),
+            ..UnreadItem::default()
+        });
+        match up {
+            true => {
+                item.unread += 1;
+                item.posted = item.posted.max(entry.at);
+                if !entry.item_title.is_empty() {
+                    item.title = entry.item_title.clone();
+                }
+            }
+            false => item.unread -= 1,
+        }
+        if item.unread == 0 {
+            self.items.remove(&key);
+        }
     }
 
     fn counts(&self, program: &str, after: Option<u64>) -> (Vec<(String, u32)>, u64) {
@@ -126,13 +156,39 @@ impl Rows {
         change(entry);
         self.changed.insert(id);
         if entry.read != read {
-            self.unread.tally(linked(entry), !entry.read);
+            self.unread.tally(entry, !entry.read);
         }
         Some(entry.clone())
     }
 
     pub(super) fn unread(&self) -> usize {
         self.unread.total
+    }
+
+    pub(super) fn unread_items(&self) -> Vec<UnreadItem> {
+        self.unread.items.values().cloned().collect()
+    }
+
+    pub(super) fn read_item(&mut self, program: &str, item: &str) -> bool {
+        let key = (program.to_owned(), item.to_owned());
+        let ids: Vec<u64> = self
+            .by_item
+            .get(&key)
+            .into_iter()
+            .flatten()
+            .copied()
+            .collect();
+        let mut read = false;
+        for id in ids {
+            let off_conversation = self
+                .get(id)
+                .is_some_and(|entry| !entry.read && message_of(&entry.link).is_none());
+            if off_conversation {
+                self.change(id, |entry| entry.read = true);
+                read = true;
+            }
+        }
+        read
     }
 
     pub(super) fn counts(&self, program: &str, after: Option<u64>) -> (Vec<(String, u32)>, u64) {
@@ -159,7 +215,7 @@ impl Rows {
             if change(entry) {
                 self.changed.insert(entry.id);
                 if entry.read != read {
-                    self.unread.tally(linked(entry), !entry.read);
+                    self.unread.tally(entry, !entry.read);
                 }
                 changed = true;
             }
@@ -191,7 +247,11 @@ impl Rows {
     fn place(&mut self, arrival: u64, entry: Entry) {
         self.take(entry.id);
         if !entry.read {
-            self.unread.tally(linked(&entry), true);
+            self.unread.tally(&entry, true);
+        }
+        if !entry.item.is_empty() {
+            let key = (entry.program.clone(), entry.item.clone());
+            self.by_item.entry(key).or_default().insert(entry.id);
         }
         if let Some((conversation, seq)) = message_of(&entry.link) {
             let linked = self.in_conversation.entry(conversation).or_default();
@@ -206,7 +266,15 @@ impl Rows {
         let key = self.key_of.remove(&id)?;
         let entry = self.by_arrival.remove(&key)?;
         if !entry.read {
-            self.unread.tally(linked(&entry), false);
+            self.unread.tally(&entry, false);
+        }
+        let key = (entry.program.clone(), entry.item.clone());
+        let emptied = self.by_item.get_mut(&key).is_some_and(|ids| {
+            ids.remove(&id);
+            ids.is_empty()
+        });
+        if emptied {
+            self.by_item.remove(&key);
         }
         if let Some((conversation, _)) = message_of(&entry.link) {
             let linked = self.in_conversation.get_mut(&conversation);

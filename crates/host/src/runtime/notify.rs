@@ -75,7 +75,9 @@ mod settings;
 #[cfg(test)]
 mod tests;
 
-pub use center::{CenterHandle, Entry, HOST, Notice, NoticeAnswer, NoticeKind, center, wall};
+pub use center::{
+    CenterHandle, Entry, HOST, Notice, NoticeAnswer, NoticeKind, UnreadItem, center, wall,
+};
 pub use settings::{
     Permission, Settings, carry_permissions, not_now, save_banners, save_in_front, set_permission,
 };

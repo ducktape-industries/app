@@ -105,6 +105,10 @@ impl Notifications {
         self.rows
     }
 
+    pub fn unread_items(&self) -> Vec<notify::UnreadItem> {
+        self.center.lock().unread_items(self.chain())
+    }
+
     pub fn row_ids(&self) -> Vec<u64> {
         let center = self.center.lock();
         center.entries(self.chain()).map(|entry| entry.id).collect()

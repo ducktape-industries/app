@@ -6,7 +6,9 @@ use crate::runtime::{WindowKey, slot};
 use crate::shell::WindowKind;
 use crate::ui::layout::Layout;
 use gpui_kit::{AnyEntity, AppContext as _, Context, Entity, Subscription, WeakEntity};
-use view_wire::methods::{SlotNotice, SlotNotices, SlotPane, SlotRail, SlotRow, SlotWindow};
+use view_wire::methods::{
+    SlotNotice, SlotNotices, SlotPane, SlotRail, SlotRow, SlotUnread, SlotUnreadItem, SlotWindow,
+};
 
 pub(crate) struct SlotFeed {
     windows: WeakEntity<Windows>,
@@ -124,6 +126,16 @@ impl SlotFeed {
                 })
                 .collect();
             slot::publish_notices(&chain, SlotNotices { rows });
+            let items = (net.notifications.read(cx).unread_items().into_iter())
+                .map(|item| SlotUnreadItem {
+                    program: item.program,
+                    item: item.item,
+                    title: item.title,
+                    unread: item.unread,
+                    posted: u64::try_from(item.posted).unwrap_or(0),
+                })
+                .collect();
+            slot::publish_unread(&chain, SlotUnread { items });
         }
     }
 }

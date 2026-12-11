@@ -624,7 +624,7 @@ fn the_centre_hears_the_front_pane_without_a_frame(cx: &mut TestAppContext) {
                 .lock()
                 .front
                 .clone()
-                .map(|(key, _, program)| (key, program))
+                .map(|(key, _, program, _)| (key, program))
         })
     };
     assert_ne!(front(&mut native), Some((key, PROGRAM)));

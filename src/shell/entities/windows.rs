@@ -1523,19 +1523,20 @@ impl Windows {
     /// Tells the notification centre whether window `key` is in front and
     /// which view is focused in it: that view's banners stay away (unless
     /// asked for).
-    fn set_front(&self, key: WindowKey, cx: &App) {
+    fn set_front(&self, key: WindowKey, cx: &mut App) {
         let Some(own) = self.by_window.get(&key) else {
             return;
         };
         let layout = own.desk.read(cx).get();
-        let focused = layout
-            .panes
-            .get(layout.focused)
-            .map_or(layout::EMPTY, |pane| pane.program);
+        let pane = layout.panes.get(layout.focused);
+        let focused = pane.map_or(layout::EMPTY, |pane| pane.program);
+        let item = pane.and_then(|pane| pane.item.clone());
         let chain = own.net.session.read(cx).get().chain.clone();
-        self.center
-            .lock()
-            .set_front(key, self.front == Some(key), &chain, focused);
+        let front = self.front == Some(key);
+        let read = (self.center.lock()).set_front(key, front, &chain, focused, item);
+        if read {
+            (own.net.notifications).update(cx, |notifications, cx| _ = notifications.refresh(cx));
+        }
     }
 
     /// `Popped` again: every desk's windows but the console's, and the one

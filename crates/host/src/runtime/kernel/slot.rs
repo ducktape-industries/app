@@ -1,6 +1,6 @@
 //! `slot.*`: what the view seated in a console's sidebar slot hears and hands back: its network's
-//! windows and their panes, the rail, the notification centre's rows, and the rows Search offers
-//! under Items. The shell seats it and publishes windows and rail; the centre publishes its rows.
+//! windows and their panes, the rail, the notification centre's rows and unread items, and the rows
+//! Search offers under Items. The shell seats it and publishes windows, rail, rows and items.
 use super::*;
 use std::collections::BTreeMap;
 
@@ -16,6 +16,7 @@ struct Slot {
     windows: HashMap<String, Watch<Windows>>,
     rails: HashMap<String, Watch<methods::SlotRail>>,
     notices: HashMap<String, Watch<methods::SlotNotices>>,
+    unread: HashMap<String, Watch<methods::SlotUnread>>,
     findable: BTreeMap<(&'static str, u64), Vec<methods::Findable>>,
     opened: Hearers,
 }
@@ -84,6 +85,14 @@ pub fn publish_notices(chain: &str, notices: methods::SlotNotices) {
     watch(&mut slot().notices, chain).send_if_modified(|now| {
         let moved = *now != notices;
         *now = notices;
+        moved
+    });
+}
+
+pub fn publish_unread(chain: &str, unread: methods::SlotUnread) {
+    watch(&mut slot().unread, chain).send_if_modified(|now| {
+        let moved = *now != unread;
+        *now = unread;
         moved
     });
 }
@@ -250,6 +259,22 @@ pub(super) fn follow_notices(view: &mut View, id: u64) {
     });
 }
 
+pub(super) fn follow_unread(view: &mut View, id: u64) {
+    let mut unread = watch(&mut slot().unread, &view.connection.chain).subscribe();
+    spawn_host_subscription(view, id, move |mut items| async move {
+        loop {
+            let now = unread.borrow_and_update().clone();
+            let delivered = items.send(Ok(methods::encode(&now))).await;
+            if !delivered {
+                return;
+            }
+            if unread.changed().await.is_err() {
+                return;
+            }
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -278,7 +303,7 @@ mod tests {
                 .count()
         };
         assert_eq!(slot_kinds(false), 0);
-        assert_eq!(slot_kinds(true), 16);
+        assert_eq!(slot_kinds(true), 17);
     }
 
     #[test]

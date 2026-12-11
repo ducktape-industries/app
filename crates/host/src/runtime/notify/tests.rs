@@ -141,7 +141,7 @@ fn the_focused_view_is_not_bannered_unless_show_is_set() {
     let mut center = Center::default();
     let window = WindowKey::unique();
     let mut allowed = settings(Some(Permission::Allow));
-    center.set_front(window, true, CHAIN, "chat");
+    center.set_front(window, true, CHAIN, "chat", None);
     assert_eq!(
         center.post(CHAIN, &allowed, "chat", "Chat", post("a", ""), 0),
         (Delivery::Logged, None)
@@ -154,9 +154,9 @@ fn the_focused_view_is_not_bannered_unless_show_is_set() {
         Delivery::Banner
     );
     allowed.in_front = false;
-    center.set_front(WindowKey::unique(), false, CHAIN, "");
+    center.set_front(WindowKey::unique(), false, CHAIN, "", None);
     assert!(center.front.is_some());
-    center.set_front(window, false, CHAIN, "");
+    center.set_front(window, false, CHAIN, "", None);
     assert_eq!(
         center
             .post(CHAIN, &allowed, "chat", "Chat", post("c", ""), 0)
@@ -1860,5 +1860,83 @@ fn a_notice_into_a_conversation_alerts_under_the_conversation() {
     assert_eq!(
         notice(change, NoticeKind::Notice).group(),
         "chat/message/m7"
+    );
+}
+
+#[test]
+fn an_items_unread_notices_are_kept_and_its_focused_view_reads_its_own() {
+    let mut center = Center::default();
+    let silent = settings(Some(Permission::Silent));
+    let about = super::center::About {
+        item: "1169".into(),
+        title: "Notifications".into(),
+        ..super::center::About::default()
+    };
+    let notice = |tag: &str, link: &str| Notification {
+        link: link.into(),
+        ..post("n", tag)
+    };
+    let task = "duck://duckpond-725bcad1/@ducktape-industries/task/1169";
+    let message = "duck://duckpond-725bcad1/@ducktape-industries/conversations/task/task/1169/3";
+    center.post_about(
+        CHAIN,
+        &silent,
+        "task",
+        "Task",
+        notice("a", task),
+        about.clone(),
+        5,
+    );
+    center.post_about(
+        CHAIN,
+        &silent,
+        "task",
+        "Task",
+        notice("m3", message),
+        about.clone(),
+        7,
+    );
+    assert_eq!(
+        center.unread_items(CHAIN),
+        [super::center::UnreadItem {
+            program: "task".into(),
+            item: "1169".into(),
+            title: "Notifications".into(),
+            unread: 2,
+            posted: 7,
+        }]
+    );
+    let window = WindowKey::unique();
+    assert!(center.set_front(window, true, CHAIN, "task", Some("1169".into())));
+    assert_eq!(
+        center.unread_items(CHAIN)[0].unread,
+        1,
+        "the focused item reads its own notice, not its conversation's"
+    );
+    center.post_about(
+        CHAIN,
+        &silent,
+        "task",
+        "Task",
+        notice("b", task),
+        about.clone(),
+        9,
+    );
+    assert_eq!(
+        center.unread_items(CHAIN)[0].unread,
+        1,
+        "a notice of the item in front lands read"
+    );
+    let place = methods::ReadPlace {
+        conversation: "task/task/1169".into(),
+        read_to: 3,
+        threads: Vec::new(),
+        since: 0,
+    };
+    center.shown(CHAIN, &place);
+    assert!(center.unread_items(CHAIN).is_empty());
+    assert!(
+        !center.set_front(window, true, CHAIN, "task", Some("1169".into())),
+        "nothing was left to read"
     );
 }

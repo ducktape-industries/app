@@ -115,6 +115,15 @@ pub struct About {
     pub read: bool,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct UnreadItem {
+    pub program: String,
+    pub item: String,
+    pub title: String,
+    pub unread: u32,
+    pub posted: i64,
+}
+
 pub(super) fn ringing_until(post: &Notification) -> u64 {
     match post.kind == NoticeKind::Call && !post.tag.is_empty() {
         true => post.until,
@@ -176,8 +185,8 @@ pub struct Center {
     chains: HashMap<String, Log>,
     device: Vec<Entry>,
     device_log: Option<PathBuf>,
-    /// The window in front, the chain it shows and the view focused in it.
-    pub front: Option<(WindowKey, String, &'static str)>,
+    /// The window in front, the chain it shows, the view focused in it and the item that view shows.
+    pub front: Option<(WindowKey, String, &'static str, Option<String>)>,
     /// Views that posted before the person said anything about them.
     pub asking: BTreeSet<String>,
     pub(super) not_now: BTreeSet<String>,
@@ -267,7 +276,15 @@ impl Center {
 
     fn in_front(&self, chain: &str, program: &str) -> bool {
         let front = self.front.as_ref();
-        front.is_some_and(|(_, shows, focused)| shows == chain && *focused == program)
+        front.is_some_and(|(_, shows, focused, _)| shows == chain && *focused == program)
+    }
+
+    fn attending(&self, chain: &str, program: &str, item: &str, link: &str) -> bool {
+        let front = self.front.as_ref();
+        let on_item = front.is_some_and(|(_, shows, focused, showing)| {
+            shows == chain && *focused == program && showing.as_deref() == Some(item)
+        });
+        on_item && !item.is_empty() && message_of(link).is_none()
     }
 
     /// What to do with one notice from `program` (named `view`) on `chain`:
@@ -309,7 +326,9 @@ impl Center {
             false => NoticeKind::Notice,
         };
         let seconds = u64::try_from(wall).unwrap_or(0);
-        let read = about.read || read_at(&self.log_of(chain).places, &post.link, about.thread);
+        let read = about.read
+            || read_at(&self.log_of(chain).places, &post.link, about.thread)
+            || self.attending(chain, program, &about.item, &post.link);
         let about = About { read, ..about };
         let permission = settings.views.get(program).copied().or(settings.unasked);
         if permission == Some(Permission::Block) {
@@ -569,6 +588,10 @@ impl Center {
     pub fn row_count(&self, chain: &str) -> usize {
         let rows = self.chains.get(chain).map_or(0, |log| log.rows.len());
         rows + self.device.len()
+    }
+
+    pub fn unread_items(&self, chain: &str) -> Vec<UnreadItem> {
+        (self.chains.get(chain)).map_or_else(Vec::new, |log| log.rows.unread_items())
     }
 
     /// How many times any log changed: equal, it lists what it listed.
@@ -834,16 +857,32 @@ impl Center {
         active: bool,
         chain: &str,
         focused: &'static str,
-    ) {
+        item: Option<String>,
+    ) -> bool {
         let this_window = self
             .front
             .as_ref()
-            .is_some_and(|(key, _, _)| *key == window);
+            .is_some_and(|(key, _, _, _)| *key == window);
+        let read = match (active, &item) {
+            (true, Some(item)) => self.read_item(chain, focused, item),
+            _ => false,
+        };
         match active {
-            true => self.front = Some((window, chain.to_owned(), focused)),
+            true => self.front = Some((window, chain.to_owned(), focused, item)),
             false if this_window => self.front = None,
             false => {}
         }
+        read
+    }
+
+    fn read_item(&mut self, chain: &str, program: &str, item: &str) -> bool {
+        let log = self.chains.get_mut(chain);
+        let read = log.is_some_and(|log| log.rows.read_item(program, item));
+        if read {
+            self.touch();
+            self.flush_chain(chain);
+        }
+        read
     }
 
     #[cfg(test)]

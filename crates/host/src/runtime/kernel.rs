@@ -619,6 +619,7 @@ pub(super) fn answer(
         (Capability::Slot, "windows") => slot::follow_windows(view, id),
         (Capability::Slot, "rail") => slot::follow_rail(view, id),
         (Capability::Slot, "notices") => slot::follow_notices(view, id),
+        (Capability::Slot, "unread") => slot::follow_unread(view, id),
         (Capability::Slot, "findable") => slot::set_findable(view, id, payload),
         (Capability::Slot, "listed") => lists::follow_listed::<lists::Flat>(view, id),
         (Capability::Slot, "list") => lists::list::<lists::Flat>(view, id, payload),
