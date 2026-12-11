@@ -103,16 +103,6 @@ async fn finish(
     moved: &dyn Signer,
     opened: Option<NetworkKeys>,
 ) -> Result<(), String> {
-    let held = account_by_number(client, network, account, &*query_signer(network)).await?;
-    let moved_key = moved.public_key();
-    let label = held
-        .keys()
-        .iter()
-        .find(|key| key.key == moved_key)
-        .and_then(|key| key.label.clone());
-    if !left_behind(held.keys(), &label) {
-        return Ok(());
-    }
     let classical = match opened {
         Some(opened) => opened.classical,
         None => network_keys(network, keyring).await?.classical,
@@ -120,15 +110,11 @@ async fn finish(
     let Some(classical) = classical else {
         return Ok(());
     };
-    match step(held.keys(), &classical.public_key(), &moved_key) {
+    let held = account_by_number(client, network, account, &*query_signer(network)).await?;
+    match step(held.keys(), &classical.public_key(), &moved.public_key()) {
         Step::Remove => remove(client, network, account, &*classical).await,
         Step::Add | Step::Done | Step::Gone => Ok(()),
     }
-}
-
-pub fn left_behind(keys: &[Key], label: &Option<String>) -> bool {
-    keys.iter()
-        .any(|key| key.scheme == abi::Scheme::Ed25519 && key.label == *label)
 }
 
 async fn start(
@@ -233,18 +219,19 @@ mod tests {
     }
 
     #[test]
-    fn only_a_classical_key_under_the_moved_keys_label_may_be_left_behind() {
-        let labelled = |scheme, label: &str| Key {
+    fn a_move_stopped_after_the_add_is_finished_whatever_the_labels_say() {
+        let held = |scheme, byte: u8, label: Option<&str>| Key {
             scheme,
-            key: vec![1; 32],
-            label: Some(label.into()),
+            key: vec![byte; 32],
+            label: label.map(Into::into),
             added_at: 0,
         };
-        let laptop = Some("Laptop".to_owned());
-        let moved = labelled(abi::Scheme::MlDsa65, "Laptop");
-        let left = labelled(abi::Scheme::Ed25519, "Laptop");
-        let phone = labelled(abi::Scheme::Ed25519, "Phone");
-        assert!(left_behind(&[moved.clone(), left, phone.clone()], &laptop));
-        assert!(!left_behind(&[moved, phone], &laptop));
+        let (classical, moved) = (vec![1; 32], vec![2; 32]);
+        let keys = [
+            held(abi::Scheme::Ed25519, 1, Some("Desktop")),
+            held(abi::Scheme::MlDsa65, 2, None),
+            held(abi::Scheme::Ed25519, 3, Some("Phone")),
+        ];
+        assert_eq!(step(&keys, &classical, &moved), Step::Remove);
     }
 }

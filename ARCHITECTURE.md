@@ -1067,10 +1067,11 @@ Connect ─► /v1/status ─► keyring::bind ─► device key ─► account?
    The seat then holds the new key. Which key a start seats is read from
    identity alone (`upgrade::account_key`): the store's ML-DSA-65 key when
    it holds one (read with the classical key, never made there) and identity
-   answers an account for it, else the classical key. A moved seat whose
-   account still holds an ed25519 key under its own label takes the classical
-   key the open read, held only, and lets it remove itself (`upgrade::finish`), so a move cut short
-   ends on the next run. Push registrations carry the key's scheme
+   answers an account for it, else the classical key. A moved seat reads
+   `upgrade::Step` from the account's keys against this device's classical
+   key, taken from the open or else the key store and only read, never made
+   there; on `Remove` that key removes itself (`upgrade::finish`), so a move
+   cut short ends on the next run. Push registrations carry the key's scheme
    (`push::KeyScheme`) and sign with the kept key they registered. The account's
    recovery words keep their ed25519 key until they are typed once more:
    `classical_words_held` sets `AccountState::recovery_to_move`, the account
