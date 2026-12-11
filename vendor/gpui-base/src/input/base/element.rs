@@ -480,31 +480,6 @@ fn editor_gutter_bounds(
 
 use super::MASK_CHAR;
 
-/// Convert a byte offset in the original text to a byte offset in the masked display string.
-///
-/// The masked string consists of `MASK_CHAR` repeated once per character in the original text.
-/// Since `MASK_CHAR` may be multi-byte in UTF-8, the byte offset in the masked string is
-/// `char_index * MASK_CHAR.len_utf8()`.
-fn masked_display_offset(text: &Rope, original_offset: usize) -> usize {
-    text.offset_to_char_index(original_offset) * MASK_CHAR.len_utf8()
-}
-
-/// Move the IME marked range (tracked against the original text) into the display text
-/// coordinate space, so that a run boundary can't land inside a multi-byte `MASK_CHAR`
-/// and panic text shaping on a non-char-boundary slice.
-fn ime_marked_display_range(
-    text: &Rope,
-    marked_range: Option<Range<usize>>,
-    masked: bool,
-) -> Option<Range<usize>> {
-    let marked = marked_range?;
-    if masked {
-        Some(masked_display_offset(text, marked.start)..masked_display_offset(text, marked.end))
-    } else {
-        Some(marked)
-    }
-}
-
 /// Viewport capacity in display rows, independent of logical buffer lines.
 ///
 /// Shared by both scroll-into-view paths (`layout_cursors` and
@@ -811,11 +786,9 @@ impl<M: InputModeKind> TextElement<M> {
 
             let sel_start_row = state.text.offset_to_point(selected_range.start).row;
             let sel_end_row = state.text.offset_to_point(selected_range.end).row;
-            if state.masked {
-                selected_range.start = masked_display_offset(&state.text, selected_range.start);
-                selected_range.end = masked_display_offset(&state.text, selected_range.end);
-                cursor = masked_display_offset(&state.text, cursor);
-            }
+            selected_range.start = state.drawn_offset(selected_range.start);
+            selected_range.end = state.drawn_offset(selected_range.end);
+            cursor = state.drawn_offset(cursor);
 
             let affinity = is_active && state.cursor_line_end_affinity;
             let cursor_pos = caret_for(cursor_row, cursor, affinity);
@@ -1190,10 +1163,8 @@ impl<M: InputModeKind> TextElement<M> {
                 continue;
             }
 
-            if state.masked {
-                selected_range.start = masked_display_offset(&state.text, selected_range.start);
-                selected_range.end = masked_display_offset(&state.text, selected_range.end);
-            }
+            selected_range.start = state.drawn_offset(selected_range.start);
+            selected_range.end = state.drawn_offset(selected_range.end);
 
             let (start_ix, end_ix) = if selected_range.start < selected_range.end {
                 (selected_range.start, selected_range.end)
@@ -3067,25 +3038,10 @@ impl<M: InputModeKind> Element for TextElement<M> {
 
         let visible_line_byte_offsets: Vec<usize> = visible_buffer_lines
             .iter()
-            .map(|&bl| state.text.line_start_offset(bl))
+            .map(|&bl| state.drawn_offset(state.text.line_start_offset(bl)))
             .collect();
-
-        // For password input (masked: true), convert byte offsets to masked display byte offsets so that
-        // layout_match_range and position_for_index work in the correct coordinate space.
-        let (visible_line_byte_offsets, visible_range_offset) = if state.masked {
-            let offsets = visible_line_byte_offsets
-                .iter()
-                .map(|&o| masked_display_offset(&text, o))
-                .collect();
-            let range_offset = masked_display_offset(&text, visible_start_offset)
-                ..masked_display_offset(&text, visible_end_offset);
-            (offsets, range_offset)
-        } else {
-            (
-                visible_line_byte_offsets,
-                visible_start_offset..visible_end_offset,
-            )
-        };
+        let visible_range_offset =
+            state.drawn_offset(visible_start_offset)..state.drawn_offset(visible_end_offset);
 
         let mut last_layout = LastLayout {
             visible_range,
@@ -3125,11 +3081,10 @@ impl<M: InputModeKind> Element for TextElement<M> {
             strikethrough: None,
         };
 
-        let ime_marked_range = ime_marked_display_range(
-            &text,
-            state.ime_marked_range.as_ref().map(|m| m.start..m.end),
-            state.masked,
-        );
+        let ime_marked_range = state
+            .ime_marked_range
+            .as_ref()
+            .map(|marked| state.drawn_offset(marked.start)..state.drawn_offset(marked.end));
 
         let runs_start = highlight_styles
             .as_ref()
@@ -5494,24 +5449,12 @@ mod tests {
             color: Some(gpui::black()),
             wavy: false,
         };
-        let text = Rope::from("abcdef");
         let mask_len = MASK_CHAR.len_utf8();
-
-        assert_eq!(
-            ime_marked_display_range(&text, Some(4..6), false),
-            Some(4..6)
-        );
-        assert_eq!(ime_marked_display_range(&text, None, true), None);
-        assert_eq!(
-            ime_marked_display_range(&text, Some(4..6), true),
-            Some(4 * mask_len..6 * mask_len)
-        );
-
-        let display_text = MASK_CHAR.to_string().repeat(text.chars().count());
+        let display_text = MASK_CHAR.to_string().repeat("abcdef".chars().count());
         let runs = split_run_for_ime_underline(
             TextStyle::default().to_run(display_text.len()),
             0..display_text.len(),
-            ime_marked_display_range(&text, Some(4..6), true),
+            Some(4 * mask_len..6 * mask_len),
             Some(underline),
         );
 

@@ -51,12 +51,18 @@ was (its one symlink, `LICENSE-APACHE`, copied as the file it named); the commit
   keyboard again. UIKit's text geometry is answered in a plain subview that `textInputView` returns,
   whose frame is the box the focused field's text is drawn in, scroll included, as the app tells it
   with `ios::set_text_frame` on every frame the field is focused, so the caret, handles and loupe
-  ride along when the field moves or its text scrolls. A move is never told to the input delegate:
+  ride along when the field moves or its text scrolls. Every geometry answer (caret, first rect,
+  selection rects, closest position) first draws the frame GPUI wants, if one is pending
+  (`IosWindowState::draw_pending_frame`), so UIKit reads the text as the next frame shows it and
+  never the layout from before a keyboard edit (an empty field's placeholder, the jamo a syllable
+  replaced); `request_frame` clears the demand only when GPUI's callback runs, so a demand raised
+  while a frame draws still comes. A move is never told to the input delegate:
   its selection and text notices reset the Korean keyboard, which composes in plain text with no
   marked range. The manifest adds objc2-ui-kit's `UITextInteraction` and `UIInteraction` features. The
   harness test asserts that no action is offered, no touch taken and no keyboard asked with no
-  field, which actions a caret, a secret and an empty field offer, and that a paste reaches
-  `on_edit` once.
+  field, which actions a caret, a secret and an empty field offer, that a paste reaches
+  `on_edit` once, and that each geometry read draws a wanted frame before it reads the field
+  and none when no frame is wanted.
 
 - `src/ios/application.rs`: scene connection user activities and subsequent browsing-web
   activities deliver their webpage URL through the same `on_open_urls` callback as custom

@@ -1857,3 +1857,26 @@ fn a_code_block_body_in_a_field_lays_out_no_room(cx: &mut gpui_kit::TestAppConte
     let no_trailing_room = within_half_a_pixel(carets[8].x - carets[7].x, glyph);
     assert!(aligned & no_trailing_room, "{carets:?}");
 }
+
+#[gpui_kit::test]
+fn a_secret_field_answers_each_caret_after_its_own_mask(cx: &mut gpui_kit::TestAppContext) {
+    use gpui_kit::EntityInputHandler as _;
+    let (tree, mut native) = mounted(input("Password", true, false), cx);
+    let state = line(&tree, &native);
+    let carets: Vec<Pixels> = native.update(|window, cx| {
+        crate::render::draw_frame(window, cx);
+        (0..="hunter2".len())
+            .map(|ix| {
+                let caret = state.update(cx, |state, cx| {
+                    state.bounds_for_range(ix..ix, Bounds::default(), window, cx)
+                });
+                caret.expect("a laid-out caret").origin.x
+            })
+            .collect()
+    });
+    let mask = carets[1] - carets[0];
+    assert!(mask > px(0.), "{carets:?}");
+    for pair in carets.windows(2) {
+        assert!(within_half_a_pixel(pair[1] - pair[0], mask), "{carets:?}");
+    }
+}

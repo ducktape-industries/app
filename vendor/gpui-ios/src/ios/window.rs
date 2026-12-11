@@ -68,6 +68,10 @@ impl WindowReference {
         // synchronously closes the platform window.
         Some(callback(&window))
     }
+
+    pub(super) fn draw_pending_frame(&self) {
+        self.with_window(IosWindowState::draw_pending_frame);
+    }
 }
 
 define_class!(
@@ -540,8 +544,8 @@ impl IosWindowState {
     /// One display-link tick: GPUI draws if anything changed. The demand is cleared before the
     /// frame, so demand raised during it survives.
     pub(super) fn request_frame(&self) {
-        self.frame_wanted.set(false);
         self.request_frame_callback.with(|callback| {
+            self.frame_wanted.set(false);
             let force_render = self.force_next_frame.replace(false);
             callback(RequestFrameOptions {
                 force_render,
@@ -552,6 +556,12 @@ impl IosWindowState {
 
     pub(super) fn wants_frame(&self) -> bool {
         self.frame_wanted.get()
+    }
+
+    pub(super) fn draw_pending_frame(&self) {
+        if self.frame_wanted.get() {
+            self.request_frame();
+        }
     }
 
     /// GPUI wants a frame: the first demand since the last tick resumes the display link, which

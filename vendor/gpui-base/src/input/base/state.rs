@@ -3729,7 +3729,7 @@ impl<M: InputModeKind> InputBaseState<M> {
                 let local_index = line_layout.closest_index_for_x(pos.x, last_layout);
                 // A single line never wraps, so there is no boundary to disambiguate.
                 return (
-                    self.resolve_index(line_start_offset + local_index),
+                    self.offset_from_drawn(line_start_offset + local_index),
                     false,
                     0,
                 );
@@ -3740,13 +3740,13 @@ impl<M: InputModeKind> InputBaseState<M> {
                 line_layout.closest_index_for_position(pos, last_layout)
             {
                 return (
-                    self.resolve_index(line_start_offset + local_index),
+                    self.offset_from_drawn(line_start_offset + local_index),
                     line_end_affinity,
                     line_layout.columns_past_line_end(pos, last_layout),
                 );
             } else if pos.y < px(0.) {
                 // Mouse is above this line, return start of this line
-                return (self.resolve_index(line_start_offset), false, 0);
+                return (self.offset_from_drawn(line_start_offset), false, 0);
             }
 
             y_offset += line_layout.size(line_height).height;
@@ -3764,23 +3764,13 @@ impl<M: InputModeKind> InputBaseState<M> {
                 let last_row_top = (line_layout.size(line_height).height - line_height).max(px(0.));
                 let pos = point(pos.x, last_row_top);
                 (
-                    self.resolve_index(line_start + line_layout.len()),
+                    self.offset_from_drawn(line_start + line_layout.len()),
                     false,
                     line_layout.columns_past_line_end(pos, last_layout),
                 )
             });
 
         last_position.unwrap_or((self.text.len(), false, 0))
-    }
-
-    /// Map a display byte index back to a text offset, undoing the mask expansion when the input
-    /// is masked.
-    fn resolve_index(&self, index: usize) -> usize {
-        if self.masked {
-            self.text.char_index_to_offset(index / MASK_CHAR.len_utf8())
-        } else {
-            index.min(self.text.len())
-        }
     }
 
     /// Returns a y offsetted point for the line origin.
@@ -3933,6 +3923,22 @@ impl<M: InputModeKind> InputBaseState<M> {
     #[inline]
     pub(super) fn range_from_utf16(&self, range_utf16: &Range<usize>) -> Range<usize> {
         self.offset_from_utf16(range_utf16.start)..self.offset_from_utf16(range_utf16.end)
+    }
+
+    pub(super) fn drawn_offset(&self, offset: usize) -> usize {
+        if self.masked {
+            self.text.offset_to_char_index(offset) * MASK_CHAR.len_utf8()
+        } else {
+            offset
+        }
+    }
+
+    pub(super) fn offset_from_drawn(&self, drawn: usize) -> usize {
+        if self.masked {
+            self.text.char_index_to_offset(drawn / MASK_CHAR.len_utf8())
+        } else {
+            drawn.min(self.text.len())
+        }
     }
 
     /// If offset falls on a hidden (folded) line, clamp backward to the end of
@@ -5004,6 +5010,7 @@ impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
         let line_height = last_layout.line_height;
         let line_number_width = last_layout.line_number_width;
         let range = self.range_from_utf16(&range_utf16);
+        let range = self.drawn_offset(range.start)..self.drawn_offset(range.end);
 
         let mut start_origin = None;
         let mut end_origin = None;
@@ -5042,7 +5049,7 @@ impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
 
         let start_origin = start_origin.or_else(|| {
             let offset = self.last_cursor.or(Some(self.cursor()))?;
-            let (_, _, origin) = self.line_and_position_for_offset(offset);
+            let (_, _, origin) = self.line_and_position_for_offset(self.drawn_offset(offset));
             origin.map(|origin| origin - line_number_origin)
         })?;
         let mut end_origin = end_origin.unwrap_or(start_origin);
@@ -5068,7 +5075,7 @@ impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
         for (vi, line) in last_layout.lines.iter().enumerate() {
             let offset = last_layout.visible_line_byte_offsets[vi];
             if let Some(utf8_index) = line.index_for_position(line_point, last_layout) {
-                return Some(self.offset_to_utf16(offset + utf8_index));
+                return Some(self.offset_to_utf16(self.offset_from_drawn(offset + utf8_index)));
             }
         }
 
@@ -5127,6 +5134,7 @@ impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
             return Vec::new();
         };
         let range = self.range_from_utf16(&range_utf16);
+        let range = self.drawn_offset(range.start)..self.drawn_offset(range.end);
         let line_height = last_layout.line_height;
         let origin = bounds.origin + point(last_layout.line_number_width, px(0.));
         let mut rects = Vec::new();

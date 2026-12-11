@@ -514,10 +514,12 @@ define_class!(
         }
         #[unsafe(method(firstRectForRange:))]
         fn first_rect(&self, range: &UITextRange) -> CGRect {
+            self.ivars().window.draw_pending_frame();
             self.validated_range(range).and_then(|range| self.bounds(range)).unwrap_or(CGRect::ZERO)
         }
         #[unsafe(method(caretRectForPosition:))]
         fn caret_rect(&self, position: &UITextPosition) -> CGRect {
+            self.ivars().window.draw_pending_frame();
             self.validated_offset(position)
                 .and_then(|offset| self.bounds(offset..offset))
                 .map(nonempty_caret_rect)
@@ -525,6 +527,7 @@ define_class!(
         }
         #[unsafe(method_id(selectionRectsForRange:))]
         fn selection_rects(&self, range: &UITextRange) -> Retained<NSArray<UITextSelectionRect>> {
+            self.ivars().window.draw_pending_frame();
             (|| {
             let Some(range) = self.validated_range(range) else { return NSArray::new(); };
             let bounds = self.with_handler(|handler| {
@@ -546,6 +549,7 @@ define_class!(
         }
         #[unsafe(method_id(closestPositionToPoint:))]
         fn closest_position(&self, point: CGPoint) -> Option<Retained<UITextPosition>> {
+            self.ivars().window.draw_pending_frame();
             let point = self.off_surface(point);
             self.with_handler(|handler| {
                 let offset = handler.character_index_for_point(gpui::point(px(point.x as f32), px(point.y as f32)))?;
@@ -555,6 +559,7 @@ define_class!(
         }
         #[unsafe(method_id(closestPositionToPoint:withinRange:))]
         fn closest_position_within_range(&self, point: CGPoint, range: &UITextRange) -> Option<Retained<UITextPosition>> {
+            self.ivars().window.draw_pending_frame();
             (|| {
             let range = self.validated_range(range)?;
             let position = self.closestPositionToPoint(point)?;
@@ -1507,6 +1512,40 @@ pub(super) mod tests {
         assert_eq!(handler_queries(), queries_before + 1);
         view.setSelectedTextRange(Some(&fresh_range));
         assert_eq!(handler_queries(), queries_before + 2);
+    }
+
+    #[allow(
+        dead_code,
+        reason = "called by the main-thread integration-test harness"
+    )]
+    pub(crate) fn geometry_reads_draw_the_wanted_frame_first(
+        main_thread: MainThreadMarker,
+        want_frame: impl Fn(),
+        reads: impl Fn() -> Vec<&'static str>,
+    ) {
+        let view = TextInputView::new(CGRect::ZERO, main_thread);
+        let mut fields = slotmap::SlotMap::<gpui::FocusId, ()>::with_key();
+        view.set_input_field(Some(fields.insert(())));
+        let range = view.new_range(0..1);
+        reads();
+
+        want_frame();
+        view.caretRectForPosition(&range.end());
+        assert_eq!(reads(), ["frame", "window"]);
+        view.caretRectForPosition(&range.end());
+        assert_eq!(reads(), ["window"], "no frame is drawn when none is wanted");
+
+        want_frame();
+        view.firstRectForRange(&range);
+        assert_eq!(reads(), ["frame", "window"]);
+
+        want_frame();
+        view.selectionRectsForRange(&range);
+        assert_eq!(reads(), ["frame", "window"]);
+
+        want_frame();
+        view.closestPositionToPoint(CGPoint::ZERO);
+        assert_eq!(reads(), ["frame", "window"]);
     }
 
     #[test]

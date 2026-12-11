@@ -88,6 +88,16 @@ its lines but kept the height of its unwrapped rows. ducktape's host switches a 
 from the view's `white-space`. Test: ducktape's host
 `a_nowrap_field_keeps_each_line_whole_inside_its_box` (`crates/host/src/render/tests/inputs.rs`).
 
+A fifth change, "input: geometry in the drawn string's offsets" (`src/input/base/state.rs`,
+`src/input/base/element.rs`): a masked field draws one `MASK_CHAR` per character, so a text
+offset and its place in the drawn string differ. `InputBaseState::drawn_offset` and
+`offset_from_drawn` are the one mapping between them: the paint (carets, selections, the IME
+underline, each visible line's start) and the platform's geometry answers (`bounds_for_range`,
+`selection_bounds_for_range`, `character_index_for_point`) all go through it. Before, the geometry
+answers placed a text offset in the bullet string, so iOS drew a secret field's caret a third of
+the way along. Test: ducktape's host `a_secret_field_answers_each_caret_after_its_own_mask`
+(`crates/host/src/render/tests/inputs.rs`).
+
 Besides the source files these changes name and this README, `diff -rq` against the archive lists
 `examples/ios-input/` (four files): the on-target probe, gpui-base's `Input` (or, with
 `PROBE_TEXTAREA` set, its multi-line `Textarea`) under gpui_ios on the simulator, which the
