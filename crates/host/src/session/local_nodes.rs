@@ -379,6 +379,7 @@ enum Current {
 }
 
 pub struct LocalNodes {
+    local: Option<&'static dyn LocalNode>,
     runs: BTreeMap<PathBuf, NodeRun>,
     telling: BTreeMap<PathBuf, Vec<oneshot::Sender<Result<Started, String>>>>,
     removing: BTreeMap<PathBuf, Vec<oneshot::Sender<Result<(), String>>>>,
@@ -397,7 +398,16 @@ pub struct LocalNodes {
 
 impl LocalNodes {
     pub fn new(prefs: Entity<Slice<Prefs>>, cx: &mut Context<Self>) -> Self {
+        Self::on(crate::contract::os().local_node(), prefs, cx)
+    }
+
+    fn on(
+        local: Option<&'static dyn LocalNode>,
+        prefs: Entity<Slice<Prefs>>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let mut nodes = Self {
+            local,
             runs: BTreeMap::new(),
             telling: BTreeMap::new(),
             removing: BTreeMap::new(),
@@ -413,7 +423,7 @@ impl LocalNodes {
             _launch: None,
             _removals: None,
         };
-        let Some(local) = crate::contract::os().local_node() else {
+        let Some(local) = local else {
             return nodes;
         };
         nodes.current = Current::Fetching(Vec::new());
@@ -472,7 +482,7 @@ impl LocalNodes {
         cx: &mut Context<Self>,
     ) -> oneshot::Receiver<Result<(), String>> {
         let (told, hearing) = oneshot::channel();
-        let Some(local) = crate::contract::os().local_node() else {
+        let Some(local) = self.local else {
             let _ = told.send(Err(NO_LOCAL_NODE.to_owned()));
             return hearing;
         };
@@ -517,7 +527,7 @@ impl LocalNodes {
 
     pub fn reread(&mut self, cx: &mut Context<Self>) {
         self.read_login(cx);
-        let Some(local) = crate::contract::os().local_node() else {
+        let Some(local) = self.local else {
             return;
         };
         let reading = local.workspaces();
@@ -623,7 +633,7 @@ impl LocalNodes {
         if one_runs {
             return;
         }
-        let Some(local) = crate::contract::os().local_node() else {
+        let Some(local) = self.local else {
             return;
         };
         *placing = true;
@@ -687,7 +697,7 @@ impl LocalNodes {
     }
 
     fn start(&mut self, workspace: &Path, cx: &mut Context<Self>) {
-        let Some(local) = crate::contract::os().local_node() else {
+        let Some(local) = self.local else {
             return;
         };
         let named = workspace.to_path_buf();
@@ -699,7 +709,7 @@ impl LocalNodes {
     }
 
     fn watch(&mut self, workspace: &Path, cx: &mut Context<Self>) {
-        let Some(local) = crate::contract::os().local_node() else {
+        let Some(local) = self.local else {
             return;
         };
         let named = workspace.to_path_buf();
@@ -711,7 +721,7 @@ impl LocalNodes {
     }
 
     fn stop_now(&mut self, workspace: &Path, cx: &mut Context<Self>) {
-        let Some(local) = crate::contract::os().local_node() else {
+        let Some(local) = self.local else {
             return;
         };
         let named = workspace.to_path_buf();
@@ -723,7 +733,7 @@ impl LocalNodes {
     }
 
     fn keep_stopped(&mut self, workspace: &Path, stopped: bool, cx: &mut Context<Self>) {
-        let Some(local) = crate::contract::os().local_node() else {
+        let Some(local) = self.local else {
             return;
         };
         let keeping = local.keep_stopped(workspace.to_path_buf(), stopped);
@@ -1040,3 +1050,7 @@ mod tests {
         assert!(!not_waited.iter().any(placing_waits_on));
     }
 }
+
+#[cfg(test)]
+#[path = "local_nodes_played.rs"]
+mod played;
