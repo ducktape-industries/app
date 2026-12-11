@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # TestFlight's archive, `ops/testflight-archive.sh <out>`: the phone's App Store archive at this commit's build number (its committer time), unsigned, gated, packed for the signer's testflight tool.
-# Its paths are neutral (ops/neutral-paths.sh), checked in the app binary; the testflight workflow runs it on the Mac release slot, and nothing here holds a key.
+# Its paths are neutral (ops/neutral-paths.sh), checked in the app binary; release-stable's `archive` job runs it on the Mac release slot, and nothing here holds a key.
 set -euo pipefail
 out=${1:?the folder the check keeps}
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)

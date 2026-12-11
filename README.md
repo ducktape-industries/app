@@ -461,7 +461,7 @@ compilers write the cargo home, the checkout, the target dir and `$HOME` as
 holds one of the build machine's own paths: a panic location or backtrace
 names no one's home folder.
 The phone's TestFlight archive builds on the same Mac release slot and takes the same signer
-(`.forge/workflows/testflight.toml`, `phone/README.md`).
+(`.forge/workflows/release-stable.toml`'s `testflight` job, `phone/README.md`).
 
 ## Slow-block observations
 

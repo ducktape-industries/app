@@ -16,8 +16,8 @@ job that kept nothing would refuse `publish`, and `publish` also needs `setup-wi
 `setup-wire.txt`. Both jobs pipe their check through `tee` under `bash -o pipefail`, so its output
 reaches the check's log even when it fails, and the job ends with the check's status. The three signing jobs name `signer-eddy`
 (account 63) as their only runner, so no other account can claim or report them. The fourth tool,
-`testflight.sh`, signs and uploads the phone's TestFlight builds for `testflight.toml`'s `upload`
-job (a `testflight` dispatch), which names signer-eddy too: it uploads the phone archive stable's
+`testflight.sh`, signs and uploads the phone's TestFlight builds for `release-stable.toml`'s
+`testflight` job (after its `mirror`), which names signer-eddy too: it uploads the phone archive stable's
 release of the commit signs, and builds nothing. One more serves a contract roll:
 `switch.sh` for `switch.toml` (a `switch` dispatch once duckpond answers the new contract). It uses `r2.sh`,
 which writes `contract/<N>/<client>.json` in R2, the record core's `ducktape roll` waits on for

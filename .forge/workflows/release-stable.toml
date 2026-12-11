@@ -1,4 +1,4 @@
-# The stable release: a Dispatch of "stable" at main's commit builds it once (Linux in a pod; macOS and the phone's unsigned App Store archive as compute runs on the Mac release slot, mac-release), the signer Developer ID signs the Mac app and publishes the release record as tag release/stable/<sequence>, then mirrors it to R2; that release is stable, and testflight.toml uploads its phone archive from the record, building nothing.
+# The stable release: a Dispatch of "stable" at main's commit builds it once (Linux in a pod; macOS and the phone's unsigned App Store archive as compute runs on the Mac release slot, mac-release), the signer Developer ID signs the Mac app and publishes the release record as tag release/stable/<sequence>, then mirrors it to R2; that release is stable, and its `testflight` job then uploads the phone archive from the record, building nothing: the signer's testflight tool reads stable's release record of the commit, fetches the archive its signed manifest names as the ios-aarch64 installer, refuses other bytes, signs it through the App Store Connect key, uploads it and tags the commit testflight/<build>; a `held` contract puts the archive in the mirror for switch.toml to upload at the roll.
 # A newer dispatch supersedes a run no runner has taken yet, a taken run goes on to its end unless a newer run of this file passes whole first, and a dispatch at a commit whose run is taken or passed starts nothing; ops/signer/README.md has the signer's half.
 # publish and mirror wait on the contract job, run once linux and macos-sign are done (ops/contract-gate.py): `live`, while duckpond's /v1/status answers this commit's NODE_CONTRACT, offers the release; `held`, while duckpond is on an older one, mirrors it under app/contract/<N>/ for switch.toml to offer at the roll.
 name = "release-stable"
@@ -16,7 +16,7 @@ id = "contract"
 runs-on = ["pods"]
 needs = ["linux", "macos-sign"]
 image = "rust-1.96.1"
-steps = ["git config --global --add safe.directory '*'", "bash -o pipefail -c 'python3 ops/contract-gate.py \"$NODE\" | tee \"$OUT/contract.txt\"'"]
+steps = ["git config --global --add safe.directory '*'", "bash -c 'git log -1 --format=%ct > \"$OUT/sequence\"'", "bash -o pipefail -c 'python3 ops/contract-gate.py \"$NODE\" | tee \"$OUT/contract.txt\"'"]
 
 [jobs.env]
 NODE = "https://duckpond.ducktape.industries"
@@ -80,3 +80,13 @@ steps = ["r2-mirror"]
 
 [jobs.env]
 CHANNEL = "stable"
+
+[[jobs]]
+id = "testflight"
+runs-on = ["sign:dev.ducktape.app"]
+runners = [63]
+needs = ["contract", "mirror"]
+steps = ["testflight"]
+
+[jobs.env]
+FROM = "stable"
