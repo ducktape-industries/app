@@ -329,7 +329,7 @@ impl Seats {
             | Intent::LinkShows(..)
             | Intent::MeasureText(..)
             | Intent::Stopped(_)
-            | Intent::Reveal { .. } => {}
+            | Intent::Reveal(_) => {}
         }
     }
 

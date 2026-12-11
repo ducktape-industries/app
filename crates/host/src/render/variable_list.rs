@@ -387,14 +387,18 @@ impl ViewTree {
         if list.state.max_offset_for_scrollbar().y > px(0.) {
             return;
         }
+        let follows_its_tail = list.state.is_following_tail();
         let item = match reveal {
+            Reveal::End if follows_its_tail => {
+                return self.reveal_around(key, RevealAbove::End, cx);
+            }
             Reveal::End => list.item_count.checked_sub(1),
             Reveal::Item(index) => Some(index),
         };
         let Some(row) = item.and_then(|item| list.state.bounds_for_item(item)) else {
             return;
         };
-        self.reveal_around(key, row, cx);
+        self.reveal_around(key, RevealAbove::Row(row), cx);
     }
 
     fn settle_list(&mut self, key: &AuthoredPath, handler: u32, cx: &mut Context<Self>) {

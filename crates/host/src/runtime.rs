@@ -181,10 +181,16 @@ pub enum Intent {
     Create(u64, String),
     MeasureText(u64, Vec<view_wire::methods::TextRun>),
     Stopped(String),
-    Reveal {
-        top: f32,
-        bottom: f32,
-    },
+    Reveal(Reveal),
+}
+
+/// What a flowing frame asks of the scroller its embedder holds it in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Reveal {
+    /// The least move that shows the row between these, in the frame's coordinates.
+    Row { top: f32, bottom: f32 },
+    /// The scroller's end, which it then follows.
+    End,
 }
 
 #[derive(Clone, Debug, PartialEq)]

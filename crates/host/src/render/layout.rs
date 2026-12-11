@@ -125,6 +125,10 @@ impl ViewTree {
             element = element
                 .track_scroll(&handle)
                 .child(over_padding(&style.padding, vertical_bar(&handle)));
+            if self.follows.contains_key(&self.authored_path) {
+                let keeps = self.keeps_end(&self.authored_path, cx);
+                element = element.child(over_padding(&style.padding, keeps));
+            }
         }
         let wheel = interactivity.on_scroll_wheel.is_some();
         element = self.mark_sideways(element, &style, id.is_some(), wheel, interactivity.pans);
@@ -205,14 +209,79 @@ impl ViewTree {
     pub(crate) fn reveal_around(
         &mut self,
         path: &[wire::ElementIdWire],
-        row: Bounds<Pixels>,
+        wanted: RevealAbove,
         cx: &mut Context<Self>,
     ) {
-        if self.nearest_above(path).is_none() {
-            cx.emit(RevealAbove(row));
-        } else if self.reveal(path, row) {
+        let Some(scroller) = self.nearest_above(path) else {
+            cx.emit(wanted);
+            return;
+        };
+        let moved = match wanted {
+            RevealAbove::Row(row) => self.reveal(path, row),
+            RevealAbove::End => self.follow_end(scroller),
+        };
+        if moved {
             cx.notify();
         }
+    }
+
+    fn follow_end(&mut self, scroller: &[wire::ElementIdWire]) -> bool {
+        let Some(handle) = self.scrolls.get(scroller) else {
+            return false;
+        };
+        let end = handle.max_offset().y;
+        let offset = handle.offset();
+        handle.set_offset(point(offset.x, -end));
+        let follow = Follow {
+            following: true,
+            end,
+        };
+        self.follows.insert(scroller.to_vec(), follow);
+        true
+    }
+
+    fn kept_at_end(&mut self, scroller: &[wire::ElementIdWire]) -> bool {
+        let Some(handle) = self.scrolls.get(scroller) else {
+            return false;
+        };
+        let Some(follow) = self.follows.get_mut(scroller) else {
+            return false;
+        };
+        let end = handle.max_offset().y;
+        let offset = handle.offset();
+        let at_the_end = -offset.y == end;
+        let at_an_end = at_the_end || -offset.y == follow.end;
+        let moves = follow.following && at_an_end && !at_the_end;
+        follow.following = match follow.following {
+            true => at_an_end,
+            false => at_the_end,
+        };
+        follow.end = end;
+        if moves {
+            handle.set_offset(point(offset.x, -end));
+        }
+        moves
+    }
+
+    fn keeps_end(
+        &self,
+        path: &[wire::ElementIdWire],
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let route = path.to_vec();
+        let weak = cx.entity().downgrade();
+        canvas(
+            move |_, _, cx| {
+                let _ = weak.update(cx, |this, cx| {
+                    if this.kept_at_end(&route) {
+                        this.touch(&route, cx);
+                    }
+                });
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0()
     }
 
     #[cfg(test)]
@@ -221,6 +290,12 @@ impl ViewTree {
             .get(path)
             .map(|scroller| f32::from(scroller.offset().y))
     }
+}
+
+/// A scroller that follows its end: whether it follows now, and the end it stood at when drawn.
+pub(super) struct Follow {
+    following: bool,
+    end: Pixels,
 }
 
 /// An absolute overlay on a scroller (its bar, its `reveals`): gpui sizes a

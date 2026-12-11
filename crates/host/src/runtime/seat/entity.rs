@@ -594,15 +594,20 @@ impl Seat {
     pub(super) fn frame_reveal(
         &mut self,
         path: &crate::runtime::AuthoredPath,
-        (top, bottom): (f32, f32),
+        reveal: crate::runtime::Reveal,
         cx: &mut Context<Self>,
     ) {
-        let row = gpui_kit::Bounds::from_corners(
-            gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(top)),
-            gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(bottom)),
-        );
+        let wanted = match reveal {
+            crate::runtime::Reveal::Row { top, bottom } => {
+                crate::render::RevealAbove::Row(gpui_kit::Bounds::from_corners(
+                    gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(top)),
+                    gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(bottom)),
+                ))
+            }
+            crate::runtime::Reveal::End => crate::render::RevealAbove::End,
+        };
         if let Some(tree) = &self.tree {
-            tree.update(cx, |tree, cx| tree.reveal_around(path, row, cx));
+            tree.update(cx, |tree, cx| tree.reveal_around(path, wanted, cx));
         }
     }
 
@@ -1695,8 +1700,14 @@ impl Seat {
             &tree,
             |this, _, above: &crate::render::RevealAbove, cx| {
                 if this.framed.flows {
-                    let (top, bottom) = (f32::from(above.0.top()), f32::from(above.0.bottom()));
-                    cx.emit(crate::runtime::Turn(vec![Intent::Reveal { top, bottom }]));
+                    let reveal = match above {
+                        crate::render::RevealAbove::Row(row) => crate::runtime::Reveal::Row {
+                            top: f32::from(row.top()),
+                            bottom: f32::from(row.bottom()),
+                        },
+                        crate::render::RevealAbove::End => crate::runtime::Reveal::End,
+                    };
+                    cx.emit(crate::runtime::Turn(vec![Intent::Reveal(reveal)]));
                 }
             },
         ));

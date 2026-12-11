@@ -684,7 +684,7 @@ fn a_frame_with_no_on_stopped_stops_unheard(cx: &mut TestAppContext) {
     assert!(stops_told(&parent, cx).is_empty());
 }
 
-fn whole_list_asking_its_end() -> wire::Node {
+fn whole_list_asking_its_end(follows_tail: bool) -> wire::Node {
     let rows: Vec<wire::Node> = (0..20u64)
         .map(|key| {
             wire::Node::Container(view_wire::ContainerNode {
@@ -705,7 +705,7 @@ fn whole_list_asking_its_end() -> wire::Node {
         alignment: wire::ListAlignment::Top,
         overdraw: 32.,
         sizing: wire::ListSizingBehavior::Infer,
-        following_tail: false,
+        following_tail: follows_tail,
         revision: 1,
         commands: vec![wire::ListCommand::ScrollToEnd],
         request_handler: 41,
@@ -715,11 +715,17 @@ fn whole_list_asking_its_end() -> wire::Node {
         interactivity: Default::default(),
         children: rows,
     };
+    let composer = wire::Node::Container(view_wire::ContainerNode {
+        id: Some(wire::ElementIdWire::Name("composer".into())),
+        style: crate::render::test_style(div().w_full().flex_none().h(px(60.)).style().clone()),
+        interactivity: Default::default(),
+        children: vec![],
+    });
     wire::Node::Container(view_wire::ContainerNode {
         id: Some(wire::ElementIdWire::Name("pane".into())),
         style: crate::render::test_style(div().w_full().flex().flex_col().style().clone()),
         interactivity: Default::default(),
-        children: vec![list],
+        children: vec![list, composer],
     })
 }
 
@@ -754,11 +760,16 @@ fn page_framing(child: &str, flows: bool) -> wire::Node {
 fn page_scrolled_once_its_frame_asks_its_end(
     cx: &mut TestAppContext,
     (parent, child): (&'static str, &'static str),
-    flows: bool,
+    (flows, follows_tail): (bool, bool),
 ) -> Option<f32> {
     let network = crate::runtime::Network::new();
     cx.update(gpui_kit::init);
-    crate::runtime::seat_drawing_for_test(&network, child, 320, whole_list_asking_its_end());
+    crate::runtime::seat_drawing_for_test(
+        &network,
+        child,
+        320,
+        whole_list_asking_its_end(follows_tail),
+    );
     crate::runtime::seat_drawing_for_test(&network, parent, 320, page_framing(child, flows));
     let window = cx.open_window(size(px(400.), px(300.)), |window, cx| {
         let seat = cx.new(|cx| Seat::on(network.clone(), parent, instance(), cx));
@@ -794,12 +805,24 @@ fn page_scrolled_once_its_frame_asks_its_end(
 }
 
 #[gpui_kit::test]
-fn a_post_landing_in_a_flowing_frame_scrolls_the_page_to_it(cx: &mut TestAppContext) {
+fn a_post_in_a_flowing_frame_takes_the_page_to_its_end_past_the_composer(cx: &mut TestAppContext) {
     let pair = ("frames-page-flowing", "frames-talk-flowing");
     assert_eq!(
-        page_scrolled_once_its_frame_asks_its_end(cx, pair, true),
+        page_scrolled_once_its_frame_asks_its_end(cx, pair, (true, true)),
+        Some(-660.),
+        "the page owns the scroll and goes to its end, under the composer that follows the list"
+    );
+}
+
+#[gpui_kit::test]
+fn a_flowing_frame_list_that_follows_no_tail_shows_its_last_row_by_the_least_move(
+    cx: &mut TestAppContext,
+) {
+    let pair = ("frames-page-row", "frames-talk-row");
+    assert_eq!(
+        page_scrolled_once_its_frame_asks_its_end(cx, pair, (true, false)),
         Some(-600.),
-        "the page owns the scroll and reveals the end its frame's whole list asked for"
+        "the last row comes into sight and what follows it stays below"
     );
 }
 
@@ -807,7 +830,7 @@ fn a_post_landing_in_a_flowing_frame_scrolls_the_page_to_it(cx: &mut TestAppCont
 fn a_pane_frame_keeps_its_reveals_to_itself(cx: &mut TestAppContext) {
     let pair = ("frames-page-pane", "frames-talk-pane");
     assert_eq!(
-        page_scrolled_once_its_frame_asks_its_end(cx, pair, false),
+        page_scrolled_once_its_frame_asks_its_end(cx, pair, (false, true)),
         Some(0.),
         "a frame that is a pane owns its scroll: the page around it stays"
     );

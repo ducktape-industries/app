@@ -280,6 +280,7 @@ mod embedded;
 mod faces;
 mod file_drop;
 mod floating;
+mod follow;
 mod gpui_activation;
 mod gpui_clip;
 mod grip;
