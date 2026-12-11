@@ -8,7 +8,9 @@ use identity::{CONSENT_NAMESPACE, Consent, Key, Op};
 use noded_client::Signer;
 use noded_client::identity::{account_by_number, account_of_key, admission, submit_signed};
 
-use super::{RpcClient, note_device_key, query_signer, seat_key, seated_signer};
+use noded_client::hex::hex_encode;
+
+use super::{RpcClient, note_device_key, query_signer, seat_device_keys, seat_key, seated_signer};
 use crate::contract::{KeyKind, NetworkKeys};
 
 pub async fn network_keys(network: &str, keyring: &str) -> Result<NetworkKeys, String> {
@@ -170,6 +172,8 @@ async fn start(
         }
         Step::Remove => remove(client, network, account, classical).await?,
     }
+    let pair = [classical.public_key(), moved.public_key()];
+    seat_device_keys(network, pair.iter().map(|key| hex_encode(key)).collect());
     let shown = seat_key(network, moved).await;
     note_device_key(keyring, &shown);
     Ok(())

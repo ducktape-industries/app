@@ -57,6 +57,7 @@ impl Phase {
 struct Seat {
     phase: Phase,
     holders: BTreeSet<u64>,
+    device: Vec<String>,
 }
 
 static SEATS: std::sync::Mutex<BTreeMap<String, Seat>> = std::sync::Mutex::new(BTreeMap::new());
@@ -111,6 +112,17 @@ pub fn seated(network: &str) -> bool {
     key_of(network).is_some()
 }
 
+pub fn device_keys(network: &str) -> Vec<String> {
+    seats()
+        .get(network)
+        .map(|seat| seat.device.clone())
+        .unwrap_or_default()
+}
+
+pub fn seat_device_keys(network: &str, keys: Vec<String>) {
+    seats().entry(network.to_owned()).or_default().device = keys;
+}
+
 /// The seat is one for the process: a test that seats a key or locks it
 /// holds this for its whole run, so no other test's lock or seat lands in
 /// the middle of it.
@@ -156,6 +168,11 @@ pub fn open_key(
             Ok(keys) => keys,
             Err(sentence) => return (Err(sentence), None),
         };
+        let held = [&keys.classical, &keys.moved].into_iter().flatten();
+        seat_device_keys(
+            &asked,
+            held.map(|key| hex_encode(&key.public_key())).collect(),
+        );
         let reader = query_signer(&asked);
         let opened = super::upgrade::account_key(&client, &asked, &keyring, &keys, &*reader).await;
         (opened, Some(keys))

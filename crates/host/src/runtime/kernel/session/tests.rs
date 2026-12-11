@@ -1,8 +1,9 @@
 use abi::Root;
 use abi::session::{Keyframe, PRECONF_NAMESPACE, Preconf, Session as Room, Signed, Update, Write};
 use commonware_cryptography::{Signer as _, ed25519};
+use std::collections::BTreeMap;
 
-use super::{Mirror, Missed, SessionItem, StateKeys, rooted};
+use super::{Mirror, Missed, SessionItem, StateKeys, highest, rooted};
 
 fn room() -> Room {
     Room {
@@ -187,4 +188,27 @@ fn a_keyframe_that_continues_the_told_state_from_the_same_leader_is_not_told_aga
         earlier,
         Ok(Some(SessionItem::Reset { tick: 5, .. }))
     ));
+}
+
+#[test]
+fn an_accounts_seqs_start_from_the_highest_its_keys_kept() {
+    let folder = std::env::temp_dir().join(format!("ducktape-seqs-{}", rand::random::<u64>()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let (classical, moved, gone) = (folder.join("a"), folder.join("b"), folder.join("c"));
+    let kept = |seqs: &[(&str, u64)]| {
+        let seqs: BTreeMap<String, u64> = seqs
+            .iter()
+            .map(|(room, seq)| (room.to_string(), *seq))
+            .collect();
+        abi::encode(&seqs)
+    };
+    std::fs::write(&classical, kept(&[("room", 7), ("hall", 2)])).unwrap();
+    std::fs::write(&moved, kept(&[("room", 3), ("yard", 5)])).unwrap();
+    let seqs = highest(&[classical, moved, gone]);
+    let want: BTreeMap<String, u64> = [("hall", 2), ("room", 7), ("yard", 5)]
+        .into_iter()
+        .map(|(room, seq)| (room.to_owned(), seq))
+        .collect();
+    assert_eq!(seqs, want);
+    let _ = std::fs::remove_dir_all(folder);
 }

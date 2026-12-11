@@ -614,10 +614,10 @@ fn each_recipient_has_its_own_notices_and_store() {
         assert_eq!(posted, program);
         assert!(matches!(intent, Intent::Notified));
         raised.wait_for(1);
-        // its session seats the key `ab`
         let file = store
             .join("fake-network_230")
-            .join("ab")
+            .join("accounts")
+            .join(store.file_name().unwrap())
             .join(format!("{program}.borsh"));
         let (tell, told) = std::sync::mpsc::channel();
         kernel::in_order(&file.to_string_lossy(), move || tell.send(()).unwrap());
@@ -714,7 +714,8 @@ fn one_fanned_notifier_tells_each_account_in_its_own_name() {
         raised.wait_for(1);
         let file = store
             .join("fake-network_230")
-            .join("ab")
+            .join("accounts")
+            .join(store.file_name().unwrap())
             .join(format!("{program}.borsh"));
         let (tell, told) = std::sync::mpsc::channel();
         kernel::in_order(&file.to_string_lossy(), move || tell.send(()).unwrap());
@@ -889,11 +890,11 @@ fn a_new_key_on_the_session_starts_the_notifier_again_under_it() {
         ..Notifiers::default()
     };
     notifiers.reconcile(&node.asked_of, &[listed(program, &blob)]);
-    let kept = |key: &str| {
-        let file = store
-            .path()
-            .join("fake-network_230")
-            .join(key)
+    let network = store.path().join("fake-network_230");
+    let kept = || {
+        let file = network
+            .join("accounts")
+            .join("2")
             .join(format!("{program}.borsh"));
         let (tell, told) = std::sync::mpsc::channel();
         kernel::in_order(&file.to_string_lossy(), move || tell.send(()).unwrap());
@@ -901,7 +902,7 @@ fn a_new_key_on_the_session_starts_the_notifier_again_under_it() {
         file.exists()
     };
     assert!(futures::executor::block_on(heard.next()).is_some());
-    assert!(kept("ab"));
+    assert!(kept());
     recipient.session.send_replace(Some(super::super::props(
         true,
         "fake-network#0",
@@ -915,6 +916,10 @@ fn a_new_key_on_the_session_starts_the_notifier_again_under_it() {
         matches!(intent, Intent::Notified),
         "a fresh instance's first turn"
     );
-    assert!(kept("cd"), "the fresh instance keeps under the new key");
+    assert!(kept(), "the fresh instance keeps its account's store");
+    assert!(
+        !network.join("cd").exists(),
+        "nothing is kept under the new key"
+    );
     notifiers.reconcile(&node.asked_of, &[]);
 }

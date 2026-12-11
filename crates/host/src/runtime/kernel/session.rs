@@ -76,6 +76,7 @@ pub(super) fn watch(view: &mut View, id: u64, payload: &[u8], props: &Option<Vec
         );
     };
     let chain = view.connection.chain.clone();
+    let seqs = super::super::store::session_seqs(view, &signer, account);
     let (state, input) = match (
         stamp_room(&chain, view.program, &room),
         stamp_room(&chain, view.program, &room),
@@ -113,13 +114,7 @@ pub(super) fn watch(view: &mut View, id: u64, payload: &[u8], props: &Option<Vec
         live,
         state,
         input,
-        seqs: super::super::store::store_of(None)
-            .join(super::super::store::escaped(&chain))
-            .join(super::super::store::escaped(&signer))
-            .join(format!(
-                "{}.session-seq.borsh",
-                super::super::store::escaped(view.program)
-            )),
+        seqs,
     };
     spawn_subscription(view, id, Follow::Host, move |items| {
         watching.run(sent, items)
@@ -178,7 +173,7 @@ struct Watching {
     live: Arc<dyn Session>,
     state: Track,
     input: Track,
-    seqs: PathBuf,
+    seqs: (PathBuf, Vec<PathBuf>),
 }
 
 type StateKeys = BTreeMap<Vec<u8>, Vec<u8>>;
@@ -573,16 +568,18 @@ impl Watching {
     }
 }
 
-async fn kept(path: PathBuf, room: String, store: Option<u64>) -> Result<u64, wire::Error> {
+async fn kept(
+    (path, carried): (PathBuf, Vec<PathBuf>),
+    room: String,
+    store: Option<u64>,
+) -> Result<u64, wire::Error> {
     let (tell, told) = oneshot::channel();
     let name = path.to_string_lossy().into_owned();
     in_order(&name, move || {
         let read = || -> std::io::Result<BTreeMap<String, u64>> {
             match std::fs::read(&path) {
-                Ok(bytes) => {
-                    abi::decode(&bytes).map_err(|fault| std::io::Error::other(fault.sentence))
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+                Ok(bytes) => decoded(&bytes),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(highest(&carried)),
                 Err(error) => Err(error),
             }
         };
@@ -601,4 +598,21 @@ async fn kept(path: PathBuf, room: String, store: Option<u64>) -> Result<u64, wi
     told.await
         .map_err(|_| host_fault("the session's seq job died"))?
         .map_err(host_fault)
+}
+
+fn decoded(bytes: &[u8]) -> std::io::Result<BTreeMap<String, u64>> {
+    abi::decode(bytes).map_err(|fault| std::io::Error::other(fault.sentence))
+}
+
+fn highest(carried: &[PathBuf]) -> BTreeMap<String, u64> {
+    let mut seqs = BTreeMap::new();
+    let kept = carried
+        .iter()
+        .filter_map(|path| std::fs::read(path).ok())
+        .filter_map(|bytes| decoded(&bytes).ok());
+    for (room, seq) in kept.flatten() {
+        let held = seqs.entry(room).or_insert(seq);
+        *held = (*held).max(seq);
+    }
+    seqs
 }

@@ -25,7 +25,6 @@ fn listed(path: &Path, prefix: &str) -> Vec<String> {
     methods::decode(&answered(path, &Request::List(prefix.to_owned())).unwrap()).unwrap()
 }
 
-/// The code `operation` with `payload` is refused with.
 fn refused(operation: &str, payload: &[u8]) -> String {
     Ask::read(Capability::Store, operation, payload)
         .unwrap()
@@ -33,19 +32,29 @@ fn refused(operation: &str, payload: &[u8]) -> String {
         .code
 }
 
-/// The device's file on `chain` for `program`: no key seated.
 fn device(config: &Path, chain: &str, program: &str) -> File {
-    located(config, chain, "", program)
+    located(config, chain, Seat::Device, program)
 }
 
-/// The props a view is handed with `signer` seated.
-fn seated(signer: &str) -> Option<Vec<u8>> {
+fn session(signer: &str, account: Option<u64>) -> Option<Vec<u8>> {
     Some(super::super::roster::props(
-        true, "dev#01", signer, None, "",
+        true, "dev#01", signer, account, "",
     ))
 }
 
-/// Every reply `view` has had, waiting on its answer wake until `enough`.
+fn on_chain(chain: &str) -> View {
+    let mut view = crate::runtime::kernel::tests::view();
+    view.connection.chain = chain.into();
+    view
+}
+
+fn ready(view: &View, signer: &str, account: u64) -> File {
+    match file(view, &session(signer, Some(account))).unwrap() {
+        Whose::Ready(file) => file,
+        whose => panic!("{whose:?}"),
+    }
+}
+
 fn replies(view: &mut View, enough: impl Fn(&[wire::Event]) -> bool) -> Vec<wire::Event> {
     let mut changed = view.replies.changes();
     let mut heard = Vec::new();
@@ -61,7 +70,6 @@ fn replies(view: &mut View, enough: impl Fn(&[wire::Event]) -> bool) -> Vec<wire
     heard
 }
 
-/// The keys a `store.changes` subscription (`id`) heard, in order.
 fn heard_keys(events: &[wire::Event], id: u64) -> Vec<String> {
     events
         .iter()
@@ -76,9 +84,6 @@ fn heard_keys(events: &[wire::Event], id: u64) -> Vec<String> {
         .collect()
 }
 
-/// Each ask reads as its request; an empty key, a payload that is not
-/// the method's or one given to `store.changes` is malformed; another
-/// operation is not the store's.
 #[test]
 fn asks_read_as_their_requests() {
     let key = methods::encode(&"reads".to_owned());
@@ -110,9 +115,6 @@ fn asks_read_as_their_requests() {
     assert_eq!(refused("changes", &key), malformed);
 }
 
-/// A request applied to the map: a `set` that keeps or drops a value is
-/// the one that hands a map back to write; a `set` of what the key already
-/// holds, a `get` and a `list` answer from it and write nothing.
 #[test]
 fn a_request_is_applied_to_the_map_alone() {
     let kept = Kept::from([("a".to_owned(), b"1".to_vec())]);
@@ -138,8 +140,6 @@ fn a_request_is_applied_to_the_map_alone() {
     );
 }
 
-/// Each view on each network has its own file, and a key kept by one is
-/// absent to the others; a name never climbs out of the store.
 #[test]
 fn views_and_chains_keep_apart() {
     let config = scratch();
@@ -157,138 +157,101 @@ fn views_and_chains_keep_apart() {
     let _ = std::fs::remove_dir_all(config);
 }
 
-/// Each seated key has its own file beside the device's, so two accounts
-/// signed in on one device keep apart; with no key the device's own is
-/// the file; a key never climbs out of its network's folder.
 #[test]
-fn keys_keep_apart() {
+fn accounts_keep_apart_and_a_key_names_no_path() {
     let config = scratch();
-    let alice = located(&config, "dev#01", "aa01", "chat");
-    let bob = located(&config, "dev#01", "bb02", "chat");
+    let ml_dsa = vec!["ab".repeat(1952)];
+    let alice = located(&config, "dev#01", Seat::Account(15, &ml_dsa), "chat");
+    let bob = located(&config, "dev#01", Seat::Account(18, &[]), "chat");
     let none = device(&config, "dev#01", "chat");
     assert_eq!(none.path, none.device);
     assert_eq!((&alice.device, &bob.device), (&none.device, &none.device));
     assert_ne!(alice.path, bob.path);
+    assert!(
+        alice
+            .path
+            .components()
+            .all(|part| part.as_os_str().len() <= 255),
+        "{}",
+        alice.path.display()
+    );
+    let nothing = methods::encode(&None::<Vec<u8>>);
+    assert_eq!(
+        step(&alice, &Request::Get("rooms/collapsed".into()))
+            .unwrap()
+            .0,
+        nothing,
+        "a key too long for a file name carries nothing and refuses nothing"
+    );
     put(&alice.path, "rooms/collapsed", Some(b"work")).unwrap();
     assert_eq!(read(&bob.path, "rooms/collapsed"), None);
     assert_eq!(read(&none.path, "rooms/collapsed"), None);
-    let sly = located(&config, "dev#01", "../..", "chat");
-    assert!(sly.path.starts_with(config.join("dev_2301")));
+    let _ = std::fs::remove_dir_all(config);
+}
+
+#[test]
+fn an_accounts_first_open_carries_its_keys_files_the_earlier_key_leading() {
+    let config = scratch();
+    let keys = vec!["aa01".to_owned(), "bb02".to_owned()];
+    let account = located(&config, "dev#01", Seat::Account(15, &keys), "sidebar");
+    let (classical, moved) = (&account.carried[0].1, &account.carried[1].1);
+    put(classical, "open/a", Some(b"starred")).unwrap();
+    put(classical, "open/b", Some(b"kept")).unwrap();
+    put(moved, "open/a", Some(b"refilled")).unwrap();
+    put(moved, "open/c", Some(b"new")).unwrap();
+    carry(&account).unwrap();
+    let carried: Vec<(String, Vec<u8>)> = load(&account.path).unwrap().into_iter().collect();
     assert_eq!(
-        sly.path.components().count(),
-        config.components().count() + 3
+        carried,
+        [
+            ("open/a".to_owned(), b"starred".to_vec()),
+            ("open/b".to_owned(), b"kept".to_vec()),
+            ("open/c".to_owned(), b"new".to_vec()),
+        ]
     );
-    let _ = std::fs::remove_dir_all(config);
-}
-
-/// A key's first requests read its own file, never the device's: a `get`
-/// and a `list` asked through `ask` with a key seated find nothing the
-/// device's file keeps (another key's cursors among it), and nothing is
-/// copied into the key's file.
-#[test]
-fn a_keys_first_requests_read_nothing_of_the_device_file() {
-    let config = scratch();
-    let none = device(&config, "dev#01", "chat");
-    let alice = located(&config, "dev#01", "aa01", "chat");
-    put(&none.path, "reads/bb02", Some(b"7")).unwrap();
-    let mut view = crate::runtime::kernel::tests::view();
-    ask(
-        &mut view,
-        1,
-        alice.clone(),
-        Request::Get("reads/bb02".into()),
-    );
-    ask(&mut view, 2, alice.clone(), Request::List(String::new()));
-    let answered = replies(&mut view, |answered| answered.len() >= 2);
-    let mut answers: Vec<(u64, Vec<u8>)> = answered
-        .into_iter()
-        .filter_map(|event| match event {
-            wire::Event::Response { id, result, .. } => Some((id, result.unwrap())),
-            _ => None,
-        })
-        .collect();
-    answers.sort();
-    let nothing = methods::encode(&None::<Vec<u8>>);
-    let no_keys = methods::encode(&Vec::<String>::new());
-    assert_eq!(answers, [(1, nothing), (2, no_keys)]);
-    assert!(
-        !alice.path.exists(),
-        "nothing is copied into the key's file"
-    );
-    assert_eq!(read(&none.path, "reads/bb02").as_deref(), Some(&b"7"[..]));
+    assert_eq!(read(classical, "open/a").as_deref(), Some(&b"starred"[..]));
+    assert_eq!(read(moved, "open/a").as_deref(), Some(&b"refilled"[..]));
+    put(classical, "open/d", Some(b"late")).unwrap();
+    put(&account.path, "open/b", None).unwrap();
+    carry(&account).unwrap();
+    assert_eq!(read(&account.path, "open/d"), None, "carried once");
+    assert_eq!(read(&account.path, "open/b"), None, "a drop stays dropped");
     let _ = std::fs::remove_dir_all(config);
 }
 
 #[test]
-fn a_keys_first_open_takes_its_own_entries_of_the_device_file_alone() {
+fn a_key_with_no_file_of_its_own_carries_its_entries_of_the_device_file() {
     let config = scratch();
-    let none = device(&config, "dev#01", "chat");
-    let alice = located(&config, "dev#01", "aa01", "chat");
-    let bob = located(&config, "dev#01", "bb02", "chat");
-    let kept: [(&str, &[u8]); 6] = [
+    let keys = vec!["aa01".to_owned()];
+    let account = located(&config, "dev#01", Seat::Account(15, &keys), "chat");
+    let kept: [(&str, &[u8]); 5] = [
         ("reads/aa01", b"7"),
-        ("reads/aa01/opened", b"r"),
         ("notified/aa01", b"9"),
         ("reads/aa010", b"x"),
         ("reads/bb02", b"3"),
         ("emoji", b"e"),
     ];
     for (key, value) in kept {
-        put(&none.path, key, Some(value)).unwrap();
+        put(&account.device, key, Some(value)).unwrap();
     }
-    let mut view = crate::runtime::kernel::tests::view();
-    ask(
-        &mut view,
-        1,
-        alice.clone(),
-        Request::Get("reads/aa01".into()),
-    );
-    ask(&mut view, 2, alice.clone(), Request::List(String::new()));
-    ask(&mut view, 3, bob.clone(), Request::Get("reads/aa01".into()));
-    ask(&mut view, 4, bob.clone(), Request::List(String::new()));
-    ask(&mut view, 5, alice.clone(), set("reads/aa01", None));
-    ask(
-        &mut view,
-        6,
-        alice.clone(),
-        Request::Get("reads/aa01".into()),
-    );
-    let mut answers: Vec<(u64, Vec<u8>)> = replies(&mut view, |answered| answered.len() >= 6)
-        .into_iter()
-        .filter_map(|event| match event {
-            wire::Event::Response { id, result, .. } => Some((id, result.unwrap())),
-            _ => None,
-        })
-        .collect();
-    answers.sort();
-    let keys = |keys: &[&str]| {
-        methods::encode(&keys.iter().map(|key| key.to_string()).collect::<Vec<_>>())
-    };
-    let nothing = methods::encode(&None::<Vec<u8>>);
+    carry(&account).unwrap();
+    assert_eq!(listed(&account.path, ""), ["notified/aa01", "reads/aa01"]);
     assert_eq!(
-        answers,
-        [
-            (1, methods::encode(&Some(b"7".to_vec()))),
-            (
-                2,
-                keys(&["notified/aa01", "reads/aa01", "reads/aa01/opened"])
-            ),
-            (3, nothing.clone()),
-            (4, keys(&["reads/bb02"])),
-            (5, methods::encode(&())),
-            (6, nothing),
-        ]
-    );
-    assert_eq!(
-        load(&none.path).unwrap().len(),
+        load(&account.device).unwrap().len(),
         kept.len(),
         "the device file stays whole"
     );
     let _ = std::fs::remove_dir_all(config);
 }
 
-/// `list` answers the keys under a prefix in byte order, every key for an
-/// empty one, and none for a file not there.
+#[test]
+fn the_devices_keys_are_the_accounts_only_when_it_signs_with_one() {
+    let device = vec!["aa01".to_owned(), "bb02".to_owned()];
+    assert_eq!(account_keys(device.clone(), "bb02"), device);
+    assert_eq!(account_keys(device, "cc03"), ["cc03"]);
+    assert_eq!(account_keys(Vec::new(), "cc03"), ["cc03"]);
+}
+
 #[test]
 fn list_answers_the_keys_under_a_prefix() {
     let config = scratch();
@@ -306,8 +269,6 @@ fn list_answers_the_keys_under_a_prefix() {
     let _ = std::fs::remove_dir_all(config);
 }
 
-/// `None` drops a key; what was set is read back from disk by a fresh
-/// read, as after a relaunch.
 #[test]
 fn keys_are_dropped_and_kept_across_a_reopen() {
     let config = scratch();
@@ -325,9 +286,6 @@ fn keys_are_dropped_and_kept_across_a_reopen() {
     let _ = std::fs::remove_dir_all(config);
 }
 
-/// A `set` and a `get` behind it, asked back to back: neither is
-/// answered on the thread that asked (the window thread, in a redraw),
-/// and the `get` reads what the `set` kept.
 #[test]
 fn a_get_behind_a_set_reads_it_off_the_window_thread() {
     let config = scratch();
@@ -363,32 +321,69 @@ fn a_get_behind_a_set_reads_it_off_the_window_thread() {
     let _ = std::fs::remove_dir_all(config);
 }
 
-/// A view's request reads the file of the key its props name: a `get` with
-/// a key seated reads that key's file, never the device's.
 #[test]
-fn a_request_reads_the_file_of_the_key_its_props_name() {
-    let mut view = crate::runtime::kernel::tests::view();
-    view.connection.chain = "dev#01".into();
-    let alice = file(&view, &seated("aa01")).unwrap();
-    assert_eq!(alice.signer, "aa01");
+fn a_request_reads_the_file_of_the_account_its_props_name() {
+    let view = on_chain("dev#01");
+    let alice = ready(&view, "aa01", 15);
+    assert!(alice.path.parent().unwrap().ends_with("accounts/15"));
     assert_ne!(alice.path, alice.device);
-    let none = file(&view, &seated("")).unwrap();
+    assert_eq!(alice.carried.len(), 1);
+    assert_eq!(alice.carried[0].0, "aa01");
+    let moved = ready(&view, "bb02", 15);
+    assert_eq!(moved.path, alice.path, "a new key reads its account's file");
+    let Whose::Ready(none) = file(&view, &session("", None)).unwrap() else {
+        panic!("no key seated reads the device's file");
+    };
     assert_eq!(none.path, none.device);
-    assert_eq!(file(&view, &None).unwrap(), none);
+    assert_eq!(file(&view, &None).unwrap(), Whose::Ready(none));
+    assert!(matches!(
+        file(&view, &session("aa01", None)).unwrap(),
+        Whose::Waiting(_)
+    ));
 }
 
-/// A `set` that kept its value is told to every other instance of the
-/// program listening on its file (`store.changes`), after the value is
-/// in it; the instance that set it hears nothing of its own.
+#[test]
+fn a_request_waits_until_the_session_names_its_account() {
+    let mut view = on_chain(&format!("waits#{}", rand::random::<u32>()));
+    let get = methods::encode(&"rows".to_owned());
+    let unknown = session("aa01", None);
+    assert!(answer(
+        &mut view,
+        Capability::Store,
+        "get",
+        1,
+        &get,
+        &unknown
+    ));
+    assert_eq!(view.store_waiting.0.len(), 1);
+    let mut early = Vec::new();
+    view.replies.drain_into(&mut early);
+    assert!(early.is_empty(), "answered before the account: {early:?}");
+    follow(&mut view, &session("aa01", Some(15)));
+    assert!(view.store_waiting.0.is_empty());
+    let answered = replies(&mut view, |answered| !answered.is_empty());
+    let [wire::Event::Response { id: 1, result, .. }] = answered.as_slice() else {
+        panic!("{answered:?}");
+    };
+    assert_eq!(
+        methods::decode::<Option<Vec<u8>>>(result.as_ref().unwrap()).unwrap(),
+        None
+    );
+    if let Whose::Ready(file) = file(&view, &session("aa01", Some(15))).unwrap() {
+        let _ = std::fs::remove_dir_all(file.device.parent().unwrap());
+    }
+}
+
 #[test]
 fn a_set_is_told_to_the_programs_other_instances() {
     let config = scratch();
-    let file = device(&config, "dev#01", "chat");
+    let kept = device(&config, "dev#01", "chat");
+    let file = Whose::Ready(kept.clone());
     let mut pane = crate::runtime::kernel::tests::view();
     let mut notifier = crate::runtime::kernel::tests::view();
-    listen(&mut pane, 1, file.clone());
-    listen(&mut notifier, 1, file.clone());
-    ask(&mut pane, 2, file.clone(), set("reads", Some(b"3")));
+    listen(&mut pane, 1, &file);
+    listen(&mut notifier, 1, &file);
+    ask(&mut pane, 2, kept.clone(), set("reads", Some(b"3")));
     let heard = replies(&mut notifier, |heard| !heard.is_empty());
     let [
         wire::Event::Response {
@@ -401,7 +396,7 @@ fn a_set_is_told_to_the_programs_other_instances() {
         panic!("{heard:?}");
     };
     assert_eq!(methods::decode::<String>(key).unwrap(), "reads");
-    assert_eq!(load(&file.path).unwrap()["reads"], b"3", "told once kept");
+    assert_eq!(load(&kept.path).unwrap()["reads"], b"3", "told once kept");
     let mut own = Vec::new();
     pane.replies.drain_into(&mut own);
     assert!(
@@ -412,39 +407,35 @@ fn a_set_is_told_to_the_programs_other_instances() {
     let _ = std::fs::remove_dir_all(config);
 }
 
-/// A set of the value a key already holds is told to no one: the other
-/// instance next hears the set that changed the file.
 #[test]
 fn a_set_of_the_value_kept_is_told_to_no_one() {
     let config = scratch();
-    let file = device(&config, "dev#01", "chat");
+    let kept = device(&config, "dev#01", "chat");
+    let file = Whose::Ready(kept.clone());
     let mut pane = crate::runtime::kernel::tests::view();
     let mut notifier = crate::runtime::kernel::tests::view();
-    listen(&mut pane, 1, file.clone());
-    listen(&mut notifier, 1, file.clone());
-    ask(&mut pane, 2, file.clone(), set("reads", Some(b"3")));
+    listen(&mut pane, 1, &file);
+    listen(&mut notifier, 1, &file);
+    ask(&mut pane, 2, kept.clone(), set("reads", Some(b"3")));
     let heard = replies(&mut notifier, |heard| !heard_keys(heard, 1).is_empty());
     assert_eq!(heard_keys(&heard, 1), ["reads"]);
-    ask(&mut pane, 3, file.clone(), set("reads", Some(b"3")));
-    ask(&mut pane, 4, file.clone(), set("order", Some(b"1")));
+    ask(&mut pane, 3, kept.clone(), set("reads", Some(b"3")));
+    ask(&mut pane, 4, kept.clone(), set("order", Some(b"1")));
     let heard = replies(&mut notifier, |heard| !heard_keys(heard, 1).is_empty());
     assert_eq!(heard_keys(&heard, 1), ["order"]);
     let _ = std::fs::remove_dir_all(config);
 }
 
-/// A set in one key's file is told only to the instances running with that
-/// key; one whose props move to the key hears its sets from then on.
 #[test]
-fn a_set_is_told_only_to_the_same_keys_instances() {
-    let config = scratch();
-    let alice = located(&config, "dev#01", "aa01", "chat");
-    let bob = located(&config, "dev#01", "bb02", "chat");
-    let mut pane = crate::runtime::kernel::tests::view();
-    let mut notifier = crate::runtime::kernel::tests::view();
-    let mut other = crate::runtime::kernel::tests::view();
-    listen(&mut pane, 1, alice.clone());
-    listen(&mut notifier, 1, alice.clone());
-    listen(&mut other, 1, bob.clone());
+fn a_set_is_told_only_to_the_same_accounts_instances() {
+    let chain = format!("told#{}", rand::random::<u32>());
+    let (mut pane, mut notifier, mut other) =
+        (on_chain(&chain), on_chain(&chain), on_chain(&chain));
+    let alice = ready(&pane, "aa01", 15);
+    let bob = ready(&other, "bb02", 18);
+    listen(&mut pane, 1, &Whose::Ready(alice.clone()));
+    listen(&mut notifier, 1, &Whose::Ready(alice.clone()));
+    listen(&mut other, 1, &Whose::Ready(bob));
     let set_reads = |pane: &mut View, id: u64, value: &[u8]| {
         ask(pane, id, alice.clone(), set("reads", Some(value)));
     };
@@ -455,15 +446,15 @@ fn a_set_is_told_only_to_the_same_keys_instances() {
     other.replies.drain_into(&mut theirs);
     assert!(heard_keys(&theirs, 1).is_empty(), "{theirs:?}");
 
-    follow(&other, &seated("aa01"));
+    follow(&mut other, &session("cc03", Some(15)));
     set_reads(&mut pane, 3, b"2");
     let heard = replies(&mut other, |heard| !heard_keys(heard, 1).is_empty());
     assert_eq!(heard_keys(&heard, 1), ["reads"]);
-    let _ = std::fs::remove_dir_all(config);
+    if let Some(network) = alice.device.parent() {
+        let _ = std::fs::remove_dir_all(network);
+    }
 }
 
-/// A `set` a view sent right before the app quits is on disk once the
-/// quit drain is done, though it was still queued when the drain began.
 #[test]
 fn the_quit_drain_waits_for_a_queued_set() {
     let config = scratch();
@@ -487,9 +478,6 @@ fn the_quit_drain_waits_for_a_queued_set() {
     let _ = std::fs::remove_dir_all(config);
 }
 
-/// A view keeps its file on its network's chain while that network holds
-/// the connection it was made on; once the network moved on it is refused,
-/// so the run on the network's connection now is the file's one writer.
 #[test]
 fn a_network_moved_on_writes_no_store() {
     let mut view = crate::runtime::kernel::tests::view();
@@ -504,8 +492,6 @@ fn a_network_moved_on_writes_no_store() {
     );
 }
 
-/// A store file cut to nothing answers `None` to a view, not a host
-/// fault: it is set aside as `.bad`, and the next `set` lands.
 #[test]
 fn a_cut_store_file_reads_as_empty_and_is_set_aside() {
     let config = scratch();
@@ -523,10 +509,11 @@ fn a_cut_store_file_reads_as_empty_and_is_set_aside() {
 #[test]
 fn a_renamed_programs_files_move_to_its_new_id_once() {
     let config = scratch();
-    let old = located(&config, "dev#01", "abcd", "renamed");
+    let seat = Seat::Account(15, &[]);
+    let old = located(&config, "dev#01", seat, "renamed");
     put(&old.device, "reads/abcd", Some(b"1")).unwrap();
     put(&old.path, "draft", Some(b"2")).unwrap();
-    let mut new = located(&config, "dev#01", "abcd", "owner/renamed");
+    let mut new = located(&config, "dev#01", seat, "owner/renamed");
     moved(&new).unwrap();
     assert_eq!(
         read(&new.path, "draft"),
@@ -538,7 +525,7 @@ fn a_renamed_programs_files_move_to_its_new_id_once() {
     assert_eq!(read(&new.device, "reads/abcd"), Some(b"1".to_vec()));
     assert_eq!(read(&new.path, "draft"), Some(b"2".to_vec()));
     assert!(!old.device.exists(), "the old device file is gone");
-    assert!(!old.path.exists(), "the old key's file is gone");
+    assert!(!old.path.exists(), "the old account's file is gone");
     put(&old.path, "draft", Some(b"stale")).unwrap();
     moved(&new).unwrap();
     assert_eq!(
@@ -552,11 +539,11 @@ fn a_renamed_programs_files_move_to_its_new_id_once() {
 #[test]
 fn a_program_renamed_twice_takes_its_newest_old_ids_files() {
     let config = scratch();
-    let oldest = located(&config, "dev#01", "", "first");
-    let newer = located(&config, "dev#01", "", "owner/second");
+    let oldest = device(&config, "dev#01", "first");
+    let newer = device(&config, "dev#01", "owner/second");
     put(&oldest.device, "draft", Some(b"oldest")).unwrap();
     put(&newer.device, "draft", Some(b"newer")).unwrap();
-    let mut now = located(&config, "dev#01", "", "owner/third");
+    let mut now = device(&config, "dev#01", "owner/third");
     now.was = vec![newer.clone(), oldest.clone()];
     moved(&now).unwrap();
     assert_eq!(read(&now.device, "draft"), Some(b"newer".to_vec()));
