@@ -353,6 +353,23 @@ pub(super) fn conversation_read(view: &View, conversation: &str) {
     }
 }
 
+/// `slot.close` of `program`'s `item`: its notices read and their banners down on every device.
+pub(super) fn item_closed(view: &mut View, program: &str, item: &str) {
+    let posting = Posting::of(view);
+    let center = view.center().clone();
+    let taken = {
+        let mut center = center.lock();
+        (!posting.too_late()).then(|| center.read_all_of(&posting.chain, program, item))
+    };
+    let taken = taken.unwrap_or_default();
+    for (program, tag) in &taken {
+        take_down(&posting, program, tag, true);
+    }
+    if !taken.is_empty() {
+        view.intents.push(Intent::Notified);
+    }
+}
+
 /// `notify.seen_all`: every row the view's program posted itself read, and their banners down.
 fn seen_all(view: &mut View, id: u64, payload: &[u8]) {
     if let Err(error) = methods::decode::<()>(payload) {

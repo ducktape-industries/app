@@ -220,6 +220,7 @@ fn follow_showings(view: &mut View, id: u64, encode: fn(methods::SlotShowing) ->
 pub(super) fn close(view: &mut View, id: u64, payload: &[u8]) {
     match methods::CloseSlotItem::decode_request(payload) {
         Ok(item) => {
+            super::super::notify::item_closed(view, &item.program, &item.item);
             view.intents.push(Intent::CloseItem(item));
             view.reply(id, Ok(methods::CloseSlotItem::encode_reply(&())));
         }

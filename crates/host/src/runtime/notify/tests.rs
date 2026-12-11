@@ -1940,3 +1940,62 @@ fn an_items_unread_notices_are_kept_and_its_focused_view_reads_its_own() {
         "nothing was left to read"
     );
 }
+
+#[test]
+fn closing_an_item_reads_every_notice_about_it_and_names_the_banners_to_take_down() {
+    let mut center = Center::default();
+    let silent = settings(Some(Permission::Silent));
+    let about = |item: &str| super::center::About {
+        item: item.into(),
+        ..super::center::About::default()
+    };
+    let notice = |tag: &str, link: &str| Notification {
+        link: link.into(),
+        ..post("n", tag)
+    };
+    let room = "duck://duckpond-725bcad1/@ducktape-industries/conversations/chat/room/r1/3";
+    center.post_about(
+        CHAIN,
+        &silent,
+        "chat",
+        "Chat",
+        notice("message/m3", room),
+        about("r1"),
+        1,
+    );
+    center.post_about(
+        CHAIN,
+        &silent,
+        "chat",
+        "Chat",
+        notice("pin", ""),
+        about("r1"),
+        2,
+    );
+    center.post_about(
+        CHAIN,
+        &silent,
+        "chat",
+        "Chat",
+        notice("other", ""),
+        about("r2"),
+        3,
+    );
+    let taken = center.read_all_of(CHAIN, "chat", "r1");
+    assert_eq!(
+        taken,
+        [
+            ("chat".to_owned(), "chat/room/r1".to_owned()),
+            ("chat".to_owned(), "message/m3".to_owned()),
+            ("chat".to_owned(), "pin".to_owned()),
+        ]
+    );
+    let left: Vec<String> = (center.unread_items(CHAIN).into_iter())
+        .map(|item| item.item)
+        .collect();
+    assert_eq!(left, ["r2"], "another item's notice stays unread");
+    assert!(
+        center.read_all_of(CHAIN, "chat", "r1").is_empty(),
+        "nothing is left to read"
+    );
+}

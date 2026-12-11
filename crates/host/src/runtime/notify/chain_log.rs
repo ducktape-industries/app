@@ -169,6 +169,34 @@ impl Rows {
         self.unread.items.values().cloned().collect()
     }
 
+    pub(super) fn read_all_of(&mut self, program: &str, item: &str) -> Vec<(String, String)> {
+        let key = (program.to_owned(), item.to_owned());
+        let ids: Vec<u64> = self
+            .by_item
+            .get(&key)
+            .into_iter()
+            .flatten()
+            .copied()
+            .collect();
+        let mut taken = BTreeSet::new();
+        for id in ids {
+            let Some(entry) = self.get(id).filter(|entry| !entry.read || entry.waiting) else {
+                continue;
+            };
+            if !entry.tag.is_empty() {
+                taken.insert((entry.program.clone(), entry.tag.clone()));
+            }
+            if let Some((conversation, _)) = message_of(&entry.link) {
+                taken.insert((entry.program.clone(), conversation));
+            }
+            self.change(id, |entry| {
+                entry.read = true;
+                entry.waiting = false;
+            });
+        }
+        taken.into_iter().collect()
+    }
+
     pub(super) fn read_item(&mut self, program: &str, item: &str) -> bool {
         let key = (program.to_owned(), item.to_owned());
         let ids: Vec<u64> = self

@@ -594,6 +594,23 @@ impl Center {
         (self.chains.get(chain)).map_or_else(Vec::new, |log| log.rows.unread_items())
     }
 
+    /// The person closed `program`'s `item` on `chain`: every notice about it is read, wherever it
+    /// links. The tags and conversation groups whose banners go with them.
+    pub fn read_all_of(&mut self, chain: &str, program: &str, item: &str) -> Vec<(String, String)> {
+        let Some(log) = self.chains.get_mut(chain) else {
+            return Vec::new();
+        };
+        let taken = log.rows.read_all_of(program, item);
+        for (program, tag) in &taken {
+            log.until.remove(&format!("{program}/{tag}"));
+        }
+        if !taken.is_empty() {
+            self.touch();
+            self.flush_chain(chain);
+        }
+        taken
+    }
+
     /// How many times any log changed: equal, it lists what it listed.
     pub fn rev(&self) -> u64 {
         self.rev
