@@ -4,17 +4,6 @@
 use super::*;
 use gpui_kit::Overflow;
 
-#[derive(Default)]
-pub(super) struct Sideways {
-    handles: HashMap<AuthoredPath, ScrollHandle>,
-}
-
-impl Sideways {
-    pub(super) fn retain(&mut self, kept: impl Fn(&AuthoredPath) -> bool) {
-        self.handles.retain(|path, _| kept(path));
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SidewaysDrag {
     pub bounds: Bounds<Pixels>,
@@ -30,10 +19,6 @@ impl SidewaysDrag {
         };
         goes_its_way && self.bounds.contains(&start)
     }
-}
-
-pub(super) fn scrolls_only_sideways(style: &gpui_kit::StyleRefinement) -> bool {
-    style.overflow.x == Some(Overflow::Scroll) && style.overflow.y != Some(Overflow::Scroll)
 }
 
 impl ViewTree {
@@ -55,18 +40,8 @@ impl ViewTree {
         if !(sideways || wheel) || !crate::contract::os().facts().touch_first {
             return element;
         }
-        let handle = match identified && style.overflow.y == Some(Overflow::Scroll) {
-            true => self.scrolls.get(&self.authored_path).cloned(),
-            false if sideways => {
-                let handle = self
-                    .sideways
-                    .handles
-                    .entry(self.authored_path.clone())
-                    .or_default()
-                    .clone();
-                element = element.track_scroll(&handle);
-                Some(handle)
-            }
+        let handle = match scrolls {
+            true => (self.scrolls.get(&self.authored_path)).map(|scroller| scroller.handle.clone()),
             false => None,
         };
         let only = match sideways {

@@ -414,7 +414,7 @@ fn a_claimed_row_below_the_fold_is_scrolled_into_view(cx: &mut gpui_kit::TestApp
                 .find(crate::render::view_id(format!("row-{claim}")))
                 .bounds();
             tree.read_with(cx, |tree, _| {
-                let list = &tree.scrolls[&vec![named_id("list")]];
+                let list = &tree.scrolls[&vec![named_id("list")]].handle;
                 let (view, offset) = (list.bounds(), f32::from(list.offset().y));
                 let (top, bottom) = (row.top() - view.top(), row.bottom() - view.top());
                 (offset, f32::from(top), f32::from(bottom))
@@ -442,11 +442,58 @@ fn a_claimed_row_below_the_fold_is_scrolled_into_view(cx: &mut gpui_kit::TestApp
         "row 8 (320..360) sits on the bottom edge"
     );
     tree.read_with(&native, |tree, _| {
-        tree.scrolls[&vec![named_id("list")]].set_offset(gpui_kit::point(px(0.), px(-100.)))
+        tree.scrolls[&vec![named_id("list")]]
+            .handle
+            .set_offset(gpui_kit::point(px(0.), px(-100.)))
     });
     assert_eq!(
         shown(&mut native, 8).0,
         -100.,
         "a claim that stays does not pull the scroller back"
+    );
+}
+
+#[gpui_kit::test]
+fn a_sideways_scroller_draws_a_bar_that_drags_it_sideways(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    let wide = sized(
+        "wide",
+        wire::Node::empty(),
+        Some(fixed(600.)),
+        Some(fixed(40.)),
+    );
+    let mut frame = sized_style(Some(fixed(200.)), Some(fixed(60.)));
+    frame.overflow.x = Some(gpui_kit::Overflow::Scroll);
+    let table = container_with_style("table", frame, [wide]);
+    let window = cx.open_window(size(px(240.), px(96.)), |_, _| ViewTree::new(table));
+    let tree = window.root(cx).unwrap();
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    native.update(|window, cx| {
+        crate::render::draw_frame(window, cx);
+        crate::render::draw_frame(window, cx);
+    });
+    native.run_until_parked();
+    let offset = |native: &mut gpui_kit::VisualTestContext| {
+        tree.read_with(native, |tree, _| {
+            let handle = &tree.scrolls.get(&vec![named_id("table")]).unwrap().handle;
+            f32::from(handle.offset().x)
+        })
+    };
+    assert_eq!(offset(&mut native), 0.);
+    let thumb = point(px(20.), px(50.));
+    native.simulate_mouse_move(thumb, None, Default::default());
+    native.simulate_mouse_down(thumb, gpui_kit::MouseButton::Left, Default::default());
+    native.update(crate::render::draw_frame);
+    native.simulate_mouse_move(
+        point(px(150.), px(50.)),
+        gpui_kit::MouseButton::Left,
+        Default::default(),
+    );
+    native.update(crate::render::draw_frame);
+    native.run_until_parked();
+    let moved = offset(&mut native);
+    assert!(
+        moved < 0.,
+        "dragging the bar scrolls the table sideways: {moved}"
     );
 }

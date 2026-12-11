@@ -1,7 +1,7 @@
 //! The Container node, and the layout helpers the other renderers share:
 //! `reveals` scrolls to a node on the frame it claims, `over_padding`
 //! floats a bar or a `reveals` over a scroller without counting as its
-//! content, `vertical_bar` is a scroller's bar.
+//! content, `bar` is a scroller's bar on each way it scrolls.
 use super::*;
 use crate::render::native_id;
 use gpui_kit::Overflow;
@@ -112,19 +112,17 @@ impl ViewTree {
             element = element.child(self.node(child, window, cx));
         }
         self.sizing = None;
-        // a view's scroller shows its vertical bar: the bar is absolute, over
-        // the scroller's bounds, and the handle keeps the offset across frames.
-        // The handle is kept at the scroller's own id: an id-less one would
-        // share its parent's path, and so its handle, with any sibling there.
-        if style.overflow.y == Some(Overflow::Scroll) && id.is_some() {
-            let handle = self
-                .scrolls
-                .entry(self.authored_path.clone())
-                .or_default()
-                .clone();
+        if let Some(axis) = bar_axis(&style).filter(|_| id.is_some()) {
+            let scroller =
+                (self.scrolls.entry(self.authored_path.clone())).or_insert_with(|| Scroller {
+                    handle: ScrollHandle::default(),
+                    axis,
+                });
+            scroller.axis = axis;
+            let handle = scroller.handle.clone();
             element = element
                 .track_scroll(&handle)
-                .child(over_padding(&style.padding, vertical_bar(&handle)));
+                .child(over_padding(&style.padding, bar(&handle, axis)));
             if self.follows.contains_key(&self.authored_path) {
                 let keeps = self.keeps_end(&self.authored_path, cx);
                 element = element.child(over_padding(&style.padding, keeps));
@@ -171,17 +169,19 @@ impl ViewTree {
 }
 
 impl ViewTree {
-    /// Scrolls the scroller nearest above `path` by the least that shows
-    /// `row`, the claimed node's bounds this frame (its top, when it is
-    /// taller than the scroller); the next frame draws it there. True when
-    /// it moved. A row in a virtual list is left to the list, which the
-    /// view scrolls to the row it claims; only a plain scroller is the
-    /// host's to move, and only vertically.
+    /// Scrolls the scroller nearest above `path` that scrolls down by the
+    /// least that shows `row`, the claimed node's bounds this frame (its top,
+    /// when it is taller than the scroller); the next frame draws it there.
+    /// True when it moved. A row in a virtual list is left to the list, which
+    /// the view scrolls to the row it claims; only a plain scroller is the
+    /// host's to move, and only vertically: a sideways-only scroller between
+    /// the row and it is passed over.
     fn reveal(&self, path: &[wire::ElementIdWire], row: Bounds<Pixels>) -> bool {
         let nearest = self.nearest_above(path);
         let Some(scroller) = nearest.and_then(|above| self.scrolls.get(above)) else {
             return false;
         };
+        let scroller = &scroller.handle;
         let view = scroller.bounds();
         let by = match row.top() < view.top() || row.size.height > view.size.height {
             true => view.top() - row.top(),
@@ -200,7 +200,7 @@ impl ViewTree {
         path: &'a [wire::ElementIdWire],
     ) -> Option<&'a [wire::ElementIdWire]> {
         (0..path.len()).rev().map(|end| &path[..end]).find(|above| {
-            self.scrolls.contains_key(*above)
+            self.scrolls.get(*above).is_some_and(Scroller::scrolls_down)
                 || self.uniform_lists.contains_key(*above)
                 || self.variable_lists.contains_key(*above)
         })
@@ -226,7 +226,7 @@ impl ViewTree {
     }
 
     fn follow_end(&mut self, scroller: &[wire::ElementIdWire]) -> bool {
-        let Some(handle) = self.scrolls.get(scroller) else {
+        let Some(handle) = self.down_handle(scroller) else {
             return false;
         };
         let end = handle.max_offset().y;
@@ -240,8 +240,13 @@ impl ViewTree {
         true
     }
 
+    fn down_handle(&self, scroller: &[wire::ElementIdWire]) -> Option<ScrollHandle> {
+        let scroller = self.scrolls.get(scroller)?;
+        scroller.scrolls_down().then(|| scroller.handle.clone())
+    }
+
     fn kept_at_end(&mut self, scroller: &[wire::ElementIdWire]) -> bool {
-        let Some(handle) = self.scrolls.get(scroller) else {
+        let Some(handle) = self.down_handle(scroller) else {
             return false;
         };
         let Some(follow) = self.follows.get_mut(scroller) else {
@@ -288,7 +293,20 @@ impl ViewTree {
     pub(crate) fn scrolled_for_test(&self, path: &[wire::ElementIdWire]) -> Option<f32> {
         self.scrolls
             .get(path)
-            .map(|scroller| f32::from(scroller.offset().y))
+            .map(|scroller| f32::from(scroller.handle.offset().y))
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct Scroller {
+    pub(super) handle: ScrollHandle,
+    pub(super) axis: gpui_base::ScrollbarAxis,
+}
+
+impl Scroller {
+    fn scrolls_down(&self) -> bool {
+        use gpui_base::ScrollbarAxis::{Both, Vertical};
+        matches!(self.axis, Vertical | Both)
     }
 }
 
@@ -330,18 +348,25 @@ pub(super) fn over_padding(
     frame(1.).child(frame(-1.).child(overlay))
 }
 
-/// A scroller's vertical bar, by the handle that knows its offset (a plain
-/// scroller's or a uniform list's): always shown on the desktop; on a
-/// touch device, over the content while it scrolls and gone after, as a
-/// phone's own bar is (the view leaves no gutter for it there).
-pub(super) fn vertical_bar(
+pub(super) fn bar_axis(style: &gpui_kit::StyleRefinement) -> Option<gpui_base::ScrollbarAxis> {
+    let scrolls = |overflow: Option<Overflow>| overflow == Some(Overflow::Scroll);
+    match (scrolls(style.overflow.x), scrolls(style.overflow.y)) {
+        (true, true) => Some(gpui_base::ScrollbarAxis::Both),
+        (true, false) => Some(gpui_base::ScrollbarAxis::Horizontal),
+        (false, true) => Some(gpui_base::ScrollbarAxis::Vertical),
+        (false, false) => None,
+    }
+}
+
+pub(super) fn bar(
     handle: &(impl gpui_base::ScrollbarHandle + Clone),
-) -> gpui_kit::component::scroll::Scrollbar {
-    use gpui_kit::component::scroll::ScrollbarMode;
-    gpui_kit::component::scroll::Scrollbar::vertical(handle)
+    axis: gpui_base::ScrollbarAxis,
+) -> gpui_base::Scrollbar {
+    gpui_base::Scrollbar::new(handle)
+        .axis(axis)
         .id(host_id("scrollbar"))
         .mode(match crate::contract::os().facts().touch_first {
-            true => ScrollbarMode::Scrolling,
-            false => ScrollbarMode::Always,
+            true => gpui_base::ScrollbarMode::Scrolling,
+            false => gpui_base::ScrollbarMode::Always,
         })
 }

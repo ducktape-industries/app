@@ -94,7 +94,6 @@ impl ViewTree {
         let mut view_focus_ids = std::collections::HashSet::new();
         let mut fields = HashMap::new();
         let mut scrolls = std::collections::HashSet::new();
-        let mut sideways = std::collections::HashSet::new();
         let mut uniform_lists = std::collections::HashSet::new();
         let mut variable_lists = std::collections::HashSet::new();
         let mut drags = std::collections::HashSet::new();
@@ -112,15 +111,10 @@ impl ViewTree {
                 }) => Some(&drawn[*style]),
                 _ => None,
             };
-            let scrolls_down = named_container
-                .is_some_and(|style| style.overflow.y == Some(gpui_kit::Overflow::Scroll));
-            if scrolls_down {
+            let scrolls_here =
+                named_container.is_some_and(|style| super::layout::bar_axis(style).is_some());
+            if scrolls_here {
                 scrolls.insert(path.clone());
-            }
-            let scrolls_sideways =
-                named_container.is_some_and(super::sideways::scrolls_only_sideways);
-            if scrolls_sideways {
-                sideways.insert(path.clone());
             }
             if matches!(
                 node,
@@ -230,8 +224,6 @@ impl ViewTree {
         let kept = |key: &AuthoredPath| leaving.is_some_and(|path| key.starts_with(path));
         self.scrolls
             .retain(|key, _| scrolls.contains(key) || kept(key));
-        self.sideways
-            .retain(|key| sideways.contains(key) || kept(key));
         self.uniform_lists
             .retain(|key, _| uniform_lists.contains(key) || kept(key));
         self.variable_lists

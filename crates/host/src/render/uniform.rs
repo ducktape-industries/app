@@ -172,10 +172,9 @@ pub(super) fn beside_its_bar(
         handle: scroll.clone(),
         height: above + below,
     };
-    let track = div()
-        .relative()
-        .flex_1()
-        .child(super::layout::vertical_bar(&ranged).viewport_from_layout());
+    let track = div().relative().flex_1().child(
+        super::layout::bar(&ranged, gpui_base::ScrollbarAxis::Vertical).viewport_from_layout(),
+    );
     let gutter = div()
         .id(host_id(format!("gutter-{list_id:?}")))
         .w(gpui_kit::component::scroll::Scrollbar::width())

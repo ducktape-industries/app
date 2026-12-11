@@ -121,7 +121,7 @@ fn reader_scrolls_to(tree: &Entity<ViewTree>, native: &mut gpui_kit::VisualTestC
                 .scrolls
                 .get(&[named_id("page")][..])
                 .expect("the page scrolls");
-            page.set_offset(point(px(0.), px(y)));
+            page.handle.set_offset(point(px(0.), px(y)));
             cx.notify();
         })
     });

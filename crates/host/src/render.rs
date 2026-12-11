@@ -402,11 +402,10 @@ pub struct ViewTree {
     body: Option<Size<Pixels>>,
 
     // Scrolling.
-    /// Identified containers with `overflow.y: scroll`; the scroll widget commands' targets.
-    scrolls: HashMap<AuthoredPath, ScrollHandle>,
+    /// Identified containers that scroll either way: the scroll widget commands' targets, and the
+    /// handles their bars and a touch's sideways drag read.
+    scrolls: HashMap<AuthoredPath, layout::Scroller>,
     follows: HashMap<AuthoredPath, layout::Follow>,
-    /// Under touch, what takes a sideways drag itself (`sideways.rs`).
-    sideways: sideways::Sideways,
     revealed: std::collections::HashSet<AuthoredPath>,
     focused: Option<FocusHandle>,
     pressed_at: Option<accessibility::PressedAt>,
@@ -524,7 +523,6 @@ impl ViewTree {
             authored_path: Vec::new(),
             scrolls: HashMap::new(),
             follows: HashMap::new(),
-            sideways: Default::default(),
 
             revealed: Default::default(),
 

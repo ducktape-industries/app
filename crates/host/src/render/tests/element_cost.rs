@@ -458,7 +458,7 @@ fn only_a_claim_asks_for_a_second_render(cx: &mut gpui_kit::TestAppContext) {
             native.run_until_parked();
         }
         tree.read_with(&native, |tree, _| {
-            let offset = tree.scrolls[&vec![named_id("list")]].offset().y;
+            let offset = tree.scrolls[&vec![named_id("list")]].handle.offset().y;
             (tree.renders - before, f32::from(offset))
         })
     };

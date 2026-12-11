@@ -494,7 +494,7 @@ fn the_wheel_over_the_bars_gutter_reaches_the_page_as_over_the_rows(
         tree.read_with(&native, |tree, _| {
             let list = tree.uniform_lists.get(&vec![named_id("uniform")]).unwrap();
             (
-                f32::from(tree.scrolls[&vec![named_id("page")]].offset().y),
+                f32::from(tree.scrolls[&vec![named_id("page")]].handle.offset().y),
                 f32::from(list.scroll.offset().y),
             )
         })

@@ -538,8 +538,10 @@ fn a_scrolling_container_keeps_its_handle_at_its_own_id(cx: &mut gpui_kit::TestA
         "the bar leaves the scroller's layout alone"
     );
     tree.read_with(&native, |tree, _| {
-        assert_eq!(tree.scrolls[&path].max_offset().y, px(800.));
-        tree.scrolls[&path].set_offset(point(px(0.), px(-300.)));
+        assert_eq!(tree.scrolls[&path].handle.max_offset().y, px(800.));
+        tree.scrolls[&path]
+            .handle
+            .set_offset(point(px(0.), px(-300.)));
     });
     native.update(crate::render::draw_frame);
     tree.update(&mut native, |tree, cx| {
@@ -547,8 +549,8 @@ fn a_scrolling_container_keeps_its_handle_at_its_own_id(cx: &mut gpui_kit::TestA
     });
     native.update(crate::render::draw_frame);
     tree.read_with(&native, |tree, _| {
-        assert_eq!(tree.scrolls[&path].offset().y, px(-300.));
-        assert_eq!(tree.scrolls[&path].max_offset().y, px(1000.));
+        assert_eq!(tree.scrolls[&path].handle.offset().y, px(-300.));
+        assert_eq!(tree.scrolls[&path].handle.max_offset().y, px(1000.));
     });
     tree.update(&mut native, |tree, cx| {
         tree.replace(container("main", [banner()]), &[], cx)
@@ -618,7 +620,11 @@ fn a_snap_to_the_end_lands_at_the_end_of_the_rows_laid_out_after_it(
     native.update(crate::render::draw_frame);
     let path = vec![named_id("main"), named_id("list")];
     tree.read_with(&native, |tree, _| {
-        assert_eq!(tree.scrolls[&path].max_offset().y, px(0.), "one row fits");
+        assert_eq!(
+            tree.scrolls[&path].handle.max_offset().y,
+            px(0.),
+            "one row fits"
+        );
     });
     let answer = native.update(|window, cx| {
         tree.update(cx, |tree, cx| {
@@ -636,9 +642,9 @@ fn a_snap_to_the_end_lands_at_the_end_of_the_rows_laid_out_after_it(
     assert!(answer.is_ok(), "{answer:?}");
     native.update(crate::render::draw_frame);
     tree.read_with(&native, |tree, _| {
-        assert_eq!(tree.scrolls[&path].max_offset().y, px(1000.));
+        assert_eq!(tree.scrolls[&path].handle.max_offset().y, px(1000.));
         assert_eq!(
-            tree.scrolls[&path].offset().y,
+            tree.scrolls[&path].handle.offset().y,
             px(-1000.),
             "the end of the rows that landed after the snap, not of the frame before"
         );
@@ -646,7 +652,7 @@ fn a_snap_to_the_end_lands_at_the_end_of_the_rows_laid_out_after_it(
     native.update(crate::render::draw_frame);
     tree.read_with(&native, |tree, _| {
         assert_eq!(
-            tree.scrolls[&path].offset().y,
+            tree.scrolls[&path].handle.offset().y,
             px(-1000.),
             "it stays at the end"
         );

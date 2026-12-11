@@ -280,7 +280,7 @@ impl ViewTree {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         self.follows.remove(target);
-        let Some(handle) = self.scrolls.get(target) else {
+        let Some(handle) = self.scrolls.get(target).map(|scroller| &scroller.handle) else {
             return Err("the target is no scroller with an id".into());
         };
         let zoom = self.text_scale.unwrap_or(1.);

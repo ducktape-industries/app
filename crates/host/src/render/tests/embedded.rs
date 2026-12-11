@@ -574,7 +574,7 @@ fn page_scrolled(tree: &Entity<ViewTree>, native: &mut VisualTestContext) -> f32
             .scrolls
             .get(&vec![named_id("root")])
             .expect("the page scrolls");
-        f32::from(handle.offset().y)
+        f32::from(handle.handle.offset().y)
     })
 }
 
