@@ -568,7 +568,8 @@ view-only entry, known by its manifest section) and that view's manifest
 as the loader reads it. The bytes stay on the host.
 
 `blob.get`, `file.save`, a phone's file keep and `sound.play`
-(`kernel/node.rs`), `link.read` of a `duck://` blob (`node/artifact.rs`),
+(`kernel/node.rs`), what a `duck://` file or blob link reads (`node/artifact.rs`:
+a file's path is stated at the head, its object and chunks read by id),
 and the pictures and video a view names by their blobs
 (`runtime/pictures.rs`) read through the blob store too: a blob read once is kept on disk under its id and read from there
 after, by every view, every seat and the next launch. A blob's bytes never

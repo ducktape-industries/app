@@ -235,33 +235,129 @@ fn failed(refusal: view_wire::Error) -> Read {
     }
 }
 
-async fn whole<Asked>(
+type Kept = Result<crate::backend::blobs::Blob, crate::backend::blobs::Fetch>;
+
+async fn kept(node: &Node, ids: Vec<abi::BlobId>) -> Vec<(abi::BlobId, Kept)> {
+    let mut read = Vec::new();
+    crate::backend::blobs::kept_bytes_each(
+        &node.client,
+        &ids,
+        |_| {},
+        |id, got| read.push((id, got.map(|(blob, _)| blob))),
+    )
+    .await;
+    read
+}
+
+fn unread(id: &abi::BlobId, fetch: &crate::backend::blobs::Fetch) -> Read {
+    let id = abi::hex(id.digest());
+    match fetch {
+        crate::backend::blobs::Fetch::NotHeld => {
+            said(404, format!("the network holds no blob {id}"))
+        }
+        fetch => said(502, format!("blob {id} did not read: {fetch}")),
+    }
+}
+
+fn not_read(id: &abi::BlobId) -> Read {
+    said(502, format!("blob {} was not read", abi::hex(id.digest())))
+}
+
+async fn one<Kepting>(
+    blobs: &impl Fn(Vec<abi::BlobId>) -> Kepting,
+    id: abi::BlobId,
+) -> Result<crate::backend::blobs::Blob, Read>
+where
+    Kepting: std::future::Future<Output = Vec<(abi::BlobId, Kept)>>,
+{
+    match blobs(vec![id]).await.into_iter().next() {
+        Some((_, Ok(blob))) => Ok(blob),
+        Some((id, Err(fetch))) => Err(unread(&id, &fetch)),
+        None => Err(not_read(&id)),
+    }
+}
+
+async fn object_of<Asked>(
     ask: &impl Fn(files::Query) -> Asked,
     path: &str,
-    at: Option<abi::BlobId>,
-) -> Result<Vec<u8>, Read>
+) -> Result<abi::BlobId, Read>
 where
     Asked: std::future::Future<Output = Result<files::Reply, view_wire::Error>>,
 {
-    let query = files::Query::Read {
+    let stat = files::Query::Stat {
         path: path.to_owned(),
-        at,
-        offset: 0,
-        len: u64::MAX,
+        at: None,
     };
-    match ask(query).await {
-        Ok(files::Reply::Contents(contents)) => Ok(contents.bytes),
-        Ok(_) => Err(said(502, "files answered a read with another reply".into())),
+    match ask(stat).await {
+        Ok(files::Reply::Stat { entry, .. }) => match entry.map(|entry| entry.node) {
+            Some(files::Node::File { file, .. }) => Ok(file),
+            Some(_) => Err(said(404, format!("{path} is a folder"))),
+            None => Err(said(404, format!("no file is at {path}"))),
+        },
+        Ok(_) => Err(said(502, "files answered a stat with another reply".into())),
         Err(refusal) => Err(failed(refusal)),
     }
 }
 
-async fn file_read<Asked>(ask: &impl Fn(files::Query) -> Asked, path: &str) -> Read
+async fn object_bytes<Kepting>(
+    blobs: &impl Fn(Vec<abi::BlobId>) -> Kepting,
+    file: abi::BlobId,
+    offset: u64,
+    len: u64,
+) -> Result<(u64, Vec<u8>), Read>
+where
+    Kepting: std::future::Future<Output = Vec<(abi::BlobId, Kept)>>,
+{
+    let object = one(blobs, file).await?;
+    let object: files::FileObj = abi::decode(&object[..]).map_err(|refusal| {
+        let id = abi::hex(file.digest());
+        said(
+            502,
+            format!("file object {id} does not read: {}", refusal.sentence),
+        )
+    })?;
+    let pieces = (object.pieces(offset, len))
+        .map_err(|index| said(502, format!("the file lacks chunk {index}")))?;
+    let spanned: std::collections::BTreeSet<_> = pieces.iter().map(|piece| piece.chunk).collect();
+    let chunks: std::collections::BTreeMap<_, _> =
+        (blobs(spanned.into_iter().collect()).await.into_iter()).collect();
+    let mut body = Vec::new();
+    for piece in pieces {
+        let chunk = match chunks.get(&piece.chunk) {
+            Some(Ok(chunk)) => chunk,
+            Some(Err(fetch)) => return Err(unread(&piece.chunk, fetch)),
+            None => return Err(not_read(&piece.chunk)),
+        };
+        let span = usize::try_from(piece.within)
+            .ok()
+            .zip(usize::try_from(piece.within + piece.take).ok());
+        let Some(bytes) = span.and_then(|(from, to)| chunk.get(from..to)) else {
+            let id = abi::hex(piece.chunk.digest());
+            return Err(said(
+                502,
+                format!("blob {id} is shorter than its file says"),
+            ));
+        };
+        body.extend_from_slice(bytes);
+    }
+    Ok((object.size, body))
+}
+
+async fn file_read<Asked, Kepting>(
+    ask: &impl Fn(files::Query) -> Asked,
+    blobs: &impl Fn(Vec<abi::BlobId>) -> Kepting,
+    path: &str,
+) -> Read
 where
     Asked: std::future::Future<Output = Result<files::Reply, view_wire::Error>>,
+    Kepting: std::future::Future<Output = Vec<(abi::BlobId, Kept)>>,
 {
-    match whole(ask, path, None).await {
-        Ok(body) => Read {
+    let read = match object_of(ask, path).await {
+        Ok(file) => object_bytes(blobs, file, 0, u64::MAX).await,
+        Err(read) => Err(read),
+    };
+    match read {
+        Ok((_, body)) => Read {
             status: 200,
             mime: mime(path).to_owned(),
             body,
@@ -271,35 +367,37 @@ where
     }
 }
 
-async fn member_read<Asked>(
+async fn member_read<Asked, Kepting>(
     ask: &impl Fn(files::Query) -> Asked,
+    blobs: &impl Fn(Vec<abi::BlobId>) -> Kepting,
     key: ShownKey,
     member: &str,
     most: u64,
 ) -> Read
 where
     Asked: std::future::Future<Output = Result<files::Reply, view_wire::Error>>,
+    Kepting: std::future::Future<Output = Vec<(abi::BlobId, Kept)>>,
 {
     let zip_path = key.1.clone();
     let stat = files::Query::Stat {
         path: zip_path.clone(),
         at: None,
     };
-    let (snapshot, entry) = match ask(stat).await {
-        Ok(files::Reply::Stat { snapshot, entry }) => (snapshot, entry),
+    let entry = match ask(stat).await {
+        Ok(files::Reply::Stat { entry, .. }) => entry,
         Ok(_) => return said(502, "files answered a stat with another reply".into()),
         Err(refusal) => return failed(refusal),
     };
     let file = match entry.map(|entry| entry.node) {
         Some(files::Node::File { file, .. }) => file,
-        Some(_) => return file_read(ask, &format!("{zip_path}/{member}")).await,
+        Some(_) => return file_read(ask, blobs, &format!("{zip_path}/{member}")).await,
         None => return said(404, format!("no file is at {zip_path}")),
     };
     let archive = match unpacked(&key, &file) {
         Some(archive) => archive,
         None => {
-            let unpacking = match whole(ask, &zip_path, snapshot).await {
-                Ok(bytes) => unpack(bytes, &zip_path),
+            let unpacking = match object_bytes(blobs, file, 0, u64::MAX).await {
+                Ok((_, bytes)) => unpack(bytes, &zip_path),
                 Err(read) => return read,
             };
             match unpacking {
@@ -372,14 +470,16 @@ pub async fn read(address: String) -> Read {
     };
     let node = &node;
     let asking = move |query: files::Query| ask(node, query);
+    let blobs = move |ids: Vec<abi::BlobId>| kept(node, ids);
     match source {
-        Source::File(path) => file_read(&asking, &path).await,
+        Source::File(path) => file_read(&asking, &blobs, &path).await,
         Source::Member { zip_path, member } => {
             let most = crate::backend::view_bytes();
-            member_read(&asking, (chain.to_string(), zip_path), &member, most).await
+            let key = (chain.to_string(), zip_path);
+            member_read(&asking, &blobs, key, &member, most).await
         }
-        Source::Blob(id) => match crate::backend::blobs::kept_bytes(&node.client, &id).await {
-            Ok((body, _)) => {
+        Source::Blob(id) => match one(&blobs, id).await {
+            Ok(body) => {
                 let mime = match body.kind() == b"artifact" {
                     true => "text/html; charset=utf-8",
                     false => "application/octet-stream",
@@ -391,10 +491,7 @@ pub async fn read(address: String) -> Read {
                     location: None,
                 }
             }
-            Err(crate::backend::blobs::Fetch::NotHeld) => {
-                said(404, format!("the network holds no blob {address}"))
-            }
-            Err(fetch) => said(502, format!("{address} did not read: {fetch}")),
+            Err(read) => read,
         },
     }
 }
@@ -432,29 +529,39 @@ pub async fn range(address: String, offset: u64, limit: u64) -> Ranged {
         Ok(node) => node,
         Err(read) => return sliced(read, 0, u64::MAX),
     };
-    let query = files::Query::Read {
-        path: path.clone(),
-        at: None,
-        offset,
-        len: limit,
+    let node = &node;
+    let asking = move |query: files::Query| ask(node, query);
+    let blobs = move |ids: Vec<abi::BlobId>| kept(node, ids);
+    ranged(&asking, &blobs, &path, offset, limit).await
+}
+
+async fn ranged<Asked, Kepting>(
+    ask: &impl Fn(files::Query) -> Asked,
+    blobs: &impl Fn(Vec<abi::BlobId>) -> Kepting,
+    path: &str,
+    offset: u64,
+    limit: u64,
+) -> Ranged
+where
+    Asked: std::future::Future<Output = Result<files::Reply, view_wire::Error>>,
+    Kepting: std::future::Future<Output = Vec<(abi::BlobId, Kept)>>,
+{
+    let read = match object_of(ask, path).await {
+        Ok(file) => object_bytes(blobs, file, offset, limit).await,
+        Err(read) => Err(read),
     };
-    match ask(&node, query).await {
-        Ok(files::Reply::Contents(contents)) => {
-            let end = contents.offset + contents.bytes.len() as u64;
+    match read {
+        Ok((size, body)) => {
+            let end = offset.min(size) + body.len() as u64;
             Ranged {
                 status: 200,
-                mime: mime(&path).to_owned(),
-                total: Some(contents.size),
-                body: contents.bytes,
-                next: (!contents.eof).then_some(end),
+                mime: mime(path).to_owned(),
+                total: Some(size),
+                body,
+                next: (end < size).then_some(end),
             }
         }
-        Ok(_) => sliced(
-            said(502, "files answered a read with another reply".into()),
-            0,
-            u64::MAX,
-        ),
-        Err(refusal) => sliced(failed(refusal), 0, u64::MAX),
+        Err(read) => sliced(read, 0, u64::MAX),
     }
 }
 
@@ -786,9 +893,10 @@ mod zip_tests {
         bytes
     }
 
-    fn served(
-        zip: Vec<u8>,
-        reads: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    const OBJECT: abi::BlobId = abi::BlobId::Sha256([6; 32]);
+
+    fn stat_of(
+        size: u64,
     ) -> impl Fn(files::Query) -> std::future::Ready<Result<files::Reply, view_wire::Error>> {
         move |query: files::Query| {
             std::future::ready(match query {
@@ -797,26 +905,62 @@ mod zip_tests {
                     entry: Some(files::EntryInfo {
                         path,
                         node: files::Node::File {
-                            file: abi::BlobId::Sha256([6; 32]),
-                            size: zip.len() as u64,
+                            file: OBJECT,
+                            size,
                             exec: false,
                         },
                         meta: Default::default(),
                     }),
                 }),
-                files::Query::Read { .. } => {
-                    reads.fetch_add(1, Ordering::SeqCst);
-                    Ok(files::Reply::Contents(files::Contents {
-                        snapshot: abi::BlobId::Sha256([5; 32]),
-                        size: zip.len() as u64,
-                        offset: 0,
-                        bytes: zip.clone(),
-                        eof: true,
-                    }))
+                query => {
+                    panic!("a file's bytes are read by their blobs, never by files: {query:?}")
                 }
-                query => panic!("unexpected files query: {query:?}"),
             })
         }
+    }
+
+    fn blobs_of(
+        chunks: Vec<Vec<u8>>,
+        reads: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    ) -> impl Fn(Vec<abi::BlobId>) -> std::future::Ready<Vec<(abi::BlobId, Kept)>> {
+        let ids: Vec<_> = (0..chunks.len())
+            .map(|at| abi::BlobId::Sha256([7 + at as u8; 32]))
+            .collect();
+        let object = files::FileObj {
+            size: chunks.iter().map(|chunk| chunk.len() as u64).sum(),
+            chunks: ids.clone(),
+            meta: Default::default(),
+        };
+        let held: std::collections::BTreeMap<_, _> = (ids.into_iter().zip(chunks))
+            .chain([(OBJECT, abi::encode(&object))])
+            .collect();
+        move |asked: Vec<abi::BlobId>| {
+            if asked.contains(&OBJECT) {
+                reads.fetch_add(1, Ordering::SeqCst);
+            }
+            let read = asked.into_iter().map(|id| {
+                let kept = held.get(&id).cloned().map(Into::into);
+                (id, kept.ok_or(crate::backend::blobs::Fetch::NotHeld))
+            });
+            std::future::ready(read.collect())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_file_is_read_by_its_blobs_and_a_range_is_sliced_across_its_chunks() {
+        let chunk = files::CHUNK_SIZE;
+        let size = chunk + 10;
+        let chunks = vec![vec![1; chunk as usize], vec![2; 10]];
+        let (ask, blobs) = (stat_of(size), blobs_of(chunks, std::sync::Arc::default()));
+        let read = ranged(&ask, &blobs, "/shared/plan.png", chunk - 3, 6).await;
+        assert_eq!(
+            (read.status, read.body, read.total, read.next),
+            (200, vec![1, 1, 1, 2, 2, 2], Some(size), Some(chunk + 3))
+        );
+        let last = ranged(&ask, &blobs, "/shared/plan.png", size - 4, 100).await;
+        assert_eq!((last.body, last.next), (vec![2; 4], None));
+        let whole = file_read(&ask, &blobs, "/shared/plan.png").await;
+        assert_eq!((whole.status, whole.body.len() as u64), (200, size));
     }
 
     #[test]
@@ -844,10 +988,12 @@ mod zip_tests {
     async fn a_shown_zip_is_read_whole_once_for_every_member_it_serves() {
         let key = ("zip-reads".to_owned(), "/shared/site.zip".to_owned());
         let reads = std::sync::Arc::default();
-        let ask = served(site(), std::sync::Arc::clone(&reads));
+        let zip = site();
+        let ask = stat_of(zip.len() as u64);
+        let blobs = blobs_of(vec![zip], std::sync::Arc::clone(&reads));
         let _shown = showing(key.clone());
         for member in ["index.html", "assets/app.js", "docs/index.html"] {
-            let read = member_read(&ask, key.clone(), member, u64::MAX).await;
+            let read = member_read(&ask, &blobs, key.clone(), member, u64::MAX).await;
             assert_eq!(read.status, 200, "{member}");
         }
         assert_eq!(
@@ -865,19 +1011,23 @@ mod zip_tests {
                     snapshot: Some(abi::BlobId::Sha256([5; 32])),
                     entry: None,
                 }),
-                files::Query::Read { path, .. } => Err(view_wire::Error::new(
-                    "not_found",
-                    format!("no file is at {path}"),
-                )),
                 query => panic!("unexpected files query: {query:?}"),
             })
         };
+        let blobs = |ids: Vec<abi::BlobId>| -> std::future::Ready<Vec<(abi::BlobId, Kept)>> {
+            panic!("no file is there to read: {ids:?}")
+        };
         let key = ("zip-removed".to_owned(), "/shared/site.zip".to_owned());
         assert_eq!(
-            member_read(&ask, key, "index.html", u64::MAX).await.status,
+            member_read(&ask, &blobs, key, "index.html", u64::MAX)
+                .await
+                .status,
             404
         );
-        assert_eq!(file_read(&ask, "/shared/plan.html").await.status, 404);
+        assert_eq!(
+            file_read(&ask, &blobs, "/shared/plan.html").await.status,
+            404
+        );
     }
 
     const SITE: &str = "duck://duckpond-725bcad1/files/shared/site.zip";
