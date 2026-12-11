@@ -1,14 +1,12 @@
 //! What the sidebar slots hear from the shell: each window's panes' items and titles, each network's
-//! rail and notices that name an item, published to `runtime::slot` as their slices move (never a
-//! block); and what each console's slot seats: the network's `sidebar` role, in the Sidebar layout.
+//! rail and its notification centre's unread items, published to `runtime::slot` as their slices
+//! move (never a block); and what each console's slot seats: the `sidebar` role, in Sidebar layout.
 use super::{Derived, Prefs, Slice, Windows};
 use crate::runtime::{WindowKey, slot};
 use crate::shell::WindowKind;
 use crate::ui::layout::Layout;
 use gpui_kit::{AnyEntity, AppContext as _, Context, Entity, Subscription, WeakEntity};
-use view_wire::methods::{
-    SlotNotice, SlotNotices, SlotPane, SlotRail, SlotRow, SlotUnread, SlotUnreadItem, SlotWindow,
-};
+use view_wire::methods::{SlotPane, SlotRail, SlotRow, SlotUnread, SlotUnreadItem, SlotWindow};
 
 pub(crate) struct SlotFeed {
     windows: WeakEntity<Windows>,
@@ -113,19 +111,6 @@ impl SlotFeed {
                 })
                 .collect();
             slot::publish_rail(&chain, SlotRail { rows });
-            let rows = net
-                .notifications
-                .read(cx)
-                .rows_where(|entry| !entry.item.is_empty())
-                .into_iter()
-                .map(|entry| SlotNotice {
-                    program: entry.program,
-                    item: entry.item,
-                    title: entry.item_title,
-                    posted: u64::try_from(entry.at).unwrap_or(0),
-                })
-                .collect();
-            slot::publish_notices(&chain, SlotNotices { rows });
             let items = (net.notifications.read(cx).unread_items().into_iter())
                 .map(|item| SlotUnreadItem {
                     program: item.program,

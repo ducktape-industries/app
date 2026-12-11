@@ -1,6 +1,6 @@
 //! `slot.*`: what the view seated in a console's sidebar slot hears and hands back: its network's
-//! windows and their panes, the rail, the notification centre's rows and unread items, and the rows
-//! Search offers under Items. The shell seats it and publishes windows, rail, rows and items.
+//! windows and their panes, the rail, the notification centre's unread items, and the rows Search
+//! offers under Items. The shell seats it and publishes windows, rail and unread items.
 use super::*;
 use std::collections::BTreeMap;
 
@@ -15,7 +15,6 @@ struct Slot {
     seats: BTreeMap<(&'static str, u64), (String, u32)>,
     windows: HashMap<String, Watch<Windows>>,
     rails: HashMap<String, Watch<methods::SlotRail>>,
-    notices: HashMap<String, Watch<methods::SlotNotices>>,
     unread: HashMap<String, Watch<methods::SlotUnread>>,
     findable: BTreeMap<(&'static str, u64), Vec<methods::Findable>>,
     opened: Hearers,
@@ -79,14 +78,6 @@ pub fn publish_rail(chain: &str, rail: methods::SlotRail) {
 
 pub(super) fn rail(chain: &str) -> methods::SlotRail {
     watch(&mut slot().rails, chain).borrow().clone()
-}
-
-pub fn publish_notices(chain: &str, notices: methods::SlotNotices) {
-    watch(&mut slot().notices, chain).send_if_modified(|now| {
-        let moved = *now != notices;
-        *now = notices;
-        moved
-    });
 }
 
 pub fn publish_unread(chain: &str, unread: methods::SlotUnread) {
@@ -244,22 +235,6 @@ pub(super) fn follow_rail(view: &mut View, id: u64) {
     });
 }
 
-pub(super) fn follow_notices(view: &mut View, id: u64) {
-    let mut notices = watch(&mut slot().notices, &view.connection.chain).subscribe();
-    spawn_host_subscription(view, id, move |mut items| async move {
-        loop {
-            let now = notices.borrow_and_update().clone();
-            let delivered = items.send(Ok(methods::encode(&now))).await;
-            if !delivered {
-                return;
-            }
-            if notices.changed().await.is_err() {
-                return;
-            }
-        }
-    });
-}
-
 pub(super) fn follow_unread(view: &mut View, id: u64) {
     let mut unread = watch(&mut slot().unread, &view.connection.chain).subscribe();
     spawn_host_subscription(view, id, move |mut items| async move {
@@ -304,7 +279,7 @@ mod tests {
                 .count()
         };
         assert_eq!(slot_kinds(false), 0);
-        assert_eq!(slot_kinds(true), 17);
+        assert_eq!(slot_kinds(true), 16);
     }
 
     #[test]
