@@ -1,7 +1,8 @@
 //! Asking an agent from Spotlight: quickchat's Ask opens a quickchat with the person's first
 //! message in one op, and what became of it as the node answered.
 
-use super::{RpcClient, query_signer, refused, seated_frame, signed_query};
+use super::{RpcClient, query_signer, refused, seated_signer, signed_query};
+use noded_client::landing::{Landed, Landing, land};
 use noded_client::wire::Layer;
 
 /// What became of one ask.
@@ -55,18 +56,22 @@ pub fn quickchat_of(root_key: &str) -> Option<u64> {
 }
 
 pub async fn ask(client: &RpcClient, network: &str, op: quickchat::Op) -> Asked {
-    let frame = match seated_frame(client, network, quickchat::PROGRAM, abi::encode(&op)).await {
-        Ok(frame) => frame,
+    let signer = match seated_signer(network) {
+        Ok(signer) => signer,
         Err(refusal) => return Asked::Refused(refusal.message),
     };
-    let receipt = match client.preconfirm(frame.encode()).await {
-        Ok(receipt) => receipt,
-        Err(
-            error @ (noded_client::Error::Refused(_)
-            | noded_client::Error::Unreachable(_)
-            | noded_client::Error::Offline(_)),
-        ) => return Asked::Refused(refused(error).message),
-        Err(error) => return Asked::Unknown(refused(error).message),
+    let landing = Landing::new(network.as_bytes(), quickchat::PROGRAM, abi::encode(&op));
+    let landed = match land(client, &signer, landing).await {
+        Ok(landed) => landed,
+        Err(error) => return Asked::Refused(refused(error).message),
+    };
+    let receipt = match landed {
+        Landed::Carried { located, .. } => located.tx.receipt,
+        Landed::Refused { refusal, .. } => return Asked::Refused(refusal.sentence),
+        Landed::Unsigned(unsigned) => return Asked::Refused(unsigned.0),
+    };
+    let Some(receipt) = receipt else {
+        return Asked::Unknown("A block carried the ask, but its node keeps no receipt.".into());
     };
     let already_posted = |reason: &str| reason == "already_exists";
     match (receipt.outcome, op) {

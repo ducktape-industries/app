@@ -234,8 +234,8 @@ fn submission(bytes: &[u8]) -> Details {
         return details;
     };
     let (stage, outcome, frame) = match submitted {
-        methods::Submitted::Applied { frame, .. } => ("preconfirmation", "applied", frame),
-        methods::Submitted::Refused { frame, .. } => ("preconfirmation", "refused", frame),
+        methods::Submitted::Applied { frame, .. } => ("carried", "applied", frame),
+        methods::Submitted::Refused { frame, .. } => ("carried", "refused", frame),
         methods::Submitted::InDoubt { frame, .. } => ("submission_in_doubt", "unknown", frame),
     };
     details.stage = stage;

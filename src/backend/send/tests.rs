@@ -3,8 +3,8 @@ use borsh_json::SECTION;
 use commonware_codec::DecodeExt as _;
 use commonware_cryptography::{Signer as _, Verifier as _, ed25519};
 use noded_client::wire::{
-    FRAME_NAMESPACE, Frame, Located, Preconfirm, Receipt, Submit, Submitted, Tip, Tx, TxAsk, TxRef,
-    route,
+    FRAME_NAMESPACE, Frame, Head, Located, Preconfirm, Receipt, Submit, Submitted, Tip, Tx, TxAsk,
+    TxRef, route,
 };
 use std::io::{BufRead as _, Read as _, Write as _};
 use std::sync::mpsc;
@@ -82,14 +82,8 @@ fn fake_node(answer: Answer) -> (String, mpsc::Receiver<(String, Vec<u8>)>) {
             let Ok(mut stream) = stream else { break };
             let (heard, answer) = (heard.clone(), answer.clone());
             std::thread::spawn(move || {
-                let mut head = [0; 256];
-                let peeked = stream.peek(&mut head).unwrap_or(0);
-                let asks_for_blocks = String::from_utf8_lossy(&head[..peeked])
-                    .lines()
-                    .next()
-                    .is_some_and(|line| line.contains(route::CHANGES));
-                if asks_for_blocks {
-                    return tell_one_block(stream);
+                if asks_for_heads(&stream) {
+                    return heads_socket(stream);
                 }
                 let mut reader = std::io::BufReader::new(&stream);
                 let mut line = String::new();
@@ -125,17 +119,39 @@ fn fake_node(answer: Answer) -> (String, mpsc::Receiver<(String, Vec<u8>)>) {
     (url, requests)
 }
 
-fn tell_one_block(stream: std::net::TcpStream) {
+fn asks_for_heads(stream: &std::net::TcpStream) -> bool {
+    let wanted = format!("GET {} ", route::HEADS);
+    let mut peeked = [0; 64];
+    loop {
+        let read = stream.peek(&mut peeked).unwrap_or(0);
+        let line_ends = peeked[..read].contains(&b'\n');
+        let as_far_as_it_reads = line_ends || read == 0 || read == peeked.len();
+        if as_far_as_it_reads {
+            return peeked[..read].starts_with(wanted.as_bytes());
+        }
+    }
+}
+
+fn heads_socket(stream: std::net::TcpStream) {
     use tokio_tungstenite::tungstenite::{Message, accept};
     let Ok(mut socket) = accept(stream) else {
         return;
     };
-    let block = noded_client::wire::Change {
-        height: 9,
-        root: abi::Root([0; 32]),
-        writes: Default::default(),
+    let tip = Head {
+        height: TIP.height,
+        id: TIP.id,
+        time: 1,
     };
-    let _ = socket.send(Message::Binary(abi::encode(&block)));
+    let next = Head {
+        height: TIP.height + 1,
+        id: [8; 32],
+        time: 2,
+    };
+    for head in [tip, next] {
+        if socket.send(Message::Binary(abi::encode(&head))).is_err() {
+            return;
+        }
+    }
     while socket.read().is_ok() {}
 }
 
@@ -419,24 +435,23 @@ fn a_send_signs_one_frame_with_the_bound_key_and_reads_its_block() {
 }
 
 #[test]
-fn a_frame_refused_at_preconfirm_is_its_refusal_and_waits_for_no_block() {
+fn a_write_the_program_refuses_is_its_refusal_once_a_block_carries_it() {
     let _seat = crate::backend::seat_serial();
     let key = ed25519::PrivateKey::from_seed(42);
     crate::backend::device_key::save("test-network", "test-network", &key).unwrap();
     let refusal = abi::Refusal::new("unauthorized", "this key manages no such account");
-    let (url, requests) = node_running(
-        "test-network",
-        1,
-        abi::Outcome::Rejected(refusal.clone()),
-        None,
-    );
+    let rejected = abi::Outcome::Rejected(refusal.clone());
+    let (url, requests) = node_running("test-network", 1, rejected.clone(), located(9, rejected));
     crate::backend::note_endpoint(recent(&url, "test-network", 1));
     let ask = Ask::parse(&args(&["test-network", "identity", "00"])).unwrap();
     let sent = send(&ask).unwrap();
-    assert_eq!(sent.height, None);
+    assert_eq!(sent.height, Some(9));
     assert_eq!(sent.outcome, abi::Outcome::Rejected(refusal));
     assert_eq!(sent.exit_code(), 1);
-    assert!(heard(&requests, route::TX).is_empty());
+    assert!(
+        !heard(&requests, route::TX).is_empty(),
+        "the block is read, not the prediction"
+    );
 }
 
 fn applied() -> abi::Outcome {

@@ -20,6 +20,7 @@ pub mod identity;
 pub mod ids;
 pub mod join;
 pub mod keyring;
+pub mod landing;
 mod net;
 pub mod oauth;
 pub mod relay;
@@ -196,6 +197,7 @@ pub struct Client {
     reads: net::Net,
     base: String,
     newest: std::sync::Arc<std::sync::Mutex<Option<Tip>>>,
+    block_time: std::sync::Arc<std::sync::Mutex<Option<u64>>>,
     roles: std::sync::Arc<std::sync::Mutex<Option<abi::Roles>>>,
     served: std::sync::Arc<std::sync::Mutex<Option<capabilities::Capabilities>>>,
     readers: Option<Readers>,
@@ -211,6 +213,7 @@ impl Client {
             reads: net::Net::new(Some((READ_CONNECT, READ_IDLE))),
             base,
             newest: Default::default(),
+            block_time: Default::default(),
             roles: Default::default(),
             served: Default::default(),
             readers: None,
@@ -236,6 +239,10 @@ impl Client {
         let status: Status = answered(self.reads.get(&self.url(route::STATUS))).await?;
         self.heard(status.anchor());
         self.heard_roles(&status.roles);
+        *self
+            .block_time
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(status.block_time_ms);
         *self
             .network
             .lock()
@@ -273,6 +280,13 @@ impl Client {
             .roles
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(roles.clone());
+    }
+
+    pub fn block_time(&self) -> Option<u64> {
+        *self
+            .block_time
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     pub async fn bound(&self, role: &str) -> Result<String> {

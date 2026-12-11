@@ -131,8 +131,8 @@ pub(super) enum Mode {
     Close,
     /// `307 Temporary Redirect` to the URL: a node sending the request on.
     Redirect(String),
-    /// `400 Bad Request` with the body: the node's refusal.
-    Refuse(Vec<u8>),
+    /// Tells the test it was asked, then holds the request as `Stall` does.
+    Told(std::sync::mpsc::Sender<()>),
 }
 
 /// A node on a local socket whose routes each answer one [`Mode`], one
@@ -183,7 +183,10 @@ fn serve(mut stream: std::net::TcpStream, routes: &[(&'static str, Mode)]) {
         }
         Mode::Stall => hung_up(&mut stream),
         Mode::Close => drop(stream),
-        Mode::Refuse(body) => respond(&mut stream, "400 Bad Request", body),
+        Mode::Told(told) => {
+            let _ = told.send(());
+            hung_up(&mut stream);
+        }
         Mode::Redirect(to) => write!(
             stream,
             "HTTP/1.1 307 Temporary Redirect\r\nLocation: {to}\r\nContent-Length: 0\r\n\r\n"
@@ -1649,11 +1652,9 @@ fn an_identity_key_op_waits_for_the_person_and_cancel_refuses_it() {
     // seated and connected: the ask waits, nothing reaches the node
     let key = commonware_cryptography::ed25519::PrivateKey::decode([7u8; 32].as_slice()).unwrap();
     handle().block_on(backend::seat_key("test-network", std::sync::Arc::new(key)));
-    // garbage for the frame's anchor read, on this view's own connection
-    let node = fake_node(vec![(
-        noded_client::wire::route::STATUS,
-        Mode::Answer(b"not a status".to_vec()),
-    )]);
+    // an approved write's outbox asks this view's own connection for heads
+    let (told, heads) = std::sync::mpsc::channel();
+    let node = fake_node(vec![(noded_client::wire::route::HEADS, Mode::Told(told))]);
     view.connection = {
         let mut connection = network.connection.lock().unwrap();
         connection.client = Some(node.node.client.clone());
@@ -1694,6 +1695,7 @@ fn an_identity_key_op_waits_for_the_person_and_cancel_refuses_it() {
         }) => assert_eq!(refusal.code, refusal::CONSENT_REFUSED),
         other => panic!("{other:?}"),
     }
+    assert!(heads.try_recv().is_err(), "the node was never asked");
     // resubmitted after Cancel with no new press: no second card
     view.answer(request(5), &None);
     assert_eq!(
@@ -1720,15 +1722,7 @@ fn an_identity_key_op_waits_for_the_person_and_cancel_refuses_it() {
         "{words:?}"
     );
     assert!(!consent::answer(second, true));
-    match awaited(&mut view) {
-        Some(wire::Event::Response {
-            id: 4,
-            result: Err(refusal),
-            ..
-        // the node's garbage status, read: asked after Approve
-        }) => assert_eq!(refusal.code, "unexpected_reply", "{refusal:?}"),
-        other => panic!("{other:?}"),
-    }
+    heads.recv().unwrap();
     // the view torn down with an ask waiting: the ask goes with it (its
     // task, aborted, lets go of the ask on the runtime's next turn)
     view.activation = Some(Instant::now());
@@ -1748,8 +1742,8 @@ fn an_identity_key_op_waits_for_the_person_and_cancel_refuses_it() {
 /// up only once the target has described the op: in the validators'
 /// program's own words, or as the op's size where the programs role's code
 /// carries no describe module. Cancel refuses it and the node is never
-/// asked; Approve, and only then, sends it on (the frame's anchor read,
-/// which this node, the view's own connection, answers with garbage).
+/// asked; Approve, and only then, hands it to the network's outbox, which
+/// asks this node, the view's own connection, for its heads.
 #[test]
 fn a_views_op_to_a_role_waits_for_the_targets_own_words() {
     let network = own_network();
@@ -1768,10 +1762,8 @@ fn a_views_op_to_a_role_waits_for_the_targets_own_words() {
     // a manifest name that reads as a role's: the card asks all the same,
     // naming the roster's program
     view.name = "acl-valset".into();
-    let node = fake_node(vec![(
-        noded_client::wire::route::STATUS,
-        Mode::Answer(b"not a status".to_vec()),
-    )]);
+    let (told, heads) = std::sync::mpsc::channel();
+    let node = fake_node(vec![(noded_client::wire::route::HEADS, Mode::Told(told))]);
     view.connection = {
         let mut connection = network.connection.lock().unwrap();
         connection.client = Some(node.node.client.clone());
@@ -1830,20 +1822,13 @@ fn a_views_op_to_a_role_waits_for_the_targets_own_words() {
             ),
             other => panic!("{other:?}"),
         }
+        assert!(heads.try_recv().is_err(), "the node is never asked");
     }
     // Approve: the op goes on to be signed, its frame's anchor read first
     submit(&mut view, 3, "acl-valset");
     let (ask, _) = asked();
     assert!(!consent::answer(ask, true));
-    match awaited(&mut view) {
-        Some(wire::Event::Response {
-            id: 3,
-            result: Err(refusal),
-            ..
-        // the node's garbage status, read: the node was asked
-        }) => assert_eq!(refusal.code, "unexpected_reply", "{refusal:?}"),
-        other => panic!("{other:?}"),
-    }
+    heads.recv().unwrap();
     backend::lock_signer();
 }
 

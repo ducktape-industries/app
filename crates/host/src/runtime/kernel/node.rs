@@ -1,11 +1,6 @@
-//! The node-backed methods and how a view request becomes a task: a
-//! handler is `fn(Node, Vec<u8>) -> Answered`, run on [`handle`] with an
-//! in-flight slot from [`Replies::admit`], its answer put in [`Replies`];
-//! the node is asked once and a transport failure is the answer. A subscription
-//! (`program.changes`, `chain.heads`) is one long task writing items. Every
-//! task is a [`NodeTask`] in `view.tasks`, aborted when dropped, and answers
-//! through its [`Claim`] on the request, so a reconnect that takes the
-//! request from it is the only one to answer it from then on.
+//! The node-backed methods and how a view request becomes a task ([`NodeTask`], answering through its [`Claim`]):
+//! a read asks the node once and a transport failure is its answer, a write waits in its network's outbox until a
+//! block carries it ([`outbox`]), and a subscription is one long task writing items.
 use super::super::{consent, picker};
 use super::*;
 use noded_client::wire as noded;
@@ -26,6 +21,8 @@ pub(super) use model_seal::model_seal;
 pub(super) use processing::slow_blocks;
 pub(super) use storage::storage;
 pub(super) use traffic::traffic;
+mod outbox;
+pub(in crate::runtime) use outbox::WriteQueue;
 mod standing;
 pub(in crate::runtime) use standing::{Carried, carried};
 
@@ -78,21 +75,36 @@ pub(super) fn spawn_asked(
     method: NodeMethod,
     stage: &'static str,
 ) {
-    spawn_method(
-        view,
-        id,
-        payload,
-        move |node, ask, _| method(node, ask),
-        stage,
-        None,
-    );
+    let asked = move |node, ask, _| method(node, ask);
+    spawn_method(view, id, payload, asked, stage, None, None);
 }
 
-/// `op.submit` with no person to ask: [`spawn_asked`] with [`submit`],
-/// whose frame, once it goes out, answers in doubt if a reconnect takes
-/// the request from its task ([`reconnected`]).
 pub(super) fn spawn_submit(view: &mut View, id: u64, payload: &[u8]) {
-    spawn_method(view, id, payload, submit, "host_call.op.submit", None);
+    let write = submit(view.program);
+    let stage = "host_call.op.submit";
+    spawn_method(view, id, payload, write, stage, None, Some(Follow::Write));
+}
+
+pub(super) fn held(view: &mut View, id: u64, payload: &[u8]) {
+    if !payload.is_empty() {
+        view.refuse(id, refusal::MALFORMED_REQUEST, "`op.held` takes no payload");
+        return;
+    }
+    let Some(node) = connected(view, id) else {
+        return;
+    };
+    let Some(asks) = node
+        .on
+        .get()
+        .map(|network| network.outbox.asks().downgrade())
+    else {
+        view.refuse(id, refusal::NOT_CONNECTED, outbox::UNOWNED);
+        return;
+    };
+    let program = view.program;
+    spawn_host_subscription(view, id, move |items| {
+        outbox::hear(node.network, asks, program, items)
+    });
 }
 
 /// `op.submit` of an op the person confirms first (`consent::needed`):
@@ -121,13 +133,15 @@ pub(super) fn spawn_consented(
         call: Some(call),
         sealing: None,
     };
+    let write = submit(view.program);
     spawn_method(
         view,
         id,
         payload,
-        submit,
+        write,
         "host_call.op.submit",
         Some(asking),
+        Some(Follow::Write),
     );
 }
 
@@ -157,6 +171,7 @@ pub(super) fn spawn_model_seal(view: &mut View, id: u64, payload: &[u8]) {
         |node, ask, _| model_seal(node, ask),
         "host_call.op.model_seal",
         Some(asking),
+        None,
     );
 }
 
@@ -196,7 +211,8 @@ pub(super) fn allow(view: &mut View, id: u64, payload: &[u8], own: Option<u64>) 
             Ok(Vec::new())
         })
     };
-    spawn_method(view, id, payload, given, "host_call.op.allow", Some(asking));
+    let stage = "host_call.op.allow";
+    spawn_method(view, id, payload, given, stage, Some(asking), None);
 }
 
 fn may_ask(view: &mut View, id: u64) -> bool {
@@ -337,6 +353,7 @@ fn spawn_method(
     method: impl FnOnce(Node, Vec<u8>, Claim) -> Answered + rt::MaybeSend + 'static,
     stage: &'static str,
     asking: Option<Asking>,
+    follows: Option<Follow>,
 ) {
     let ask = payload.to_vec();
     let Some(node) = connected(view, id) else {
@@ -350,7 +367,7 @@ fn spawn_method(
     // not a `perf::Timer`: its drop would record a call cancelled by the
     // view, which never got a reply
     let asked = crate::perf::on().then(rt::time::Instant::now);
-    run(view, id, slot, None, claim, async move {
+    run(view, id, slot, follows, claim, async move {
         if let Some(asking) = asking
             && let Err(refused) = asking.yes(&node).await
         {
@@ -532,20 +549,11 @@ fn node_on(connection: &super::super::Connection) -> Option<Node> {
     }
 }
 
-/// A connect inside the network, under a view that kept its code
-/// (`View::reconnect`): each node subscription goes on, opened again on
-/// `connection`, and its follower with it — a `program.changes` one is told
-/// first to re-read (`None`, as when the node closes the socket), a
-/// `chain.heads` one starts over at the new node's tip. A submit whose frame
-/// went out answers in doubt (`Submitted::InDoubt`: the old node may hold
-/// it); every other request still running on the old connection is refused
-/// `stale_connection`, for the view to ask again. A request whose task had
-/// already ended it is left ended: each id ends once.
 pub(in crate::runtime) fn reconnected(view: &mut View, connection: &super::super::Connection) {
     view.joints.clear();
     for (id, mut task) in std::mem::take(&mut view.tasks) {
-        // the app's own feed has no socket on the old connection
-        if matches!(task.follows, Some(Follow::Host)) {
+        let goes_on = matches!(task.follows, Some(Follow::Host | Follow::Write));
+        if goes_on {
             view.tasks.push((id, task));
             continue;
         }
@@ -553,25 +561,26 @@ pub(in crate::runtime) fn reconnected(view: &mut View, connection: &super::super
         // request its task already ended (a subscription the old node
         // ended, a reply not yet pruned) stays ended, and whatever the
         // aborting task still sends is dropped
-        let Some(standing) = view.replies.take(&task.claim) else {
+        if !view.replies.take(&task.claim) {
             continue;
-        };
+        }
         let follows = task.follows.take();
         // dropped, it aborts: the old connection's socket goes with it
         drop(task);
-        match (follows, node_on(connection), standing) {
-            (Some(Follow::Changes(program)), Some(node), _) => {
+        match (follows, node_on(connection)) {
+            (Some(Follow::Changes(program)), Some(node)) => {
                 view.replies
                     .item(id, Ok(methods::encode(&None::<methods::Change>)), false);
                 follow_changes(view, id, node, program);
             }
-            (Some(Follow::Heads), Some(node), _) => follow_heads(view, id, node),
-            (Some(Follow::Watch(call)), Some(node), _) => follow_watch(view, id, node, call),
-            (Some(Follow::Live(follows)), Some(_), _) => super::live::reopen(view, id, follows),
-            // a submit whose frame went out: the old node may hold it
-            (None, _, Some(standing)) => view.reply(id, standing),
+            (Some(Follow::Heads), Some(node)) => follow_heads(view, id, node),
+            (Some(Follow::Watch(call)), Some(node)) => follow_watch(view, id, node, call),
+            (Some(Follow::Live(follows)), Some(_)) => super::live::reopen(view, id, follows),
             _ => view.refuse(id, refusal::STALE_CONNECTION, "network connection changed"),
         }
+    }
+    if let Some(node) = node_on(connection) {
+        outbox::reached(&node);
     }
 }
 
@@ -1018,7 +1027,7 @@ fn tell_newest(followers: &Followers<Answer>, head: noded::Head) {
 
 async fn heads_socket(client: RpcClient, followers: Followers<Answer>) {
     use futures::StreamExt as _;
-    let mut block_time_ms = None;
+    let mut block_time_ms = client.block_time();
     let mut away = false;
     loop {
         if block_time_ms.is_none() {
@@ -1086,6 +1095,8 @@ pub(super) enum Follow {
     Live(super::live::LiveFollow),
     /// The app's own feed: it goes on as it is.
     Host,
+    /// A write its network's outbox holds: it goes on, through the new node.
+    Write,
 }
 
 impl Drop for NodeTask {
@@ -1160,80 +1171,53 @@ pub(in crate::runtime) fn spawn_reads(
     then: impl FnOnce(Reads) -> Answered + rt::MaybeSend + 'static,
 ) {
     let read = move |node: Node, _: Vec<u8>, _: Claim| -> Answered { then(Reads(node)) };
-    spawn_method(view, id, &[], read, stage, None);
+    spawn_method(view, id, &[], read, stage, None, None);
 }
 
-/// `op.submit`; `claim` is its request's, which it leaves in doubt once
-/// the frame goes out ([`submitted`]).
-pub(super) fn submit(node: Node, ask: Vec<u8>, claim: Claim) -> Answered {
-    Box::pin(async move {
-        let call = call_of(&ask)?;
-        submitted(node, call.target, call.body, claim).await
-    })
+fn submit(
+    program: &'static str,
+) -> impl FnOnce(Node, Vec<u8>, Claim) -> Answered + rt::MaybeSend + 'static {
+    move |node: Node, ask: Vec<u8>, _: Claim| -> Answered {
+        Box::pin(async move {
+            let call = call_of(&ask)?;
+            let guest = node.on.get().and_then(|network| network.guest());
+            if let Some(guest) = guest {
+                return guest_submitted(&node, &guest, call).await;
+            }
+            let asks = node.on.get().map(|network| network.outbox.asks());
+            match asks {
+                Some(asks) => outbox::hold(asks, node, program, call).await,
+                None => Err(outbox::unowned()),
+            }
+        })
+    }
 }
 
-/// What the node made of the frame, as `methods::Submitted`: every arm
-/// carries the frame's id (`Body::id`) and the last height that may carry
-/// it (`Body::until`). The node's preconfirm receipt is `Applied` or
-/// `Refused` (pooled, the refusal a prediction). An answer that went
-/// missing after the bytes went out (the transport, a status this client
-/// does not read, a reply it cannot decode) is `InDoubt`: the node may hold
-/// the frame. `Err` is only for a frame nothing pooled: unsigned, unsent
-/// (`rpc_client`), or refused outright by the node.
-async fn submitted(node: Node, target: String, payload: Vec<u8>, claim: Claim) -> Answer {
-    let guest = node.on.get().and_then(|network| network.guest());
-    let frame = signed(
-        &node.client,
-        &node.network,
-        guest.as_ref(),
-        &target,
-        payload,
-    )
-    .await?;
-    let (id, until) = (frame.body.id(), frame.body.until());
-    claim.stand(Ok(methods::encode(&methods::Submitted::InDoubt {
-        frame: id,
-        until,
-    })));
-    let submitted = preconfirmed(&node.client, guest.as_ref(), frame).await?;
-    Ok(methods::encode(&submitted))
+async fn guest_submitted(
+    node: &Node,
+    guest: &super::super::roster::Guest,
+    call: methods::Call,
+) -> Answer {
+    let sent = guest_sent(&node.client, guest, &call.target, call.body).await?;
+    Ok(methods::encode(&sent))
 }
 
-async fn signed(
+async fn guest_sent(
     client: &RpcClient,
-    network: &str,
-    guest: Option<&super::super::roster::Guest>,
+    guest: &super::super::roster::Guest,
     target: &str,
     payload: Vec<u8>,
-) -> Result<noded::Frame, wire::Error> {
-    let signed = match guest {
-        Some(guest) => guest_frame(client, guest, target, payload).await,
-        None => backend::seated_frame(client, network, target, payload).await,
-    };
-    signed.map_err(|refusal| match transport_failed(&refusal) {
+) -> Result<methods::Submitted, wire::Error> {
+    let signed = guest_frame(client, guest, target, payload).await;
+    let frame = signed.map_err(|refusal| match transport_failed(&refusal) {
         true => wire::Error::new(refusal::RPC_CLIENT, refusal.message),
         false => refusal,
-    })
-}
-
-async fn preconfirmed(
-    client: &RpcClient,
-    guest: Option<&super::super::roster::Guest>,
-    frame: noded::Frame,
-) -> Result<methods::Submitted, wire::Error> {
+    })?;
     let (id, until) = (frame.body.id(), frame.body.until());
-    let taker = guest.map_or(client, |guest| &guest.home);
-    let submitted = match taker.preconfirm(frame.encode()).await {
-        Ok(receipt) => match (receipt.outcome, guest) {
-            (abi::Outcome::Applied { .. }, Some(_)) => {
-                methods::Submitted::InDoubt { frame: id, until }
-            }
-            (abi::Outcome::Applied { output }, None) => methods::Submitted::Applied {
-                frame: id,
-                until,
-                output,
-            },
-            (abi::Outcome::Rejected(refusal), _) => methods::Submitted::Refused {
+    let submitted = match guest.home.preconfirm(frame.encode()).await {
+        Ok(receipt) => match receipt.outcome {
+            abi::Outcome::Applied { .. } => methods::Submitted::InDoubt { frame: id, until },
+            abi::Outcome::Rejected(refusal) => methods::Submitted::Refused {
                 frame: id,
                 until,
                 refusal: wire::Error::new(refusal.reason, refusal.sentence),
@@ -1264,13 +1248,13 @@ pub enum Sent {
         height: u64,
         outcome: abi::Outcome,
     },
-    /// The node's preconfirm refused it.
+    /// The node refused the frame.
     Refused {
         frame: [u8; 32],
         until: u64,
         refusal: wire::Error,
     },
-    /// The node may hold the frame, but its answer went missing, or a linked network took it.
+    /// A linked network's node may hold the frame: it took it, or its answer went missing.
     InDoubt { frame: [u8; 32], until: u64 },
 }
 
@@ -1281,24 +1265,51 @@ pub async fn send_landed(
     target: String,
     payload: Vec<u8>,
 ) -> Result<Sent, wire::Error> {
-    let frame = signed(&client, &network, guest.as_ref(), &target, payload).await?;
-    let (id, until) = (frame.body.id(), frame.body.until());
-    match preconfirmed(&client, guest.as_ref(), frame).await? {
-        methods::Submitted::Applied { .. } => {
-            let mut blocks = client.changes(noded::RECENT).await.map_err(refused)?;
-            let (height, outcome) = landed_receipt(&client, &mut blocks, id, until, None).await?;
+    if let Some(guest) = guest {
+        return match guest_sent(&client, &guest, &target, payload).await? {
+            methods::Submitted::Refused {
+                frame,
+                until,
+                refusal,
+            } => Ok(Sent::Refused {
+                frame,
+                until,
+                refusal,
+            }),
+            methods::Submitted::Applied { frame, until, .. }
+            | methods::Submitted::InDoubt { frame, until } => Ok(Sent::InDoubt { frame, until }),
+        };
+    }
+    let signer = backend::seated_signer(&network)?;
+    let landing = noded_client::landing::Landing::new(network.as_bytes(), &target, payload);
+    let landed = noded_client::landing::land(&client, &signer, landing)
+        .await
+        .map_err(refused)?;
+    landed_as_sent(landed)
+}
+
+fn landed_as_sent(landed: noded_client::landing::Landed) -> Result<Sent, wire::Error> {
+    use noded_client::landing::Landed;
+    match landed {
+        Landed::Carried { frame, located } => {
+            let height = located.height;
+            let Some(receipt) = located.tx.receipt else {
+                let said =
+                    format!("block {height} carried the frame, but its node keeps no receipt");
+                return Err(wire::Error::new(refusal::NODE_FAILED, said));
+            };
             Ok(Sent::Landed {
-                frame: id,
+                frame: frame.body.id(),
                 height,
-                outcome,
+                outcome: receipt.outcome,
             })
         }
-        methods::Submitted::Refused { refusal, .. } => Ok(Sent::Refused {
-            frame: id,
-            until,
-            refusal,
+        Landed::Refused { frame, refusal } => Ok(Sent::Refused {
+            frame: frame.body.id(),
+            until: frame.body.until(),
+            refusal: wire::Error::new(refusal.reason, refusal.sentence),
         }),
-        methods::Submitted::InDoubt { .. } => Ok(Sent::InDoubt { frame: id, until }),
+        Landed::Unsigned(unsigned) => Err(wire::Error::new(refusal::SESSION_LOCKED, unsigned.0)),
     }
 }
 
@@ -1441,7 +1452,7 @@ pub(super) fn spawn_put(view: &mut View, id: u64, payload: &[u8]) {
         };
         Box::pin(put(node, blobs, sent))
     };
-    spawn_method(view, id, &[], putting, "host_call.op.put", None);
+    spawn_method(view, id, &[], putting, "host_call.op.put", None, None);
 }
 
 /// Whether the view's request `id` can reach the node now, refusing it
@@ -1464,7 +1475,7 @@ pub(in crate::runtime) fn spawn_save(
     + 'static,
 ) {
     let save = move |node, _, _| -> Answered { Box::pin(saved(node, save, chosen)) };
-    spawn_method(view, id, &[], save, "host_call.file.save", None);
+    spawn_method(view, id, &[], save, "host_call.file.save", None, None);
 }
 
 #[cfg(feature = "ui")]
@@ -1475,7 +1486,7 @@ pub(in crate::runtime) fn spawn_keep(
     files: &'static dyn crate::contract::Files,
 ) {
     let keep = move |node, _, _| -> Answered { Box::pin(kept(node, save, files)) };
-    spawn_method(view, id, &[], keep, "host_call.file.save", None);
+    spawn_method(view, id, &[], keep, "host_call.file.save", None, None);
 }
 
 #[cfg(feature = "ui")]
@@ -1486,7 +1497,7 @@ pub(in crate::runtime) fn spawn_preview(
     files: &'static dyn crate::contract::Files,
 ) {
     let show = move |node: Node, _, _| -> Answered { Box::pin(previewed(node, ask, files)) };
-    spawn_method(view, id, &[], show, "host_call.file.preview", None);
+    spawn_method(view, id, &[], show, "host_call.file.preview", None, None);
 }
 
 #[cfg(feature = "ui")]
@@ -1500,7 +1511,8 @@ pub(in crate::runtime) fn spawn_picture_copy(
     let copy = move |node: Node, _, _| -> Answered {
         Box::pin(picture_copied(node, blobs, fetched, copied))
     };
-    spawn_method(view, id, &[], copy, "host_call.clipboard.image", None);
+    let stage = "host_call.clipboard.image";
+    spawn_method(view, id, &[], copy, stage, None, None);
 }
 
 #[cfg(feature = "ui")]
@@ -1540,7 +1552,7 @@ async fn picture_copied(
 #[cfg(feature = "av")]
 pub(super) fn spawn_sound(view: &mut View, id: u64, sound: methods::SaveFile) {
     let play = move |node: Node, _, _| -> Answered { Box::pin(sounded(node, sound)) };
-    spawn_method(view, id, &[], play, "host_call.sound.play", None);
+    spawn_method(view, id, &[], play, "host_call.sound.play", None, None);
 }
 
 #[cfg(feature = "av")]

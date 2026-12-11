@@ -126,14 +126,11 @@ impl Replies {
         told
     }
 
-    pub(super) fn take(&self, claim: &Claim) -> Option<Option<Answer>> {
+    pub(super) fn take(&self, claim: &Claim) -> bool {
         let _events = self.events.lock().expect("kernel replies");
         let mut hold = claim.0.lock().expect("a request's claim");
-        if hold.taken {
-            return None;
-        }
-        hold.taken = true;
-        Some(hold.standing.take())
+        let taken_before = std::mem::replace(&mut hold.taken, true);
+        !taken_before
     }
 
     pub(super) fn admit(self: &std::sync::Arc<Self>) -> InFlight {
@@ -173,13 +170,6 @@ pub(in crate::runtime) struct Claim(std::sync::Arc<Mutex<Hold>>);
 #[derive(Default)]
 struct Hold {
     taken: bool,
-    standing: Option<Answer>,
-}
-
-impl Claim {
-    pub(super) fn stand(&self, answer: Answer) {
-        self.0.lock().expect("a request's claim").standing = Some(answer);
-    }
 }
 
 pub(super) struct InFlight(std::sync::Arc<Replies>);

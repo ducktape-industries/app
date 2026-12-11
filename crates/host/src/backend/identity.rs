@@ -5,9 +5,10 @@
 //! call it directly.
 
 use identity::Op;
-use noded_client::identity::submit;
+use noded_client::identity::{node_error, rejected};
+use noded_client::landing::{Landed, Landing, land};
 
-use super::{RpcClient, query_signer, seated_role_frame};
+use super::{RpcClient, query_signer, seated_signer};
 
 /// A self-serve account on `network` whose one key is this device's
 /// (seated) key: identity's `Create`, no passkey. Its number and name, as
@@ -103,8 +104,33 @@ pub async fn answering_agents(
 }
 
 pub async fn submit_seated(client: &RpcClient, network: &str, op: &Op) -> Result<Vec<u8>, String> {
-    let frame = seated_role_frame(client, network, abi::role::IDENTITY, abi::encode(op))
+    let signer = seated_signer(network).map_err(|refusal| refusal.message)?;
+    landed(client, network, &signer, op).await
+}
+
+pub(super) async fn landed(
+    client: &RpcClient,
+    network: &str,
+    signer: &dyn noded_client::Signer,
+    op: &Op,
+) -> Result<Vec<u8>, String> {
+    let target = client
+        .bound(abi::role::IDENTITY)
         .await
-        .map_err(|refusal| refusal.message)?;
-    submit(client, frame.encode()).await
+        .map_err(|error| node_error(error.to_string()))?;
+    let landing = Landing::new(network.as_bytes(), &target, abi::encode(op));
+    let landed = land(client, signer, landing)
+        .await
+        .map_err(|error| node_error(error.to_string()))?;
+    match landed {
+        Landed::Carried { located, .. } => {
+            match located.tx.receipt.map(|receipt| receipt.outcome) {
+                Some(abi::Outcome::Applied { output }) => Ok(output),
+                Some(abi::Outcome::Rejected(refusal)) => Err(rejected(refusal)),
+                None => Err("A block carried the op, but its node keeps no receipt.".into()),
+            }
+        }
+        Landed::Refused { refusal, .. } => Err(rejected(refusal)),
+        Landed::Unsigned(unsigned) => Err(unsigned.0),
+    }
 }

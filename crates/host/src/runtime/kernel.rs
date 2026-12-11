@@ -94,7 +94,7 @@ mod voice_room;
 #[cfg(feature = "call")]
 mod voice_seal;
 pub use node::{Answered, Sent, artifact, send_landed};
-pub(super) use node::{Reads, spawn_reads};
+pub(super) use node::{Reads, WriteQueue, spawn_reads};
 #[cfg(feature = "ui")]
 pub(crate) use node::{Writes, writes};
 pub mod create;
@@ -457,6 +457,7 @@ pub(super) fn answer(
             }
         }
         (Capability::Op, "allow") => node::allow(view, id, payload, seated_account(props)),
+        (Capability::Op, "held") => node::held(view, id, payload),
         // blobs put in the person's name, with no card: the host builds
         // the blobs-role op itself from the bytes the view hands it
         // (`node::put`), so a view can only ask it to keep bytes, never

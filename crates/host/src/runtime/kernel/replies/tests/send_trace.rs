@@ -15,7 +15,7 @@ fn receipt() -> Answer {
 }
 
 #[test]
-fn a_preconfirmation_is_traced_when_queued_before_the_view_drains_it() {
+fn a_carried_write_is_traced_when_queued_before_the_view_drains_it() {
     let ((), log) = capture(|| {
         let replies = Replies {
             trace: Some(Mutex::default()),
@@ -25,7 +25,7 @@ fn a_preconfirmation_is_traced_when_queued_before_the_view_drains_it() {
         assert!(replies.answer(&Claim::default(), 41, receipt(), true));
         assert_eq!(replies.events.lock().unwrap().len(), 1);
     });
-    assert!(log.contains("preconfirmation"));
+    assert!(log.contains("carried"));
     assert!(log.contains("request_id=41"));
     assert!(!log.contains("private output"));
 }
@@ -45,11 +45,11 @@ fn batched_and_unclaimed_answers_have_the_same_capture_boundary() {
     });
     assert!(
         log.lines()
-            .any(|line| { line.contains("preconfirmation") && line.contains("request_id=41") })
+            .any(|line| { line.contains("carried") && line.contains("request_id=41") })
     );
     assert!(
         log.lines()
-            .any(|line| { line.contains("preconfirmation") && line.contains("request_id=42") })
+            .any(|line| { line.contains("carried") && line.contains("request_id=42") })
     );
 }
 

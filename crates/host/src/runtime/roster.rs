@@ -106,7 +106,8 @@ pub struct OtherChain {
 
 /// One network the app holds: bound to its chain at its first connect and
 /// to no other after, with its node connection, roster, seats, the session
-/// its views get, and the notifiers running on it.
+/// its views get, the notifiers running on it, and the writes it holds until
+/// a block carries them.
 pub struct Network {
     pub(super) id: u64,
     pub(super) connection: Mutex<Connection>,
@@ -121,6 +122,7 @@ pub struct Network {
     pub(super) said: Mutex<Option<super::notifier::Said>>,
     pub(super) notifiers: super::notifier::Notifiers,
     pub(super) carried: Mutex<Vec<Arc<super::notifier::Notifiers>>>,
+    pub(super) outbox: super::kernel::WriteQueue,
 }
 
 impl Connection {
@@ -154,6 +156,7 @@ impl Network {
             said: Mutex::new(None),
             notifiers: Default::default(),
             carried: Mutex::default(),
+            outbox: Default::default(),
         });
         lock(&network.connection).on = On::of(&network);
         let mut every = lock(every());

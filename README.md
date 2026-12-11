@@ -58,8 +58,9 @@ The `ducktape::send_trace` lines carry monotonic `elapsed_us`, the program and
 view instance, and the view revision where available. `input_dispatch` records
 only the input kind and handler route, never typed characters or field text.
 `request` and `reply` link host method requests by `request_id`.
-`preconfirmation` adds the submitted `frame_id` and whether the node predicted
-applied or refused; `submission_in_doubt` is not a preconfirmation. Heads and
+`carried` adds the submitted `frame_id` and whether the block that carried it
+applied or refused it; `submission_in_doubt` is a guest's write, sent with no
+outcome known. Heads and
 program-change replies carry their confirmed block `height` when decoded.
 A `program.query` or `program.watch` request names its `program` and `ask`, the
 index of its variant in that program's `Query` enum, and a `program.changes`
@@ -296,11 +297,13 @@ The key opens the way it does in the app. The OS may ask to unlock its key
 store, or for Touch ID. A password-locked key from before keys moved into
 the OS asks for its password on the terminal, without echo.
 
-The node preconfirms the frame. The command then waits for the block that
-carries it and prints the frame's id, the block height, and `applied` with
-any output as hex, or `refused <code>: <sentence>`. It exits 0 when the
-call applied, 1 when it was refused or did not land, and 2 when the
-arguments are wrong. When the network is not in the Recent list, its node
+The command signs the frame on the newest block its node tells and sends it,
+then waits for the block that carries it: on each block after, it looks the
+frame up, sends the same frame again while a block may still carry it, and
+signs it anew once none can, so a lost answer or a dropped connection costs
+nothing. It prints the frame's id, the block height, and `applied` with any
+output as hex, or `refused <code>: <sentence>`. It exits 0 when the call
+applied, 1 when it was refused, and 2 when the arguments are wrong. When the network is not in the Recent list, its node
 does not answer, or this device holds no key for the chain it runs, the
 command also lists the networks it can send to.
 

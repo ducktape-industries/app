@@ -485,21 +485,36 @@ its meaning; the host and the views name the const, never the string.
    in the window and signs a new one past it, or once on an `anchor`
    refusal. A network that sets read lists answers each read by what the
    pass's key may read; one with none ignores the pass.
-   A write (`op.submit`): `backend::seated_frame` reads `/v1/status` and
-   anchors the frame at the tip it reports (`backend::anchor`:
-   `Tip{height, id: tip}`), then `Frame::signed` builds `Body{scheme, signer,
-   network, anchor, salt, target, payload}`, the scheme the signer's own
-   (`Signer::scheme`: Ed25519, or MlDsa65 once the device moved, §6 step 5), with a random salt
-   (`noded_client::wire::salt`) and signs `abi::encode(body)` under
-   `FRAME_NAMESPACE`; the bytes go to `/v1/submit` in a `wire::Submit`
-   with `preconfirm: Preconfirm::On`, so the node runs the frame at once, keeps its
-   writes in the preconfirmed layer, and answers
-   the predicted receipt (`Submitted::Preconfirmed`). The node runs a frame
-   only while its anchor is one of the 256 blocks before the block that
-   carries it (`anchor` refusal otherwise), and a block runs a frame at
-   most once (`duplicate`): the salt is what makes two identical writes
-   two frames. Writes by one signer do not wait on each other. With no
-   seated key the request is refused `session_locked`.
+   A write (`op.submit`) waits in its network's outbox (`kernel/node/outbox.rs`),
+   one queue a network in the order written, and is answered once a block
+   carries it. On the newest head the heads feed (`/v1/heads`) brings,
+   `noded_client::landing::Landing` signs it: `Frame::sign` builds
+   `Body{scheme, signer, network, anchor, salt, target, payload}`, the scheme
+   the signer's own (`Signer::scheme`: Ed25519, or MlDsa65 once the device
+   moved, §6 step 5), anchored on that head, with a random salt (`wire::salt`),
+   and signs `abi::encode(body)` under `FRAME_NAMESPACE`; the bytes go to `/v1/submit`
+   in a `wire::Submit` with `preconfirm: Preconfirm::On`, so the node runs the
+   frame at once and keeps its writes in the preconfirmed layer. Its predicted
+   receipt ends nothing. On each later head the outbox looks the frame up by
+   id (`/v1/tx`): carried, the write ends with that block's receipt; not
+   carried, the same frame goes again while its anchor is one of the 256
+   blocks before the head, and past that window it is signed anew, since the
+   node refuses an expired frame (`anchor`) and a block runs a frame at most
+   once (`duplicate`), so a lost answer never lands a write twice. Only a
+   refusal of the node's own other than those two ends a write sooner. The
+   salt is what makes two identical writes two frames. With no seated key,
+   or with it locked before the write is signed, the request is refused
+   `session_locked`. The outbox is its `runtime::Network`'s: a reconnect
+   leaves its writes running on the new node, the network's end lets them
+   go, and `op.held` tells a view the writes held for its program and
+   key and the ends it was not there to hear. A guest's write goes once
+   through its home network's node and answers `InDoubt` once pooled. A write
+   made outside a view (`runtime::send_landed`: the CLI's `send` and the app
+   gateway, and the host's own quickchat, identity, recovery-key and key-move
+   writes) is driven by `noded_client::landing::land` on the heads it follows itself. A step runs
+   to its end before the newest head is taken. A heads feed whose client has
+   heard its node's block time waits for the node, and ends only when the
+   node refuses it; that refusal ends the writes it carried.
 5. **Reply.** The handler pushes into `kernel::Replies`, a per-view queue
    only a redraw empties. `Seat` awaits `Replies::changes`
    and turns; `View::redraw` drains the queue into
@@ -1260,7 +1275,7 @@ House words, and where one word means several things.
 - **seat** — four meanings. (1) `seat::Mounted`: the per-`(program,
   instance)` slot a view is loaded into, in `runtime/seat.rs`.
   (2) the **seated key**: the signing key in `backend/session.rs`'s
-  `SIGNERS`, one per network (`seat_key`, `seated_frame`; `AccountState::seating` while it
+  `SIGNERS`, one per network (`seat_key`, `seated_signer`; `AccountState::seating` while it
   opens). (3) "unseated": a pane that left the desk for its own window
   (`shell/windows.rs`). (4) the element id `seat` of the pane area
   (`shell/layers/root.rs`). Also `runtime::Seat` (`seat/entity.rs`): the
@@ -1286,7 +1301,7 @@ House words, and where one word means several things.
   is one host step (deliver, maybe tick, route requests); a **turn**
   (`Seat::turn`) is the seat's step, run on a wake and never by a draw.
 - **frame** — three meanings. (1) `wire::Frame`: what a tick returns.
-  (2) the signed node **frame** (`noded::Frame`, `seated_frame`,
+  (2) the signed node **frame** (`noded::Frame`, `landing::Landing`,
   `signed_query`). (3) a GPUI frame.
 - **snapshot** — three meanings. (1) the wasm `snapshot`/`restore` export
   pair a swap uses. (2) `ax::snapshot`: a read of a window's AccessKit

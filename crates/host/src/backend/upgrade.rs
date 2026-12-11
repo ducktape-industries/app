@@ -6,10 +6,11 @@ use std::sync::Arc;
 
 use identity::{CONSENT_NAMESPACE, Consent, Key, Op};
 use noded_client::Signer;
-use noded_client::identity::{account_by_number, account_of_key, admission, submit_signed};
+use noded_client::identity::{account_by_number, account_of_key, admission};
 
 use noded_client::hex::hex_encode;
 
+use super::identity::landed;
 use super::{RpcClient, note_device_key, query_signer, seat_device_keys, seat_key, seated_signer};
 use crate::contract::{KeyKind, NetworkKeys};
 
@@ -167,7 +168,7 @@ async fn start(
                     proof,
                 },
             };
-            submit_signed(client, network, &add, &*moved).await?;
+            landed(client, network, &*moved, &add).await?;
             remove(client, network, account, classical).await?;
         }
         Step::Remove => remove(client, network, account, classical).await?,
@@ -189,9 +190,7 @@ async fn remove(
         account,
         key: classical.public_key(),
     };
-    submit_signed(client, network, &op, classical)
-        .await
-        .map(drop)
+    landed(client, network, classical, &op).await.map(drop)
 }
 
 #[cfg(test)]

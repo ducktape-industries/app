@@ -6,9 +6,9 @@ use commonware_codec::DecodeExt as _;
 use commonware_cryptography::ed25519;
 use identity::{CONSENT_NAMESPACE, Consent, Key, Op, Query, Reply};
 use noded_client::Signer;
-use noded_client::identity::{account_by_number, admission, ask, submit_signed};
+use noded_client::identity::{account_by_number, admission, ask};
 
-use super::identity::submit_seated;
+use super::identity::{landed, submit_seated};
 use super::{RpcClient, query_signer, seated_key, seated_scheme, seated_sign};
 
 const LABEL: &str = "Recovery key";
@@ -120,7 +120,7 @@ pub async fn move_recovery_key(
         account,
         key: classical,
     };
-    submit_signed(client, network, &remove, &words.classical)
+    landed(client, network, &words.classical, &remove)
         .await
         .map(drop)
 }
@@ -154,9 +154,7 @@ async fn add_words(
             proof,
         },
     };
-    submit_signed(client, network, &add, recovery)
-        .await
-        .map(drop)
+    landed(client, network, recovery, &add).await.map(drop)
 }
 
 pub async fn join_with_recovery_key(

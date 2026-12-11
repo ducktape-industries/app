@@ -55,7 +55,7 @@ fn a_submission_receipt_links_the_request_and_frame_without_its_output() {
         requests.reply(41, &Ok(methods::encode(&reply)), true);
         assert!(requests.calls.is_empty());
     });
-    assert!(log.contains("preconfirmation"));
+    assert!(log.contains("carried"));
     assert!(log.contains("request_id=41"));
     assert!(log.contains("revision=3"));
     assert!(log.contains(&noded_client::hex::hex_encode(&[9; 32])));
@@ -70,7 +70,7 @@ fn a_refused_prediction_is_distinct_from_a_lost_submission_answer() {
         refusal: view_wire::Error::new("private reason", "private refusal text"),
     };
     let refused = details(Kind::Submit, &Ok(methods::encode(&refused)));
-    assert_eq!(refused.stage, "preconfirmation");
+    assert_eq!(refused.stage, "carried");
     assert_eq!(refused.outcome, "refused");
     let doubt = methods::Submitted::InDoubt {
         frame: [2; 32],
@@ -155,7 +155,7 @@ fn a_read_names_its_program_and_ask_and_a_watch_whether_it_moved() {
 }
 
 #[test]
-fn malformed_or_failed_submissions_are_not_called_preconfirmations() {
+fn malformed_or_failed_submissions_are_not_called_carried() {
     let malformed = details(Kind::Submit, &Ok(vec![]));
     assert_eq!(malformed.stage, "submission_unread");
     assert!(malformed.frame.is_none());
