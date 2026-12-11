@@ -41,17 +41,12 @@ fn edit_prefs_at(path: &std::path::Path, change: impl FnOnce(&mut serde_json::Va
     if prefs == before {
         return true;
     }
-    let wrote = serde_json::to_vec_pretty(&prefs).ok().is_some_and(|bytes| {
+    serde_json::to_vec_pretty(&prefs).ok().is_some_and(|bytes| {
         crate::contract::os()
             .disk()
             .write(path, &bytes, false)
             .is_ok()
-    });
-    #[cfg(feature = "device-sync")]
-    if wrote {
-        super::device_sync::note_moved(&before, &prefs);
-    }
-    wrote
+    })
 }
 
 #[cfg(any(test, feature = "test-support"))]

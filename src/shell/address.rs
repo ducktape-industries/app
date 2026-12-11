@@ -94,8 +94,6 @@ fn page_name(page: SettingsPage) -> &'static str {
         SettingsPage::Appearance => "appearance",
         SettingsPage::Notifications => "notifications",
         SettingsPage::Networks => "networks",
-        #[cfg(not(target_arch = "wasm32"))]
-        SettingsPage::DeviceSync => "device-sync",
         SettingsPage::Updates => "updates",
         #[cfg(not(target_arch = "wasm32"))]
         SettingsPage::Sessions => "sessions",
@@ -108,8 +106,6 @@ fn page_named(name: &str) -> Option<SettingsPage> {
         "appearance" => Some(SettingsPage::Appearance),
         "notifications" => Some(SettingsPage::Notifications),
         "networks" => Some(SettingsPage::Networks),
-        #[cfg(not(target_arch = "wasm32"))]
-        "device-sync" => Some(SettingsPage::DeviceSync),
         "updates" => Some(SettingsPage::Updates),
         #[cfg(not(target_arch = "wasm32"))]
         "sessions" => Some(SettingsPage::Sessions),
@@ -133,7 +129,6 @@ mod tests {
             Address::Settings(SettingsPage::Appearance),
             Address::Settings(SettingsPage::Notifications),
             Address::Settings(SettingsPage::Networks),
-            Address::Settings(SettingsPage::DeviceSync),
             Address::Settings(SettingsPage::Updates),
             Address::Settings(SettingsPage::Sessions),
             Address::Settings(SettingsPage::About),

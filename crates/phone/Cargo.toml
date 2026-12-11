@@ -103,7 +103,7 @@ ducktape-host = { path = "../host", features = ["wasmtime", "door"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 gpui-kit = "=0.8.1"
-ducktape-host = { path = "../host", default-features = false, features = ["live-client", "sockets", "device-sync"] }
+ducktape-host = { path = "../host", default-features = false, features = ["live-client", "sockets"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 gpui-kit = { version = "=0.8.1", default-features = false, features = ["component"] }

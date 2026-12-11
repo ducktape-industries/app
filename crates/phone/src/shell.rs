@@ -34,8 +34,6 @@ mod about;
 mod account;
 mod approve;
 mod debug;
-#[cfg(not(target_arch = "wasm32"))]
-mod device_sync;
 mod drawn;
 mod group;
 mod home;
@@ -743,8 +741,6 @@ pub struct Root {
     view_memory: Entity<InputState>,
     view_memory_keys: Entity<TextInput<InputMode>>,
     view_memory_refused: Option<&'static str>,
-    #[cfg(not(target_arch = "wasm32"))]
-    sync: device_sync::Fields,
     /// The stack moving, until its motion ends.
     moving: Option<Move>,
     /// How far in (points) iOS's swipe back has come while it drags the
@@ -860,12 +856,6 @@ impl Root {
         let (view_memory, view_memory_keys, typed_memory) =
             account::view_memory_field(&shared, window, cx);
         subscriptions.push(typed_memory);
-        #[cfg(not(target_arch = "wasm32"))]
-        let sync = {
-            let (sync, heard) = device_sync::Fields::new(&shared.common.device_sync, window, cx);
-            subscriptions.extend(heard);
-            sync
-        };
         let appearance = shared.prefs.read(cx).get().appearance;
         sync_appearance(appearance, window, cx);
         let join = cx.new(|cx| join::Join::new(shared.clone(), window, cx));
@@ -901,8 +891,6 @@ impl Root {
             view_memory,
             view_memory_keys,
             view_memory_refused: None,
-            #[cfg(not(target_arch = "wasm32"))]
-            sync,
             moving: None,
             dragged: None,
             swipe: None,
@@ -2451,20 +2439,8 @@ impl Root {
                     rows: shown.rows,
                     drawn: self.drawn.account(cx).clone(),
                 };
-                #[cfg(not(target_arch = "wasm32"))]
-                let sync = {
-                    let synced = self.drawn.sync(cx).clone();
-                    Some(device_sync::section(
-                        &self.sync, &synced, window, palette, cx,
-                    ))
-                };
-                #[cfg(target_arch = "wasm32")]
-                let sync = None;
-                let tab = account::tab(&self.shared, shown, storage, memory, sync, palette, cx)
-                    .child(TextInput::element(&self.view_memory_keys));
-                #[cfg(not(target_arch = "wasm32"))]
-                let tab = tab.children(self.sync.keys());
-                tab
+                account::tab(&self.shared, shown, storage, memory, palette, cx)
+                    .child(TextInput::element(&self.view_memory_keys))
             }
         }
     }

@@ -77,14 +77,6 @@ pub trait OsServices: Send + Sync + 'static {
     /// `store.secret_set`); `None` where this device has none, which a view
     /// hears as `no_secret_store`.
     fn secrets(&self) -> Option<&dyn Secrets>;
-    /// This device's sync keys as Device sync opens them: read from the OS store, or made and
-    /// kept there the first time.
-    #[cfg(feature = "device-sync")]
-    fn sync_keys(
-        &self,
-    ) -> futures::future::BoxFuture<'static, Result<::device_sync::DeviceKeys, KeyRefusal>> {
-        Box::pin(crate::backend::device_sync::device_keys())
-    }
     /// Which key that is, and whether it is linkable to the device, is the
     /// shell's call: the desktop answers a throwaway key made per process.
     /// Not in SPEC §4.2's list: §4.8 leaves the throwaway in the desktop
@@ -1529,14 +1521,6 @@ pub mod testing {
 
         fn secrets(&self) -> Option<&dyn Secrets> {
             Some(&TestSecrets)
-        }
-
-        #[cfg(feature = "device-sync")]
-        fn sync_keys(
-            &self,
-        ) -> futures::future::BoxFuture<'static, Result<::device_sync::DeviceKeys, KeyRefusal>>
-        {
-            Box::pin(futures::future::pending())
         }
 
         fn reader(&self) -> Arc<dyn noded_client::Signer> {

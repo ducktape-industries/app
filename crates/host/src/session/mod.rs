@@ -11,8 +11,6 @@
 
 mod account;
 mod chain;
-#[cfg(feature = "device-sync")]
-mod device_sync;
 mod founding;
 mod halo;
 mod known;
@@ -31,8 +29,6 @@ mod wakes;
 
 pub use account::{Account, AccountEvent, AccountState, AnsweringAgents, Secret, Standing, Visit};
 pub use chain::Chain;
-#[cfg(feature = "device-sync")]
-pub use device_sync::{DeviceSync, Inbox as SyncInbox, Shown as SyncShown};
 pub use founding::{
     Adding, Attached, Choice, Course, Founded, Founding, FoundingState, HARNESS, Heard, Input,
     InputKind, Login, NodeAt, Offered, PROVIDERS, Progress, Provider, Stage, Step, Waiting, Way,
@@ -86,8 +82,6 @@ pub struct Common {
     pub center: CenterHandle,
     pub reach: Reach,
     pub local_nodes: Entity<LocalNodes>,
-    #[cfg(feature = "device-sync")]
-    pub device_sync: Entity<DeviceSync>,
 }
 
 impl Common {
@@ -105,13 +99,6 @@ impl Common {
             cx.new(|cx| LocalNodes::new(prefs, cx))
         };
         LocalNodes::keep(local_nodes.clone(), cx);
-        #[cfg(feature = "device-sync")]
-        let device_sync = {
-            let prefs = prefs.clone();
-            let relay = std::rc::Rc::new(crate::backend::device_sync::Https);
-            let keys = crate::contract::os().sync_keys();
-            cx.new(|cx| DeviceSync::new(prefs, relay, keys, cx))
-        };
         Self {
             toast,
             prefs,
@@ -120,8 +107,6 @@ impl Common {
             center,
             reach: Reach::nodes(),
             local_nodes,
-            #[cfg(feature = "device-sync")]
-            device_sync,
         }
     }
 }
@@ -193,10 +178,6 @@ impl Net {
         common
             .toast
             .update(cx, |toast, cx| toast.follow(&session, &account, cx));
-        #[cfg(feature = "device-sync")]
-        common
-            .device_sync
-            .update(cx, |sync, cx| sync.follow(&session, cx));
         let seats = {
             let network = network.clone();
             cx.new(|cx| Seats::new(&session, &account, &rail, &notifications, network, cx))

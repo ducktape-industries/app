@@ -16,8 +16,6 @@
 
 pub mod app_log;
 pub mod blobs;
-#[cfg(feature = "device-sync")]
-pub mod device_sync;
 mod endpoints;
 pub mod founding;
 pub mod identity;

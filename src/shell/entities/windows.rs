@@ -1099,8 +1099,6 @@ impl Windows {
             teardown: net.teardown.clone(),
             halo: net.halo.clone(),
             nodes: self.common.local_nodes.clone(),
-            #[cfg(not(target_arch = "wasm32"))]
-            device_sync: self.common.device_sync.clone(),
             rail: net.rail.clone(),
             notifications: net.notifications.clone(),
             chain: net.chain.clone(),

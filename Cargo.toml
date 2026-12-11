@@ -179,7 +179,7 @@ flate2 = "1"
 raw-window-handle = "0.6"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-ducktape-host = { path = "crates/host", features = ["passkey", "recovery", "door", "frame-timing", "device-sync"] }
+ducktape-host = { path = "crates/host", features = ["passkey", "recovery", "door", "frame-timing"] }
 gpui-kit = "=0.8.1"
 ducktape-home.workspace = true
 keystore.workspace = true

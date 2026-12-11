@@ -724,26 +724,6 @@ draws nothing.
   `clear_read`, `permission` (the free fn also reloads `Prefs`),
   `not_now`, `refresh`. **Rail** (`rail.rs`): the bar's rows off the
   roster's changes channel, and each view's badge (`set_badge`).
-- **DeviceSync** (`crates/host/src/session/device_sync.rs`, feature `device-sync`, on for the
-  desktop and the phone): this device's following settings kept alike with the devices it is
-  paired with, through an off-chain relay of the person's choosing (the services repository's
-  sync-relay; ours is the default). `crates/device-sync` is its headless half: each device's
-  keys and card, the signed age envelope, the merged state and the pairing code. Every prefs
-  write notes each following key it moved (`crates/host/src/backend/device_sync.rs`,
-  `FOLLOWING`, called from `edit_prefs_at`); `DeviceSync` seals it for the other members, takes
-  its own inbox one message at a time (each take acknowledges the one before), writes what
-  arrives and has `Slice<Prefs>::reload_following` apply it with each setting's side effects.
-  Every setting and every member's card carries the stamp of the write that set it (a removed
-  member keeps a stamped empty place), so devices merge each one on its own. A held take whose
-  connection is cut takes again at once; one that could not connect, or that the relay refused,
-  takes again on the next `SessionEvent::Connected`, with the whole state sent to the others.
-  A device joins by showing a code a member approves; the code is kept until a welcome takes it.
-  Each put runs to its end, and a member the latest welcome or state did not reach is named in
-  Settings until one lands. Its keys come from the OS contract (`OsServices::sync_keys`: the OS
-  secret store on a device; under test they never come, so a test's sync stays opening and
-  reaches no relay), its state is in prefs.json (`device_sync`). Settings › Device sync draws
-  it and writes to it (`src/shell/layers/overlays/settings/device_sync.rs`;
-  the phone's Settings tab, `crates/phone/src/shell/device_sync.rs`).
 - **Halo** (`crates/host/src/session/halo.rs`): this computer's halo of the
   network, on a desktop alone (`OsServices::halos`). It starts once the
   network and the account are known and `Prefs::halo_on` holds for the chain

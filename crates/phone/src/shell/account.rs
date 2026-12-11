@@ -10,8 +10,7 @@
 //! Add a network…; This node: the validators role's view at `here`);
 //! Appearance (System, Light or Dark, the look and its tune, where web links
 //! open, and debug mode's switch); Memory (View memory, the most one view
-//! may hold); Device sync (this phone's name and relay, the devices it is paired with, and
-//! pairing: `device_sync.rs`); the app's version at the foot. Add a device and Add a network…
+//! may hold); the app's version at the foot. Add a device and Add a network…
 //! open as sheets over it (`Sheet::AddDevice`, `Sheet::Switch`). The Expo
 //! dev build's Relay section is not here: a phone build is never one.
 //!
@@ -144,7 +143,6 @@ pub fn tab(
     shown: Shown,
     storage: Option<&Result<KeyStorage, String>>,
     memory: ViewMemory<'_>,
-    sync: Option<Div>,
     palette: Palette,
     cx: &mut Context<Root>,
 ) -> Div {
@@ -422,10 +420,6 @@ pub fn tab(
                 .child(debug)
                 .child(about::section("Memory", None, palette))
                 .child(view_memory(memory, palette))
-                .when_some(sync, |page, sync| {
-                    page.child(about::section("Device sync", None, palette))
-                        .child(sync)
-                })
                 .child(version),
         )
 }
