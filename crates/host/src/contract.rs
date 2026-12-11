@@ -305,10 +305,12 @@ pub trait LocalNode: Send + Sync {
     fn workspace(&self) -> rt::Fut<'static, Result<PathBuf, String>>;
     /// Each workspace the app made, with whether the person stopped its node.
     fn workspaces(&self) -> rt::Fut<'static, Result<Vec<Kept>, String>>;
-    /// The release's `ducktape` for this computer, fetched, checked against its published
-    /// sha256 and placed where the app runs it from: answers that path. One placed there before
-    /// is kept when it is the release's; a node already running keeps the binary it started on.
-    fn fetch(&self, fetching: Fetched) -> rt::Fut<'static, Result<PathBuf, String>>;
+    /// The release's `ducktape` for this computer as its release.json names it now: `Placed` where
+    /// the one the app runs nodes from is it, else fetched and checked against its published
+    /// sha256 beside that one, `Fetched`, for `place` to put there once no node runs.
+    fn fetch(&self, fetching: Fetched) -> rt::Fut<'static, Result<Release, String>>;
+    /// Puts the release's `ducktape` that `fetch` fetched where the app runs nodes from.
+    fn place(&self) -> rt::Fut<'static, Result<(), String>>;
     /// `ducktape start` in `workspace`: what it printed.
     fn start(&self, workspace: PathBuf) -> rt::Fut<'static, Result<Started, String>>;
     /// `ducktape watch` in `workspace`: how its node ended, once it has.
@@ -334,6 +336,15 @@ pub trait LoginItem: Send + Sync {
 /// Told how much of the release's `ducktape` a fetch holds, in percent of its published length,
 /// each time that moves.
 pub type Fetched = std::sync::Arc<dyn Fn(u8) + Send + Sync>;
+
+/// What `fetch` found of the release's `ducktape`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Release {
+    /// The one in place is the release's.
+    Placed,
+    /// The release's is fetched beside it and waits to be placed.
+    Fetched,
+}
 
 /// A workspace the app made, and whether the person stopped its node.
 #[derive(Clone, Debug, PartialEq, Eq)]

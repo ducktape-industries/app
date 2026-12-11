@@ -9,7 +9,7 @@ use futures::channel::{mpsc, oneshot};
 use gpui_kit::{App, Context, Entity, Global, Task};
 
 use super::{Prefs, Slice, spawn_on_runtime};
-use crate::contract::{Kept, LocalNode, NodeEnd, Started};
+use crate::contract::{Fetched, Kept, LocalNode, NodeEnd, Release, Started};
 
 /// Why the app stopped a node, which decides what follows its end.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,6 +40,8 @@ pub enum NodeRun {
     Stopped,
     /// Ended on an error, said here, with the log the node wrote.
     Failed { said: String, log: Option<PathBuf> },
+    /// Stopped for the release's node, which it starts on once that is placed.
+    Updating,
 }
 
 /// What Settings shows of this computer's nodes.
@@ -70,6 +72,10 @@ pub enum Event {
     Restart,
     /// Its network is being removed from this computer.
     Remove,
+    /// The release's node is fetched and waits for no node to run before it is placed.
+    Replace,
+    /// The release's node was placed, or will not be, so a node waiting on it starts.
+    Placed,
 }
 
 /// What the app does next for a workspace's node.
@@ -87,20 +93,24 @@ pub enum Command {
     Tell(Result<Started, String>),
     /// Tell whoever removes it that it is gone, or why not.
     Removed(Result<(), String>),
+    /// Leave the release's node unplaced: a node still runs the one in place, said here.
+    Unplaced(String),
 }
 
 type Next = (Option<NodeRun>, Vec<Command>);
 
-pub fn step(run: Option<&NodeRun>, event: Event) -> Next {
+pub fn step(run: Option<&NodeRun>, event: Event, placing: bool) -> Next {
     match event {
-        Event::Found { stopped } => found(run, stopped),
-        Event::Run => asked_to_run(run),
-        Event::Started(started) => started_with(run, started),
-        Event::Ended(end) => ended(run, end),
-        Event::StopAnswered(answer) => stop_answered(run, answer),
+        Event::Found { stopped } => found(run, stopped, placing),
+        Event::Run => asked_to_run(run, placing),
+        Event::Started(started) => started_with(run, started, placing),
+        Event::Ended(end) => ended(run, end, placing),
+        Event::StopAnswered(answer) => stop_answered(run, answer, placing),
         Event::Stop => asked_to_stop(run),
-        Event::Restart => asked_to_restart(run),
+        Event::Restart => asked_to_restart(run, placing),
         Event::Remove => asked_to_remove(run),
+        Event::Replace => release_fetched(run),
+        Event::Placed => release_placed(run),
     }
 }
 
@@ -108,10 +118,13 @@ fn unmoved(run: Option<&NodeRun>) -> Next {
     (run.cloned(), Vec::new())
 }
 
-fn starting(forget_stop: bool) -> Next {
+fn starting(forget_stop: bool, placing: bool) -> Next {
     let mut commands = Vec::new();
     if forget_stop {
         commands.push(Command::KeepStopped(false));
+    }
+    if placing {
+        return (Some(NodeRun::Updating), commands);
     }
     commands.push(Command::Start);
     (Some(NodeRun::Starting), commands)
@@ -124,36 +137,48 @@ fn stopping(address: Option<String>, why: Why) -> Next {
     )
 }
 
-fn found(run: Option<&NodeRun>, stopped: bool) -> Next {
+fn found(run: Option<&NodeRun>, stopped: bool, placing: bool) -> Next {
     match (run, stopped) {
         (None, true) => (Some(NodeRun::Stopped), Vec::new()),
-        (None, false) => starting(false),
+        (None, false) if placing => stopping(None, Why::Update),
+        (None, false) => starting(false, false),
         (Some(_), _) => unmoved(run),
     }
 }
 
-fn asked_to_run(run: Option<&NodeRun>) -> Next {
+fn asked_to_run(run: Option<&NodeRun>, placing: bool) -> Next {
     match run {
-        None | Some(NodeRun::Stopped) | Some(NodeRun::Failed { .. }) => starting(true),
-        Some(NodeRun::Running { address, .. }) => stopping(Some(address.clone()), Why::Update),
+        None | Some(NodeRun::Stopped) | Some(NodeRun::Failed { .. }) => starting(true, placing),
+        Some(NodeRun::Running { .. }) => (Some(NodeRun::Starting), vec![Command::Start]),
         Some(NodeRun::Stopping {
             why: Why::Remove, ..
         }) => (run.cloned(), vec![Command::Tell(Err(REMOVING.to_owned()))]),
-        Some(NodeRun::Stopping { address, .. }) => {
+        Some(NodeRun::Stopping {
+            address,
+            why: Why::User,
+        }) => {
             let address = address.clone();
-            let why = Why::Update;
+            let why = Why::Restart;
             (Some(NodeRun::Stopping { address, why }), Vec::new())
         }
-        Some(NodeRun::Starting) => unmoved(run),
+        Some(NodeRun::Stopping { .. }) | Some(NodeRun::Starting) | Some(NodeRun::Updating) => {
+            unmoved(run)
+        }
     }
 }
 
-fn started_with(run: Option<&NodeRun>, started: Result<Started, String>) -> Next {
+fn started_with(run: Option<&NodeRun>, started: Result<Started, String>, placing: bool) -> Next {
     let was_starting = run == Some(&NodeRun::Starting);
     if !was_starting {
         return (run.cloned(), vec![Command::Tell(started)]);
     }
     match started {
+        Ok(started) if placing => {
+            let address = Some(started.address.clone());
+            let (run, mut commands) = stopping(address, Why::Update);
+            commands.push(Command::Tell(Ok(started)));
+            (run, commands)
+        }
         Ok(started) => {
             let address = started.address.clone();
             let running = NodeRun::Running {
@@ -175,20 +200,21 @@ fn started_with(run: Option<&NodeRun>, started: Result<Started, String>) -> Next
     }
 }
 
-fn ended(run: Option<&NodeRun>, end: Result<NodeEnd, String>) -> Next {
+fn ended(run: Option<&NodeRun>, end: Result<NodeEnd, String>, placing: bool) -> Next {
     match run {
-        Some(NodeRun::Running { .. }) => ended_unasked(end),
+        Some(NodeRun::Running { .. }) => ended_unasked(end, placing),
         None
         | Some(NodeRun::Starting)
         | Some(NodeRun::Stopping { .. })
         | Some(NodeRun::Stopped)
-        | Some(NodeRun::Failed { .. }) => unmoved(run),
+        | Some(NodeRun::Failed { .. })
+        | Some(NodeRun::Updating) => unmoved(run),
     }
 }
 
-fn ended_unasked(end: Result<NodeEnd, String>) -> Next {
+fn ended_unasked(end: Result<NodeEnd, String>, placing: bool) -> Next {
     match end {
-        Ok(NodeEnd::Crashed) => starting(false),
+        Ok(NodeEnd::Crashed) => starting(false, placing),
         Ok(NodeEnd::Asked) => (Some(NodeRun::Stopped), vec![Command::KeepStopped(true)]),
         Ok(NodeEnd::Failed { said, log }) => {
             let failed = NodeRun::Failed {
@@ -201,20 +227,20 @@ fn ended_unasked(end: Result<NodeEnd, String>) -> Next {
     }
 }
 
-fn ended_as_asked(why: Why) -> Next {
+fn ended_as_asked(why: Why, placing: bool) -> Next {
     match why {
         Why::User => (Some(NodeRun::Stopped), vec![Command::KeepStopped(true)]),
-        Why::Restart | Why::Update => starting(false),
+        Why::Restart | Why::Update => starting(false, placing),
         Why::Remove => (None, vec![Command::Removed(Ok(()))]),
     }
 }
 
-fn stop_answered(run: Option<&NodeRun>, answer: Result<(), String>) -> Next {
+fn stop_answered(run: Option<&NodeRun>, answer: Result<(), String>, placing: bool) -> Next {
     let Some(NodeRun::Stopping { address, why }) = run else {
         return unmoved(run);
     };
     let Err(said) = answer else {
-        return ended_as_asked(*why);
+        return ended_as_asked(*why, placing);
     };
     let back = match address {
         Some(address) => NodeRun::Running {
@@ -228,8 +254,9 @@ fn stop_answered(run: Option<&NodeRun>, answer: Result<(), String>) -> Next {
     };
     let commands = match why {
         Why::Remove => vec![Command::Removed(Err(said))],
-        Why::Update => vec![Command::Tell(Err(said))],
-        Why::User | Why::Restart => Vec::new(),
+        Why::Update => vec![Command::Tell(Err(said.clone())), Command::Unplaced(said)],
+        Why::Restart => vec![Command::Tell(Err(said))],
+        Why::User => Vec::new(),
     };
     (Some(back), commands)
 }
@@ -238,6 +265,7 @@ fn asked_to_stop(run: Option<&NodeRun>) -> Next {
     match run {
         Some(NodeRun::Running { address, .. }) => stopping(Some(address.clone()), Why::User),
         Some(NodeRun::Failed { .. }) => stopping(None, Why::User),
+        Some(NodeRun::Updating) => (Some(NodeRun::Stopped), vec![Command::KeepStopped(true)]),
         None
         | Some(NodeRun::Starting)
         | Some(NodeRun::Stopping { .. })
@@ -245,17 +273,22 @@ fn asked_to_stop(run: Option<&NodeRun>) -> Next {
     }
 }
 
-fn asked_to_restart(run: Option<&NodeRun>) -> Next {
+fn asked_to_restart(run: Option<&NodeRun>, placing: bool) -> Next {
     match run {
         Some(NodeRun::Running { address, .. }) => stopping(Some(address.clone()), Why::Restart),
-        Some(NodeRun::Stopped) | Some(NodeRun::Failed { .. }) => starting(true),
-        None | Some(NodeRun::Starting) | Some(NodeRun::Stopping { .. }) => unmoved(run),
+        Some(NodeRun::Stopped) | Some(NodeRun::Failed { .. }) => starting(true, placing),
+        None
+        | Some(NodeRun::Starting)
+        | Some(NodeRun::Stopping { .. })
+        | Some(NodeRun::Updating) => unmoved(run),
     }
 }
 
 fn asked_to_remove(run: Option<&NodeRun>) -> Next {
     match run {
-        None | Some(NodeRun::Stopped) | Some(NodeRun::Failed { .. }) => stopping(None, Why::Remove),
+        None | Some(NodeRun::Stopped) | Some(NodeRun::Failed { .. }) | Some(NodeRun::Updating) => {
+            stopping(None, Why::Remove)
+        }
         Some(NodeRun::Running { address, .. }) => stopping(Some(address.clone()), Why::Remove),
         Some(NodeRun::Stopping { address, why }) => {
             let removing = NodeRun::Stopping {
@@ -272,6 +305,37 @@ fn asked_to_remove(run: Option<&NodeRun>) -> Next {
             let said = "its node is still starting; remove it once it runs".to_owned();
             (run.cloned(), vec![Command::Removed(Err(said))])
         }
+    }
+}
+
+fn release_fetched(run: Option<&NodeRun>) -> Next {
+    match run {
+        Some(NodeRun::Running { address, .. }) => stopping(Some(address.clone()), Why::Update),
+        None
+        | Some(NodeRun::Starting)
+        | Some(NodeRun::Stopping { .. })
+        | Some(NodeRun::Stopped)
+        | Some(NodeRun::Failed { .. })
+        | Some(NodeRun::Updating) => unmoved(run),
+    }
+}
+
+fn release_placed(run: Option<&NodeRun>) -> Next {
+    match run {
+        Some(NodeRun::Updating) => starting(false, false),
+        None
+        | Some(NodeRun::Starting)
+        | Some(NodeRun::Running { .. })
+        | Some(NodeRun::Stopping { .. })
+        | Some(NodeRun::Stopped)
+        | Some(NodeRun::Failed { .. }) => unmoved(run),
+    }
+}
+
+fn placing_waits_on(run: &NodeRun) -> bool {
+    match run {
+        NodeRun::Running { .. } | NodeRun::Starting | NodeRun::Stopping { .. } => true,
+        NodeRun::Stopped | NodeRun::Failed { .. } | NodeRun::Updating => false,
     }
 }
 
@@ -302,6 +366,18 @@ struct NodesOfThisApp(Entity<LocalNodes>);
 
 impl Global for NodesOfThisApp {}
 
+type Waiters = Vec<oneshot::Sender<Result<(), String>>>;
+
+/// How far the release's node is on its way to where nodes run from.
+enum Current {
+    /// Nothing is being fetched or placed.
+    Idle,
+    /// Its release.json is being read and its node fetched, for those waiting.
+    Fetching(Waiters),
+    /// Fetched beside the one in place; `placing` once `place` is asked, when no node runs.
+    Replacing { placing: bool, waiters: Waiters },
+}
+
 pub struct LocalNodes {
     runs: BTreeMap<PathBuf, NodeRun>,
     telling: BTreeMap<PathBuf, Vec<oneshot::Sender<Result<Started, String>>>>,
@@ -313,6 +389,8 @@ pub struct LocalNodes {
     login_call: Option<Task<()>>,
     rereading: Option<Task<()>>,
     prefs: Entity<Slice<Prefs>>,
+    current: Current,
+    current_call: Option<Task<()>>,
     _launch: Option<Task<()>>,
     _removals: Option<Task<()>>,
 }
@@ -330,12 +408,15 @@ impl LocalNodes {
             login_call: None,
             rereading: None,
             prefs,
+            current: Current::Idle,
+            current_call: None,
             _launch: None,
             _removals: None,
         };
         let Some(local) = crate::contract::os().local_node() else {
             return nodes;
         };
+        nodes.current = Current::Fetching(Vec::new());
         nodes._removals = Some(Self::hear_removals(cx));
         nodes._launch = Some(spawn_on_runtime(cx, launched(local), Self::found));
         nodes
@@ -382,6 +463,34 @@ impl LocalNodes {
             .or_default()
             .push(told);
         self.heard(workspace, Event::Run, cx);
+        hearing
+    }
+
+    pub fn current(
+        &mut self,
+        fetching: Fetched,
+        cx: &mut Context<Self>,
+    ) -> oneshot::Receiver<Result<(), String>> {
+        let (told, hearing) = oneshot::channel();
+        let Some(local) = crate::contract::os().local_node() else {
+            let _ = told.send(Err(NO_LOCAL_NODE.to_owned()));
+            return hearing;
+        };
+        let waiting = match &mut self.current {
+            Current::Fetching(waiters) | Current::Replacing { waiters, .. } => Some(waiters),
+            Current::Idle => None,
+        };
+        if let Some(waiters) = waiting {
+            waiters.push(told);
+            return hearing;
+        }
+        self.current = Current::Fetching(vec![told]);
+        let fetched = local.fetch(fetching);
+        let took = spawn_on_runtime(cx, fetched, |this, fetched, cx| {
+            this.took_release(fetched, cx);
+            this.place_once_none_runs(cx);
+        });
+        self.current_call = Some(took);
         hearing
     }
 
@@ -464,19 +573,89 @@ impl LocalNodes {
         self.heard(workspace, Event::Remove, cx);
     }
 
-    fn found(&mut self, kept: Result<Vec<Kept>, String>, cx: &mut Context<Self>) {
-        let Ok(kept) = kept else {
-            return;
+    fn found(&mut self, launched: Launched, cx: &mut Context<Self>) {
+        let (fetched, kept) = launched;
+        if let Err(said) = &fetched {
+            tracing::warn!(target: "ducktape::nodes", "the release's node was not fetched: {said}");
+        }
+        self.took_release(fetched, cx);
+        let kept = match kept {
+            Ok(kept) => kept,
+            Err(said) => return self.replaced(Err(said), cx),
         };
         self.networks = networks_of(&kept);
         for one in kept {
             let stopped = one.stopped;
-            self.heard(one.workspace, Event::Found { stopped }, cx);
+            self.moved(one.workspace, Event::Found { stopped }, cx);
+        }
+        self.place_once_none_runs(cx);
+    }
+
+    fn took_release(&mut self, fetched: Result<Release, String>, cx: &mut Context<Self>) {
+        let current = std::mem::replace(&mut self.current, Current::Idle);
+        let Current::Fetching(waiters) = current else {
+            self.current = current;
+            return;
+        };
+        match fetched {
+            Ok(Release::Placed) => answer(waiters, Ok(())),
+            Err(said) => answer(waiters, Err(said)),
+            Ok(Release::Fetched) => {
+                let placing = false;
+                self.current = Current::Replacing { placing, waiters };
+                let workspaces: Vec<PathBuf> = self.runs.keys().cloned().collect();
+                for workspace in workspaces {
+                    self.moved(workspace, Event::Replace, cx);
+                }
+            }
+        }
+    }
+
+    fn place_once_none_runs(&mut self, cx: &mut Context<Self>) {
+        let Current::Replacing { placing, .. } = &mut self.current else {
+            return;
+        };
+        let asked = *placing;
+        let one_runs = self.runs.values().any(placing_waits_on);
+        if asked {
+            return;
+        }
+        if one_runs {
+            return;
+        }
+        let Some(local) = crate::contract::os().local_node() else {
+            return;
+        };
+        *placing = true;
+        let placed = local.place();
+        self.current_call = Some(spawn_on_runtime(cx, placed, Self::replaced));
+    }
+
+    fn replaced(&mut self, outcome: Result<(), String>, cx: &mut Context<Self>) {
+        let current = std::mem::replace(&mut self.current, Current::Idle);
+        let Current::Replacing { waiters, .. } = current else {
+            self.current = current;
+            return;
+        };
+        answer(waiters, outcome);
+        let updating = self
+            .runs
+            .iter()
+            .filter(|(_, run)| **run == NodeRun::Updating);
+        let updating: Vec<PathBuf> = updating.map(|(workspace, _)| workspace.clone()).collect();
+        for workspace in updating {
+            self.moved(workspace, Event::Placed, cx);
         }
     }
 
     fn heard(&mut self, workspace: PathBuf, event: Event, cx: &mut Context<Self>) {
-        let (next, commands) = step(self.runs.get(&workspace), event);
+        self.moved(workspace, event, cx);
+        self.place_once_none_runs(cx);
+    }
+
+    fn moved(&mut self, workspace: PathBuf, event: Event, cx: &mut Context<Self>) {
+        let placing = matches!(self.current, Current::Replacing { .. });
+        let (next, commands) = step(self.runs.get(&workspace), event, placing);
         match next {
             Some(run) => {
                 self.runs.insert(workspace.clone(), run);
@@ -503,6 +682,7 @@ impl LocalNodes {
             Command::KeepStopped(stopped) => self.keep_stopped(workspace, stopped, cx),
             Command::Tell(started) => self.tell(workspace, started),
             Command::Removed(removed) => self.answer_removal(workspace, removed),
+            Command::Unplaced(said) => self.replaced(Err(said), cx),
         }
     }
 
@@ -565,12 +745,20 @@ impl LocalNodes {
     }
 }
 
-async fn launched(local: &'static dyn LocalNode) -> Result<Vec<Kept>, String> {
-    let placed = local.fetch(std::sync::Arc::new(|_| {})).await;
-    if let Err(said) = placed {
-        tracing::warn!(target: "ducktape::nodes", "the release's node was not fetched: {said}");
+const NO_LOCAL_NODE: &str = "this app runs no node on this computer";
+
+type Launched = (Result<Release, String>, Result<Vec<Kept>, String>);
+
+async fn launched(local: &'static dyn LocalNode) -> Launched {
+    let unheard: Fetched = std::sync::Arc::new(|_| {});
+    let fetched = local.fetch(unheard).await;
+    (fetched, local.workspaces().await)
+}
+
+fn answer(waiters: Waiters, outcome: Result<(), String>) {
+    for told in waiters {
+        let _ = told.send(outcome.clone());
     }
-    local.workspaces().await
 }
 
 fn networks_of(kept: &[Kept]) -> BTreeMap<PathBuf, (String, u64)> {
@@ -585,8 +773,16 @@ fn networks_of(kept: &[Kept]) -> BTreeMap<PathBuf, (String, u64)> {
 mod tests {
     use std::path::PathBuf;
 
-    use super::{Command, Event, NodeRun, Why, step};
+    use super::{Command, Event, Next, NodeRun, Why, placing_waits_on};
     use crate::contract::{NodeEnd, Started};
+
+    fn step(run: Option<&NodeRun>, event: Event) -> Next {
+        super::step(run, event, false)
+    }
+
+    fn placing(run: Option<&NodeRun>, event: Event) -> Next {
+        super::step(run, event, true)
+    }
 
     fn started() -> Started {
         Started {
@@ -708,7 +904,7 @@ mod tests {
         assert_eq!(commands, vec![]);
         let (_, commands) = step(Some(&stopping(Why::Remove)), refused());
         assert_eq!(commands, vec![Command::Removed(Err(said.clone()))]);
-        let (_, commands) = step(Some(&stopping(Why::Update)), refused());
+        let (_, commands) = step(Some(&stopping(Why::Restart)), refused());
         assert_eq!(commands, vec![Command::Tell(Err(said.clone()))]);
         let (run, commands) = step(Some(&unheard(Why::Remove)), refused());
         let failed_run = NodeRun::Failed {
@@ -720,12 +916,14 @@ mod tests {
     }
 
     #[test]
-    fn a_founding_runs_the_release_node_and_one_already_running_is_replaced() {
+    fn a_founding_runs_the_release_node_and_adopts_one_already_running() {
         let fresh = step(None, Event::Run);
         let commands = vec![Command::KeepStopped(false), Command::Start];
         assert_eq!(fresh, (Some(NodeRun::Starting), commands));
-        let replaced = step(Some(&running()), Event::Run);
-        assert_eq!(replaced, (Some(stopping(Why::Update)), vec![Command::Stop]));
+        let adopted = step(Some(&running()), Event::Run);
+        assert_eq!(adopted, (Some(NodeRun::Starting), vec![Command::Start]));
+        let stopped_by_person = step(Some(&stopping(Why::User)), Event::Run);
+        assert_eq!(stopped_by_person, (Some(stopping(Why::Restart)), vec![]));
         let (run, commands) = step(Some(&stopping(Why::Remove)), Event::Run);
         assert_eq!(run, Some(stopping(Why::Remove)));
         assert!(matches!(commands.as_slice(), [Command::Tell(Err(_))]));
@@ -752,5 +950,93 @@ mod tests {
         let (run, commands) = step(Some(&NodeRun::Starting), Event::Remove);
         assert_eq!(run, Some(NodeRun::Starting));
         assert!(matches!(commands.as_slice(), [Command::Removed(Err(_))]));
+    }
+
+    #[test]
+    fn a_fetched_release_stops_each_running_node_and_starts_it_once_placed() {
+        let replaced = placing(Some(&running()), Event::Replace);
+        let stop = vec![Command::Stop];
+        assert_eq!(replaced, (Some(stopping(Why::Update)), stop));
+        let stopped = placing(Some(&stopping(Why::Update)), Event::StopAnswered(Ok(())));
+        assert_eq!(stopped, (Some(NodeRun::Updating), vec![]));
+        let placed = step(Some(&NodeRun::Updating), Event::Placed);
+        assert_eq!(placed, (Some(NodeRun::Starting), vec![Command::Start]));
+        let not_running = [
+            NodeRun::Starting,
+            stopping(Why::User),
+            NodeRun::Stopped,
+            NodeRun::Updating,
+        ];
+        for run in not_running {
+            let unmoved = placing(Some(&run), Event::Replace);
+            assert_eq!(unmoved, (Some(run), vec![]));
+        }
+        assert_eq!(placing(None, Event::Replace), (None, vec![]));
+    }
+
+    #[test]
+    fn while_the_release_is_placed_no_node_starts_and_one_found_at_launch_is_stopped() {
+        let found = placing(None, Event::Found { stopped: false });
+        assert_eq!(found, (Some(unheard(Why::Update)), vec![Command::Stop]));
+        let kept = placing(None, Event::Found { stopped: true });
+        assert_eq!(kept, (Some(NodeRun::Stopped), vec![]));
+        let crashed = placing(Some(&running()), Event::Ended(Ok(NodeEnd::Crashed)));
+        assert_eq!(crashed, (Some(NodeRun::Updating), vec![]));
+        let restarted = placing(Some(&NodeRun::Stopped), Event::Restart);
+        let forget = || vec![Command::KeepStopped(false)];
+        assert_eq!(restarted, (Some(NodeRun::Updating), forget()));
+        let founding = placing(None, Event::Run);
+        assert_eq!(founding, (Some(NodeRun::Updating), forget()));
+        let restart_ended = placing(Some(&stopping(Why::Restart)), Event::StopAnswered(Ok(())));
+        assert_eq!(restart_ended, (Some(NodeRun::Updating), vec![]));
+        let (run, commands) = placing(Some(&NodeRun::Starting), Event::Started(Ok(started())));
+        assert_eq!(run, Some(stopping(Why::Update)));
+        assert_eq!(commands, vec![Command::Stop, Command::Tell(Ok(started()))]);
+    }
+
+    #[test]
+    fn a_stop_for_the_release_refused_leaves_it_unplaced_and_one_ended_after_starts_again() {
+        let said = "roll keeps this workspace".to_owned();
+        let refused = Event::StopAnswered(Err(said.clone()));
+        let (run, commands) = placing(Some(&stopping(Why::Update)), refused);
+        let address = started().address;
+        let refused_why = Some(said.clone());
+        let running_refused = NodeRun::Running {
+            address,
+            refused: refused_why,
+        };
+        assert_eq!(run, Some(running_refused));
+        let told = vec![Command::Tell(Err(said.clone())), Command::Unplaced(said)];
+        assert_eq!(commands, told);
+        let after = step(Some(&stopping(Why::Update)), Event::StopAnswered(Ok(())));
+        assert_eq!(after, (Some(NodeRun::Starting), vec![Command::Start]));
+    }
+
+    #[test]
+    fn the_person_stops_or_removes_a_node_waiting_on_the_release() {
+        let updating = Some(&NodeRun::Updating);
+        let stop = placing(updating, Event::Stop);
+        let kept = vec![Command::KeepStopped(true)];
+        assert_eq!(stop, (Some(NodeRun::Stopped), kept));
+        let removal = placing(updating, Event::Remove);
+        assert_eq!(removal, (Some(unheard(Why::Remove)), vec![Command::Stop]));
+        let unmoving = [Event::Restart, Event::Run];
+        for event in unmoving {
+            assert_eq!(placing(updating, event), (Some(NodeRun::Updating), vec![]));
+        }
+        let ended = placing(updating, Event::Ended(Ok(NodeEnd::Crashed)));
+        assert_eq!(ended, (Some(NodeRun::Updating), vec![]));
+    }
+
+    #[test]
+    fn placing_the_release_waits_on_every_node_running_starting_or_stopping() {
+        let waited = [running(), NodeRun::Starting, stopping(Why::User)];
+        assert!(waited.iter().all(placing_waits_on));
+        let failed_run = NodeRun::Failed {
+            said: "refused".to_owned(),
+            log: None,
+        };
+        let not_waited = [NodeRun::Stopped, failed_run, NodeRun::Updating];
+        assert!(!not_waited.iter().any(placing_waits_on));
     }
 }

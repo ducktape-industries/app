@@ -85,9 +85,14 @@ fn state(run: &NodeRun, ink: &Ink) -> (String, Hsla) {
             (format!("Running · answers at {at}"), ink.ink)
         }
         NodeRun::Stopping {
-            why: StopWhy::Restart | StopWhy::Update,
+            why: StopWhy::Restart,
             ..
         } => ("Restarting…".to_owned(), ink.muted),
+        NodeRun::Stopping {
+            why: StopWhy::Update,
+            ..
+        } => ("Updating to the new release…".to_owned(), ink.muted),
+        NodeRun::Updating => ("Updating to the new release…".to_owned(), ink.muted),
         NodeRun::Stopping { .. } => ("Stopping…".to_owned(), ink.muted),
         NodeRun::Stopped => (
             "Stopped by you. It stays stopped until you start it.".to_owned(),
@@ -104,7 +109,7 @@ fn actions(workspace: &Path, run: &NodeRun, ink: &Ink) -> Vec<AnyElement> {
             ("Restart", LocalNodes::restart as Act),
         ],
         NodeRun::Stopped | NodeRun::Failed { .. } => vec![("Start", LocalNodes::restart as Act)],
-        NodeRun::Starting | NodeRun::Stopping { .. } => Vec::new(),
+        NodeRun::Starting | NodeRun::Stopping { .. } | NodeRun::Updating => Vec::new(),
     };
     let button = |(label, act): (&'static str, Act)| {
         let workspace = workspace.to_path_buf();

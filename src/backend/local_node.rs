@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use borsh::BorshDeserialize;
-use ducktape_host::contract::{Fetched, Kept, LocalNode, NodeEnd, Started};
+use ducktape_host::contract::{Fetched, Kept, LocalNode, NodeEnd, Release, Started};
 use sha2::Digest as _;
 
 const STOPPED: &str = "stopped-in-app";
@@ -71,12 +71,19 @@ impl LocalNode for Released {
         })
     }
 
-    fn fetch(&self, fetching: Fetched) -> rt::Fut<'static, Result<PathBuf, String>> {
+    fn fetch(&self, fetching: Fetched) -> rt::Fut<'static, Result<Release, String>> {
         let (platform, release) = (self.platform, self.release);
         Box::pin(async move {
             let (home, ducktape_home) = (home()?, ducktape_home::root()?);
             retired_halo(&home, &local_workspace(&ducktape_home)).await?;
             current(release, platform, &home, &fetching).await
+        })
+    }
+
+    fn place(&self) -> rt::Fut<'static, Result<(), String>> {
+        Box::pin(async move {
+            let home = home()?;
+            put_in_place(&installed_at(&home)).await
         })
     }
 
@@ -120,13 +127,11 @@ async fn current(
     platform: &str,
     home: &Path,
     fetching: &Fetched,
-) -> Result<PathBuf, String> {
-    let path = installed_at(home);
+) -> Result<Release, String> {
     let client = reqwest::Client::new();
     let named = fetched(&client, release).await?;
     let (url, sha256) = published(&named, release, NODES, platform)?;
-    placed(&client, (&url, &sha256), &path, fetching).await?;
-    Ok(path)
+    fetched_beside(&client, (&url, &sha256), &installed_at(home), fetching).await
 }
 
 pub(crate) fn halo_release() -> Option<(&'static str, &'static str)> {
@@ -144,7 +149,10 @@ pub(crate) async fn halo_placed(
     let client = reqwest::Client::new();
     let named = fetched(&client, release).await?;
     let (url, sha256) = published(&named, release, HALOS, platform)?;
-    placed(&client, (&url, &sha256), path, fetching).await
+    match fetched_beside(&client, (&url, &sha256), path, fetching).await? {
+        Release::Placed => Ok(()),
+        Release::Fetched => put_in_place(path).await,
+    }
 }
 
 async fn retired_halo(home: &Path, workspace: &Path) -> Result<(), String> {
@@ -163,12 +171,12 @@ async fn retired_halo(home: &Path, workspace: &Path) -> Result<(), String> {
     Ok(())
 }
 
-async fn placed(
+async fn fetched_beside(
     client: &reqwest::Client,
     (url, sha256): (&str, &str),
     path: &Path,
     fetching: &Fetched,
-) -> Result<(), String> {
+) -> Result<Release, String> {
     let named = path.display().to_string();
     let reading = path.to_path_buf();
     let held = rt::task::blocking(move || sha256_of(&reading))
@@ -176,7 +184,7 @@ async fn placed(
         .map_err(|_| format!("reading {named} did not finish"))??;
     let held_is_the_release = held.as_deref() == Some(sha256);
     if held_is_the_release {
-        return Ok(());
+        return Ok(Release::Placed);
     }
     let binary = downloaded(client, url, fetching).await?;
     let fetched_sha256 = hex_of(&sha2::Sha256::digest(&binary));
@@ -186,18 +194,27 @@ async fn placed(
             "{url} has sha256 {fetched_sha256}, not the published {sha256}"
         ));
     }
-    let part = path.with_extension("part");
-    let writing = part.clone();
-    rt::task::blocking(move || written(&binary, &writing))
+    let part = part_of(path);
+    rt::task::blocking(move || written(&binary, &part))
         .await
         .map_err(|_| format!("writing {named} did not finish"))??;
-    let (from, to) = (part, path.to_path_buf());
-    rt::task::blocking(move || {
-        std::fs::rename(&from, &to).map_err(|error| format!("{}: {error}", to.display()))
-    })
-    .await
-    .map_err(|_| format!("placing {named} did not finish"))??;
-    Ok(())
+    Ok(Release::Fetched)
+}
+
+async fn put_in_place(path: &Path) -> Result<(), String> {
+    let named = path.display().to_string();
+    let (part, path) = (part_of(path), path.to_path_buf());
+    rt::task::blocking(move || renamed_over(&part, &path))
+        .await
+        .map_err(|_| format!("placing {named} did not finish"))?
+}
+
+fn renamed_over(part: &Path, path: &Path) -> Result<(), String> {
+    std::fs::rename(part, path).map_err(|error| format!("{}: {error}", path.display()))
+}
+
+fn part_of(path: &Path) -> PathBuf {
+    path.with_extension("part")
 }
 
 async fn started(binary: &Path, workspace: &Path, home: &Path) -> Result<Started, String> {
@@ -538,6 +555,20 @@ mod tests {
         std::fs::write(&path, b"abc").unwrap();
         let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
         assert_eq!(sha256_of(&path), Ok(Some(abc.to_owned())));
+    }
+
+    #[test]
+    fn a_fetched_release_is_put_in_place_by_renaming_it_over_the_one_placed() {
+        let home = tempfile::tempdir().unwrap();
+        let path = installed_at(home.path());
+        written(b"old", &path).unwrap();
+        written(b"new", &part_of(&path)).unwrap();
+        assert_eq!(renamed_over(&part_of(&path), &path), Ok(()));
+        assert_eq!(std::fs::read(&path).unwrap(), b"new");
+        assert!(!part_of(&path).exists());
+        let unfetched = renamed_over(&part_of(&path), &path).unwrap_err();
+        assert!(unfetched.contains("ducktape"), "{unfetched}");
+        assert_eq!(std::fs::read(&path).unwrap(), b"new");
     }
 
     #[test]

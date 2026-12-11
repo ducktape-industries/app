@@ -8,7 +8,7 @@ use std::sync::Arc;
 use super::{Account, Link, Screen, Session, SessionState, Slice, on_runtime, spawn_on_runtime};
 use crate::backend::founding::{Seat, founder_key, held_founder_key};
 use crate::backend::rpc_client;
-use crate::contract::{Fetched, LocalNode, Started};
+use crate::contract::{Fetched, Started};
 pub use abi::founding::{Choice, Input, InputKind};
 use abi::founding::{ModelAccount as SealedAccount, Reply};
 use ducktape_founding::sign_in::{self, Keyed};
@@ -486,16 +486,11 @@ impl Founding {
         self.call = Some(spawn_on_runtime(
             cx,
             local.workspace(),
-            move |this, workspace, cx| this.chose(local, workspace, cx),
+            move |this, workspace, cx| this.chose(workspace, cx),
         ));
     }
 
-    fn chose(
-        &mut self,
-        local: &'static dyn LocalNode,
-        workspace: Result<std::path::PathBuf, String>,
-        cx: &mut Context<Self>,
-    ) {
+    fn chose(&mut self, workspace: Result<std::path::PathBuf, String>, cx: &mut Context<Self>) {
         self.call = None;
         let workspace = match workspace {
             Ok(workspace) => workspace,
@@ -514,11 +509,15 @@ impl Founding {
                 let _ = this.update(cx, |this, cx| this.downloaded(percent, cx));
             }
         }));
-        self.call = Some(spawn_on_runtime(
-            cx,
-            local.fetch(fetching),
-            move |this, fetched, cx| this.fetched(workspace, fetched, cx),
-        ));
+        let Some(nodes) = super::LocalNodes::of(cx) else {
+            return self.fail("This app keeps no nodes on this computer.", cx);
+        };
+        let current = nodes.update(cx, |nodes, cx| nodes.current(fetching, cx));
+        self.call = Some(cx.spawn(async move |this, cx| {
+            let gone = || Err("The app stopped keeping this node.".to_owned());
+            let fetched = current.await.unwrap_or_else(|_| gone());
+            let _ = this.update(cx, |this, cx| this.fetched(workspace, fetched, cx));
+        }));
     }
 
     fn downloaded(&mut self, percent: u8, cx: &mut Context<Self>) {
@@ -549,7 +548,7 @@ impl Founding {
     fn fetched(
         &mut self,
         workspace: std::path::PathBuf,
-        fetched: Result<std::path::PathBuf, String>,
+        fetched: Result<(), String>,
         cx: &mut Context<Self>,
     ) {
         self.call = None;
