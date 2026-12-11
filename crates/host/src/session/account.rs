@@ -1092,8 +1092,7 @@ impl Account {
             return;
         }
         if matches!(self.screen(cx), Screen::Account { .. }) {
-            self.show(Screen::Desk, cx);
-            self.welcome(cx);
+            self.arrived(cx);
         }
         self.resolve(cx);
     }
@@ -1181,8 +1180,7 @@ impl Account {
             Ok(account) => {
                 self.edit(|state| state.account = Some(Some(account)), cx);
                 if matches!(self.screen(cx), Screen::Account { .. }) {
-                    self.show(Screen::Desk, cx);
-                    self.welcome(cx);
+                    self.arrived(cx);
                 }
             }
             Err(error) => {
@@ -1190,6 +1188,11 @@ impl Account {
                 self.fail(error, cx);
             }
         }
+    }
+
+    pub fn arrived(&mut self, cx: &mut Context<Self>) {
+        self.show(Screen::Desk, cx);
+        self.welcome(cx);
     }
 
     /// Help greets this account in front of what the desk opened before it.

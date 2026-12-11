@@ -1124,7 +1124,7 @@ impl Founding {
                 self.forget(cx);
                 self.edit(|state| state.node = None, cx);
                 self.stage(Stage::Closed, cx);
-                self.account.update(cx, |account, cx| account.show_desk(cx));
+                self.account.update(cx, |account, cx| account.arrived(cx));
             }
             Some(None) => {
                 let unknown = "The network knows no account for this device's founder key.";

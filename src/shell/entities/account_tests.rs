@@ -7,7 +7,7 @@ use super::tests::{active, desk_of, programs, session};
 use super::{Account, AccountStep, Entities, Screen, Slice};
 use crate::backend;
 use crate::shell::sign_in;
-use crate::ui::layout::{EMPTY, HELP};
+use crate::ui::layout::{CHAT, EMPTY, HELP};
 use gpui_kit::{Bounds, Entity, TestAppContext, point, px, size};
 
 const UNREACHABLE_NODE: &str = "";
@@ -818,13 +818,23 @@ fn a_new_account_opens_on_help(cx: &mut TestAppContext) {
         account.layout_chosen(backend::Layout::MenuBar, cx)
     });
     assert_eq!(shown(&entities.screen, cx), "Desk");
-    assert_eq!(programs(&entities, key, cx), [HELP]);
-    assert_eq!(active(&entities, cx), None, "help is no program");
+    let open = programs(&entities, key, cx);
+    let rooms = open.contains(&CHAT);
+    let help = open.contains(&HELP);
+    assert!(
+        rooms && help && open.len() == 2,
+        "its rooms and help: {open:?}"
+    );
+    assert_eq!(
+        active(&entities, cx),
+        Some(CHAT),
+        "its rooms, help being no program"
+    );
     assert!(welcome(cx), "a new account is greeted");
     entities
         .windows
         .update(cx, |windows, cx| windows.help_asked(cx));
-    assert_eq!(programs(&entities, key, cx), [HELP], "not twice");
+    assert_eq!(programs(&entities, key, cx), open, "not twice");
     assert!(!welcome(cx), "asked for, help is just help");
 
     let (entities, key) = desktop(cx);

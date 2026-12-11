@@ -406,6 +406,8 @@ fn a_done_founding_opens_its_network_and_the_founders_account_leads_to_the_desk(
     assert_eq!(at.stage(cx), Stage::Closed);
     let shown = at.screen.read_with(cx, |screen, _| *screen.get());
     assert!(matches!(shown, Screen::Layout | Screen::Desk), "{shown:?}");
+    let welcomed = at.account.read_with(cx, |account, _| account.get().welcome);
+    assert!(welcomed, "the founder arrives as every new account does");
 }
 
 #[gpui_kit::test]

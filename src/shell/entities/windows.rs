@@ -439,6 +439,7 @@ impl Windows {
     fn account_said(&mut self, event: &AccountEvent, cx: &mut Context<Self>) {
         match event {
             AccountEvent::Welcome => {
+                self.open_view(layout::CHAT, None, cx);
                 self.open_help(cx);
             }
             AccountEvent::Approved => {

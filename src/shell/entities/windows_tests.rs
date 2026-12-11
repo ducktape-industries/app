@@ -2966,21 +2966,17 @@ fn a_launch_handed_a_notice_row_opens_that_row(cx: &mut TestAppContext) {
     );
 }
 
-/// The founder's desk: #founders opens, then help greets in front of it.
 #[gpui_kit::test]
-fn a_founder_meets_help_in_front_of_the_room(cx: &mut TestAppContext) {
-    const PROGRAM: &str = "founders-room";
+fn a_new_account_meets_help_in_front_of_its_rooms(cx: &mut TestAppContext) {
+    const PROGRAM: &str = crate::ui::layout::CHAT;
     let (app, console) = console(cx);
     listed(&app, &[PROGRAM], cx);
-    app.windows.update(cx, |windows, cx| {
-        windows.open_link(&format!("duck://{PROGRAM}/founders"), None, cx)
-    });
     app.account.update(cx, |account, cx| account.welcome(cx));
     cx.run_until_parked();
     let desk = desk_of(&app, console, cx);
     let layout = desk.read_with(cx, |desk, _| desk.get().clone());
-    let room = (layout.panes.iter()).any(|pane| pane.program == PROGRAM);
-    assert!(room, "the room stays on the desk");
+    let rooms = (layout.panes.iter()).any(|pane| pane.program == PROGRAM);
+    assert!(rooms, "the rooms open on the desk");
     let front = layout.panes[layout.focused].program;
     assert_eq!(front, crate::ui::layout::HELP, "help in front");
 }

@@ -643,13 +643,16 @@ draws nothing.
 - **Account** (`crates/host/src/session/account.rs`). `AccountState`: `key`
   (the seat's `KeySeat` for the network, copied only by `seat_moved`),
   `account`, `busy`, `error`, `approve`,
-  `link_code`, the passkey step, `welcome`. Each sign-in call is a `Task`
+  `link_code`, the passkey step, `welcome`. Every path that makes an
+  account (the account step, a passkey, a founding) lands it through
+  `arrived`: the desk, and `Welcome`. Each sign-in call is a `Task`
   it owns (`seating`, `call`, `link`, `passkey`), and a step's secrets (the
   recovery phrase) live in the entity and go with the step.
 - **Events.** `SessionEvent::{LeftNetwork, Toast, Connected}` and
   `AccountEvent::{Toast, Welcome, Approved}`: `Windows` subscribes
   (every desk cleared and what is open over it closed, the console
-  brought forward, Help opened for a new account, "Add a device…" closed),
+  brought forward, a new account's rooms (chat) opened with Help in front
+  of them, "Add a device…" closed),
   `Toast` shows the toasts, `Rail` clears its badges on `LeftNetwork`.
 - **Desk** (`shell/entities/desk.rs`, one per window: `Slice<Layout>`).
   The panes as `ui/layout.rs` lays them out — which program is where,
