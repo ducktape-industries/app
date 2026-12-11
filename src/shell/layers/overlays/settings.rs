@@ -1148,7 +1148,7 @@ impl OverlayLayer {
             halo::section(&self.net.halo, &states.halo, on, network, &ink)
         });
         let login = node::login(&states.nodes, &ink);
-        let (muted, danger) = (ink.muted, ink.danger);
+        let muted = ink.muted;
         let session = &states.session;
         let windows = self.app.windows.clone();
         let from = self.session.clone();
@@ -1157,24 +1157,6 @@ impl OverlayLayer {
             move |cx: &mut App| {
                 windows.update(cx, |windows, cx| windows.act(action.clone(), &from, cx))
             }
-        };
-        let text_button = move |id: String,
-                                name: String,
-                                label: &'static str,
-                                hover: Hsla,
-                                run: Box<dyn Fn(&mut App)>| {
-            crate::a11y::keyboard(
-                sans(400, 14.)
-                    .id(SharedString::from(id))
-                    .control(Role::Button, SharedString::from(name))
-                    .underline()
-                    .cursor_pointer()
-                    .text_color(muted)
-                    .hover(move |style| style.text_color(hover))
-                    .on_click(move |_, _, cx| run(cx))
-                    .child(label),
-                ink.ink,
-            )
         };
         let separable = cfg!(not(target_arch = "wasm32"));
         let networks = networks_of(&states.known, session);
@@ -1187,19 +1169,21 @@ impl OverlayLayer {
                     false => "",
                 };
                 let buttons = offers.iter().filter_map(|action| match action {
-                    NetworkAction::Switch(url) => Some(text_button(
-                        format!("settings/switch/{url}"),
-                        format!("Switch to {}", network.name),
+                    NetworkAction::Switch(url) => Some(ink::button_named(
+                        SharedString::from(format!("settings/switch/{url}")),
                         "Switch",
-                        ink.ink,
-                        Box::new(act(action.clone())),
+                        format!("Switch to {}", network.name),
+                        ink::Kind::Small,
+                        act(action.clone()),
+                        &ink,
                     )),
-                    NetworkAction::Apart(url) => Some(text_button(
-                        format!("settings/apart/{url}"),
-                        format!("Open {} separately", network.name),
+                    NetworkAction::Apart(url) => Some(ink::button_named(
+                        SharedString::from(format!("settings/apart/{url}")),
                         "Open separately",
-                        ink.ink,
-                        Box::new(act(action.clone())),
+                        format!("Open {} separately", network.name),
+                        ink::Kind::Small,
+                        act(action.clone()),
+                        &ink,
                     )),
                     _ => None,
                 });
@@ -1211,24 +1195,21 @@ impl OverlayLayer {
                     let (name, label) = super::super::teardown::offered(ending, &network.name);
                     let url = network.node_in_use().url.clone();
                     let teardown = self.teardown.clone();
-                    crate::a11y::keyboard(
-                        sans(400, 14.)
-                            .id(SharedString::from(format!("settings/end/{url}")))
-                            .control(Role::Button, SharedString::from(name))
-                            .underline()
-                            .cursor_pointer()
-                            .text_color(danger)
-                            .on_click(move |_, _, cx| {
-                                let chain = chain.clone();
-                                teardown.update(cx, |teardown, cx| teardown.open(chain, cx))
-                            })
-                            .child(label),
-                        ink.ink,
+                    ink::button_named(
+                        SharedString::from(format!("settings/end/{url}")),
+                        label,
+                        name,
+                        ink::Kind::Small,
+                        move |cx: &mut App| {
+                            let chain = chain.clone();
+                            teardown.update(cx, |teardown, cx| teardown.open(chain, cx))
+                        },
+                        &ink,
                     )
                 });
                 let head = div()
                     .flex()
-                    .items_baseline()
+                    .items_center()
                     .gap(px(12.))
                     .child(
                         sans(500, 15.)
@@ -1260,22 +1241,28 @@ impl OverlayLayer {
                 let nodes = network.nodes.iter().map(|node| {
                     let in_hand = network.in_hand.as_deref() == Some(node.url.as_str());
                     let actions = network.node_offers(node).into_iter().map(|action| {
-                        let (id, name, label, hover) = match &action {
+                        let (id, name, label) = match &action {
                             NetworkAction::Switch(url) => {
-                                (format!("settings/use/{url}"), format!("Use {url}"), "Use", ink.ink)
+                                (format!("settings/use/{url}"), format!("Use {url}"), "Use")
                             }
                             _ => (
                                 format!("settings/forget/{}", node.url),
                                 format!("Forget {}", node.url),
                                 "Forget",
-                                danger,
                             ),
                         };
-                        text_button(id, name, label, hover, Box::new(act(action)))
+                        ink::button_named(
+                            SharedString::from(id),
+                            label,
+                            name,
+                            ink::Kind::Small,
+                            act(action),
+                            &ink,
+                        )
                     });
                     div()
                         .flex()
-                        .items_baseline()
+                        .items_center()
                         .gap(px(12.))
                         .pl(px(16.))
                         .child(

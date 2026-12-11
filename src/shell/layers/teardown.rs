@@ -1,4 +1,4 @@
-//! The screen that ends a network here, as the teardown canvas draws it: the plan, the person's
+//! The settings page that ends a network here: the plan, the person's
 //! confirm, each step's row as it ends, and the buttons each phase takes.
 
 use super::super::entities::{Phase, Teardown, TeardownRow, TeardownState, TeardownStep};
@@ -80,12 +80,13 @@ pub(super) fn sheet(state: &TeardownState, teardown: &Entity<Teardown>, ink: &In
         _ => None,
     });
     let waiting = state.phase == Phase::Waiting;
+    let stated = state.rows.iter().any(|row| row.ended.is_some());
     let drawn = |row: &&TeardownRow| on_the_network(&row.step);
     let network: Vec<AnyElement> = (state.rows.iter().filter(drawn))
-        .map(|row| line(row, plan, waiting, teardown, ink))
+        .map(|row| line(row, plan, waiting, stated, teardown, ink))
         .collect();
     let computer: Vec<AnyElement> = (state.rows.iter().filter(|row| !drawn(row)))
-        .map(|row| line(row, plan, waiting, teardown, ink))
+        .map(|row| line(row, plan, waiting, stated, teardown, ink))
         .collect();
     let network = match &unread {
         Some(why) => Some(section(
@@ -96,6 +97,7 @@ pub(super) fn sheet(state: &TeardownState, teardown: &Entity<Teardown>, ink: &In
                 format!("Can't read: {why} These steps stay undone, and once the keys are deleted nobody can do them."),
                 ink.danger,
             )
+            .py(px(12.))
             .into_any_element()],
             ink,
         )),
@@ -109,18 +111,18 @@ pub(super) fn sheet(state: &TeardownState, teardown: &Entity<Teardown>, ink: &In
         .then(|| undone_check(state.undone_confirmed, teardown, ink));
     div()
         .w_full()
-        .max_w(px(760.))
         .flex()
         .flex_col()
-        .gap(px(16.))
-        .p(px(24.))
-        .border_1()
-        .border_color(ink.line)
-        .rounded(px(12.))
-        .bg(ink.surface)
+        .gap(px(24.))
         .text_color(ink.ink)
-        .child(sans(600, 18.).child(words("teardown-title", title)))
-        .child(note("teardown-lead", lead, ink.muted))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(sans(600, 20.).child(words("teardown-title", title)))
+                .child(note("teardown-lead", lead, ink.muted)),
+        )
         .children(network)
         .children(computer)
         .child(note("teardown-kept", KEPT, ink.muted))
@@ -181,13 +183,20 @@ fn section(id: &'static str, head: &'static str, rows: Vec<AnyElement>, ink: &In
     div()
         .flex()
         .flex_col()
-        .gap(px(4.))
+        .gap(px(6.))
         .child(
             sans(600, 11.)
                 .text_color(ink.muted)
                 .child(words(id, head.to_uppercase())),
         )
-        .children(rows)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .border_t_1()
+                .border_color(ink.line)
+                .children(rows),
+        )
         .into_any_element()
 }
 
@@ -271,6 +280,7 @@ fn line(
     row: &TeardownRow,
     plan: Option<&Plan>,
     waiting: bool,
+    stated: bool,
     teardown: &Entity<Teardown>,
     ink: &Ink,
 ) -> AnyElement {
@@ -279,54 +289,53 @@ fn line(
     let id = |part: &str| SharedString::from(format!("teardown-{key}-{part}"));
     let told = |text: String, color: Hsla| {
         sans(500, 12.)
-            .flex_shrink_0()
             .text_color(color)
             .child(words(id("state"), text))
-            .into_any_element()
     };
-    let state = match (&row.ended, &row.step) {
-        (Some(Ended::Done), _) => Some(told("Done".to_owned(), ink.ok)),
-        (Some(Ended::Gone), _) => Some(told("Gone".to_owned(), ink.faint)),
-        (Some(Ended::Refused(why)), _) => Some(told(format!("Refused: {why}"), ink.danger)),
-        (None, TeardownStep::Link(link, Some(_))) if waiting => {
-            let teardown = teardown.clone();
-            let link = link.clone();
-            let close = button(
-                id("close"),
-                "Close without knowing",
-                Kind::Small,
-                move |cx| {
-                    teardown.update(cx, |teardown, cx| {
-                        teardown.close_without_knowing(link.id, cx)
-                    })
-                },
-                false,
-                ink,
-            );
-            Some(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .flex_shrink_0()
-                    .child(told(
-                        format!(
-                            "Waiting: {} has not taken the request yet",
-                            link_name(&row.step)
-                        ),
-                        ink.muted,
-                    ))
-                    .child(close)
-                    .into_any_element(),
-            )
-        }
-        (None, _) => None,
+    let ended = row.ended.as_ref().map(|ended| match ended {
+        Ended::Done => told("Done".to_owned(), ink.ok),
+        Ended::Gone => told("Gone".to_owned(), ink.faint),
+        Ended::Refused(why) => told(format!("Refused: {why}"), ink.danger),
+    });
+    let held = match (&row.ended, &row.step) {
+        (None, TeardownStep::Link(link, Some(_))) if waiting => Some(link.clone()),
+        _ => None,
     };
+    let under = held.as_ref().map(|link| {
+        told(
+            format!("Waiting: {} has not taken the request yet", link.name),
+            ink.muted,
+        )
+        .pt(px(4.))
+    });
+    let close = held.map(|link| {
+        let teardown = teardown.clone();
+        button(
+            id("close"),
+            "Close without knowing",
+            Kind::Small,
+            move |cx| {
+                teardown.update(cx, |teardown, cx| {
+                    teardown.close_without_knowing(link.id, cx)
+                })
+            },
+            false,
+            ink,
+        )
+    });
+    let column = stated.then(|| {
+        div()
+            .w(px(240.))
+            .flex_shrink_0()
+            .flex()
+            .justify_end()
+            .children(ended)
+    });
     div()
         .flex()
         .items_center()
-        .gap(px(12.))
-        .py(px(8.))
+        .gap(px(24.))
+        .py(px(12.))
         .border_b_1()
         .border_color(ink.line)
         .child(
@@ -341,23 +350,21 @@ fn line(
                         .text_color(ink.muted)
                         .truncate()
                         .child(words(id("where"), place)),
-                ),
+                )
+                .children(under),
         )
         .children(size.map(|size| {
             mono(400, 12.)
+                .w(px(64.))
                 .flex_shrink_0()
+                .flex()
+                .justify_end()
                 .text_color(ink.muted)
                 .child(words(id("size"), size))
         }))
-        .children(state)
+        .children(column)
+        .children(close)
         .into_any_element()
-}
-
-fn link_name(step: &TeardownStep) -> String {
-    match step {
-        TeardownStep::Link(link, _) => link.name.clone(),
-        _ => String::new(),
-    }
 }
 
 fn undone_check(on: bool, teardown: &Entity<Teardown>, ink: &Ink) -> AnyElement {

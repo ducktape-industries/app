@@ -234,9 +234,40 @@ pub(super) fn button_on(
     press: impl Into<Press>,
     ink: &Ink,
 ) -> AnyElement {
-    let press = press.into();
-    let disabled = press != Press::Ready;
     let text = text.into();
+    drawn(id.into(), text.clone(), text, kind, run, press.into(), ink)
+}
+
+pub(super) fn button_named(
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+    name: impl Into<SharedString>,
+    kind: Kind,
+    run: impl Fn(&mut App) + 'static,
+    ink: &Ink,
+) -> AnyElement {
+    let run = move |_: &ClickEvent, cx: &mut App| run(cx);
+    drawn(
+        id.into(),
+        text.into(),
+        name.into(),
+        kind,
+        run,
+        Press::Ready,
+        ink,
+    )
+}
+
+fn drawn(
+    id: ElementId,
+    text: SharedString,
+    name: SharedString,
+    kind: Kind,
+    run: impl Fn(&ClickEvent, &mut App) + 'static,
+    press: Press,
+    ink: &Ink,
+) -> AnyElement {
+    let disabled = press != Press::Ready;
     let (bg, fg, edge) = match kind {
         Kind::Primary => (ink.ink, ink.bg, ink.ink),
         Kind::Danger => (ink.danger, ink.bg, ink.danger),
@@ -249,7 +280,7 @@ pub(super) fn button_on(
     };
     let button = sans(500, size)
         .id(id)
-        .control(Role::Button, text.clone())
+        .control(Role::Button, name)
         .h(px(tall(height)))
         .px(px(pad))
         .flex()
