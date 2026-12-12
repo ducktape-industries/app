@@ -3,9 +3,7 @@
 //! window only when what is on screen changes.
 use super::join;
 use ducktape_host::runtime::RailRow;
-use ducktape_host::session::{
-    AnsweringAgents, Derived, KnownState, Link, Reads, SessionState, Shared,
-};
+use ducktape_host::session::{Derived, KnownState, Link, Reads, SessionState, Shared};
 use gpui_kit::{App, AppContext as _, Entity};
 use std::collections::BTreeMap;
 
@@ -31,8 +29,6 @@ pub(super) struct AccountDrawn {
     pub(super) known: KnownState,
     pub(super) signer_key: String,
     pub(super) keyring: String,
-    /// The agents that answer this account, once read on the network in hand.
-    pub(super) answering: Option<AnsweringAgents>,
     pub(super) roles: Option<abi::Roles>,
     pub(super) founded: Option<u64>,
 }
@@ -138,8 +134,6 @@ fn account(shared: &Shared, reads: &Reads) -> AccountDrawn {
     let session = reads.read(&shared.session).get();
     let account = reads.read(&shared.account);
     let node = reads.read(&shared.chain).node.as_ref();
-    let answering = (account.get().answering_agents.clone())
-        .filter(|answering| answering.network == account.network());
     AccountDrawn {
         networks: SessionState {
             connected: session.connected,
@@ -152,7 +146,6 @@ fn account(shared: &Shared, reads: &Reads) -> AccountDrawn {
         known: reads.read(&shared.known).get().clone(),
         signer_key: account.get().signer_key().to_owned(),
         keyring: account.keyring().to_owned(),
-        answering,
         roles: node.map(|node| node.roles.clone()),
         founded: node.map(|node| node.time),
     }

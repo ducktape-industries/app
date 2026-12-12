@@ -61,7 +61,6 @@ pub use kernel::shown_title;
 pub use kernel::create;
 #[cfg(feature = "av")]
 pub use kernel::plain;
-pub use kernel::quickchat;
 pub use kernel::slot;
 pub use roster::{
     Guest, Network, OpenNetwork, OtherChain, Roster, chain_named, chain_of, changes_channel, named,
@@ -185,7 +184,6 @@ pub enum Intent {
     MeasureText(u64, Vec<view_wire::methods::TextRun>),
     Stopped(String),
     Reveal(Reveal),
-    ChooseQuickchatAgent(String, u64),
 }
 
 /// What a flowing frame asks of the scroller its embedder holds it in.

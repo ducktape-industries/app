@@ -5,7 +5,7 @@ use super::super::super::super::ink::*;
 use super::{OverlayLayer, footer};
 use crate::a11y::Control as _;
 use crate::shell::entities::{
-    AgentRow, AskDrawn, Asking, Prefs, Slice, Spotlight, SpotlightMode, SpotlightState,
+    AgentRow, AskDrawn, Asking, Spotlight, SpotlightMode, SpotlightState,
 };
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -53,19 +53,10 @@ impl AskKeys {
     }
 }
 
-/// Picks `row`'s agent: it becomes its network's quickchat agent, the one setting Settings ›
-/// Networks shows, and the chip moves to its network.
-fn choose(
-    row: &AgentRow,
-    spotlight: &Entity<Spotlight>,
-    prefs: &Entity<Slice<Prefs>>,
-    cx: &mut App,
-) {
-    let (chain, number) = (row.chain.clone(), row.agent.number);
-    prefs.update(cx, |prefs, cx| {
-        prefs.set_quickchat_agent(&chain, number, cx)
-    });
-    spotlight.update(cx, |spotlight, cx| spotlight.chose_network(chain, cx));
+/// Picks `row`'s agent: asks go to it, and the chip moves to its network.
+fn choose(row: &AgentRow, spotlight: &Entity<Spotlight>, cx: &mut App) {
+    let (chain, agent) = (row.chain.clone(), row.agent.agent);
+    spotlight.update(cx, |spotlight, cx| spotlight.chose_agent(chain, agent, cx));
 }
 
 /// The Search | Ask switch beside the field.
@@ -131,7 +122,7 @@ impl OverlayLayer {
         body = body.children(standing(ink, &state.asking));
         let (network, verbs) = match state.menu {
             Some(at) => {
-                body = body.child(menu(ink, ask, &rows, at, &self.spotlight, &self.prefs));
+                body = body.child(menu(ink, ask, &rows, at, &self.spotlight));
                 let network = rows.get(at).map(|row| {
                     let on = ask
                         .networks
@@ -174,7 +165,7 @@ impl OverlayLayer {
         if let Some(at) = state.menu {
             let rows = ask.menu();
             if let Some(row) = rows.get(at) {
-                choose(row, &self.spotlight, &self.prefs, cx);
+                choose(row, &self.spotlight, cx);
             }
             return;
         }
@@ -271,7 +262,6 @@ fn menu(
     rows: &[AgentRow],
     at: usize,
     spotlight: &Entity<Spotlight>,
-    prefs: &Entity<Slice<Prefs>>,
 ) -> Stateful<Div> {
     let mut list = div()
         .id("spotlight/agents")
@@ -306,11 +296,11 @@ fn menu(
             );
         }
         let picked = nth == at;
-        let (spotlight, prefs, chosen) = (spotlight.clone(), prefs.clone(), row.clone());
+        let (spotlight, chosen) = (spotlight.clone(), row.clone());
         let letter: String = (row.agent.name.chars().next())
             .map(|first| first.to_uppercase().collect())
             .unwrap_or_default();
-        let id = format!("spotlight/agent/{}/{}", row.chain, row.agent.number);
+        let id = format!("spotlight/agent/{}/{}", row.chain, row.agent.agent);
         list = list.child(
             sans(400, design::type_scale::BODY as f32)
                 .id(SharedString::from(id))
@@ -331,7 +321,7 @@ fn menu(
                 ))
                 .cursor_pointer()
                 .when(picked, |row| row.bg(ink.raised))
-                .on_click(move |_, _, cx| choose(&chosen, &spotlight, &prefs, cx))
+                .on_click(move |_, _, cx| choose(&chosen, &spotlight, cx))
                 .child(
                     div()
                         .flex_none()
@@ -359,7 +349,7 @@ fn menu(
                         .min_w_0()
                         .truncate()
                         .text_color(ink.muted)
-                        .when(row.chosen, |caption| caption.child("quickchat agent")),
+                        .when(row.chosen, |caption| caption.child("Ask sends here")),
                 )
                 .child(
                     sans(400, design::type_scale::CAPTION as f32)

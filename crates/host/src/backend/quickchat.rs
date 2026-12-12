@@ -1,9 +1,13 @@
-//! Asking an agent from Spotlight: quickchat's Ask opens a quickchat with the person's first
-//! message in one op, and what became of it as the node answered.
+//! Asking an agent from Spotlight: the agents harness says the account may ask (`Askable`),
+//! quickchat's Ask opening a quickchat with the person's first message in one op, and what
+//! became of it as the node answered.
 
 use super::{NetworkSeat, RpcClient, refused, signed_query};
+use harness::{PageRequest, PageResponse};
 use noded_client::landing::{Landed, Landing, land};
 use noded_client::wire::Layer;
+
+pub use harness::AskableAgent;
 
 /// What became of one ask.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -52,6 +56,48 @@ pub fn quickchat_of(root_key: &str) -> Option<u64> {
     match of_quickchat & names_a_quickchat {
         true => resource.id.parse().ok(),
         false => None,
+    }
+}
+
+pub async fn askable(
+    client: &RpcClient,
+    seat: &NetworkSeat,
+    account: u64,
+) -> Result<Vec<AskableAgent>, String> {
+    let (network, signer) = (seat.network(), seat.query_signer());
+    let mut agents = Vec::new();
+    let mut after = None;
+    loop {
+        let page = PageRequest { after, limit: None };
+        let asked = harness::Query::Askable { account, page };
+        let answer = signed_query(
+            client,
+            Layer::Preconfirmed,
+            &*signer,
+            network,
+            harness::PROGRAM,
+            abi::encode(&asked),
+        )
+        .await
+        .map_err(|error| error.message)?;
+        let read = askable_page(network, &answer)?;
+        agents.extend(read.items);
+        match read.next {
+            Some(next) => after = Some(next),
+            None => return Ok(agents),
+        }
+    }
+}
+
+fn askable_page(network: &str, answer: &[u8]) -> Result<PageResponse<AskableAgent>, String> {
+    match abi::decode::<harness::Reply>(answer) {
+        Ok(harness::Reply::Askable(page)) => Ok(page),
+        Ok(_) => Err(format!(
+            "harness on {network} answered Askable with another reply"
+        )),
+        Err(_) => Err(format!(
+            "harness on {network} answered Askable in a shape this app does not read"
+        )),
     }
 }
 
@@ -155,6 +201,23 @@ mod tests {
         assert_eq!(parsed.program, quickchat::PROGRAM);
         assert_eq!(parsed.tail, vec!["9".to_string()]);
         assert_eq!(link("", 9), None);
+    }
+
+    #[test]
+    fn harness_askable_page_is_the_list_and_another_reply_is_refused() {
+        let page = PageResponse {
+            height: 9,
+            items: vec![AskableAgent {
+                agent: 21,
+                name: "tech".into(),
+            }],
+            next: None,
+        };
+        let answer = abi::encode(&harness::Reply::Askable(page.clone()));
+        assert_eq!(askable_page("n", &answer), Ok(page));
+        let other = abi::encode(&harness::Reply::Topic(None));
+        assert!(askable_page("n", &other).is_err());
+        assert!(askable_page("n", &[0xff]).is_err());
     }
 
     #[test]

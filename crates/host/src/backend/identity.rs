@@ -64,51 +64,6 @@ pub async fn foreign(
     }
 }
 
-pub async fn answering_agents(
-    client: &RpcClient,
-    seat: &NetworkSeat,
-    reader: u64,
-) -> Result<Vec<super::AnsweringAgent>, String> {
-    let (network, signer) = (seat.network(), seat.query_signer());
-    let mut accounts = Vec::new();
-    let mut after = None;
-    loop {
-        let page = identity::PageRequest { after, limit: None };
-        let asked = identity::Query::List { page };
-        let identity::Reply::Accounts(read) =
-            noded_client::identity::ask(client, network, asked, &*signer).await?
-        else {
-            return Err(format!(
-                "identity on {network} answered List with another reply"
-            ));
-        };
-        accounts.extend(read.items);
-        let Some(next) = read.next else {
-            break;
-        };
-        after = Some(next);
-    }
-    let mut narrowed = Vec::new();
-    let mut after = None;
-    loop {
-        let page = identity::PageRequest { after, limit: None };
-        let asked = identity::Query::Narrowed { page };
-        let identity::Reply::Narrowed(read) =
-            noded_client::identity::ask(client, network, asked, &*signer).await?
-        else {
-            return Err(format!(
-                "identity on {network} answered Narrowed with another reply"
-            ));
-        };
-        narrowed.extend(read.items);
-        let Some(next) = read.next else {
-            break;
-        };
-        after = Some(next);
-    }
-    Ok(super::answering(&accounts, &narrowed, reader))
-}
-
 pub async fn submit_seated(
     client: &RpcClient,
     seat: &NetworkSeat,

@@ -32,7 +32,6 @@ pub struct Prefs {
     pub look: design::Look,
     pub view_bytes: Option<u64>,
     pub spotlight_recent: backend::SpotlightRecent,
-    pub quickchat_agents: backend::QuickchatAgents,
     pub halos_off: Vec<String>,
     /// The app asked once whether to open at login, answered either way.
     pub login_asked: bool,
@@ -133,7 +132,6 @@ impl Prefs {
             look: backend::load_look(),
             view_bytes: backend::load_view_bytes(),
             spotlight_recent: backend::load_spotlight_recent(),
-            quickchat_agents: backend::load_quickchat_agents(),
             halos_off: backend::load_halos_off(),
             login_asked: backend::load_login_asked(),
         }
@@ -216,13 +214,6 @@ impl Slice<Prefs> {
         let recent = self.get().spotlight_recent.noted(chain, key);
         backend::save_spotlight_recent(&recent);
         self.edit(|prefs| prefs.spotlight_recent = recent, cx);
-    }
-
-    pub fn set_quickchat_agent(&mut self, chain: &str, agent: u64, cx: &mut Context<Self>) {
-        let _timed = timed();
-        let agents = self.get().quickchat_agents.chosen(chain, agent);
-        backend::save_quickchat_agents(&agents);
-        self.edit(|prefs| prefs.quickchat_agents = agents, cx);
     }
 
     pub fn set_halo_on(&mut self, chain: &str, on: bool, cx: &mut Context<Self>) {
@@ -319,7 +310,6 @@ impl Slice<Prefs> {
                 prefs.look = loaded.look;
                 prefs.view_bytes = loaded.view_bytes;
                 prefs.spotlight_recent = loaded.spotlight_recent;
-                prefs.quickchat_agents = loaded.quickchat_agents;
             },
             cx,
         );

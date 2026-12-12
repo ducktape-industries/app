@@ -27,7 +27,7 @@ mod teardown;
 mod toast;
 mod wakes;
 
-pub use account::{Account, AccountEvent, AccountState, AnsweringAgents, Secret, Standing, Visit};
+pub use account::{Account, AccountEvent, AccountState, AskableAgents, Secret, Standing, Visit};
 pub use chain::Chain;
 pub use founding::{
     Adding, Attached, Choice, Course, Founded, Founding, FoundingState, HARNESS, Heard, Input,
@@ -184,18 +184,7 @@ impl Net {
             .update(cx, |toast, cx| toast.follow(&session, &account, cx));
         let seats = {
             let network = network.clone();
-            let prefs = common.prefs.clone();
-            cx.new(|cx| {
-                Seats::new(
-                    &session,
-                    &account,
-                    &prefs,
-                    &rail,
-                    &notifications,
-                    network,
-                    cx,
-                )
-            })
+            cx.new(|cx| Seats::new(&session, &account, &rail, &notifications, network, cx))
         };
         Self {
             network,

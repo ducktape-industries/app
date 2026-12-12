@@ -12,7 +12,7 @@
 //! program's notifier on its network (`runtime::notifier`) is handed the
 //! same session and has what it asks routed as a pane's.
 use super::rail::Opening;
-use super::{Account, Notifications, Prefs, Rail, Session, Slice};
+use super::{Account, Notifications, Rail, Session};
 use crate::runtime::{Intent, Network, Opener, Placed, Seat, Turn};
 use futures::StreamExt as _;
 use gpui_kit::{
@@ -74,7 +74,6 @@ pub struct Seats {
     map: BTreeMap<u64, Routed>,
     session: Entity<Session>,
     account: Entity<Account>,
-    prefs: Entity<Slice<Prefs>>,
     rail: Entity<Rail>,
     notifications: Entity<Notifications>,
     network: Arc<Network>,
@@ -90,7 +89,6 @@ impl Seats {
     pub fn new(
         session: &Entity<Session>,
         account: &Entity<Account>,
-        prefs: &Entity<Slice<Prefs>>,
         rail: &Entity<Rail>,
         notifications: &Entity<Notifications>,
         network: Arc<Network>,
@@ -113,11 +111,9 @@ impl Seats {
             _observing: vec![
                 cx.observe(session, |this, _, cx| this.props_moved(cx)),
                 cx.observe(account, |this, _, cx| this.props_moved(cx)),
-                cx.observe(prefs, |this, _, cx| this.publish_quickchat_agents(cx)),
             ],
             session: session.clone(),
             account: account.clone(),
-            prefs: prefs.clone(),
             rail: rail.clone(),
             notifications: notifications.clone(),
             network,
@@ -126,7 +122,6 @@ impl Seats {
         this.network.set_key(this.key.clone());
         this.props = this.encode(cx);
         this.network.set_props(this.props.clone());
-        this.publish_quickchat_agents(cx);
         this
     }
 
@@ -156,21 +151,6 @@ impl Seats {
         crate::runtime::key_props(self.account.read(cx).key().as_ref())
     }
 
-    fn publish_quickchat_agents(&self, cx: &App) {
-        let chain = &self.session.read(cx).get().chain;
-        if chain.is_empty() {
-            return;
-        }
-        let held = self.account.read(cx);
-        let answering = (held.get().answering_agents.as_ref())
-            .filter(|answering| answering.network == held.network())
-            .and_then(|answering| answering.read.as_ref().ok())
-            .map_or(&[][..], Vec::as_slice);
-        let chosen = self.prefs.read(cx).get().quickchat_agents.of(chain);
-        let agents = crate::runtime::quickchat::agents_of(chosen, answering);
-        crate::runtime::quickchat::publish(chain, agents);
-    }
-
     fn key_moved(&mut self, cx: &mut Context<Self>) {
         let key = self.encode_key(cx);
         if key == self.key {
@@ -186,7 +166,6 @@ impl Seats {
 
     fn props_moved(&mut self, cx: &mut Context<Self>) {
         self.key_moved(cx);
-        self.publish_quickchat_agents(cx);
         let props = self.encode(cx);
         if props == self.props {
             return;
@@ -345,9 +324,6 @@ impl Seats {
                     None => crate::runtime::create::end(ask),
                 }
             }
-            Intent::ChooseQuickchatAgent(chain, agent) => self
-                .prefs
-                .update(cx, |prefs, cx| prefs.set_quickchat_agent(&chain, agent, cx)),
             Intent::FrameAsk(..)
             | Intent::FrameAnswer(..)
             | Intent::LinkShows(..)

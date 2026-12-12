@@ -5,7 +5,7 @@
 //! ([`identity`]), joining it from another device ([`join`]), with a passkey ([`passkey`]) or with a
 //! recovery key (`recovery`, feature `recovery`); the blobs read from the
 //! node, kept on disk by their ids ([`blobs`]); asking an agent from
-//! Spotlight ([`quickchat`]); finding typed text in message and page
+//! Spotlight, among those harness says the account may ask ([`quickchat`]); finding typed text in message and page
 //! bodies for Spotlight ([`search`]); a view's
 //! wasm out of its program's blob ([`views`]); prefs.json ([`prefs`]) and
 //! the recent-nodes list ([`endpoints`]); where the host keeps its files
@@ -25,7 +25,6 @@ pub mod live;
 pub mod passkey;
 mod prefs;
 pub mod quickchat;
-mod quickchat_agent;
 #[cfg(feature = "recovery")]
 pub mod recovery;
 pub mod search;
@@ -54,10 +53,6 @@ pub use prefs::{
     save_launcher_shortcut, save_layout, save_login_asked, save_look, save_motion,
     save_open_groups, save_sidebar_width, save_text_size, save_verification, save_view_bytes,
     seat_views_in, view_bytes,
-};
-pub use quickchat_agent::{
-    AnsweringAgent, ChosenAgent, QuickchatAgents, answering, load_quickchat_agents,
-    save_quickchat_agents,
 };
 pub use session::{KeySeat, KeySeats, NetworkSeat, Opened, Seated, anchor, signed_query};
 #[cfg(any(test, feature = "test-support"))]

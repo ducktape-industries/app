@@ -98,7 +98,6 @@ pub mod create;
 mod framing;
 mod items;
 mod lists;
-pub mod quickchat;
 mod reads;
 mod replies;
 pub(super) mod screen;
@@ -617,8 +616,6 @@ pub(super) fn answer(
         (Capability::Host, "read_places") => reads::follow(view, id, payload),
         (Capability::Host, "notice_counts") => reads::count(view, id, payload),
         (Capability::Host, "shown") => reads::told(view, id, payload),
-        (Capability::Host, "quickchat_agents") => quickchat::follow(view, id),
-        (Capability::Host, "choose_quickchat_agent") => quickchat::choose(view, id, payload),
         (Capability::Slot, _) if !slot::seated(view) => return false,
         (Capability::Slot, "windows") => slot::follow_windows(view, id),
         (Capability::Slot, "rail") => slot::follow_rail(view, id),

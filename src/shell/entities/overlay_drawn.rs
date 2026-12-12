@@ -196,14 +196,16 @@ impl OverlaySources {
                 AskNetwork {
                     label: label.unwrap_or_else(|| session.network.clone()),
                     connected: session.connected,
-                    agents: (reads.read(&net.account).get().answering_agents.as_ref())
-                        .map(|answering| answering.read.clone()),
-                    chosen: prefs.quickchat_agents.of(&chain),
+                    agents: (reads.read(&net.account).get().askable.as_ref())
+                        .map(|askable| askable.read.clone()),
+                    picked: (spotlight.ask_picked.as_ref())
+                        .filter(|(picked_on, _)| *picked_on == chain)
+                        .map(|(_, agent)| *agent),
                     chain,
                 }
             })
             .collect();
-        let picked = spotlight.ask_chain.as_deref();
+        let picked = (spotlight.ask_picked.as_ref()).map(|(chain, _)| chain.as_str());
         Some(AskDrawn::of(networks, picked, &prefs.spotlight_recent))
     }
 

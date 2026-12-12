@@ -449,7 +449,6 @@ fn passes_up_from_a_frame(intent: &Intent) -> bool {
         | Intent::OpenPaneInFront(_)
         | Intent::OpenArtifact(_)
         | Intent::Show(_)
-        | Intent::ChooseQuickchatAgent(..)
         | Intent::Notified => true,
         Intent::Badge(_)
         | Intent::Title(_)

@@ -49,17 +49,17 @@ pub struct AccountState {
     pub welcome: bool,
     pub presumed_signed_in: bool,
     pub guest_signs_with_home_key: bool,
-    pub answering_agents: Option<AnsweringAgents>,
+    pub askable: Option<AskableAgents>,
     pub recovery_to_move: bool,
 }
 
-/// The agents that answer `reader` on `network`, as Settings offers them for quickchat, or why
-/// they could not be read: read each time the account resolves.
+/// The agents harness says `reader` may ask on `network`, as Spotlight's Ask offers them, or
+/// why they could not be read: read each time the account resolves.
 #[derive(Clone, Debug, PartialEq)]
-pub struct AnsweringAgents {
+pub struct AskableAgents {
     pub network: String,
     pub reader: u64,
-    pub read: Result<Vec<backend::AnsweringAgent>, String>,
+    pub read: Result<Vec<backend::quickchat::AskableAgent>, String>,
 }
 
 /// Where this device stands on the network in hand, as every surface that shows the account draws it.
@@ -692,7 +692,7 @@ impl Account {
             cx,
         );
         if let Some(reader) = reader {
-            self.read_answering_agents(reader, cx);
+            self.read_askable(reader, cx);
             self.move_key(reader, cx);
         }
     }
@@ -741,18 +741,17 @@ impl Account {
     #[cfg(not(feature = "recovery"))]
     fn read_recovery_words(&mut self, _account: u64, _cx: &mut Context<Self>) {}
 
-    fn read_answering_agents(&mut self, reader: u64, cx: &mut Context<Self>) {
+    fn read_askable(&mut self, reader: u64, cx: &mut Context<Self>) {
         let (client, asked) = (self.client(), self.seat.clone());
         let network = asked.network().to_owned();
-        let work =
-            async move { backend::identity::answering_agents(&client, &asked, reader).await };
+        let work = async move { backend::quickchat::askable(&client, &asked, reader).await };
         spawn_on_runtime(cx, work, move |this, read, cx| {
-            let answering = AnsweringAgents {
+            let askable = AskableAgents {
                 network,
                 reader,
                 read,
             };
-            this.edit(|state| state.answering_agents = Some(answering), cx);
+            this.edit(|state| state.askable = Some(askable), cx);
         })
         .detach();
     }

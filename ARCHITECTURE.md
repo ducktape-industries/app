@@ -462,10 +462,7 @@ its meaning; the host and the views name the const, never the string.
    `host.route`, `host.showing`, `host.screen`, `host.offset`, `host.id`,
    `link.open`, `link.window`, `link.pane`, `clock.ticks`) are answered at once from app state
    (`host.screen` is a subscription to the routes the program's views show
-   on screen, `kernel/screen.rs`; `host.quickchat_agents` one to the
-   network's quickchat agent and the agents offered for it, as `Seats`
-   publishes them, and `host.choose_quickchat_agent` takes one of those back
-   to `Seats` as `Intent::ChooseQuickchatAgent`, `kernel/quickchat.rs`); node methods are spawned. Three kinds
+   on screen, `kernel/screen.rs`); node methods are spawned. Three kinds
    never reach the kernel and are handled in `View::answer` after it
    returns `false`: `host.widget` (the one MessagePack method: a `WidgetCommand`),
    `host.session` (the props subscription) and `host.log`.
@@ -826,11 +823,7 @@ draws nothing.
   link names, `Pane::link`), `Notified` →
   `Notifications::refresh`, `Seated` → every desk holding the view
   settles (a window placed before its view came widens to it), `OpenLink`
-  → `Windows::open_link`, from that pane, `ChooseQuickchatAgent` →
-  `Prefs::set_quickchat_agent` on the network the view asked on. From the
-  prefs' quickchat agent of its network and the agents the account reads as
-  answering it, it publishes that network's `host.quickchat_agents`
-  (`runtime::quickchat`). `Seats` holds `Windows` weakly.
+  → `Windows::open_link`, from that pane. `Seats` holds `Windows` weakly.
 - **Where a new window opens** (`Windows::open_window`, `src/shell/address.rs`).
   The first window is the host's own; every window opened beside it is the
   host's to open (`OsServices::open_window`), asked with the window's
@@ -901,8 +894,9 @@ draws nothing.
   through `backend::search::bodies`, the hits listed under Messages and Pages
   after the title rows, an answer for a text no longer typed left out), ⌘E opens it in Ask or
   turns an open one to Ask (`Windows::ask_spotlight`; Tab switches the two
-  in the dialog), where ↵ sends what is typed to the chosen network's
-  quickchat agent as a new quickchat in one quickchat `Ask` op
+  in the dialog), where ↵ sends what is typed, to the chip network's agent
+  picked in Ask's menu while harness still lists it as `Askable`, else to
+  harness's first `Askable` agent there, as a new quickchat in one quickchat `Ask` op
   (`backend::quickchat::ask`, a resend reusing its message id) and opens
   it (`Windows::ask`), the app outlives its last window
   (`QuitMode::Explicit` while headless), and

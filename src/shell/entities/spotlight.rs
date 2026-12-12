@@ -5,7 +5,7 @@
 use super::{Picked, RowNetwork, Slice, Spot, SpotRow};
 use crate::backend::SpotlightRecent;
 use crate::runtime::{RailRow, Ships};
-use ducktape_host::backend::AnsweringAgent;
+use ducktape_host::backend::quickchat::AskableAgent;
 use ducktape_host::backend::quickchat::Asked;
 use ducktape_host::backend::search::{Bodies, Found};
 use ducktape_host::session::NetworkAction;
@@ -18,7 +18,7 @@ pub(crate) struct SpotlightState {
     pub(crate) mode: Mode,
     pub(crate) menu: Option<usize>,
     pub(crate) asking: Asking,
-    pub(crate) ask_chain: Option<String>,
+    pub(crate) ask_picked: Option<(String, u64)>,
     pub(crate) searched: Searched,
 }
 
@@ -112,10 +112,10 @@ impl Spotlight {
         self.edit(|spotlight| spotlight.menu_moved(down, rows), cx);
     }
 
-    pub(crate) fn chose_network(&mut self, chain: String, cx: &mut Context<Self>) {
+    pub(crate) fn chose_agent(&mut self, chain: String, agent: u64, cx: &mut Context<Self>) {
         self.edit(
             |spotlight| {
-                spotlight.ask_chain = Some(chain);
+                spotlight.ask_picked = Some((chain, agent));
                 spotlight.menu = None;
             },
             cx,
@@ -489,15 +489,29 @@ impl SpotlightState {
 pub(crate) const ASK: &str = "ask";
 
 /// A network Ask can send to: its chain and name, whether its node answers now, the agents
-/// that answer the account there (none while reading, or why they could not be read), and
-/// its quickchat agent.
+/// harness says the account may ask there (none while reading, or why they could not be
+/// read), and the one picked on it in the menu.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct AskNetwork {
     pub(crate) chain: String,
     pub(crate) label: String,
     pub(crate) connected: bool,
-    pub(crate) agents: Option<Result<Vec<AnsweringAgent>, String>>,
-    pub(crate) chosen: Option<u64>,
+    pub(crate) agents: Option<Result<Vec<AskableAgent>, String>>,
+    pub(crate) picked: Option<u64>,
+}
+
+impl AskNetwork {
+    /// The agent an ask here goes to: the one picked while harness still lists it, else the
+    /// first harness lists.
+    pub(crate) fn chosen(&self) -> Option<u64> {
+        let Some(Ok(agents)) = &self.agents else {
+            return None;
+        };
+        let listed = |agent: &u64| agents.iter().any(|askable| askable.agent == *agent);
+        self.picked
+            .filter(listed)
+            .or_else(|| agents.first().map(|askable| askable.agent))
+    }
 }
 
 /// What Ask draws: every network it can send to, and the one its chip names.
@@ -512,7 +526,7 @@ pub(crate) struct AskDrawn {
 pub(crate) struct AgentRow {
     pub(crate) chain: String,
     pub(crate) network: String,
-    pub(crate) agent: AnsweringAgent,
+    pub(crate) agent: AskableAgent,
     pub(crate) chosen: bool,
 }
 
@@ -542,7 +556,7 @@ impl AskDrawn {
     /// The agent an ask goes to now: the chip network's quickchat agent.
     pub(crate) fn agent(&self) -> Option<(String, u64)> {
         let network = self.network()?;
-        Some((network.chain.clone(), network.chosen?))
+        Some((network.chain.clone(), network.chosen()?))
     }
 
     /// The chip's words: the agent and its network, or what is missing.
@@ -550,12 +564,12 @@ impl AskDrawn {
         let Some(network) = self.network() else {
             return "No network".into();
         };
-        let Some(chosen) = network.chosen else {
+        let Some(chosen) = network.chosen() else {
             return "Choose agent".into();
         };
         let named = (network.agents.as_ref())
             .and_then(|read| read.as_ref().ok())
-            .and_then(|agents| agents.iter().find(|agent| agent.number == chosen))
+            .and_then(|agents| agents.iter().find(|agent| agent.agent == chosen))
             .map(|agent| agent.name.clone())
             .unwrap_or_else(|| format!("account {chosen}"));
         format!("{named} \u{b7} {}", network.label)
@@ -568,11 +582,12 @@ impl AskDrawn {
             let Some(Ok(agents)) = &network.agents else {
                 continue;
             };
+            let chosen = network.chosen();
             rows.extend(agents.iter().map(|agent| AgentRow {
                 chain: network.chain.clone(),
                 network: network.label.clone(),
                 agent: agent.clone(),
-                chosen: network.chosen == Some(agent.number),
+                chosen: chosen == Some(agent.agent),
             }));
         }
         rows
@@ -582,7 +597,7 @@ impl AskDrawn {
     pub(crate) fn menu_start(&self) -> usize {
         let chosen = self.agent();
         (self.menu().iter())
-            .position(|row| Some((row.chain.clone(), row.agent.number)) == chosen)
+            .position(|row| Some((row.chain.clone(), row.agent.agent)) == chosen)
             .unwrap_or_default()
     }
 }
@@ -1033,20 +1048,20 @@ mod ask_tests {
     use super::*;
     use ducktape_host::backend::RecentRow;
 
-    fn agent(number: u64, name: &str) -> AnsweringAgent {
-        AnsweringAgent {
-            number,
+    fn agent(number: u64, name: &str) -> AskableAgent {
+        AskableAgent {
+            agent: number,
             name: name.into(),
         }
     }
 
-    fn network(chain: &str, agents: &[(u64, &str)], chosen: Option<u64>) -> AskNetwork {
+    fn network(chain: &str, agents: &[(u64, &str)], picked: Option<u64>) -> AskNetwork {
         AskNetwork {
             chain: chain.into(),
             label: format!("{chain} net"),
             connected: true,
             agents: Some(Ok(agents.iter().map(|(n, name)| agent(*n, name)).collect())),
-            chosen,
+            picked,
         }
     }
 
@@ -1073,8 +1088,8 @@ mod ask_tests {
     fn the_chip_names_the_network_asked_on_last_then_the_first() {
         let drawn = AskDrawn::of(two(), None, &asked_on(&["b", "a"]));
         assert_eq!(drawn.at, Some(1));
-        assert_eq!(drawn.chip(), "Choose agent");
-        assert_eq!(drawn.agent(), None);
+        assert_eq!(drawn.chip(), "ops \u{b7} b net");
+        assert_eq!(drawn.agent(), Some(("b".into(), 5)));
         let drawn = AskDrawn::of(two(), None, &SpotlightRecent::default());
         assert_eq!(drawn.at, Some(0));
         assert_eq!(drawn.chip(), "tech \u{b7} a net");
@@ -1100,10 +1115,24 @@ mod ask_tests {
         let drawn = AskDrawn::of(networks, None, &SpotlightRecent::default());
         let menu = drawn.menu();
         let named: Vec<(&str, u64, bool)> = (menu.iter())
-            .map(|row| (row.chain.as_str(), row.agent.number, row.chosen))
+            .map(|row| (row.chain.as_str(), row.agent.agent, row.chosen))
             .collect();
-        assert_eq!(named, [("a", 21, true), ("a", 17, false), ("b", 5, false)]);
+        assert_eq!(named, [("a", 21, true), ("a", 17, false), ("b", 5, true)]);
         assert_eq!(drawn.menu_start(), 0);
+    }
+
+    #[test]
+    fn a_picked_agent_harness_no_longer_lists_falls_to_its_first() {
+        let kept = network("a", &[(21, "tech"), (17, "chief")], Some(17));
+        assert_eq!(kept.chosen(), Some(17));
+        let gone = network("a", &[(21, "tech")], Some(17));
+        assert_eq!(gone.chosen(), Some(21));
+        let unread = AskNetwork {
+            agents: None,
+            ..network("a", &[], Some(17))
+        };
+        assert_eq!(unread.chosen(), None);
+        assert_eq!(network("a", &[], None).chosen(), None);
     }
 
     #[test]

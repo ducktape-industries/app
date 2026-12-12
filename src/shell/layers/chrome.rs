@@ -134,7 +134,6 @@ pub(in crate::shell) struct Chrome {
     slot_seat: Option<(u64, Subscription)>,
     ages: Option<Task<()>>,
     bell_rows: Option<bell::BellRows>,
-    quickchat_open: bool,
     _subscriptions: [Subscription; 4],
 }
 
@@ -165,7 +164,6 @@ impl Chrome {
                 this.keys_left(window, cx)
             }),
             cx.observe_in(&own.overlays, window, |this, overlays, window, cx| {
-                this.quickchat_open = false;
                 let open = *overlays.read(cx).get();
                 this.ages_follow(&open, cx);
                 this.bell_follows(&open, window, cx);
@@ -198,7 +196,6 @@ impl Chrome {
             slot_seat: None,
             ages: None,
             bell_rows: None,
-            quickchat_open: false,
             _subscriptions: subscriptions,
         };
         let open = *own.overlays.read(cx).get();
