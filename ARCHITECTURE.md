@@ -399,12 +399,22 @@ its first tree drawn and installed by `swapped`, and its `attach` asks
 again for what its state wants. Input heard since the snapshot, and a tick
 in flight at the death, end with the dead page. A death under the revive
 stops the view with its reason. The desktop runs views in this process and
-keeps no snapshot.
+revives none, so it keeps no snapshot for a revive.
 Pictures move over. A new instance means a new `generation` on
 `Seat`: handler ids are fresh, and only `NativePresentation`
 (field text, selection, focus, scroll offsets, decoded pictures) carries
 across into the new `ViewTree`. A snapshot the new code refuses falls back
 to `init`.
+
+A pane leaving its desk keeps its view's state past the instance while
+`Limits::snapshot_to_disk` holds (the desktop and the phone): `Seat::hide`
+asks the view for its snapshot (`seat::leave_in`, after a tick in flight
+lands), and `runtime::left` keeps it beside the program's store
+(`<store>/<chain>[/accounts/<n>]/<program>.left/<sha256 of the route>`).
+The next instance seated on that route (after a network switch, a pane
+reopened, a link) starts from it (`seat::start_in`, `View::started_from`,
+the restore half a swap runs) and draws what it read before its first
+frame, and the file goes as it is taken up.
 
 **What fails how.** A seat that has no view holds a `Standin`
 (`seat/standin.rs`, compared: it notifies only when the words move) that

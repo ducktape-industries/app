@@ -283,7 +283,7 @@ impl OsServices for DesktopOs {
             preload: Preload::Compile,
             // wasmtime runs in this process: an instance dies with the app
             snapshot_every: None,
-            snapshot_to_disk: false,
+            snapshot_to_disk: true,
         }
     }
 

@@ -428,8 +428,37 @@ impl View {
         if let Some(kept) = &mut self.kept {
             kept.asked = Some(self.ticks);
         }
+        self.begin_state()
+    }
+
+    pub fn begin_state(&mut self) -> async_channel::Receiver<Landed> {
         self.running.begin_snapshot();
         self.landing()
+    }
+
+    pub fn left_landed(&mut self, landed: Landed) -> Option<Vec<u8>> {
+        match self.snapshot_landed(landed) {
+            Ok(Snapshot::Taken(state)) => Some(state),
+            Ok(Snapshot::Refused(refusal)) => {
+                state_dropped(
+                    self.program,
+                    self.hash.as_ref(),
+                    "snapshot_refused",
+                    &refusal,
+                );
+                None
+            }
+            Err(_) => None,
+        }
+    }
+
+    pub fn left_its_tick(&mut self, landed: Landed) {
+        drop(self.tick_call.take());
+        self.ticking = false;
+        let faulted = matches!(landed, Landed::Fault(_));
+        if faulted {
+            self.fault = Some(unexpected(landed));
+        }
     }
 
     pub fn kept_landed(&mut self, landed: Landed) {
@@ -529,11 +558,33 @@ impl View {
     /// the drawn view keeps it until the next try. Its first tree is
     /// verified. Every answer is awaited as it lands.
     async fn prepared(
-        mut fresh: Self,
+        fresh: Self,
         (state, ambient): (Option<Vec<u8>>, Ambient),
         shown: &str,
         timing: &mut LoadTiming,
     ) -> Result<Self, Failure> {
+        let mut fresh = fresh.started_from(state, shown, timing).await?;
+        fresh.seed(ambient);
+        let framed = Instant::now();
+        let frame = fresh.first_frame(shown).await;
+        let first_frame = framed.elapsed();
+        timing.first_frame = Some(first_frame);
+        crate::perf::record(
+            fresh.perf_key(),
+            "first_frame",
+            first_frame.as_micros() as u64,
+        );
+        frame.map_err(|reason| fresh.failure(reason))?;
+        Ok(fresh)
+    }
+
+    pub async fn started_from(
+        self,
+        state: Option<Vec<u8>>,
+        shown: &str,
+        timing: &mut LoadTiming,
+    ) -> Result<Self, Failure> {
+        let mut fresh = self;
         let carried = match state {
             Some(state) => {
                 let restored = Instant::now();
@@ -575,17 +626,6 @@ impl View {
         if !carried {
             fresh.timed_inited(shown, timing).await?;
         }
-        fresh.seed(ambient);
-        let framed = Instant::now();
-        let frame = fresh.first_frame(shown).await;
-        let first_frame = framed.elapsed();
-        timing.first_frame = Some(first_frame);
-        crate::perf::record(
-            fresh.perf_key(),
-            "first_frame",
-            first_frame.as_micros() as u64,
-        );
-        frame.map_err(|reason| fresh.failure(reason))?;
         Ok(fresh)
     }
 

@@ -489,6 +489,17 @@ pub(super) fn path(store: &Path, chain: &str, program: &str) -> PathBuf {
         .join(format!("{}.borsh", escaped(program)))
 }
 
+pub(super) fn left_beside(chain: &str, program: &str, props: &Option<Vec<u8>>) -> Option<PathBuf> {
+    let session = props.as_deref().and_then(session_of).unwrap_or_default();
+    let network = store_of(None).join(escaped(chain));
+    let folder = match (chain.is_empty(), session.signer.is_empty(), session.account) {
+        (true, _, _) | (false, false, None) => return None,
+        (false, true, _) => network,
+        (false, false, Some(number)) => accounts(&network, number),
+    };
+    Some(folder.join(format!("{}.left", escaped(program))))
+}
+
 fn located(store: &Path, chain: &str, seat: Seat, program: &str) -> File {
     let device = path(store, chain, program);
     let network = store.join(escaped(chain));

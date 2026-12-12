@@ -26,6 +26,7 @@ mod clipboard;
 pub mod code;
 pub mod consent;
 mod kernel;
+mod left;
 pub(crate) mod notifier;
 pub mod notify;
 mod owners;
@@ -247,6 +248,14 @@ pub fn take_route(network: &Network, program: &'static str, instance: u64) -> Op
         .lock()
         .expect("pending routes")
         .remove(&(network.id, program, instance))
+}
+
+fn route_waiting(network: &Network, program: &'static str, instance: u64) -> Option<String> {
+    pending_routes()
+        .lock()
+        .expect("pending routes")
+        .get(&(network.id, program, instance))
+        .cloned()
 }
 
 type Answers = Mutex<std::collections::BTreeMap<(u64, &'static str, u64), wire::methods::Answered>>;

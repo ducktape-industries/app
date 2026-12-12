@@ -959,7 +959,41 @@ impl Seat {
     pub fn hide(&mut self, cx: &mut App) -> Vec<Intent> {
         let mut intents = self.frames.hide_all(cx);
         intents.extend(self.hide_view(cx));
+        self.leave(cx);
         intents
+    }
+
+    fn leave(&mut self, cx: &mut App) {
+        let mut locked = lock(&self.mounted);
+        let props = locked.props.clone();
+        let generation = self.generation;
+        let Mounted { slot, owned, .. } = &mut *locked;
+        let Slot::Ready(view) = slot else {
+            return;
+        };
+        let owns = generation == view.seated_generation()
+            && (self.alive.as_ref()).is_some_and(|alive| Arc::ptr_eq(alive, &view.alive));
+        let has_a_state = owns && view.ticks > 0 && view.fault.is_none() && !*owned;
+        let leaves_its_state = has_a_state && !backgrounded(cx);
+        if !leaves_its_state {
+            return;
+        }
+        let route = view.showing.clone().unwrap_or_default();
+        let located = crate::runtime::left::located(&view.connection, view.program, &route, &props);
+        let Some(path) = located else {
+            return;
+        };
+        *owned = true;
+        let alive = view.alive.clone();
+        drop(locked);
+        self._landing = None;
+        self.in_flight = None;
+        let (mounted, network, program) =
+            (self.mounted.clone(), self.network.clone(), self.program);
+        cx.spawn(async move |_: &mut gpui_kit::AsyncApp| {
+            leave_in(mounted, network, program, alive, path).await
+        })
+        .detach();
     }
 
     fn hide_view(&mut self, cx: &mut App) -> Vec<Intent> {

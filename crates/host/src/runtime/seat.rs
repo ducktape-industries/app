@@ -520,12 +520,17 @@ impl fmt::Display for Failure {
 pub(super) type Registry = Mutex<HashMap<(&'static str, u64), Arc<Mutex<Mounted>>>>;
 
 pub(super) fn let_go(network: &Network, program: &'static str, instance: u64) {
-    let mut registry = lock(&network.seats);
-    let Some(seat) = registry.remove(&(program, instance)) else {
+    let Some(seat) = lock(&network.seats).remove(&(program, instance)) else {
         return;
     };
-    if !registry.contains_key(&(program, 0)) && lock(&seat).step_back() {
-        registry.insert((program, 0), seat);
+    put_back(network, program, &seat);
+}
+
+fn put_back(network: &Network, program: &'static str, seat: &Arc<Mutex<Mounted>>) {
+    let mut registry = lock(&network.seats);
+    let spare = !registry.contains_key(&(program, 0)) && lock(seat).step_back();
+    if spare {
+        registry.insert((program, 0), seat.clone());
     }
 }
 
@@ -1266,7 +1271,7 @@ pub(super) async fn swap_in(mounted: Arc<Mutex<Mounted>>, program: &'static str)
 }
 
 pub(super) async fn start_in(mounted: Arc<Mutex<Mounted>>, program: &'static str) {
-    let (pending, instance) = {
+    let (pending, instance, props) = {
         let mut locked = lock(&mounted);
         let Some(pending) = locked.to_start.take() else {
             return;
@@ -1274,7 +1279,7 @@ pub(super) async fn start_in(mounted: Arc<Mutex<Mounted>>, program: &'static str
         if pending.generation != locked.generation {
             return;
         }
-        (pending, locked.instance)
+        (pending, locked.instance, locked.props.clone())
     };
     let Parked {
         code,
@@ -1286,10 +1291,9 @@ pub(super) async fn start_in(mounted: Arc<Mutex<Mounted>>, program: &'static str
     } = *pending;
     let started = async {
         let on = asked_of.current();
-        let mut fresh =
-            View::seated_from(program, instance, &code, &shown, &on, &mut timing).await?;
-        fresh.timed_inited(&shown, &mut timing).await?;
-        Ok::<View, Failure>(fresh)
+        let fresh = View::seated_from(program, instance, &code, &shown, &on, &mut timing).await?;
+        let left = super::left::take(&on, program, instance, &props);
+        fresh.started_from(left, &shown, &mut timing).await
     }
     .await;
     let (state, reason) = match &started {
@@ -1364,6 +1368,44 @@ pub(super) async fn keep_in(mounted: Arc<Mutex<Mounted>>) {
     }
     locked.owned = false;
     locked.wake.send_replace(());
+}
+
+pub(super) async fn leave_in(
+    mounted: Arc<Mutex<Mounted>>,
+    network: Arc<Network>,
+    program: &'static str,
+    alive: Arc<()>,
+    path: PathBuf,
+) {
+    let in_flight = left_view(&mut lock(&mounted), &alive)
+        .filter(|view| view.ticking())
+        .map(|view| view.landing());
+    if let Some(landing) = in_flight {
+        let landed = super::view::next(&landing).await;
+        if let Some(view) = left_view(&mut lock(&mounted), &alive) {
+            view.left_its_tick(landed);
+        }
+    }
+    let asked = left_view(&mut lock(&mounted), &alive)
+        .filter(|view| view.fault.is_none())
+        .map(|view| view.begin_state());
+    if let Some(landing) = asked {
+        let landed = super::view::next(&landing).await;
+        let state =
+            left_view(&mut lock(&mounted), &alive).and_then(|view| view.left_landed(landed));
+        if let Some(state) = state {
+            super::left::keep(path, state);
+        }
+    }
+    lock(&mounted).owned = false;
+    put_back(&network, program, &mounted);
+}
+
+fn left_view<'a>(locked: &'a mut Mounted, alive: &Arc<()>) -> Option<&'a mut View> {
+    match &mut locked.slot {
+        Slot::Ready(view) => Arc::ptr_eq(&view.alive, alive).then_some(view.as_mut()),
+        _ => None,
+    }
 }
 
 pub(super) async fn take_up(mounted: Arc<Mutex<Mounted>>) {

@@ -772,9 +772,8 @@ pub struct Limits {
     /// it as a swap is. `None` where an instance cannot die without the app
     /// (the desktop: wasmtime runs in this process); the phone's JSC page: 1 s.
     pub snapshot_every: Option<std::time::Duration>,
-    /// Whether settled snapshots are written under `Dirs::data` so a cold
-    /// start reopens where the person was. Phone true; desktop false.
-    /// Not read yet: the phone's persistence (SPEC §7.5) reads it.
+    /// Whether a pane's view snapshot is kept on disk as the pane leaves, beside its program's
+    /// store, for the next instance seated on its route to restore (`runtime::left`).
     pub snapshot_to_disk: bool,
 }
 
@@ -1219,6 +1218,15 @@ pub mod testing {
     }
 
     thread_local! {
+        static SNAPSHOT_TO_DISK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// `Limits::snapshot_to_disk` on this test thread from now on.
+    pub fn snapshot_to_disk_for_test(kept: bool) {
+        SNAPSHOT_TO_DISK.set(kept);
+    }
+
+    thread_local! {
         /// This test thread's `OsFacts::touch_first`: the desktop's `false`
         /// unless a test draws for a finger ([`touch_first_for_test`]).
         static TOUCH_FIRST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -1584,7 +1592,7 @@ pub mod testing {
                     .map_or(1, std::num::NonZeroUsize::get),
                 preload: Preload::Compile,
                 snapshot_every: SNAPSHOT_EVERY.get(),
-                snapshot_to_disk: false,
+                snapshot_to_disk: SNAPSHOT_TO_DISK.get(),
             }
         }
 

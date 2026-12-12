@@ -3339,3 +3339,102 @@ fn a_crash_ticket_previews_its_message_and_leaves_the_preview_only_by_send_or_ca
         "Send leaves the preview for the send, which finds no node here"
     );
 }
+
+#[gpui_kit::test]
+fn a_pane_that_leaves_keeps_its_views_state_and_the_next_seat_of_its_route_restores_it(
+    cx: &mut TestAppContext,
+) {
+    let network = crate::runtime::Network::new();
+    use super::first_frame_tests::frames_wat;
+    const PROGRAM: &str = "deferred-left";
+    network.connection.lock().unwrap().chain = "left-net".into();
+    crate::contract::testing::snapshot_to_disk_for_test(true);
+    let runner = DeferredRunner::default();
+    let pump = runner.pump.clone();
+    let runner: Arc<dyn ViewRunner> = Arc::new(runner);
+    let code = crate::runtime::view::prepared_on_for_test(&runner, frames_wat(&[keyed("left")]));
+    crate::runtime::seat_code_on_for_test(&runner, &network, PROGRAM, 330, code);
+    let (seat, _root, mut native) = open(&network, cx, PROGRAM, false);
+    draw_now(&mut native);
+    pump.hold();
+    let _ = seat.update(&mut native, |seat, cx| seat.hide(cx));
+    native.run_until_parked();
+    assert_eq!(
+        pump.held_kinds(),
+        ["Snapshot"],
+        "the leaving pane's view was asked for its state"
+    );
+    pump.at_once();
+    pump.release_all();
+    native.run_until_parked();
+    let (again, _root_again, mut reopened) = another(&network, cx, PROGRAM, false);
+    let mounted = mounted_of(&again, &reopened);
+    pump.hold();
+    {
+        let mut locked = lock(&mounted);
+        let mut parked = ViewCode::for_test("Left", "", 320);
+        parked.runner = runner.clone();
+        parked.hash = code;
+        let generation = locked.start();
+        locked.slot = Slot::Compiled(parked.clone());
+        locked.to_start = Some(Box::new(Parked {
+            code: parked,
+            shown: "Left".into(),
+            generation,
+            asked_of: network.connection.lock().unwrap().clone(),
+            timing: LoadTiming::default(),
+        }));
+    }
+    reopened.update(|_, cx| again.update(cx, |seat, cx| seat.turn(cx)));
+    reopened.run_until_parked();
+    let mut asked = Vec::new();
+    while let Some(kind) = pump.held_kinds().first().cloned() {
+        asked.push(kind);
+        assert!(pump.release_next());
+        reopened.run_until_parked();
+    }
+    crate::contract::testing::snapshot_to_disk_for_test(false);
+    assert!(
+        asked.iter().any(|kind| kind == "Restored"),
+        "the next seat restored the state: {asked:?}"
+    );
+    assert!(
+        !asked.iter().any(|kind| kind == "Inited"),
+        "the next seat started fresh: {asked:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn a_pane_that_leaves_with_a_tick_in_flight_hands_its_state_over_after_that_tick_lands(
+    cx: &mut TestAppContext,
+) {
+    let network = crate::runtime::Network::new();
+    const PROGRAM: &str = "deferred-left-ticking";
+    network.connection.lock().unwrap().chain = "left-ticking-net".into();
+    crate::contract::testing::snapshot_to_disk_for_test(true);
+    use super::first_frame_tests::frames_wat;
+    let runner = DeferredRunner::default();
+    let pump = runner.pump.clone();
+    let runner: Arc<dyn ViewRunner> = Arc::new(runner);
+    let frames = frames_wat(&[keyed("one"), keyed("two")]);
+    let code = crate::runtime::view::prepared_on_for_test(&runner, frames);
+    crate::runtime::seat_code_on_for_test(&runner, &network, PROGRAM, 330, code);
+    let (seat, _root, mut native) = open(&network, cx, PROGRAM, false);
+    draw_now(&mut native);
+    subscribe_props(&seat, &native);
+    pump.hold();
+    nudge(&seat, b"one", &mut native);
+    assert!(in_flight(&seat, &native), "the tick waits for its frame");
+    let _ = seat.update(&mut native, |seat, cx| seat.hide(cx));
+    native.run_until_parked();
+    assert_eq!(pump.held(), 1, "the state was asked before the tick landed");
+    assert!(pump.release_next());
+    native.run_until_parked();
+    let asked = pump.held_kinds();
+    crate::contract::testing::snapshot_to_disk_for_test(false);
+    assert_eq!(
+        asked,
+        ["Snapshot"],
+        "the leaving seat took its tick's frame, not the leave"
+    );
+}
