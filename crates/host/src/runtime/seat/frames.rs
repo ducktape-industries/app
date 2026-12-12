@@ -43,6 +43,7 @@ pub(super) struct Wanted {
     on_ask: Option<u32>,
     on_stopped: Option<u32>,
     flows: bool,
+    lend: bool,
 }
 
 impl Wanted {
@@ -84,6 +85,7 @@ pub(super) fn wanted(root: &wire::Node) -> Vec<(AuthoredPath, Wanted)> {
             on_ask,
             on_stopped,
             flows,
+            lend,
             ..
         } = node
         {
@@ -97,6 +99,7 @@ pub(super) fn wanted(root: &wire::Node) -> Vec<(AuthoredPath, Wanted)> {
                     on_ask,
                     on_stopped,
                     flows: *flows,
+                    lend: *lend,
                 },
             ));
         }
@@ -183,7 +186,7 @@ impl Frames {
         self.cards.remove(&path);
         if let Some(frame) = self.seated.get_mut(&path) {
             if frame.link == wanted.link {
-                frame.reframe(&wanted, cx);
+                frame.reframe(&wanted, parent.program, cx);
                 return;
             }
             if frame.program == program
@@ -192,7 +195,7 @@ impl Frames {
                 let network = &parent.network;
                 crate::runtime::route_to(network, program, frame.instance, route.clone());
                 frame.link = wanted.link.clone();
-                frame.reframe(&wanted, cx);
+                frame.reframe(&wanted, parent.program, cx);
                 return;
             }
         }
@@ -338,7 +341,7 @@ impl Frames {
 }
 
 impl Frame {
-    fn reframe(&mut self, wanted: &Wanted, cx: &mut App) {
+    fn reframe(&mut self, wanted: &Wanted, lender: &'static str, cx: &mut App) {
         if self.on_ask != wanted.on_ask && wanted.on_ask.is_none() {
             for (_, child) in std::mem::take(&mut self.asks) {
                 (self.seat).update(cx, |seat, cx| seat.frame_answered(child, None, cx));
@@ -347,7 +350,11 @@ impl Frame {
         self.on_ask = wanted.on_ask;
         self.on_stopped = wanted.on_stopped;
         let framing = wanted.framing();
-        (self.seat).update(cx, |seat, cx| seat.set_framed(framing, cx));
+        let lent = wanted.lend.then_some(lender);
+        (self.seat).update(cx, |seat, cx| {
+            seat.set_framed(framing, cx);
+            seat.set_lent(lent, cx);
+        });
     }
 }
 
@@ -387,8 +394,10 @@ fn seat(
     let key = parent.key.clone();
     let text_size = parent.text_size;
     let framing = wanted.framing();
+    let lent = wanted.lend.then_some(parent.program);
     seat.update(cx, |seat, cx| {
         seat.sit_in_a_frame(opener, depth);
+        seat.set_lent(lent, cx);
         seat.set_keys_free(keys_free, cx);
         seat.set_text_size(text_size, cx);
         seat.set_framed(framing, cx);

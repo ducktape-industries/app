@@ -1480,6 +1480,15 @@ House words, and where one word means several things.
   instance's exclusive turn on a store key across every instance and
   process of the program on the device (an OS file lock beside the store
   file), which keeps one owner of the device's MLS state.
+- **key.mls / key.mls_turn** — the host holds this device's MLS member of a
+  program's groups (mls-keys' `Kept`, `runtime/keys.rs`) in that program's
+  own store file and secrets, under `seal/device`, `mls/key` and
+  `mls/state`, so a member chat-view kept opens as it is. `key.mls` serves
+  one call for the program's own view and for a frame that view lends it
+  to (`Embed.lend`, the embedder's grant, never passed further down); a call that changes the member is
+  refused unless the asking view holds `key.mls_turn`, which reloads the
+  member under the same `store.turn` lock and saves it once as the
+  subscription ends.
 - **door file / rig / walk / reveal / mask / settle / compact / offer /
   delta / nearest** — AX-door words: the `{port, token}` file; the QA
   harness launching the app; one QA scenario run; the private-mode read of

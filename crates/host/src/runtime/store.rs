@@ -156,7 +156,7 @@ fn hold(path: &Path) -> Result<Option<Box<dyn Send>>, wire::Error> {
 }
 
 fn turn(view: &mut View, id: u64, file: File, asked: String) {
-    let path = beside(&file.path, &format!("turn-{}", escaped(&asked)));
+    let path = turn_path(&file, &asked);
     spawn_host_subscription(view, id, move |mut items| async move {
         let (tell, held) = tokio::sync::oneshot::channel();
         let name = path.to_string_lossy().into_owned();
@@ -219,16 +219,52 @@ fn carry(file: &File) -> Result<(), wire::Error> {
     }
 }
 
+pub(super) const SHARED_ACROSS_INSTANCES: bool =
+    cfg!(all(feature = "sockets", not(feature = "browser")));
+
+fn turn_path(file: &File, name: &str) -> PathBuf {
+    beside(&file.path, &format!("turn-{}", escaped(name)))
+}
+
+pub(super) fn turn_hold(file: &File, name: &str) -> Result<Option<Box<dyn Send>>, wire::Error> {
+    hold(&turn_path(file, name))
+}
+
+pub(super) fn value(file: &File, key: &str) -> Result<Option<Vec<u8>>, wire::Error> {
+    let (answer, _) = step(file, &Request::Get(key.to_owned()))?;
+    methods::decode(&answer).map_err(malformed)
+}
+
+pub(super) fn put(file: &File, key: &str, value: Vec<u8>) -> Result<(), wire::Error> {
+    let (_, wrote) = step(file, &Request::Set(key.to_owned(), Some(value)))?;
+    if wrote {
+        told(file, key.to_owned(), 0);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+pub(super) fn scratch_file(program: &str) -> File {
+    let root = std::env::temp_dir().join(format!("ducktape-keys-{}", rand::random::<u64>()));
+    located(&root, "dev#01", Seat::Device, program)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct File {
+pub(super) struct File {
     path: PathBuf,
     device: PathBuf,
     carried: Vec<(String, PathBuf)>,
     was: Vec<File>,
 }
 
+impl File {
+    pub(super) fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum Whose {
+pub(super) enum Whose {
     Ready(File),
     Waiting(PathBuf),
 }
@@ -305,7 +341,7 @@ fn rename(from: &Path, to: &Path) -> Result<(), wire::Error> {
     }
 }
 
-fn instance(view: &View) -> usize {
+pub(super) fn instance(view: &View) -> usize {
     std::sync::Arc::as_ptr(&view.alive) as usize
 }
 
@@ -397,6 +433,14 @@ fn ask(view: &mut View, id: u64, file: File, request: Request) {
 }
 
 fn file(view: &View, props: &Option<Vec<u8>>) -> Result<Whose, wire::Error> {
+    file_of(view, props, view.program)
+}
+
+pub(super) fn file_of(
+    view: &View,
+    props: &Option<Vec<u8>>,
+    program: &'static str,
+) -> Result<Whose, wire::Error> {
     let connection = &view.connection;
     if connection.stale() {
         return Err(wire::Error::new(
@@ -417,23 +461,19 @@ fn file(view: &View, props: &Option<Vec<u8>>) -> Result<Whose, wire::Error> {
         (true, _) => Seat::Device,
         (false, Some(number)) => Seat::Account(number, &carried),
         (false, None) => {
-            return Ok(Whose::Waiting(path(
-                &store,
-                &connection.chain,
-                view.program,
-            )));
+            return Ok(Whose::Waiting(path(&store, &connection.chain, program)));
         }
     };
     let was = connection
         .on
         .roster()
-        .renamed_from(view.program)
+        .renamed_from(program)
         .iter()
         .map(|from| located(&store, &connection.chain, seat, from))
         .collect();
     Ok(Whose::Ready(File {
         was,
-        ..located(&store, &connection.chain, seat, view.program)
+        ..located(&store, &connection.chain, seat, program)
     }))
 }
 
@@ -468,7 +508,7 @@ fn accounts(network: &Path, account: u64) -> PathBuf {
     network.join("accounts").join(account.to_string())
 }
 
-fn session_of(props: &[u8]) -> Option<methods::Session> {
+pub(super) fn session_of(props: &[u8]) -> Option<methods::Session> {
     methods::decode::<methods::Session>(props).ok()
 }
 

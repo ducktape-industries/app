@@ -25,11 +25,7 @@ pub(super) type Answer = Result<Vec<u8>, wire::Error>;
 // The kinds this host answers (`host.methods`): every method but those its
 // build or its platform has none of, the ones `answer` hands back as
 // unknown (`return false`) where they are.
-const NOT_HOSTED_YET: [&str; 3] = [
-    methods::NotifyNeeds::KIND,
-    methods::KeyMls::KIND,
-    methods::KeyMlsTurn::KIND,
-];
+const NOT_HOSTED_YET: [&str; 1] = [methods::NotifyNeeds::KIND];
 
 fn seated_account(props: &Option<Vec<u8>>) -> Option<u64> {
     props
@@ -70,10 +66,7 @@ fn hosted(floats: bool, fanned: bool, slotted: bool) -> Vec<String> {
         .filter(|kind| {
             cfg!(all(feature = "call", not(feature = "browser"))) || !rooms.contains(kind)
         })
-        .filter(|kind| {
-            cfg!(all(feature = "sockets", not(feature = "browser")))
-                || !device_shared.contains(kind)
-        })
+        .filter(|kind| super::store::SHARED_ACROSS_INSTANCES || !device_shared.contains(kind))
         .filter(|kind| !NOT_HOSTED_YET.contains(*kind))
         .filter(|kind| slotted || !kind.starts_with("slot."))
         .map(|kind| (*kind).to_owned())
@@ -231,7 +224,8 @@ pub(super) fn answer(
         || super::picker::answer(view, capability, operation, id, payload)
         || super::notify::answer(view, capability, operation, id, payload)
         || super::store::answer(view, capability, operation, id, payload, props)
-        || super::secret::answer(view, capability, operation, id, payload, props);
+        || super::secret::answer(view, capability, operation, id, payload, props)
+        || super::keys::answer(view, capability, operation, id, payload, props);
     if answered_by_its_module {
         return true;
     }

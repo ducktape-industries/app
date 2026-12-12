@@ -26,6 +26,7 @@ mod clipboard;
 pub mod code;
 pub mod consent;
 mod kernel;
+mod keys;
 mod left;
 pub(crate) mod notifier;
 pub mod notify;

@@ -119,7 +119,7 @@ fn kept(name: &str, request: &Request) -> Answer {
     answered.map_err(refused)
 }
 
-fn refused(why: KeyRefusal) -> wire::Error {
+pub(super) fn refused(why: KeyRefusal) -> wire::Error {
     let code = match why {
         KeyRefusal::NoStore(_) => refusal::NO_SECRET_STORE,
         KeyRefusal::Denied(_) | KeyRefusal::Broken(_) => refusal::SECRET_STORE_REFUSED,

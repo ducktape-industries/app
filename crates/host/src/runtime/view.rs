@@ -140,6 +140,7 @@ pub(super) struct View {
     // What this view's frames carried that this app could not read
     // (`unknowns`), each logged once.
     pub unknown_logged: Vec<String>,
+    pub lent: Option<&'static str>,
     /// The running instance (`contract::ViewInstance`), and the runner that
     /// seated it: a sibling (a fresh start after a failed restore) is
     /// seated by the same one.

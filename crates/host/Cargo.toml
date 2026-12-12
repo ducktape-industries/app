@@ -116,6 +116,8 @@ blob.workspace = true
 # a notifier's answers and turn (`view_wire::notifier`); the tests' borsh too
 borsh.workspace = true
 programs.workspace = true
+mls-keys.workspace = true
+mls-view.workspace = true
 chat.workspace = true
 conversations.workspace = true
 quickchat.workspace = true
@@ -243,6 +245,10 @@ access.workspace = true
 blobs.workspace = true
 
 # a browser login's way back to this computer (`backend/founding.rs` `came_back`)
+# the MLS member (mls-member, through mls-keys) draws on getrandom 0.4, the browser's crypto in a page
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.4", features = ["wasm_js"] }
+
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 tokio = { version = "1", features = ["net"] }
 

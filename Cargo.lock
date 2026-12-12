@@ -30,7 +30,7 @@ dependencies = [
 [[package]]
 name = "access"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 dependencies = [
  "abi",
  "access-contract",
@@ -46,7 +46,7 @@ dependencies = [
 [[package]]
 name = "access-contract"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 dependencies = [
  "abi",
  "borsh",
@@ -169,7 +169,7 @@ dependencies = [
 [[package]]
 name = "activity"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 dependencies = [
  "borsh",
  "describe",
@@ -243,6 +243,20 @@ dependencies = [
  "cipher 0.5.2",
  "cpubits",
  "cpufeatures 0.3.1",
+]
+
+[[package]]
+name = "aes-gcm"
+version = "0.10.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "831010a0f742e1209b3bcea8fab6a8e149051ba6099432c8cb2cc117dec3ead1"
+dependencies = [
+ "aead 0.5.2",
+ "aes 0.8.4",
+ "cipher 0.4.4",
+ "ctr",
+ "ghash",
+ "subtle",
 ]
 
 [[package]]
@@ -809,7 +823,7 @@ dependencies = [
 [[package]]
 name = "attribution"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 dependencies = [
  "abi",
  "borsh",
@@ -872,7 +886,7 @@ dependencies = [
 [[package]]
 name = "awaits-contract"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 dependencies = [
  "abi",
  "borsh",
@@ -953,6 +967,26 @@ name = "base64ct"
 version = "1.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
+
+[[package]]
+name = "bindgen"
+version = "0.72.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "993776b509cfb49c750f11b8f07a46fa23e0a1386ffc01fb1e7d343efc387895"
+dependencies = [
+ "bitflags 2.13.2",
+ "cexpr",
+ "clang-sys",
+ "itertools 0.10.5",
+ "log",
+ "prettyplease",
+ "proc-macro2",
+ "quote",
+ "regex",
+ "rustc-hash 2.1.3",
+ "shlex 1.3.0",
+ "syn 2.0.119",
+]
 
 [[package]]
 name = "bip39"
@@ -1091,7 +1125,7 @@ dependencies = [
 [[package]]
 name = "blobs"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 dependencies = [
  "abi",
  "blob",
@@ -1212,7 +1246,7 @@ dependencies = [
 [[package]]
 name = "borsh-json"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 dependencies = [
  "abi",
  "borsh",
@@ -1403,7 +1437,7 @@ dependencies = [
  "find-msvc-tools",
  "jobserver",
  "libc",
- "shlex",
+ "shlex 2.0.1",
 ]
 
 [[package]]
@@ -1448,6 +1482,15 @@ name = "cesu8"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6d43a04d8753f35258c91f8ec639f792891f748a1edbd759cf1dcea3382ad83c"
+
+[[package]]
+name = "cexpr"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6fac387a98bb7c37292057cffc56d62ecb629900026402633ae9160df93a8766"
+dependencies = [
+ "nom 7.1.3",
+]
 
 [[package]]
 name = "cfg-if"
@@ -1521,7 +1564,7 @@ dependencies = [
 [[package]]
 name = "chat"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 dependencies = [
  "abi",
  "attribution",
@@ -1608,6 +1651,17 @@ dependencies = [
  "block-buffer 0.12.1",
  "crypto-common 0.2.2",
  "inout 0.2.2",
+]
+
+[[package]]
+name = "clang-sys"
+version = "1.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "157a8ba7b480713b56f4c09fd13fc3e0a22a5dfab8097ba61cbc5feef950788a"
+dependencies = [
+ "glob",
+ "libc",
+ "libloading 0.8.9",
 ]
 
 [[package]]
@@ -1802,7 +1856,7 @@ dependencies = [
  "rand_core 0.10.1",
  "sha2 0.11.0",
  "thiserror 2.0.20",
- "x25519-dalek",
+ "x25519-dalek 3.0.0",
  "zeroize",
 ]
 
@@ -1979,7 +2033,7 @@ checksum = "3d52eff69cd5e647efe296129160853a42795992097e8af39800e1060caeea9b"
 [[package]]
 name = "conversations"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 dependencies = [
  "abi",
  "attribution",
@@ -2009,7 +2063,7 @@ dependencies = [
 [[package]]
 name = "conversations-contract"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 dependencies = [
  "abi",
  "borsh",
@@ -2163,6 +2217,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "core-models"
+version = "0.0.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ee3344d349528f449816cfa85e558c439bdca5a6d8a738cfb21e69f0b2b1952f"
+dependencies = [
+ "hax-lib",
+ "pastey 0.2.3",
+ "rand 0.10.3",
+]
+
+[[package]]
 name = "core-text"
 version = "21.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2291,6 +2356,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5ca28b0ae3115b884660db4118d803791fd6756b6e88f39c0f3f7859060d7566"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "crabgrind"
+version = "0.2.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cc7459e07732f6de74001fcf73a3fdfbb0f368e4fd8e2392f4a2206a065e6e95"
+dependencies = [
+ "bindgen",
+ "cc",
+ "pkg-config",
 ]
 
 [[package]]
@@ -2590,7 +2666,7 @@ checksum = "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
 [[package]]
 name = "crosspond"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 dependencies = [
  "abi",
  "borsh",
@@ -2606,7 +2682,7 @@ dependencies = [
 [[package]]
 name = "crosspond-contract"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 dependencies = [
  "abi",
  "borsh",
@@ -2798,7 +2874,7 @@ dependencies = [
  "curve25519-dalek 5.0.0",
  "hkdf 0.12.4",
  "sha2 0.10.9",
- "x25519-dalek",
+ "x25519-dalek 3.0.0",
 ]
 
 [[package]]
@@ -2881,7 +2957,7 @@ dependencies = [
 [[package]]
 name = "describe"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 dependencies = [
  "borsh",
  "serde",
@@ -2891,7 +2967,7 @@ dependencies = [
 [[package]]
 name = "design"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 dependencies = [
  "abi",
  "identity-contract",
@@ -3133,7 +3209,7 @@ dependencies = [
 [[package]]
 name = "ducklink"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 dependencies = [
  "abi",
  "program",
@@ -3430,6 +3506,7 @@ dependencies = [
  "files",
  "flate2",
  "futures",
+ "getrandom 0.4.3",
  "gif 0.14.2",
  "gpui-base",
  "gpui-kit",
@@ -3446,6 +3523,8 @@ dependencies = [
  "live-wire",
  "memmap2",
  "mldsa",
+ "mls-keys",
+ "mls-view",
  "node-seal",
  "noded-client",
  "p256 0.13.2",
@@ -3780,6 +3859,7 @@ checksum = "70e796c081cee67dc755e1a36a0a172b897fab85fc3f6bc48307991f64e4eca9"
 dependencies = [
  "curve25519-dalek 4.1.3",
  "ed25519",
+ "rand_core 0.6.4",
  "serde",
  "sha2 0.10.9",
  "subtle",
@@ -3789,7 +3869,7 @@ dependencies = [
 [[package]]
 name = "egress"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 dependencies = [
  "abi",
  "borsh",
@@ -3809,7 +3889,7 @@ dependencies = [
 [[package]]
 name = "egress-contract"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 dependencies = [
  "abi",
  "borsh",
@@ -3838,6 +3918,7 @@ dependencies = [
  "ff 0.13.1",
  "generic-array",
  "group 0.13.0",
+ "hkdf 0.12.4",
  "pem-rfc7468",
  "pkcs8 0.10.2",
  "rand_core 0.6.4",
@@ -4084,7 +4165,7 @@ dependencies = [
 [[package]]
 name = "error"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 dependencies = [
  "borsh",
  "serde",
@@ -4219,7 +4300,7 @@ dependencies = [
 [[package]]
 name = "files"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 dependencies = [
  "abi",
  "access",
@@ -4241,7 +4322,7 @@ dependencies = [
 [[package]]
 name = "files-contract"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 dependencies = [
  "abi",
  "borsh",
@@ -4424,7 +4505,7 @@ checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
 [[package]]
 name = "forge"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 dependencies = [
  "abi",
  "borsh",
@@ -4453,7 +4534,7 @@ dependencies = [
 [[package]]
 name = "forge-contract"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 dependencies = [
  "abi",
  "borsh",
@@ -4478,6 +4559,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cb4cb245038516f5f85277875cdaa4f7d2c9a0fa0468de06ed190163b1581fcf"
 dependencies = [
  "percent-encoding",
+]
+
+[[package]]
+name = "fpe"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "26c4b37de5ae15812a764c958297cfc50f5c010438f60c6ce75d11b802abd404"
+dependencies = [
+ "cbc 0.1.2",
+ "cipher 0.4.4",
+ "libm",
+ "num-bigint",
+ "num-integer",
+ "num-traits",
 ]
 
 [[package]]
@@ -4716,6 +4811,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ghash"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f0d8a4362ccb29cb0b265253fb0a2728f592895ee6854fd9bc13f2ffda266ff1"
+dependencies = [
+ "opaque-debug",
+ "polyval",
+]
+
+[[package]]
 name = "gif"
 version = "0.13.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4756,7 +4861,7 @@ dependencies = [
 [[package]]
 name = "gitcore"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 dependencies = [
  "miniz_oxide 0.8.9",
  "sha1-checked",
@@ -6000,7 +6105,7 @@ dependencies = [
 [[package]]
 name = "halo"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 dependencies = [
  "abi",
  "describe",
@@ -6016,7 +6121,7 @@ dependencies = [
 [[package]]
 name = "halo-contract"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 dependencies = [
  "abi",
  "borsh",
@@ -6027,7 +6132,7 @@ dependencies = [
 [[package]]
 name = "halo-extension-compute-contract"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 dependencies = [
  "abi",
  "borsh",
@@ -6040,7 +6145,7 @@ dependencies = [
 [[package]]
 name = "halo-extension-model-contract"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 dependencies = [
  "abi",
  "borsh",
@@ -6052,7 +6157,7 @@ dependencies = [
 [[package]]
 name = "halo-extension-rank-contract"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 dependencies = [
  "abi",
  "borsh",
@@ -6064,7 +6169,7 @@ dependencies = [
 [[package]]
 name = "halo-extension-workspace-contract"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 dependencies = [
  "abi",
  "borsh",
@@ -6078,7 +6183,7 @@ dependencies = [
 [[package]]
 name = "halo-queue"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 dependencies = [
  "abi",
  "awaits-contract",
@@ -6108,7 +6213,7 @@ dependencies = [
 [[package]]
 name = "harness"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 dependencies = [
  "abi",
  "access",
@@ -6195,6 +6300,43 @@ dependencies = [
  "foldhash 0.2.0",
  "serde",
  "serde_core",
+]
+
+[[package]]
+name = "hax-lib"
+version = "0.3.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "01a33cb227f97ee5c419064c31d7c55a7d895f28d8019ccdadc311cc036500c4"
+dependencies = [
+ "hax-lib-macros",
+ "num-bigint",
+ "num-traits",
+]
+
+[[package]]
+name = "hax-lib-macros"
+version = "0.3.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "28da835a5f153e9f3d0cc1f42ee605a1cfa9093c93348193793d60a1b0908b51"
+dependencies = [
+ "hax-lib-macros-types",
+ "proc-macro-error2",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "hax-lib-macros-types"
+version = "0.3.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eed327e9a28d6ee018a4a9ba842d4ee27e378c8a591d2beb6f42f32b24a02fcb"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "serde",
+ "serde_json",
+ "uuid",
 ]
 
 [[package]]
@@ -6290,6 +6432,75 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6303bc9732ae41b04cb554b844a762b4115a61bfaa81e3e83050991eeb56863f"
 dependencies = [
  "digest 0.11.3",
+]
+
+[[package]]
+name = "hpke-rs"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "812de62ab573b876c6c40d7553bae9402ae3bad95b64af06f964388eecb9b7b1"
+dependencies = [
+ "hpke-rs-crypto",
+ "hpke-rs-libcrux",
+ "hpke-rs-rust-crypto",
+ "libcrux-sha3",
+ "log",
+ "serde",
+ "subtle",
+ "tls_codec",
+ "zeroize",
+]
+
+[[package]]
+name = "hpke-rs-crypto"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d2c461da2e0c9c93d875b597f0c78214fb0d2d5c57834b2ef2a2fa057fa20e24"
+dependencies = [
+ "rand 0.10.3",
+ "zeroize",
+]
+
+[[package]]
+name = "hpke-rs-libcrux"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4c1ace95ef11fbbd84527eada5fc1304f66720fc4c008db30d888d62d3c52613"
+dependencies = [
+ "hpke-rs-crypto",
+ "libcrux-aead",
+ "libcrux-ecdh",
+ "libcrux-hkdf",
+ "libcrux-kem",
+ "libcrux-traits",
+ "rand 0.10.3",
+ "rand_chacha 0.10.0",
+ "rand_core 0.10.1",
+ "zeroize",
+]
+
+[[package]]
+name = "hpke-rs-rust-crypto"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3a606ac19851da841862ef5f39d26d6227bfcfb4047417801a66c1f6e6652d71"
+dependencies = [
+ "aes-gcm",
+ "chacha20poly1305 0.10.1",
+ "hkdf 0.13.0",
+ "hpke-rs-crypto",
+ "k256",
+ "ml-kem",
+ "p256 0.13.2",
+ "p384",
+ "rand 0.10.3",
+ "rand_chacha 0.10.0",
+ "rand_core 0.10.1",
+ "sha2 0.11.0",
+ "subtle",
+ "x-wing",
+ "x25519-dalek 2.0.1",
+ "zeroize",
 ]
 
 [[package]]
@@ -6547,7 +6758,7 @@ checksum = "3d3067d79b975e8844ca9eb072e16b31c3c1c36928edf9c6789548c524d0d954"
 [[package]]
 name = "identity"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 dependencies = [
  "abi",
  "access",
@@ -6565,7 +6776,7 @@ dependencies = [
 [[package]]
 name = "identity-contract"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 dependencies = [
  "abi",
  "borsh",
@@ -7036,6 +7247,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "kem"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "01737161ba802849cfd486b5bd209d38ba4943494c249a8126005170c7621edd"
+dependencies = [
+ "crypto-common 0.2.2",
+ "rand_core 0.10.1",
+]
+
+[[package]]
 name = "keyboard-types"
 version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7072,7 +7293,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "sha3",
+ "sha3 0.10.9",
 ]
 
 [[package]]
@@ -7206,6 +7427,247 @@ name = "libc"
 version = "0.2.189"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3eaf3ede3fee6db1a4c2ee091bf8a8b4dccdc6d17f656fb07896ee72867612f2"
+
+[[package]]
+name = "libcrux-aead"
+version = "0.0.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "22acbe68be84b7b41aaba6e39b87036fc4324dee628d94773750bf3d7e906d69"
+dependencies = [
+ "libcrux-aes",
+ "libcrux-chacha20poly1305",
+ "libcrux-secrets",
+ "libcrux-traits",
+]
+
+[[package]]
+name = "libcrux-aes"
+version = "0.0.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "57cc95b11dbc797b1e169467b1fc4205c4e6ee2ce516a035ad7342ce5f6ae971"
+dependencies = [
+ "libcrux-intrinsics",
+ "libcrux-platform",
+ "libcrux-secrets",
+ "libcrux-traits",
+]
+
+[[package]]
+name = "libcrux-chacha20poly1305"
+version = "0.0.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "537e6eee5cdc9a980014d058784b0be09614f0596df789b114f7833aa9f35d75"
+dependencies = [
+ "libcrux-hacl-rs",
+ "libcrux-macros",
+ "libcrux-poly1305",
+ "libcrux-secrets",
+ "libcrux-traits",
+]
+
+[[package]]
+name = "libcrux-curve25519"
+version = "0.0.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e4f3cfd5e31cb9745e290ee061222c380ec42884654b09fc7d12a5b0ed63e028"
+dependencies = [
+ "libcrux-hacl-rs",
+ "libcrux-macros",
+ "libcrux-secrets",
+ "libcrux-traits",
+]
+
+[[package]]
+name = "libcrux-ecdh"
+version = "0.0.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4a227590b89ff55ce7cd97b5a7468c82d231db8f3b890bb4d4fb6d271e7524d7"
+dependencies = [
+ "libcrux-curve25519",
+ "libcrux-p256",
+ "rand 0.10.3",
+ "tls_codec",
+]
+
+[[package]]
+name = "libcrux-ed25519"
+version = "0.0.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cc463d32f41c47e03dc664547596928a13cb3d79c03453a9b3fe654649313982"
+dependencies = [
+ "libcrux-hacl-rs",
+ "libcrux-macros",
+ "libcrux-sha2",
+ "rand_core 0.10.1",
+]
+
+[[package]]
+name = "libcrux-hacl-rs"
+version = "0.0.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "66106db376ae249af86911aee048cf73ea1f394d6653026fc988dd22cf2a4ace"
+dependencies = [
+ "libcrux-macros",
+]
+
+[[package]]
+name = "libcrux-hkdf"
+version = "0.0.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dc94e651dca4d47edbcdd88bb2428ce16a2bd86b7a4e7170da87b505478f9839"
+dependencies = [
+ "libcrux-hacl-rs",
+ "libcrux-hmac",
+ "libcrux-secrets",
+]
+
+[[package]]
+name = "libcrux-hmac"
+version = "0.0.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "500ad9b32c715161b594172ca1fb11503a1c033b393ff4c0c33505ce51c1943c"
+dependencies = [
+ "libcrux-hacl-rs",
+ "libcrux-macros",
+ "libcrux-sha2",
+ "libcrux-traits",
+]
+
+[[package]]
+name = "libcrux-hmac-drbg"
+version = "0.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "860985647c344b7357ce950bf8e13f076db47df36132d49b48a6fff30abe5be6"
+dependencies = [
+ "libcrux-hmac",
+ "rand 0.10.3",
+]
+
+[[package]]
+name = "libcrux-intrinsics"
+version = "0.0.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "98a0c574d4eb81d0814bc2b91e4a433d7e0b35851b1d62eb5dd95c064f1f76d0"
+dependencies = [
+ "core-models",
+ "hax-lib",
+]
+
+[[package]]
+name = "libcrux-kem"
+version = "0.0.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "541a7377fb35060892e0620982e224e47419f10da8c212453bf642dafe529691"
+dependencies = [
+ "libcrux-curve25519",
+ "libcrux-ecdh",
+ "libcrux-ml-kem",
+ "libcrux-p256",
+ "libcrux-sha3",
+ "libcrux-traits",
+ "rand 0.10.3",
+]
+
+[[package]]
+name = "libcrux-macros"
+version = "0.0.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ffd6aa2dcd5be681662001b81d493f1569c6d49a32361f470b0c955465cd0338"
+dependencies = [
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "libcrux-ml-kem"
+version = "0.0.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1d8160f7d64fd2716b4fd05cc886a042f8dcda18d9206c0d506e2c67bdf97daa"
+dependencies = [
+ "hax-lib",
+ "libcrux-intrinsics",
+ "libcrux-platform",
+ "libcrux-secrets",
+ "libcrux-sha3",
+ "libcrux-traits",
+ "rand 0.10.3",
+ "tls_codec",
+]
+
+[[package]]
+name = "libcrux-p256"
+version = "0.0.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3400732702d578be622257b98cec85e9b0cd34a67f1f06d3ebe9ae34963cdf02"
+dependencies = [
+ "libcrux-hacl-rs",
+ "libcrux-macros",
+ "libcrux-secrets",
+ "libcrux-sha2",
+ "libcrux-traits",
+]
+
+[[package]]
+name = "libcrux-platform"
+version = "0.0.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1d9e21d7ed31a92ac539bd69a8c970b183ee883872d2d19ce27036e24cb8ecc4"
+dependencies = [
+ "libc",
+]
+
+[[package]]
+name = "libcrux-poly1305"
+version = "0.0.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "76a9144949845813a0b8787d08cbba47baabe59c83f3043e558e6e92385c40cc"
+dependencies = [
+ "libcrux-hacl-rs",
+ "libcrux-macros",
+]
+
+[[package]]
+name = "libcrux-secrets"
+version = "0.0.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "79054fc9037cb70d6a546cf094cea7d7df06af5e49d230ba24103d27ccc886f1"
+dependencies = [
+ "crabgrind",
+ "hax-lib",
+]
+
+[[package]]
+name = "libcrux-sha2"
+version = "0.0.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "960e46e1be0b77098cc6ce82137864936ecad3a1b9fd4303dd51202ca140dd1e"
+dependencies = [
+ "libcrux-hacl-rs",
+ "libcrux-macros",
+ "libcrux-traits",
+]
+
+[[package]]
+name = "libcrux-sha3"
+version = "0.0.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c09f5c39afae0528e1f70a3c1e3c6ee649ec1f19dda26fc9b6ea91108fb879ef"
+dependencies = [
+ "hax-lib",
+ "libcrux-intrinsics",
+ "libcrux-platform",
+ "libcrux-traits",
+]
+
+[[package]]
+name = "libcrux-traits"
+version = "0.0.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3fa7a21e8c2e8baa8b40f0b176740f2ca4baadd79d1b00e48d6b1e363c42085a"
+dependencies = [
+ "libcrux-secrets",
+ "rand 0.10.3",
+]
 
 [[package]]
 name = "libfuzzer-sys"
@@ -7638,12 +8100,28 @@ version = "0.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "38e28827319205698f363692c269e81a627ed8a4817b0e2e94e26a062c39614f"
 dependencies = [
+ "const-oid 0.10.2",
  "crypto-common 0.2.2",
  "ctutils",
  "hybrid-array",
  "module-lattice",
+ "pkcs8 0.11.0",
  "shake",
  "signature 3.0.0",
+]
+
+[[package]]
+name = "ml-kem"
+version = "0.3.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "db23cb70644d33429056b818d723b97a1c4f830086d8240a6650c6e87331f7f1"
+dependencies = [
+ "hybrid-array",
+ "kem",
+ "module-lattice",
+ "rand_core 0.10.1",
+ "sha3 0.12.0",
+ "shake",
 ]
 
 [[package]]
@@ -7658,12 +8136,12 @@ dependencies = [
 [[package]]
 name = "mls-check"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 
 [[package]]
 name = "mls-groups"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 dependencies = [
  "abi",
  "borsh",
@@ -7676,9 +8154,56 @@ dependencies = [
 ]
 
 [[package]]
+name = "mls-keys"
+version = "0.1.0"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
+dependencies = [
+ "abi",
+ "borsh",
+ "error",
+ "futures",
+ "mls-member",
+ "seal",
+]
+
+[[package]]
+name = "mls-member"
+version = "0.1.0"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
+dependencies = [
+ "borsh",
+ "chacha20poly1305 0.11.0",
+ "getrandom 0.2.17",
+ "getrandom 0.4.3",
+ "mls-groups",
+ "openmls",
+ "openmls_basic_credential",
+ "openmls_rust_crypto",
+ "openmls_traits",
+ "rand_chacha 0.10.0",
+ "rand_core 0.10.1",
+ "serde_json",
+]
+
+[[package]]
+name = "mls-view"
+version = "0.1.0"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
+dependencies = [
+ "ducklink",
+ "error",
+ "futures",
+ "identity",
+ "mls-groups",
+ "mls-keys",
+ "mls-member",
+ "program",
+]
+
+[[package]]
 name = "model"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 dependencies = [
  "abi",
  "borsh",
@@ -7696,7 +8221,7 @@ dependencies = [
 [[package]]
 name = "model-wire"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 dependencies = [
  "serde",
  "serde_json",
@@ -8854,6 +9379,129 @@ dependencies = [
 ]
 
 [[package]]
+name = "openmls"
+version = "0.9.2"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
+dependencies = [
+ "log",
+ "openmls_libcrux_crypto",
+ "openmls_rust_crypto",
+ "openmls_serialization_helpers",
+ "openmls_traits",
+ "rayon",
+ "serde",
+ "serde_bytes",
+ "thiserror 2.0.20",
+ "tls_codec",
+ "zeroize",
+]
+
+[[package]]
+name = "openmls_basic_credential"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dbd3f0c3422e7c7a8496f042b547b0c28d0793f8ba97feb401966e58196a1e40"
+dependencies = [
+ "ed25519-dalek",
+ "ml-dsa",
+ "openmls_traits",
+ "p256 0.13.2",
+ "p384",
+ "rand_core 0.6.4",
+ "serde",
+ "tls_codec",
+ "zeroize",
+]
+
+[[package]]
+name = "openmls_libcrux_crypto"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "41e6367fb30f91f21e4d30f4f58a8d3b41f96f55c3e4b5acfa1d6d18c9dd4855"
+dependencies = [
+ "aes 0.8.4",
+ "fpe",
+ "hpke-rs",
+ "hpke-rs-crypto",
+ "hpke-rs-libcrux",
+ "libcrux-aead",
+ "libcrux-ed25519",
+ "libcrux-hkdf",
+ "libcrux-hmac",
+ "libcrux-hmac-drbg",
+ "libcrux-sha2",
+ "libcrux-traits",
+ "openmls_memory_storage",
+ "openmls_traits",
+ "rand 0.10.3",
+ "tls_codec",
+]
+
+[[package]]
+name = "openmls_memory_storage"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ce927945a16eaa19302ed5ccef052f01ba68f2ba7ae67e4ac4ff2fc661445364"
+dependencies = [
+ "log",
+ "openmls_traits",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.20",
+]
+
+[[package]]
+name = "openmls_rust_crypto"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "36bf3fe824ead6e81d22f49a9cd7feffca3494979fac14c1248e19516e3625f1"
+dependencies = [
+ "aes 0.8.4",
+ "aes-gcm",
+ "chacha20poly1305 0.10.1",
+ "ed25519-dalek",
+ "fpe",
+ "hkdf 0.13.0",
+ "hmac 0.13.0",
+ "hpke-rs",
+ "hpke-rs-crypto",
+ "hpke-rs-rust-crypto",
+ "ml-dsa",
+ "openmls_memory_storage",
+ "openmls_traits",
+ "p256 0.13.2",
+ "p384",
+ "rand_chacha 0.3.1",
+ "rand_core 0.10.1",
+ "rand_core 0.6.4",
+ "sha2 0.11.0",
+ "thiserror 2.0.20",
+ "tls_codec",
+]
+
+[[package]]
+name = "openmls_serialization_helpers"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0e2cf2193541e83ce1a89aaa44c2fd4783abd54853823075a32b60ef032284c0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+ "thiserror 2.0.20",
+]
+
+[[package]]
+name = "openmls_traits"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ac13edad8698eb1917cbc1dab99591fa1594d84320904fe3fc5121854f95831c"
+dependencies = [
+ "serde",
+ "tls_codec",
+]
+
+[[package]]
 name = "openssl-probe"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8906,7 +9554,7 @@ dependencies = [
 [[package]]
 name = "ownership"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 dependencies = [
  "abi",
  "access",
@@ -8925,7 +9573,7 @@ dependencies = [
 [[package]]
 name = "ownership-contract"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 dependencies = [
  "abi",
  "access-contract",
@@ -8960,6 +9608,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "p384"
+version = "0.13.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fe42f1670a52a47d448f14b6a5c61dd78fce51856e68edaa38f7ae3a46b8d6b6"
+dependencies = [
+ "ecdsa 0.16.9",
+ "elliptic-curve 0.13.8",
+ "primeorder 0.13.6",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "page_size"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8972,7 +9632,7 @@ dependencies = [
 [[package]]
 name = "pages"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 dependencies = [
  "abi",
  "attribution",
@@ -9402,6 +10062,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "polyval"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9d1fe60d06143b2430aa532c94cfe9e29783047f06c0d7fd359a9a51b729fa25"
+dependencies = [
+ "cfg-if",
+ "cpufeatures 0.2.17",
+ "opaque-debug",
+ "universal-hash 0.5.1",
+]
+
+[[package]]
 name = "portable-atomic"
 version = "1.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9490,6 +10162,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "prettyplease"
+version = "0.2.37"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "479ca8adacdd7ce8f1fb39ce9ecccbfe93a3f1344b3d0d97f20bc0196208f62b"
+dependencies = [
+ "proc-macro2",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "primefield"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9535,6 +10217,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "proc-macro-error-attr2"
+version = "2.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "96de42df36bb9bba5542fe9f1a054b8cc87e172759a1868aa05c1f3acc89dfc5"
+dependencies = [
+ "proc-macro2",
+ "quote",
+]
+
+[[package]]
+name = "proc-macro-error2"
+version = "2.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "11ec05c52be0a07b08061f7dd003e7d7092e0472bc731b4af7bb1ef876109802"
+dependencies = [
+ "proc-macro-error-attr2",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "proc-macro2"
 version = "1.0.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9565,7 +10269,7 @@ dependencies = [
 [[package]]
 name = "program"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 dependencies = [
  "abi",
  "blob",
@@ -9579,7 +10283,7 @@ dependencies = [
 [[package]]
 name = "program-derive"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -9589,7 +10293,7 @@ dependencies = [
 [[package]]
 name = "programs"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 dependencies = [
  "abi",
  "access",
@@ -9608,7 +10312,7 @@ dependencies = [
 [[package]]
 name = "programs-contract"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 dependencies = [
  "abi",
  "blob",
@@ -9785,7 +10489,7 @@ dependencies = [
 [[package]]
 name = "quickchat"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 dependencies = [
  "abi",
  "borsh",
@@ -10386,7 +11090,7 @@ dependencies = [
 [[package]]
 name = "rmp-serde"
 version = "1.3.1"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 dependencies = [
  "rmp",
  "serde",
@@ -10731,7 +11435,7 @@ dependencies = [
 [[package]]
 name = "scheduler-contract"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 dependencies = [
  "abi",
  "borsh",
@@ -10832,6 +11536,17 @@ name = "seahash"
 version = "4.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1c107b6f4780854c8b126e228ea8869f4d7b71260f962fefb57b996b8959ba6b"
+
+[[package]]
+name = "seal"
+version = "0.1.0"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
+dependencies = [
+ "chacha20poly1305 0.11.0",
+ "hkdf 0.12.4",
+ "sha2 0.10.9",
+ "x25519-dalek 3.0.0",
+]
 
 [[package]]
 name = "sec1"
@@ -11077,7 +11792,7 @@ dependencies = [
 [[package]]
 name = "sessions-contract"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 dependencies = [
  "abi",
  "borsh",
@@ -11145,6 +11860,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "sha3"
+version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bc9bad02c26382724b2d2692c6f179285e4b54eeecd7968f52a50059c3c11759"
+dependencies = [
+ "digest 0.11.3",
+ "keccak 0.2.2",
+ "sponge-cursor",
+]
+
+[[package]]
 name = "shake"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -11172,6 +11898,12 @@ checksum = "32824fab5e16e6c4d86dc1ba84489390419a39f97699852b66480bb87d297ed8"
 dependencies = [
  "dirs 6.0.0",
 ]
+
+[[package]]
+name = "shlex"
+version = "1.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0fda2ff0d084019ba4d7c6f371c95d8fd75ce3524c3cb8fb653a3023f6323e64"
 
 [[package]]
 name = "shlex"
@@ -11531,7 +12263,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 [[package]]
 name = "store"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 dependencies = [
  "abi",
  "borsh",
@@ -11799,7 +12531,7 @@ dependencies = [
 [[package]]
 name = "symbols"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 
 [[package]]
 name = "symphonia"
@@ -12126,7 +12858,7 @@ dependencies = [
 [[package]]
 name = "text-reads"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 dependencies = [
  "borsh",
  "program",
@@ -12298,6 +13030,29 @@ name = "tinyvec"
 version = "1.13.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
+
+[[package]]
+name = "tls_codec"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "18cc98286004cea38f717e2b03d990fc774fbfd38a82720de40e5c94365067c8"
+dependencies = [
+ "serde",
+ "serde_bytes",
+ "tls_codec_derive",
+ "zeroize",
+]
+
+[[package]]
+name = "tls_codec_derive"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "674f41dd95f76cdeb005c83f9444e20cf43daebef37cde9e49a9ca6f4e87b423"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
 
 [[package]]
 name = "tokio"
@@ -12962,7 +13717,7 @@ dependencies = [
 [[package]]
 name = "valset"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 dependencies = [
  "abi",
  "borsh",
@@ -12978,7 +13733,7 @@ dependencies = [
 [[package]]
 name = "valset-contract"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 dependencies = [
  "abi",
  "borsh",
@@ -13037,7 +13792,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 [[package]]
 name = "view-gpui"
 version = "0.3.10"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 dependencies = [
  "accesskit 0.24.1",
  "anyhow",
@@ -13084,7 +13839,7 @@ dependencies = [
 [[package]]
 name = "view-wire"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 dependencies = [
  "borsh",
  "describe",
@@ -13133,7 +13888,7 @@ dependencies = [
 [[package]]
 name = "wake"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 dependencies = [
  "abi",
  "attribution",
@@ -15030,7 +15785,7 @@ dependencies = [
 [[package]]
 name = "words"
 version = "0.1.0"
-source = "git+duck://duckpond-725bcad1/forge/programs?rev=78a069dc475dac5070e17e80d739cfcde74c3875#78a069dc475dac5070e17e80d739cfcde74c3875"
+source = "git+duck://duckpond-725bcad1/forge/programs?rev=bb69925b96c1510bbae20b4324b233467ffda0a4#bb69925b96c1510bbae20b4324b233467ffda0a4"
 dependencies = [
  "unicode-normalization",
 ]
@@ -15040,6 +15795,19 @@ name = "writeable"
 version = "0.6.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
+
+[[package]]
+name = "x-wing"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "01576e56599d01d75c5efcd5b30fa5de29e776f5a225e43fbf8c92c7302d4c8b"
+dependencies = [
+ "kem",
+ "ml-kem",
+ "sha3 0.12.0",
+ "shake",
+ "x25519-dalek 3.0.0",
+]
 
 [[package]]
 name = "x11"
@@ -15083,6 +15851,18 @@ name = "x11rb-protocol"
 version = "0.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ea6fc2961e4ef194dcbfe56bb845534d0dc8098940c7e5c012a258bfec6701bd"
+
+[[package]]
+name = "x25519-dalek"
+version = "2.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c7e468321c81fb07fa7f4c636c3972b9100f0346e5b6a9f2bd0603a52f7ed277"
+dependencies = [
+ "curve25519-dalek 4.1.3",
+ "rand_core 0.6.4",
+ "serde",
+ "zeroize",
+]
 
 [[package]]
 name = "x25519-dalek"

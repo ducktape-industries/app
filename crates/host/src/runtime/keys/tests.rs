@@ -1,0 +1,75 @@
+use super::*;
+
+fn call(changes: bool) -> Call {
+    match changes {
+        true => Call::Found {
+            place: "dm-1-2".into(),
+        },
+        false => Call::SignatureKey {},
+    }
+}
+
+#[test]
+fn asks_read_as_their_requests() {
+    let asked = methods::KeysAsk {
+        program: "chat".into(),
+        call: vec![1, 2],
+    };
+    assert_eq!(
+        Ask::read(Capability::Key, "mls", &methods::encode(&asked)),
+        Some(Ok(Ask::Call("chat".into(), vec![1, 2])))
+    );
+    assert_eq!(
+        Ask::read(
+            Capability::Key,
+            "mls_turn",
+            &methods::encode(&"chat".to_owned())
+        ),
+        Some(Ok(Ask::Turn("chat".into())))
+    );
+    assert_eq!(Ask::read(Capability::Key, "sign", &[]), None);
+    let malformed = Ask::read(Capability::Key, "mls", &[9])
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(malformed.code, refusal::MALFORMED_REQUEST);
+}
+
+#[test]
+fn a_change_is_made_only_in_the_askers_own_turn() {
+    let refused = |holder, asker| admitted(holder, asker, &call(true)).unwrap_err().code;
+    assert_eq!(refused(None, 7), "wrong_state", "no turn is held");
+    assert_eq!(refused(Some(8), 7), "wrong_state", "another view holds it");
+    assert!(admitted(Some(7), 7, &call(true)).is_ok());
+    assert!(
+        admitted(None, 7, &call(false)).is_ok(),
+        "a read needs no turn"
+    );
+}
+
+#[test]
+fn a_view_reaches_its_own_programs_member_and_the_one_lent_to_it_alone() {
+    let mut view = crate::runtime::kernel::tests::view();
+    view.lent = Some("chat");
+    assert_eq!(framing(&view, view.program), Some(view.program));
+    assert_eq!(framing(&view, "chat"), Some("chat"));
+    assert_eq!(framing(&view, "files"), None);
+    let refused = located(&view, &None, "files").unwrap_err();
+    assert_eq!(refused.code, "unauthorized");
+}
+
+#[test]
+fn an_ended_turn_frees_its_holder() {
+    let member = Mutex::new(Member {
+        holder: Some(7),
+        ..Member::default()
+    });
+    let disk = Disk {
+        file: store::scratch_file("chat"),
+        chain: "dev#01".into(),
+        signer: "aa".into(),
+        program: "chat",
+        account: 1,
+    };
+    left(&member, &disk);
+    assert_eq!(lock(&member).holder, None);
+}
